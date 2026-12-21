@@ -2697,3 +2697,119 @@ pub fn filter_match_view(
         bounds,
     })
 }
+
+/// Host-neutral cascade and negative-feedback readout for one filter.
+///
+/// Canonical engine semantics, never approximated: cascade inserts a second
+/// state-variable section in series after the first — the second section
+/// processes the first section's output with the same mode — but only for
+/// the state-variable modes (low, band, high, notch, peak). Comb, ladder and
+/// formant use dedicated algorithms where cascade is inert, and `off`
+/// bypasses entirely; the readout discloses inert state honestly rather than
+/// implying a doubled slope that does not exist. Negative feedback applies
+/// only to the comb mode, where it inverts the feedback sign; it is inert in
+/// every other mode.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterCascadeView {
+    pub filter: usize,
+    pub mode: String,
+    pub cascade: bool,
+    pub negative: bool,
+    /// Cascade actually shapes the sound: SVF modes only.
+    pub cascade_active: bool,
+    /// Negative feedback actually shapes the sound: comb mode only.
+    pub negative_active: bool,
+    pub bypassed: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only cascade/negative readout exact across all mode combinations.
+pub fn filter_cascade_view(
+    draft: &Draft,
+    filter: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<FilterCascadeView, String> {
+    let prefix = format!("filter{filter}");
+    if !(1..=2).contains(&filter) {
+        return Err("Forge cascade view missing filter".into());
+    }
+    let mode = draft.patch()["set"][format!("{prefix}.mode")]
+        .as_str()
+        .unwrap_or(if filter == 1 { "low" } else { "off" })
+        .to_owned();
+    // Boolean choice wires are canonical "true"/"false" strings; tolerate
+    // the JSON boolean form as well rather than guessing.
+    let wire_bool = |key: String, default: bool| match &draft.patch()["set"][&key] {
+        serde_json::Value::Bool(value) => *value,
+        serde_json::Value::String(name) => name == "true",
+        _ => default,
+    };
+    let cascade = wire_bool(format!("{prefix}.cascade"), false);
+    let negative = wire_bool(format!("{prefix}.negative"), false);
+    let svf = matches!(mode.as_str(), "low" | "band" | "high" | "notch" | "peak");
+    let bypassed = mode == "off";
+    let cascade_active = cascade && svf;
+    let negative_active = negative && mode == "comb";
+
+    let cascade_text = if !cascade {
+        "cascade off".to_owned()
+    } else if cascade_active {
+        // Series ordering stated exactly: second section after the first,
+        // same mode — 24 dB/oct for low/high-pass.
+        "cascade on · second section in series after the first".to_owned()
+    } else {
+        format!("cascade on · inert in {mode} mode")
+    };
+    let negative_text = if !negative {
+        "negative off".to_owned()
+    } else if negative_active {
+        "negative on · comb feedback inverted".to_owned()
+    } else {
+        format!("negative on · inert in {mode} mode")
+    };
+    let bypass_text = if bypassed { " · bypassed" } else { "" };
+    let text = format!("filter{filter} · {mode} · {cascade_text} · {negative_text}{bypass_text}");
+
+    let accessibility_text = {
+        let cascade_spoken = if !cascade {
+            "Cascade is off: one filter section.".to_owned()
+        } else if cascade_active {
+            format!(
+                "Cascade is on: a second state-variable section processes the output of the first in series, both in {mode} mode, doubling the slope."
+            )
+        } else {
+            format!(
+                "Cascade is on but inert: {mode} mode does not use the cascaded sections, so the slope is unchanged."
+            )
+        };
+        let negative_spoken = if !negative {
+            "Negative feedback is off.".to_owned()
+        } else if negative_active {
+            "Negative feedback is on: the comb feedback is inverted.".to_owned()
+        } else {
+            format!("Negative feedback is on but inert in {mode} mode.")
+        };
+        let bypass_spoken = if bypassed {
+            " The filter is bypassed."
+        } else {
+            ""
+        };
+        format!(
+            "Filter {filter} is in {mode} mode. {cascade_spoken} {negative_spoken}{bypass_spoken}"
+        )
+    };
+    Ok(FilterCascadeView {
+        filter,
+        mode,
+        cascade,
+        negative,
+        cascade_active,
+        negative_active,
+        bypassed,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

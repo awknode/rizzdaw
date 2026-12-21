@@ -324,6 +324,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let cascade = match vectors::validate_cascade_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -461,6 +468,7 @@ fn main() {
             "drive_pair": drive_pair,
             "unison": unison,
             "velocity_routing": velocity_routing,
+            "cascade": cascade,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

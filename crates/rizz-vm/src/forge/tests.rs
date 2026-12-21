@@ -3981,6 +3981,30 @@ fn velocity_routing_exact_signs_and_zero_disclosure() {
 }
 
 #[test]
+fn cascade_active_only_in_svf_modes_and_negative_only_in_comb() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::filter::filter_cascade_view;
+    let opening = |mode: &str| json!({"version":1,"set":{"filter1.mode":mode,"filter1.cascade":true,"filter1.negative":true}});
+    let low = Draft::new(target(), opening("low")).expect("draft");
+    let low_view = filter_cascade_view(&low, 1, LogicalRect::default()).expect("view");
+    assert!(low_view.cascade_active);
+    assert!(!low_view.negative_active);
+    assert!(
+        low_view
+            .text
+            .contains("second section in series after the first")
+    );
+    let comb = Draft::new(target(), opening("comb")).expect("draft");
+    let comb_view = filter_cascade_view(&comb, 1, LogicalRect::default()).expect("view");
+    assert!(!comb_view.cascade_active);
+    assert!(comb_view.negative_active);
+    let ladder = Draft::new(target(), opening("ladder")).expect("draft");
+    let ladder_view = filter_cascade_view(&ladder, 1, LogicalRect::default()).expect("view");
+    assert!(!ladder_view.cascade_active);
+    assert!(ladder_view.text.contains("inert"));
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

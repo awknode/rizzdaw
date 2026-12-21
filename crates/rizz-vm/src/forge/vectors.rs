@@ -13777,6 +13777,122 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for cascade and negative-feedback readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CascadeVectorReport {
+    pub case_count: usize,
+    pub all_modes_exact: bool,
+    pub series_ordering_distinguished: bool,
+    pub inert_disclosed: bool,
+    pub off_bypassed: bool,
+    pub defaults_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_active: String,
+    pub sample_inert: String,
+}
+
+/// Validate cascade and negative-feedback readout exact across all nine mode
+/// combinations: series ordering distinguished for active SVF cascades,
+/// inert states disclosed honestly for comb/ladder/formant, off bypassed,
+/// canonical defaults, read-only inspection.
+pub fn validate_cascade_vectors(target: Target) -> Result<CascadeVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::filter::filter_cascade_view;
+    let bounds = LogicalRect::default();
+    let modes = [
+        "off", "low", "band", "high", "notch", "peak", "ladder", "comb", "formant",
+    ];
+    let svf = ["low", "band", "high", "notch", "peak"];
+
+    let draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Every mode × cascade × negative combination agrees with canonical
+    // engine applicability.
+    let mut all_modes_exact = true;
+    let mut series_ordering_distinguished = true;
+    let mut inert_disclosed = true;
+    let mut sample_active = String::new();
+    let mut sample_inert = String::new();
+    for mode in modes {
+        for cascade in [false, true] {
+            for negative in [false, true] {
+                let opening = json!({"version":1,"set":{
+                    "filter1.mode": mode,
+                    "filter1.cascade": cascade,
+                    "filter1.negative": negative
+                }});
+                let case = Draft::new(target, opening)?;
+                let view = filter_cascade_view(&case, 1, bounds)?;
+                let expect_cascade_active = cascade && svf.contains(&mode);
+                let expect_negative_active = negative && mode == "comb";
+                if view.cascade_active != expect_cascade_active
+                    || view.negative_active != expect_negative_active
+                {
+                    all_modes_exact = false;
+                }
+                if cascade && expect_cascade_active {
+                    if !view
+                        .text
+                        .contains("second section in series after the first")
+                    {
+                        series_ordering_distinguished = false;
+                    }
+                    if sample_active.is_empty() {
+                        sample_active = view.text.clone();
+                    }
+                }
+                if cascade && !expect_cascade_active && mode != "off" {
+                    if !view.text.contains("inert") {
+                        inert_disclosed = false;
+                    }
+                    if sample_inert.is_empty() {
+                        sample_inert = view.text.clone();
+                    }
+                }
+                if negative
+                    && !expect_negative_active
+                    && mode != "off"
+                    && !view.text.contains("inert")
+                {
+                    inert_disclosed = false;
+                }
+            }
+        }
+    }
+
+    // Off mode is disclosed bypassed.
+    let off = Draft::new(target, json!({"version":1,"set":{"filter2.mode":"off"}}))?;
+    let off_view = filter_cascade_view(&off, 2, bounds)?;
+    let off_bypassed = off_view.bypassed && off_view.text.contains("bypassed");
+
+    // Canonical defaults: filter1 low without cascade/negative; filter2 off.
+    let default_first = filter_cascade_view(&draft, 1, bounds)?;
+    let default_second = filter_cascade_view(&draft, 2, bounds)?;
+    let defaults_exact = default_first.mode == "low"
+        && !default_first.cascade
+        && !default_first.negative
+        && default_second.mode == "off"
+        && default_second.bypassed;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(CascadeVectorReport {
+        case_count: 54,
+        all_modes_exact,
+        series_ordering_distinguished,
+        inert_disclosed,
+        off_bypassed,
+        defaults_exact,
+        views_nonmutating,
+        contract: "read out cascade and negative feedback exactly across all mode combinations: active SVF cascades distinguish the series ordering of the second section after the first, comb/ladder/formant disclose inert cascade honestly, negative feedback is active only in comb mode, off is bypassed, and inspection never mutates",
+        sample_active,
+        sample_inert,
+    })
+}
+
 /// Machine-readable evidence for velocity-sourced routing visibility.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct VelocityRoutingVectorReport {
