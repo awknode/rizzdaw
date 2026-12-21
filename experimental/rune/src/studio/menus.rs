@@ -1181,7 +1181,11 @@ fn item_row(
         .label(if item.shortcut.is_empty() {
             item.label.clone()
         } else {
-            format!("{} {}", item.label, item.shortcut)
+            format!(
+                "{} {}",
+                item.label,
+                super::commands::shortcut(item.shortcut)
+            )
         })
         .size((width - 12.) * u, (ROW - 4.) * u)
         .radius(4. * u)
@@ -1264,7 +1268,7 @@ fn item_row(
     );
     if !item.shortcut.is_empty() {
         children = children.child(
-            p.label(item.shortcut, 10.5, 550., p.dim)
+            p.label(super::commands::shortcut(item.shortcut), 10.5, 550., p.dim)
                 .absolute(sc_x * u, 7. * u),
         );
     }
@@ -1337,17 +1341,22 @@ pub fn bar(s: &Studio, p: &Palette, w: f32) -> El {
     let mut right = w - 10. * u;
     let commands_w = 132. * u;
     right -= commands_w;
+    let primary = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
     row = row.child(
         tooltip_keys(
             p.control(
                 "commands",
-                "Commands   Ctrl+K",
+                &super::commands::shortcut("Commands   Ctrl+K"),
                 132.,
                 false,
                 super::commands::open,
             ),
             "Open the command palette",
-            ["Ctrl", "K"],
+            [primary, "K"],
         )
         .absolute(right, 2. * u),
     );
@@ -1387,7 +1396,7 @@ pub fn bar(s: &Studio, p: &Palette, w: f32) -> El {
             } else {
                 "Redo the last undone edit"
             },
-            if undo { ["Ctrl", "Z"] } else { ["Ctrl", "Y"] },
+            [primary, if undo { "Z" } else { "Y" }],
         );
         row = row.child(button.absolute(right, 2. * u));
     }

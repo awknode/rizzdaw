@@ -21,6 +21,8 @@ impl AppPaths {
     pub fn local() -> Self {
         let local = if cfg!(windows) {
             std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        } else if cfg!(target_os = "macos") {
+            directories::BaseDirs::new().map(|dirs| dirs.data_dir().to_path_buf())
         } else {
             std::env::var_os("XDG_DATA_HOME")
                 .map(PathBuf::from)

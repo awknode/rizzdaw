@@ -14,6 +14,9 @@ mod journey;
 mod layout;
 #[path = "../studio/link.rs"]
 mod link;
+#[cfg(target_os = "macos")]
+#[path = "../studio/macos.rs"]
+mod macos;
 #[path = "../studio/projmeta.rs"]
 mod projmeta;
 #[path = "../studio/recents.rs"]
@@ -1115,11 +1118,14 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         )
     } else if s.edit.group.len() > 1 && matches!(s.page, Page::Edit | Page::Arrange) {
         format!(
-            "{} clips selected    /    Ctrl+C  Copy     Ctrl+X  Cut     Ctrl+D  Duplicate     Delete     Click a clip to reset",
-            s.edit.group.len()
+            "{} clips selected    /    {}",
+            s.edit.group.len(),
+            commands::shortcut(
+                "Ctrl+C  Copy     Ctrl+X  Cut     Ctrl+D  Duplicate     Delete     Click a clip to reset"
+            )
         )
     } else if s.page != Page::Arrange {
-        "Ctrl+1  Arrange     Ctrl+2  Mixer     Ctrl+3  Devices     Ctrl+4  Edit     Esc  Return to arrangement".to_owned()
+        commands::shortcut("Ctrl+1  Arrange     Ctrl+2  Mixer     Ctrl+3  Devices     Ctrl+4  Edit     Esc  Return to arrangement").into_owned()
     } else {
         format!(
             "{} tracks    /    {} clips    /    {:.1} kHz    /    {} verified waveforms      ·      Arrows  Select      Enter  Seek      Space  Play / stop      Esc  Arrangement",
@@ -1236,6 +1242,10 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
     }
     match &event.key {
         rune::Key::Function(12) => dock::diagnostics(s),
+        #[cfg(target_os = "macos")]
+        rune::Key::Command(',') if !event.mods.shift && !event.mods.alt && s.welcome.is_none() => {
+            s.switch(Page::Settings)
+        }
         rune::Key::Command('o') => session::open(s, tx),
         rune::Key::Command('i') => session::import_dialog(s, tx),
         rune::Key::Command('n') => session::save_dialog(s, tx, true),
@@ -1319,23 +1329,11 @@ fn main() -> anyhow::Result<()> {
             rizz_plugin_clap::scan_one,
         ));
     }
-    // Project selection: positional argument (double-click association and
-    // shell use), then the RIZZ_PROJECT override, then the demo. The demo is
-    // beside the executable in packaged layouts; the compile-time source-tree
-    // path is the development fallback, never the other way round.
-    let exe_demo = std::env::current_exe().ok().and_then(|exe| {
-        exe.parent().map(|dir| {
-            dir.join("examples")
-                .join("night-market")
-                .join("Night Market.rizz.json")
-        })
-    });
-    let dev_demo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/night-market/Night Market.rizz.json");
-    let demo = match exe_demo {
-        Some(p) if p.is_file() => p,
-        _ => dev_demo,
-    };
+    #[cfg(target_os = "macos")]
+    macos::prepare_bundle()?;
+    // Project selection: positional argument, RIZZ_PROJECT, then the same
+    // demo root the Welcome cards use. Never depend on Finder's working dir.
+    let demo = welcome::examples_dir().join(welcome::NIGHT_MARKET);
     let positional = positional_project_arg();
     let explicit = positional.or_else(|| std::env::var_os("RIZZ_PROJECT").map(PathBuf::from));
     // Startup behavior applies only when no explicit project is given —

@@ -2,6 +2,16 @@
 use super::{Page, Palette, Studio, edit::LoopAction, session};
 use rune::{El, Key, TextEdit, TextStyle, Tx, el, text_input};
 
+/// Rune maps Key::Command to the platform primary modifier. Match that
+/// mapping in shortcut hints without rewriting user-provided text.
+pub(super) fn shortcut(keys: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(target_os = "macos") && keys.contains("Ctrl+") {
+        keys.replace("Ctrl+", "Cmd+").into()
+    } else {
+        keys.into()
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     open: bool,
@@ -31,6 +41,8 @@ impl State {
 
     fn results(&self) -> Vec<usize> {
         let query = self.query.text.to_ascii_lowercase();
+        #[cfg(target_os = "macos")]
+        let query = query.replace("cmd", "ctrl");
         COMMANDS
             .iter()
             .enumerate()
@@ -165,7 +177,15 @@ const COMMANDS: &[(&str, &str, Action)] = &[
         Run(|s, _| super::link::disconnect(s)),
     ),
     ("Ideas / recipe preview", "Alt+6", Show(Page::Ideas)),
-    ("Settings / audio output / About", "", Show(Page::Settings)),
+    (
+        "Settings / audio output / About",
+        if cfg!(target_os = "macos") {
+            "Ctrl+,"
+        } else {
+            ""
+        },
+        Show(Page::Settings),
+    ),
     (
         "Toggle reduced motion",
         "",
@@ -380,7 +400,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(16. * u, 14. * u),
         )
         .child(
-            p.label("Ctrl+K", 13., 600., p.dim)
+            p.label(shortcut("Ctrl+K"), 13., 600., p.dim)
                 .absolute(485. * u, 17. * u),
         )
         .child(field.absolute(16. * u, 46. * u));
@@ -391,6 +411,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .min(results.len().saturating_sub(ROWS));
     for (row, &id) in results.iter().skip(first).take(ROWS).enumerate() {
         let (name, keys, _) = COMMANDS[id];
+        let keys = shortcut(keys);
         let selected = first + row == state.selected;
         let ink = if selected { p.bg } else { p.dim };
         let item = el()
