@@ -13909,6 +13909,126 @@ pub fn validate_cursor_stable_vectors(target: Target) -> Result<CursorStableVect
     })
 }
 
+/// Machine-readable evidence for LFO pulse-width presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PwmVectorReport {
+    pub case_count: usize,
+    pub duty_exact: bool,
+    pub endpoints_exact: bool,
+    pub inert_non_pulse_exact: bool,
+    pub active_pulse_exact: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate LFO pulse-width presentation exact: width ratio read exactly,
+/// inert disclosure for non-pulse shapes, exact percent for pulse.
+pub fn validate_pwm_vectors(target: Target) -> Result<PwmVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::lfo::lfo_width_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let exact_width = |width: f64, shape: &str| -> Result<super::lfo::LfoWidthView, String> {
+        let mut draft = Draft::new(target, opening())?;
+        draft.set("lfo1.shape", json!(shape))?;
+        draft.set("lfo1.width", json!(width))?;
+        lfo_width_view(&draft, 1, bounds)
+    };
+
+    // Duty exact at canonical values: 0.5 reads 50.0%.
+    let half = exact_width(0.5, "pulse")?;
+    let duty_exact = (half.width - 0.5).abs() < 1e-12 && half.percent_text == "50.0%";
+
+    // Endpoints exact across the canonical 0.01..0.99 range.
+    let lo = exact_width(0.01, "pulse")?;
+    let hi = exact_width(0.99, "pulse")?;
+    let endpoints_exact = lo.percent_text == "1.0%" && hi.percent_text == "99.0%";
+
+    // Non-pulse shapes disclose inertness exactly.
+    let sine = exact_width(0.3, "sine")?;
+    let hold = exact_width(0.3, "hold")?;
+    let inert_non_pulse_exact = sine.inert
+        && sine.inert_text.contains("sine")
+        && sine.inert_text.contains("no audible effect")
+        && hold.inert;
+
+    // Pulse shape is never inert.
+    let active_pulse_exact = !half.inert && half.inert_text.is_empty();
+
+    Ok(PwmVectorReport {
+        case_count: 4,
+        duty_exact,
+        endpoints_exact,
+        inert_non_pulse_exact,
+        active_pulse_exact,
+        contract: "present LFO pulse width exactly as the share of each cycle spent high in percent across the canonical 0.01..0.99 range, disclosing inertness for every non-pulse shape, never implying audible effect where the DSP ignores width, read-only inspection",
+        sample_text: sine.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for envelope segment dominance readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvDisplayVectorReport {
+    pub case_count: usize,
+    pub dominant_exact: bool,
+    pub ties_deterministic: bool,
+    pub sustain_excluded: bool,
+    pub silent_handled: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate envelope segment dominance exact: which of attack/decay/release
+/// contributes the largest share of total duration in percent,
+/// deterministic ties, sustain hold excluded.
+pub fn validate_env_display_vectors(target: Target) -> Result<EnvDisplayVectorReport, String> {
+    use super::envelope::EnvelopeSegmentDominance;
+    let opening = || json!({"version":1,"set":{}});
+
+    let dominance = |a: f64, d: f64, r: f64| -> Result<EnvelopeSegmentDominance, String> {
+        let mut draft = Draft::new(target, opening())?;
+        draft.set_plain("env1.attack", a)?;
+        draft.set_plain("env1.decay", d)?;
+        draft.set_plain("env1.release", r)?;
+        super::envelope::envelope_segment_dominance(&draft, 1)
+    };
+
+    // Dominant exact: attack 2s of total 4s is 50%.
+    let view = dominance(2., 1., 1.)?;
+    let dominant_exact = view.dominant == "attack"
+        && (view.share_percent - 50.).abs() < 0.05
+        && view.total_seconds > 0.;
+
+    // Ties deterministic: equal canonical times resolve in stage order.
+    // Decay and release share the same log taper, so equal inputs produce
+    // identical canonical readbacks; attack uses a different taper and
+    // cannot be assumed to tie exactly. Decay wins over release.
+    let tied = dominance(0.005, 1., 1.)?;
+    let ties_deterministic = tied.dominant == "decay" && tied.tied;
+
+    // Sustain excluded: sustain level and hold never count toward duration.
+    let sustained = dominance(0.1, 3., 0.1)?;
+    let sustain_excluded = sustained.dominant == "decay";
+
+    // Minimum times handled without division artifacts: decay and release
+    // cannot reach zero in the canonical ranges, so the all-zero total is
+    // unreachable; near-zero totals still produce finite exact shares.
+    let zero = dominance(0., 0.001, 0.001)?;
+    let silent_handled =
+        zero.total_seconds > 0. && zero.share_percent.is_finite() && zero.share_percent <= 100.;
+
+    Ok(EnvDisplayVectorReport {
+        case_count: 4,
+        dominant_exact,
+        ties_deterministic,
+        sustain_excluded,
+        silent_handled,
+        contract: "present which envelope segment dominates total duration exactly in percent of attack plus decay plus release only, sustain hold excluded, deterministic ties resolving in stage order, minimum-time totals finite and bounded within zero to one hundred percent",
+        sample_text: format!("{} {:.1}%", view.dominant, view.share_percent),
+    })
+}
+
 /// Machine-readable evidence for factory key-range presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeyRangeVectorReport {

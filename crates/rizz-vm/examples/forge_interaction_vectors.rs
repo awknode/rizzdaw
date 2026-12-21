@@ -598,6 +598,20 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let pwm = match vectors::validate_pwm_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let env_display = match vectors::validate_env_display_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -775,6 +789,8 @@ fn main() {
             "bank_partition": bank_partition,
             "stealing": stealing,
             "cursor_stable": cursor_stable,
+            "pwm": pwm,
+            "env_display": env_display,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

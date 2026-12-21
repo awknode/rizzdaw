@@ -1791,3 +1791,89 @@ pub fn voice_stealing_view(
         bounds,
     })
 }
+
+/// Host-neutral envelope segment dominance readout: which of attack,
+/// decay, release contributes the largest share of total duration.
+/// Sustain hold is excluded — it has no fixed duration. Ties resolve in
+/// stage order (attack before decay before release) deterministically.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeSegmentDominance {
+    pub attack_seconds: f64,
+    pub decay_seconds: f64,
+    pub release_seconds: f64,
+    pub total_seconds: f64,
+    pub dominant: String,
+    /// Dominant segment's share of total duration in percent; zero when the
+    /// total is zero.
+    pub share_percent: f64,
+    /// True when another segment matches the dominant share.
+    pub tied: bool,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
+/// Read-only envelope segment dominance exact per canonical times.
+pub fn envelope_segment_dominance(
+    draft: &Draft,
+    env: u8,
+) -> Result<EnvelopeSegmentDominance, String> {
+    if !(1..=3).contains(&env) {
+        return Err(format!("unknown envelope {env}"));
+    }
+    let read = |key: &str| -> Result<f64, String> {
+        super::control::ScalarControl::bind(draft, key)
+            .and_then(|control| control.plain())
+            .ok_or_else(|| format!("missing canonical conversion for {key}"))
+    };
+    let attack_seconds = read(&format!("env{env}.attack"))?;
+    let decay_seconds = read(&format!("env{env}.decay"))?;
+    let release_seconds = read(&format!("env{env}.release"))?;
+    let total_seconds = attack_seconds + decay_seconds + release_seconds;
+    let times = [
+        ("attack", attack_seconds),
+        ("decay", decay_seconds),
+        ("release", release_seconds),
+    ];
+    let dominant_time = times
+        .iter()
+        .map(|(_, time)| *time)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let dominant = times
+        .iter()
+        .find(|(_, time)| *time == dominant_time)
+        .map(|(name, _)| (*name).to_owned())
+        .unwrap_or_else(|| "attack".to_owned());
+    let tied = times
+        .iter()
+        .filter(|(_, time)| *time == dominant_time)
+        .count()
+        > 1;
+    let share_percent = if total_seconds > 0. {
+        dominant_time / total_seconds * 100.
+    } else {
+        0.
+    };
+    let text = format!("{dominant} dominates · {share_percent:.1}% of motion");
+    let accessibility_text = if total_seconds == 0. {
+        "Attack, decay and release are all zero: the envelope has no duration to divide.".to_owned()
+    } else if tied {
+        format!(
+            "Attack, decay and release tie at {share_percent:.1}% or share the longest time; ties resolve in stage order. Sustain hold is excluded because it has no fixed duration."
+        )
+    } else {
+        format!(
+            "{dominant} dominates the envelope motion at {share_percent:.1}% of the {total_seconds:.2} second attack plus decay plus release. Sustain hold is excluded because it has no fixed duration."
+        )
+    };
+    Ok(EnvelopeSegmentDominance {
+        attack_seconds,
+        decay_seconds,
+        release_seconds,
+        total_seconds,
+        dominant,
+        share_percent,
+        tied,
+        text,
+        accessibility_text,
+    })
+}

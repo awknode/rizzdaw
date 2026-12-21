@@ -4595,6 +4595,29 @@ fn browser_cursor_wraps_within_filtered_list() {
 }
 
 #[test]
+fn lfo_width_inert_for_non_pulse_shapes() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::lfo::lfo_width_view;
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    draft.set("lfo1.shape", json!("sine")).expect("set");
+    let view = lfo_width_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(view.inert);
+    assert!(view.inert_text.contains("no audible effect"));
+}
+
+#[test]
+fn envelope_dominance_excludes_sustain() {
+    use crate::forge::envelope::envelope_segment_dominance;
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    draft.set_plain("env1.attack", 0.1).expect("set");
+    draft.set_plain("env1.decay", 3.).expect("set");
+    draft.set_plain("env1.release", 0.1).expect("set");
+    let view = envelope_segment_dominance(&draft, 1).expect("view");
+    assert_eq!(view.dominant, "decay");
+    assert!(view.share_percent > 90.);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

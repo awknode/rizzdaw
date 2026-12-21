@@ -5917,3 +5917,70 @@ pub fn lfo_bipolar_view(
         bounds,
     })
 }
+
+/// Host-neutral pulse-width presentation. Canonical DSP: the width
+/// parameter is consumed only when the LFO shape is pulse — the waveform
+/// reads high while the cycle fraction is below width and low otherwise,
+/// with width clamped to 0.01..0.99 and non-finite input falling back to
+/// 0.5. Width also shifts the pulse cycle-boundary detection in tempo-
+/// synchronized playback. For every other shape width is inert, and
+/// presentation must say so.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoWidthView {
+    pub key: String,
+    /// Canonical width ratio 0.01..0.99.
+    pub width: f64,
+    /// Width in percent of the cycle spent high.
+    pub percent_text: String,
+    /// True when the shape is not pulse: width has no audible effect.
+    pub inert: bool,
+    pub inert_text: String,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only LFO pulse-width presentation exact per canonical DSP.
+pub fn lfo_width_view(
+    draft: &Draft,
+    lfo: u8,
+    bounds: super::control::LogicalRect,
+) -> Result<LfoWidthView, String> {
+    if !(1..=4).contains(&lfo) {
+        return Err(format!("unknown LFO {lfo}"));
+    }
+    let key = format!("lfo{lfo}.width");
+    let width = super::control::ScalarControl::bind(draft, &key)
+        .and_then(|control| control.value().as_f64())
+        .unwrap_or(0.5);
+    let percent_text = format!("{:.1}%", width * 100.);
+    let shape = super::control::ScalarControl::bind(draft, &format!("lfo{lfo}.shape"))
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "sine".to_owned());
+    let inert = shape != "pulse";
+    let inert_text = if inert {
+        format!("shape is {shape}: width has no audible effect")
+    } else {
+        String::new()
+    };
+    let text = format!("pulse width · {percent_text} high");
+    let accessibility_text = if inert {
+        format!(
+            "Width reads {percent_text}, but LFO {lfo} shape is {shape}, so changing width has no audible effect. Width applies only to the pulse shape, where it sets how much of each cycle stays high."
+        )
+    } else {
+        format!(
+            "Width reads {percent_text}: the pulse stays high for that share of each cycle and low for the remainder, clamped between 1 and 99 percent."
+        )
+    };
+    Ok(LfoWidthView {
+        key,
+        width,
+        percent_text,
+        inert,
+        inert_text,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
