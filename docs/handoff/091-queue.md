@@ -112,44 +112,56 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| IF-KEYTRACK-73 | ACTIVE | J | [Started](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7899128100). Show signed tracking slope and effective filter frequency across a keyboard interval. Compare zero and negative tracking against the reference note. | Hosts |
-| IF-DIFFROUTE-74 | READY | J | Group effective matrix changes by routing slot. Identify reassignments separately from depth, via and enablement changes; retain stable jump targets through filter changes. | Plugin |
-| IF-FILTERMATCH-75 | READY | J | Compute a target second cutoff from the first and a signed pitch interval. Preserve cents, bound both directions and reject unrepresentable requested intervals without silently clamping. | Hosts |
-| IF-BEND-43 | READY | E | Shared bend display from normalized input, center detent, semitones, cents and accessibility descriptions. | Hosts |
-| IF-VOICECOUNT-44 | READY | E | Held, releasing and stolen voice count presentation from host snapshots; unknown states must be explicit. | Hosts |
-| IF-MULTI-45 | READY | E | Render multi-destination macro summary with deterministic order, range direction and overflow detail. | Hosts |
-| IF-MATRIXSEARCH-46 | READY | E | Search matrix by source/via including disabled rows, stable row identities and selection return. | Plugin |
-| IF-ADSRLOCK-47 | READY | E | Axis-constrained envelope handle gestures with fine mode, bounds and cancel vectors. | WI |
-| IF-ORIGIN-48 | READY | E | Distinguish known factory, renamed embedded, edited and missing patch origins without deriving fallback sounds. | Linux |
-| IF-MEASURE-49 | READY | E | Shared numerical precision labels for near-zero and sub-ms values; avoid displaying nonzero times as zero. | Hosts |
-| IF-PIN-50 | READY | E | Pinned performance controls layout model keyed by descriptors, invalidation after bank changes. | Hosts |
-| IF-CYCLECOUNT-63 | READY | J | Derive complete LFO cycles and fractional remainder over a host beat range. Distinguish unavailable tempo and unsupported ramps from zero cycles. | Hosts |
-| IF-LABEL-38 | FALLBACK | E | Unicode-safe custom-label elision with accessible full names. | Hosts |
-| IF-EMPTY-51 | FALLBACK | E | Empty filtered preset list and keyboard reset vectors retaining active patch identity. | WI |
-| IF-ENVPOINTS-76 | READY | E | Exact envelope segment endpoints in seconds and sustain ratio for visualization, covering implicit defaults, edited wires and cancellation without quantization. | Hosts |
-| IF-OSCPOS-77 | READY | E | Oscillator wavetable position and waveform-choice presentation exact across both oscillators, including bipolar positions and implicit defaults. | Hosts |
-| IF-MATRIXSLOT-78 | READY | E | Per-slot occupancy summary across all canonical destinations in stable order, distinguishing enabled, depth-zero and override-disabled routes without renumbering. | Plugin |
-| IF-PRESETDIRTY-79 | READY | E | Preset modified-state presentation vectors distinguishing factory-exact, scalar-edited, matrix-edited and representation-only states through canonical effective comparison. | Hosts |
-| IF-GLIDE-80 | READY | E | Exact glide time readout in milliseconds across descriptor endpoints and log-taper wires, including zero and cancellation. | Hosts |
-| IF-DRIVEPAIR-81 | READY | E | Paired filter drive readout distinguishing independent values, with exact canonical units and reset vectors. | Hosts |
-| IF-UNISON-82 | READY | E | Unison count and detune presentation exact across integer steps, including single-voice collapse and endpoint vectors. | Hosts |
-| IF-VELOBLOCK-83 | READY | E | Velocity-sourced routing visibility per canonical matrix destination, exact effective depth signs and disabled-state disclosure. | Plugin |
-| IF-CASCADE-84 | READY | E | Cascade and negative-routing readout exact across all mode combinations, distinguishing series ordering without approximation. | Hosts |
-| IF-VOWEL-85 | READY | E | Vowel parameter presentation exact across the canonical range, including endpoints, fine adjustment and cancellation vectors. | Hosts |
-| IF-KEYBEDSPAN-86 | FALLBACK | E | Keyboard span presentation for a held chord with exact semitone distances from the reference note. | Hosts |
-| IF-QUERYWRAP-87 | FALLBACK | E | Browser cursor wraparound vectors at both filtered-list ends retaining query and active patch identity. | WI |
-| IF-WARPPAIR-88 | READY | E | Oscillator warp mode and amount presentation exact across both oscillators, distinguishing inert warp amounts when the mode bypasses warping, with endpoints and cancellation vectors. | Hosts |
-| IF-SPREADPAIR-89 | READY | E | Unison spread and blend readout exact across the canonical ratio range, including center detent, endpoints and independence between oscillators. | Hosts |
-| IF-ENVCURVE-90 | READY | E | Envelope attack/decay/release curve presentation exact in signed percent, distinguishing linear center from bent segments without quantization. | Hosts |
-| IF-LFOGLOBAL-91 | READY | E | Per-LFO global/local timing visibility exact across all four LFOs, distinguishing shared timing ownership from independent rates without renumbering. | Plugin |
-| IF-MACROPAIR-92 | READY | E | Macro performance-range presentation exact for paired minimum and maximum wires, including inverted ranges and exact endpoint readout. | Hosts |
-| IF-BENDRANGE-93 | READY | E | Bend range presentation exact in semitones across the canonical range, including signed range interaction with bend display zero. | Hosts |
-| IF-KEYFOLLOW-94 | READY | E | Key-sourced routing visibility per canonical matrix destination mirroring velocity coverage, with exact effective depth signs. | Plugin |
-| IF-RANDOMSCAN-95 | READY | E | Random-sourced routing visibility exact across slots, distinguishing per-note random reseed semantics in accessibility text. | Hosts |
-| IF-PATTERNCOUNT-96 | READY | E | Rate-pattern step count and division summary exact across all four LFOs, including mixed straight/dotted/triplet steps without approximation. | Hosts |
-| IF-DRIVEPATH-97 | READY | E | Filter drive gain staging readout exact in dB relative to the canonical 36 dB maximum, including zero-drive bypass disclosure. | Hosts |
-| IF-METASEARCH-98 | FALLBACK | E | Scoped factory metadata query vectors for bank, genre and character fields with exact quoting and no full-text leakage. | WI |
-| IF-RETRIGTEXT-99 | FALLBACK | E | Envelope retrigger-mode presentation exact across restart, legato and reset-to-zero, including gate interaction accessibility text. | Hosts |
+| IF-KEYTRACK-73 | DONE | J | [Started](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7899128100). Show signed tracking slope and effective filter frequency across a keyboard interval. Compare zero and negative tracking against the reference note. | Hosts (done at pin `f81b45a0`) |
+| IF-DIFFROUTE-74 | DONE | J | Group effective matrix changes by routing slot. Identify reassignments separately from depth, via and enablement changes; retain stable jump targets through filter changes. | Plugin (done at pin `29f40a8a`) |
+| IF-FILTERMATCH-75 | DONE | J | Compute a target second cutoff from the first and a signed pitch interval. Preserve cents, bound both directions and reject unrepresentable requested intervals without silently clamping. | Hosts (done at pin `d7f5ac34`) |
+| IF-BEND-43 | DONE | E | Shared bend display from normalized input, center detent, semitones, cents and accessibility descriptions. | Hosts (done at pin `fd48ff44`) |
+| IF-VOICECOUNT-44 | DONE | E | Held, releasing and stolen voice count presentation from host snapshots; unknown states must be explicit. | Hosts (done at pin `27295ee2`) |
+| IF-MULTI-45 | DONE | E | Render multi-destination macro summary with deterministic order, range direction and overflow detail. | Hosts (done at pin `a50e933d`) |
+| IF-MATRIXSEARCH-46 | DONE | E | Search matrix by source/via including disabled rows, stable row identities and selection return. | Plugin (done at pin `26d22a01`) |
+| IF-ADSRLOCK-47 | DONE | E | Axis-constrained envelope handle gestures with fine mode, bounds and cancel vectors. | WI (done at pin `8514a11e`) |
+| IF-ORIGIN-48 | DONE | E | Distinguish known factory, renamed embedded, edited and missing patch origins without deriving fallback sounds. | Linux (done at pin `e1602112`) |
+| IF-MEASURE-49 | DONE | E | Shared numerical precision labels for near-zero and sub-ms values; avoid displaying nonzero times as zero. | Hosts (done at pin `59fad9f2`) |
+| IF-PIN-50 | DONE | E | Pinned performance controls layout model keyed by descriptors, invalidation after bank changes. | Hosts (done at pin `4dd3f33c`) |
+| IF-CYCLECOUNT-63 | DONE | J | Derive complete LFO cycles and fractional remainder over a host beat range. Distinguish unavailable tempo and unsupported ramps from zero cycles. | Hosts (done at pin `d7f5ac34`) |
+| IF-LABEL-38 | DONE | E | Unicode-safe custom-label elision with accessible full names. | Hosts (done at pin `88ea93c2`) |
+| IF-EMPTY-51 | DONE | E | Empty filtered preset list and keyboard reset vectors retaining active patch identity. | WI (done at pin `27295ee2`) |
+| IF-ENVPOINTS-76 | DONE | E | Exact envelope segment endpoints in seconds and sustain ratio for visualization, covering implicit defaults, edited wires and cancellation without quantization. | Hosts (done at pin `8095259b`) |
+| IF-OSCPOS-77 | DONE | E | Oscillator wavetable position and waveform-choice presentation exact across both oscillators, including bipolar positions and implicit defaults. | Hosts (done at pin `e9a42498`) |
+| IF-MATRIXSLOT-78 | DONE | E | Per-slot occupancy summary across all canonical destinations in stable order, distinguishing enabled, depth-zero and override-disabled routes without renumbering. | Plugin (done at pin `e04c62b0`) |
+| IF-PRESETDIRTY-79 | DONE | E | Preset modified-state presentation vectors distinguishing factory-exact, scalar-edited, matrix-edited and representation-only states through canonical effective comparison. | Hosts (done at pin `e9a42498`) |
+| IF-GLIDE-80 | DONE | E | Exact glide time readout in milliseconds across descriptor endpoints and log-taper wires, including zero and cancellation. | Hosts (done at pin `488051d2`) |
+| IF-DRIVEPAIR-81 | DONE | E | Paired filter drive readout distinguishing independent values, with exact canonical units and reset vectors. | Hosts (done at pin `a3e97095`) |
+| IF-UNISON-82 | DONE | E | Unison count and detune presentation exact across integer steps, including single-voice collapse and endpoint vectors. | Hosts (done at pin `3e83ba4a`) |
+| IF-VELOBLOCK-83 | DONE | E | Velocity-sourced routing visibility per canonical matrix destination, exact effective depth signs and disabled-state disclosure. | Plugin (done at pin `5b28a2ef`) |
+| IF-CASCADE-84 | DONE | E | Cascade and negative-routing readout exact across all mode combinations, distinguishing series ordering without approximation. | Hosts (done at pin `695b55f3`) |
+| IF-VOWEL-85 | DONE | E | Vowel parameter presentation exact across the canonical range, including endpoints, fine adjustment and cancellation vectors. | Hosts (done at pin `3b83e321`) |
+| IF-KEYBEDSPAN-86 | DONE | E | Keyboard span presentation for a held chord with exact semitone distances from the reference note. | Hosts (done at pin `bd54dfd4`) |
+| IF-QUERYWRAP-87 | DONE | E | Browser cursor wraparound vectors at both filtered-list ends retaining query and active patch identity. | WI (done at pin `901425a3`) |
+| IF-WARPPAIR-88 | DONE | E | Oscillator warp mode and amount presentation exact across both oscillators, distinguishing inert warp amounts when the mode bypasses warping, with endpoints and cancellation vectors. | Hosts (done at pin `4175d880`) |
+| IF-SPREADPAIR-89 | DONE | E | Unison spread and blend readout exact across the canonical ratio range, including center detent, endpoints and independence between oscillators. | Hosts (done at pin `8546d313`) |
+| IF-ENVCURVE-90 | DONE | E | Envelope attack/decay/release curve presentation exact in signed percent, distinguishing linear center from bent segments without quantization. | Hosts (done at pin `2452ff64`) |
+| IF-LFOGLOBAL-91 | DONE | E | Per-LFO global/local timing visibility exact across all four LFOs, distinguishing shared timing ownership from independent rates without renumbering. | Plugin (done at pin `cd1a86e2`) |
+| IF-MACROPAIR-92 | DONE | E | Macro performance-range presentation exact for paired minimum and maximum wires, including inverted ranges and exact endpoint readout. | Hosts (done at pin `5acb21f1`) |
+| IF-BENDRANGE-93 | DONE | E | Bend range presentation exact in semitones across the canonical range, including signed range interaction with bend display zero. | Hosts (done at pin `d18ee9f6`) |
+| IF-KEYFOLLOW-94 | DONE | E | Key-sourced routing visibility per canonical matrix destination mirroring velocity coverage, with exact effective depth signs. | Plugin (done at pin `0a368035`) |
+| IF-RANDOMSCAN-95 | DONE | E | Random-sourced routing visibility exact across slots, distinguishing per-note random reseed semantics in accessibility text. | Hosts (done at pin `1bc53eec`) |
+| IF-PATTERNCOUNT-96 | DONE | E | Rate-pattern step count and division summary exact across all four LFOs, including mixed straight/dotted/triplet steps without approximation. | Hosts (done at pin `a549edf0`) |
+| IF-DRIVEPATH-97 | DONE | E | Filter drive gain staging readout exact in dB relative to the canonical 36 dB maximum, including zero-drive bypass disclosure. | Hosts (done at pin `e3837573`) |
+| IF-METASEARCH-98 | DONE | E | Scoped factory metadata query vectors for bank, genre and character fields with exact quoting and no full-text leakage. | WI (done at pin `e3837573`) |
+| IF-RETRIGTEXT-99 | DONE | E | Envelope retrigger-mode presentation exact across restart, legato and reset-to-zero, including gate interaction accessibility text. | Hosts (done at pin `2ae83127`) |
+| IF-OSCMIX-100 | READY | E | Oscillator mix balance presentation exact across the canonical crossfade range, including center detent, endpoints and per-patch cancellation vectors. | Hosts |
+| IF-ENVTIMESUM-101 | READY | E | Total envelope duration readout exact in milliseconds excluding sustain hold, covering implicit defaults and edited wires without quantization. | Hosts |
+| IF-FILTERROUTE-102 | READY | E | Filter serial/parallel routing presentation exact with audible-consequence accessibility text, distinguishing canonical routing states without inventing unsupported topologies. | Hosts |
+| IF-VOICEMODE-103 | READY | E | Poly/mono voice-mode presentation exact with mono retrigger interaction disclosure, covering explicit and implicit defaults. | Hosts |
+| IF-LFOSHAPE-104 | READY | E | Per-LFO waveform-shape readout exact across all canonical shapes including random/sample-and-hold variants, with per-voice vs global interaction text. | Hosts |
+| IF-MATRIXDEPTHPAIR-105 | READY | E | Paired preset-versus-override matrix depth presentation exact per slot, distinguishing effective depth source without renumbering. | Plugin |
+| IF-PRESETTAG-106 | READY | E | Factory preset tag presentation exact in canonical order, distinguishing immutable factory tags from custom preset absence without inventing metadata. | Hosts |
+| IF-MACROSLOTS-107 | READY | E | Macro slot occupancy summary across all canonical macro targets in stable order, distinguishing assigned, inverted and empty assignments. | Hosts |
+| IF-DRIVEMIX-108 | READY | E | Filter drive interaction with mix readout exact, distinguishing pre-saturation gain staging from post-filter level without conflating the two. | Hosts |
+| IF-ENVVELOCITY-109 | READY | E | Envelope velocity sensitivity presentation exact across the canonical range, including zero-sensitivity disclosure and endpoints. | Hosts |
+| IF-BROWSERCOUNT-110 | FALLBACK | E | Filtered/unfiltered preset count readout exact during query editing, retaining active patch identity and never conflating cursor with selection. | WI |
+| IF-GAINPAIR-111 | FALLBACK | E | Oscillator level pairing readout exact in canonical units across both oscillators, including zero-level inaudibility disclosure and endpoints. | Hosts |
 
 ### Release Engineering · #9
 
