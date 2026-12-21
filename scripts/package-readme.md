@@ -1,4 +1,4 @@
-# RizzDAW 0.9.1 — private evaluation candidate (@VARIANT@)
+# RizzDAW 0.9.2 — private evaluation candidate (@VARIANT@)
 
 **This is a private release candidate for personal evaluation. Not a public release.**
 
@@ -16,7 +16,7 @@ same pin reproduces the same package layout and manifest.
 ## Quick start
 
 1. Extract this ZIP anywhere (a path with spaces is fine).
-2. Run **`studio.exe`** — the primary 0.9.1 frontend. It opens the Night Market
+2. Run **`studio.exe`** — the primary 0.9.2 frontend. It opens the Night Market
    demo project automatically on first launch.
 3. Press **Space** to play.
 4. Open your own project any time with File → Open, or drag a `.rizz` file onto

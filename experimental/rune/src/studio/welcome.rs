@@ -518,7 +518,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
             .absolute(margin + 4. * u, 78. * u),
     );
     root = root.child(
-        p.label("0.9.1 · Rune", 12., 500., p.dim)
+        p.label("0.9.2 · Rune", 12., 500., p.dim)
             .absolute(w - margin - 120. * u, 40. * u),
     );
 
