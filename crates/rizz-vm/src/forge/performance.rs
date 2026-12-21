@@ -331,3 +331,112 @@ pub fn performance_mapping_view(
         help,
     })
 }
+
+/// One pinned performance control. Pins are keyed by the canonical descriptor
+/// key — never by position, index or caption — so a pin survives patch
+/// replacement exactly when the descriptor still exists and remains a
+/// continuous performance-meaningful scalar.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PinnedPerformanceEntry {
+    pub order: usize,
+    pub key: String,
+    pub caption: String,
+    pub accessibility_label: String,
+}
+
+/// Host-neutral pinned performance controls layout. `patch_identity` is the
+/// canonical digest of the patch the layout was derived against: after a
+/// bank change replaces the patch, hosts must treat the layout as
+/// invalidated and re-derive it rather than reusing positional state.
+/// Entries preserve the host's pin order deterministically; duplicate keys
+/// collapse to the first pin position.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PinnedPerformanceLayout {
+    pub entries: Vec<PinnedPerformanceEntry>,
+    pub patch_identity: String,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: control::LogicalRect,
+}
+
+fn pin_key_valid(key: &str) -> bool {
+    // Matrix override wires are modulation implementation detail, not
+    // performance controls; continuous scalar descriptors are pin-able.
+    !key.starts_with("matrix.")
+        && V1::get(key).is_some_and(|descriptor| {
+            matches!(
+                descriptor.taper,
+                rizz_dsp::forge::params::Taper::Linear | rizz_dsp::forge::params::Taper::Log
+            )
+        })
+}
+
+/// Derive the pinned performance layout for the host's pin list. Pin order is
+/// preserved exactly and deterministically; duplicate pins collapse to their
+/// first position; keys that are not continuous canonical performance
+/// scalars reject the whole layout explicitly rather than silently dropping.
+pub fn pinned_performance_layout(
+    draft: &Draft,
+    pinned_keys: &[String],
+    bounds: control::LogicalRect,
+) -> Result<PinnedPerformanceLayout, String> {
+    for key in pinned_keys {
+        if !pin_key_valid(key) {
+            return Err(format!(
+                "Pinned performance key {key} is not a continuous canonical performance scalar"
+            ));
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut entries = Vec::new();
+    for (order, key) in pinned_keys.iter().enumerate() {
+        if !seen.insert(key.as_str()) {
+            continue;
+        }
+        let control = control::ScalarControl::bind(draft, key)
+            .ok_or_else(|| format!("Missing Forge control {key}"))?;
+        let caption = control::rotary_control_caption(key)
+            .unwrap_or_else(|| key.rsplit('.').next().unwrap_or(key))
+            .to_owned();
+        entries.push(PinnedPerformanceEntry {
+            order,
+            key: key.clone(),
+            caption: caption.clone(),
+            accessibility_label: control.accessibility_label(&caption),
+        });
+    }
+    let patch_identity = super::bank::PortablePatch::from_patch(draft.original().clone())
+        .map(|portable| portable.sound_digest().to_owned())
+        .unwrap_or_else(|_| "unavailable".into());
+    let text = format!(
+        "{} pinned performance controls keyed by descriptor",
+        entries.len()
+    );
+    let accessibility_text = format!(
+        "{} pinned performance controls in pin order: {}. Pins are keyed by canonical descriptor and invalidate after bank changes.",
+        entries.len(),
+        entries
+            .iter()
+            .map(|entry| entry.caption.clone())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    Ok(PinnedPerformanceLayout {
+        entries,
+        patch_identity,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
+
+/// Invalidation evidence: a layout is current only when the draft's original
+/// patch identity still matches the identity the layout was derived against.
+/// After a bank change or preset replacement the identity differs and hosts
+/// must re-derive; editing scalars within the same patch does not invalidate
+/// because the pins key descriptor identity, not patch data.
+pub fn pinned_performance_layout_current(layout: &PinnedPerformanceLayout, draft: &Draft) -> bool {
+    super::bank::PortablePatch::from_patch(draft.original().clone())
+        .map(|portable| portable.sound_digest() == layout.patch_identity)
+        .unwrap_or(false)
+}

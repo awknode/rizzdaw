@@ -13777,6 +13777,132 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for pinned performance control layouts.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PinnedPerformanceVectorReport {
+    pub case_count: usize,
+    pub pin_order_deterministic: bool,
+    pub keyed_by_descriptor: bool,
+    pub duplicates_collapse: bool,
+    pub invalid_keys_rejected: bool,
+    pub matrix_keys_rejected: bool,
+    pub bank_change_invalidates: bool,
+    pub same_patch_stays_current: bool,
+    pub scalar_edit_stays_current: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub layout_text: String,
+}
+
+/// Validate the pinned performance layout model: deterministic pin order,
+/// descriptor-keyed entries, duplicate collapse, explicit rejection of
+/// invalid and matrix keys, invalidation after bank changes with scalar
+/// edits inside the same patch staying current, and read-only derivation.
+pub fn validate_pinned_performance_vectors(
+    target: Target,
+) -> Result<PinnedPerformanceVectorReport, String> {
+    use super::performance::{pinned_performance_layout, pinned_performance_layout_current};
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+    let pins = vec![
+        "macro1".to_owned(),
+        "filter1.cutoff".to_owned(),
+        "glide.time".to_owned(),
+    ];
+
+    let draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let mut views_nonmutating = true;
+    let mut track = |patch: &serde_json::Value, rev: u64| {
+        views_nonmutating =
+            views_nonmutating && *draft.patch() == *patch && draft.edit_revision() == rev;
+    };
+
+    let layout = pinned_performance_layout(&draft, &pins, bounds)?;
+    let pin_order_deterministic = layout
+        .entries
+        .iter()
+        .map(|entry| entry.key.as_str())
+        .collect::<Vec<_>>()
+        == ["macro1", "filter1.cutoff", "glide.time"]
+        && layout
+            .entries
+            .iter()
+            .map(|entry| entry.order)
+            .collect::<Vec<_>>()
+            == [0, 1, 2];
+    // Reversed input order produces reversed output order: order is the
+    // host's pin order, never a registry or positional reordering.
+    let mut reversed_pins = pins.clone();
+    reversed_pins.reverse();
+    let reversed_layout = pinned_performance_layout(&draft, &reversed_pins, bounds)?;
+    let keyed_by_descriptor = reversed_layout
+        .entries
+        .iter()
+        .map(|entry| entry.key.as_str())
+        .collect::<Vec<_>>()
+        == ["glide.time", "filter1.cutoff", "macro1"];
+    track(&before.clone(), revision);
+
+    let dup = vec![
+        "macro1".to_owned(),
+        "macro1".to_owned(),
+        "glide.time".to_owned(),
+    ];
+    let dup_layout = pinned_performance_layout(&draft, &dup, bounds)?;
+    let duplicates_collapse = dup_layout.entries.len() == 2
+        && dup_layout.entries[0].key == "macro1"
+        && dup_layout.entries[0].order == 0
+        && dup_layout.entries[1].order == 2;
+
+    let invalid_keys_rejected =
+        pinned_performance_layout(&draft, &["not.a.key".to_owned()], bounds).is_err();
+    let matrix_keys_rejected =
+        pinned_performance_layout(&draft, &["matrix.1.depth".to_owned()], bounds).is_err();
+    let choice_keys_rejected =
+        pinned_performance_layout(&draft, &["filter1.mode".to_owned()], bounds).is_err()
+            && invalid_keys_rejected;
+
+    // Bank change invalidation: the same pin list against a different patch
+    // invalidates the derived layout.
+    let other = Draft::new(target, json!({"version":1,"set":{"filter1.cutoff":0.5}}))?;
+    let bank_change_invalidates = !pinned_performance_layout_current(&layout, &other);
+
+    // Same patch reload stays current, and scalar edits within the patch do
+    // not invalidate because the pins key descriptor identity, not data.
+    let same = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let same_patch_stays_current = pinned_performance_layout_current(&layout, &same);
+    let mut edited = Draft::new(target, json!({"version":1,"set":{}}))?;
+    edited.set_plain("macro1", 0.5)?;
+    let scalar_edit_stays_current = pinned_performance_layout_current(&layout, &edited);
+
+    let accessibility_explicit = layout
+        .accessibility_text
+        .contains("invalidate after bank changes")
+        && layout
+            .entries
+            .iter()
+            .all(|entry| entry.accessibility_label.contains('·'));
+    track(&before, revision);
+
+    Ok(PinnedPerformanceVectorReport {
+        case_count: 10,
+        pin_order_deterministic,
+        keyed_by_descriptor: keyed_by_descriptor && choice_keys_rejected,
+        duplicates_collapse,
+        invalid_keys_rejected,
+        matrix_keys_rejected,
+        bank_change_invalidates,
+        same_patch_stays_current,
+        scalar_edit_stays_current,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "pinned performance controls are keyed by canonical continuous scalar descriptors in deterministic host pin order with duplicates collapsing to first position, invalid and matrix keys reject explicitly, layouts carry the patch identity they were derived against and invalidate after bank changes while scalar edits within the same patch stay current, and derivation never mutates the patch",
+        layout_text: layout.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for numerical precision labels.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MeasurePrecisionVectorReport {

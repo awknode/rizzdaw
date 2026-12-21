@@ -3872,6 +3872,23 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn pinned_performance_vectors_cover_order_keying_invalidation_and_nonmutation() {
+    let report = crate::forge::vectors::validate_pinned_performance_vectors(target()).unwrap();
+    assert_eq!(report.case_count, 10);
+    assert!(report.pin_order_deterministic);
+    assert!(report.keyed_by_descriptor);
+    assert!(report.duplicates_collapse);
+    assert!(report.invalid_keys_rejected);
+    assert!(report.matrix_keys_rejected);
+    assert!(report.bank_change_invalidates);
+    assert!(report.same_patch_stays_current);
+    assert!(report.scalar_edit_stays_current);
+    assert!(report.views_nonmutating);
+    assert!(report.accessibility_explicit);
+    assert!(report.contract.contains("invalidate after bank changes"));
+}
+
+#[test]
 fn measure_precision_vectors_cover_sub_ms_near_zero_and_integration() {
     let report = crate::forge::vectors::validate_measure_precision_vectors().unwrap();
     assert_eq!(report.case_count, 11);
