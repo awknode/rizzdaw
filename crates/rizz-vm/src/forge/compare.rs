@@ -289,6 +289,235 @@ impl DraftCompare {
     }
 }
 
+/// Whether the loaded-vs-draft difference list has edits or the patch is
+/// clean. A filtered view with zero matches is still `Edited` when unfiltered
+/// edits exist; the match count carries the filter outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PatchDiffState {
+    Clean,
+    Edited,
+}
+
+/// One edited control in canonical registry order. Values are effective
+/// patch values: when a side carries no explicit override, the wire and text
+/// are the implicit descriptor default and the matching `_explicit` flag is
+/// false. Physical values are canonical denormalized units for continuous
+/// controls, the integer itself for integer controls, and absent for
+/// choice/boolean controls whose wire already is the physical identity.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PatchDiffRowView {
+    pub key: &'static str,
+    pub section_title: &'static str,
+    pub section_caption: &'static str,
+    pub old_wire: serde_json::Value,
+    pub new_wire: serde_json::Value,
+    pub old_explicit: bool,
+    pub new_explicit: bool,
+    pub old_physical: Option<f64>,
+    pub new_physical: Option<f64>,
+    pub old_text: String,
+    pub new_text: String,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
+/// Rows of one canonical control section in stable `ControlSection::ALL`
+/// order. Empty-after-filter sections are omitted entirely so hosts never
+/// render hollow group headers.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PatchDiffGroupView {
+    pub section_title: &'static str,
+    pub section_caption: &'static str,
+    pub row_count: usize,
+    pub rows: Vec<PatchDiffRowView>,
+}
+
+/// Filterable, section-grouped loaded-vs-edited control difference list.
+/// Read-only inspection: building the view never mutates the draft. Matrix
+/// route slots and LFO rate-pattern objects are audible patch topology but
+/// are not control rows; compare-mode count evidence covers them and hosts
+/// must not expect them here.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PatchDiffView {
+    pub state: PatchDiffState,
+    pub query: String,
+    pub total_edits: usize,
+    pub matched_edits: usize,
+    pub group_count: usize,
+    pub groups: Vec<PatchDiffGroupView>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+const PATCH_DIFF_QUERY_LIMIT: usize = 256;
+
+fn patch_diff_side_text(explicit: bool, readout: String) -> String {
+    if explicit {
+        readout
+    } else {
+        format!("{readout} (default)")
+    }
+}
+
+/// Build the filterable grouped difference list. `query` is host-supplied
+/// raw text: trimmed, then matched case-insensitively as a substring of the
+/// canonical key, the concise section title or the spoken section caption.
+/// Empty query matches every edited control.
+pub fn patch_diff_view(
+    draft: &Draft,
+    query: &str,
+    bounds: super::control::LogicalRect,
+) -> Result<PatchDiffView, String> {
+    let query = query.trim();
+    if query.len() > PATCH_DIFF_QUERY_LIMIT {
+        return Err(format!(
+            "Forge patch diff query must be at most {PATCH_DIFF_QUERY_LIMIT} characters"
+        ));
+    }
+    let needle = query.to_lowercase();
+    let matches = |key: &str, title: &str, caption: &str| {
+        needle.is_empty()
+            || key.to_lowercase().contains(&needle)
+            || title.to_lowercase().contains(&needle)
+            || caption.to_lowercase().contains(&needle)
+    };
+    let original = Draft::new(draft.target(), draft.original().clone())?;
+    let mut rows = Vec::new();
+    for descriptor in &DESCRIPTORS {
+        if descriptor.key.starts_with("matrix.") {
+            continue;
+        }
+        let Some(section) = super::control::control_section(descriptor.key) else {
+            continue;
+        };
+        let Some(loaded) = ScalarControl::bind(&original, descriptor.key) else {
+            continue;
+        };
+        let Some(current) = ScalarControl::bind(draft, descriptor.key) else {
+            continue;
+        };
+        if loaded.value() == current.value() {
+            continue;
+        }
+        let old_explicit = draft.original()["set"].get(descriptor.key).is_some();
+        let new_explicit = draft.patch()["set"].get(descriptor.key).is_some();
+        let old_text = loaded.readout();
+        let new_text = current.readout();
+        let old_side = patch_diff_side_text(old_explicit, old_text.clone());
+        let new_side = patch_diff_side_text(new_explicit, new_text.clone());
+        rows.push(PatchDiffRowView {
+            key: descriptor.key,
+            section_title: section.title(),
+            section_caption: section.accessibility_caption(),
+            old_wire: loaded.value().clone(),
+            new_wire: current.value().clone(),
+            old_explicit,
+            new_explicit,
+            old_physical: physical_diff_value(descriptor, loaded.value()),
+            new_physical: physical_diff_value(descriptor, current.value()),
+            old_text: old_text.clone(),
+            new_text: new_text.clone(),
+            text: format!("{} · {old_side} → {new_side}", descriptor.key),
+            accessibility_text: format!(
+                "{} · {} changed from {old_side} to {new_side}",
+                section.accessibility_caption(),
+                descriptor.key
+            ),
+        });
+    }
+    let total_edits = rows.len();
+    // Groups emit in stable `ControlSection::ALL` order regardless of where
+    // the first edited key of a section happens to sit in the registry.
+    let mut groups: Vec<PatchDiffGroupView> = Vec::new();
+    for section in super::control::ControlSection::ALL {
+        let section_rows: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                super::control::control_section(row.key) == Some(section)
+                    && matches(row.key, row.section_title, row.section_caption)
+            })
+            .cloned()
+            .collect();
+        if !section_rows.is_empty() {
+            groups.push(PatchDiffGroupView {
+                section_title: section.title(),
+                section_caption: section.accessibility_caption(),
+                row_count: section_rows.len(),
+                rows: section_rows,
+            });
+        }
+    }
+    let matched_edits = groups.iter().map(|group| group.rows.len()).sum();
+    let state = if total_edits == 0 {
+        PatchDiffState::Clean
+    } else {
+        PatchDiffState::Edited
+    };
+    let text = match state {
+        PatchDiffState::Clean => "patch clean · no edited controls".to_owned(),
+        PatchDiffState::Edited if needle.is_empty() => {
+            format!("{total_edits} edited controls")
+        }
+        PatchDiffState::Edited => {
+            format!("{matched_edits} of {total_edits} edited controls match `{query}`")
+        }
+    };
+    let accessibility_text = match state {
+        PatchDiffState::Clean => {
+            "No edited controls: the draft matches the loaded patch. This inspection is read-only and does not modify the patch.".to_owned()
+        }
+        PatchDiffState::Edited => {
+            let group_summary = groups
+                .iter()
+                .map(|group| format!("{} in {}", group.rows.len(), group.section_caption))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let filter_sentence = if needle.is_empty() {
+                String::new()
+            } else if matched_edits == 0 {
+                format!(" No edited controls match the filter `{query}`; {total_edits} edits exist unfiltered.")
+            } else {
+                format!(" Filtered by `{query}`.")
+            };
+            let listing = if matched_edits == 0 {
+                String::new()
+            } else {
+                format!(" Groups: {group_summary}.")
+            };
+            format!(
+                "{total_edits} edited controls differ from the loaded patch.{filter_sentence}{listing} Values marked default are implicit descriptor defaults without an explicit override. Matrix routes and rate patterns are not control rows and are not listed here. This inspection is read-only and does not modify the patch."
+            )
+        }
+    };
+    Ok(PatchDiffView {
+        state,
+        query: query.to_owned(),
+        total_edits,
+        matched_edits,
+        group_count: groups.len(),
+        groups,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
+
+fn physical_diff_value(
+    descriptor: &'static rizz_dsp::forge::params::Descriptor,
+    wire: &serde_json::Value,
+) -> Option<f64> {
+    use rizz_dsp::forge::params::Taper;
+    match descriptor.taper {
+        rizz_dsp::forge::params::Taper::Linear | rizz_dsp::forge::params::Taper::Log => {
+            wire.as_f64().and_then(|x| descriptor.denormalize(x))
+        }
+        Taper::Integer => wire.as_f64(),
+        Taper::Choice(_) => None,
+    }
+}
+
 fn rate_patterns_semantically_equal(
     loaded: Option<&serde_json::Value>,
     draft: Option<&serde_json::Value>,

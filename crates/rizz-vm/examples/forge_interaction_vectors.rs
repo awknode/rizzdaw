@@ -149,6 +149,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let patch_diff = match vectors::validate_patch_diff_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -261,6 +268,7 @@ fn main() {
             "audition_touch": audition_touch,
             "keybed": keybed,
             "draft_compare": draft_compare,
+            "patch_diff": patch_diff,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
