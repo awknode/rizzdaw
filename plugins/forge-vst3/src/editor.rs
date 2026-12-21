@@ -38,8 +38,8 @@ use rizz_vm::forge::{
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleDirection,
         LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateDisplayKind, LfoRateDisplayView,
-        LfoRateIncrementView, LfoSectionView, LfoSyncFitDivisionRelation, LfoSyncFitView,
-        LfoSyncPreviewState,
+        LfoRateIncrementView, LfoSectionView, LfoSyncFitDivisionRelation, LfoSyncFitPairPreview,
+        LfoSyncFitPairRequest, LfoSyncFitPairState, LfoSyncFitView, LfoSyncPreviewState,
         LfoSyncRatioState, LfoSyncRatioView, LfoSyncToFreeConversion, LfoSyncToFreeConversionView,
         LfoTransportState, lfo_choice_cycle_view, lfo_section_required_height,
         lfo_section_tempo_unavailable, lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_view,
@@ -650,6 +650,7 @@ enum BrowserPress {
 struct SyncFitEntryState {
     lfo: usize,
     query: Option<LfoSyncFitView>,
+    pair_query: Option<LfoSyncFitPairPreview>,
     selected: Option<LfoSyncFitDivisionRelation>,
 }
 
@@ -2460,6 +2461,7 @@ impl EditorView {
                     sync_fit: Some(SyncFitEntryState {
                         lfo,
                         query: None,
+                        pair_query: None,
                         selected: None,
                     }),
                 });
@@ -2558,12 +2560,7 @@ impl EditorView {
         Ok(value)
     }
 
-    fn parse_sync_fit_entry_text(text: &str) -> Result<(u64, u64, u64), String> {
-        let trimmed = text.trim();
-        let Some((cycles, span)) = trimmed.split_once(" in ") else {
-            return Err("use '<cycles> in <beats>', for example '4 in 1' or '3 in 1/2'".into());
-        };
-        let cycles = Self::parse_sync_fit_positive_integer(cycles, "cycle count")?;
+    fn parse_sync_fit_span_text(span: &str) -> Result<(u64, u64), String> {
         if span.split('/').count() > 2 {
             return Err("sync fit beat span must be an integer or exact numerator/denominator".into());
         }
@@ -2580,7 +2577,82 @@ impl EditorView {
         if span.trim().is_empty() {
             return Err("sync fit beat span must be positive".into());
         }
+        Ok((numerator, denominator))
+    }
+
+    fn parse_sync_fit_entry_text(text: &str) -> Result<(u64, u64, u64), String> {
+        let trimmed = text.trim();
+        let Some((cycles, span)) = trimmed.split_once(" in ") else {
+            return Err("use '<cycles> in <beats>', for example '4 in 1' or '3 in 1/2'".into());
+        };
+        let cycles = Self::parse_sync_fit_positive_integer(cycles, "cycle count")?;
+        let (numerator, denominator) = Self::parse_sync_fit_span_text(span)?;
         Ok((cycles, numerator, denominator))
+    }
+
+    fn parse_sync_fit_pair_lfo(text: &str) -> Result<usize, String> {
+        let Some(number) = text
+            .strip_prefix('l')
+            .or_else(|| text.strip_prefix('L'))
+            .and_then(|suffix| suffix.parse::<usize>().ok())
+        else {
+            return Err("sync pair LFO names must be l1 through l4".into());
+        };
+        if !(1..=4).contains(&number) {
+            return Err("sync pair LFO names must be l1 through l4".into());
+        }
+        Ok(number)
+    }
+
+    /// Parse the host-owned paired syntax `l1 4 + l2 8 in 1`. The plus token
+    /// may be omitted (`l1 4 l2 8 in 1`); explicit LFO names are required so
+    /// activation cannot depend on ambiguous focus identity.
+    fn parse_sync_fit_pair_entry_text(
+        text: &str,
+    ) -> Result<Option<LfoSyncFitPairRequest>, String> {
+        let trimmed = text.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if !(lower.starts_with('l') || trimmed.contains('+')) {
+            return Ok(None);
+        }
+        let tokens = trimmed.split_whitespace().collect::<Vec<_>>();
+        let (lfo_a_text, cycles_a_text, lfo_b_text, cycles_b_text, in_text, span_text) =
+            match tokens.as_slice() {
+                [a, cycles_a, "+", b, cycles_b, in_text, span] => {
+                    (*a, *cycles_a, *b, *cycles_b, *in_text, *span)
+                }
+                [a, cycles_a, b, cycles_b, in_text, span] => {
+                    (*a, *cycles_a, *b, *cycles_b, *in_text, *span)
+                }
+                _ => {
+                    return Err(
+                        "use '<lfo> <cycles> + <lfo> <cycles> in <beats>', for example 'l1 4 + l2 8 in 1'"
+                            .into(),
+                    )
+                }
+            };
+        if !in_text.eq_ignore_ascii_case("in") {
+            return Err(
+                "use '<lfo> <cycles> + <lfo> <cycles> in <beats>', for example 'l1 4 + l2 8 in 1'"
+                    .into(),
+            );
+        }
+        let lfo_a = Self::parse_sync_fit_pair_lfo(lfo_a_text)?;
+        let lfo_b = Self::parse_sync_fit_pair_lfo(lfo_b_text)?;
+        let requested_cycles_a =
+            Self::parse_sync_fit_positive_integer(cycles_a_text, "first cycle count")?;
+        let requested_cycles_b =
+            Self::parse_sync_fit_positive_integer(cycles_b_text, "second cycle count")?;
+        let (span_beats_numerator, span_beats_denominator) =
+            Self::parse_sync_fit_span_text(span_text)?;
+        Ok(Some(LfoSyncFitPairRequest {
+            lfo_a,
+            requested_cycles_a,
+            lfo_b,
+            requested_cycles_b,
+            span_beats_numerator,
+            span_beats_denominator,
+        }))
     }
 
     fn sync_fit_status_text(
@@ -2615,6 +2687,37 @@ impl EditorView {
         text
     }
 
+    fn sync_fit_pair_status_text(preview: &LfoSyncFitPairPreview) -> String {
+        if preview.state == LfoSyncFitPairState::ExactPair {
+            return format!("{} · Enter commits", preview.text);
+        }
+        let mut text = "no exact pair · partial application refused".to_owned();
+        for (lfo, fit) in [
+            (preview.lfo_a, &preview.first),
+            (preview.lfo_b, &preview.second),
+        ] {
+            if let Some(exact) = fit.exact.as_ref() {
+                text.push_str(&format!(" · L{lfo} exact {}", exact.division));
+            } else {
+                text.push_str(&format!(" · L{lfo} no fit"));
+                if let Some(shorter) = fit.shorter_faster.as_ref() {
+                    text.push_str(&format!(
+                        " faster {} ({})",
+                        shorter.division, shorter.cycles_in_span_text
+                    ));
+                }
+                if let Some(longer) = fit.longer_slower.as_ref() {
+                    text.push_str(&format!(
+                        " slower {} ({})",
+                        longer.division, longer.cycles_in_span_text
+                    ));
+                }
+            }
+        }
+        text.push_str(" · no write");
+        text
+    }
+
     fn update_exact_entry_error(control_index: usize, error: String, state: &mut EditorViewState) {
         if state
             .exact_entry
@@ -2635,6 +2738,76 @@ impl EditorView {
         };
         if self.scalar.lock().unwrap().structural_sequence() != entry.structural_sequence {
             set_error("sync fit is stale because host state changed; reopen the entry".into());
+            self.refresh_visual();
+            return false;
+        }
+
+        let pair_request = match Self::parse_sync_fit_pair_entry_text(&entry.text) {
+            Ok(request) => request,
+            Err(error) => {
+                set_error(error);
+                self.refresh_visual();
+                return false;
+            }
+        };
+        if let Some(request) = pair_request {
+            if let Some(preview) = fit.pair_query.clone() {
+                let committed = self
+                    .scalar
+                    .lock()
+                    .unwrap()
+                    .commit_lfo_sync_fit_pair(&preview);
+                match committed {
+                    Ok(_) => {
+                        let mut state = self.state.lock().unwrap();
+                        if state
+                            .exact_entry
+                            .as_ref()
+                            .is_some_and(|active| active.control_index == entry.control_index)
+                        {
+                            state.exact_entry = None;
+                        }
+                    }
+                    Err(error) => {
+                        set_error(error);
+                        self.refresh_visual();
+                        return false;
+                    }
+                }
+                self.refresh_visual();
+                self.sync_browser_keyboard_focus();
+                return true;
+            }
+            let captured = self
+                .scalar
+                .lock()
+                .unwrap()
+                .capture_lfo_sync_fit_pair(request);
+            let preview = match captured {
+                Ok(preview) => preview,
+                Err(error) => {
+                    set_error(error);
+                    self.refresh_visual();
+                    return false;
+                }
+            };
+            let status = Self::sync_fit_pair_status_text(&preview);
+            {
+                let mut state = self.state.lock().unwrap();
+                if state
+                    .exact_entry
+                    .as_ref()
+                    .is_some_and(|active| active.control_index == entry.control_index)
+                {
+                    let active = state.exact_entry.as_mut().unwrap();
+                    active.error = Some(status);
+                    if let Some(active_fit) = active.sync_fit.as_mut() {
+                        active_fit.query = None;
+                        active_fit.pair_query = Some(preview);
+                        active_fit.selected = None;
+                    }
+                }
+            }
             self.refresh_visual();
             return false;
         }
@@ -2901,6 +3074,7 @@ impl EditorView {
                     entry.error = None;
                     if let Some(fit) = entry.sync_fit.as_mut() {
                         fit.query = None;
+                        fit.pair_query = None;
                         fit.selected = None;
                     }
                 }
@@ -2918,6 +3092,7 @@ impl EditorView {
                     entry.error = None;
                     if let Some(fit) = entry.sync_fit.as_mut() {
                         fit.query = None;
+                        fit.pair_query = None;
                         fit.selected = None;
                     }
                 }
@@ -2968,6 +3143,7 @@ impl EditorView {
                 let mut changed = false;
                 if let Some(entry) = state.exact_entry.as_mut()
                     && let Some(fit) = entry.sync_fit.as_mut()
+                    && fit.pair_query.is_none()
                     && fit.query.as_ref().is_some_and(|query| query.exact.is_none())
                 {
                     let query = fit.query.clone().unwrap();
@@ -3002,6 +3178,7 @@ impl EditorView {
                 entry.error = None;
                 if let Some(fit) = entry.sync_fit.as_mut() {
                     fit.query = None;
+                    fit.pair_query = None;
                     fit.selected = None;
                 }
             }
@@ -12846,6 +13023,23 @@ impl EditorView {
                 entry.sync_fit.as_ref().map(|fit| {
                     (fit.lfo, fit.query.clone(), fit.selected)
                 })
+            })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_sync_fit_pair_entry_state(
+        &self,
+    ) -> Option<(usize, Option<LfoSyncFitPairPreview>)> {
+        self.state
+            .lock()
+            .unwrap()
+            .exact_entry
+            .as_ref()
+            .and_then(|entry| {
+                entry
+                    .sync_fit
+                    .as_ref()
+                    .map(|fit| (fit.lfo, fit.pair_query.clone()))
             })
     }
 

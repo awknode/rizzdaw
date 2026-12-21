@@ -2779,6 +2779,45 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
             .sync_preview_contract
             .contains("longer/slower division")
     );
+    assert_eq!(report.sync_fit.case_count, 12);
+    assert!(report.sync_fit.cases_exact);
+    assert!(report.sync_fit.exact_matches_exact);
+    assert!(report.sync_fit.no_match_explicit);
+    assert!(report.sync_fit.adjacent_alternatives_exact);
+    assert!(report.sync_fit.invalid_inputs_rejected);
+    assert!(report.sync_fit.wires_exposed_without_application);
+    assert_eq!(report.sync_fit_pair.capture_case_count, 15);
+    assert_eq!(report.sync_fit_pair.mutation_case_count, 10);
+    assert!(report.sync_fit_pair.capture_cases_exact);
+    assert!(report.sync_fit_pair.mutation_cases_exact);
+    assert!(report.sync_fit_pair.exact_pairs_exact);
+    assert!(report.sync_fit_pair.shortest_common_repeat_exact);
+    assert!(report.sync_fit_pair.fractional_span_exact);
+    assert!(report.sync_fit_pair.no_match_pair_explicit);
+    assert!(report.sync_fit_pair.invalid_inputs_rejected);
+    assert!(report.sync_fit_pair.captures_nonmutating);
+    assert!(report.sync_fit_pair.atomic_commit_exact);
+    assert!(report.sync_fit_pair.nonfirst_commit_exact);
+    assert!(report.sync_fit_pair.commit_noop_exact);
+    assert!(report.sync_fit_pair.stale_rechecks_exact);
+    assert!(report.sync_fit_pair.unrelated_edit_not_stale);
+    assert!(report.sync_fit_pair.incompatible_target_nonmutating);
+    assert!(report.sync_fit_pair.partial_application_refused);
+    assert!(report.sync_fit_pair.repeat_commit_stale_nonmutating);
+    assert!(report.sync_fit_pair.accessibility_explicit);
+    assert_eq!(
+        report.sync_fit_pair.capture_cases[0]
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.common_repeat.as_ref())
+            .map(|repeat| repeat.ticks),
+        Some(240)
+    );
+    assert!(
+        report
+            .sync_fit_pair_contract
+            .contains("leaving fine unchanged")
+    );
     assert_eq!(report.period_entry_case_count, 13);
     assert!(report.period_entry_cases_exact);
     assert!(report.period_entry_reciprocal_range_explicit);

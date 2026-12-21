@@ -21562,6 +21562,84 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let lfo_sync_fit_pair = validate_lfo_sync_fit_pair_contract();
+        assert!(
+            lfo_sync_fit_pair.mounted_sync_control_exact
+                && lfo_sync_fit_pair.pair_capture_nonmutating_exact
+                && lfo_sync_fit_pair.exact_pair_preview_exact
+                && lfo_sync_fit_pair.common_repeat_display_exact
+                && lfo_sync_fit_pair.exact_commit_atomic_restart_exact
+                && lfo_sync_fit_pair.host_identity_commit_exact
+                && lfo_sync_fit_pair.state_reload_exact
+                && lfo_sync_fit_pair.partial_match_preview_exact
+                && lfo_sync_fit_pair.partial_match_rejection_nonmutating_exact
+                && lfo_sync_fit_pair.invalid_entries_nonmutation_exact
+                && lfo_sync_fit_pair.rate_pattern_capture_rejection_exact
+                && lfo_sync_fit_pair.stale_revision_rejection_exact
+                && lfo_sync_fit_pair.stale_revision_nonmutation_exact
+                && lfo_sync_fit_pair.automation_ids_unchanged_exact
+                && lfo_sync_fit_pair.host_parameter_event_count == 0,
+            "report LFO paired synchronized fit case failed: {lfo_sync_fit_pair:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "lfo_sync_fit_pair_host_contract",
+            "queue_item": "PL-PAIRFIT-101",
+            "interface_input": "IF-FITPAIR-66 carried by PL-PAIRFIT input D",
+            "interface_pin": "4dd3f33ce1cc75e69d46f9826a9abf287bc778de",
+            "input_d_pin": "7644c5b233cc7f30868f865459d76fe93fe03f4c",
+            "consumable_vm_tree": "c4e5f2ba89564be68c0cf2bb2319a3331754e436",
+            "fitpair_vm_tree": "86b8d39e7afd67dca21518822d5d5e52568845dd",
+            "vectors_sha256": "36975783763fe4681b450430753074fdd64c4fed5ea830109c4accad71a2b8fd",
+            "production_sync_fit_pair_block_sha256": "4366f9749a241f26f4db1564710dab2542682d2e7412aa27566d6d06f1cbdd35",
+            "sync_fit_pair_vector_block_sha256": "6ef462a54e0c745551f45f0821560e7a19083766c6bd9d95cf860dea7340733b",
+            "sync_fit_pair_vector_object_sha256": "5ed2058020ed6b1372f1672bacd2dda2c4d3fce86ce3607f960270aa0482359e",
+            "sync_fit_pair_blocks_match_input_d": true,
+            "shared_consumption": "selective exact paired synchronized-fit production and 15-capture/10-mutation vector blocks are consumed byte-exactly from input D; the unrelated IF-CUTOFFNOTE cutoff-pitch display scope and evidence-only reference UI remain unconsumed",
+            "mounted_sync_control_exact": lfo_sync_fit_pair.mounted_sync_control_exact,
+            "pair_capture_nonmutating_exact": lfo_sync_fit_pair.pair_capture_nonmutating_exact,
+            "exact_pair_preview_exact": lfo_sync_fit_pair.exact_pair_preview_exact,
+            "common_repeat_display_exact": lfo_sync_fit_pair.common_repeat_display_exact,
+            "exact_commit_atomic_restart_exact": lfo_sync_fit_pair.exact_commit_atomic_restart_exact,
+            "host_identity_commit_exact": lfo_sync_fit_pair.host_identity_commit_exact,
+            "state_reload_exact": lfo_sync_fit_pair.state_reload_exact,
+            "partial_match_preview_exact": lfo_sync_fit_pair.partial_match_preview_exact,
+            "partial_match_rejection_nonmutating_exact": lfo_sync_fit_pair.partial_match_rejection_nonmutating_exact,
+            "invalid_entries_nonmutation_exact": lfo_sync_fit_pair.invalid_entries_nonmutation_exact,
+            "rate_pattern_capture_rejection_exact": lfo_sync_fit_pair.rate_pattern_capture_rejection_exact,
+            "stale_revision_rejection_exact": lfo_sync_fit_pair.stale_revision_rejection_exact,
+            "stale_revision_nonmutation_exact": lfo_sync_fit_pair.stale_revision_nonmutation_exact,
+            "automation_ids_unchanged_exact": lfo_sync_fit_pair.automation_ids_unchanged_exact,
+            "host_parameter_event_count": lfo_sync_fit_pair.host_parameter_event_count,
+            "fixtures": {
+                "exact_pair": "l1 4 + l2 8 in 1 -> L1 1/16 and L2 1/32",
+                "common_repeat": "240 canonical ticks · 1/4 beats · L1 1 cycle · L2 2 cycles",
+                "partial_match": "l1 5 + l2 4 in 1 leaves exact L2 unapplied because L1 has no exact division",
+                "rate_pattern": "an active LFO2 structural rate pattern rejects paired capture before either side is written",
+                "stale_revision": "captured exact pair plus a structural LFO revision rejects before activation with neither side rewritten",
+                "division_a": lfo_sync_fit_pair.division_a,
+                "division_b": lfo_sync_fit_pair.division_b,
+                "repeat_ticks": lfo_sync_fit_pair.repeat_ticks
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the actual native VST3 host extends the synchronized-division fit overlay with explicit host-owned pair syntax 'l1 4 + l2 8 in 1', captures the shared paired fit nonmutatingly on the first activation, displays the exact common repeat and divisions plus read-only exact/adjacent alternatives, requires a second explicit activation to commit, uses the shared commit-control view for current enabled/error state before activation, writes both explicitly named LFO sync identities atomically through one local structural transaction, rejects partial matches without applying the exact side, rejects malformed input and structural staleness before publication, round-trips the committed state exactly, preserves the 14 append-only host automation IDs and emits no host parameter begin/perform/end events for these structural LFO division edits",
+            "passed": lfo_sync_fit_pair.mounted_sync_control_exact
+                && lfo_sync_fit_pair.pair_capture_nonmutating_exact
+                && lfo_sync_fit_pair.exact_pair_preview_exact
+                && lfo_sync_fit_pair.common_repeat_display_exact
+                && lfo_sync_fit_pair.exact_commit_atomic_restart_exact
+                && lfo_sync_fit_pair.host_identity_commit_exact
+                && lfo_sync_fit_pair.state_reload_exact
+                && lfo_sync_fit_pair.partial_match_preview_exact
+                && lfo_sync_fit_pair.partial_match_rejection_nonmutating_exact
+                && lfo_sync_fit_pair.invalid_entries_nonmutation_exact
+                && lfo_sync_fit_pair.rate_pattern_capture_rejection_exact
+                && lfo_sync_fit_pair.stale_revision_rejection_exact
+                && lfo_sync_fit_pair.stale_revision_nonmutation_exact
+                && lfo_sync_fit_pair.automation_ids_unchanged_exact
+                && lfo_sync_fit_pair.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let lfo_period = validate_lfo_period_entry_contract();
         assert!(
             lfo_period.mounted_free_control_exact
@@ -27426,6 +27504,28 @@ struct LfoSyncFitValidation {
 }
 
 #[derive(Debug)]
+struct LfoSyncFitPairValidation {
+    mounted_sync_control_exact: bool,
+    pair_capture_nonmutating_exact: bool,
+    exact_pair_preview_exact: bool,
+    common_repeat_display_exact: bool,
+    exact_commit_atomic_restart_exact: bool,
+    host_identity_commit_exact: bool,
+    state_reload_exact: bool,
+    partial_match_preview_exact: bool,
+    partial_match_rejection_nonmutating_exact: bool,
+    invalid_entries_nonmutation_exact: bool,
+    rate_pattern_capture_rejection_exact: bool,
+    stale_revision_rejection_exact: bool,
+    stale_revision_nonmutation_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    division_a: Option<String>,
+    division_b: Option<String>,
+    repeat_ticks: Option<u64>,
+}
+
+#[derive(Debug)]
 struct LfoPeriodEntryValidation {
     mounted_free_control_exact: bool,
     exact_control_connected_exact: bool,
@@ -29926,6 +30026,436 @@ fn editor_lfo_sync_fit_host_contract() {
             && validation.automation_ids_unchanged_exact
             && validation.host_parameter_event_count == 0,
         "LFO synchronized division fit validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_lfo_sync_fit_pair_contract() -> LfoSyncFitPairValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_lfo_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("lfo1.sync", "1/4");
+        view.test_process_visual_timer();
+
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let patch_choice = |key: &str| {
+            serde_json::from_str::<serde_json::Value>(&patch_json())
+                .ok()?
+                .get("set")
+                .and_then(|set| set.get(key))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        let host_parameter_events =
+            |events: &[(u8, ParamID, f64)]| events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let restart_only = |events: &[(u8, ParamID, f64)]| {
+            events == [(3, 0, f64::from(RestartFlags_::kParamValuesChanged))]
+        };
+        let restore_patch_values = |values: &[(&str, serde_json::Value)]| {
+            let saved = save_state_bytes(&rig.component);
+            let mut state: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+            let mut patch: serde_json::Value =
+                serde_json::from_str(state["patch"].as_str().unwrap()).unwrap();
+            for (key, value) in values {
+                patch["set"][*key] = value.clone();
+            }
+            state["patch"] = serde_json::Value::String(patch.to_string());
+            assert_eq!(
+                restore_state_bytes(&rig.component, &serde_json::to_vec(&state).unwrap()),
+                kResultOk
+            );
+        };
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_count_before = edit.getParameterCount();
+        let automation_ids_before_exact = PARAM_IDS == exact_automation_ids;
+        let mut host_parameter_event_count = 0usize;
+
+        let sync_choice_center = || {
+            view.test_lfo_geometry()
+                .choice_centers
+                .get(1)
+                .copied()
+                .expect("sync division choice must be mounted")
+        };
+        let ctrl_click_sync = |view: &crate::editor::EditorView| {
+            let center = sync_choice_center();
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: center.x.round() as i32,
+                y: center.y.round() as i32,
+                button: 1,
+                state: 4,
+            });
+        };
+        let type_text = |text: &str| {
+            for character in text.chars() {
+                assert_eq!(
+                    view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                    kResultOk
+                );
+            }
+        };
+
+        let geometry = view.test_lfo_geometry();
+        let mounted_sync_control_exact = geometry.choice_centers.len() >= 2
+            && geometry
+                .rate_display
+                .as_ref()
+                .is_some_and(|display| {
+                    display.kind == rizz_vm::forge::lfo::LfoRateDisplayKind::FixedDivision
+                });
+
+        ctrl_click_sync(&view);
+        type_text("l1 4 + l2 8 in 1");
+        let exact_opening_patch = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let capture_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&capture_events);
+        let pair_capture = view.test_sync_fit_pair_entry_state();
+        let pair_entry = view.test_exact_entry_state();
+        let exact_pair_preview_exact = pair_capture.as_ref().is_some_and(|(_, preview)| {
+            preview.as_ref().is_some_and(|preview| {
+                preview.state == rizz_vm::forge::lfo::LfoSyncFitPairState::ExactPair
+                    && preview.lfo_a == 1
+                    && preview.lfo_b == 2
+                    && preview.first.exact.as_ref().is_some_and(|division| {
+                        division.division == "1/16" && division.wire.as_str() == Some("1/16")
+                    })
+                    && preview.second.exact.as_ref().is_some_and(|division| {
+                        division.division == "1/32" && division.wire.as_str() == Some("1/32")
+                    })
+                    && preview.target_sync_wire_a.as_ref().and_then(serde_json::Value::as_str)
+                        == Some("1/16")
+                    && preview.target_sync_wire_b.as_ref().and_then(serde_json::Value::as_str)
+                        == Some("1/32")
+                    && preview.common_repeat.as_ref().is_some_and(|repeat| {
+                        repeat.ticks == 240
+                            && repeat.beats_text == "1/4"
+                            && repeat.cycles_a == 1
+                            && repeat.cycles_b == 2
+                    })
+            })
+        });
+        let common_repeat_display_exact = pair_entry
+            .as_ref()
+            .and_then(|(_, _, error)| error.as_ref())
+            .is_some_and(|error| {
+                error.contains("sync pair L1 1/16")
+                    && error.contains("L2 1/32")
+                    && error.contains("repeat 240")
+                    && error.contains("Enter commits")
+            })
+            && view.test_paint_has_text("repeat 240");
+        let pair_capture_nonmutating_exact = capture_events.is_empty()
+            && patch_json() == exact_opening_patch
+            && patch_choice("lfo1.sync").as_deref() == Some("1/4")
+            && patch_choice("lfo2.sync").is_none();
+        assert!(
+            exact_pair_preview_exact && common_repeat_display_exact && pair_capture_nonmutating_exact,
+            "paired exact capture must display the common repeat without writing: entry={pair_entry:?} pair={pair_capture:?}"
+        );
+
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        let commit_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&commit_events);
+        let division_a = patch_choice("lfo1.sync");
+        let division_b = patch_choice("lfo2.sync");
+        let repeat_ticks = pair_capture
+            .as_ref()
+            .and_then(|(_, preview)| preview.as_ref())
+            .and_then(|preview| preview.common_repeat.as_ref())
+            .map(|repeat| repeat.ticks);
+        let exact_commit_atomic_restart_exact = restart_only(&commit_events)
+            && view.test_exact_entry_state().is_none();
+        let host_identity_commit_exact = division_a.as_deref() == Some("1/16")
+            && division_b.as_deref() == Some("1/32");
+        assert!(
+            exact_commit_atomic_restart_exact && host_identity_commit_exact,
+            "paired exact activation must write both explicit host identities atomically: events={commit_events:?} patch={}",
+            patch_json()
+        );
+
+        let state_committed = save_state_bytes(&rig.component);
+        let patch_committed = patch_json();
+        edit_scalar("lfo1.sync", "1/8");
+        edit_scalar("lfo2.sync", "1/16");
+        assert_ne!(patch_json(), patch_committed);
+        assert_eq!(restore_state_bytes(&rig.component, &state_committed), kResultOk);
+        let state_reload_exact = patch_json() == patch_committed
+            && patch_choice("lfo1.sync").as_deref() == Some("1/16")
+            && patch_choice("lfo2.sync").as_deref() == Some("1/32")
+            && save_state_bytes(&rig.component) == state_committed;
+        view.test_process_visual_timer();
+
+        ctrl_click_sync(&view);
+        type_text("l1 5 + l2 4 in 1");
+        let partial_opening_patch = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let partial_capture_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&partial_capture_events);
+        let partial_pair = view.test_sync_fit_pair_entry_state();
+        let partial_entry = view.test_exact_entry_state();
+        let partial_match_preview_exact = partial_pair.as_ref().is_some_and(|(_, preview)| {
+            preview.as_ref().is_some_and(|preview| {
+                preview.state == rizz_vm::forge::lfo::LfoSyncFitPairState::NoExactPair
+                    && preview.first.exact.is_none()
+                    && preview.second.exact.as_ref().is_some_and(|division| {
+                        division.division == "1/16" && division.wire.as_str() == Some("1/16")
+                    })
+                    && preview.common_repeat.is_none()
+                    && preview.target_sync_wire_a.is_none()
+                    && preview.target_sync_wire_b.is_none()
+            })
+        }) && partial_entry
+            .as_ref()
+            .and_then(|(_, _, error)| error.as_ref())
+            .is_some_and(|error| {
+                error.contains("no exact pair")
+                    && error.contains("partial application refused")
+                    && error.contains("L1 no fit faster 1/32D (16/3) slower 1/16 (4)")
+                    && error.contains("L2 exact 1/16")
+                    && error.contains("no write")
+            })
+            && view.test_paint_has_text("partial application refused");
+        let partial_capture_nonmutating = partial_capture_events.is_empty()
+            && patch_json() == partial_opening_patch;
+
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let partial_commit_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&partial_commit_events);
+        let partial_match_rejection_nonmutating_exact = partial_capture_nonmutating
+            && partial_commit_events.is_empty()
+            && patch_json() == partial_opening_patch
+            && patch_choice("lfo1.sync").as_deref() == Some("1/16")
+            && patch_choice("lfo2.sync").as_deref() == Some("1/32")
+            && view
+                .test_exact_entry_state()
+                .as_ref()
+                .and_then(|(_, _, error)| error.as_ref())
+                .is_some_and(|error| error.contains("partial application"));
+        assert!(
+            partial_match_preview_exact && partial_match_rejection_nonmutating_exact,
+            "partial paired fit must be rejected before any structural write: entry={partial_entry:?} pair={partial_pair:?}"
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+
+        let mut invalid_entries_nonmutation_exact = true;
+        for text in [
+            "l1 0 + l2 4 in 1",
+            "l1 4 + l1 8 in 1",
+            "l1 4 + l5 8 in 1",
+        ] {
+            ctrl_click_sync(&view);
+            type_text(text);
+            let opening = patch_json();
+            rig.recorder.0.borrow_mut().clear();
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+                kResultOk
+            );
+            let events = rig.recorder.0.borrow().clone();
+            host_parameter_event_count += host_parameter_events(&events);
+            invalid_entries_nonmutation_exact &= events.is_empty()
+                && patch_json() == opening
+                && view
+                    .test_exact_entry_state()
+                    .as_ref()
+                    .is_some_and(|(_, _, error)| error.is_some());
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+                kResultOk
+            );
+        }
+
+        restore_patch_values(&[(
+            "lfo2.pattern",
+            serde_json::json!({"mode":"reset","steps":[{"length":"1/4","rate":"1/8"}]}),
+        )]);
+        view.test_process_visual_timer();
+        ctrl_click_sync(&view);
+        type_text("l1 4 + l2 8 in 1");
+        let pattern_opening_patch = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let pattern_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&pattern_events);
+        let rate_pattern_capture_rejection_exact = pattern_events.is_empty()
+            && patch_json() == pattern_opening_patch
+            && view
+                .test_sync_fit_pair_entry_state()
+                .is_some_and(|(_, preview)| preview.is_none())
+            && view
+                .test_exact_entry_state()
+                .as_ref()
+                .and_then(|(_, _, error)| error.as_ref())
+                .is_some_and(|error| error.contains("rate pattern owns LFO 2 step timing"));
+        assert!(
+            rate_pattern_capture_rejection_exact,
+            "active paired rate-pattern ownership must reject capture without writing: entry={:?}",
+            view.test_exact_entry_state()
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        assert_eq!(restore_state_bytes(&rig.component, &state_committed), kResultOk);
+        view.test_process_visual_timer();
+
+        ctrl_click_sync(&view);
+        type_text("l1 4 + l2 8 in 1");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert!(view.test_sync_fit_pair_entry_state().is_some_and(|(_, preview)| preview.is_some()));
+        edit_scalar("lfo1.sync", "1/4");
+        let stale_patch = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        let stale_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&stale_events);
+        let stale_entry = view.test_exact_entry_state();
+        let stale_revision_rejection_exact = stale_entry.is_none()
+            || stale_entry
+                .as_ref()
+                .and_then(|(_, _, error)| error.as_ref())
+                .is_some_and(|error| error.contains("stale because host state changed"));
+        let stale_revision_nonmutation_exact = stale_events.is_empty()
+            && patch_json() == stale_patch
+            && patch_choice("lfo1.sync").as_deref() == Some("1/4")
+            && patch_choice("lfo2.sync").as_deref() == Some("1/32");
+        assert!(
+            stale_revision_rejection_exact && stale_revision_nonmutation_exact,
+            "stale paired preview must reject before activation without rewriting either side: {stale_entry:?}"
+        );
+        view.test_process_visual_timer();
+
+        let automation_ids_unchanged_exact = automation_ids_before_exact
+            && automation_count_before == PARAM_COUNT as i32
+            && edit.getParameterCount() == PARAM_COUNT as i32
+            && PARAM_IDS == exact_automation_ids;
+
+        let validation = LfoSyncFitPairValidation {
+            mounted_sync_control_exact,
+            pair_capture_nonmutating_exact,
+            exact_pair_preview_exact,
+            common_repeat_display_exact,
+            exact_commit_atomic_restart_exact,
+            host_identity_commit_exact,
+            state_reload_exact,
+            partial_match_preview_exact,
+            partial_match_rejection_nonmutating_exact,
+            invalid_entries_nonmutation_exact,
+            rate_pattern_capture_rejection_exact,
+            stale_revision_rejection_exact,
+            stale_revision_nonmutation_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            division_a,
+            division_b,
+            repeat_ticks,
+        };
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_lfo_sync_fit_pair_contract() -> LfoSyncFitPairValidation {
+    unreachable!("native paired synchronized fit validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_lfo_sync_fit_pair_host_contract() {
+    let validation = validate_lfo_sync_fit_pair_contract();
+    assert!(
+        validation.mounted_sync_control_exact
+            && validation.pair_capture_nonmutating_exact
+            && validation.exact_pair_preview_exact
+            && validation.common_repeat_display_exact
+            && validation.exact_commit_atomic_restart_exact
+            && validation.host_identity_commit_exact
+            && validation.state_reload_exact
+            && validation.partial_match_preview_exact
+            && validation.partial_match_rejection_nonmutating_exact
+            && validation.invalid_entries_nonmutation_exact
+            && validation.rate_pattern_capture_rejection_exact
+            && validation.stale_revision_rejection_exact
+            && validation.stale_revision_nonmutation_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "LFO paired synchronized fit validation failed: {validation:?}"
     );
 }
 

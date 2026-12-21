@@ -19,7 +19,7 @@ use rizz_vm::forge::{
         FilterDrag, FilterFrequencyEdit, FilterFrequencyPitchStepUnit,
         FilterFrequencyRollbackStatus, FilterResponseSectionView, filter_response_view,
     },
-    lfo::LfoSyncToFreeConversion,
+    lfo::{LfoSyncFitPairPreview, LfoSyncFitPairRequest, LfoSyncToFreeConversion},
     macro_strip::MACRO_KEYS,
     matrix::MATRIX_SECTION_MAX_ROWS,
     modulation::RouteField,
@@ -548,50 +548,65 @@ impl HeadlessScalarAdapter {
         true
     }
 
-    fn mutate_local_patch(
+    fn mutate_local_patch_detailed(
         &mut self,
-        mutate: impl FnOnce(&mut Draft) -> Result<(), String>,
-    ) -> tresult {
+        mutate: impl FnOnce(&mut Draft) -> Result<bool, String>,
+    ) -> Result<bool, String> {
         if self.gesture.is_some()
             || self.filter_gesture.is_some()
             || self.filter_frequency_gesture.is_some()
             || self.performance_gesture.is_some()
         {
-            return kResultFalse;
+            return Err("Forge structural edit is unavailable during a host gesture".into());
         }
         let mut mirrored = None;
         for _ in 0..4 {
             let structural_revision = self.channel.structural_sequence();
             let Some((_, mut draft)) = self.mirrored_draft_with_probe(0, &mut |_| {}) else {
-                return kResultFalse;
+                return Err("Forge structural edit mirror is unavailable".into());
             };
             if structural_revision != self.channel.structural_sequence() {
                 continue;
             }
             let opening_patch = draft.patch().clone();
-            if mutate(&mut draft).is_err() {
-                return kInvalidArgument;
-            }
+            mutate(&mut draft)?;
             mirrored = Some((structural_revision, draft, opening_patch));
             break;
         }
         let Some((structural_revision, draft, opening_patch)) = mirrored else {
-            return kResultFalse;
+            return Err("Forge structural edit was superseded before validation".into());
         };
         if structural_revision != self.channel.structural_sequence() {
-            return kResultFalse;
+            return Err("Forge structural edit was superseded before publication".into());
         }
         if draft.patch() == &opening_patch {
-            return kResultOk;
+            return Ok(false);
         }
         if self.session_baseline.is_none() {
             self.session_baseline = Some((structural_revision, opening_patch));
         }
         if self.channel.replace_local_patch(draft.patch()) {
             let _ = self.channel.notify_param_values_changed();
-            kResultOk
+            Ok(true)
         } else {
-            kResultFalse
+            Err("Forge structural edit publication failed".into())
+        }
+    }
+
+    fn mutate_local_patch(
+        &mut self,
+        mutate: impl FnOnce(&mut Draft) -> Result<(), String>,
+    ) -> tresult {
+        let mut mutation_failed = false;
+        let result = self.mutate_local_patch_detailed(|draft| {
+            mutate(draft).map(|_| true).inspect_err(|_| {
+                mutation_failed = true;
+            })
+        });
+        match result {
+            Ok(_) => kResultOk,
+            Err(_) if mutation_failed => kInvalidArgument,
+            Err(_) => kResultFalse,
         }
     }
 
@@ -601,6 +616,36 @@ impl HeadlessScalarAdapter {
             return kInvalidArgument;
         }
         self.mutate_local_patch(|draft| draft.set(key, wire.clone()))
+    }
+
+    pub(crate) fn capture_lfo_sync_fit_pair(
+        &mut self,
+        request: LfoSyncFitPairRequest,
+    ) -> Result<LfoSyncFitPairPreview, String> {
+        let Some((_, draft)) = self.mirrored_draft_with_probe(0, &mut |_| {}) else {
+            return Err("Forge document is unavailable".into());
+        };
+        LfoSyncFitPairPreview::capture(
+            &draft,
+            request,
+            rizz_vm::forge::control::LogicalRect::new(0., 0., 320., 36.),
+        )
+    }
+
+    pub(crate) fn commit_lfo_sync_fit_pair(
+        &mut self,
+        preview: &LfoSyncFitPairPreview,
+    ) -> Result<bool, String> {
+        self.mutate_local_patch_detailed(|draft| {
+            let control = preview.view(
+                draft,
+                rizz_vm::forge::control::LogicalRect::new(0., 0., 320., 36.),
+            );
+            if !control.enabled {
+                return Err(control.error.unwrap_or(control.text));
+            }
+            preview.commit(draft)
+        })
     }
 
     pub(crate) fn capture_lfo_sync_to_free(

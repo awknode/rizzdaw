@@ -599,6 +599,29 @@ Implemented and covered by the embedded host harness:
   Malformed/zero input, free-running LFOs, rate-pattern ownership and stale
   structural replacements are nonmutating. LFO division remains outside the
   append-only 14-ID host automation table and emits no host automation gesture;
+- paired synchronized-division fitting: the same VST3 overlay consumes the
+  selective byte-exact paired-fit production block and 15-capture/10-mutation
+  vector block from IF-FITPAIR-66 carried in input D
+  (`4dd3f33ce1cc75e69d46f9826a9abf287bc778de`, consumable VM tree
+  `86b8d39e7afd67dca21518822d5d5e52568845dd`, verified unchanged in input D pin
+  `7644c5b233cc7f30868f865459d76fe93fe03f4c`); the unrelated IF-CUTOFFNOTE
+  cutoff-pitch display scope and evidence-only reference UI tree remain
+  unconsumed. The host-owned syntax `l1 4 + l2 8 in 1` requires explicit LFO
+  identities. First Enter captures the shared paired preview without writing
+  and displays exact target divisions plus the least-common-tick shortest
+  common repeat (`240` ticks/`1/4` beats for L1 `1/16` plus L2 `1/32`).
+  Misses display each side's exact or adjacent shorter/faster and
+  longer/slower divisions as read-only explanation from the embedded shared
+  views. Second Enter is the only commit activation; the shared
+  commit-control view supplies current enabled/error state before the atomic
+  commit machine writes both canonical sync wires in one local structural
+  revision while leaving fine unchanged. If either side is a miss, even an
+  exact opposite side is not
+  applied; malformed input, active rate-pattern ownership, incompatible
+  targets, selective captured-state staleness and structural replacement all
+  reject before publication. Committed state round-trips byte-exactly, both
+  LFO identities remain structural patch state outside the append-only 14-ID
+  host automation table, and no host automation gesture is emitted;
 - captured synchronized-to-free conversion: the VST3 Modulation page consumes
   the byte-exact shared conversion machine/view/helpers and exact 14-case
   vector block from IF-SYNCHOLD-61 input D

@@ -410,6 +410,24 @@ structural host/state replacement closes the stale overlay before any commit.
 The division remains structural patch state: it has no host parameter ID and
 creates no host automation begin/perform/end gesture.
 
+The same overlay also accepts the explicit paired syntax
+`l1 4 + l2 8 in 1` (the `+` token may be omitted). Explicit `l1` through
+`l4` names are required so activation cannot depend on ambiguous focus
+identity. Pair activation is two-stage: the first Enter captures the shared
+`LfoSyncFitPairPreview` without writing and paints the exact target divisions
+plus shortest common repeat when both sides fit; the second Enter is the only
+commit activation. The shared commit-control view supplies enabled/error
+state before activation; the shared machine validates the complete paired
+target and writes both canonical division wires in one local structural
+revision, or neither when either side has no exact fit. No-match adjacent
+alternatives are read-only explanation and are never partially applied.
+Canonical fine remains
+unchanged, captured sync/origin/global/fine/rate-pattern state is rechecked
+by the shared commit machine, and adapter structural replacement invalidates
+the overlay before publication. A repeated exact target is an exact no-op.
+Paired division fitting likewise has no host parameter ID and creates no host
+automation gesture.
+
 Choice lanes apply only exact wire values supplied by the shared view,
 including JSON booleans for Global and Bipolar. Step count is a discrete
 integer stepper: upper/lower zones step exactly one count, a center click only
