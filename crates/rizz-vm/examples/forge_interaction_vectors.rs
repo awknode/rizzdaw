@@ -584,6 +584,20 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let stealing = match vectors::validate_stealing_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let cursor_stable = match vectors::validate_cursor_stable_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -759,6 +773,8 @@ fn main() {
             "matrix_via": matrix_via,
             "env_sustain": env_sustain,
             "bank_partition": bank_partition,
+            "stealing": stealing,
+            "cursor_stable": cursor_stable,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

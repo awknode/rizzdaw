@@ -1734,3 +1734,60 @@ pub fn envelope_sustain_view(
         bounds,
     })
 }
+
+/// Host-neutral voice stealing presentation. Canonical allocator semantics:
+/// mono and legato modes always use exactly one voice — the allocator
+/// forces the polyphony cap to 1 regardless of the patch value — and a new
+/// note retargets the sounding voice. In poly mode voices allocate in a
+/// total order: free slots first, then the oldest released voice, then the
+/// quietest held voice; ties resolve in slot order. Presentation states
+/// this order exactly and never implies random or round-robin stealing.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceStealingView {
+    pub mode: String,
+    /// Effective voice count the allocator uses: exactly 1 in mono/legato.
+    pub effective_voices: u64,
+    /// Exact allocation order description.
+    pub allocation_order: String,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only voice stealing presentation exact per canonical allocator.
+pub fn voice_stealing_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<VoiceStealingView, String> {
+    let mode = super::control::ScalarControl::bind(draft, "mode")
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "poly".to_owned());
+    let limit = super::control::ScalarControl::bind(draft, "polyphony")
+        .and_then(|control| control.value().as_u64())
+        .unwrap_or(32)
+        .clamp(1, 32);
+    let effective_voices = if mode == "poly" { limit } else { 1 };
+    let allocation_order = if mode == "poly" {
+        "free slots first, then the oldest released voice, then the quietest held voice, ties in slot order"
+    } else {
+        "a single shared voice retargeted by each new note"
+    };
+    let text = format!("voice allocation · {mode} · {effective_voices} voices");
+    let accessibility_text = if mode == "poly" {
+        format!(
+            "In poly mode up to {effective_voices} voices sound at once. When every voice is busy a new note takes a voice in exact order: a free slot first, then the oldest released voice, then the quietest held voice, with ties resolved in slot order."
+        )
+    } else {
+        format!(
+            "In {mode} mode exactly one voice sounds: every new note retargets that single voice, so the previous note stops regardless of the polyphony setting."
+        )
+    };
+    Ok(VoiceStealingView {
+        mode,
+        effective_voices,
+        allocation_order: allocation_order.to_owned(),
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

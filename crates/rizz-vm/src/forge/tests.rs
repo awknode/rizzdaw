@@ -4569,6 +4569,32 @@ fn sustain_zero_decays_to_silence() {
 }
 
 #[test]
+fn voice_stealing_mono_forces_single_voice() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::envelope::voice_stealing_view;
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    draft.set("mode", json!("mono")).expect("set");
+    draft.set("polyphony", json!(16)).expect("set");
+    let view = voice_stealing_view(&draft, LogicalRect::default()).expect("view");
+    assert_eq!(view.effective_voices, 1);
+}
+
+#[test]
+fn browser_cursor_wraps_within_filtered_list() {
+    use crate::forge::browser::PresetBrowser;
+    let factories: Vec<_> = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| crate::forge::Preset::from_factory(factory).ok())
+        .collect();
+    let mut browser = PresetBrowser::new();
+    browser.set_query("bank:wobble");
+    let filtered = browser.matching_indices(&factories);
+    let count = filtered.len();
+    browser.restore_cursor_to_selection(&factories, &factories[filtered[count - 1]].name);
+    assert_eq!(browser.move_cursor(count, 1), Some(0));
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

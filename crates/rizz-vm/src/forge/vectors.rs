@@ -13777,6 +13777,138 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for voice stealing presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StealingVectorReport {
+    pub case_count: usize,
+    pub mono_single_voice_exact: bool,
+    pub poly_order_exact: bool,
+    pub allocator_clamp_exact: bool,
+    pub never_random: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate voice stealing presentation exact: mono/legato force exactly
+/// one voice regardless of the patch cap, poly allocation order stated
+/// exactly per the canonical allocator.
+pub fn validate_stealing_vectors(target: Target) -> Result<StealingVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::envelope::voice_stealing_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    // Mono and legato: exactly one effective voice even at high patch caps.
+    let mut mono = Draft::new(target, opening())?;
+    mono.set("mode", json!("mono"))?;
+    mono.set("polyphony", json!(16))?;
+    let mono_view = voice_stealing_view(&mono, bounds)?;
+    let mono_single_voice_exact = mono_view.effective_voices == 1
+        && mono_view
+            .accessibility_text
+            .contains("regardless of the polyphony setting");
+
+    // Poly order exact: free, oldest release, quietest held, slot-order ties.
+    let poly_view = voice_stealing_view(&Draft::new(target, opening())?, bounds)?;
+    let poly_order_exact = poly_view.allocation_order.contains("free slots first")
+        && poly_view.allocation_order.contains("oldest released voice")
+        && poly_view.allocation_order.contains("quietest held voice")
+        && poly_view.allocation_order.contains("ties in slot order");
+
+    // Allocator clamp: effective voices never exceed the clamped patch cap.
+    let mut capped = Draft::new(target, opening())?;
+    capped.set("polyphony", json!(7))?;
+    let allocator_clamp_exact = voice_stealing_view(&capped, bounds)?.effective_voices == 7;
+
+    // Never random or round-robin.
+    let never_random = !poly_view.allocation_order.contains("random")
+        && !poly_view.allocation_order.contains("round-robin");
+
+    Ok(StealingVectorReport {
+        case_count: 4,
+        mono_single_voice_exact,
+        poly_order_exact,
+        allocator_clamp_exact,
+        never_random,
+        contract: "present voice stealing exactly per the canonical allocator: mono and legato force exactly one voice regardless of the patch cap with retargeting disclosure, poly allocation order stated exactly as free slots then oldest released then quietest held with slot-order ties, never random or round-robin, read-only inspection",
+        sample_text: poly_view.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for browser cursor stability.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CursorStableVectorReport {
+    pub case_count: usize,
+    pub cursor_within_matches: bool,
+    pub wrap_stability_exact: bool,
+    pub refine_resets_cursor: bool,
+    pub identity_tracked: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate browser cursor stability across query refinement: text edits
+/// reset keyboard browsing to the canonical no-cursor state, wraparound
+/// stays within the filtered list, selection restores by identity rather
+/// than position.
+pub fn validate_cursor_stable_vectors(target: Target) -> Result<CursorStableVectorReport, String> {
+    use super::browser::PresetBrowser;
+    let factories: Vec<_> = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| crate::forge::Preset::from_factory(factory).ok())
+        .collect();
+    let _ = target;
+
+    let mut browser = PresetBrowser::new();
+
+    // Text edits reset the cursor to the canonical no-cursor state.
+    browser.set_query("bank:wobble");
+    let matches = browser.matching_indices(&factories);
+    browser.restore_cursor_to_selection(&factories, &factories[matches[2]].name);
+    let had_cursor = browser.cursor().is_some();
+    browser.set_query("bank:wobble x");
+    let refine_resets_cursor = had_cursor && browser.cursor().is_none();
+
+    // Cursor positions index the filtered match list, never the unfiltered
+    // library.
+    browser.set_query("bank:wobble");
+    let filtered = browser.matching_indices(&factories);
+    let cursor_within_matches = filtered.len() == 24
+        && filtered
+            .iter()
+            .all(|index| factories[*index].matches_query("bank:wobble"));
+
+    // Wrap stability: moving past either end wraps inside the filtered list
+    // exactly, never out of range.
+    let count = filtered.len();
+    browser.restore_cursor_to_selection(&factories, &factories[filtered[count - 1]].name);
+    let last = browser.cursor();
+    let wrapped_next = browser.move_cursor(count, 1);
+    browser.restore_cursor_to_selection(&factories, &factories[filtered[0]].name);
+    let first = browser.cursor();
+    let wrapped_prev = browser.move_cursor(count, -1);
+    let wrap_stability_exact = last == Some(count - 1)
+        && wrapped_next == Some(0)
+        && first == Some(0)
+        && wrapped_prev == Some(count - 1);
+
+    // Identity tracking: clear-to-selection restores by preset identity, not
+    // position.
+    let first_name = factories[filtered[0]].name.clone();
+    let restored = browser.clear_query_to_selection(&factories, &first_name);
+    let identity_tracked = restored == Some(0) && browser.query().is_empty();
+
+    Ok(CursorStableVectorReport {
+        case_count: 4,
+        cursor_within_matches,
+        wrap_stability_exact,
+        refine_resets_cursor,
+        identity_tracked,
+        contract: "browser cursor stability across query refinement: text edits reset keyboard browsing to the canonical no-cursor state, cursor positions index the filtered match list never the unfiltered library, clear-to-selection restores by preset identity rather than position",
+        sample_text: format!("cursor reset on refine; identity restore {:?}", restored),
+    })
+}
+
 /// Machine-readable evidence for factory key-range presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeyRangeVectorReport {
