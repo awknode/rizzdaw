@@ -7,7 +7,12 @@ desktop audio workstation built in Rust. Arrange clips on a GPU-drawn timeline,
 shape the sound with native effects and VST3 or CLAP plugins, and export the
 same project from the app or the command line.
 
-[Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
+[Build and run](#build-and-run) · [First beat](#make-a-beat) · [Classic Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
+
+**0.9.2 evaluation: launch Rune Studio (`studio.exe`).** See [First run](docs/first-run.md).
+In Rune’s editor, **File → Export / output…** offers **Mix + stems**.
+The download, screenshots and classic workflows below describe the earlier
+`rizzdaw.exe` interface. The public 0.9.0 package does not include Rune Studio.
 
 > **[Download RizzDAW 0.9.0 for Windows x64](https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/rizzdaw-0.9.0-windows-x64.zip)**
 > — portable ZIP, no installer and no administrator rights needed. Verify it
@@ -31,7 +36,7 @@ same project from the app or the command line.
 2. Optionally verify the download: `certutil -hashfile rizzdaw-0.9.0-windows-x64.zip SHA256`
    and compare with [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/SHA256SUMS.txt).
 3. Extract the entire folder anywhere — paths with spaces are fine.
-4. Run `rizzdaw.exe`. Keep `rizzdaw-cli.exe` beside it: the app uses it for
+4. For this 0.9.0 package, run `rizzdaw.exe`. Keep `rizzdaw-cli.exe` beside it: the app uses it for
    plugin scanning and WAV export.
 5. The binaries are not code-signed, so Windows SmartScreen may warn on first
    launch. Choose **More info → Run anyway** if you trust the verified checksum.
@@ -253,6 +258,16 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 |---|---|
 | Windows 10/11 x64 | Visual Studio 2022 Build Tools, **Desktop development with C++**, Windows SDK. Use a Developer PowerShell with x64 MSVC. |
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
+
+**Rune Studio (0.9.2 evaluation checkout):** from the repository root at your
+assigned revision, use the separate Rune workspace. Cargo launches the binary
+it just built, including when a custom target directory is configured.
+
+```sh
+cargo run --locked --release --manifest-path experimental/rune/Cargo.toml --bin studio
+```
+
+**Classic app and CLI (public main):**
 
 ```sh
 git clone https://github.com/mojomast/rizzdaw.git

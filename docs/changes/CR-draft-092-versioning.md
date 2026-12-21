@@ -1,6 +1,7 @@
 # 0.9.2 versioning and packaging reconciliation — draft plan
 
-Status: Release Engineering draft for integrator review, based on
+Status: Source review complete; see [integration decision](CR-draft-092-release.md).
+Original Release Engineering proposal based on
 task/092-integration `5662eda37c37b47389d687ea00e142af569a72c5`
 (tree `682c79d214b90dd27da07749a8c383e1782fddd8`). No distribution.
 

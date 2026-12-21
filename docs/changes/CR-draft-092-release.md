@@ -14,7 +14,9 @@
 
 **Checks to rerun:** `scripts/check.ps1`, persistence fault injection, locked Rune build/tests, both dependency and notice checks, clean installation, CLI and Studio versions, relaunch, migration/rollback, isolated repeated packaging and SHA-256 comparison.
 
-**Status:** Draft, 2026-12-21. Awaiting integrator review.
+**Status:** Engineering review accepted on 2026-12-21. Integrated `32f95200`
+via `92bafe47`, with standalone perf/journeys lock corrections at `58ae615e`.
+This resolves the source request only. Native verification and release approval remain open.
 
 ## Packaging review of `28a3796c`
 

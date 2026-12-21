@@ -1,5 +1,8 @@
 # Studio · first session
 
+This guide covers the classic app (`rizzdaw.exe`). For Rune Studio
+(`studio.exe`), start with [First run](first-run.md).
+
 For a first remix, open [Afterglow Live](../examples/afterglow/README.md)
 with **Ctrl+O**. Save a copy with **Ctrl+Shift+S**. Try [changing the
 melody](#make-a-melody) or [slicing the drums](#chop-the-drums), then

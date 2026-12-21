@@ -1,9 +1,10 @@
-"""Run the bundled CLI and Prism Relay tutorial in a trusted extraction (Python 3.12+)."""
+"""Check the extracted 0.9.2 payload and run its CLI tutorial (Python 3.12+)."""
 
 import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -88,12 +89,34 @@ def snapshot(folder):
     return entries
 
 
+def verify_payload(root):
+    # Compare names as well as digests: a manifest for a partial extraction
+    # (or a classic-only package) must not authorize the CLI smoke.
+    manifest = asset(root, 'SHA256SUMS.txt')
+    expected = {}
+    for line in manifest.read_text(encoding='utf-8-sig').splitlines():
+        row = re.fullmatch(r'([0-9a-f]{64})  (.+)', line)
+        require(row is not None, f'invalid manifest row: {line!r}')
+        sha, name = row.groups()
+        require(name not in expected, f'duplicate manifest row: {name}')
+        expected[name] = sha
+    actual = {p.relative_to(root).as_posix(): sha for p, sha in snapshot(root).items()
+              if sha is not None and p != manifest}
+    require(actual.keys() == expected.keys(),
+            f'manifest file set mismatch: {sorted(actual.keys() ^ expected.keys())}')
+    for name, sha in actual.items():
+        require(sha == expected[name], f'manifest hash mismatch: {name}')
+    hashes = {}
+    for name in ('studio', 'rizzdaw', 'rizzdaw-cli'):
+        path = executable(root, name)
+        hashes[name] = actual[path.name]
+        print(f'{path.name} sha256={hashes[name]}')
+    require(len(set(hashes.values())) == 3, 'Rune, classic and CLI must be distinct executables')
+    print(f'OK: {len(actual)} payload hashes; launch studio for Rune GUI acceptance')
+
+
 def smoke(root, version, work):
-    desktop = executable(root, 'rizzdaw')
     cli = executable(root, 'rizzdaw-cli')
-    desktop_hash, cli_hash = digest(desktop), digest(cli)
-    require(desktop_hash != cli_hash, 'desktop and CLI binaries are identical')
-    print(f'{desktop.name} sha256={desktop_hash}')
     env = {key: val for key, val in os.environ.items()
            if not key.upper().startswith(('RIZZ', 'CLAP_', 'VST'))}
     profile = work / 'Empty profile'
@@ -117,7 +140,7 @@ def smoke(root, version, work):
 
     reported = run('--version').decode().strip()
     require(reported == f'rizzdaw-cli {version}', f'expected CLI {version}, got {reported!r}')
-    print(f'{reported} sha256={cli_hash}')
+    print(reported)
     catalog = query('actions')
     require(catalog['ppq'] == 960 and any(a['op'] == 'forge' for a in catalog['actions']),
             'missing Forge action or unexpected PPQ')
@@ -177,13 +200,14 @@ def smoke(root, version, work):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('root', type=Path, help='trusted release folder containing the CLI')
+    parser.add_argument('root', type=Path, help='trusted clean extraction before first launch')
     parser.add_argument('--expect-version', default='0.9.2')
     args = parser.parse_args()
     if sys.version_info < (3, 12):
         parser.error('Python 3.12+ is needed to read extensible PCM WAVs')
     try:
         root = args.root.resolve(strict=True)
+        verify_payload(root)
         errors = check(root)
         require(not errors, '\n'.join(dict.fromkeys(errors)))
         with tempfile.TemporaryDirectory(prefix='RizzDAW smoke ') as temp:
