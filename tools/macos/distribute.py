@@ -48,6 +48,10 @@ def preflight(bundle):
         raise ValueError("Studio requires NSMicrophoneUsageDescription")
     if plugin and (main != "Forge" or identifier != "io.github.mojomast.rizzdaw.forge.vst3"):
         raise ValueError("unexpected Forge identity")
+    if not plugin and (main != "studio" or identifier != "org.rizzdaw.studio"):
+        raise ValueError("unexpected Studio identity")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version) or info.get("CFBundleVersion") != version:
+        raise ValueError("inconsistent product version")
     expected = {main} if plugin else {main, "rizzdaw-cli"}
     binaries = contents / "MacOS"
     if main == "rizzdaw-cli" or {p.name for p in binaries.iterdir()} != expected:
@@ -56,10 +60,15 @@ def preflight(bundle):
     for name in expected:
         if not (binaries / name).stat().st_mode & 0o111:
             raise ValueError(f"missing executable mode: {name}")
+    resources = contents / "Resources"
+    for name in ("LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_LICENSES.md") + (
+            ("moduleinfo.json", "INSTALL.txt") if plugin else ("THIRD_PARTY_LICENSES_RUNE.md", "Studio.icns")):
+        if not (resources / name).is_file() or not (resources / name).stat().st_size:
+            raise ValueError(f"missing resource: {name}")
     if plugin:
-        for name in ("moduleinfo.json", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_LICENSES.md"):
-            if not (contents / "Resources" / name).is_file():
-                raise ValueError(f"missing resource: {name}")
+        module = json.loads((resources / "moduleinfo.json").read_bytes())
+        if module['Version'] != version or len(module['Classes']) != 1 or module['Classes'][0]['CID'] != '52495A5A464F52474553594E00000001':
+            raise ValueError("unexpected module version or class identity")
     elif macho.inspect(binaries / "rizzdaw-cli", plugin=False)["architecture"] != architecture:
         raise ValueError("helper architecture mismatch")
     return {"bundle_identifier": identifier, "version": version, "architecture": architecture,

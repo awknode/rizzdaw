@@ -1,7 +1,8 @@
 # macOS release tools
 
-Run from the repository root with Python 3.10+. Use trusted, reviewed release
-inputs from one commit. These scripts neither build Rust nor publish artifacts.
+Run from the repository root with Python 3.11+. Use trusted, reviewed release
+inputs from one commit per product. The [bootstrap](../../docs/handoff/forge-macos-bootstrap.md)
+builds Rust; the distribution tool only signs copies of prebuilt bundles.
 
 ## Forge packaging
 
@@ -38,6 +39,9 @@ Quit hosts and copy **Forge.vst3** intact to `~/Library/Audio/Plug-Ins/VST3/`
 or `/Library/Audio/Plug-Ins/VST3/` (administrator), then rescan. To remove,
 quit hosts, trash just that bundle and rescan. See `Resources/INSTALL.txt`.
 
+For local smoke testing use `python3 -B tools/macos/distribute.py "$BUNDLE" --adhoc --output target/local-test`
+with a fresh destination. The local copy has no Developer ID or ticket.
+
 ## Native distribution (authorized release operator only)
 
 Use macOS with current Xcode command-line tools, network access, a Developer ID
@@ -47,9 +51,9 @@ profile. Set `IDENTITY` to the **full certificate name including (TEAMID)**,
 Never put passwords, keys or credential files in the source or payload.
 
 ```sh
-python3 -B scripts/macos/distribute.py target/forge-mac/staging/Forge.vst3 \
+python3 -B tools/macos/distribute.py target/forge-mac/staging/Forge.vst3 \
   --identity "$IDENTITY" --format zip --output target/forge-release --notarize "$PROFILE"
-python3 -B scripts/macos/distribute.py "$STUDIO_APP" \
+python3 -B tools/macos/distribute.py "$STUDIO_APP" \
   --identity "$IDENTITY" --format dmg --output target/studio-release --notarize "$PROFILE"
 ```
 
@@ -71,7 +75,9 @@ dragging the intact app to Applications; quit and trash that app to remove.
 Notarization requires `Accepted`. ZIP submission is followed by stapling the
 bundle and rebuilding the ZIP; DMG submission staples the signed image itself.
 The script verifies signatures, validates staples and assesses apps or disk
-images with `spctl`. For failures inspect `xcrun notarytool log ID --keychain-profile "$PROFILE"`.
+images with `spctl`. A plugin is loaded by a host, not assessed as a standalone app.
+Check status with `xcrun notarytool info ID --keychain-profile "$PROFILE"`.
+For failures inspect `xcrun notarytool log ID --keychain-profile "$PROFILE"`.
 Test the actual downloaded container on a clean Mac, including offline launch
 or plug-in load, microphone allow/deny and helper execution.
 

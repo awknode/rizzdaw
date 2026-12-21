@@ -496,7 +496,7 @@ def copy_module(staging: Path, source: Path, platform: str) -> dict:
 
 
 def stage_macos(staging: Path, args: argparse.Namespace) -> dict:
-    sys.path.insert(0, str(REPO / "scripts/macos"))
+    sys.path.insert(0, str(REPO / "tools/macos"))
     import macho
 
     contents = staging / "Forge.vst3/Contents"

@@ -13,7 +13,7 @@ from unittest.mock import patch
 import zipfile
 
 PLUGIN = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PLUGIN.parents[1] / "scripts/macos"))
+sys.path.insert(0, str(PLUGIN.parents[1] / "tools/macos"))
 import distribute
 import macho
 
