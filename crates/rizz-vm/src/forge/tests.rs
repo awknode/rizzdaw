@@ -3872,6 +3872,25 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn filter_key_track_vectors_cover_slope_interval_reference_and_nonmutation() {
+    let report = crate::forge::vectors::validate_filter_key_track_vectors(target()).unwrap();
+    assert_eq!(report.case_count, 10);
+    assert!(report.flat_without_routes_exact);
+    assert!(report.positive_slope_exact);
+    assert!(report.negative_slope_explicit);
+    assert!(report.route_sum_exact);
+    assert!(report.zero_sum_cancellation_flat);
+    assert!(report.endpoint_clamp_exact);
+    assert!(report.reference_identity_exact);
+    assert!(report.via_performance_disclosed);
+    assert!(report.depth_override_exact);
+    assert!(report.invalid_inputs_rejected);
+    assert!(report.views_nonmutating);
+    assert!(report.accessibility_explicit);
+    assert!(report.contract.contains("never mutates the patch"));
+}
+
+#[test]
 fn lfo_boundary_range_vectors_cover_exact_enumeration_edges_and_nonmutation() {
     let report = crate::forge::vectors::validate_lfo_boundary_range_vectors(target()).unwrap();
     assert_eq!(report.case_count, 13);

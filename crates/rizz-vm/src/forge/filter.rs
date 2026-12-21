@@ -1487,6 +1487,238 @@ pub fn filter_linked_transpose_view(
     ))
 }
 
+/// Whether keyboard tracking presentation for one filter cutoff is tracked,
+/// flat or unavailable. `PerformanceDependent` is not a separate state: via
+/// gated key routes are disclosed through explicit counts and excluded from
+/// the exact slope rather than approximated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FilterKeyTrackState {
+    Tracked,
+    Untracked,
+    Unavailable,
+}
+
+/// Read-only keyboard tracking presentation for one canonical filter cutoff.
+/// Canonical playback evaluates the key source as `(midi_key - 48) / 79` and
+/// adds `key × effective depth` to the normalized logarithmic cutoff axis, so
+/// the signed tracking slope is exact semitones of cutoff shift per key
+/// semitone and MIDI note 48 is the shared zero reference where the cutoff
+/// equals its stored base. Key routes gated by a `via` perform live in
+/// playback and are therefore counted and disclosed but excluded from the
+/// exact slope and frequencies. Frequencies follow the canonical destination
+/// resolve exactly, including the zero-sum identity and endpoint clamping.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterKeyTrackView {
+    pub state: FilterKeyTrackState,
+    pub filter: usize,
+    pub filter_active: bool,
+    pub base_hz: Option<f64>,
+    pub reference_note: u8,
+    pub low_note: u8,
+    pub high_note: u8,
+    pub direct_route_count: usize,
+    pub via_route_count: usize,
+    pub performance_dependent: bool,
+    pub direct_depth: Option<f64>,
+    pub slope_semitones: Option<f64>,
+    pub unity_tracking_depth: Option<f64>,
+    pub low_hz: Option<f64>,
+    pub high_hz: Option<f64>,
+    pub reference_hz: Option<f64>,
+    pub low_clamped: bool,
+    pub high_clamped: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub state_reason: Option<String>,
+    pub bounds: LogicalRect,
+}
+
+/// Canonical key-source normalization: playback is `(midi_key - 48) / 79`.
+pub const FILTER_KEY_TRACK_REFERENCE_NOTE: u8 = 48;
+
+fn key_track_resolve_hz(base_hz: f64, depth: f64, note: u8) -> (f64, bool) {
+    let sum = depth * (f64::from(note) - 48.) / 79.;
+    if sum == 0. {
+        return (base_hz, false);
+    }
+    let lo = FILTER_CUTOFF_MIN_HZ;
+    let hi = FILTER_CUTOFF_MAX_HZ;
+    let ratio = hi / lo;
+    let x = (base_hz / lo).ln() / ratio.ln() + sum;
+    if x >= 1. {
+        return (hi, true);
+    }
+    if x <= 0. {
+        return (lo, true);
+    }
+    (lo * ratio.powf(x), false)
+}
+
+/// Resolve the canonical signed keyboard tracking slope and effective filter
+/// frequencies across a selected keyboard interval from real patch state.
+/// The inspection never mutates the patch and never simulates playback: it
+/// presents the exact static key-route contribution only.
+pub fn filter_key_track_view(
+    draft: &Draft,
+    filter: usize,
+    low_note: u8,
+    high_note: u8,
+    bounds: LogicalRect,
+) -> Result<FilterKeyTrackView, String> {
+    if !(1..=2).contains(&filter) {
+        return Err("Forge filter key tracking requires filter index 1 or 2".into());
+    }
+    if low_note > 127 || high_note > 127 {
+        return Err("Forge filter key tracking requires MIDI notes 0..=127".into());
+    }
+    if low_note > high_note {
+        return Err(format!(
+            "Forge filter key tracking requires the interval low note {low_note} to be at or below the high note {high_note}"
+        ));
+    }
+    let cutoff_key = format!("filter{filter}.cutoff");
+    let control = ScalarControl::bind(draft, &cutoff_key)
+        .ok_or_else(|| format!("Missing Forge control {cutoff_key}"))?;
+    let base_hz = control
+        .plain()
+        .ok_or_else(|| format!("Missing Forge cutoff conversion for {cutoff_key}"))?;
+    let filter_active = draft
+        .value(format!("filter{filter}.mode").as_str())
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| format!("Missing Forge control filter{filter}.mode"))?
+        != "off";
+
+    let mut direct_depth = 0.;
+    let mut direct_route_count = 0;
+    let mut via_route_count = 0;
+    for row in draft.routes() {
+        if row["source"].as_str() != Some("key")
+            || row["dest"].as_str() != Some(cutoff_key.as_str())
+        {
+            continue;
+        }
+        let slot = row["slot"].as_u64().unwrap_or(0);
+        let preset_depth = row["depth"].as_f64().unwrap_or(0.);
+        let override_key = format!("matrix.{slot}.depth");
+        let effective = if draft.patch()["set"].get(&override_key).is_some() {
+            ScalarControl::bind(draft, &override_key)
+                .and_then(|control| control.plain())
+                .unwrap_or(preset_depth)
+        } else {
+            preset_depth
+        };
+        if row.get("via").and_then(|value| value.as_str()).is_some() {
+            via_route_count += 1;
+        } else {
+            direct_depth += effective;
+            direct_route_count += 1;
+        }
+    }
+
+    // Exact slope in semitones of cutoff per key semitone: the key source
+    // moves 1/79 per semitone and the logarithmic axis spans log2(1000)
+    // octaves, so slope = depth × 12·log2(1000) / 79.
+    let slope_semitones =
+        direct_depth * 12. * (FILTER_CUTOFF_MAX_HZ / FILTER_CUTOFF_MIN_HZ).log2() / 79.;
+    let unity_tracking_depth = 79. / (12. * (FILTER_CUTOFF_MAX_HZ / FILTER_CUTOFF_MIN_HZ).log2());
+    let (low_hz, low_clamped) = key_track_resolve_hz(base_hz, direct_depth, low_note);
+    let (high_hz, high_clamped) = key_track_resolve_hz(base_hz, direct_depth, high_note);
+    let (reference_hz, _) =
+        key_track_resolve_hz(base_hz, direct_depth, FILTER_KEY_TRACK_REFERENCE_NOTE);
+
+    let performance_dependent = via_route_count > 0;
+    let state = if !base_hz.is_finite() || base_hz <= 0. {
+        FilterKeyTrackState::Unavailable
+    } else if direct_route_count == 0 {
+        FilterKeyTrackState::Untracked
+    } else {
+        FilterKeyTrackState::Tracked
+    };
+    let (slope_text, spoken_slope) = signed_pair_decimal_texts(
+        slope_semitones,
+        2,
+        "st/key st",
+        "cutoff semitones per key semitone",
+    );
+    let direction = if slope_semitones.abs() <= 1e-12 {
+        "flat"
+    } else if slope_semitones > 0. {
+        "rising"
+    } else {
+        "falling"
+    };
+    let via_sentence = if performance_dependent {
+        format!(
+            " {via_route_count} key route(s) are gated by a live via source, so playback tracking is performance dependent; they are disclosed but excluded from this exact static slope."
+        )
+    } else {
+        String::new()
+    };
+    let clamp_note = match (low_clamped, high_clamped) {
+        (true, true) => " Both interval ends clamp at the canonical 20 Hz to 20 kHz endpoints.",
+        (true, false) => " The low end clamps at the canonical endpoint.",
+        (false, true) => " The high end clamps at the canonical endpoint.",
+        (false, false) => "",
+    };
+    let inactive_note = if filter_active {
+        ""
+    } else {
+        " The filter is bypassed, so this is a stored-value mathematical preview."
+    };
+    let text = match state {
+        FilterKeyTrackState::Unavailable => "key track unavailable · invalid cutoff".into(),
+        FilterKeyTrackState::Untracked => format!(
+            "F{filter} key track flat · no direct key routes · {}",
+            pair_frequency_text(base_hz)
+        ),
+        FilterKeyTrackState::Tracked => format!(
+            "F{filter} key track {slope_text} · {direction} · {}→{}",
+            pair_frequency_text(low_hz),
+            pair_frequency_text(high_hz),
+        ),
+    };
+    let accessibility_text = match state {
+        FilterKeyTrackState::Unavailable => format!(
+            "Keyboard tracking is unavailable for filter {filter} because the stored cutoff is not a finite positive frequency.{inactive_note} This inspection is presentation only and does not modify the patch."
+        ),
+        FilterKeyTrackState::Untracked => format!(
+            "Filter {filter} has no direct keyboard tracking routes: the cutoff stays at {} across the selected interval from note {low_note} to note {high_note}, identical to the shared reference note 48. Zero tracking means pitch changes do not move the cutoff.{via_sentence}{inactive_note} This inspection is presentation only and does not modify the patch.",
+            pair_frequency_text(base_hz),
+        ),
+        FilterKeyTrackState::Tracked => format!(
+            "Filter {filter} keyboard tracking slope is {spoken_slope}, so the cutoff is {direction} against the shared reference note 48 where it equals its stored base {}. Across the selected interval from note {low_note} to note {high_note} the effective cutoff moves from {} to {}.{clamp_note}{via_sentence}{inactive_note} Negative slopes invert the keyboard: higher notes close the filter. This inspection is presentation only and does not modify the patch.",
+            pair_frequency_text(reference_hz),
+            pair_frequency_text(low_hz),
+            pair_frequency_text(high_hz),
+        ),
+    };
+    Ok(FilterKeyTrackView {
+        state,
+        filter,
+        filter_active,
+        base_hz: Some(base_hz),
+        reference_note: FILTER_KEY_TRACK_REFERENCE_NOTE,
+        low_note,
+        high_note,
+        direct_route_count,
+        via_route_count,
+        performance_dependent,
+        direct_depth: Some(direct_depth),
+        slope_semitones: Some(slope_semitones),
+        unity_tracking_depth: Some(unity_tracking_depth),
+        low_hz: Some(low_hz),
+        high_hz: Some(high_hz),
+        reference_hz: Some(reference_hz),
+        low_clamped,
+        high_clamped,
+        text,
+        accessibility_text,
+        state_reason: None,
+        bounds,
+    })
+}
+
 /// Musical interval unit for strict keyboard pitch steps. Semitone and
 /// octave steps are exact normalized-axis moves; unlike continuous octave/cent
 /// moves they refuse endpoint overflow rather than clamping, because clamping

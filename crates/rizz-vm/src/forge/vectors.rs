@@ -13568,6 +13568,215 @@ pub fn validate_lfo_boundary_range_vectors(
     })
 }
 
+/// Machine-readable evidence for canonical filter keyboard-tracking
+/// presentation across a selected keyboard interval.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterKeyTrackVectorReport {
+    pub case_count: usize,
+    pub flat_without_routes_exact: bool,
+    pub positive_slope_exact: bool,
+    pub negative_slope_explicit: bool,
+    pub route_sum_exact: bool,
+    pub zero_sum_cancellation_flat: bool,
+    pub endpoint_clamp_exact: bool,
+    pub reference_identity_exact: bool,
+    pub via_performance_disclosed: bool,
+    pub depth_override_exact: bool,
+    pub invalid_inputs_rejected: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub tracked_text: String,
+    pub flat_text: String,
+}
+
+/// Validate canonical keyboard-tracking presentation: exact signed slope in
+/// cutoff semitones per key semitone, effective frequencies across a selected
+/// keyboard interval following the canonical log-taper resolve, shared
+/// reference note 48 identity, zero/negative tracking comparison, via
+/// performance disclosure, depth override semantics and read-only inspection.
+pub fn validate_filter_key_track_vectors(
+    target: Target,
+) -> Result<FilterKeyTrackVectorReport, String> {
+    use super::filter::{FilterKeyTrackState, filter_key_track_view};
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+    let close = |a: f64, b: f64| (a - b).abs() / b.abs().max(1.) < 1e-9;
+    let mut views_nonmutating = true;
+    let mut track = |draft: &Draft, before: &serde_json::Value, revision: u64| {
+        views_nonmutating =
+            views_nonmutating && *draft.patch() == *before && draft.edit_revision() == revision;
+    };
+
+    // No key routes: zero tracking is flat and explicit.
+    let flat_draft = Draft::new(target, json!({"version":1,"set":{},"route":[]}))?;
+    let flat_before = flat_draft.patch().clone();
+    let flat_revision = flat_draft.edit_revision();
+    let flat = filter_key_track_view(&flat_draft, 1, 24, 96, bounds)?;
+    let flat_without_routes_exact = flat.state == FilterKeyTrackState::Untracked
+        && flat.slope_semitones == Some(0.)
+        && flat.low_hz == flat.base_hz
+        && flat.high_hz == flat.base_hz
+        && flat.reference_hz == flat.base_hz
+        && flat.direct_route_count == 0;
+    let flat_text = flat.text.clone();
+    track(&flat_draft, &flat_before, flat_revision);
+
+    // Positive tracking at canonical effective depth 0.5, independently
+    // derived expectations.
+    let mut draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"filter1.cutoff":0.5},"route":[
+            {"slot":1,"source":"key","dest":"filter1.cutoff","depth":0.5}
+        ]}),
+    )?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let base_hz = ScalarControl::bind(&draft, "filter1.cutoff")
+        .and_then(|control| control.plain())
+        .ok_or("missing cutoff")?;
+    let tracked = filter_key_track_view(&draft, 1, 60, 72, bounds)?;
+    let positive_slope_exact = tracked.state == FilterKeyTrackState::Tracked
+        && close(tracked.slope_semitones.unwrap_or(0.), 0.7568950089616775)
+        && close(
+            tracked.unity_tracking_depth.unwrap_or(0.),
+            0.6605936015959587,
+        )
+        && close(tracked.low_hz.unwrap_or(0.), 1068.7548459754662)
+        && close(tracked.high_hz.unwrap_or(0.), 1806.0351486264233)
+        && tracked.reference_hz == Some(base_hz)
+        && !tracked.low_clamped
+        && !tracked.high_clamped
+        && tracked.text.contains("rising");
+    let tracked_text = tracked.text.clone();
+    let reference_identity_exact = tracked.reference_hz == Some(base_hz);
+    track(&draft, &before, revision);
+
+    // Negative tracking inverts the keyboard explicitly.
+    let negative_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"filter1.cutoff":0.5},"route":[
+            {"slot":1,"source":"key","dest":"filter1.cutoff","depth":-0.5}
+        ]}),
+    )?;
+    let negative = filter_key_track_view(&negative_draft, 1, 60, 72, bounds)?;
+    let negative_slope_explicit = negative.state == FilterKeyTrackState::Tracked
+        && close(negative.slope_semitones.unwrap_or(1.), -0.7568950089616775)
+        && negative.text.contains("falling")
+        && negative
+            .accessibility_text
+            .contains("Negative slopes invert the keyboard")
+        && negative.low_hz.unwrap_or(0.) > negative.high_hz.unwrap_or(f64::MAX);
+
+    // Multiple direct routes sum exactly; opposite depths cancel flat.
+    let sum_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"filter1.cutoff":0.5},"route":[
+            {"slot":1,"source":"key","dest":"filter1.cutoff","depth":0.3},
+            {"slot":2,"source":"key","dest":"filter1.cutoff","depth":0.4}
+        ]}),
+    )?;
+    let summed = filter_key_track_view(&sum_draft, 1, 60, 72, bounds)?;
+    let cancel_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"filter1.cutoff":0.5},"route":[
+            {"slot":1,"source":"key","dest":"filter1.cutoff","depth":0.5},
+            {"slot":2,"source":"key","dest":"filter1.cutoff","depth":-0.5}
+        ]}),
+    )?;
+    let cancelled = filter_key_track_view(&cancel_draft, 1, 60, 72, bounds)?;
+    let route_sum_exact = summed.direct_route_count == 2
+        && close(summed.direct_depth.unwrap_or(0.), 0.7)
+        && close(
+            summed.slope_semitones.unwrap_or(0.),
+            0.7 * 1.513790017923355,
+        );
+    let zero_sum_cancellation_flat = cancelled.direct_route_count == 2
+        && cancelled.slope_semitones == Some(0.)
+        && cancelled.low_hz == cancelled.base_hz
+        && cancelled.high_hz == cancelled.base_hz
+        && cancelled.text.contains("flat");
+
+    // Canonical endpoint clamping at the high end is exact.
+    let clamp_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"filter1.cutoff":0.75},"route":[
+            {"slot":1,"source":"key","dest":"filter1.cutoff","depth":1.0}
+        ]}),
+    )?;
+    let clamped = filter_key_track_view(&clamp_draft, 1, 48, 96, bounds)?;
+    let clamp_base = ScalarControl::bind(&clamp_draft, "filter1.cutoff")
+        .and_then(|control| control.plain())
+        .ok_or("missing clamp cutoff")?;
+    let endpoint_clamp_exact = clamped.high_clamped
+        && clamped.high_hz == Some(20_000.)
+        && !clamped.low_clamped
+        && clamped.reference_hz == Some(clamp_base);
+
+    // Via-gated key routes are performance dependent: disclosed and excluded.
+    let via_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"filter1.cutoff":0.5},"route":[
+            {"slot":1,"source":"key","dest":"filter1.cutoff","depth":0.5,"via":"velocity"}
+        ]}),
+    )?;
+    let via = filter_key_track_view(&via_draft, 1, 60, 72, bounds)?;
+    let via_performance_disclosed = via.performance_dependent
+        && via.via_route_count == 1
+        && via.direct_route_count == 0
+        && via.slope_semitones == Some(0.)
+        && via.accessibility_text.contains("performance dependent")
+        && via.accessibility_text.contains("excluded");
+
+    // A matrix depth override replaces the preset depth exactly.
+    let override_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"filter1.cutoff":0.5,"matrix.1.depth":0.9},"route":[
+            {"slot":1,"source":"key","dest":"filter1.cutoff","depth":0.5}
+        ]}),
+    )?;
+    let overridden = filter_key_track_view(&override_draft, 1, 60, 72, bounds)?;
+    // matrix.N.depth wires are normalized over -1..=1: physical 0.8, not 0.9.
+    let expected_override_depth = 0.9 * 2. - 1.;
+    let depth_override_exact = close(
+        overridden.direct_depth.unwrap_or(0.),
+        expected_override_depth,
+    ) && close(
+        overridden.slope_semitones.unwrap_or(0.),
+        expected_override_depth * 1.513790017923355,
+    );
+
+    // Invalid inputs reject before any presentation.
+    let invalid_inputs_rejected = filter_key_track_view(&draft, 3, 60, 72, bounds).is_err()
+        && filter_key_track_view(&draft, 1, 72, 60, bounds).is_err();
+
+    let accessibility_explicit = tracked
+        .accessibility_text
+        .contains("shared reference note 48")
+        && flat.accessibility_text.contains("Zero tracking")
+        && tracked
+            .accessibility_text
+            .contains("does not modify the patch");
+
+    Ok(FilterKeyTrackVectorReport {
+        case_count: 10,
+        flat_without_routes_exact,
+        positive_slope_exact,
+        negative_slope_explicit,
+        route_sum_exact,
+        zero_sum_cancellation_flat,
+        endpoint_clamp_exact,
+        reference_identity_exact,
+        via_performance_disclosed,
+        depth_override_exact,
+        invalid_inputs_rejected,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "canonical filter keyboard tracking presents the exact signed slope in cutoff semitones per key semitone from direct key-sourced matrix routes using canonical effective depth, evaluates effective cutoff frequencies across a selected keyboard interval through the canonical logarithmic resolve with endpoint clamping and the zero-sum base identity, anchors the shared reference note 48 where the cutoff equals its stored base, makes zero and negative tracking explicit as flat and keyboard-inverting comparisons, discloses via-gated routes as performance dependent without approximating them, honors matrix depth overrides replacing preset depths, rejects invalid inputs, and never mutates the patch or simulates playback",
+        tracked_text,
+        flat_text,
+    })
+}
+
 /// Validate the filterable grouped loaded-vs-edited control difference list.
 /// Every view construction must leave the draft patch and edit revision
 /// untouched; matrix routes and rate patterns are deliberately out of scope
