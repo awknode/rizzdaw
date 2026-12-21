@@ -126,6 +126,18 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 | IF-CYCLECOUNT-63 | READY | J | Derive complete LFO cycles and fractional remainder over a host beat range. Distinguish unavailable tempo and unsupported ramps from zero cycles. | Hosts |
 | IF-LABEL-38 | FALLBACK | E | Unicode-safe custom-label elision with accessible full names. | Hosts |
 | IF-EMPTY-51 | FALLBACK | E | Empty filtered preset list and keyboard reset vectors retaining active patch identity. | WI |
+| IF-ENVPOINTS-76 | READY | E | Exact envelope segment endpoints in seconds and sustain ratio for visualization, covering implicit defaults, edited wires and cancellation without quantization. | Hosts |
+| IF-OSCPOS-77 | READY | E | Oscillator wavetable position and waveform-choice presentation exact across both oscillators, including bipolar positions and implicit defaults. | Hosts |
+| IF-MATRIXSLOT-78 | READY | E | Per-slot occupancy summary across all canonical destinations in stable order, distinguishing enabled, depth-zero and override-disabled routes without renumbering. | Plugin |
+| IF-PRESETDIRTY-79 | READY | E | Preset modified-state presentation vectors distinguishing factory-exact, scalar-edited, matrix-edited and representation-only states through canonical effective comparison. | Hosts |
+| IF-GLIDE-80 | READY | E | Exact glide time readout in milliseconds across descriptor endpoints and log-taper wires, including zero and cancellation. | Hosts |
+| IF-DRIVEPAIR-81 | READY | E | Paired filter drive readout distinguishing independent values, with exact canonical units and reset vectors. | Hosts |
+| IF-UNISON-82 | READY | E | Unison count and detune presentation exact across integer steps, including single-voice collapse and endpoint vectors. | Hosts |
+| IF-VELOBLOCK-83 | READY | E | Velocity-sourced routing visibility per canonical matrix destination, exact effective depth signs and disabled-state disclosure. | Plugin |
+| IF-CASCADE-84 | READY | E | Cascade and negative-routing readout exact across all mode combinations, distinguishing series ordering without approximation. | Hosts |
+| IF-VOWEL-85 | READY | E | Vowel parameter presentation exact across the canonical range, including endpoints, fine adjustment and cancellation vectors. | Hosts |
+| IF-KEYBEDSPAN-86 | FALLBACK | E | Keyboard span presentation for a held chord with exact semitone distances from the reference note. | Hosts |
+| IF-QUERYWRAP-87 | FALLBACK | E | Browser cursor wraparound vectors at both filtered-list ends retaining query and active patch identity. | WI |
 
 ### Release Engineering · #9
 
