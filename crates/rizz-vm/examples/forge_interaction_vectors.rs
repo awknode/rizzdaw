@@ -871,6 +871,69 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let noise_core = match vectors::validate_noise_core_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let step_glide = match vectors::validate_step_glide_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let phase_offset = match vectors::validate_phase_offset_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let osc_spread = match vectors::validate_osc_spread_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let env2_roles = match vectors::validate_env2_roles_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let preset_dirt = match vectors::validate_preset_dirt_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let hz_entry = match vectors::validate_hz_entry_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let matrix_sort = match vectors::validate_matrix_sort_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let lfo_count = match vectors::validate_lfo_count_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -1087,6 +1150,15 @@ fn main() {
             "res_pole": res_pole,
             "non_finite": non_finite,
             "undo_entry": undo_entry,
+            "noise_core": noise_core,
+            "step_glide": step_glide,
+            "phase_offset": phase_offset,
+            "osc_spread": osc_spread,
+            "env2_roles": env2_roles,
+            "preset_dirt": preset_dirt,
+            "hz_entry": hz_entry,
+            "matrix_sort": matrix_sort,
+            "lfo_count": lfo_count,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

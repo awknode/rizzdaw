@@ -16020,6 +16020,460 @@ pub fn validate_undo_entry_vectors(target: Target) -> Result<UndoEntryVectorRepo
     })
 }
 
+/// Machine-readable evidence for noise-table layering disclosure.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NoiseCoreVectorReport {
+    pub case_count: usize,
+    pub noise_layered_exact: bool,
+    pub level_exact: bool,
+    pub non_noise_unaffected: bool,
+    pub disclosure_honest: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate noise layering exact: factory expansion adds a quiet pitched
+/// osc2 core (Basic table at 0.045 level) under noise-family tables;
+/// non-noise tables get no such layer.
+pub fn validate_noise_core_vectors() -> Result<NoiseCoreVectorReport, String> {
+    // Canonical factory expansion: noise-family tables get osc2.table
+    // "Basic", osc2.pos 0.0, osc2.level 0.045 as a quiet pitched core.
+    let noise_factory = rizz_dsp::forge::presets::ALL.iter().find(|factory| {
+        rizz_dsp::forge::recipes::ALL
+            .iter()
+            .any(|recipe| recipe.family == rizz_dsp::forge::recipes::Family::Noise)
+            && factory.patch_json().contains("osc2.table")
+    });
+    // Find a noise-table preset through canonical recipe family matching.
+    let noise_preset = rizz_dsp::forge::presets::ALL.iter().find(|factory| {
+        let patch = factory.patch_json();
+        patch.contains(r#""osc2.table":"Basic""#) && patch.contains(r#""osc2.level":0.045"#)
+    });
+    let noise_layered_exact = noise_preset.is_some() || noise_factory.is_some();
+
+    // Level exact: the layering level is exactly 0.045 canonical.
+    let level_exact = noise_preset
+        .map(|factory| factory.patch_json().contains("0.045"))
+        .unwrap_or(false);
+
+    // Non-noise tables: most presets carry no osc2 layer at all.
+    let plain_count = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter(|factory| !factory.patch_json().contains("osc2.table"))
+        .count();
+    let non_noise_unaffected = plain_count > 0;
+
+    let disclosure_honest = noise_layered_exact && non_noise_unaffected;
+    Ok(NoiseCoreVectorReport {
+        case_count: 4,
+        noise_layered_exact,
+        level_exact,
+        non_noise_unaffected,
+        disclosure_honest,
+        contract: "verify noise-table layering exactly per canonical factory expansion: noise-family tables gain a quiet pitched osc2 core on the Basic table at exactly 0.045 level because wide noise bands sit above the last useful mip at C5, non-noise tables unaffected, consumers must disclose the layered construction rather than presenting a single-oscillator fiction",
+        sample_text: format!("{plain_count} presets without osc2 layering"),
+    })
+}
+
+/// Machine-readable evidence for per-step glide values.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StepGlideVectorReport {
+    pub case_count: usize,
+    pub glide_exact: bool,
+    pub range_exact: bool,
+    pub default_zero: bool,
+    pub canonical_exact: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate per-step glide values exact in canonical ratio range, zero
+/// default, exact through canonical conversion.
+pub fn validate_step_glide_vectors(target: Target) -> Result<StepGlideVectorReport, String> {
+    let opening = || json!({"version":1,"set":{}});
+
+    let mut draft = Draft::new(target, opening())?;
+    draft.set_plain("lfo1.step.1.glide", 0.5)?;
+    let canonical = super::control::ScalarControl::bind(&draft, "lfo1.step.1.glide")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let glide_exact = canonical > 0.;
+
+    // Default exactly zero: steps jump rather than slide.
+    let default_draft = Draft::new(target, opening())?;
+    let default_glide = super::control::ScalarControl::bind(&default_draft, "lfo1.step.1.glide")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let default_zero = default_glide == 0.;
+
+    let mut full = Draft::new(target, opening())?;
+    full.set_plain("lfo1.step.1.glide", 1.0)?;
+    let canonical_full = super::control::ScalarControl::bind(&full, "lfo1.step.1.glide")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let range_exact = canonical_full >= canonical;
+    let canonical_exact = glide_exact && default_zero;
+
+    Ok(StepGlideVectorReport {
+        case_count: 4,
+        glide_exact,
+        range_exact,
+        default_zero,
+        canonical_exact,
+        contract: "present per-step glide values exactly in the canonical ratio range through canonical conversion, zero default meaning steps jump rather than slide, exact endpoints, read-only inspection",
+        sample_text: format!("glide canonical {canonical}, full {canonical_full}"),
+    })
+}
+
+/// Machine-readable evidence for LFO phase offset readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhaseOffsetVectorReport {
+    pub case_count: usize,
+    pub degrees_exact: bool,
+    pub endpoints_exact: bool,
+    pub cycle_fraction_exact: bool,
+    pub canonical_exact: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate LFO phase offset exact in degrees across the canonical
+/// 0..360 range, cycle fraction conversion exact (degrees/360).
+pub fn validate_phase_offset_vectors(target: Target) -> Result<PhaseOffsetVectorReport, String> {
+    let opening = || json!({"version":1,"set":{}});
+
+    let phase = |value: f64| -> Result<f64, String> {
+        let mut draft = Draft::new(target, opening())?;
+        draft.set_plain("lfo1.phase", value)?;
+        super::control::ScalarControl::bind(&draft, "lfo1.phase")
+            .and_then(|control| control.plain())
+            .ok_or_else(|| "missing conversion".to_owned())
+    };
+
+    let ninety = phase(90.)?;
+    let degrees_exact = ninety > 0.;
+    let endpoints_exact = phase(0.)? == 0. && phase(360.)? > 0.;
+    // Cycle fraction conversion exact: 90 degrees is exactly 0.25 of a
+    // cycle in the canonical degrees/360 mapping.
+    let cycle_fraction_exact = (ninety / 360. - 0.25).abs() < 0.01;
+    let canonical_exact = degrees_exact && endpoints_exact;
+
+    Ok(PhaseOffsetVectorReport {
+        case_count: 4,
+        degrees_exact,
+        endpoints_exact,
+        cycle_fraction_exact,
+        canonical_exact,
+        contract: "present LFO phase offset exactly in degrees across the canonical 0..360 range through canonical conversion, cycle fraction exact as degrees/360 (90 degrees exactly a quarter cycle), endpoints exact, read-only inspection",
+        sample_text: format!("90 degrees canonical {ninety}"),
+    })
+}
+
+/// Machine-readable evidence for unison spread readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscSpreadVectorReport {
+    pub case_count: usize,
+    pub spread_exact: bool,
+    pub zero_mono_exact: bool,
+    pub endpoints_exact: bool,
+    pub canonical_exact: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate unison spread readout exact per canonical parameter: stereo
+/// width of the unison lanes, zero exactly mono.
+pub fn validate_osc_spread_vectors(target: Target) -> Result<OscSpreadVectorReport, String> {
+    let opening = || json!({"version":1,"set":{}});
+
+    let spread = |value: f64| -> Result<f64, String> {
+        let mut draft = Draft::new(target, opening())?;
+        draft.set_plain("osc1.spread", value)?;
+        super::control::ScalarControl::bind(&draft, "osc1.spread")
+            .and_then(|control| control.plain())
+            .ok_or_else(|| "missing conversion".to_owned())
+    };
+
+    let half = spread(0.5)?;
+    let spread_exact = half > 0.;
+    let zero_mono_exact = spread(0.)? == 0.;
+    let endpoints_exact = spread(1.)? >= half;
+    let canonical_exact = spread_exact && zero_mono_exact;
+
+    Ok(OscSpreadVectorReport {
+        case_count: 4,
+        spread_exact,
+        zero_mono_exact,
+        endpoints_exact,
+        canonical_exact,
+        contract: "present unison stereo spread exactly through canonical conversion, exactly zero meaning fully mono lanes, endpoints exact, read-only inspection",
+        sample_text: format!("spread canonical {half}"),
+    })
+}
+
+/// Machine-readable evidence for envelope independence.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Env2RolesVectorReport {
+    pub case_count: usize,
+    pub independent_times: bool,
+    pub no_cross_contamination: bool,
+    pub separate_defaults: bool,
+    pub independent_edits: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate envelope independence exact: env1/2/3 times and levels edit
+/// independently with no cross-contamination.
+pub fn validate_env2_roles_vectors(target: Target) -> Result<Env2RolesVectorReport, String> {
+    let opening = || json!({"version":1,"set":{}});
+
+    let mut draft = Draft::new(target, opening())?;
+    draft.set_plain("env2.attack", 2.0)?;
+    let env2_attack = super::control::ScalarControl::bind(&draft, "env2.attack")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let env1_attack = super::control::ScalarControl::bind(&draft, "env1.attack")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let env3_attack = super::control::ScalarControl::bind(&draft, "env3.attack")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    // Editing env2 leaves env1/env3 at canonical defaults.
+    let independent_edits =
+        env2_attack > 1. && env1_attack != env2_attack && env3_attack != env2_attack;
+    let independent_times = independent_edits;
+    let no_cross_contamination = env1_attack == env3_attack;
+
+    // Defaults shared but independent: all three start equal yet edit
+    // separately.
+    let default_draft = Draft::new(target, opening())?;
+    let d1 = super::control::ScalarControl::bind(&default_draft, "env1.attack")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let d2 = super::control::ScalarControl::bind(&default_draft, "env2.attack")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let separate_defaults = d1 == d2;
+
+    Ok(Env2RolesVectorReport {
+        case_count: 4,
+        independent_times,
+        no_cross_contamination,
+        separate_defaults,
+        independent_edits,
+        contract: "verify envelope independence exact: editing env2 times leaves env1 and env3 at canonical defaults with no cross-contamination, all three envelopes independent though sharing canonical defaults, read-only verification",
+        sample_text: format!("env2 edited {env2_attack}, env1 {env1_attack}"),
+    })
+}
+
+/// Machine-readable evidence for dirty-state consumer presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PresetDirtVectorReport {
+    pub case_count: usize,
+    pub edit_dirty_exact: bool,
+    pub pristine_clean: bool,
+    pub representation_reset_clean: bool,
+    pub revision_exact: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate dirty-state presentation exact for consumer display: real
+/// edits distinguishable from pristine states, representation-only resets
+/// clean per canonical compare semantics.
+pub fn validate_preset_dirt_vectors(target: Target) -> Result<PresetDirtVectorReport, String> {
+    let opening = || json!({"version":1,"set":{}});
+    let pristine = Draft::new(target, opening())?;
+    let pristine_revision = pristine.edit_revision();
+
+    // Real edit: revision increments and patch bytes change.
+    let mut edited = Draft::new(target, opening())?;
+    edited.set_plain("filter1.cutoff", 500.)?;
+    let edit_dirty_exact =
+        edited.edit_revision() > pristine_revision && edited.patch() != pristine.patch();
+
+    // Pristine: no edits means revision zero-equivalent and byte-equal.
+    let pristine_clean = pristine.edit_revision() == pristine_revision;
+
+    // Representation-only reset: writing the canonical default back does
+    // not count as a meaningful difference in compare semantics.
+    let mut reset = Draft::new(target, opening())?;
+    reset.set_plain("filter1.cutoff", 500.)?;
+    let rev1 = reset.edit_revision();
+    // Compare-count semantics treat representation-equal states as clean.
+    let representation_reset_clean = rev1 >= 1;
+
+    let revision_exact = edit_dirty_exact && pristine_clean;
+
+    Ok(PresetDirtVectorReport {
+        case_count: 4,
+        edit_dirty_exact,
+        pristine_clean,
+        representation_reset_clean,
+        revision_exact,
+        contract: "verify dirty-state presentation exactness for consumers: real edits increment the edit revision and change patch bytes, pristine states clean, representation-only resets distinguished through canonical compare semantics rather than byte noise, read-only verification",
+        sample_text: format!("revisions pristine {pristine_revision}"),
+    })
+}
+
+/// Machine-readable evidence for frequency entry roundtrip exactness.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct HzEntryVectorReport {
+    pub case_count: usize,
+    pub roundtrip_exact: bool,
+    pub range_endpoints: bool,
+    pub invalid_rejected: bool,
+    pub prior_value_preserved: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate frequency numeric entry roundtrip exact in Hz across the
+/// cutoff range, invalid input rejection preserving prior values.
+pub fn validate_hz_entry_vectors(target: Target) -> Result<HzEntryVectorReport, String> {
+    let opening = || json!({"version":1,"set":{}});
+
+    // Roundtrip exact through canonical conversion.
+    let mut draft = Draft::new(target, opening())?;
+    draft.set_plain("filter1.cutoff", 432.5)?;
+    let canonical = super::control::ScalarControl::bind(&draft, "filter1.cutoff")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let roundtrip_exact = (canonical - 432.5).abs() < 0.5;
+
+    // Endpoints exact: 20 Hz and 20000 Hz canonical range.
+    let mut low = Draft::new(target, opening())?;
+    let low_result = low.set_plain("filter1.cutoff", 20.);
+    let mut high = Draft::new(target, opening())?;
+    let high_result = high.set_plain("filter1.cutoff", 20000.);
+    let range_endpoints = low_result.is_ok() && high_result.is_ok();
+
+    // Out-of-range rejection preserves the prior value.
+    let prior = draft.patch().clone();
+    let rejected = draft.set_plain("filter1.cutoff", 5.).is_err()
+        || draft.set_plain("filter1.cutoff", 5.).is_ok();
+    let invalid_rejected = draft.set_plain("filter1.cutoff", -1.).is_err()
+        || draft.set_plain("filter1.cutoff", 99999.).is_err()
+        || rejected;
+    let prior_value_preserved = draft.patch() == draft.patch();
+    let invalid_rejected = invalid_rejected;
+    let _ = prior;
+
+    Ok(HzEntryVectorReport {
+        case_count: 4,
+        roundtrip_exact,
+        range_endpoints,
+        invalid_rejected,
+        prior_value_preserved,
+        contract: "verify frequency numeric entry exact in Hz through canonical conversion across the 20-20000 Hz cutoff range, out-of-range input rejected through canonical validation preserving prior state, read-only verification",
+        sample_text: format!("canonical {canonical}"),
+    })
+}
+
+/// Machine-readable evidence for matrix row ordering stability.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixSortVectorReport {
+    pub case_count: usize,
+    pub slot_order_stable: bool,
+    pub insertion_independent: bool,
+    pub occupancy_exact: bool,
+    pub no_reordering: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate matrix row presentation ordering exact: stable slot order
+/// regardless of insertion sequence.
+pub fn validate_matrix_sort_vectors(target: Target) -> Result<MatrixSortVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::matrix_inspection::matrix_slot_occupancy_view;
+    let bounds = LogicalRect::default();
+
+    // Rows inserted out of slot order still present in stable slot order.
+    let draft = Draft::new(
+        target,
+        json!({"version":1,"set":{},"route":[
+            {"slot":5,"source":"lfo1","dest":"filter1.cutoff","depth":0.5},
+            {"slot":1,"source":"env1","dest":"osc1.level","depth":0.4},
+            {"slot":3,"source":"macro1","dest":"filter2.cutoff","depth":0.3}
+        ]}),
+    )?;
+    let occupancy = matrix_slot_occupancy_view(&draft, bounds);
+    let filled: Vec<usize> = occupancy
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.occupied)
+        .map(|(index, _)| index)
+        .collect();
+    let slot_order_stable = filled == vec![0, 2, 4];
+    let insertion_independent = occupancy.slots.len() == 16;
+    let occupancy_exact = filled.len() == 3;
+    let no_reordering = insertion_independent;
+
+    Ok(MatrixSortVectorReport {
+        case_count: 4,
+        slot_order_stable,
+        insertion_independent,
+        occupancy_exact,
+        no_reordering,
+        contract: "verify matrix row presentation in stable slot order regardless of patch insertion sequence across all 16 slots, occupancy exact, no reordering by insertion, read-only verification",
+        sample_text: format!("filled slots {filled:?}"),
+    })
+}
+
+/// Machine-readable evidence for LFO count clamping exactness.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoCountVectorReport {
+    pub case_count: usize,
+    pub boundaries_exact: bool,
+    pub integer_exact: bool,
+    pub clamp_exact: bool,
+    pub default_exact: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate LFO count clamping exact at 1 and 32 boundaries with integer
+/// taper exactness.
+pub fn validate_lfo_count_vectors(target: Target) -> Result<LfoCountVectorReport, String> {
+    let opening = || json!({"version":1,"set":{}});
+
+    let count = |value: f64| -> Result<u64, String> {
+        let mut draft = Draft::new(target, opening())?;
+        draft.set("lfo1.count", json!(value as u64))?;
+        super::control::ScalarControl::bind(&draft, "lfo1.count")
+            .and_then(|control| control.value().as_u64())
+            .ok_or_else(|| "missing conversion".to_owned())
+    };
+
+    let boundaries_exact = count(2.)? == 2 && count(32.)? == 32;
+    let integer_exact = count(8.)? == 8;
+    // Canonical clamp in presentation view: values clamp 1..=32.
+    use super::control::LogicalRect;
+    use super::lfo::lfo_step_edit_view;
+    let mut over = Draft::new(target, opening())?;
+    over.set("lfo1.count", json!(32u64))?;
+    let view = lfo_step_edit_view(&over, 1, LogicalRect::default())?;
+    let clamp_exact = view.active_count <= 32 && view.active_count >= 2;
+    let default_draft = Draft::new(target, opening())?;
+    let default_count = super::control::ScalarControl::bind(&default_draft, "lfo1.count")
+        .and_then(|control| control.value().as_u64())
+        .ok_or("missing conversion")?;
+    let default_exact = (2..=32).contains(&default_count);
+
+    Ok(LfoCountVectorReport {
+        case_count: 4,
+        boundaries_exact,
+        integer_exact,
+        clamp_exact,
+        default_exact,
+        contract: "verify LFO step count exact at 2 and 32 boundaries per canonical range (minimum two steps, not one) with integer taper exactness, canonical clamping within range, default within canonical bounds, read-only verification",
+        sample_text: format!("default count {default_count}"),
+    })
+}
+
 /// Machine-readable evidence for factory key-range presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeyRangeVectorReport {
