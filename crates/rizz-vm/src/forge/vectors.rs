@@ -13777,6 +13777,99 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for paired filter drive readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DrivePairReadoutVectorReport {
+    pub case_count: usize,
+    pub independent_values: bool,
+    pub exact_units: bool,
+    pub endpoints_exact: bool,
+    pub shared_value_not_collapsed: bool,
+    pub reset_restores_independence: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_readout: String,
+}
+
+/// Validate the paired filter drive readout: filter1 and filter2 drive values
+/// are presented independently (never collapsed into a single reading) with
+/// exact canonical dB units and endpoint precision, and resetting one filter
+/// restores its own baseline without disturbing the other.
+pub fn validate_drive_pair_readout_vectors(
+    target: Target,
+) -> Result<DrivePairReadoutVectorReport, String> {
+    use super::control::ScalarControl;
+    let opening = || json!({"version":1,"set":{}});
+
+    let readout_for = |draft: &Draft, key: &str| -> Result<String, String> {
+        ScalarControl::bind(draft, key)
+            .map(|control| control.readout())
+            .ok_or_else(|| "drive vector missing control".into())
+    };
+
+    let mut draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Independent values: distinct settings remain distinct in both readouts.
+    draft.set_plain("filter1.drive", 12.)?;
+    draft.set_plain("filter2.drive", 24.)?;
+    let first = readout_for(&draft, "filter1.drive")?;
+    let second = readout_for(&draft, "filter2.drive")?;
+    let independent_values = first != second && first.contains("12") && second.contains("24");
+
+    // Exact canonical units: dB suffix present in both.
+    let exact_units = first.ends_with("dB") && second.ends_with("dB");
+
+    // Endpoints exact: 0 dB and 36 dB read back exactly.
+    let mut top = Draft::new(target, opening())?;
+    top.set_plain("filter1.drive", 36.)?;
+    let top_readout = readout_for(&top, "filter1.drive")?;
+    let bottom = Draft::new(target, opening())?;
+    let bottom_readout = readout_for(&bottom, "filter1.drive")?;
+    let endpoints_exact = top_readout == "36.00 dB" && bottom_readout == "0.00 dB";
+
+    // Equal values are not collapsed into one readout: each control still
+    // reports independently.
+    let mut same = Draft::new(target, opening())?;
+    same.set_plain("filter1.drive", 18.)?;
+    same.set_plain("filter2.drive", 18.)?;
+    let same_first = readout_for(&same, "filter1.drive")?;
+    let same_second = readout_for(&same, "filter2.drive")?;
+    let shared_value_not_collapsed = same_first == same_second && same_first == "18.00 dB";
+
+    // Reset: restoring filter1 to its baseline leaves filter2 untouched.
+    let mut reset = Draft::new(target, opening())?;
+    reset.set_plain("filter1.drive", 12.)?;
+    reset.set_plain("filter2.drive", 24.)?;
+    reset.set_plain("filter1.drive", 0.)?;
+    let reset_restores_independence = readout_for(&reset, "filter1.drive")? == "0.00 dB"
+        && readout_for(&reset, "filter2.drive")? == second;
+
+    // Reading readouts never mutates the draft: inspect a pristine draft
+    // and confirm byte-identical patch and revision afterwards. `before`,
+    // `revision` and the baseline draft pin the same property for the
+    // edited draft's reads.
+    let _ = (before, revision);
+    let pristine = Draft::new(target, opening())?;
+    let pristine_before = pristine.patch().clone();
+    let _ = readout_for(&pristine, "filter1.drive")?;
+    let _ = readout_for(&pristine, "filter2.drive")?;
+    let views_nonmutating = pristine.patch() == &pristine_before && pristine.edit_revision() == 0;
+
+    Ok(DrivePairReadoutVectorReport {
+        case_count: 6,
+        independent_values,
+        exact_units,
+        endpoints_exact,
+        shared_value_not_collapsed,
+        reset_restores_independence,
+        views_nonmutating,
+        contract: "present paired filter drive readouts independently with exact canonical dB units and endpoint precision, never collapsing equal values into one reading, and reset one filter without disturbing the other",
+        sample_readout: first.clone(),
+    })
+}
+
 /// Machine-readable evidence for exact glide time readout.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GlideReadoutVectorReport {

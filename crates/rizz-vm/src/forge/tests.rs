@@ -3928,6 +3928,22 @@ fn glide_readout_exact_across_range() {
 }
 
 #[test]
+fn drive_pair_readouts_stay_independent() {
+    use crate::forge::control::ScalarControl;
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    draft.set_plain("filter1.drive", 12.).expect("set");
+    draft.set_plain("filter2.drive", 24.).expect("set");
+    let first = ScalarControl::bind(&draft, "filter1.drive")
+        .expect("control")
+        .readout();
+    let second = ScalarControl::bind(&draft, "filter2.drive")
+        .expect("control")
+        .readout();
+    assert_eq!(first, "12.00 dB");
+    assert_eq!(second, "24.00 dB");
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

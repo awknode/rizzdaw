@@ -303,6 +303,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let drive_pair = match vectors::validate_drive_pair_readout_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -437,6 +444,7 @@ fn main() {
             "matrix_slot": matrix_slot,
             "preset_dirty": preset_dirty,
             "glide_readout": glide_readout,
+            "drive_pair": drive_pair,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
