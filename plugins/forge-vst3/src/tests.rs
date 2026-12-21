@@ -21942,18 +21942,39 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && lfo_rate.fine_bound_disabled_exact
                 && lfo_rate.pattern_coarse_disabled_fine_active_exact
                 && lfo_rate.pattern_fine_activation_exact
-                && lfo_rate.accessibility_contract_exact,
+                && lfo_rate.accessibility_contract_exact
+                && lfo_rate.sync_order_exact
+                && lfo_rate.tempo_unavailable_order_explicit_exact
+                && lfo_rate.tempo_conversion_order_exact
+                && lfo_rate.interleaved_target_exact
+                && lfo_rate.lfo2_mounted_exact
+                && lfo_rate.lfo2_activation_exact
+                && lfo_rate.lfo2_reverse_restoration_exact
+                && lfo_rate.lfo2_activation_host_events_exact
+                && lfo_rate.automation_ids_unchanged_exact
+                && lfo_rate.host_parameter_event_count == 0,
             "report LFO rate increment case failed: {lfo_rate:?}"
         );
         audio_comparisons.push(serde_json::json!({
             "name": "lfo_rate_increments_shared_targets_endpoint_disabled_focus",
-            "interface_input": "IF-RATE-52",
-            "interface_pin": "48cbc221dbb3ad9005120765503f1ab3b272fecc",
-            "consumable_vm_tree": "3d90879b342e1a2f9a31ff51b339b3c9512766ca",
-            "lfo_sha256": "23e9789518bdad2d3848ad240576283c118f10038a573887c2b485b612dcc214",
+            "queue_item": "PL-DIVSTEP-93",
+            "input_p_pin": "949e7c98aed8f414cadd551f36412a3fbbd7fd6c",
+            "input_j_pin": "5c34abcd12a26609ee536f21752c46f3074a8cbe",
+            "consumable_vm_tree": "de112b6c9ae2bb7316b15af2127f41aa747c4940",
+            "interface_lineage": "IF-RATE-52 plus synchronized division ordering evidence carried in input J",
             "mounted_geometry_exact": lfo_rate.mounted_geometry_exact,
             "rate_display_visible_exact": lfo_rate.rate_display_visible_exact,
-            "rate_context": "increment evidence itself runs without a published host tempo, so tempo-dependent conversion claims are explicitly unavailable rather than presented as fallback 120 BPM; valid host tempo and playing/stopped state are supplied by the PL-TIME caption integration, while PPQ position remains unwired",
+            "rate_context": "the first fixture establishes host-tempo-unavailable ordering without a fallback tempo, then publishes exact stopped 120 BPM host tempo evidence and verifies that seconds/Hz conversion evidence refreshes while canonical musical ordering and target wires remain unchanged; PPQ position is not needed by this stepper",
+            "sync_order_exact": lfo_rate.sync_order_exact,
+            "tempo_unavailable_order_explicit_exact": lfo_rate.tempo_unavailable_order_explicit_exact,
+            "tempo_conversion_order_exact": lfo_rate.tempo_conversion_order_exact,
+            "interleaved_target_exact": lfo_rate.interleaved_target_exact,
+            "lfo2_mounted_exact": lfo_rate.lfo2_mounted_exact,
+            "lfo2_activation_exact": lfo_rate.lfo2_activation_exact,
+            "lfo2_reverse_restoration_exact": lfo_rate.lfo2_reverse_restoration_exact,
+            "lfo2_activation_host_events_exact": lfo_rate.lfo2_activation_host_events_exact,
+            "automation_ids_unchanged_exact": lfo_rate.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": lfo_rate.host_parameter_event_count,
             "shared_focus_sequence_exact": lfo_rate.shared_focus_sequence_exact,
             "reverse_focus_exact": lfo_rate.reverse_focus_exact,
             "focus_path": [42, 43, 44, 45, 219, 220, 221, 222, 47],
@@ -21972,7 +21993,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "pattern_fine_activation_exact": lfo_rate.pattern_fine_activation_exact,
             "accessibility_contract_exact": lfo_rate.accessibility_contract_exact,
             "accessibility_surface": "the native host stores and paints shared target/disabled evidence and preserves focus order; OS screen-reader plumbing is not claimed",
-            "comparison": "all four shared lanes are rendered from target_wire without host-side target reconstruction; one pointer or keyboard click writes only the supplied non-null wire through one atomic local patch mutation and emits only one dirty restart/no host automation, opposite increments restore the opening wire when no unrelated edit intervenes, division/free/fine endpoints and partial steps expose explicit disabled nonmutation, structural patterns disable coarse rate while fine remains active, and shared focus positions 6..9 precede scalar positions 10..16",
+            "comparison": "the host mounts the exact shared slowest-to-fastest synchronized division order across straight, dotted and triplet choices without reconstructing targets; ordering remains available with explicit missing host tempo, valid 120 BPM evidence adds exact seconds/Hz conversion presentation, default 1/4 steps forward to interleaved 1/8D, both LFO1 and LFO2 write only the supplied target wire through one atomic local structural mutation with exactly one dirty restart and zero host parameter automation events, opposite increments restore the opening wire, endpoints/free partial steps/rate-pattern ownership disable nonmutatingly, automation IDs remain unchanged, and shared focus positions 6..9 precede scalar positions 10..16",
             "passed": lfo_rate.mounted_geometry_exact
                 && lfo_rate.rate_display_visible_exact
                 && lfo_rate.shared_focus_sequence_exact
@@ -21990,7 +22011,17 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && lfo_rate.fine_bound_disabled_exact
                 && lfo_rate.pattern_coarse_disabled_fine_active_exact
                 && lfo_rate.pattern_fine_activation_exact
-                && lfo_rate.accessibility_contract_exact,
+                && lfo_rate.accessibility_contract_exact
+                && lfo_rate.sync_order_exact
+                && lfo_rate.tempo_unavailable_order_explicit_exact
+                && lfo_rate.tempo_conversion_order_exact
+                && lfo_rate.interleaved_target_exact
+                && lfo_rate.lfo2_mounted_exact
+                && lfo_rate.lfo2_activation_exact
+                && lfo_rate.lfo2_reverse_restoration_exact
+                && lfo_rate.lfo2_activation_host_events_exact
+                && lfo_rate.automation_ids_unchanged_exact
+                && lfo_rate.host_parameter_event_count == 0,
             "max_abs_difference": 0.0
         }));
 
@@ -29101,6 +29132,15 @@ struct LfoCompactCycleValidation {
 struct LfoRateIncrementValidation {
     mounted_geometry_exact: bool,
     rate_display_visible_exact: bool,
+    sync_order_exact: bool,
+    tempo_unavailable_order_explicit_exact: bool,
+    tempo_conversion_order_exact: bool,
+    interleaved_target_exact: bool,
+    lfo2_mounted_exact: bool,
+    lfo2_activation_exact: bool,
+    lfo2_reverse_restoration_exact: bool,
+    lfo2_activation_host_events_exact: bool,
+    automation_ids_unchanged_exact: bool,
     shared_focus_sequence_exact: bool,
     reverse_focus_exact: bool,
     pointer_forward_activation_exact: bool,
@@ -29108,6 +29148,7 @@ struct LfoRateIncrementValidation {
     keyboard_activation_exact: bool,
     keyboard_keyup_consumed_exact: bool,
     activation_host_events_exact: bool,
+    host_parameter_event_count: usize,
     division_slowest_disabled_exact: bool,
     division_fastest_disabled_exact: bool,
     disabled_pointer_nonmutation_exact: bool,
@@ -29981,6 +30022,20 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
                 .cloned()
                 .unwrap_or(serde_json::Value::Null)
         };
+        let effective_patch_value = |key: &str| {
+            let patch: serde_json::Value =
+                serde_json::from_str(&rig.plugin.control.lock().unwrap().patch_json).unwrap();
+            rizz_vm::forge::Draft::new(
+                rizz_vm::forge::Target {
+                    track: TrackId::new(),
+                    slot: DeviceId::new(),
+                    revision: 1,
+                },
+                patch,
+            )
+            .and_then(|draft| draft.value(key).ok_or_else(|| format!("unknown key {key}")))
+            .unwrap()
+        };
         let click = |point: rizz_vm::forge::control::LogicalPoint, modifiers: u32| {
             view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
                 x: point.x.round() as i32,
@@ -30018,7 +30073,101 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
                 && button.canonical_step.is_finite()
                 && button.canonical_step > 0.
         });
+        let expected_sync_order: [(&str, i64); 21] = [
+            ("1/1D", 5_760),
+            ("1/1", 3_840),
+            ("1/2D", 2_880),
+            ("1/1T", 2_560),
+            ("1/2", 1_920),
+            ("1/4D", 1_440),
+            ("1/2T", 1_280),
+            ("1/4", 960),
+            ("1/8D", 720),
+            ("1/4T", 640),
+            ("1/8", 480),
+            ("1/16D", 360),
+            ("1/8T", 320),
+            ("1/16", 240),
+            ("1/32D", 180),
+            ("1/16T", 160),
+            ("1/32", 120),
+            ("1/64D", 90),
+            ("1/32T", 80),
+            ("1/64", 60),
+            ("1/64T", 40),
+        ];
+        let initial_order = geometry
+            .sync_divisions
+            .as_ref()
+            .expect("mounted synchronized division ordering");
+        let sync_order_exact = initial_order
+            .divisions
+            .iter()
+            .map(|division| (division.value.as_str(), division.ticks))
+            .eq(expected_sync_order)
+            && initial_order
+                .divisions
+                .windows(2)
+                .all(|pair| pair[0].ticks > pair[1].ticks)
+            && geometry.increment_views[1]
+                .accessibility_help
+                .contains("ties retain canonical descriptor order")
+            && geometry.increment_views[1]
+                .accessibility_help
+                .contains("ordering remains available when host tempo is unavailable");
+        let tempo_unavailable_order_explicit_exact = initial_order.tempo_state
+            == rizz_vm::forge::lfo::LfoSyncDivisionTempoState::Unavailable
+            && initial_order.bpm.is_none()
+            && initial_order.tempo_reason.as_deref() == Some("host tempo unavailable")
+            && initial_order.divisions.iter().all(|division| {
+                division.seconds.is_none()
+                    && division.hz.is_none()
+                    && division.duration_text == "tempo unavailable"
+                    && division
+                        .duration_accessibility_text
+                        .contains("host tempo is unavailable")
+            })
+            && geometry.increment_views[..2].iter().all(|button| {
+                !button.accessibility_value.contains("120 BPM")
+                    && !button.current_accessibility_text.contains("120 BPM")
+            });
 
+        let mut context120 = stopped_transport_context(0, 0., 120.);
+        let mut tempo_left = vec![0.; 8];
+        let mut tempo_right = vec![0.; 8];
+        process_into_context(
+            &rig.processor,
+            null_mut(),
+            8,
+            &mut tempo_left,
+            &mut tempo_right,
+            &mut context120,
+        );
+        view.test_process_visual_timer();
+        let geometry = view.test_lfo_geometry();
+        let tempo_order = geometry
+            .sync_divisions
+            .as_ref()
+            .expect("tempo-aware synchronized division ordering");
+        let tempo_conversion_order_exact = tempo_order.tempo_state
+            == rizz_vm::forge::lfo::LfoSyncDivisionTempoState::Available
+            && tempo_order.bpm == Some(120.)
+            && tempo_order
+                .divisions
+                .iter()
+                .map(|division| (division.value.as_str(), division.ticks))
+                .eq(expected_sync_order)
+            && tempo_order.divisions.iter().any(|division| {
+                division.value == "1/4"
+                    && division.seconds == Some(0.5)
+                    && division.hz == Some(2.)
+                    && division.duration_text == "500 ms"
+            });
+        let interleaved_target_exact = geometry.increment_views[1].target_text.as_deref()
+            == Some("1/8D")
+            && geometry.increment_views[1].target_wire == Some(serde_json::json!("1/8D"));
+
+        let mut host_parameter_event_count = 0usize;
         let opening_sync_wire = patch_value("lfo1.sync");
         let forward_target_wire = geometry.increment_views[1]
             .target_wire
@@ -30027,7 +30176,12 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
         rig.recorder.0.borrow_mut().clear();
         click(geometry.increment_centers[1], 0);
         let pointer_forward_activation_exact = patch_value("lfo1.sync") == forward_target_wire;
-        let forward_events_exact = one_dirty_restart(rig.recorder.0.borrow().as_slice());
+        let forward_recorded = rig.recorder.0.borrow().as_slice().to_vec();
+        host_parameter_event_count += forward_recorded
+            .iter()
+            .filter(|(kind, _, _)| *kind != 3)
+            .count();
+        let forward_events_exact = one_dirty_restart(&forward_recorded);
 
         view.test_process_visual_timer();
         let reverse_geometry = view.test_lfo_geometry();
@@ -30039,7 +30193,12 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
         click(reverse_geometry.increment_centers[0], 0);
         let pointer_reverse_restoration_exact = reverse_target_wire == opening_sync_wire
             && patch_value("lfo1.sync") == opening_sync_wire;
-        let reverse_events_exact = one_dirty_restart(rig.recorder.0.borrow().as_slice());
+        let reverse_recorded = rig.recorder.0.borrow().as_slice().to_vec();
+        host_parameter_event_count += reverse_recorded
+            .iter()
+            .filter(|(kind, _, _)| *kind != 3)
+            .count();
+        let reverse_events_exact = one_dirty_restart(&reverse_recorded);
 
         let tab_to_keyboard_increase = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0)
             == kResultOk
@@ -30052,7 +30211,12 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
             && patch_value("lfo1.sync") == forward_target_wire;
         let keyboard_keyup_consumed_exact =
             view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_ENTER as int16, 0) == kResultOk;
-        let keyboard_events_exact = one_dirty_restart(rig.recorder.0.borrow().as_slice());
+        let keyboard_recorded = rig.recorder.0.borrow().as_slice().to_vec();
+        host_parameter_event_count += keyboard_recorded
+            .iter()
+            .filter(|(kind, _, _)| *kind != 3)
+            .count();
+        let keyboard_events_exact = one_dirty_restart(&keyboard_recorded);
         let activation_host_events_exact =
             forward_events_exact && reverse_events_exact && keyboard_events_exact;
 
@@ -30138,6 +30302,74 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
             && fine_lowest.target_wire.is_none()
             && fine_lowest.disabled_reason.is_some();
 
+        let lfo1_before_lfo2 = patch_value("lfo1.sync");
+        click(geometry.selector_centers[1], 0);
+        view.test_process_visual_timer();
+        assert_eq!(view.test_lfo_geometry().selection, 2);
+        edit_scalar("lfo2.shape", "sine");
+        edit_scalar("lfo2.origin", "transport");
+        edit_scalar("lfo2.sync", "1/4");
+        edit_scalar("lfo2.fine", "1");
+        view.test_process_visual_timer();
+        let lfo2_geometry = view.test_lfo_geometry();
+        let lfo2_order = lfo2_geometry
+            .sync_divisions
+            .as_ref()
+            .expect("mounted LFO2 synchronized division ordering");
+        let lfo2_mounted_exact = lfo2_geometry.selection == 2
+            && lfo2_geometry.increment_centers.len() == 4
+            && lfo2_geometry.increment_views.len() == 4
+            && lfo2_geometry.increment_views[0].key == "lfo2.sync"
+            && lfo2_geometry.increment_views[1].key == "lfo2.sync"
+            && lfo2_geometry.increment_views[2].key == "lfo2.fine"
+            && lfo2_geometry.increment_views[3].key == "lfo2.fine"
+            && lfo2_geometry.increment_views[1].target_text.as_deref() == Some("1/8D")
+            && lfo2_geometry.increment_views[1].target_wire
+                == Some(serde_json::json!("1/8D"))
+            && lfo2_order
+                .divisions
+                .iter()
+                .map(|division| (division.value.as_str(), division.ticks))
+                .eq(expected_sync_order);
+        let lfo2_opening_wire = effective_patch_value("lfo2.sync");
+        let lfo2_forward_target = lfo2_geometry.increment_views[1]
+            .target_wire
+            .clone()
+            .expect("LFO2 coarse increase target");
+        rig.recorder.0.borrow_mut().clear();
+        click(lfo2_geometry.increment_centers[1], 0);
+        let lfo2_forward_recorded = rig.recorder.0.borrow().as_slice().to_vec();
+        host_parameter_event_count += lfo2_forward_recorded
+            .iter()
+            .filter(|(kind, _, _)| *kind != 3)
+            .count();
+        let lfo2_activation_exact = patch_value("lfo2.sync") == lfo2_forward_target
+            && patch_value("lfo1.sync") == lfo1_before_lfo2;
+        let lfo2_forward_events_exact = one_dirty_restart(&lfo2_forward_recorded);
+
+        view.test_process_visual_timer();
+        let lfo2_reverse_geometry = view.test_lfo_geometry();
+        let lfo2_reverse_target = lfo2_reverse_geometry.increment_views[0]
+            .target_wire
+            .clone()
+            .expect("LFO2 coarse decrease target");
+        rig.recorder.0.borrow_mut().clear();
+        click(lfo2_reverse_geometry.increment_centers[0], 0);
+        let lfo2_reverse_recorded = rig.recorder.0.borrow().as_slice().to_vec();
+        host_parameter_event_count += lfo2_reverse_recorded
+            .iter()
+            .filter(|(kind, _, _)| *kind != 3)
+            .count();
+        let lfo2_reverse_restoration_exact = lfo2_reverse_target == lfo2_opening_wire
+            && effective_patch_value("lfo2.sync") == lfo2_opening_wire
+            && patch_value("lfo1.sync") == lfo1_before_lfo2;
+        let lfo2_reverse_events_exact = one_dirty_restart(&lfo2_reverse_recorded);
+        let lfo2_activation_host_events_exact =
+            lfo2_forward_events_exact && lfo2_reverse_events_exact;
+        click(geometry.selector_centers[0], 0);
+        view.test_process_visual_timer();
+        assert_eq!(view.test_lfo_geometry().selection, 1);
+
         assert!(rig.plugin.select_factory_preset("Crosswalk"));
         view.test_process_visual_timer();
         let pattern_geometry = view.test_lfo_geometry();
@@ -30158,12 +30390,68 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
             .unwrap_or(serde_json::Value::Null);
         rig.recorder.0.borrow_mut().clear();
         click(pattern_geometry.increment_centers[3], 0);
+        let pattern_recorded = rig.recorder.0.borrow().as_slice().to_vec();
+        host_parameter_event_count += pattern_recorded
+            .iter()
+            .filter(|(kind, _, _)| *kind != 3)
+            .count();
         let pattern_fine_activation_exact = patch_value("lfo1.fine") == pattern_fine_target
-            && one_dirty_restart(rig.recorder.0.borrow().as_slice());
+            && one_dirty_restart(&pattern_recorded);
+
+        let shared = rizz_vm::forge::vectors::validate_lfo_section_vectors(
+            rizz_vm::forge::Target {
+                track: TrackId::new(),
+                slot: DeviceId::new(),
+                revision: 1,
+            },
+        )
+        .expect("LFO division-stepper shared vectors must validate");
+        let shared_order_exact = shared.rate_increments.sync_ordered_across_feels_exact
+            && shared.rate_increments.sync_order_endpoints_exact
+            && shared.rate_increments.sync_order_unique_durations
+            && shared.rate_increments.sync_audible_seconds_exact
+            && shared.rate_increments.sync_tie_policy_explicit
+            && shared.rate_increments.sync_tempo_loss_explicit
+            && shared.rate_increments.sync_tempo_loss_order_preserved
+            && shared.rate_increments.sync_invalid_tempo_rejected
+            && shared.rate_increments.explicit_commit_nonmutating
+            && shared.rate_increments.explicit_commit_single_edit_exact
+            && shared.rate_increments.sync_order_values.len() == 21
+            && shared.rate_increments.sync_order_values[7] == "1/4"
+            && shared.rate_increments.sync_order_values[8] == "1/8D"
+            && shared.rate_increments.sync_order_ticks[7] == 960
+            && shared.rate_increments.sync_order_seconds_at_120[7] == Some(0.5);
+        let sync_order_exact = sync_order_exact && shared_order_exact;
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_unchanged_exact = PARAM_IDS == exact_automation_ids;
 
         let validation = LfoRateIncrementValidation {
             mounted_geometry_exact,
             rate_display_visible_exact,
+            sync_order_exact,
+            tempo_unavailable_order_explicit_exact,
+            tempo_conversion_order_exact,
+            interleaved_target_exact,
+            lfo2_mounted_exact,
+            lfo2_activation_exact,
+            lfo2_reverse_restoration_exact,
+            lfo2_activation_host_events_exact,
+            automation_ids_unchanged_exact,
             shared_focus_sequence_exact,
             reverse_focus_exact,
             pointer_forward_activation_exact,
@@ -30171,6 +30459,7 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
             keyboard_activation_exact,
             keyboard_keyup_consumed_exact,
             activation_host_events_exact,
+            host_parameter_event_count,
             division_slowest_disabled_exact,
             division_fastest_disabled_exact,
             disabled_pointer_nonmutation_exact,

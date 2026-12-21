@@ -53,11 +53,13 @@ use super::keybed::{
 use super::lfo::{
     LfoChoiceCycleDirection, LfoControlActivity, LfoPeriodRatioPrecision, LfoPreviewKind,
     LfoRateContext, LfoRateDisplayKind, LfoRateIncrementDirection, LfoRateIncrementLane,
-    LfoScalarTaper, LfoSectionView, LfoSyncFitPairPreview, LfoSyncFitPairRequest,
-    LfoSyncFitPairState, LfoSyncFitState, LfoSyncFitView, LfoSyncPreviewState, LfoSyncRatioState,
-    LfoSyncSpanPairState, LfoSyncToFreeConversion, LfoTransportState, lfo_choice_cycle_view,
-    lfo_division_rate_conversion, lfo_nearest_sync_preview, lfo_section_frame,
-    lfo_section_required_height, lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_pair_view,
+    LfoRateIncrementStripContext, LfoScalarTaper, LfoSectionView, LfoSyncDivisionTempoState,
+    LfoSyncFitPairPreview, LfoSyncFitPairRequest, LfoSyncFitPairState, LfoSyncFitState,
+    LfoSyncFitView, LfoSyncPreviewState, LfoSyncRatioState, LfoSyncSpanPairState,
+    LfoSyncToFreeConversion, LfoTransportState, lfo_choice_cycle_view,
+    lfo_division_rate_conversion, lfo_nearest_sync_preview,
+    lfo_rate_increment_strip_view_with_sync_tempo, lfo_section_frame, lfo_section_required_height,
+    lfo_section_tempo_unavailable, lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_pair_view,
     lfo_sync_ratio_view, lfo_sync_span_pair_view, lfo1_section_view,
 };
 use super::macro_base::{
@@ -9488,6 +9490,19 @@ pub struct LfoRateIncrementVectorEvidence {
     pub bound_reasons_explicit: bool,
     pub accessibility_targets_explicit: bool,
     pub hit_targets_valid: bool,
+    pub sync_order_values: Vec<String>,
+    pub sync_order_ticks: Vec<i64>,
+    pub sync_order_seconds_at_120: Vec<Option<f64>>,
+    pub sync_ordered_across_feels_exact: bool,
+    pub sync_order_endpoints_exact: bool,
+    pub sync_order_unique_durations: bool,
+    pub sync_audible_seconds_exact: bool,
+    pub sync_tie_policy_explicit: bool,
+    pub sync_tempo_loss_explicit: bool,
+    pub sync_tempo_loss_order_preserved: bool,
+    pub sync_invalid_tempo_rejected: bool,
+    pub explicit_commit_nonmutating: bool,
+    pub explicit_commit_single_edit_exact: bool,
 }
 
 /// The views are serializable host-neutral state; native painting, focus
@@ -10522,6 +10537,186 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     });
     let rate_increment_hit_targets_valid =
         increment_hit_targets_valid(&compact) && increment_hit_targets_valid(&expanded);
+
+    let expected_sync_order: [(&str, i64); 21] = [
+        ("1/1D", 5_760),
+        ("1/1", 3_840),
+        ("1/2D", 2_880),
+        ("1/1T", 2_560),
+        ("1/2", 1_920),
+        ("1/4D", 1_440),
+        ("1/2T", 1_280),
+        ("1/4", 960),
+        ("1/8D", 720),
+        ("1/4T", 640),
+        ("1/8", 480),
+        ("1/16D", 360),
+        ("1/8T", 320),
+        ("1/16", 240),
+        ("1/32D", 180),
+        ("1/16T", 160),
+        ("1/32", 120),
+        ("1/64D", 90),
+        ("1/32T", 80),
+        ("1/64", 60),
+        ("1/64T", 40),
+    ];
+    let sync_order = &compact.rate_increments.sync_divisions;
+    let sync_order_values = sync_order
+        .divisions
+        .iter()
+        .map(|division| division.value.clone())
+        .collect::<Vec<_>>();
+    let sync_order_ticks = sync_order
+        .divisions
+        .iter()
+        .map(|division| division.ticks)
+        .collect::<Vec<_>>();
+    let sync_order_seconds_at_120 = sync_order
+        .divisions
+        .iter()
+        .map(|division| division.seconds)
+        .collect::<Vec<_>>();
+    let sync_ordered_across_feels_exact = sync_order_values
+        .iter()
+        .map(String::as_str)
+        .zip(sync_order_ticks.iter().copied())
+        .eq(expected_sync_order)
+        && sync_order_ticks.windows(2).all(|pair| pair[0] > pair[1]);
+    let sync_order_endpoints_exact = sync_order.divisions.first().is_some_and(|division| {
+        division.value == "1/1D" && division.ticks == 5_760 && division.order_index == 0
+    }) && sync_order.divisions.last().is_some_and(|division| {
+        division.value == "1/64T" && division.ticks == 40 && division.order_index == 20
+    });
+    let sync_order_unique_durations = sync_order_ticks.windows(2).all(|pair| pair[0] != pair[1]);
+    let sync_order_seconds_exact = sync_order.divisions.iter().all(|division| {
+        division
+            .seconds
+            .is_some_and(|seconds| (seconds - division.ticks as f64 / 1_920.).abs() <= 1e-12)
+            && division
+                .hz
+                .is_some_and(|hz| (hz - 1_920. / division.ticks as f64).abs() <= 1e-9)
+    }) && sync_order.divisions.iter().any(|division| {
+        division.value == "1/4"
+            && division.seconds == Some(0.5)
+            && division.hz == Some(2.)
+            && division.duration_text == "500 ms"
+    });
+    let sync_tie_policy_explicit = sync_order.tie_policy
+        == "equal durations deterministically retain canonical descriptor order"
+        && sync_order.ordering.contains("slowest-to-fastest")
+        && sync_order
+            .commit_policy
+            .contains("explicit host activation")
+        && compact
+            .rate_increments
+            .coarse_increase
+            .accessibility_help
+            .contains("ties retain canonical descriptor order")
+        && compact
+            .rate_increments
+            .coarse_increase
+            .accessibility_help
+            .contains("explicitly commits only the previewed target wire");
+
+    let mut explicit_commit_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let opening_patch = explicit_commit_draft.patch().clone();
+    let opening_revision = explicit_commit_draft.edit_revision();
+    let explicit_commit_view = lfo_section_view(
+        &explicit_commit_draft,
+        1,
+        300.,
+        lfo_section_required_height(true),
+        LfoRateContext::new(120., LfoTransportState::Stopped)?,
+    )?;
+    let explicit_button = &explicit_commit_view.rate_increments.coarse_increase;
+    let explicit_commit_nonmutating = explicit_commit_draft.patch() == &opening_patch
+        && explicit_commit_draft.edit_revision() == opening_revision;
+    let explicit_commit_single_edit_exact = if let Some(target_wire) = &explicit_button.target_wire
+    {
+        let key = explicit_button.key.clone();
+        let target_wire = target_wire.clone();
+        explicit_commit_draft.set(&key, target_wire.clone())?;
+        explicit_commit_draft.value(&key).as_ref() == Some(&target_wire)
+            && explicit_commit_draft.edit_revision() == opening_revision.wrapping_add(1)
+    } else {
+        false
+    };
+
+    let (missing_tempo_draft, mut missing_tempo_view) = increment_case_view(target, &[])?;
+    lfo_section_tempo_unavailable(&mut missing_tempo_view, LfoTransportState::Unavailable)?;
+    let rate_control = ScalarControl::bind(&missing_tempo_draft, "lfo1.rate")
+        .ok_or("Missing LFO rate control for tempo-loss stepper vector")?;
+    let fine_control = ScalarControl::bind(&missing_tempo_draft, "lfo1.fine")
+        .ok_or("Missing LFO fine control for tempo-loss stepper vector")?;
+    let missing_tempo_strip = lfo_rate_increment_strip_view_with_sync_tempo(
+        &missing_tempo_view.sync,
+        &rate_control,
+        &fine_control,
+        false,
+        LfoRateIncrementStripContext {
+            sync_bpm: None,
+            section_title: "LFO 1",
+            bounds: missing_tempo_view.rate_increments.bounds,
+            first_focus_order: 1,
+        },
+    )?;
+    let sync_tempo_loss_explicit = missing_tempo_strip.sync_divisions.tempo_state
+        == LfoSyncDivisionTempoState::Unavailable
+        && missing_tempo_strip.sync_divisions.bpm.is_none()
+        && missing_tempo_strip.sync_divisions.tempo_reason.as_deref()
+            == Some("host tempo unavailable")
+        && missing_tempo_strip
+            .sync_divisions
+            .divisions
+            .iter()
+            .all(|division| {
+                division.seconds.is_none()
+                    && division.hz.is_none()
+                    && division.duration_text == "tempo unavailable"
+                    && division
+                        .duration_accessibility_text
+                        .contains("host tempo is unavailable")
+            })
+        && [
+            &missing_tempo_view.rate_increments.coarse_decrease,
+            &missing_tempo_view.rate_increments.coarse_increase,
+        ]
+        .into_iter()
+        .all(|button| {
+            !button.accessibility_value.contains("120 BPM")
+                && !button.current_accessibility_text.contains("120 BPM")
+        });
+    let sync_tempo_loss_order_preserved = missing_tempo_strip
+        .sync_divisions
+        .divisions
+        .iter()
+        .map(|division| division.value.as_str())
+        .eq(sync_order_values.iter().map(String::as_str))
+        && missing_tempo_strip.coarse_increase.target_wire
+            == missing_tempo_view
+                .rate_increments
+                .coarse_increase
+                .target_wire
+        && missing_tempo_strip.coarse_decrease.target_wire
+            == missing_tempo_view
+                .rate_increments
+                .coarse_decrease
+                .target_wire;
+    let sync_invalid_tempo_rejected = lfo_rate_increment_strip_view_with_sync_tempo(
+        &missing_tempo_view.sync,
+        &rate_control,
+        &fine_control,
+        false,
+        LfoRateIncrementStripContext {
+            sync_bpm: Some(19.),
+            section_title: "LFO 1",
+            bounds: missing_tempo_view.rate_increments.bounds,
+            first_focus_order: 1,
+        },
+    )
+    .is_err();
+
     let rate_increments = LfoRateIncrementVectorEvidence {
         default_coarse_mode: compact.rate_increments.coarse_mode.clone(),
         default_coarse_key: compact.rate_increments.coarse_key.clone(),
@@ -10543,6 +10738,19 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         bound_reasons_explicit,
         accessibility_targets_explicit,
         hit_targets_valid: rate_increment_hit_targets_valid,
+        sync_order_values,
+        sync_order_ticks,
+        sync_order_seconds_at_120,
+        sync_ordered_across_feels_exact,
+        sync_order_endpoints_exact,
+        sync_order_unique_durations,
+        sync_audible_seconds_exact: sync_order_seconds_exact,
+        sync_tie_policy_explicit,
+        sync_tempo_loss_explicit,
+        sync_tempo_loss_order_preserved,
+        sync_invalid_tempo_rejected,
+        explicit_commit_nonmutating,
+        explicit_commit_single_edit_exact,
     };
     if !division_increment_reverse_exact
         || !free_increment_reverse_exact
@@ -10558,6 +10766,16 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         || !bound_reasons_explicit
         || !accessibility_targets_explicit
         || !rate_increment_hit_targets_valid
+        || !sync_ordered_across_feels_exact
+        || !sync_order_endpoints_exact
+        || !sync_order_unique_durations
+        || !sync_order_seconds_exact
+        || !sync_tie_policy_explicit
+        || !sync_tempo_loss_explicit
+        || !sync_tempo_loss_order_preserved
+        || !sync_invalid_tempo_rejected
+        || !explicit_commit_nonmutating
+        || !explicit_commit_single_edit_exact
     {
         return Err(format!(
             "LFO rate increment vectors mismatch: {rate_increments:?}"

@@ -497,12 +497,19 @@ Implemented and covered by the embedded host harness:
   existing host gesture pairing: exactly one dirty restart, no host
   automation and no additional undo/edit publication;
 - shared LFO coarse/fine increments: the VST3 Modulation page consumes the
-  byte-exact IF-RATE-52 shared VM contract
-  (`48cbc221dbb3ad9005120765503f1ab3b272fecc`, consumable VM tree
-  `3d90879b342e1a2f9a31ff51b339b3c9512766ca`; byte-identical `lfo.rs` SHA-256
-  `23e9789518bdad2d3848ad240576283c118f10038a573887c2b485b612dcc214`) and
-  renders all four supplied lanes rather than reconstructing targets locally.
-  A pointer, Enter or Space activation writes only the supplied non-null
+  shared increment-strip contract carried from IF-RATE-52 plus the synchronized
+  division-order evidence carried in input J
+  (`5c34abcd12a26609ee536f21752c46f3074a8cbe`, consumable VM tree
+  `de112b6c9ae2bb7316b15af2127f41aa747c4940`). The exact shared increment-strip
+  section is byte-identical to that input (section SHA-256
+  `48059eae83d5ec4b33659c6b44930448709a1e5bd2cb75c2622d4218f3597d9b`), while
+  the host renders all four supplied lanes rather than reconstructing targets
+  locally. Musical divisions are ordered slowest to fastest by exact canonical
+  960-PPQ tick duration across straight, dotted and triplet choices; equal
+  durations retain canonical descriptor order. Ordering is musical and remains
+  available when host tempo is missing. Valid host tempo adds presentation-only
+  seconds/Hz conversion evidence without changing order or target wires. A
+  pointer, Enter or Space activation writes only the supplied non-null
   `target_wire` once through the canonical local draft edit path: coarse rate
   targets `lfoN.sync` for musical divisions or `lfoN.rate` in free mode, and
   fine rate always targets `lfoN.fine`. Opposite increments restore the opening

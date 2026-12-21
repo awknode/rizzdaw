@@ -532,6 +532,19 @@ focuses and a rapid center double-click resets canonically. Step value/glide
 lanes remain outside this cohesive section and rate-pattern editing remains a
 separate structural workflow.
 
+The coarse/fine increment strip likewise mounts shared target wires without
+host-side ordering or division reconstruction. Synchronized musical divisions
+are ordered slowest to fastest by exact canonical 960-PPQ tick duration across
+straight, dotted and triplet choices, so for example the default `1/4` steps
+forward to interleaved `1/8D`; equal-duration ties retain canonical descriptor
+order. That ordering is musical and remains available when host tempo is
+missing, while valid host tempo only refreshes presentation seconds/Hz. Every
+enabled activation commits exactly one previewed non-null target wire through
+one canonical local structural edit and emits one dirty restart with no host
+automation. Division endpoints, free partial steps and scalar endpoints expose
+no target and are non-mutating. Both LFO1 and LFO2 preserve this identity
+independently, and existing host automation IDs are unchanged.
+
 While the host supplies canonical-valid tempo evidence, the adapter supplies
 that real BPM plus the current playing/stopped transport state to the shared
 LFO section and repaints when either atomic token changes. Fixed-division rate

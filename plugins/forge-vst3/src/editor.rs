@@ -41,10 +41,10 @@ use rizz_vm::forge::{
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleDirection,
         LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateDisplayKind, LfoRateDisplayView,
-        LfoRateIncrementView, LfoSectionView, LfoSyncFitDivisionRelation, LfoSyncFitPairPreview,
-        LfoSyncFitPairRequest, LfoSyncFitPairState, LfoSyncFitView, LfoSyncPreviewState,
-        LfoSyncPhasePairState, LfoSyncPhasePairView, LfoSyncRatioState, LfoSyncRatioView,
-        LfoSyncSpanPairState, LfoSyncSpanPairView,
+        LfoRateIncrementView, LfoSectionView, LfoSyncDivisionOrderView, LfoSyncFitDivisionRelation,
+        LfoSyncFitPairPreview, LfoSyncFitPairRequest, LfoSyncFitPairState, LfoSyncFitView,
+        LfoSyncPreviewState, LfoSyncPhasePairState, LfoSyncPhasePairView, LfoSyncRatioState,
+        LfoSyncRatioView, LfoSyncSpanPairState, LfoSyncSpanPairView,
         LfoSyncToFreeConversion, LfoSyncToFreeConversionView, LfoTransportState,
         lfo_choice_cycle_view, lfo_section_required_height, lfo_section_tempo_unavailable,
         lfo_section_view, lfo_sync_fit_view, lfo_sync_phase_pair_view, lfo_sync_ratio_view,
@@ -927,6 +927,7 @@ struct EditorViewState {
     lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES],
     lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES],
     lfo_rate_display: Option<LfoRateDisplayView>,
+    lfo_sync_divisions: Option<LfoSyncDivisionOrderView>,
     lfo_sync_free_previews: [Option<LfoSyncToFreeConversion>; 4],
     lfo_sync_free_host_replacements: [u64; 4],
     lfo_sync_free_bounds: [LogicalRect; LFO_SYNC_FREE_LANES],
@@ -1125,6 +1126,7 @@ struct PaintedVisualScene {
     lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES],
     lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES],
     lfo_rate_display: Option<LfoRateDisplayView>,
+    lfo_sync_divisions: Option<LfoSyncDivisionOrderView>,
     lfo_sync_free_bounds: [LogicalRect; LFO_SYNC_FREE_LANES],
     lfo_sync_free_views: [Option<LfoSyncToFreeConversionView>; LFO_SYNC_FREE_LANES],
     lfo_sync_free_capture_text: String,
@@ -1916,6 +1918,7 @@ pub(crate) struct LfoTestGeometry {
     pub(crate) choice_centers: Vec<LogicalPoint>,
     pub(crate) increment_centers: Vec<LogicalPoint>,
     pub(crate) increment_views: Vec<LfoRateIncrementView>,
+    pub(crate) sync_divisions: Option<LfoSyncDivisionOrderView>,
     pub(crate) sync_free_centers: Vec<LogicalPoint>,
     pub(crate) sync_free_bounds: [LogicalRect; LFO_SYNC_FREE_LANES],
     pub(crate) sync_free_views: [Option<LfoSyncToFreeConversionView>; LFO_SYNC_FREE_LANES],
@@ -2124,6 +2127,7 @@ impl EditorView {
                 lfo_choice_views: std::array::from_fn(|_| None),
                 lfo_rate_increment_views: std::array::from_fn(|_| None),
                 lfo_rate_display: None,
+                lfo_sync_divisions: None,
                 lfo_sync_free_previews: std::array::from_fn(|_| None),
                 lfo_sync_free_host_replacements: [0; 4],
                 lfo_sync_free_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
@@ -9645,6 +9649,7 @@ impl EditorView {
         let mut lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES] =
             std::array::from_fn(|_| None);
         let mut lfo_rate_display = None;
+        let mut lfo_sync_divisions = None;
         let mut lfo_sync_free_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut lfo_sync_free_views: [Option<LfoSyncToFreeConversionView>; LFO_SYNC_FREE_LANES] =
             std::array::from_fn(|_| None);
@@ -10650,6 +10655,7 @@ impl EditorView {
                     &mut lfo_content_height,
                 );
                 lfo_rate_display = Some(lfo_view.rate_display.clone());
+                lfo_sync_divisions = Some(lfo_view.rate_increments.sync_divisions.clone());
             }
             if let (Some(geometry), Some(matrix_view)) = (matrix_geometry, matrix_view) {
                 let ratio_view = self.host_lfo_sync_ratio_overview(&session_draft, geometry.width);
@@ -11110,6 +11116,7 @@ impl EditorView {
             lfo_choice_views,
             lfo_rate_increment_views,
             lfo_rate_display,
+            lfo_sync_divisions,
             lfo_sync_free_bounds,
             lfo_sync_free_views,
             lfo_sync_free_capture_text,
@@ -11332,6 +11339,7 @@ impl EditorView {
         state.lfo_choice_views = scene.lfo_choice_views;
         state.lfo_rate_increment_views = scene.lfo_rate_increment_views;
         state.lfo_rate_display = scene.lfo_rate_display;
+        state.lfo_sync_divisions = scene.lfo_sync_divisions;
         state.lfo_sync_free_bounds = scene.lfo_sync_free_bounds;
         state.lfo_sync_free_views = scene.lfo_sync_free_views;
         state.lfo_sync_free_capture_text = scene.lfo_sync_free_capture_text;
@@ -14672,6 +14680,7 @@ impl EditorView {
                 .iter()
                 .filter_map(|button| button.clone())
                 .collect(),
+            sync_divisions: state.lfo_sync_divisions.clone(),
             sync_free_centers: state
                 .lfo_sync_free_bounds
                 .iter()
@@ -15238,6 +15247,7 @@ impl IPlugViewTrait for EditorView {
         state.lfo_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.lfo_choice_views = std::array::from_fn(|_| None);
         state.lfo_rate_increment_views = std::array::from_fn(|_| None);
+        state.lfo_sync_divisions = None;
         state.lfo_increment_key_consumed = None;
         state.lfo_sync_free_previews = std::array::from_fn(|_| None);
         state.lfo_sync_free_host_replacements = [0; 4];
