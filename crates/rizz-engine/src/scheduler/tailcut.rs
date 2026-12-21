@@ -17,6 +17,8 @@ use std::sync::Arc;
 // reserve.rs loads this module by path, so child paths start in scheduler/.
 #[path = "tailcut/bypass.rs"]
 mod bypass;
+#[path = "tailcut/return_clock.rs"]
+mod return_clock;
 
 struct Drain<'a> {
     plan: &'a RenderPlan,
@@ -27,9 +29,14 @@ struct Drain<'a> {
 
 impl<'a> Drain<'a> {
     fn new(f: &Fixture, plan: &'a RenderPlan, cut: i64, tail: usize) -> Option<Self> {
+        let rate = plan.config.sample_rate;
         if cut <= 0
-            || tail > 30 * SR as usize
-            || plan.config.sample_rate != SR
+            || !matches!(rate, 44_100 | SR | 96_000)
+            || tail > 30 * rate as usize
+            // The resident test provider does not resample. The document,
+            // PCM and prepared automation must all describe the same clock.
+            || f.doc.media().values().any(|m| m.native_rate() != rate)
+            || f.doc.tempo() != plan.time_map().tempo()
             || plan.config.max_block != BLOCK
             || plan
                 .tracks
@@ -192,10 +199,14 @@ fn tailcut_keeps_delayed_last_sample_and_automated_repeats_only() {
 }
 
 fn compare_drain(score: &Fixture, plan: &RenderPlan, silent: &(Vec<f32>, Vec<f32>)) {
+    compare_cut(score, plan, silent, CUT);
+}
+
+fn compare_cut(score: &Fixture, plan: &RenderPlan, silent: &(Vec<f32>, Vec<f32>), cut: usize) {
     let frames = silent.0.len();
-    let tail = frames - CUT - plan.output_latency();
+    let tail = frames - cut - plan.output_latency();
     for shapes in [&[BLOCK][..], &[1, 193, 31, 255, 128, 89][..]] {
-        let mut drain = Drain::new(score, plan, CUT as i64, tail).unwrap();
+        let mut drain = Drain::new(score, plan, cut as i64, tail).unwrap();
         let mut out = [vec![0.; frames], vec![0.; frames]];
         let mut offset = 0;
         for &n in shapes.iter().cycle() {
