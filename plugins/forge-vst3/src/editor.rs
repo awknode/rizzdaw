@@ -40,10 +40,12 @@ use rizz_vm::forge::{
         LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateDisplayKind, LfoRateDisplayView,
         LfoRateIncrementView, LfoSectionView, LfoSyncFitDivisionRelation, LfoSyncFitPairPreview,
         LfoSyncFitPairRequest, LfoSyncFitPairState, LfoSyncFitView, LfoSyncPreviewState,
-        LfoSyncRatioState, LfoSyncRatioView, LfoSyncSpanPairState, LfoSyncSpanPairView,
+        LfoSyncPhasePairState, LfoSyncPhasePairView, LfoSyncRatioState, LfoSyncRatioView,
+        LfoSyncSpanPairState, LfoSyncSpanPairView,
         LfoSyncToFreeConversion, LfoSyncToFreeConversionView, LfoTransportState,
         lfo_choice_cycle_view, lfo_section_required_height, lfo_section_tempo_unavailable,
-        lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_view, lfo_sync_span_pair_view,
+        lfo_section_view, lfo_sync_fit_view, lfo_sync_phase_pair_view, lfo_sync_ratio_view,
+        lfo_sync_span_pair_view,
     },
     macro_strip::{
         MACRO_KEYS, MACRO_STRIP_MINIMUM_WIDTH, MacroStripView, macro_strip_hit_geometry_valid,
@@ -168,7 +170,9 @@ const PERFORMANCE_ROW_HEIGHT: f32 = 58.;
 const PERFORM_SECTION_SPACING: f32 = 8.;
 const MOD_SECTION_SELECTOR_HEIGHT: f32 = 22.;
 const MATRIX_SYNC_RATIO_HEIGHT: f32 = 18.;
-const MATRIX_SYNC_RATIO_SHIFT: f32 = MATRIX_SYNC_RATIO_HEIGHT + VM_MATRIX_SECTION_SPACING;
+const MATRIX_SYNC_PHASE_HEIGHT: f32 = 18.;
+const MATRIX_SYNC_RATIO_SHIFT: f32 =
+    MATRIX_SYNC_RATIO_HEIGHT + MATRIX_SYNC_PHASE_HEIGHT + VM_MATRIX_SECTION_SPACING;
 const PEAK_SECTION_SPACING: f32 = 8.;
 const ENV_SECTION_SPACING: f32 = 4.;
 
@@ -806,6 +810,8 @@ struct EditorViewState {
     matrix_add_slot: u64,
     matrix_sync_ratio: Option<LfoSyncRatioView>,
     matrix_sync_ratio_bounds: LogicalRect,
+    matrix_sync_phase_pair: Option<LfoSyncPhasePairView>,
+    matrix_sync_phase_bounds: LogicalRect,
     matrix_panel_bounds: LogicalRect,
     matrix_viewport_bounds: LogicalRect,
     matrix_content_height: f32,
@@ -907,6 +913,8 @@ pub(crate) struct EditorView {
     scalar: Arc<Mutex<HeadlessScalarAdapter>>,
     host_tempo_bits: Arc<AtomicU64>,
     host_transport_state: Arc<AtomicU64>,
+    host_project_tick: Arc<AtomicI64>,
+    host_project_tick_state: Arc<AtomicU64>,
     host_tempo_revision: Arc<AtomicU64>,
     output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
     output_peak_revision: Arc<AtomicU64>,
@@ -987,6 +995,8 @@ struct PaintedVisualScene {
     matrix_add_slot: u64,
     matrix_sync_ratio: Option<LfoSyncRatioView>,
     matrix_sync_ratio_bounds: LogicalRect,
+    matrix_sync_phase_pair: Option<LfoSyncPhasePairView>,
+    matrix_sync_phase_bounds: LogicalRect,
     matrix_panel_bounds: LogicalRect,
     matrix_viewport_bounds: LogicalRect,
     matrix_content_height: f32,
@@ -1753,6 +1763,8 @@ pub(crate) struct MatrixTestGeometry {
     pub(crate) add_center: Option<LogicalPoint>,
     pub(crate) sync_ratio: Option<LfoSyncRatioView>,
     pub(crate) sync_ratio_bounds: LogicalRect,
+    pub(crate) sync_phase_pair: Option<LfoSyncPhasePairView>,
+    pub(crate) sync_phase_bounds: LogicalRect,
     pub(crate) viewport_bounds: LogicalRect,
     pub(crate) scroll: f32,
 }
@@ -1805,10 +1817,13 @@ pub(crate) struct OutputPeakTestGeometry {
 }
 
 impl EditorView {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         scalar: Arc<Mutex<HeadlessScalarAdapter>>,
         host_tempo_bits: Arc<AtomicU64>,
         host_transport_state: Arc<AtomicU64>,
+        host_project_tick: Arc<AtomicI64>,
+        host_project_tick_state: Arc<AtomicU64>,
         host_tempo_revision: Arc<AtomicU64>,
         output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
         output_peak_revision: Arc<AtomicU64>,
@@ -1818,6 +1833,8 @@ impl EditorView {
             scalar,
             host_tempo_bits,
             host_transport_state,
+            host_project_tick,
+            host_project_tick_state,
             host_tempo_revision,
             output_peak_meter,
             output_peak_revision,
@@ -1947,6 +1964,8 @@ impl EditorView {
                 matrix_add_slot: 0,
                 matrix_sync_ratio: None,
                 matrix_sync_ratio_bounds: LogicalRect::new(0., 0., 0., 0.),
+                matrix_sync_phase_pair: None,
+                matrix_sync_phase_bounds: LogicalRect::new(0., 0., 0., 0.),
                 matrix_panel_bounds: LogicalRect::new(0., 0., 0., 0.),
                 matrix_viewport_bounds: LogicalRect::new(0., 0., 0., 0.),
                 matrix_content_height: 0.,
@@ -2036,6 +2055,37 @@ impl EditorView {
             1 => LfoTransportState::Stopped,
             _ => LfoTransportState::Unavailable,
         }
+    }
+
+    fn host_project_tick_context(&self) -> Option<i64> {
+        (self.host_project_tick_state.load(SeqCst) == HOST_PROJECT_TICK_VALID)
+            .then(|| self.host_project_tick.load(SeqCst))
+    }
+
+    fn host_lfo_sync_phase_pair_overview(
+        &self,
+        draft: &Draft,
+        width: f32,
+    ) -> Option<LfoSyncPhasePairView> {
+        if self.host_tempo_bits.load(SeqCst) == HOST_TEMPO_INVALID_SUPPLIED_BITS {
+            return None;
+        }
+        let project_tick = self.host_project_tick_context()?;
+        let bpm = self.host_tempo_context();
+        let bounds = LogicalRect::new(0., 0., width, MATRIX_SYNC_PHASE_HEIGHT);
+        let mut fallback = None;
+        for (lfo_a, lfo_b) in [(1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4)] {
+            if let Ok(view) = lfo_sync_phase_pair_view(draft, lfo_a, lfo_b, project_tick, bpm, bounds)
+            {
+                if view.state == LfoSyncPhasePairState::Available {
+                    return Some(view);
+                }
+                if fallback.is_none() {
+                    fallback = Some(view);
+                }
+            }
+        }
+        fallback
     }
 
     fn host_lfo_sync_ratio_overview(&self, draft: &Draft, width: f32) -> Option<LfoSyncRatioView> {
@@ -7686,6 +7736,7 @@ impl EditorView {
         geometry: MatrixSectionGeometry,
         view: &MatrixSectionView,
         sync_ratio: Option<&LfoSyncRatioView>,
+        sync_phase_pair: Option<&LfoSyncPhasePairView>,
         focused: bool,
         focused_control: usize,
         gesture_control: Option<usize>,
@@ -7700,6 +7751,8 @@ impl EditorView {
         add_slot: &mut u64,
         sync_ratio_out: &mut Option<LfoSyncRatioView>,
         sync_ratio_bounds_out: &mut LogicalRect,
+        sync_phase_pair_out: &mut Option<LfoSyncPhasePairView>,
+        sync_phase_bounds_out: &mut LogicalRect,
         panel_bounds: &mut LogicalRect,
         viewport_bounds: &mut LogicalRect,
         content_height_out: &mut f32,
@@ -7748,6 +7801,15 @@ impl EditorView {
                 origin.y + base_content_top,
                 geometry.width,
                 MATRIX_SYNC_RATIO_HEIGHT,
+            )
+        });
+        *sync_phase_pair_out = sync_phase_pair.cloned();
+        *sync_phase_bounds_out = sync_ratio.map_or(LogicalRect::new(0., 0., 0., 0.), |_| {
+            LogicalRect::new(
+                origin.x,
+                origin.y + base_content_top + MATRIX_SYNC_RATIO_HEIGHT,
+                geometry.width,
+                MATRIX_SYNC_PHASE_HEIGHT,
             )
         });
         let matrix_content_height = view.frame.height + ratio_shift + inspection_height;
@@ -8028,6 +8090,24 @@ impl EditorView {
                 LogicalPoint::new(sync_ratio_bounds_out.x + 8., sync_ratio_bounds_out.y + 4.),
                 8.,
                 color,
+                scale,
+            );
+            let (phase_text, phase_color) = if let Some(phase_pair) = sync_phase_pair {
+                let color = match phase_pair.state {
+                    LfoSyncPhasePairState::Available => 0x0072_7f89,
+                    LfoSyncPhasePairState::NotApplicable => 0x0055_616b,
+                    LfoSyncPhasePairState::Unavailable => 0x00d8_9f58,
+                };
+                (phase_pair.text.as_str(), color)
+            } else {
+                ("LFO phase n/a · exact transport tick", 0x0055_616b)
+            };
+            push_left_text(
+                commands,
+                &clipped_text(phase_text, geometry.width - 16., 8.),
+                LogicalPoint::new(sync_phase_bounds_out.x + 8., sync_phase_bounds_out.y + 4.),
+                8.,
+                phase_color,
                 scale,
             );
         }
@@ -8976,6 +9056,8 @@ impl EditorView {
         let mut matrix_add_slot = 0;
         let mut matrix_sync_ratio = None;
         let mut matrix_sync_ratio_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut matrix_sync_phase_pair = None;
+        let mut matrix_sync_phase_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut matrix_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut matrix_viewport_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut matrix_content_height = 0.;
@@ -9933,12 +10015,15 @@ impl EditorView {
             }
             if let (Some(geometry), Some(matrix_view)) = (matrix_geometry, matrix_view) {
                 let ratio_view = self.host_lfo_sync_ratio_overview(&session_draft, geometry.width);
+                let phase_pair_view =
+                    self.host_lfo_sync_phase_pair_overview(&session_draft, geometry.width);
                 let _ = Self::push_matrix_section_commands(
                     &mut commands,
                     &session_draft,
                     geometry,
                     &matrix_view,
                     ratio_view.as_ref(),
+                    phase_pair_view.as_ref(),
                     focused,
                     focused_control,
                     gesture_control,
@@ -9953,6 +10038,8 @@ impl EditorView {
                     &mut matrix_add_slot,
                     &mut matrix_sync_ratio,
                     &mut matrix_sync_ratio_bounds,
+                    &mut matrix_sync_phase_pair,
+                    &mut matrix_sync_phase_bounds,
                     &mut matrix_panel_bounds,
                     &mut matrix_viewport_bounds,
                     &mut matrix_content_height,
@@ -10288,6 +10375,8 @@ impl EditorView {
             matrix_add_slot,
             matrix_sync_ratio,
             matrix_sync_ratio_bounds,
+            matrix_sync_phase_pair,
+            matrix_sync_phase_bounds,
             matrix_panel_bounds,
             matrix_viewport_bounds,
             matrix_content_height,
@@ -10507,6 +10596,8 @@ impl EditorView {
         state.matrix_add_slot = scene.matrix_add_slot;
         state.matrix_sync_ratio = scene.matrix_sync_ratio;
         state.matrix_sync_ratio_bounds = scene.matrix_sync_ratio_bounds;
+        state.matrix_sync_phase_pair = scene.matrix_sync_phase_pair;
+        state.matrix_sync_phase_bounds = scene.matrix_sync_phase_bounds;
         state.matrix_panel_bounds = scene.matrix_panel_bounds;
         state.matrix_viewport_bounds = scene.matrix_viewport_bounds;
         state.matrix_content_height = scene.matrix_content_height;
@@ -13676,6 +13767,8 @@ impl EditorView {
                 .then(|| state.matrix_add_bounds.center()),
             sync_ratio: state.matrix_sync_ratio.clone(),
             sync_ratio_bounds: state.matrix_sync_ratio_bounds,
+            sync_phase_pair: state.matrix_sync_phase_pair.clone(),
+            sync_phase_bounds: state.matrix_sync_phase_bounds,
             viewport_bounds: state.matrix_viewport_bounds,
             scroll: state.matrix_scroll,
         }

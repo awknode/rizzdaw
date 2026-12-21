@@ -2869,6 +2869,27 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
             .contract
             .contains("without applying them")
     );
+    assert_eq!(report.sync_phase_pair.case_count, 12);
+    assert!(report.sync_phase_pair.cases_exact);
+    assert!(report.sync_phase_pair.phase_fractions_exact);
+    assert!(report.sync_phase_pair.boundary_alignment_exact);
+    assert!(report.sync_phase_pair.negative_pickup_exact);
+    assert!(report.sync_phase_pair.long_timeline_exact);
+    assert!(report.sync_phase_pair.fine_disclosure_exact);
+    assert!(report.sync_phase_pair.free_and_pattern_not_applicable);
+    assert!(
+        report
+            .sync_phase_pair
+            .unavailable_tempo_remains_tempo_independent
+    );
+    assert!(report.sync_phase_pair.invalid_inputs_rejected);
+    assert!(report.sync_phase_pair.views_nonmutating);
+    assert!(report.sync_phase_pair.accessibility_explicit);
+    assert!(
+        report
+            .sync_phase_pair_contract
+            .contains("never mutate the patch")
+    );
     assert!(report.division_choice_labels_include_hz);
     assert_eq!(
         report.free_rate_display_text,

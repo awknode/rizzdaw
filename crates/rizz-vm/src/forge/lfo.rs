@@ -2694,6 +2694,395 @@ pub fn lfo_sync_ratio_view(
     )
 }
 
+/// Whether exact synchronized phase presentation is available for a pair.
+/// `NotApplicable` means at least one LFO is free-running or owned by a rate
+/// pattern, so no fixed musical grid cycle exists; `Unavailable` means exact
+/// arithmetic could not represent the relationship.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfoSyncPhasePairState {
+    Available,
+    NotApplicable,
+    Unavailable,
+}
+
+/// Read-only exact transport-grid phase relationship of two synchronized LFOs
+/// at one project tick. Phases are exact fractions of each effective cycle
+/// (division ticks divided by canonical fine) relative to the musical grid
+/// origin at tick zero; negative ticks are valid pickup positions. The
+/// distance to the next simultaneous cycle boundary is inclusive: zero means
+/// the pair is exactly aligned at the requested tick. The per-note `phase`
+/// performance parameter is not transport state and is intentionally
+/// excluded. Integer and rational values are decimal strings so large exact
+/// positions survive host-neutral serialization losslessly.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncPhasePairView {
+    pub state: LfoSyncPhasePairState,
+    pub lfo_a: usize,
+    pub lfo_b: usize,
+    pub project_tick: i64,
+    pub negative_pickup: bool,
+    pub division_a: Option<String>,
+    pub division_b: Option<String>,
+    pub division_ticks_a: Option<i64>,
+    pub division_ticks_b: Option<i64>,
+    pub fine_a: Option<f64>,
+    pub fine_b: Option<f64>,
+    pub fine_disclosed: bool,
+    pub effective_period_ticks_a: Option<String>,
+    pub effective_period_ticks_b: Option<String>,
+    pub phase_ticks_a: Option<String>,
+    pub phase_ticks_b: Option<String>,
+    pub phase_fraction_a: Option<String>,
+    pub phase_fraction_b: Option<String>,
+    pub common_cycle_ticks: Option<String>,
+    pub distance_ticks: Option<String>,
+    pub distance_beats: Option<String>,
+    pub at_boundary: Option<bool>,
+    pub tempo_supplied: bool,
+    pub state_reason: Option<String>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+struct ExactPhasePosition {
+    phase_ticks: String,
+    phase_fraction: String,
+}
+
+/// Exact position of integer project tick `tick` inside a cycle of
+/// `period` ticks, using Euclidean division so negative pickup positions wrap
+/// into the cycle instead of mirroring it.
+fn exact_phase_position(
+    tick: i64,
+    period: ExactPositiveRatio,
+) -> Result<ExactPhasePosition, String> {
+    let pn = i128::try_from(period.numerator)
+        .map_err(|_| "Forge synchronized LFO phase position overflowed exact arithmetic")?;
+    let pd = i128::try_from(period.denominator)
+        .map_err(|_| "Forge synchronized LFO phase position overflowed exact arithmetic")?;
+    let units = (tick as i128)
+        .checked_mul(pd)
+        .ok_or("Forge synchronized LFO phase position overflowed exact arithmetic")?;
+    let rem = units.rem_euclid(pn);
+    if rem == 0 {
+        return Ok(ExactPhasePosition {
+            phase_ticks: "0".to_owned(),
+            phase_fraction: "0".to_owned(),
+        });
+    }
+    let rem_u = rem as u128;
+    let fraction_divisor = gcd_u128(rem_u, period.numerator);
+    let phase_fraction = format!(
+        "{}/{}",
+        rem_u / fraction_divisor,
+        period.numerator / fraction_divisor
+    );
+    let ticks_divisor = gcd_u128(rem_u, period.denominator);
+    let ticks_numerator = rem_u / ticks_divisor;
+    let ticks_denominator = period.denominator / ticks_divisor;
+    let phase_ticks = if ticks_denominator == 1 {
+        ticks_numerator.to_string()
+    } else {
+        format!("{ticks_numerator}/{ticks_denominator}")
+    };
+    Ok(ExactPhasePosition {
+        phase_ticks,
+        phase_fraction,
+    })
+}
+
+/// Exact nonnegative distance in ticks from `tick` to the next multiple of
+/// `common` at or after it, so an exactly aligned tick reports zero rather
+/// than skipping ahead by a whole common cycle.
+fn exact_boundary_distance(
+    tick: i64,
+    common: ExactPositiveRatio,
+) -> Result<(String, bool), String> {
+    let cn = i128::try_from(common.numerator)
+        .map_err(|_| "Forge synchronized LFO phase boundary overflowed exact arithmetic")?;
+    let cd = i128::try_from(common.denominator)
+        .map_err(|_| "Forge synchronized LFO phase boundary overflowed exact arithmetic")?;
+    let units = (tick as i128)
+        .checked_mul(cd)
+        .ok_or("Forge synchronized LFO phase boundary overflowed exact arithmetic")?;
+    let rem = units.rem_euclid(cn);
+    if rem == 0 {
+        return Ok(("0".to_owned(), true));
+    }
+    let distance = cn - rem;
+    let distance_u = distance as u128;
+    let divisor = gcd_u128(distance_u, common.denominator);
+    let numerator = distance_u / divisor;
+    let denominator = common.denominator / divisor;
+    let text = if denominator == 1 {
+        numerator.to_string()
+    } else {
+        format!("{numerator}/{denominator}")
+    };
+    Ok((text, false))
+}
+
+impl LfoSyncPhasePairView {
+    fn unavailable(
+        state: LfoSyncPhasePairState,
+        lfo_a: usize,
+        lfo_b: usize,
+        project_tick: i64,
+        reason: String,
+        tempo_supplied: bool,
+        bounds: LogicalRect,
+    ) -> Self {
+        let concise = if reason.contains("free-running") {
+            "free-running"
+        } else if reason.contains("rate pattern") {
+            "rate pattern"
+        } else {
+            "unavailable"
+        };
+        let text = format!("LFO{lfo_a}/LFO{lfo_b} phase n/a · {concise}");
+        Self {
+            state,
+            lfo_a,
+            lfo_b,
+            project_tick,
+            negative_pickup: project_tick < 0,
+            division_a: None,
+            division_b: None,
+            division_ticks_a: None,
+            division_ticks_b: None,
+            fine_a: None,
+            fine_b: None,
+            fine_disclosed: false,
+            effective_period_ticks_a: None,
+            effective_period_ticks_b: None,
+            phase_ticks_a: None,
+            phase_ticks_b: None,
+            phase_fraction_a: None,
+            phase_fraction_b: None,
+            common_cycle_ticks: None,
+            distance_ticks: None,
+            distance_beats: None,
+            at_boundary: None,
+            tempo_supplied,
+            state_reason: Some(reason.clone()),
+            text,
+            accessibility_text: format!(
+                "No exact synchronized phase pair is available for LFO {lfo_a} and LFO {lfo_b} at project tick {project_tick}: {reason}. The inspection is read-only and does not modify the patch."
+            ),
+            bounds,
+        }
+    }
+}
+
+/// Exact read-only transport-grid phase pair for two synchronized LFOs in
+/// canonical draft state at one project tick. Musical-grid positions are
+/// tempo independent: host tempo scales their clock duration but never the
+/// exact tick fractions, so missing tempo does not block this inspection.
+pub fn lfo_sync_phase_pair_view(
+    draft: &Draft,
+    lfo_a: usize,
+    lfo_b: usize,
+    project_tick: i64,
+    bpm: Option<f64>,
+    bounds: LogicalRect,
+) -> Result<LfoSyncPhasePairView, String> {
+    validate_sync_ratio_pair_indices(lfo_a, lfo_b)?;
+    let tempo_supplied = validate_sync_ratio_tempo(bpm)?;
+    let first = draft_sync_ratio_period(draft, lfo_a)?;
+    let second = draft_sync_ratio_period(draft, lfo_b)?;
+    let (first, second) = match (first, second) {
+        (
+            SyncRatioDraftPeriod::Ready {
+                division: division_a,
+                fine: fine_a,
+                ..
+            },
+            SyncRatioDraftPeriod::Ready {
+                division: division_b,
+                fine: fine_b,
+                ..
+            },
+        ) => ((division_a, fine_a), (division_b, fine_b)),
+        (a, b) => {
+            let mut reasons = Vec::new();
+            if let SyncRatioDraftPeriod::NotApplicable(reason) = a {
+                reasons.push(reason);
+            }
+            if let SyncRatioDraftPeriod::NotApplicable(reason) = b {
+                reasons.push(reason);
+            }
+            let reason = if reasons.is_empty() {
+                "synchronized division state is unavailable".to_owned()
+            } else {
+                reasons.join("; ")
+            };
+            return Ok(LfoSyncPhasePairView::unavailable(
+                LfoSyncPhasePairState::NotApplicable,
+                lfo_a,
+                lfo_b,
+                project_tick,
+                reason,
+                tempo_supplied,
+                bounds,
+            ));
+        }
+    };
+    let ((division_a, fine_a), (division_b, fine_b)) = (first, second);
+    let ticks_a = sync_ratio_division_ticks(&division_a)?;
+    let ticks_b = sync_ratio_division_ticks(&division_b)?;
+    let period_a = exact_synchronized_period(ticks_a, fine_a).map_err(|reason| {
+        format!("Forge synchronized LFO phase pair period is not exactly representable: {reason}")
+    })?;
+    let period_b = exact_synchronized_period(ticks_b, fine_b).map_err(|reason| {
+        format!("Forge synchronized LFO phase pair period is not exactly representable: {reason}")
+    })?;
+    let phase_a = match exact_phase_position(project_tick, period_a) {
+        Ok(position) => position,
+        Err(reason) => {
+            return Ok(LfoSyncPhasePairView::unavailable(
+                LfoSyncPhasePairState::Unavailable,
+                lfo_a,
+                lfo_b,
+                project_tick,
+                reason,
+                tempo_supplied,
+                bounds,
+            ));
+        }
+    };
+    let phase_b = match exact_phase_position(project_tick, period_b) {
+        Ok(position) => position,
+        Err(reason) => {
+            return Ok(LfoSyncPhasePairView::unavailable(
+                LfoSyncPhasePairState::Unavailable,
+                lfo_a,
+                lfo_b,
+                project_tick,
+                reason,
+                tempo_supplied,
+                bounds,
+            ));
+        }
+    };
+    let common_numerator = match lcm_u128(period_a.numerator, period_b.numerator) {
+        Some(numerator) => numerator,
+        None => {
+            return Ok(LfoSyncPhasePairView::unavailable(
+                LfoSyncPhasePairState::Unavailable,
+                lfo_a,
+                lfo_b,
+                project_tick,
+                "Forge synchronized LFO phase pair common cycle overflowed exact arithmetic".into(),
+                tempo_supplied,
+                bounds,
+            ));
+        }
+    };
+    let common_denominator = gcd_u128(period_a.denominator, period_b.denominator);
+    let common = ExactPositiveRatio::reduced(common_numerator, common_denominator)?;
+    let (distance_ticks, at_boundary) = match exact_boundary_distance(project_tick, common) {
+        Ok(distance) => distance,
+        Err(reason) => {
+            return Ok(LfoSyncPhasePairView::unavailable(
+                LfoSyncPhasePairState::Unavailable,
+                lfo_a,
+                lfo_b,
+                project_tick,
+                reason,
+                tempo_supplied,
+                bounds,
+            ));
+        }
+    };
+    let distance_beats = {
+        let mut parts = distance_ticks.split('/');
+        let numerator: u128 = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+        let denominator: u128 = parts.next().and_then(|part| part.parse().ok()).unwrap_or(1);
+        if numerator == 0 {
+            "0".to_owned()
+        } else {
+            match ExactPositiveRatio::reduced(
+                numerator,
+                denominator
+                    .checked_mul(960)
+                    .ok_or("Forge synchronized LFO phase beat conversion overflow")?,
+            ) {
+                Ok(beats) => beats.text(),
+                Err(_) => "0".to_owned(),
+            }
+        }
+    };
+    let fine_disclosed = fine_a != 1. || fine_b != 1.;
+    let fine_suffix = if fine_disclosed {
+        format!(" · fine ×{fine_a:.2} ×{fine_b:.2}")
+    } else {
+        String::new()
+    };
+    let alignment = if at_boundary {
+        "aligned now".to_owned()
+    } else {
+        format!("align in {distance_ticks} ticks")
+    };
+    let text = format!(
+        "LFO{lfo_a}/LFO{lfo_b} phase {}, {} · {alignment}{fine_suffix}",
+        phase_a.phase_fraction, phase_b.phase_fraction
+    );
+    let pickup_sentence = if project_tick < 0 {
+        " The negative tick is a pickup position before the project origin and wraps into each cycle exactly."
+    } else {
+        ""
+    };
+    let boundary_sentence = if at_boundary {
+        "Both cycles are exactly aligned at this tick, so the distance to the next simultaneous boundary is zero.".to_owned()
+    } else {
+        format!(
+            "The next simultaneous cycle boundary is exactly {distance_ticks} ticks ({distance_beats} beats) ahead."
+        )
+    };
+    let accessibility_text = format!(
+        "At project tick {project_tick}, LFO {lfo_a} is exactly {} through its synchronized cycle ({} ticks into an effective period of {} ticks) using division {division_a} with fine multiplier {}, and LFO {lfo_b} is exactly {} through its cycle ({} ticks into an effective period of {} ticks) using division {division_b} with fine multiplier {}. {boundary_sentence}{pickup_sentence} Phases derive from the shared transport grid origin at tick zero; per-note phase performance parameters are not transport state and are excluded. This inspection is read-only and does not modify the patch.",
+        phase_a.phase_fraction,
+        phase_a.phase_ticks,
+        period_a.text(),
+        format_args!("{fine_a:.2}"),
+        phase_b.phase_fraction,
+        phase_b.phase_ticks,
+        period_b.text(),
+        format_args!("{fine_b:.2}"),
+    );
+    Ok(LfoSyncPhasePairView {
+        state: LfoSyncPhasePairState::Available,
+        lfo_a,
+        lfo_b,
+        project_tick,
+        negative_pickup: project_tick < 0,
+        division_a: Some(division_a),
+        division_b: Some(division_b),
+        division_ticks_a: Some(ticks_a),
+        division_ticks_b: Some(ticks_b),
+        fine_a: Some(fine_a),
+        fine_b: Some(fine_b),
+        fine_disclosed,
+        effective_period_ticks_a: Some(period_a.text()),
+        effective_period_ticks_b: Some(period_b.text()),
+        phase_ticks_a: Some(phase_a.phase_ticks),
+        phase_ticks_b: Some(phase_b.phase_ticks),
+        phase_fraction_a: Some(phase_a.phase_fraction),
+        phase_fraction_b: Some(phase_b.phase_fraction),
+        common_cycle_ticks: Some(common.text()),
+        distance_ticks: Some(distance_ticks),
+        distance_beats: Some(distance_beats),
+        at_boundary: Some(at_boundary),
+        tempo_supplied,
+        state_reason: None,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
+
 /// Serializable host-neutral rate conversion row. Fixed-division values are
 /// exact host-tempo conversion evidence; `effective_hz` includes the canonical
 /// fine multiplier. A structural rate pattern has no single fixed rate, so its

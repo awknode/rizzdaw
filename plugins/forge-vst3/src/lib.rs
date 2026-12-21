@@ -23,7 +23,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock, Weak,
         atomic::{
-            AtomicBool, AtomicU32, AtomicU64,
+            AtomicBool, AtomicI64, AtomicU32, AtomicU64,
             Ordering::{Acquire, Relaxed, Release, SeqCst},
         },
     },
@@ -71,6 +71,13 @@ const TRACKED_EDITOR_ECHOES: usize = 8;
 // ordinary f64 bit pattern; this distinct NaN bit pattern preserves whether an
 // invalid value was explicitly supplied instead of erasing that evidence.
 const HOST_TEMPO_INVALID_SUPPLIED_BITS: u64 = 0x7ff8_0000_0000_0001;
+// Presentation-only exact transport-tick evidence. State 0 means no usable
+// host musical position has been observed, 1 means the value is an exact
+// integer 960-PPQ tick and 2 means the newest supplied position is invalid or
+// not exactly representable as an integer tick.
+const HOST_PROJECT_TICK_UNAVAILABLE: u64 = 0;
+const HOST_PROJECT_TICK_VALID: u64 = 1;
+const HOST_PROJECT_TICK_INVALID: u64 = 2;
 // End-of-gesture synchronization is only recognizable in the few host process
 // callbacks immediately surrounding endEdit and for a short control-thread
 // interval while stopped. Outside both bounds, the same baseline value is an
@@ -179,6 +186,8 @@ struct Plugin {
     // stopped or playing.
     host_tempo_bits: Arc<AtomicU64>,
     host_transport_state: Arc<AtomicU64>,
+    host_project_tick: Arc<AtomicI64>,
+    host_project_tick_state: Arc<AtomicU64>,
     host_tempo_revision: Arc<AtomicU64>,
     // Lock-free measured-output channel. Audio publishes block peaks only;
     // the control-side program worker owns the single per-instance meter.
@@ -870,6 +879,8 @@ impl Plugin {
         };
         let host_tempo_bits = Arc::new(AtomicU64::new(0));
         let host_transport_state = Arc::new(AtomicU64::new(0));
+        let host_project_tick = Arc::new(AtomicI64::new(0));
+        let host_project_tick_state = Arc::new(AtomicU64::new(HOST_PROJECT_TICK_UNAVAILABLE));
         let host_tempo_revision = Arc::new(AtomicU64::new(0));
         let output_peak_feed = OutputPeakFeed::new();
         let output_peak_meter = Arc::new(Mutex::new(OutputPeakMeter::default()));
@@ -924,6 +935,8 @@ impl Plugin {
             audition_router: Arc::new(audition::AuditionRouter::new()),
             host_tempo_bits,
             host_transport_state,
+            host_project_tick,
+            host_project_tick_state,
             host_tempo_revision,
             output_peak_feed,
             output_peak_meter,

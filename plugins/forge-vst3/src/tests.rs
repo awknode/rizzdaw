@@ -289,6 +289,8 @@ fn recording_editor(plugin: &ComWrapper<Plugin>) -> ComWrapper<editor::EditorVie
         plugin.editor_scalar_adapter(),
         plugin.host_tempo_bits.clone(),
         plugin.host_transport_state.clone(),
+        plugin.host_project_tick.clone(),
+        plugin.host_project_tick_state.clone(),
         plugin.host_tempo_revision.clone(),
         plugin.output_peak_meter.clone(),
         plugin.output_peak_revision.clone(),
@@ -21476,6 +21478,76 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let lfo_sync_phase_pair = validate_lfo_sync_phase_pair_contract();
+        assert!(
+            lfo_sync_phase_pair.missing_tick_explicit_exact
+                && lfo_sync_phase_pair.negative_pickup_exact
+                && lfo_sync_phase_pair.seek_discontinuity_refresh_exact
+                && lfo_sync_phase_pair.aligned_boundary_exact
+                && lfo_sync_phase_pair.tempo_change_positions_stable_exact
+                && lfo_sync_phase_pair.missing_tempo_nonblocking_exact
+                && lfo_sync_phase_pair.invalid_tempo_rejected_exact
+                && lfo_sync_phase_pair.fractional_tick_hidden_exact
+                && lfo_sync_phase_pair.incoming_restore_refresh_exact
+                && lfo_sync_phase_pair.free_not_applicable_exact
+                && lfo_sync_phase_pair.read_only_navigation_nonmutating_exact
+                && lfo_sync_phase_pair.accessibility_contract_exact
+                && lfo_sync_phase_pair.inspection_nonmutation_exact
+                && lfo_sync_phase_pair.automation_ids_unchanged_exact
+                && lfo_sync_phase_pair.host_parameter_event_count == 0,
+            "report LFO synchronized phase-pair case failed: {lfo_sync_phase_pair:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "lfo_sync_phase_pair_host_contract",
+            "queue_item": "PL-PHASEPAIR-105",
+            "interface_input": "IF-PHASEPAIR-70 carried by input J successor IF-PHASERANGE-72",
+            "interface_pin": "5c34abcd12a26609ee536f21752c46f3074a8cbe",
+            "consumable_vm_tree": "de112b6c9ae2bb7316b15af2127f41aa747c4940",
+            "vectors_sha256": "490d6caca45283d4fcd9ac87e53ed4bad5194311b32ba01d903b8c9d4214d935",
+            "shared_consumption": "selective exact synchronized phase-pair model and 12-case vector block are consumed from the input-J compatible successor; boundary-range enumeration, linked filter bounds, patch differences, unrelated interface scope and the evidence-only reference UI tree remain unconsumed",
+            "missing_tick_explicit_exact": lfo_sync_phase_pair.missing_tick_explicit_exact,
+            "negative_pickup_exact": lfo_sync_phase_pair.negative_pickup_exact,
+            "seek_discontinuity_refresh_exact": lfo_sync_phase_pair.seek_discontinuity_refresh_exact,
+            "aligned_boundary_exact": lfo_sync_phase_pair.aligned_boundary_exact,
+            "tempo_change_positions_stable_exact": lfo_sync_phase_pair.tempo_change_positions_stable_exact,
+            "missing_tempo_nonblocking_exact": lfo_sync_phase_pair.missing_tempo_nonblocking_exact,
+            "invalid_tempo_rejected_exact": lfo_sync_phase_pair.invalid_tempo_rejected_exact,
+            "fractional_tick_hidden_exact": lfo_sync_phase_pair.fractional_tick_hidden_exact,
+            "incoming_restore_refresh_exact": lfo_sync_phase_pair.incoming_restore_refresh_exact,
+            "free_not_applicable_exact": lfo_sync_phase_pair.free_not_applicable_exact,
+            "read_only_navigation_nonmutating_exact": lfo_sync_phase_pair.read_only_navigation_nonmutating_exact,
+            "accessibility_contract_exact": lfo_sync_phase_pair.accessibility_contract_exact,
+            "inspection_nonmutation_exact": lfo_sync_phase_pair.inspection_nonmutation_exact,
+            "automation_ids_unchanged_exact": lfo_sync_phase_pair.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": lfo_sync_phase_pair.host_parameter_event_count,
+            "fixtures": {
+                "negative_pickup": "LFO1/LFO2 phase 3/4, 1/2 · align in 240 ticks",
+                "seek": "LFO1/LFO2 phase 1/4, 1/2 · align in 720 ticks",
+                "aligned": "LFO1/LFO2 phase 0, 0 · aligned now",
+                "missing_tick": "LFO phase n/a · exact transport tick",
+                "free_pair": "LFO1/LFO2 phase n/a · free-running"
+            },
+            "accessibility_surface": "the native host stores exact shared concise/accessibility text and paints the concise host-owned row; OS screen-reader plumbing is not claimed",
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the VST3 processor publishes conservatively validated exact integer 960-PPQ host project ticks through lock-free atomics without creating a second modulation clock, the editor scans ordered distinct synchronized LFO pairs and mounts the shared phase-pair view beside the existing ratio readout, negative pickup positions wrap by Euclidean arithmetic, seek and transport discontinuities refresh through the normal visual revision path, valid tempo changes do not affect exact musical-grid positions, missing tempo remains nonblocking, explicitly invalid tempo hides rather than fabricates the inspection, fractional or absent host ticks are disclosed as unavailable instead of rounded, host state replacement refreshes structural divisions, matrix keyboard/scroll navigation remains read-only, free-running pairs are explicit, and no patch write, parameter gesture or host automation write occurs; append-only host automation IDs remain unchanged",
+            "passed": lfo_sync_phase_pair.missing_tick_explicit_exact
+                && lfo_sync_phase_pair.negative_pickup_exact
+                && lfo_sync_phase_pair.seek_discontinuity_refresh_exact
+                && lfo_sync_phase_pair.aligned_boundary_exact
+                && lfo_sync_phase_pair.tempo_change_positions_stable_exact
+                && lfo_sync_phase_pair.missing_tempo_nonblocking_exact
+                && lfo_sync_phase_pair.invalid_tempo_rejected_exact
+                && lfo_sync_phase_pair.fractional_tick_hidden_exact
+                && lfo_sync_phase_pair.incoming_restore_refresh_exact
+                && lfo_sync_phase_pair.free_not_applicable_exact
+                && lfo_sync_phase_pair.read_only_navigation_nonmutating_exact
+                && lfo_sync_phase_pair.accessibility_contract_exact
+                && lfo_sync_phase_pair.inspection_nonmutation_exact
+                && lfo_sync_phase_pair.automation_ids_unchanged_exact
+                && lfo_sync_phase_pair.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let lfo_sync_fit = validate_lfo_sync_fit_contract();
         assert!(
             lfo_sync_fit.mounted_sync_control_exact
@@ -27873,6 +27945,25 @@ struct LfoPeriodEntryValidation {
 }
 
 #[derive(Debug)]
+struct LfoSyncPhasePairValidation {
+    missing_tick_explicit_exact: bool,
+    negative_pickup_exact: bool,
+    seek_discontinuity_refresh_exact: bool,
+    aligned_boundary_exact: bool,
+    tempo_change_positions_stable_exact: bool,
+    missing_tempo_nonblocking_exact: bool,
+    invalid_tempo_rejected_exact: bool,
+    fractional_tick_hidden_exact: bool,
+    incoming_restore_refresh_exact: bool,
+    free_not_applicable_exact: bool,
+    read_only_navigation_nonmutating_exact: bool,
+    accessibility_contract_exact: bool,
+    inspection_nonmutation_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+}
+
+#[derive(Debug)]
 struct LfoSyncRatioValidation {
     full_layout_exact: bool,
     narrow_layout_exact: bool,
@@ -29723,6 +29814,348 @@ fn editor_lfo_sync_to_free_conversion_host_contract() {
             && validation.automation_ids_unchanged_exact
             && validation.host_parameter_event_count == 0,
         "LFO synchronized-to-free validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_lfo_sync_phase_pair_contract() -> LfoSyncPhasePairValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let host_parameter_events =
+            |events: &[(u8, ParamID, f64)]| events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_before_exact = PARAM_IDS == exact_automation_ids;
+        let automation_count_before = edit.getParameterCount();
+        let mut host_parameter_event_count = 0;
+        let restore_patch_values = |values: &[(&str, serde_json::Value)]| {
+            let saved = save_state_bytes(&rig.component);
+            let mut state: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+            let mut patch: serde_json::Value =
+                serde_json::from_str(state["patch"].as_str().unwrap()).unwrap();
+            for (key, value) in values {
+                patch["set"][*key] = value.clone();
+            }
+            state["patch"] = serde_json::Value::String(patch.to_string());
+            assert_eq!(
+                restore_state_bytes(&rig.component, &serde_json::to_vec(&state).unwrap()),
+                kResultOk
+            );
+        };
+        let process_context = |sample, music, tempo| {
+            let mut context = continuous_transport_context(sample, music, tempo);
+            let _ = process_with_context(&rig.processor, null_mut(), 8, &mut context);
+            view.test_process_visual_timer();
+        };
+
+        click(view.test_matrix_geometry().page_button);
+        edit_scalar("lfo1.sync", "1/4");
+        edit_scalar("lfo2.sync", "1/8");
+        view.test_process_visual_timer();
+        let synchronized_patch = patch_json();
+        let synchronized_state = save_state_bytes(&rig.component);
+        rig.recorder.0.borrow_mut().clear();
+
+        let missing_geometry = view.test_matrix_geometry();
+        let missing_tick_explicit_exact = missing_geometry.sync_ratio.is_some()
+            && missing_geometry.sync_phase_pair.is_none()
+            && missing_geometry.sync_phase_bounds.width > 200.
+            && view.test_paint_has_text("LFO phase n/a · exact transport tick");
+
+        process_context(0, -0.25, 120.);
+        let negative_patch = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        view.test_process_visual_timer();
+        let negative_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&negative_events);
+        let negative = view
+            .test_matrix_geometry()
+            .sync_phase_pair
+            .clone()
+            .expect("negative pickup phase pair must mount");
+        let negative_pickup_exact = negative.state
+            == rizz_vm::forge::lfo::LfoSyncPhasePairState::Available
+            && negative.project_tick == -240
+            && negative.negative_pickup
+            && negative.division_a.as_deref() == Some("1/4")
+            && negative.division_b.as_deref() == Some("1/8")
+            && negative.phase_fraction_a.as_deref() == Some("3/4")
+            && negative.phase_fraction_b.as_deref() == Some("1/2")
+            && negative.phase_ticks_a.as_deref() == Some("720")
+            && negative.phase_ticks_b.as_deref() == Some("240")
+            && negative.common_cycle_ticks.as_deref() == Some("960")
+            && negative.distance_ticks.as_deref() == Some("240")
+            && negative.distance_beats.as_deref() == Some("1/4")
+            && negative.at_boundary == Some(false)
+            && negative.tempo_supplied
+            && negative.text == "LFO1/LFO2 phase 3/4, 1/2 · align in 240 ticks"
+            && view.test_paint_has_text("LFO1/LFO2 phase 3/4, 1/2 · align in 240 ticks")
+            && patch_json() == negative_patch
+            && host_parameter_events(&negative_events) == 0;
+        let accessibility_contract_exact = negative
+            .accessibility_text
+            .contains("negative tick is a pickup position")
+            && negative
+                .accessibility_text
+                .contains("per-note phase performance parameters are not transport state")
+            && negative
+                .accessibility_text
+                .contains("read-only and does not modify the patch");
+
+        process_context(8, 0.25, 120.);
+        let seek = view
+            .test_matrix_geometry()
+            .sync_phase_pair
+            .clone()
+            .expect("seek phase pair must refresh");
+        let seek_discontinuity_refresh_exact = seek.project_tick == 240
+            && !seek.negative_pickup
+            && seek.phase_fraction_a.as_deref() == Some("1/4")
+            && seek.phase_fraction_b.as_deref() == Some("1/2")
+            && seek.distance_ticks.as_deref() == Some("720")
+            && seek.text == "LFO1/LFO2 phase 1/4, 1/2 · align in 720 ticks"
+            && view.test_paint_has_text("LFO1/LFO2 phase 1/4, 1/2 · align in 720 ticks");
+
+        process_context(16, 1., 120.);
+        let aligned = view
+            .test_matrix_geometry()
+            .sync_phase_pair
+            .clone()
+            .expect("aligned phase pair must mount");
+        let aligned_boundary_exact = aligned.project_tick == 960
+            && aligned.phase_fraction_a.as_deref() == Some("0")
+            && aligned.phase_fraction_b.as_deref() == Some("0")
+            && aligned.distance_ticks.as_deref() == Some("0")
+            && aligned.distance_beats.as_deref() == Some("0")
+            && aligned.at_boundary == Some(true)
+            && aligned.text == "LFO1/LFO2 phase 0, 0 · aligned now"
+            && view.test_paint_has_text("LFO1/LFO2 phase 0, 0 · aligned now");
+
+        let aligned_120 = aligned.clone();
+        process_context(24, 1., 60.);
+        let aligned_60 = view
+            .test_matrix_geometry()
+            .sync_phase_pair
+            .clone()
+            .expect("tempo change must not remove phase pair");
+        let tempo_change_positions_stable_exact = aligned_60.project_tick == aligned_120.project_tick
+            && aligned_60.phase_fraction_a == aligned_120.phase_fraction_a
+            && aligned_60.phase_fraction_b == aligned_120.phase_fraction_b
+            && aligned_60.distance_ticks == aligned_120.distance_ticks
+            && aligned_60.common_cycle_ticks == aligned_120.common_cycle_ticks
+            && aligned_60.tempo_supplied;
+
+        let mut missing_tempo = continuous_transport_context(32, 1.25, 120.);
+        missing_tempo.state = states_and_flags_to_ffi(
+            ProcessContext_::StatesAndFlags_::kPlaying
+                | ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid,
+        );
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut missing_tempo);
+        view.test_process_visual_timer();
+        let missing = view
+            .test_matrix_geometry()
+            .sync_phase_pair
+            .clone()
+            .expect("missing tempo must not block exact grid positions");
+        let missing_tempo_nonblocking_exact = missing.project_tick == 1200
+            && !missing.tempo_supplied
+            && missing.phase_fraction_a.as_deref() == Some("1/4")
+            && missing.phase_fraction_b.as_deref() == Some("1/2")
+            && missing.distance_ticks.as_deref() == Some("720")
+            && missing.state == rizz_vm::forge::lfo::LfoSyncPhasePairState::Available;
+
+        process_context(40, 0.25, 10.);
+        let invalid_geometry = view.test_matrix_geometry();
+        let invalid_tempo_rejected_exact = invalid_geometry.sync_ratio.is_none()
+            && invalid_geometry.sync_phase_pair.is_none()
+            && !view.test_paint_has_text("LFO1/LFO2 phase 1/4, 1/2 · align in 720 ticks");
+
+        process_context(48, 1. / 3000., 120.);
+        let fractional_geometry = view.test_matrix_geometry();
+        let fractional_tick_hidden_exact = fractional_geometry.sync_ratio.is_some()
+            && fractional_geometry.sync_phase_pair.is_none()
+            && view.test_paint_has_text("LFO phase n/a · exact transport tick");
+
+        process_context(56, 0.25, 120.);
+        restore_patch_values(&[
+            ("lfo1.sync", serde_json::json!("1/8")),
+            ("lfo2.sync", serde_json::json!("1/4")),
+        ]);
+        view.test_process_visual_timer();
+        let restored = view
+            .test_matrix_geometry()
+            .sync_phase_pair
+            .clone()
+            .expect("host state replacement must refresh phase pair");
+        let incoming_restore_refresh_exact = restored.project_tick == 240
+            && restored.division_a.as_deref() == Some("1/8")
+            && restored.division_b.as_deref() == Some("1/4")
+            && restored.phase_fraction_a.as_deref() == Some("1/2")
+            && restored.phase_fraction_b.as_deref() == Some("1/4")
+            && restored.distance_ticks.as_deref() == Some("720")
+            && view.test_paint_has_text("LFO1/LFO2 phase 1/2, 1/4 · align in 720 ticks");
+
+        assert_eq!(
+            restore_state_bytes(&rig.component, &synchronized_state),
+            kResultOk
+        );
+        process_context(64, 0.25, 120.);
+        let navigation_patch = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        let matrix_center = view.test_matrix_geometry().viewport_bounds.center();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: matrix_center.x.round() as i32,
+            y: matrix_center.y.round() as i32,
+            button: 5,
+            state: 0,
+        });
+        view.test_process_visual_timer();
+        let navigation_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&navigation_events);
+        let navigation_phase = view
+            .test_matrix_geometry()
+            .sync_phase_pair
+            .clone()
+            .expect("read-only navigation must preserve phase inspection");
+        let read_only_navigation_nonmutating_exact = navigation_phase.project_tick == 240
+            && navigation_phase.phase_fraction_a.as_deref() == Some("1/4")
+            && navigation_phase.phase_fraction_b.as_deref() == Some("1/2")
+            && patch_json() == navigation_patch
+            && host_parameter_events(&navigation_events) == 0;
+
+        restore_patch_values(&[
+            ("lfo1.sync", serde_json::json!("free")),
+            ("lfo2.sync", serde_json::json!("free")),
+            ("lfo3.sync", serde_json::json!("free")),
+            ("lfo4.sync", serde_json::json!("free")),
+        ]);
+        view.test_process_visual_timer();
+        let free_patch = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        view.test_process_visual_timer();
+        let free_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&free_events);
+        let free = view
+            .test_matrix_geometry()
+            .sync_phase_pair
+            .clone()
+            .expect("free-running pair must remain explicit");
+        let free_not_applicable_exact = free.state
+            == rizz_vm::forge::lfo::LfoSyncPhasePairState::NotApplicable
+            && free.state_reason.as_deref()
+                == Some(
+                    "LFO 1 is free-running, not synchronized; LFO 2 is free-running, not synchronized",
+                )
+            && free.phase_fraction_a.is_none()
+            && free.distance_ticks.is_none()
+            && free.text == "LFO1/LFO2 phase n/a · free-running"
+            && view.test_paint_has_text("LFO1/LFO2 phase n/a · free-running");
+        let inspection_nonmutation_exact = patch_json() == free_patch
+            && patch_json() != synchronized_patch
+            && host_parameter_events(&free_events) == 0;
+
+        let automation_ids_unchanged_exact = automation_ids_before_exact
+            && PARAM_IDS == exact_automation_ids
+            && automation_count_before == exact_automation_ids.len() as i32
+            && edit.getParameterCount() == automation_count_before;
+
+        let validation = LfoSyncPhasePairValidation {
+            missing_tick_explicit_exact,
+            negative_pickup_exact,
+            seek_discontinuity_refresh_exact,
+            aligned_boundary_exact,
+            tempo_change_positions_stable_exact,
+            missing_tempo_nonblocking_exact,
+            invalid_tempo_rejected_exact,
+            fractional_tick_hidden_exact,
+            incoming_restore_refresh_exact,
+            free_not_applicable_exact,
+            read_only_navigation_nonmutating_exact,
+            accessibility_contract_exact,
+            inspection_nonmutation_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_lfo_sync_phase_pair_contract() -> LfoSyncPhasePairValidation {
+    unreachable!("native synchronized LFO phase-pair validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_lfo_sync_phase_pair_host_contract() {
+    let validation = validate_lfo_sync_phase_pair_contract();
+    assert!(
+        validation.missing_tick_explicit_exact
+            && validation.negative_pickup_exact
+            && validation.seek_discontinuity_refresh_exact
+            && validation.aligned_boundary_exact
+            && validation.tempo_change_positions_stable_exact
+            && validation.missing_tempo_nonblocking_exact
+            && validation.invalid_tempo_rejected_exact
+            && validation.fractional_tick_hidden_exact
+            && validation.incoming_restore_refresh_exact
+            && validation.free_not_applicable_exact
+            && validation.read_only_navigation_nonmutating_exact
+            && validation.accessibility_contract_exact
+            && validation.inspection_nonmutation_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "LFO synchronized phase-pair validation failed: {validation:?}"
     );
 }
 

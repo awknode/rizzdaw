@@ -574,6 +574,26 @@ canonical draft after incoming host/session replacements and local structural
 edits, in both wide side-by-side and narrow selector matrix layouts, without
 itself generating a parameter gesture.
 
+The same fixed strip reserves a second read-only row for the shared exact
+synchronized-LFO phase pair consumed from the input-J compatible successor.
+The audio callback publishes only lock-free transport evidence: the VST3
+`projectTimeMusic` quarter-note position is accepted only when it represents
+an exact integer 960-PPQ tick within conservative floating-point representation
+tolerance; missing, nonfinite, out-of-range or fractional tick evidence hides
+the shared phase row behind an explicit exact-transport-tick unavailable row
+rather than rounding or inventing a position. When exact tick evidence exists,
+the adapter scans the same ordered distinct LFO pairs and passes the real
+signed tick to `lfo_sync_phase_pair_view`. The shared model alone computes
+Euclidean negative-pickup positions, exact effective-cycle fractions and the
+inclusive distance to the next simultaneous boundary. Valid host tempo changes
+do not affect those musical-grid positions, missing host tempo remains
+nonblocking, and explicitly invalid supplied tempo remains rejection evidence
+that omits the inspection. Seek/transport discontinuities repaint through the
+normal atomically versioned visual path. The row is presentation only and has
+no hit target, transaction, patch write, undo step, host parameter ID or
+automation gesture; matrix keyboard and scroll navigation must not mutate
+host state while it is visible.
+
 Add/remove are topology edits through `Draft::set_route_present`: Add uses the
 first free slot at zero depth, removal clears only that slot's depth override,
 and a full 16-route matrix hides Add. These operations publish one complete replacement

@@ -438,6 +438,8 @@ impl IEditControllerTrait for Plugin {
             self.editor_scalar_adapter(),
             self.host_tempo_bits.clone(),
             self.host_transport_state.clone(),
+            self.host_project_tick.clone(),
+            self.host_project_tick_state.clone(),
             self.host_tempo_revision.clone(),
             self.output_peak_meter.clone(),
             self.output_peak_revision.clone(),

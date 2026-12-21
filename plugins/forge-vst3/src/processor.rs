@@ -206,10 +206,36 @@ impl Plugin {
         } else {
             0
         };
+        let (project_tick_state, project_tick) = context
+            .filter(|context| {
+                context.state
+                    & process_context_state_to_ffi(
+                        ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid,
+                    )
+                    != 0
+            })
+            .map_or((HOST_PROJECT_TICK_UNAVAILABLE, 0), |context| {
+                let ticks = context.projectTimeMusic * 960.;
+                let rounded = ticks.round();
+                let exact_integer = ticks.is_finite()
+                    && rounded >= i64::MIN as f64
+                    && rounded < i64::MAX as f64
+                    && (ticks - rounded).abs() <= (ticks.abs() * f64::EPSILON).max(1e-9);
+                if exact_integer {
+                    (HOST_PROJECT_TICK_VALID, rounded as i64)
+                } else {
+                    (HOST_PROJECT_TICK_INVALID, 0)
+                }
+            });
         let tempo_changed = self.host_tempo_bits.swap(bits, SeqCst) != bits;
         let transport_changed =
             self.host_transport_state.swap(transport_state, SeqCst) != transport_state;
-        if tempo_changed || transport_changed {
+        let project_tick_value_changed =
+            self.host_project_tick.swap(project_tick, SeqCst) != project_tick;
+        let project_tick_state_changed =
+            self.host_project_tick_state.swap(project_tick_state, SeqCst) != project_tick_state;
+        let tick_changed = project_tick_value_changed || project_tick_state_changed;
+        if tempo_changed || transport_changed || tick_changed {
             self.host_tempo_revision.fetch_add(1, SeqCst);
         }
     }

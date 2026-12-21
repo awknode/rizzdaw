@@ -705,6 +705,25 @@ Implemented and covered by the embedded host harness:
   state replacements refresh the readout without a parameter gesture. The row
   has no hit target, patch write, undo transaction, host parameter ID or host
   automation event; OS screen-reader plumbing is not claimed;
+- synchronized-LFO phase-pair readout: the VST3 Modulation matrix consumes
+  the selective exact phase-pair model and 12-case vector block carried by the
+  input-J compatible successor (`5c34abcd12a26609ee536f21752c46f3074a8cbe`,
+  consumable VM tree `de112b6c9ae2bb7316b15af2127f41aa747c4940`, vector
+  SHA-256 `490d6caca45283d4fcd9ac87e53ed4bad5194311b32ba01d903b8c9d4214d935`);
+  boundary-range enumeration, linked-filter/patch-diff scope, unrelated
+  interface scope and the evidence-only reference UI tree remain unconsumed.
+  The processor publishes exact integer 960-PPQ host project ticks through
+  lock-free atomics when the supplied musical position is exactly representable;
+  missing or fractional tick evidence is explicitly unavailable rather than
+  rounded. The editor scans ordered distinct synchronized pairs and paints the
+  shared positions plus inclusive next simultaneous boundary beside the ratio
+  row. Negative pickup positions wrap exactly, seeks/transport discontinuities
+  refresh through the visual revision path, valid tempo changes do not affect
+  grid positions, missing tempo remains nonblocking and invalid supplied tempo
+  omits the inspection. Incoming host state replacement refreshes structural
+  divisions; matrix keyboard/scroll navigation and the row itself perform no
+  patch write, host parameter gesture or automation event. OS screen-reader
+  plumbing is not claimed;
 - filter frequency inspection: the VST3 filter inspector consumes the
   byte-exact standalone frequency-inspection block from IF-BANDS-55
   (`f45fa8433c8ce653f54d6d3f7ebcf20c1298b037`, consumable VM tree
