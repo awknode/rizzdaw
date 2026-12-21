@@ -21,6 +21,9 @@ type Factory = unsafe extern "system" fn() -> *mut IPluginFactory;
 struct Binary {
     library: Library,
     exit: Option<Exit>,
+    // Keep the entry argument alive through bundleExit and image teardown.
+    #[cfg(target_os = "macos")]
+    _bundle: core_foundation::bundle::CFBundle,
 }
 
 impl Binary {
@@ -74,10 +77,63 @@ impl Binary {
         }
     }
 
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    fn open(path: &Path) -> Result<Self, PluginError> {
+        use core_foundation::{base::TCFType, bundle::CFBundle, url::CFURL};
+        use libloading::os::unix::{Library as UnixLibrary, RTLD_LOCAL, RTLD_NOW};
+        type Entry = unsafe extern "C" fn(*mut std::ffi::c_void) -> bool;
+
+        // SAFETY: query only; scanner and app must run initialization on the
+        // process main thread. Never dispatch to AppKit from a render worker.
+        if unsafe { libc::pthread_main_np() } == 0 {
+            return Err(PluginError::Unsupported(
+                "macOS VST3 initialization requires the main thread".into(),
+            ));
+        }
+        // `path` has already been canonicalized. Do not let a symlink or a
+        // plist redirect the scanner from the exact executable it indexed.
+        let invalid = || PluginError::LoadFailed("invalid macOS VST3 bundle layout".into());
+        if !rizz_plugin::is_vst3_binary(path) {
+            return Err(invalid());
+        }
+        let root = path.ancestors().nth(3).ok_or_else(invalid)?;
+        if !root.join("Contents/Info.plist").is_file() {
+            return Err(invalid());
+        }
+        let bundle = CFURL::from_path(root, true)
+            .and_then(CFBundle::new)
+            .ok_or_else(invalid)?;
+        let executable = bundle.executable_url().and_then(|url| url.to_path());
+        if executable.as_deref() != Some(path) {
+            return Err(invalid());
+        }
+        // SAFETY: trusted native code only, as on Linux. Resolve both hooks
+        // before entering. This single dlopen owns the image; CFBundle is
+        // resource metadata, not a second executable load. Binary::drop
+        // always pairs a successful entry, even on later factory failure.
+        unsafe {
+            let library = Library::from(
+                UnixLibrary::open(Some(path), RTLD_LOCAL | RTLD_NOW).map_err(loader_error)?,
+            );
+            let enter = *library
+                .get::<Entry>(b"bundleEntry\0")
+                .map_err(loader_error)?;
+            let exit = *library.get::<Exit>(b"bundleExit\0").map_err(loader_error)?;
+            if !enter(bundle.as_concrete_TypeRef().cast()) {
+                return Err(PluginError::LoadFailed("VST3 bundleEntry failed".into()));
+            }
+            Ok(Self {
+                library,
+                exit: Some(exit),
+                _bundle: bundle,
+            })
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     fn open(_: &Path) -> Result<Self, PluginError> {
         Err(PluginError::Unsupported(
-            "VST3 requires Windows or Linux".into(),
+            "VST3 requires Windows, Linux or macOS".into(),
         ))
     }
 }

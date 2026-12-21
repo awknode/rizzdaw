@@ -25,6 +25,9 @@ serde_json = { workspace = true }
 serde.workspace = true
 blake3.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "=0.2.191"
+
 [dev-dependencies]
 rizz-fixtures = { workspace = true }
 rizz-test-plugin = { path = "../../test-support/rizz-test-plugin" }

@@ -4,16 +4,25 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::paths::{has_extension, same_path};
+use crate::paths::has_extension;
+#[cfg(not(target_os = "macos"))]
+use crate::paths::same_path;
 
 pub(crate) fn defaults() -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let absolute = |var| {
         std::env::var_os(var)
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
     };
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = absolute("HOME") {
+            roots.push(home.join("Library/Audio/Plug-Ins/VST3"));
+        }
+        roots.push(PathBuf::from("/Library/Audio/Plug-Ins/VST3"));
+    }
     #[cfg(windows)]
     {
         if let Some(local) = absolute("LOCALAPPDATA") {
@@ -38,6 +47,7 @@ pub(crate) fn defaults() -> Vec<PathBuf> {
             .map(PathBuf::from),
         );
     }
+    #[cfg(not(target_os = "macos"))]
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
         && dir.is_absolute()
@@ -47,7 +57,28 @@ pub(crate) fn defaults() -> Vec<PathBuf> {
     roots
 }
 
+// Support the conventional same-stem layout, including dots in the name.
+// Do not load dependencies found by a recursive search inside Contents.
+#[cfg(any(test, target_os = "macos"))]
+fn apple_module(bundle: &Path) -> Option<PathBuf> {
+    if !has_extension(bundle, "vst3") {
+        return None;
+    }
+    Some(bundle.join("Contents/MacOS").join(bundle.file_stem()?))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn apple_binary(path: &Path) -> bool {
+    path.ancestors().nth(3).and_then(apple_module).as_deref() == Some(path)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn module(bundle: &Path) -> Option<PathBuf> {
+    apple_module(bundle)
+}
+
 /// Construct exactly the expected module name, including any dots in the stem.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn module(bundle: &Path) -> Option<PathBuf> {
     if !has_extension(bundle, "vst3") {
         return None;
@@ -75,6 +106,12 @@ pub(crate) fn module(bundle: &Path) -> Option<PathBuf> {
 }
 
 /// Path-only check for cache records, including those currently offline.
+#[cfg(target_os = "macos")]
+pub(crate) fn binary_path(path: &Path) -> bool {
+    apple_binary(path)
+}
+
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn binary_path(path: &Path) -> bool {
     let standalone = has_extension(path, "vst3");
     if !standalone && !has_extension(path, "so") {
@@ -92,6 +129,40 @@ pub(crate) fn binary_path(path: &Path) -> bool {
 #[must_use]
 pub fn is_vst3_binary(path: &Path) -> bool {
     binary_path(path) && path.is_file()
+}
+
+#[test]
+fn mac_bundle_layout_excludes_dependencies_and_other_slices() {
+    let root = Path::new("User Library/My.Unit.vst3");
+    let expected = root.join("Contents/MacOS/My.Unit");
+    assert_eq!(apple_module(root).as_ref(), Some(&expected));
+    assert!(apple_binary(&expected));
+    for suffix in [
+        "Contents/MacOS/helper",
+        "Contents/MacOS/My.Unit.dylib",
+        "Contents/Resources/My.Unit",
+        "Contents/x86_64-linux/My.Unit.so",
+    ] {
+        assert!(!apple_binary(&root.join(suffix)));
+    }
+    assert!(!apple_binary(root));
+    assert!(apple_module(Path::new("My.Unit.app")).is_none());
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn mac_scan_treats_bundle_as_one_leaf() {
+    let root = crate::paths::tests::temp_dir("mac-vst3");
+    let bundle = root.join("My.Unit.vst3");
+    let native = module(&bundle).unwrap();
+    std::fs::create_dir_all(native.parent().unwrap()).unwrap();
+    std::fs::write(&native, []).unwrap();
+    std::fs::write(bundle.join("Contents/MacOS/helper.clap"), []).unwrap();
+    assert_eq!(
+        crate::paths::find_hosted_plugin_files(&[root.clone(), bundle]),
+        vec![native]
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
