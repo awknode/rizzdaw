@@ -13777,6 +13777,113 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for warp mode and amount presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WarpPairVectorReport {
+    pub case_count: usize,
+    pub all_modes_exact: bool,
+    pub none_inert_disclosed: bool,
+    pub endpoints_exact: bool,
+    pub both_oscillators: bool,
+    pub cancellation_restores: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_inert: String,
+    pub sample_active: String,
+}
+
+/// Validate oscillator warp presentation exact across all seven modes on
+/// both oscillators: the inert amount in none mode is disclosed, endpoints
+/// are exact, cancellation restores and inspection never mutates.
+pub fn validate_warp_pair_vectors(target: Target) -> Result<WarpPairVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::oscillator::oscillator_warp_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+    let modes = [
+        "none",
+        "bend",
+        "sync",
+        "mirror",
+        "pulse-width",
+        "sync-aa",
+        "mirror-aa",
+    ];
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    let mut all_modes_exact = true;
+    let mut sample_inert = String::new();
+    let mut sample_active = String::new();
+    for mode in modes {
+        for osc in [1usize, 2usize] {
+            let opening = json!({"version":1,"set":{
+                format!("osc{osc}.warp.mode"): mode,
+                format!("osc{osc}.warp.amount"): 0.5
+            }});
+            let case = Draft::new(target, opening)?;
+            let view = oscillator_warp_view(&case, osc, bounds)?;
+            if view.amount_active != (mode != "none") || view.amount != 0.5 {
+                all_modes_exact = false;
+            }
+            if mode == "none" && sample_inert.is_empty() {
+                sample_inert = view.text.clone();
+            }
+            if mode == "bend" && sample_active.is_empty() {
+                sample_active = view.text.clone();
+            }
+        }
+    }
+
+    // Inert disclosure exact: amount dialed in none mode never implies
+    // shaping.
+    let inert = Draft::new(target, json!({"version":1,"set":{"osc1.warp.amount":0.9}}))?;
+    let inert_view = oscillator_warp_view(&inert, 1, bounds)?;
+    let none_inert_disclosed = !inert_view.amount_active
+        && inert_view.text.contains("inert in none mode")
+        && inert_view.accessibility_text.contains("inert");
+
+    // Endpoints exact: 0 and 1.
+    let mut zero = Draft::new(target, opening())?;
+    zero.set_plain("osc1.warp.amount", 0.)?;
+    let mut one = Draft::new(target, opening())?;
+    one.set_plain("osc1.warp.amount", 1.)?;
+    let endpoints_exact = oscillator_warp_view(&zero, 1, bounds)?.amount == 0.
+        && oscillator_warp_view(&one, 1, bounds)?.amount == 1.;
+
+    // Both oscillators independent.
+    let mut both = Draft::new(target, opening())?;
+    both.set_plain("osc1.warp.amount", 0.25)?;
+    both.set_plain("osc2.warp.amount", 0.75)?;
+    let both_oscillators = oscillator_warp_view(&both, 1, bounds)?.amount == 0.25
+        && oscillator_warp_view(&both, 2, bounds)?.amount == 0.75;
+
+    // Cancellation restores the exact baseline.
+    let mut cancel = Draft::new(target, opening())?;
+    cancel.set_plain("osc1.warp.amount", 0.4)?;
+    cancel.cancel();
+    let implicit = oscillator_warp_view(&draft, 1, bounds)?;
+    let cancellation_restores =
+        oscillator_warp_view(&cancel, 1, bounds)? == implicit && cancel.patch() == draft.patch();
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(WarpPairVectorReport {
+        case_count: 18,
+        all_modes_exact,
+        none_inert_disclosed,
+        endpoints_exact,
+        both_oscillators,
+        cancellation_restores,
+        views_nonmutating,
+        contract: "present warp mode and amount exactly across all seven modes on both oscillators, disclose the inert amount in none mode rather than implying shaping, keep endpoints exact, restore the baseline on cancellation and never mutate through inspection",
+        sample_inert,
+        sample_active,
+    })
+}
+
 /// Machine-readable evidence for browser cursor wraparound.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct QueryWrapVectorReport {

@@ -4082,6 +4082,28 @@ fn browser_cursor_wraps_at_both_ends_retaining_query() {
 }
 
 #[test]
+fn warp_amount_inert_in_none_mode_and_active_otherwise() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::oscillator::oscillator_warp_view;
+    let active = Draft::new(
+        target(),
+        json!({"version":1,"set":{"osc1.warp.mode":"bend","osc1.warp.amount":0.5}}),
+    )
+    .expect("draft");
+    let active_view = oscillator_warp_view(&active, 1, LogicalRect::default()).expect("view");
+    assert!(active_view.amount_active);
+    assert_eq!(active_view.amount, 0.5);
+    let inert = Draft::new(
+        target(),
+        json!({"version":1,"set":{"osc1.warp.amount":0.9}}),
+    )
+    .expect("draft");
+    let inert_view = oscillator_warp_view(&inert, 1, LogicalRect::default()).expect("view");
+    assert!(!inert_view.amount_active);
+    assert!(inert_view.text.contains("inert in none mode"));
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

@@ -943,3 +943,71 @@ pub fn unison_detune_view(
         bounds,
     })
 }
+
+/// Host-neutral warp mode and amount presentation for one oscillator.
+///
+/// Canonical engine semantics: the warp amount is inert when the mode is
+/// `none` — the unwarped path never reads it — and the presentation must
+/// disclose that rather than implying the amount shapes the sound. Every
+/// other mode (bend, sync, mirror, pulse-width and the anti-aliased pair)
+/// applies the amount through the canonical warp curve.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscillatorWarpView {
+    pub oscillator: usize,
+    pub mode: String,
+    /// Exact physical warp amount 0..=1.
+    pub amount: f64,
+    /// True when the amount actually shapes the sound: any mode except none.
+    pub amount_active: bool,
+    pub amount_implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+/// Read-only warp presentation exact across both oscillators.
+pub fn oscillator_warp_view(
+    draft: &Draft,
+    oscillator: usize,
+    bounds: LogicalRect,
+) -> Result<OscillatorWarpView, String> {
+    let mode_key = oscillator_key(oscillator, "warp.mode").ok_or("Forge warp missing key")?;
+    let amount_key = oscillator_key(oscillator, "warp.amount").ok_or("Forge warp missing key")?;
+    let amount_control =
+        ScalarControl::bind(draft, amount_key).ok_or("Forge warp missing control")?;
+    let amount = amount_control
+        .plain()
+        .ok_or("Forge warp missing conversion")?;
+    let mode = draft.patch()["set"][mode_key]
+        .as_str()
+        .unwrap_or("none")
+        .to_owned();
+    let amount_active = mode != "none";
+    let amount_implicit = draft.patch()["set"].get(amount_key).is_none()
+        || draft.patch()["set"][amount_key].is_null();
+    let state = if amount_active {
+        format!("amount {amount}")
+    } else {
+        format!("amount {amount} · inert in none mode")
+    };
+    let text = format!("osc{oscillator} warp · {mode} · {state}");
+    let accessibility_text = if amount_active {
+        format!(
+            "Oscillator {oscillator} warp mode is {mode} with exact amount {amount}, actively reshaping the waveform."
+        )
+    } else {
+        format!(
+            "Oscillator {oscillator} warp is off: the dialed amount {amount} is inert and does not shape the sound while the mode is none."
+        )
+    };
+    Ok(OscillatorWarpView {
+        oscillator,
+        mode,
+        amount,
+        amount_active,
+        amount_implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

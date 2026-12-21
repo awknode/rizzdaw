@@ -1,4 +1,4 @@
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 //! Replay and print the canonical paired Forge interaction vectors.
 //! The JSON report is host-independent scalar, rotary, direct-visual,
@@ -346,6 +346,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let warp_pair = match vectors::validate_warp_pair_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -487,6 +494,7 @@ fn main() {
             "vowel": vowel,
             "keybed_span": keybed_span,
             "query_wrap": query_wrap,
+            "warp_pair": warp_pair,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
