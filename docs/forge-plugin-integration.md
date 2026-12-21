@@ -557,6 +557,26 @@ Implemented and covered by the embedded host harness:
   text; it is not a second modulation clock, does not alter free-running LFO
   DSP phase, and does not claim PPQ position, time-signature state or OS
   screen-reader plumbing;
+- composite oscillator pitch entry: the VST3 Oscillators page consumes the
+  byte-exact shared `pitch.rs` presentation/parser and oscillator presentation
+  from input E (`c284c6bf10e59226d66a2072e2a32a941cca919e`, VM tree
+  `f4123a2263aa3192cd7c14439b83ec57be93e74b`), plus byte-exact pitch vector
+  struct/helper/validation/test-assertion blocks; unrelated matrix scope in
+  that input remains unconsumed and the cents parser arms are integrated
+  selectively into the newer control parser without changing LFO period or
+  cutoff-note behavior. Ctrl/Command activation on either oscillator detune
+  readout, or unmodified Enter while focused, opens the canonical exact-entry
+  overlay. Composite input such as `+0st25.00ct`, decimal semitones, cent
+  units, bare cent numbers and decimal commas write the same normalized wire
+  as the native instrument; signed lane readouts use `-0st25.00ct`/`+1st0.00ct`
+  forms and spoken text expands units. Negative/out-of-range values for the
+  canonical nonnegative detune control, grouping-shaped `1,000 cents`, signed
+  component pieces and malformed text reject without mutation and remain
+  retryable. Every accepted commit is one atomic structural transaction with
+  exactly one dirty restart and no host parameter automation gesture because
+  oscillator detune has no host-backed automation ID. Sparse cancellation,
+  byte-identical host state replacement staleness, state reload and the
+  append-only 14-ID automation table are machine-validated;
 - exact free-LFO period entry: the enabled continuous LFO rotaries expose the
   same adapter-owned exact-entry overlay as other canonical scalars through a
   host-reserved Control/Command readout click or unmodified Enter while

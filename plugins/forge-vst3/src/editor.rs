@@ -486,12 +486,30 @@ fn matrix_inspection_control_parts(control: usize) -> Option<u64> {
     Some((control - MATRIX_INSPECTION_CONTROL_OFFSET + 1) as u64)
 }
 
-fn oscillator_hit_control_index(hit_index: usize) -> usize {
+pub(crate) fn oscillator_hit_control_index(hit_index: usize) -> usize {
     let scalar_lane = match hit_index % 6 {
         0 => 0,
         continuous => continuous + 1,
     };
     oscillator_scalar_control_index(hit_index / 6, scalar_lane)
+}
+
+fn oscillator_continuous_hit_slot(control: usize) -> Option<usize> {
+    if !(OSC_CONTROL_OFFSET..OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT).contains(&control) {
+        return None;
+    }
+    let relative = control - OSC_CONTROL_OFFSET;
+    let oscillator = relative / 9;
+    let hit_lane = match relative % 9 {
+        2 => 0,
+        4 => 1,
+        5 => 2,
+        6 => 3,
+        7 => 4,
+        8 => 5,
+        _ => return None,
+    };
+    (oscillator < 2).then_some(oscillator * 6 + hit_lane)
 }
 
 fn arrow_key_index(key_code: int16) -> Option<usize> {
@@ -1692,6 +1710,7 @@ pub(crate) struct OscillatorTestGeometry {
     pub(crate) position_centers: Vec<LogicalPoint>,
     pub(crate) level_centers: Vec<LogicalPoint>,
     pub(crate) local_centers: Vec<LogicalPoint>,
+    pub(crate) local_readout_centers: Vec<LogicalPoint>,
     pub(crate) integer_centers: Vec<LogicalPoint>,
     pub(crate) integer_bounds: Vec<LogicalRect>,
     pub(crate) preview_bounds: Vec<LogicalRect>,
@@ -2297,6 +2316,8 @@ impl EditorView {
             control_index < SCALAR_SURFACE_COUNT
                 || (ENV_CONTROL_OFFSET..ENV_CONTROL_OFFSET + ENV_CONTINUOUS_SURFACE_COUNT)
                     .contains(&control_index)
+                || (page == EditorPage::Oscillators
+                    && oscillator_continuous_hit_slot(control_index).is_some())
         }
     }
 
@@ -2314,6 +2335,13 @@ impl EditorView {
             && state.page == EditorPage::Play
         {
             return state.env_hit_regions[control_index - ENV_CONTROL_OFFSET]
+                .as_ref()
+                .map(|layout| layout.readout_rect);
+        }
+        if state.page == EditorPage::Oscillators
+            && let Some(slot) = oscillator_continuous_hit_slot(control_index)
+        {
+            return state.oscillator_hit_regions[slot]
                 .as_ref()
                 .map(|layout| layout.readout_rect);
         }
@@ -2376,6 +2404,17 @@ impl EditorView {
             })
         {
             return Some(ENV_CONTROL_OFFSET + index);
+        }
+        if state.page == EditorPage::Oscillators
+            && let Some((slot, _)) = state.oscillator_hit_regions.iter().enumerate().find(
+                |(_, layout)| {
+                    layout.as_ref().is_some_and(|layout| {
+                        rotary_control_hit(layout, point) && layout.readout_rect.contains(point)
+                    })
+                },
+            )
+        {
+            return Some(oscillator_hit_control_index(slot));
         }
         if state.page == EditorPage::Modulation && state.lfo_panel_bounds.contains(point) {
             let sync_control = lfo_choice_control_index(state.lfo_selection - 1, 1);
@@ -13418,6 +13457,9 @@ impl EditorView {
         let center = |layout: &Option<RotaryControlLayout>| {
             layout.as_ref().map(|layout| layout.hit_region.center())
         };
+        let readout_center = |layout: &Option<RotaryControlLayout>| {
+            layout.as_ref().map(|layout| layout.readout_rect.center())
+        };
         OscillatorTestGeometry {
             page_button: state.oscillator_page_bounds.center(),
             position_centers: state.hit_regions[2..4].iter().filter_map(center).collect(),
@@ -13426,6 +13468,11 @@ impl EditorView {
                 .oscillator_hit_regions
                 .iter()
                 .filter_map(center)
+                .collect(),
+            local_readout_centers: state
+                .oscillator_hit_regions
+                .iter()
+                .filter_map(readout_center)
                 .collect(),
             integer_centers: state
                 .oscillator_integer_bounds

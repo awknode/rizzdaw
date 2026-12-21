@@ -120,12 +120,15 @@ stable canonical key.
 
 ## Transactional exact entry
 
-The seven host-backed playable rotaries expose exact typed input as an
-adapter-owned editing overlay in the canonical readout rectangle. Unmodified
-Enter while a playable rotary is keyboard-focused opens the transaction; a
-Control/Command click is an exact-entry activation only inside that canonical
-readout and otherwise remains host-reserved. Opening exact input begins one
-ordinary balanced host transaction before any mutation.
+Host-backed playable rotaries and enabled continuous structural scalar
+rotaries expose exact typed input as an adapter-owned editing overlay in the
+canonical readout rectangle. Unmodified Enter while a supported rotary is
+keyboard-focused opens the transaction; a Control/Command click is an
+exact-entry activation only inside that canonical readout and otherwise
+remains host-reserved. Opening exact input begins one ordinary scalar
+transaction before any mutation; for host-backed keys that is the balanced
+host transaction described above, while structural lanes keep the local-draft
+transaction boundary described below.
 
 Only explicit Enter commits. The typed text is passed through canonical
 `parse`/`Gesture::Type` handling in the already-open `ScalarTransaction`.
@@ -150,6 +153,22 @@ input: no new automation ID, structural patch replacement or extra gesture.
 Cancellation and stale-host replacement therefore keep the ordinary scalar
 semantics, including exact sparse representation restoration and a balanced
 `endEdit` without stale writeback.
+
+For `osc1.detune` and `osc2.detune`, canonical typed input uses the shared
+signed pitch grammar consumed from input E: composite semitone/cent text such
+as `+0st25.00ct`, decimal semitones such as `0.5 st`, cent units or bare cent
+numbers, with decimal commas accepted. One leading sign applies to the whole
+composite; signed component pieces, cent remainders of one semitone or more,
+ambiguous grouping-shaped standalone amounts such as `1,000 cents`, malformed
+text and values outside the canonical nonnegative detune range reject before
+mutation. Detune and unison-lane pitch readouts use the same canonical
+composite format; the signed zero semitone component preserves sign for small
+negative lane offsets. Spoken accessibility expands the compact units into
+semitone/cent words. Detune is a
+structural oscillator lane with no host automation ID: each accepted exact
+commit is one atomic local patch transaction with one
+`restartComponent(kParamValuesChanged)` dirty notification and no
+begin/perform/end host automation gesture.
 
 Escape cancels an active edit. Focus loss, clicking outside the edit or Tab
 focus movement before confirmation also cancel without committing; Tab then
@@ -217,8 +236,10 @@ Each oscillator section also mounts the shared unison-stack presentation from
 section-relative logical points, so the adapter translates them only by the
 section origin while drawing the whole section. Horizontal position represents
 canonical stereo spread and vertical position signed tuning on the fixed
-±100-cent scale, with positive tuning upward; both are base patch values before
-time-varying modulation. Lane radius follows the supplied display gain, one
+±1-semitone scale, with positive tuning upward; both are base patch values
+before time-varying modulation. Lane tuning chrome uses the same compact
+signed semitone/cent readout as exact entry, and the shared accessibility text
+expands it into words. Lane radius follows the supplied display gain, one
 lane remains centered at canonical unity gain even at full blend, and zero
 detune vertically centers lanes without collapsing distinct stereo positions.
 The lane-count and axis text are presentation chrome only: stack points are not

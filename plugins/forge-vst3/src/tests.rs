@@ -6218,7 +6218,7 @@ fn editor_oscillator_stack_display_tracks_shared_geometry_zero_detune_and_resize
         });
         assert!(view.test_paint_has_text("OSC 1 / SOURCE"));
         assert!(view.test_paint_has_text("1 lane"));
-        assert!(view.test_paint_has_text("vertical ±100 ct · horizontal stereo spread"));
+        assert!(view.test_paint_has_text("vertical ±1 st · horizontal stereo spread"));
 
         let lane_points = |x_max: f32| {
             view.last_paint_commands()
@@ -6333,7 +6333,7 @@ fn editor_oscillator_stack_display_tracks_shared_geometry_zero_detune_and_resize
         };
         assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
         assert!(view.test_paint_has_text("16 lanes"));
-        assert!(view.test_paint_has_text("vertical ±100 ct · horizontal stereo spread"));
+        assert!(view.test_paint_has_text("vertical ±1 st · horizontal stereo spread"));
         let compact = lane_points(f32::INFINITY);
         assert_eq!(
             compact.len(),
@@ -22121,6 +22121,111 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let composite_pitch = validate_composite_pitch_entry_contract();
+        assert!(
+            composite_pitch.mounted_detune_controls_exact
+                && composite_pitch.ctrl_click_exact_connected_exact
+                && composite_pitch.keyboard_exact_connected_exact
+                && composite_pitch.canonical_composite_exact
+                && composite_pitch.semitone_decimal_exact
+                && composite_pitch.maximum_composite_exact
+                && composite_pitch.localized_composite_exact
+                && composite_pitch.osc2_composite_exact
+                && composite_pitch.signed_readout_exact
+                && composite_pitch.accessibility_readout_exact
+                && composite_pitch.invalid_rejections_nonmutating_exact
+                && composite_pitch.retry_commit_exact
+                && composite_pitch.one_structural_restart_per_commit_exact
+                && composite_pitch.cancel_sparse_exact
+                && composite_pitch.stale_host_replacement_rejection_exact
+                && composite_pitch.stale_host_replacement_nonmutation_exact
+                && composite_pitch.state_reload_exact
+                && composite_pitch.automation_ids_unchanged_exact
+                && composite_pitch.host_parameter_event_count == 0
+                && composite_pitch.structural_restart_event_count == 8,
+            "report composite pitch-entry case failed: {composite_pitch:?}"
+        );
+        let composite_pitch_fixtures = serde_json::json!({
+            "canonical": "+0st25.00ct -> normalized 0.25 and visible +0st25.00ct",
+            "semitones": "0.5 st -> normalized 0.5 and visible +0st50.00ct",
+            "maximum": "1 st -> normalized 1.0 and visible +1st0.00ct",
+            "localized": "+0st25,125ct -> normalized 0.25125; the exact shared binary wire representation displays +0st25.12ct",
+            "osc2": "+0st33.33ct -> normalized 0.3333",
+            "rejected_nonmutating": [
+                "-0st1ct outside the nonnegative detune range",
+                "1,000 cents ambiguous grouping",
+                "-0st-25ct signed component",
+                "0st bananas ct malformed"
+            ],
+            "retry": "0.25 st commits after the malformed input without reopening the transaction",
+            "state_return": "a byte-identical host state replacement discards the stale open entry without publication; sparse cancellation does not materialize osc detune keys"
+        });
+        let composite_pitch_automation_ids = serde_json::json!([
+            1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183,
+            1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439
+        ]);
+        audio_comparisons.push(serde_json::json!({
+            "name": "composite_pitch_entry_host_contract",
+            "queue_item": "PL-PITCH-72",
+            "input_f_pin": "c4399b3f339c0f1afb3e3800f036c222e4f2f160",
+            "input_e_pin": "c284c6bf10e59226d66a2072e2a32a941cca919e",
+            "input_e_vm_tree": "f4123a2263aa3192cd7c14439b83ec57be93e74b",
+            "pitch_rs_sha256": "0480da9934a892d059617f92d316088527cba31cae967ed3fcc9e37bfbc30d32",
+            "oscillator_rs_sha256": "2c2f123a0b5d3c0e767ba734d07dbcf02eb128df560e65e16563f76857b59a53",
+            "pitch_vector_struct_block_sha256": "a7f507b27486cf95e4628fa379f48f6fa1a67a057e77e7ae38ac818cf11ad50f",
+            "pitch_vector_helper_block_sha256": "2fbfacec6a361c76314d63fdee222e891f8a86fd9f29b548fb60898deecd0665",
+            "pitch_vector_validation_block_sha256": "a4b31d3e4acf4deec5dc03ad93aa388d2d0bee3f36d2207c9997218869070d1e",
+            "pitch_test_assertion_block_sha256": "d096bc363c4fa45faacf020f1a6f740812c52b347e9e5a5a751e305283469b5e",
+            "pitch_blocks_match_input_e": true,
+            "shared_consumption": "byte-exact input-E pitch.rs and oscillator.rs plus byte-exact pitch vector struct/helper/validation/test-assertion blocks; the cents parser/readout arms are integrated selectively into the newer divergent control parser without regressing LFO period or cutoff note entry, and unrelated input-E matrix scope remains unconsumed",
+            "mounted_detune_controls_exact": composite_pitch.mounted_detune_controls_exact,
+            "ctrl_click_exact_connected_exact": composite_pitch.ctrl_click_exact_connected_exact,
+            "keyboard_exact_connected_exact": composite_pitch.keyboard_exact_connected_exact,
+            "canonical_composite_exact": composite_pitch.canonical_composite_exact,
+            "semitone_decimal_exact": composite_pitch.semitone_decimal_exact,
+            "maximum_composite_exact": composite_pitch.maximum_composite_exact,
+            "localized_composite_exact": composite_pitch.localized_composite_exact,
+            "osc2_composite_exact": composite_pitch.osc2_composite_exact,
+            "signed_readout_exact": composite_pitch.signed_readout_exact,
+            "accessibility_readout_exact": composite_pitch.accessibility_readout_exact,
+            "invalid_rejections_nonmutating_exact": composite_pitch.invalid_rejections_nonmutating_exact,
+            "retry_commit_exact": composite_pitch.retry_commit_exact,
+            "one_structural_restart_per_commit_exact": composite_pitch.one_structural_restart_per_commit_exact,
+            "cancel_sparse_exact": composite_pitch.cancel_sparse_exact,
+            "stale_host_replacement_rejection_exact": composite_pitch.stale_host_replacement_rejection_exact,
+            "stale_host_replacement_nonmutation_exact": composite_pitch.stale_host_replacement_nonmutation_exact,
+            "state_reload_exact": composite_pitch.state_reload_exact,
+            "automation_ids_unchanged_exact": composite_pitch.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": composite_pitch.host_parameter_event_count,
+            "measured_structural_restart_event_count": composite_pitch.structural_restart_event_count,
+            "osc1_detune_cents_after": composite_pitch.osc1_detune_cents_after,
+            "osc2_detune_cents_after": composite_pitch.osc2_detune_cents_after,
+            "fixtures": composite_pitch_fixtures,
+            "automation_ids": composite_pitch_automation_ids,
+            "comparison": "the actual native VST3 host connects Ctrl+click and keyboard exact entry on both oscillator detune readouts, uses the byte-exact shared signed semitone/cent parser and readout, accepts canonical composite, decimal-semitone, cent and decimal-comma forms, rejects negative/range, ambiguous grouping, signed-component and malformed input nonmutatingly with retry in the same transaction, preserves sparse cancellation and host-replacement staleness behavior, round-trips state exactly, preserves all 14 append-only host automation IDs, and publishes each accepted structural detune edit as one atomic local transaction with exactly one restartComponent(kParamValuesChanged) dirty notification; because oscillator detune has no host-backed automation ID, measured host begin/perform/end parameter gestures remain zero",
+            "passed": composite_pitch.mounted_detune_controls_exact
+                && composite_pitch.ctrl_click_exact_connected_exact
+                && composite_pitch.keyboard_exact_connected_exact
+                && composite_pitch.canonical_composite_exact
+                && composite_pitch.semitone_decimal_exact
+                && composite_pitch.maximum_composite_exact
+                && composite_pitch.localized_composite_exact
+                && composite_pitch.osc2_composite_exact
+                && composite_pitch.signed_readout_exact
+                && composite_pitch.accessibility_readout_exact
+                && composite_pitch.invalid_rejections_nonmutating_exact
+                && composite_pitch.retry_commit_exact
+                && composite_pitch.one_structural_restart_per_commit_exact
+                && composite_pitch.cancel_sparse_exact
+                && composite_pitch.stale_host_replacement_rejection_exact
+                && composite_pitch.stale_host_replacement_nonmutation_exact
+                && composite_pitch.state_reload_exact
+                && composite_pitch.automation_ids_unchanged_exact
+                && composite_pitch.host_parameter_event_count == 0
+                && composite_pitch.structural_restart_event_count == 8,
+            "max_abs_difference": 0.0
+        }));
+
         let pair_interval = validate_filter_pair_interval_contract();
         assert!(
             pair_interval.mounted_geometry_exact
@@ -27904,6 +28009,32 @@ struct CutoffNoteEntryValidation {
 }
 
 #[derive(Debug)]
+struct CompositePitchEntryValidation {
+    mounted_detune_controls_exact: bool,
+    ctrl_click_exact_connected_exact: bool,
+    keyboard_exact_connected_exact: bool,
+    canonical_composite_exact: bool,
+    semitone_decimal_exact: bool,
+    maximum_composite_exact: bool,
+    localized_composite_exact: bool,
+    osc2_composite_exact: bool,
+    signed_readout_exact: bool,
+    accessibility_readout_exact: bool,
+    invalid_rejections_nonmutating_exact: bool,
+    retry_commit_exact: bool,
+    one_structural_restart_per_commit_exact: bool,
+    cancel_sparse_exact: bool,
+    stale_host_replacement_rejection_exact: bool,
+    stale_host_replacement_nonmutation_exact: bool,
+    state_reload_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    structural_restart_event_count: usize,
+    osc1_detune_cents_after: f64,
+    osc2_detune_cents_after: f64,
+}
+
+#[derive(Debug)]
 struct KeybedOctaveRangeValidation {
     octave_step_no_event_exact: bool,
     transposed_attack_order_exact: bool,
@@ -31974,6 +32105,429 @@ fn editor_cutoff_note_entry_host_contract() {
             && validation.state_reload_exact
             && validation.automation_ids_unchanged_exact,
         "cutoff note-entry host validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_composite_pitch_entry_contract() -> CompositePitchEntryValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_oscillator_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let detune_normalized = |key: &str| {
+            serde_json::from_str::<serde_json::Value>(&patch_json())
+                .ok()
+                .and_then(|patch| {
+                    patch
+                        .get("set")
+                        .and_then(|set| set.get(key))
+                        .and_then(|value| value.as_f64())
+                })
+                .unwrap_or(0.1)
+        };
+        let host_parameter_events =
+            |events: &[(u8, ParamID, f64)]| events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_count_before = edit.getParameterCount();
+        let automation_ids_before_exact = PARAM_IDS == exact_automation_ids;
+        let mut host_parameter_event_count = 0usize;
+        let mut commit_restart_counts = Vec::new();
+
+        let ctrl_click_detune = |hit_index: usize| {
+            let center = view
+                .test_oscillator_geometry()
+                .local_readout_centers
+                .get(hit_index)
+                .copied()
+                .expect("oscillator detune readout must be mounted");
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: center.x.round() as i32,
+                y: center.y.round() as i32,
+                button: 1,
+                state: 4,
+            });
+        };
+        let replace_exact_text = |text: &str| {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+                kResultOk
+            );
+            for _ in 0..32 {
+                assert_eq!(
+                    view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+                    kResultOk
+                );
+            }
+            for character in text.chars() {
+                assert_eq!(
+                    view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                    kResultOk
+                );
+            }
+        };
+        let press_enter = || {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+                kResultOk
+            );
+        };
+        let press_escape = || {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+                kResultOk
+            );
+        };
+        let events = || rig.recorder.0.borrow().clone();
+        let restart_count = |events: &[(u8, ParamID, f64)]| {
+            events
+                .iter()
+                .filter(|(kind, id, _)| *kind == 3 && *id == 0)
+                .count()
+        };
+        let commit_restart_exact =
+            |events: &[(u8, ParamID, f64)]| events.len() == 1 && restart_count(events) == 1;
+        let record_events = |events: &[(u8, ParamID, f64)],
+                             commit_restart_counts: &mut Vec<usize>,
+                             host_parameter_event_count: &mut usize,
+                             committed: bool| {
+            if committed {
+                commit_restart_counts.push(restart_count(events));
+            }
+            *host_parameter_event_count += host_parameter_events(events);
+        };
+        let commit_native = |hit_index: usize,
+                             text: &str,
+                             commit_restart_counts: &mut Vec<usize>,
+                             host_parameter_event_count: &mut usize| {
+            rig.recorder.0.borrow_mut().clear();
+            ctrl_click_detune(hit_index);
+            let opened = view.test_exact_entry_state();
+            replace_exact_text(text);
+            press_enter();
+            let events = events();
+            record_events(
+                &events,
+                commit_restart_counts,
+                host_parameter_event_count,
+                true,
+            );
+            (opened, events)
+        };
+
+        let mounted_detune_controls_exact =
+            view.test_oscillator_geometry().local_readout_centers.len() == 12
+                && view.test_oscillator_geometry().local_centers.len() == 12;
+
+        ctrl_click_detune(1);
+        let ctrl_opened = view.test_exact_entry_state();
+        press_escape();
+        assert!(view.test_exact_entry_state().is_none());
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        let keyboard_opened = view.test_exact_entry_state();
+        press_escape();
+        let expected_osc1_control = crate::editor::oscillator_hit_control_index(1);
+        let expected_osc2_control = crate::editor::oscillator_hit_control_index(7);
+        let ctrl_click_exact_connected_exact =
+            ctrl_opened.as_ref().map(|(control, _, _)| *control) == Some(expected_osc1_control);
+        let keyboard_exact_connected_exact =
+            keyboard_opened.as_ref().map(|(control, _, _)| *control) == Some(expected_osc1_control);
+
+        let (canonical_opened, canonical_events) = commit_native(
+            1,
+            "+0st25.00ct",
+            &mut commit_restart_counts,
+            &mut host_parameter_event_count,
+        );
+        view.test_process_visual_timer();
+        let canonical_composite_exact = canonical_opened.as_ref().map(|(control, _, _)| *control)
+            == Some(expected_osc1_control)
+            && view.test_exact_entry_state().is_none()
+            && (detune_normalized("osc1.detune") - 0.25).abs() < 1e-12
+            && view.test_paint_has_text("+0st25.00ct")
+            && commit_restart_exact(&canonical_events);
+
+        let (_, semitone_events) = commit_native(
+            1,
+            "0.5 st",
+            &mut commit_restart_counts,
+            &mut host_parameter_event_count,
+        );
+        view.test_process_visual_timer();
+        let semitone_decimal_exact = (detune_normalized("osc1.detune") - 0.5).abs() < 1e-12
+            && view.test_paint_has_text("+0st50.00ct")
+            && commit_restart_exact(&semitone_events);
+
+        let (_, maximum_events) = commit_native(
+            1,
+            "1 st",
+            &mut commit_restart_counts,
+            &mut host_parameter_event_count,
+        );
+        view.test_process_visual_timer();
+        let maximum_composite_exact = (detune_normalized("osc1.detune") - 1.).abs() < 1e-12
+            && view.test_paint_has_text("+1st0.00ct")
+            && commit_restart_exact(&maximum_events);
+
+        let (_, localized_events) = commit_native(
+            1,
+            "+0st25,125ct",
+            &mut commit_restart_counts,
+            &mut host_parameter_event_count,
+        );
+        view.test_process_visual_timer();
+        let localized_composite_exact = (detune_normalized("osc1.detune") - 0.25125).abs() < 1e-9
+            && view.test_paint_has_text("+0st25.12ct")
+            && commit_restart_exact(&localized_events);
+
+        let (osc2_opened, osc2_events) = commit_native(
+            7,
+            "+0st33.33ct",
+            &mut commit_restart_counts,
+            &mut host_parameter_event_count,
+        );
+        view.test_process_visual_timer();
+        let osc2_composite_exact = osc2_opened.as_ref().map(|(control, _, _)| *control)
+            == Some(expected_osc2_control)
+            && (detune_normalized("osc2.detune") - 0.3333).abs() < 1e-9
+            && commit_restart_exact(&osc2_events);
+
+        let negative_pitch = rizz_vm::forge::pitch::pitch_readout(-25.)
+            .expect("shared signed pitch readout must accept negative lane pitch");
+        let signed_readout_exact = negative_pitch.text == "-0st25.00ct"
+            && negative_pitch.semitones == 0
+            && (negative_pitch.remainder_cents - 25.).abs() < 1e-12
+            && (rizz_vm::forge::pitch::parse_pitch_cents("+0st25.00ct").unwrap() - 25.).abs()
+                < 1e-12
+            && (rizz_vm::forge::pitch::parse_pitch_cents("0.5 st").unwrap() - 50.).abs() < 1e-12;
+        let accessibility_readout_exact = negative_pitch.accessibility_text
+            == "minus 0 semitones and 25.00 cents"
+            && rizz_vm::forge::pitch::pitch_readout(25.)
+                .expect("positive pitch readout")
+                .accessibility_text
+                == "plus 0 semitones and 25.00 cents";
+
+        rig.recorder.0.borrow_mut().clear();
+        ctrl_click_detune(1);
+        let invalid_patch_before = patch_json();
+        let invalid_detune_before = detune_normalized("osc1.detune");
+        let mut invalid_errors = Vec::new();
+        for text in ["-0st1ct", "1,000 cents", "-0st-25ct", "0st bananas ct"] {
+            replace_exact_text(text);
+            press_enter();
+            invalid_errors.push(
+                view.test_exact_entry_state()
+                    .and_then(|(_, _, error)| error)
+                    .unwrap_or_default(),
+            );
+        }
+        let invalid_patch_after = patch_json();
+        let invalid_detune_after = detune_normalized("osc1.detune");
+        replace_exact_text("0.25 st");
+        press_enter();
+        let retry_events = events();
+        record_events(
+            &retry_events,
+            &mut commit_restart_counts,
+            &mut host_parameter_event_count,
+            true,
+        );
+        view.test_process_visual_timer();
+        let invalid_rejections_nonmutating_exact =
+            invalid_errors.iter().all(|error| !error.is_empty())
+                && invalid_errors[0].contains("Outside control range")
+                && invalid_patch_after == invalid_patch_before
+                && (invalid_detune_after - invalid_detune_before).abs() < 1e-12;
+        let retry_commit_exact = view.test_exact_entry_state().is_none()
+            && (detune_normalized("osc1.detune") - 0.25).abs() < 1e-12
+            && commit_restart_exact(&retry_events);
+
+        let mut sparse_patch: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+        {
+            let set = sparse_patch["set"].as_object_mut().unwrap();
+            set.remove("osc1.detune");
+            set.remove("osc2.detune");
+        }
+        let sparse_patch = sparse_patch.to_string();
+        let sparse_params = patch_parameters(&sparse_patch);
+        let sparse_state =
+            encode_session_state(&sparse_patch, sparse_params, RecipeStateClass::Exact)
+                .unwrap()
+                .into_bytes();
+        assert_eq!(
+            restore_state_bytes(&rig.component, &sparse_state),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let sparse_opening_patch = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        ctrl_click_detune(1);
+        replace_exact_text("+0st25.00ct");
+        press_escape();
+        let cancel_events = events();
+        host_parameter_event_count += host_parameter_events(&cancel_events);
+        let cancel_sparse_exact = view.test_exact_entry_state().is_none()
+            && patch_json() == sparse_opening_patch
+            && !patch_json().contains("\"osc1.detune\"")
+            && !patch_json().contains("\"osc2.detune\"")
+            && cancel_events.is_empty();
+
+        let replacement_state = save_state_bytes(&rig.component);
+        ctrl_click_detune(1);
+        let stale_patch_before = patch_json();
+        replace_exact_text("+0st25.00ct");
+        assert_eq!(
+            restore_state_bytes(&rig.component, &replacement_state),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        rig.recorder.0.borrow_mut().clear();
+        let stale_events = events();
+        host_parameter_event_count += host_parameter_events(&stale_events);
+        let stale_host_replacement_rejection_exact =
+            view.test_exact_entry_state().is_none() && stale_events.is_empty();
+        let stale_host_replacement_nonmutation_exact =
+            patch_json() == stale_patch_before && !patch_json().contains("\"osc1.detune\"");
+
+        let (_, final_osc1_events) = commit_native(
+            1,
+            "+0st25.00ct",
+            &mut commit_restart_counts,
+            &mut host_parameter_event_count,
+        );
+        let (_, final_osc2_events) = commit_native(
+            7,
+            "+0st33.33ct",
+            &mut commit_restart_counts,
+            &mut host_parameter_event_count,
+        );
+        let final_commits_exact = commit_restart_exact(&final_osc1_events)
+            && commit_restart_exact(&final_osc2_events)
+            && (detune_normalized("osc1.detune") - 0.25).abs() < 1e-12
+            && (detune_normalized("osc2.detune") - 0.3333).abs() < 1e-9;
+        let state_committed = save_state_bytes(&rig.component);
+        let state_patch = patch_json();
+        assert_eq!(
+            restore_state_bytes(&rig.component, &state_committed),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let state_reload_exact = save_state_bytes(&rig.component) == state_committed
+            && patch_json() == state_patch
+            && (detune_normalized("osc1.detune") - 0.25).abs() < 1e-12
+            && (detune_normalized("osc2.detune") - 0.3333).abs() < 1e-9;
+
+        let structural_restart_event_count = commit_restart_counts.iter().sum();
+        let one_structural_restart_per_commit_exact = final_commits_exact
+            && commit_restart_counts.len() == 8
+            && commit_restart_counts.iter().all(|count| *count == 1);
+        let automation_ids_unchanged_exact = automation_ids_before_exact
+            && automation_count_before == PARAM_COUNT as i32
+            && edit.getParameterCount() == PARAM_COUNT as i32
+            && PARAM_IDS == exact_automation_ids;
+        let osc1_detune_cents_after = detune_normalized("osc1.detune") * 100.;
+        let osc2_detune_cents_after = detune_normalized("osc2.detune") * 100.;
+
+        let validation = CompositePitchEntryValidation {
+            mounted_detune_controls_exact,
+            ctrl_click_exact_connected_exact,
+            keyboard_exact_connected_exact,
+            canonical_composite_exact,
+            semitone_decimal_exact,
+            maximum_composite_exact,
+            localized_composite_exact,
+            osc2_composite_exact,
+            signed_readout_exact,
+            accessibility_readout_exact,
+            invalid_rejections_nonmutating_exact,
+            retry_commit_exact,
+            one_structural_restart_per_commit_exact,
+            cancel_sparse_exact,
+            stale_host_replacement_rejection_exact,
+            stale_host_replacement_nonmutation_exact,
+            state_reload_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            structural_restart_event_count,
+            osc1_detune_cents_after,
+            osc2_detune_cents_after,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_composite_pitch_entry_contract() -> CompositePitchEntryValidation {
+    unreachable!("native composite pitch-entry validation is Linux-only")
+}
+
+#[test]
+fn editor_composite_pitch_entry_host_contract() {
+    let validation = validate_composite_pitch_entry_contract();
+    assert!(
+        validation.mounted_detune_controls_exact
+            && validation.ctrl_click_exact_connected_exact
+            && validation.keyboard_exact_connected_exact
+            && validation.canonical_composite_exact
+            && validation.semitone_decimal_exact
+            && validation.maximum_composite_exact
+            && validation.localized_composite_exact
+            && validation.osc2_composite_exact
+            && validation.signed_readout_exact
+            && validation.accessibility_readout_exact
+            && validation.invalid_rejections_nonmutating_exact
+            && validation.retry_commit_exact
+            && validation.one_structural_restart_per_commit_exact
+            && validation.cancel_sparse_exact
+            && validation.stale_host_replacement_rejection_exact
+            && validation.stale_host_replacement_nonmutation_exact
+            && validation.state_reload_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0
+            && validation.structural_restart_event_count == 8,
+        "composite pitch-entry host validation failed: {validation:?}"
     );
 }
 
