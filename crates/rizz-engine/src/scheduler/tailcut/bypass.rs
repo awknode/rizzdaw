@@ -47,8 +47,8 @@ fn exchange(old: &mut Drain<'_>, next: &mut Drain<'_>) {
 // Two separate echo programs, one per plane. The same key reaches the
 // right compressor after one limiter, the left one after three. A late
 // key queues the right program and buffers the left detector concurrently.
-fn fan(following: bool, late: bool) -> Fixture {
-    let mut score = marked(following, Tap::PreFader, late, 0);
+fn fan(following: bool, late: bool, key_start: usize) -> Fixture {
+    let mut score = insert_key(following, Tap::PreFader, late);
     let mut tracks = score.doc.tracks().to_vec();
     let extra = insert_key(false, Tap::PreFader, false);
     let group = &extra.doc.tracks()[0];
@@ -73,7 +73,7 @@ fn fan(following: bool, late: bool) -> Fixture {
     score.doc = score.doc.with_tracks(tracks);
     let mut left = vec![0.; 48_000];
     let mut right = left.clone();
-    left[KEY..CUT].fill(0.25);
+    left[key_start..CUT].fill(0.25);
     for i in 0..CUT {
         left[12_000 + i] = -0.125 - ((i * 61) % 239) as f32 / 4096.;
         right[24_000 + i] = 0.125 + ((i * 43) % 251) as f32 / 4096.;
@@ -104,9 +104,9 @@ fn tailcut_key_fan_replaces_only_one_of_two_independently_delayed_detectors() {
     let latency = 640;
     let frames = CUT + latency + TAIL;
     for late in [false, true] {
-        let reference = fan(false, late);
+        let reference = fan(false, late, KEY);
         let hot = reference.oracle(BLOCK).render(frames);
-        let score = fan(true, late);
+        let score = fan(true, late, KEY);
         let before = score.plan(BLOCK);
         assert!(before.report().is_clean(), "{:?}", before.report());
         assert_eq!(before.output_latency(), latency);
@@ -138,6 +138,51 @@ fn tailcut_key_fan_replaces_only_one_of_two_independently_delayed_detectors() {
                 append(&mut a, swap, &mut out, &[1, 193, 127]);
                 exchange(&mut a, &mut b);
                 append(&mut b, frames, &mut out, &[31, 255, 7]);
+                exact(&out[0], &out[1], &expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn tailcut_key_fan_promotes_only_samples_still_upstream_of_the_new_tap() {
+    assert!(alloc_guard::is_installed());
+    let frames = CUT + 640 + TAIL;
+    for late in [false, true] {
+        let running = fan(true, late, KEY);
+        let after = running.plan(BLOCK);
+        assert!(after.report().is_clean(), "{:?}", after.report());
+        assert_eq!(after.output_latency(), 640);
+        let key_latency = if late { 256 } else { 0 };
+        let reference = fan(false, late, KEY);
+        let hot = reference.oracle(BLOCK).render(frames);
+        for group in [0, 4] {
+            let muted = change_tap(&running, group);
+            let before = muted.plan(BLOCK);
+            assert!(before.report().is_clean(), "{:?}", before.report());
+            assert_eq!(before.output_latency(), 640);
+            let flat = change_tap(&reference, group).oracle(BLOCK).render(frames);
+            // Once cut, a direct key cannot feed either new detector. A
+            // two-limiter key still owns 255, one or zero unobserved frames.
+            for swap in [CUT + 1, CUT + 255, CUT + 256] {
+                let start = (swap - key_latency).min(CUT);
+                let fresh = fan(false, late, start).oracle(BLOCK).render(frames);
+                let mut expected = hot.clone();
+                let (replace, cold, dry) = if group == 4 {
+                    (&mut expected.0, &fresh.0, &flat.0)
+                } else {
+                    (&mut expected.1, &fresh.1, &flat.1)
+                };
+                let onset = cold.iter().zip(dry).position(|(a, b)| a != b);
+                assert_eq!(onset, (start < CUT).then_some(start + 640));
+                assert!(replace[CUT + 639].abs() < dry[CUT + 639].abs() * 0.6);
+                replace.copy_from_slice(cold);
+                let mut a = Drain::new(&muted, &before, CUT as i64, TAIL).unwrap();
+                let mut b = Drain::new(&running, &after, CUT as i64, TAIL).unwrap();
+                let mut out = [vec![0.; frames], vec![0.; frames]];
+                append(&mut a, swap, &mut out, &[193, 1, 127]);
+                exchange(&mut a, &mut b);
+                append(&mut b, frames, &mut out, &[1, 127, 255]);
                 exact(&out[0], &out[1], &expected);
             }
         }
