@@ -720,3 +720,123 @@ pub fn preset_tag_view(name: &str, bounds: super::control::LogicalRect) -> Prese
         bounds,
     }
 }
+
+/// Host-neutral factory preset key-range presentation. Key ranges are
+/// immutable factory metadata as inclusive MIDI note bounds; custom presets
+/// carry no key range and presentation must report the absence rather than
+/// inventing a full-range default.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PresetKeyRangeView {
+    pub name: String,
+    /// Inclusive MIDI bounds `[lo, hi]`; `None` for custom presets.
+    pub range: Option<[u8; 2]>,
+    /// Exact note names for the bounds when present.
+    pub lo_name: Option<String>,
+    pub hi_name: Option<String>,
+    pub factory: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// MIDI note number to canonical note name (shared with the keybed).
+fn midi_note_name(note: u8) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let octave = note / 12;
+    let octave_label = octave.saturating_sub(1);
+    format!("{}{octave_label}", NAMES[usize::from(note % 12)])
+}
+
+/// Read-only key-range presentation exact in note names.
+pub fn preset_key_range_view(
+    name: &str,
+    bounds: super::control::LogicalRect,
+) -> PresetKeyRangeView {
+    let factory = rizz_dsp::forge::presets::find(name);
+    let range = factory.map(|factory| factory.key_range);
+    let factory = factory.is_some();
+    let lo_name = range.map(|[lo, _]| midi_note_name(lo));
+    let hi_name = range.map(|[_, hi]| midi_note_name(hi));
+    let text = match (range, &lo_name, &hi_name) {
+        (Some([lo, hi]), Some(lo_name), Some(hi_name)) => {
+            format!("{name} · key range {lo_name} ({lo}) – {hi_name} ({hi})")
+        }
+        _ => format!("{name} · custom preset · no factory key range"),
+    };
+    let accessibility_text = match (range, &lo_name, &hi_name) {
+        (Some([lo, hi]), Some(lo_name), Some(hi_name)) => format!(
+            "{name} plays across the inclusive factory key range {lo_name} to {hi_name}, MIDI notes {lo} through {hi}."
+        ),
+        _ => format!(
+            "{name} is not a factory preset, so it carries no factory key range; none is invented."
+        ),
+    };
+    PresetKeyRangeView {
+        name: name.to_owned(),
+        range,
+        lo_name,
+        hi_name,
+        factory,
+        text,
+        accessibility_text,
+        bounds,
+    }
+}
+
+/// Host-neutral factory bank partition summary: exact per-bank preset
+/// counts across the canonical library in stable order of first
+/// appearance. Counts are exact integers, never approximated, and always
+/// sum exactly to the library size.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BankPartitionView {
+    /// `(bank, exact count)` pairs in canonical first-appearance order.
+    pub banks: Vec<(String, usize)>,
+    pub total: usize,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
+/// Read-only bank partition summary exact across the canonical library.
+pub fn bank_partition_view() -> BankPartitionView {
+    let mut order: Vec<&'static str> = Vec::new();
+    for factory in rizz_dsp::forge::presets::ALL {
+        if !order.contains(&factory.bank) {
+            order.push(factory.bank);
+        }
+    }
+    let banks: Vec<(String, usize)> = order
+        .iter()
+        .map(|bank| {
+            (
+                (*bank).to_owned(),
+                rizz_dsp::forge::presets::ALL
+                    .iter()
+                    .filter(|factory| factory.bank == *bank)
+                    .count(),
+            )
+        })
+        .collect();
+    let total: usize = banks.iter().map(|(_, count)| count).sum();
+    let summary = banks
+        .iter()
+        .map(|(bank, count)| format!("{bank} {count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let text = format!("factory banks · {summary} · total {total}");
+    let accessibility_text = format!(
+        "The factory library partitions exactly into {}: {total} presets in total.",
+        banks
+            .iter()
+            .map(|(bank, count)| format!("{count} {bank} presets"))
+            .collect::<Vec<_>>()
+            .join(" and ")
+    );
+    BankPartitionView {
+        banks,
+        total,
+        text,
+        accessibility_text,
+    }
+}

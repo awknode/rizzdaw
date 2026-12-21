@@ -916,3 +916,85 @@ pub fn matrix_depth_pair_view(
         bounds,
     })
 }
+
+/// Host-neutral via-modulated depth presentation. Canonical engine
+/// semantics: a route's contribution is source value times depth, and when
+/// a via source is present the depth is additionally scaled by the via
+/// controller's current value. The static effective depth is exact patch
+/// state; the via-scaled runtime depth depends on live controller values
+/// that are not patch state, so presentation must report the static depth
+/// exactly and state the scaling relationship — never inventing a runtime
+/// depth number the patch cannot determine.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixViaDepthView {
+    pub slot: usize,
+    pub source: String,
+    pub via: Option<String>,
+    /// Exact static effective depth (override-aware), before via scaling.
+    pub static_depth: f64,
+    /// True when a via source scales the depth at runtime.
+    pub via_scaled: bool,
+    pub empty: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only via-depth presentation exact per slot.
+pub fn matrix_via_depth_view(
+    draft: &Draft,
+    slot: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<MatrixViaDepthView, String> {
+    if !(1..=16).contains(&slot) {
+        return Err("Forge via depth missing slot".into());
+    }
+    let row = draft
+        .routes()
+        .iter()
+        .find(|row| row["slot"].as_u64() == Some(slot as u64))
+        .cloned();
+    let empty = row.is_none();
+    let source = row
+        .as_ref()
+        .and_then(|row| row["source"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let via = row
+        .as_ref()
+        .and_then(|row| row.get("via"))
+        .and_then(|via| via.as_str().map(str::to_owned));
+    let static_depth = row
+        .as_ref()
+        .map(|row| super::compare::effective_route_depth(draft.patch(), row))
+        .unwrap_or(0.);
+    let via_scaled = via.is_some();
+    let text = if empty {
+        format!("matrix slot {slot} · empty")
+    } else if let Some(via) = &via {
+        format!("matrix slot {slot} · {source} depth {static_depth} scaled by {via}")
+    } else {
+        format!("matrix slot {slot} · {source} depth {static_depth} unscaled")
+    };
+    let accessibility_text = if empty {
+        format!("Matrix slot {slot} is empty: no modulation route occupies it.")
+    } else if let Some(via) = &via {
+        format!(
+            "Matrix slot {slot} routes {source} with a static depth of exactly {static_depth}, but the audible depth at any moment is this depth scaled by the current position of the {via} controller, which is live performance state the patch does not contain."
+        )
+    } else {
+        format!(
+            "Matrix slot {slot} routes {source} with a static depth of exactly {static_depth} and no via scaling, so the depth is constant."
+        )
+    };
+    Ok(MatrixViaDepthView {
+        slot,
+        source,
+        via,
+        static_depth,
+        via_scaled,
+        empty,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

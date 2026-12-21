@@ -556,6 +556,34 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let key_range = match vectors::validate_key_range_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let matrix_via = match vectors::validate_matrix_via_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let env_sustain = match vectors::validate_env_sustain_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let bank_partition = match vectors::validate_bank_partition_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -727,6 +755,10 @@ fn main() {
             "lfo_bipolar_out": lfo_bipolar_out,
             "osc_random": osc_random,
             "res_pair": res_pair,
+            "key_range": key_range,
+            "matrix_via": matrix_via,
+            "env_sustain": env_sustain,
+            "bank_partition": bank_partition,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

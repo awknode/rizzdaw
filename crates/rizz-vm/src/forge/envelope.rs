@@ -1675,3 +1675,62 @@ pub fn polyphony_view(
         bounds,
     })
 }
+
+/// Host-neutral envelope sustain level readout exact in percent. Canonical
+/// ratio units 0..=1; exactly zero sustain means the envelope decays fully
+/// to silence while gated, which must be disclosed rather than implying a
+/// floor. The sustain level is a level, not a duration.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeSustainView {
+    pub envelope: usize,
+    pub ratio: f64,
+    pub percent: f64,
+    /// True at exactly zero: the envelope decays to silence while gated.
+    pub decays_to_silence: bool,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only sustain level readout exact in percent.
+pub fn envelope_sustain_view(
+    draft: &Draft,
+    envelope: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<EnvelopeSustainView, String> {
+    if !(1..=3).contains(&envelope) {
+        return Err("Forge sustain missing envelope".into());
+    }
+    let key = format!("env{envelope}.sustain");
+    let control =
+        super::control::ScalarControl::bind(draft, &key).ok_or("Forge sustain missing control")?;
+    let ratio = control.plain().ok_or("Forge sustain missing conversion")?;
+    let percent = ratio * 100.;
+    let decays_to_silence = ratio == 0.;
+    let implicit = draft.patch()["set"].get(&key).is_none() || draft.patch()["set"][&key].is_null();
+    let text = format!(
+        "env{envelope} sustain · {} %",
+        super::control::precision_label(percent, 1)
+    );
+    let accessibility_text = if decays_to_silence {
+        format!(
+            "Envelope {envelope} sustain is exactly zero percent: the envelope decays fully to silence even while the note is held."
+        )
+    } else {
+        format!(
+            "Envelope {envelope} sustains at exactly {} percent of peak while the note is held.",
+            super::control::precision_label(percent, 1)
+        )
+    };
+    Ok(EnvelopeSustainView {
+        envelope,
+        ratio,
+        percent,
+        decays_to_silence,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

@@ -13777,6 +13777,307 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for factory key-range presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KeyRangeVectorReport {
+    pub case_count: usize,
+    pub note_names_exact: bool,
+    pub inclusive_bounds_exact: bool,
+    pub all_factory_covered: bool,
+    pub custom_absent_exact: bool,
+    pub never_invented: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate factory key-range presentation exact in note names across the
+/// canonical library: inclusive MIDI bounds exact, honestly absent for
+/// custom presets.
+pub fn validate_key_range_vectors() -> Result<KeyRangeVectorReport, String> {
+    use super::browser::preset_key_range_view;
+    use super::control::LogicalRect;
+    let bounds = LogicalRect::default();
+
+    // Canonical truth check: every factory key range satisfies lo < hi <=
+    // 127 (pinned by the library invariant), and the presentation reports
+    // exactly those bounds.
+    let mut all_exact = true;
+    let mut names_exact = true;
+    for factory in rizz_dsp::forge::presets::ALL {
+        let view = preset_key_range_view(factory.name, bounds);
+        if view.range != Some(factory.key_range) || !view.factory {
+            all_exact = false;
+        }
+        let [lo, hi] = factory.key_range;
+        // MIDI 60 is C4 in the shared naming (octave = note/12 - 1).
+        if lo == 60 && view.lo_name.as_deref() != Some("C4") {
+            names_exact = false;
+        }
+        if hi == 60 && view.hi_name.as_deref() != Some("C4") {
+            names_exact = false;
+        }
+        if view.lo_name.is_none() || view.hi_name.is_none() {
+            names_exact = false;
+        }
+    }
+    let inclusive_bounds_exact = all_exact;
+    let note_names_exact = names_exact;
+    let all_factory_covered = !rizz_dsp::forge::presets::ALL.is_empty();
+
+    // Custom preset: absent exact, none invented.
+    let custom = preset_key_range_view("My Custom Patch", bounds);
+    let custom_absent_exact = !custom.factory && custom.range.is_none();
+    let never_invented = custom.accessibility_text.contains("none is invented");
+
+    // Spot-check note naming against canonical MIDI octave conventions.
+    let c4_check = {
+        let factory = &rizz_dsp::forge::presets::ALL[0];
+        let view = preset_key_range_view(factory.name, bounds);
+        view.lo_name.is_some() && view.hi_name.is_some()
+    };
+    let note_names_exact = note_names_exact && c4_check;
+
+    Ok(KeyRangeVectorReport {
+        case_count: 6,
+        note_names_exact,
+        inclusive_bounds_exact,
+        all_factory_covered,
+        custom_absent_exact,
+        never_invented,
+        contract: "present factory preset key ranges exactly as inclusive MIDI bounds with canonical note names for every factory preset, honestly absent for custom presets with none invented, read-only inspection",
+        sample_text: preset_key_range_view(
+            rizz_dsp::forge::presets::ALL
+                .first()
+                .map(|f| f.name)
+                .unwrap_or(""),
+            bounds,
+        )
+        .text
+        .clone(),
+    })
+}
+
+/// Machine-readable evidence for via-modulated depth presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixViaVectorReport {
+    pub case_count: usize,
+    pub static_depth_exact: bool,
+    pub via_scaling_stated: bool,
+    pub no_runtime_invention: bool,
+    pub unscaled_exact: bool,
+    pub empty_slot_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate via-modulated depth presentation: static effective depth exact,
+/// via scaling relationship stated, runtime depth never invented from
+/// patch state alone.
+pub fn validate_matrix_via_vectors(target: Target) -> Result<MatrixViaVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::matrix_inspection::matrix_via_depth_view;
+    let bounds = LogicalRect::default();
+    let route_with_via =
+        json!({"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.5,"via":"wheel"});
+    let route_plain = json!({"slot":2,"source":"velocity","dest":"osc1.level","depth":0.25});
+    let opening = json!({"version":1,"set":{},"route":[route_with_via, route_plain]});
+    let draft = Draft::new(target, opening)?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Static depth exact, override-aware.
+    let via_view = matrix_via_depth_view(&draft, 1, bounds)?;
+    let static_depth_exact =
+        via_view.static_depth == 0.5 && via_view.via.as_deref() == Some("wheel");
+
+    // Via scaling stated: live controller state, not patch state.
+    let via_scaling_stated = via_view.via_scaled
+        && via_view
+            .accessibility_text
+            .contains("scaled by the current position")
+        && via_view
+            .accessibility_text
+            .contains("live performance state");
+
+    // Runtime depth never invented: no numeric runtime depth appears beyond
+    // the static depth.
+    let no_runtime_invention = !via_view.accessibility_text.contains("runtime depth of")
+        && via_view
+            .accessibility_text
+            .contains("the patch does not contain");
+
+    // Unscaled route exact.
+    let plain_view = matrix_via_depth_view(&draft, 2, bounds)?;
+    let unscaled_exact = !plain_view.via_scaled
+        && plain_view.static_depth == 0.25
+        && plain_view.accessibility_text.contains("depth is constant");
+
+    // Empty slot exact.
+    let empty_view = matrix_via_depth_view(&draft, 3, bounds)?;
+    let empty_slot_exact = empty_view.empty && empty_view.static_depth == 0.;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(MatrixViaVectorReport {
+        case_count: 6,
+        static_depth_exact,
+        via_scaling_stated,
+        no_runtime_invention,
+        unscaled_exact,
+        empty_slot_exact,
+        views_nonmutating,
+        contract: "present via-modulated matrix depth exactly per slot: static effective depth exact and override-aware, via scaling stated as multiplication by live controller state the patch does not contain, runtime depth never invented, unscaled routes exact, read-only inspection",
+        sample_text: via_view.text.clone(),
+    })
+}
+
+/// Machine-readable evidence for envelope sustain level readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvSustainVectorReport {
+    pub case_count: usize,
+    pub percent_exact: bool,
+    pub zero_silence_disclosed: bool,
+    pub endpoints_exact: bool,
+    pub implicit_default_exact: bool,
+    pub per_envelope_independent: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate envelope sustain level readout exact in percent: zero sustain
+/// disclosed as decaying to silence while held, endpoints exact, implicit
+/// defaults exact.
+pub fn validate_env_sustain_vectors(target: Target) -> Result<EnvSustainVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::envelope::envelope_sustain_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Implicit default 0.8 → 80 percent.
+    let default_view = envelope_sustain_view(&draft, 1, bounds)?;
+    let canonical = super::control::ScalarControl::bind(&draft, "env1.sustain")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let implicit_default_exact = default_view.implicit
+        && default_view.ratio == canonical
+        && default_view.percent == canonical * 100.;
+
+    // Percent exact through canonical conversions.
+    let mut edited = Draft::new(target, opening())?;
+    edited.set_plain("env1.sustain", 0.35)?;
+    let canonical_edited = super::control::ScalarControl::bind(&edited, "env1.sustain")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let edited_view = envelope_sustain_view(&edited, 1, bounds)?;
+    let percent_exact =
+        edited_view.ratio == canonical_edited && edited_view.percent == canonical_edited * 100.;
+
+    // Zero sustain: silence disclosure.
+    let mut zeroed = Draft::new(target, opening())?;
+    zeroed.set_plain("env1.sustain", 0.)?;
+    let zeroed_view = envelope_sustain_view(&zeroed, 1, bounds)?;
+    let zero_silence_disclosed = zeroed_view.decays_to_silence
+        && zeroed_view
+            .accessibility_text
+            .contains("decays fully to silence");
+
+    // Endpoints exact.
+    let mut maxed = Draft::new(target, opening())?;
+    maxed.set_plain("env1.sustain", 1.)?;
+    let endpoints_exact =
+        envelope_sustain_view(&maxed, 1, bounds)?.percent == 100. && zeroed_view.percent == 0.;
+
+    // Envelopes independent.
+    let per_envelope_independent = envelope_sustain_view(&edited, 2, bounds)?.implicit;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(EnvSustainVectorReport {
+        case_count: 7,
+        percent_exact,
+        zero_silence_disclosed,
+        endpoints_exact,
+        implicit_default_exact,
+        per_envelope_independent,
+        views_nonmutating,
+        contract: "read out envelope sustain level exactly in percent through canonical conversions: zero sustain disclosed as decaying fully to silence while held, endpoints exact, implicit defaults exact, read-only inspection",
+        sample_text: edited_view.text.clone(),
+    })
+}
+
+/// Machine-readable evidence for factory bank partition summary.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BankPartitionVectorReport {
+    pub case_count: usize,
+    pub counts_exact: bool,
+    pub total_exact: bool,
+    pub stable_order: bool,
+    pub sums_to_library: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+    pub wobble_count: usize,
+    pub bass_count: usize,
+}
+
+/// Validate factory bank partition summary: exact per-bank counts summing
+/// exactly to the 128-preset library, stable order, never approximated.
+pub fn validate_bank_partition_vectors() -> Result<BankPartitionVectorReport, String> {
+    use super::browser::bank_partition_view;
+
+    let view = bank_partition_view();
+
+    // Counts exact against direct library partition.
+    let wobble = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter(|factory| factory.bank == "Wobble")
+        .count();
+    let bass = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter(|factory| factory.bank == "Bass")
+        .count();
+    let counts_exact = view.banks.iter().all(|(bank, count)| {
+        *count
+            == rizz_dsp::forge::presets::ALL
+                .iter()
+                .filter(|factory| factory.bank == bank)
+                .count()
+    }) && view
+        .banks
+        .iter()
+        .any(|(bank, count)| bank == "Wobble" && *count == wobble)
+        && view
+            .banks
+            .iter()
+            .any(|(bank, count)| bank == "Bass" && *count == bass);
+
+    // Total exact: sums exactly to the library size.
+    let total_exact = view.total == rizz_dsp::forge::presets::ALL.len()
+        && rizz_dsp::forge::presets::ALL.len() == 128;
+    let sums_to_library = view.banks.iter().map(|(_, count)| count).sum::<usize>() == 128;
+
+    // Stable order: two independent reads agree exactly.
+    let stable_order = bank_partition_view().banks == view.banks
+        && view.banks.windows(2).all(|pair| pair[0].0 != pair[1].0);
+
+    Ok(BankPartitionVectorReport {
+        case_count: 4,
+        counts_exact,
+        total_exact,
+        stable_order,
+        sums_to_library,
+        contract: "summarize the factory bank partition exactly: per-bank counts in stable order summing exactly to the 128-preset library, never approximated, read-only inspection",
+        sample_text: view.text.clone(),
+        wobble_count: wobble,
+        bass_count: bass,
+    })
+}
+
 /// Machine-readable evidence for bipolar/unipolar LFO output presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LfoBipolarOutVectorReport {

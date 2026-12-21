@@ -4526,6 +4526,49 @@ fn resonance_zero_disclosed_not_emphasized() {
 }
 
 #[test]
+fn key_range_note_names_and_custom_absent() {
+    use crate::forge::browser::preset_key_range_view;
+    use crate::forge::control::LogicalRect;
+    let factory = &rizz_dsp::forge::presets::ALL[0];
+    let view = preset_key_range_view(factory.name, LogicalRect::default());
+    assert_eq!(view.range, Some(factory.key_range));
+    assert!(view.lo_name.is_some());
+    let custom = preset_key_range_view("No Such Factory", LogicalRect::default());
+    assert!(custom.range.is_none());
+}
+
+#[test]
+fn bank_partition_sums_to_library() {
+    use crate::forge::browser::bank_partition_view;
+    let view = bank_partition_view();
+    assert_eq!(view.total, 128);
+    assert_eq!(view.banks.iter().map(|(_, c)| c).sum::<usize>(), 128);
+}
+
+#[test]
+fn matrix_via_static_depth_exact_runtime_not_invented() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::matrix_inspection::matrix_via_depth_view;
+    let patch = json!({"version":1,"set":{},"route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.5,"via":"wheel"}]});
+    let draft = Draft::new(target(), patch).expect("draft");
+    let view = matrix_via_depth_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert_eq!(view.static_depth, 0.5);
+    assert!(view.via_scaled);
+    assert!(view.accessibility_text.contains("live performance state"));
+}
+
+#[test]
+fn sustain_zero_decays_to_silence() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::envelope::envelope_sustain_view;
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    draft.set_plain("env1.sustain", 0.).expect("set");
+    let view = envelope_sustain_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(view.decays_to_silence);
+    assert_eq!(view.percent, 0.);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
