@@ -60,6 +60,10 @@ pub use audio::Telemetry;
 #[derive(Debug, Clone)]
 struct History {
     inner: UndoStack,
+    // One per Open. Staged history clones retain the same authority through
+    // Undo/Redo, independently of sample-rate-specific engine resources.
+    #[cfg(any(unix, windows))]
+    save_session: Arc<()>,
     revision: u64,
     #[cfg(test)]
     cue_revision: Option<Arc<std::sync::atomic::AtomicU64>>,
@@ -72,6 +76,8 @@ impl History {
     fn new(doc: Arc<Document>) -> Self {
         Self {
             inner: UndoStack::new(doc),
+            #[cfg(any(unix, windows))]
+            save_session: Arc::new(()),
             revision: 0,
             #[cfg(test)]
             cue_revision: None,

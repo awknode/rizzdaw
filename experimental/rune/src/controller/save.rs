@@ -39,7 +39,6 @@ mod guarded {
 
     use anyhow::{Context, ensure};
     use rizz_core::{Document, ProjectId};
-    use rizz_media::MediaCache;
     use rizz_persist::paths::hash_file;
 
     use super::super::project;
@@ -76,8 +75,8 @@ mod guarded {
 
     pub struct SaveTarget {
         path: PathBuf,
-        // Each Open creates a distinct cache, even for an identical document.
-        session: Weak<MediaCache>,
+        // The output device may replace the cache without reopening the song.
+        session: Weak<()>,
         saved: Arc<Document>,
         generation: Generation,
         // Dropped only inside the rename critical section; see save().
@@ -198,7 +197,7 @@ mod guarded {
             let pin = Some(pin(path).context(STALE)?);
             Ok(Self {
                 path: path.to_owned(),
-                session: Arc::downgrade(&ctl.audio.cache),
+                session: Arc::downgrade(&ctl.history.save_session),
                 generation: Generation::capture(path, &saved).context(STALE)?,
                 #[cfg(windows)]
                 pin,
@@ -210,7 +209,10 @@ mod guarded {
             ctl.commit_plugin_changes()?;
             project::admission(ctl.project(), ctl.render_rate(), ctl.source())?;
             ensure!(
-                self.path == ctl.source() && self.session.ptr_eq(&Arc::downgrade(&ctl.audio.cache)),
+                self.path == ctl.source()
+                    && self
+                        .session
+                        .ptr_eq(&Arc::downgrade(&ctl.history.save_session)),
                 STALE
             );
             let path = &self.path;
@@ -417,6 +419,42 @@ mod tests {
         target.save(&mut ctl)?;
         assert!(!ctl.undo_stack().is_dirty());
         assert_eq!(super::super::project::load(&path)?.document, *ctl.project());
+        Ok(())
+    }
+
+    #[test]
+    fn guarded_save_survives_output_clock_replacement_but_not_reopen() -> Result<()> {
+        use rizz_audio_io::fake::{FakeBackend, FakeDevice};
+        let folder = Folder::new()?;
+        let path = Controller::create(&folder.0.join("session.rizz"))?;
+        let mut ctl = Controller::open_preserving(&path, true)?;
+        let mut target = SaveTarget::adopt(&ctl)?;
+        assert_eq!(ctl.render_rate(), 48_000);
+        let old = std::sync::Arc::downgrade(&ctl.audio.cache);
+        let backend = FakeBackend::new();
+        backend.add_device(FakeDevice::new("usb", "USB"));
+        backend.set_default(Some("usb"));
+        backend.set_device_rate("usb", 44_100);
+        ctl.replace_output(
+            Some(rizz_audio_io::AudioSettings {
+                sample_rate: Some(44_100),
+                ..Default::default()
+            }),
+            Box::new(backend),
+        )?;
+        assert_eq!(ctl.render_rate(), 44_100);
+        assert!(!old.ptr_eq(&std::sync::Arc::downgrade(&ctl.audio.cache)));
+        let id = ctl.project().tracks()[0].id();
+        ctl.set_pan(id, 0.25)?;
+        assert!(ctl.undo()? && ctl.redo()?);
+        target.save(&mut ctl)?;
+        assert!(!ctl.undo_stack().is_dirty());
+        let mut reopened = Controller::open_preserving(&path, true)?;
+        assert_eq!(reopened.project().track(id).unwrap().pan(), 0.25);
+        reopened.set_pan(id, -0.5)?;
+        assert!(target.save(&mut reopened).is_err());
+        assert!(reopened.undo_stack().is_dirty());
+        assert_eq!(Controller::open(&path, true)?.project(), ctl.project());
         Ok(())
     }
 
