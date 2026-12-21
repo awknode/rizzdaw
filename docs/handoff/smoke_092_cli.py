@@ -125,8 +125,8 @@ def smoke(root, version, work):
                 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'TMP', 'TEMP', 'TMPDIR'):
         env[key] = str(profile)
 
-    def run(*args):
-        result = subprocess.run([cli, *args], cwd=work, env=env, timeout=180,
+    def run(*args, program=cli):
+        result = subprocess.run([program, *args], cwd=work, env=env, timeout=180,
                                 stdin=subprocess.DEVNULL, capture_output=True)
         if result.returncode:
             detail = (result.stderr or result.stdout).decode('utf-8', 'replace')
@@ -138,6 +138,9 @@ def smoke(root, version, work):
         require(data['ok'] is True and data['version'] == 1, f'{args[0]}: expected v1 success')
         return data
 
+    studio = run('--version', program=executable(root, 'studio')).decode().strip()
+    require(studio == f'studio {version}', f'expected studio {version}, got {studio!r}')
+    print(studio)
     reported = run('--version').decode().strip()
     require(reported == f'rizzdaw-cli {version}', f'expected CLI {version}, got {reported!r}')
     print(reported)
