@@ -616,3 +616,77 @@ mod tests {
         assert!(forge_macro_target_mapping("forge.unknown", 0., 1.).is_err());
     }
 }
+
+/// Host-neutral macro slot occupancy summary. The canonical registry defines
+/// exactly eight macros (`macro1`..`macro8`); target mappings are
+/// host-supplied. Occupancy reports per macro in stable numeric order:
+/// empty (no assignments), assigned, or inverted when every assignment is
+/// inverted — distinguishing genuinely inverted ranges (start > end) from
+/// ordinary forward assignments, and never renumbering macros.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MacroSlotOccupancy {
+    pub macro_number: usize,
+    pub assigned_count: usize,
+    pub inverted_count: usize,
+    /// True when at least one assignment is inverted and none are forward.
+    pub fully_inverted: bool,
+    pub empty: bool,
+    pub targets: Vec<String>,
+}
+
+/// Per-macro occupancy plus summary text across the eight canonical macros.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MacroSlotOccupancyView {
+    pub slots: Vec<MacroSlotOccupancy>,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
+/// Derive occupancy from host-supplied `(macro_number, mappings)` pairs.
+/// Macro numbers outside 1..=8 are rejected, never renumbered.
+pub fn macro_slot_occupancy(
+    assignments: &[(usize, Vec<MacroTargetMapping>)],
+) -> Result<MacroSlotOccupancyView, String> {
+    for (macro_number, _) in assignments {
+        if !(1..=8).contains(macro_number) {
+            return Err("Forge macro occupancy unknown macro".into());
+        }
+    }
+    let mut slots = Vec::with_capacity(8);
+    for macro_number in 1..=8_usize {
+        let mappings: Vec<&MacroTargetMapping> = assignments
+            .iter()
+            .filter(|(number, _)| *number == macro_number)
+            .flat_map(|(_, mappings)| mappings.iter())
+            .collect();
+        let assigned_count = mappings.len();
+        let inverted_count = mappings
+            .iter()
+            .filter(|mapping| mapping.start > mapping.end)
+            .count();
+        let fully_inverted = assigned_count > 0 && inverted_count == assigned_count;
+        let empty = assigned_count == 0;
+        slots.push(MacroSlotOccupancy {
+            macro_number,
+            assigned_count,
+            inverted_count,
+            fully_inverted,
+            empty,
+            targets: mappings
+                .iter()
+                .map(|mapping| mapping.target.clone())
+                .collect(),
+        });
+    }
+    let assigned = slots.iter().filter(|slot| !slot.empty).count();
+    let text = format!("macro occupancy · {assigned} of 8 macros assigned");
+    let accessibility_text = format!(
+        "{assigned} of the eight macros carry target assignments. {} macros are empty.",
+        8 - assigned
+    );
+    Ok(MacroSlotOccupancyView {
+        slots,
+        text,
+        accessibility_text,
+    })
+}

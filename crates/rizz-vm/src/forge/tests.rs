@@ -4397,6 +4397,17 @@ fn preset_tags_factory_ordered_custom_absent() {
 }
 
 #[test]
+fn macro_occupancy_eight_stable_slots() {
+    use crate::forge::macro_base::{forge_macro_target_mapping, macro_slot_occupancy};
+    let forward = forge_macro_target_mapping("filter1.cutoff", 200., 2000.).expect("mapping");
+    let view = macro_slot_occupancy(&[(1, vec![forward])]).expect("occupancy");
+    assert_eq!(view.slots.len(), 8);
+    assert!(!view.slots[0].empty);
+    assert!(view.slots[1].empty);
+    assert!(macro_slot_occupancy(&[(9, vec![])]).is_err());
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

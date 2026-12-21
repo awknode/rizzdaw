@@ -13777,6 +13777,73 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for macro slot occupancy summary.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MacroSlotsVectorReport {
+    pub case_count: usize,
+    pub stable_order_exact: bool,
+    pub empty_distinguished: bool,
+    pub inverted_distinguished: bool,
+    pub unknown_macro_rejected: bool,
+    pub no_renumbering: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate macro slot occupancy across all eight canonical macros in
+/// stable order, distinguishing assigned, inverted and empty assignments
+/// with unknown macros rejected rather than renumbered.
+pub fn validate_macro_slots_vectors() -> Result<MacroSlotsVectorReport, String> {
+    use super::macro_base::{forge_macro_target_mapping, macro_slot_occupancy};
+
+    let forward = forge_macro_target_mapping("filter1.cutoff", 200., 2000.)?;
+    let inverted = forge_macro_target_mapping("filter1.cutoff", 2000., 200.)?;
+    let second = forge_macro_target_mapping("filter2.cutoff", 100., 1000.)?;
+
+    // Stable order across all eight macros.
+    let view = macro_slot_occupancy(&[(1, vec![forward.clone()]), (5, vec![second.clone()])])?;
+    let stable_order_exact = view.slots.len() == 8
+        && view
+            .slots
+            .iter()
+            .enumerate()
+            .all(|(index, slot)| slot.macro_number == index + 1);
+
+    // Empty distinguished from assigned.
+    let empty_distinguished = view.slots[0].assigned_count == 1
+        && !view.slots[0].empty
+        && view.slots[1].empty
+        && view.slots[4].assigned_count == 1
+        && view.text.contains("2 of 8");
+
+    // Inverted distinguished: fully inverted only when every assignment is
+    // inverted.
+    let inverted_view = macro_slot_occupancy(&[(2, vec![inverted.clone()])])?;
+    let mixed_view = macro_slot_occupancy(&[(2, vec![inverted.clone(), forward.clone()])])?;
+    let inverted_distinguished = inverted_view.slots[1].fully_inverted
+        && inverted_view.slots[1].inverted_count == 1
+        && !mixed_view.slots[1].fully_inverted
+        && mixed_view.slots[1].inverted_count == 1;
+
+    // Unknown macro rejected, never renumbered into range.
+    let unknown_macro_rejected = macro_slot_occupancy(&[(9, vec![forward.clone()])]).is_err()
+        && macro_slot_occupancy(&[(0, vec![forward.clone()])]).is_err();
+
+    // No renumbering: assignments to macro 5 never appear at macro 4 or 6.
+    let no_renumbering = view.slots[3].empty && view.slots[5].empty && !view.slots[4].empty;
+
+    Ok(MacroSlotsVectorReport {
+        case_count: 5,
+        stable_order_exact,
+        empty_distinguished,
+        inverted_distinguished,
+        unknown_macro_rejected,
+        no_renumbering,
+        contract: "summarize macro slot occupancy across all eight canonical macros in stable numeric order, distinguishing empty, assigned and fully inverted assignments, rejecting unknown macros rather than renumbering, derived only from host-supplied mappings",
+        sample_text: view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for factory preset tag presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PresetTagVectorReport {
