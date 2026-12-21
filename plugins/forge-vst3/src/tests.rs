@@ -4706,6 +4706,156 @@ fn env1_local_patch_swap_carries_racing_host_automation_writeback() {
     }
 }
 
+#[derive(Debug)]
+struct EnvelopeTimeRulerValidation {
+    expanded_labels_exact: bool,
+    compact_labels_exact: bool,
+    expanded_positions_exact: bool,
+    compact_positions_exact: bool,
+    resize_drag_bounds_preserved_exact: bool,
+    nonmutating_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+}
+
+fn envelope_time_ruler_tick_positions(view: &ComWrapper<editor::EditorView>) -> Vec<i32> {
+    view.last_paint_commands()
+        .iter()
+        .filter_map(|command| match command {
+            native_view::PaintCommand::Line {
+                x1,
+                x2,
+                width: 1,
+                color: 0x0088_96a0,
+                ..
+            } if x1 == x2 => Some(*x1),
+            _ => None,
+        })
+        .collect()
+}
+
+fn envelope_time_ruler_positions_exact(xs: &[i32]) -> bool {
+    if xs.len() != 5 {
+        return false;
+    }
+    let span = xs[4] - xs[0];
+    if span <= 0 {
+        return false;
+    }
+    let expected = [0., 0.007_633_6, 0.312_977_1, 0.694_656_5, 1.];
+    xs.iter().enumerate().all(|(index, x)| {
+        let position = (*x - xs[0]) as f64 / span as f64;
+        (position - expected[index]).abs() <= 0.004
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn validate_envelope_time_ruler_contract() -> EnvelopeTimeRulerValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(64);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_count_before = edit.getParameterCount();
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        rig.recorder.0.borrow_mut().clear();
+        let (expanded_centers, expanded_attack, _) = view.test_env_geometry();
+        let expanded_ticks = envelope_time_ruler_tick_positions(&view);
+        let expanded_labels_exact = ["5.0 ms", "205.0 ms", "455.0 ms", "655.0 ms"]
+            .iter()
+            .all(|text| view.test_paint_has_text(text));
+        let expanded_positions_exact = envelope_time_ruler_positions_exact(&expanded_ticks);
+
+        let mut compact = ViewRect {
+            left: 0,
+            top: 0,
+            right: 720,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut compact), kResultOk);
+        let (compact_centers, compact_attack, _) = view.test_env_geometry();
+        let compact_ticks = envelope_time_ruler_tick_positions(&view);
+        let compact_labels_exact = ["5.0 ms", "205.0 ms", "455.0 ms", "655.0 ms"]
+            .iter()
+            .all(|text| view.test_paint_has_text(text));
+        let compact_positions_exact = envelope_time_ruler_positions_exact(&compact_ticks);
+        let resize_drag_bounds_preserved_exact = expanded_centers.len() == 7
+            && compact_centers.len() == 7
+            && expanded_attack.is_some_and(|bounds| bounds.width == 76.)
+            && compact_attack.is_some_and(|bounds| bounds.width == 60.)
+            && compact_centers.iter().all(|point| point.y < 532.);
+        let events = rig.recorder.0.borrow().clone();
+        let host_parameter_event_count = events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let nonmutating_exact = host_parameter_event_count == 0;
+        let automation_ids_unchanged_exact = PARAM_IDS == exact_automation_ids
+            && automation_count_before == exact_automation_ids.len() as i32
+            && edit.getParameterCount() == automation_count_before;
+        let validation = EnvelopeTimeRulerValidation {
+            expanded_labels_exact,
+            compact_labels_exact,
+            expanded_positions_exact,
+            compact_positions_exact,
+            resize_drag_bounds_preserved_exact,
+            nonmutating_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_envelope_time_ruler_contract() -> EnvelopeTimeRulerValidation {
+    unreachable!("native envelope time-ruler validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_envelope_time_ruler_scales_from_shared_geometry_and_preserves_drag_bounds() {
+    let validation = validate_envelope_time_ruler_contract();
+    assert!(
+        validation.expanded_labels_exact
+            && validation.compact_labels_exact
+            && validation.expanded_positions_exact
+            && validation.compact_positions_exact
+            && validation.resize_drag_bounds_preserved_exact
+            && validation.nonmutating_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "envelope time-ruler validation failed: {validation:?}"
+    );
+}
+
 #[test]
 fn editor_env1_section_renders_canonical_curve_and_binds_native_lane_input() {
     unsafe {
@@ -21812,6 +21962,51 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && diffrestore_reset.matching_effective_values_exact
                 && diffrestore_reset.automation_ids_unchanged_exact
                 && diffrestore_reset.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
+        let envelope_time_ruler = validate_envelope_time_ruler_contract();
+        assert!(
+            envelope_time_ruler.expanded_labels_exact
+                && envelope_time_ruler.compact_labels_exact
+                && envelope_time_ruler.expanded_positions_exact
+                && envelope_time_ruler.compact_positions_exact
+                && envelope_time_ruler.resize_drag_bounds_preserved_exact
+                && envelope_time_ruler.nonmutating_exact
+                && envelope_time_ruler.automation_ids_unchanged_exact
+                && envelope_time_ruler.host_parameter_event_count == 0,
+            "report envelope time-ruler case failed: {envelope_time_ruler:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "envelope_time_ruler_host_contract",
+            "queue_item": "PL-RULER-73",
+            "expanded_labels_exact": envelope_time_ruler.expanded_labels_exact,
+            "compact_labels_exact": envelope_time_ruler.compact_labels_exact,
+            "expanded_positions_exact": envelope_time_ruler.expanded_positions_exact,
+            "compact_positions_exact": envelope_time_ruler.compact_positions_exact,
+            "resize_drag_bounds_preserved_exact": envelope_time_ruler.resize_drag_bounds_preserved_exact,
+            "nonmutating_exact": envelope_time_ruler.nonmutating_exact,
+            "automation_ids_unchanged_exact": envelope_time_ruler.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": envelope_time_ruler.host_parameter_event_count,
+            "fixtures": {
+                "default_preview_total": "655.0 ms",
+                "boundary_labels": ["5.0 ms", "205.0 ms", "455.0 ms", "655.0 ms"],
+                "normalized_boundary_positions": [0.0, 0.0076336, 0.3129771, 0.6946565, 1.0],
+                "expanded_size": "1280x720",
+                "compact_size": "720x532",
+                "expanded_attack_hit_width": 76.0,
+                "compact_attack_hit_width": 60.0
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the actual native VST3 envelope editor reserves a bottom time-ruler strip inside the existing shared ADSR preview, derives cumulative physical times by multiplying the shared normalized attack/decay/release handle geometry by the shared preview total seconds, paints uniform minor axis ticks plus exact boundary ticks and canonical millisecond labels, keeps endpoint labels inside the strip while prioritizing interior handle landmarks on collision, preserves normalized tick positions across expanded and compact host resize, leaves rotary hit widths at their existing 76-point expanded and 60-point compact bounds, emits no patch mutation, host gesture or automation event, and preserves the 14 append-only host automation IDs",
+            "passed": envelope_time_ruler.expanded_labels_exact
+                && envelope_time_ruler.compact_labels_exact
+                && envelope_time_ruler.expanded_positions_exact
+                && envelope_time_ruler.compact_positions_exact
+                && envelope_time_ruler.resize_drag_bounds_preserved_exact
+                && envelope_time_ruler.nonmutating_exact
+                && envelope_time_ruler.automation_ids_unchanged_exact
+                && envelope_time_ruler.host_parameter_event_count == 0,
             "max_abs_difference": 0.0
         }));
 

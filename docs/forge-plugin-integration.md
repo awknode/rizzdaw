@@ -837,6 +837,17 @@ Implemented and covered by the embedded host harness:
   repainting writes no patch and emits no host automation. The append-only
   host automation table remains the existing 14 IDs. Native OS accessibility
   objects are not claimed;
+- envelope time ruler: the VST3 ADSR preview reserves a bottom ruler strip
+  inside the existing shared preview rectangle. Cumulative physical labels are
+  derived from shared normalized attack/decay/release handle positions
+  multiplied by shared preview total seconds, so the default factory shape
+  paints exact boundary evidence at 5.0, 205.0, 455.0 and 655.0 ms beside
+  uniform minor axis ticks. The same normalized tick positions survive
+  expanded and compact host resize, endpoint labels remain inside the strip
+  while interior drag landmarks have collision priority, and rotary hit widths
+  remain at their existing expanded/compact bounds. Painting and resizing the
+  ruler write no patch, undo state, host parameter gesture or automation event
+  and preserve the 14 append-only automation IDs;
 - matrix destination inspection and deletion focus recovery: the VST3
   Modulation page consumes the byte-exact IF-MATRIX-12 shared VM contract
   (`c284c6bf10e59226d66a2072e2a32a941cca919e`, consumable VM tree

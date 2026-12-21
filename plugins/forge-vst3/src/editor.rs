@@ -23,7 +23,10 @@ use rizz_vm::forge::{
         rotary_playable_flow_layout,
     },
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
-    envelope::{envelope_adsr_required_height, envelope_adsr_view, envelope_target_selection_view},
+    envelope::{
+        EnvelopeAdsrPreviewView, envelope_adsr_required_height, envelope_adsr_view,
+        envelope_target_selection_view,
+    },
     filter::{
         FILTER_RESPONSE_MINIMUM_WIDTH, FilterFrequencyPitchStepUnit, FilterFrequencyRulerView,
         FilterPairIntervalState, FilterPairIntervalView, FilterResponseSectionView, FrequencyInspectionState,
@@ -175,6 +178,8 @@ const MATRIX_SYNC_RATIO_SHIFT: f32 =
     MATRIX_SYNC_RATIO_HEIGHT + MATRIX_SYNC_PHASE_HEIGHT + VM_MATRIX_SECTION_SPACING;
 const PEAK_SECTION_SPACING: f32 = 8.;
 const ENV_SECTION_SPACING: f32 = 4.;
+const ENV_TIME_RULER_HEIGHT: f32 = 16.;
+const ENV_TIME_RULER_TICK_COLOR: u32 = 0x0088_96a0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EditorPage {
@@ -263,6 +268,15 @@ fn keybed_physical_key_from_input(key: char16, key_code: int16) -> Option<Keybed
 
 fn keybed_physical_bit(key: KeybedPhysicalKey) -> u32 {
     1 << key.semitone_offset()
+}
+
+fn envelope_time_ruler_text(seconds: f32) -> String {
+    let seconds = seconds.max(0.);
+    if seconds < 1. {
+        format!("{:.1} ms", seconds * 1000.)
+    } else {
+        format!("{seconds:.2} s")
+    }
 }
 
 fn envelope_lane_key(selection: usize, lane: usize) -> Option<String> {
@@ -5888,6 +5902,103 @@ impl EditorView {
         Some(())
     }
 
+    fn push_env_time_ruler(
+        commands: &mut Vec<PaintCommand>,
+        preview_bounds: LogicalRect,
+        preview: &EnvelopeAdsrPreviewView,
+        scale: f32,
+    ) {
+        let strip = LogicalRect::new(
+            preview_bounds.x,
+            preview_bounds.bottom() - ENV_TIME_RULER_HEIGHT,
+            preview_bounds.width,
+            ENV_TIME_RULER_HEIGHT,
+        );
+        push_logical_fill_rect(commands, strip, 0x000f_151a, scale);
+        let axis_y = strip.y + 4.;
+        push_logical_line(
+            commands,
+            LogicalPoint::new(strip.x, axis_y),
+            LogicalPoint::new(strip.right(), axis_y),
+            1.,
+            0x0039_434e,
+            scale,
+        );
+        for quarter in 1..4 {
+            let x = strip.x + strip.width * quarter as f32 / 4.;
+            push_logical_line(
+                commands,
+                LogicalPoint::new(x, axis_y - 1.),
+                LogicalPoint::new(x, axis_y + 2.5),
+                1.,
+                0x0039_434e,
+                scale,
+            );
+        }
+
+        let total = preview.total_seconds.max(f32::EPSILON);
+        let mut ticks = Vec::with_capacity(5);
+        ticks.push((0., 0.));
+        for handle in preview.handles {
+            let x = handle.x.clamp(0., 1.);
+            ticks.push((x, x * total));
+        }
+        ticks.push((1., total));
+        for (normalized, _) in &ticks {
+            let x = strip.x + strip.width * normalized;
+            push_logical_line(
+                commands,
+                LogicalPoint::new(x, axis_y - 2.),
+                LogicalPoint::new(x, strip.bottom() - 5.),
+                1.,
+                ENV_TIME_RULER_TICK_COLOR,
+                scale,
+            );
+        }
+
+        // Interior shared handle landmarks are more useful than the trivial
+        // zero label, so zero is only emitted when it does not collide. Labels
+        // remain inside the strip at both endpoints and positions scale with
+        // the host-resized preview rather than being re-derived in pixels.
+        let mut label_marks = Vec::with_capacity(5);
+        for handle in preview.handles {
+            let x = handle.x.clamp(0., 1.);
+            label_marks.push((x, x * total));
+        }
+        label_marks.push((1., total));
+        label_marks.push((0., 0.));
+        let font_size = 6.2;
+        let minimum_gap = if strip.width < 420. { 30. } else { 38. };
+        let mut drawn_centers: Vec<f32> = Vec::with_capacity(label_marks.len());
+        for (normalized, seconds) in label_marks {
+            let text = envelope_time_ruler_text(seconds);
+            let estimated_width = text.len() as f32 * font_size * 0.55 + 4.;
+            let x = strip.x + strip.width * normalized;
+            let min_center = strip.x + estimated_width * 0.5;
+            let max_center = strip.right() - estimated_width * 0.5;
+            let center_x = if min_center <= max_center {
+                x.clamp(min_center, max_center)
+            } else {
+                strip.x + strip.width * 0.5
+            };
+            if drawn_centers
+                .iter()
+                .any(|drawn| (center_x - *drawn).abs() < minimum_gap)
+            {
+                continue;
+            }
+            drawn_centers.push(center_x);
+            Self::push_centered_text(
+                commands,
+                &text,
+                LogicalPoint::new(center_x, strip.y + 10.2),
+                font_size,
+                0x009e_a8ad,
+                scale,
+            );
+        }
+    }
+
     fn push_env_section_commands(
         commands: &mut Vec<PaintCommand>,
         draft: &rizz_vm::forge::Draft,
@@ -6015,10 +6126,15 @@ impl EditorView {
             width: 1,
             color: 0x0072_7f89,
         });
+        let preview_plot_height = (preview.bottom()
+            - ENV_TIME_RULER_HEIGHT
+            - preview.y
+            - 6.)
+            .max(1.);
         let sample_count = view.preview.samples.len();
         if sample_count > 1 {
             let plot_width = (preview.width - 8.).max(1.);
-            let plot_height = (preview.height - 8.).max(1.);
+            let plot_height = preview_plot_height;
             let point_at = |index: usize| {
                 let sample = view.preview.samples[index].clamp(0., 1.);
                 LogicalPoint::new(
@@ -6040,7 +6156,7 @@ impl EditorView {
             }
         }
         for handle in view.preview.handles {
-            let plot_height = (preview.height - 8.).max(1.);
+            let plot_height = preview_plot_height;
             let center = LogicalPoint::new(
                 preview.x + preview.width * handle.x,
                 preview.y + 4. + (1. - handle.level) * plot_height,
@@ -6052,6 +6168,7 @@ impl EditorView {
                 scale,
             );
         }
+        Self::push_env_time_ruler(commands, preview, &view.preview, scale);
         if preview.width >= 220. {
             let rows_width = (preview.width * 0.43).min(260.);
             let rows_x = preview.right() - rows_width - 5.;

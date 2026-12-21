@@ -369,6 +369,16 @@ Assigned direct and via matrix routes are read-only canonical visualization
 rows derived from existing matrix topology; opening, focusing or clicking them
 must not mutate route state.
 
+The ADSR preview includes a host-owned time ruler in a bottom strip inside
+the shared preview rectangle. Cumulative ruler positions must be derived from
+the shared normalized handle geometry multiplied by the shared preview total
+seconds; hosts must not recompute a parallel attack/decay/release geometry or
+move the shared drag landmarks to make room for labels. The strip scales with
+host resize, keeps labels inside the preview while prioritizing interior
+landmarks on collision, and preserves the existing scalar/drag hit bounds.
+Painting or resizing the ruler is read-only and emits no patch write, undo
+transaction, host parameter gesture or automation event.
+
 Reset is scoped to exactly the selected envelope's eight controls as one
 semantic edit through `reset_envelope`. A changed reset publishes one complete
 local structural replacement, preserves matrix routes/depth overrides and the
