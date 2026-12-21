@@ -979,6 +979,39 @@ fn loop_selection(s: &mut Studio, extend: bool) {
     }
 }
 
+fn adjust_pass(s: &mut Studio, key: &rune::Key) {
+    use rune::Key;
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    if let Err(err) = s.song.ctl.ensure_midi_batch_ready() {
+        s.notice = err.to_string();
+        return;
+    }
+    s.run(|ctl| match key {
+        Key::Up | Key::Down => ctl.scale_loop_pass(*key == Key::Up),
+        Key::PageUp | Key::PageDown => ctl.scale_loop_from_end(*key == Key::PageUp),
+        Key::Left | Key::Right => ctl.shift_loop_pass(*key == Key::Right),
+        _ => Ok(()),
+    });
+    if s.notice.is_empty()
+        && let Some((a, b)) = s.song.doc().loop_range()
+    {
+        let state = if s.song.doc().loop_enabled() {
+            "Loop"
+        } else {
+            "Loop off"
+        };
+        s.notice = format!(
+            "{state} ticks {}–{} · {} ticks",
+            a.get(),
+            b.get(),
+            b.get() - a.get()
+        );
+    }
+}
+
 // Local to the two editor focus stops, including when docked. Use the same
 // edit as the semitone buttons even when the compact tier hides them.
 fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
@@ -1003,33 +1036,7 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             }
             rune::Key::End => loop_selection(s, true),
             rune::Key::Left | rune::Key::Right | rune::Key::Up | rune::Key::Down => {
-                if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
-                    s.notice = "Finish the note gesture first".into();
-                } else if let Err(err) = s.song.ctl.ensure_midi_batch_ready() {
-                    s.notice = err.to_string();
-                } else {
-                    s.run(|ctl| match event.key {
-                        rune::Key::Up | rune::Key::Down => {
-                            ctl.scale_loop_pass(event.key == rune::Key::Up)
-                        }
-                        _ => ctl.shift_loop_pass(event.key == rune::Key::Right),
-                    });
-                    if s.notice.is_empty()
-                        && let Some((a, b)) = s.song.doc().loop_range()
-                    {
-                        let state = if s.song.doc().loop_enabled() {
-                            "Loop"
-                        } else {
-                            "Loop off"
-                        };
-                        s.notice = format!(
-                            "{state} ticks {}–{} · {} ticks",
-                            a.get(),
-                            b.get(),
-                            b.get() - a.get()
-                        );
-                    }
-                }
+                adjust_pass(s, &event.key);
             }
             rune::Key::PageUp | rune::Key::PageDown => {
                 s.notice = batch::select_loop(s, event.key == rune::Key::PageUp)
@@ -1051,6 +1058,11 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     }
     if tx.text_focused() || mods.cmd || mods.ctrl || mods.alt || mods.logo {
         return false;
+    }
+    if matches!(event.key, rune::Key::PageUp | rune::Key::PageDown) {
+        adjust_pass(s, &event.key);
+        tx.instant();
+        return true;
     }
     if event.key == rune::Key::Enter {
         if let Some(source) = current(s) {
@@ -2811,7 +2823,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
                 "Ctrl+Shift+H accents every nth selected attack, counting chords once. ",
-                "Ctrl+Shift+Up doubles the loop from its start, Ctrl+Shift+Down halves an even tick span. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Ctrl+Shift+B splits selected sustains at the step cursor. ",
+                "Ctrl+Shift+Up doubles the loop from its start, Ctrl+Shift+Down halves an even tick span. Shift+Page Up or Page Down doubles or halves the loop while keeping its end fixed. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Ctrl+Shift+B splits selected sustains at the step cursor. ",
                 "Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+Shift+U selects all attacks at the primary note's onset. Ctrl+Shift+G selects attacks between two source ticks, excluding the end. ",
                 "Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection."
             ),

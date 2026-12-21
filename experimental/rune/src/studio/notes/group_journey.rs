@@ -244,6 +244,52 @@ fn notes_loop_uses_played_group_edges_and_preserves_step_recipe() -> anyhow::Res
 }
 
 #[test]
+fn notes_loop_end_anchor_keeps_pickup_selection_and_cursor() -> anyhow::Result<()> {
+    use rizz_core::Ticks;
+    let mut rt = selected_pair()?;
+    let cursor = Some((current(&rt.state).unwrap().id(), 4800));
+    let notes = published(&rt.state);
+    let position = rt.state.position;
+    for (focus, enabled) in [("notes-toolbar", true), ("notes-grid", false)] {
+        rt.state.song.ctl.set_loop(Some((15601, 16275)), enabled)?;
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.update(|s, tx| {
+            s.notes.step_cursor = cursor;
+            tx.focus(focus, true);
+        });
+        rt.frame(0.016);
+        for (key, start) in [(rune::Key::PageDown, 15938), (rune::Key::PageUp, 15601)] {
+            let event = rune::KeyEvent {
+                key,
+                mods: Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+            };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+            assert_eq!(
+                rt.state.song.doc().loop_range(),
+                Some((Ticks(start), Ticks(16275)))
+            );
+            assert_eq!(rt.state.song.doc().loop_enabled(), enabled);
+            assert_eq!(rt.state.position, position);
+            assert_eq!(rt.state.notes.step_cursor, cursor);
+            assert_eq!(published(&rt.state), notes);
+            assert_pair_selected(&rt.state);
+        }
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 2);
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(
+            rt.state.song.doc().loop_range(),
+            Some((Ticks(15938), Ticks(16275)))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn notes_loop_scale_round_trips_exactly_and_keeps_redo_after_odd_refusal() -> anyhow::Result<()> {
     use rizz_core::Ticks;
     let mut rt = selected_pair()?;

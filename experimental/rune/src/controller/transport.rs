@@ -173,18 +173,40 @@ impl DocumentController {
     /// Scale from the first tick. Refuse a fractional midpoint so another
     /// doubling always recovers exactly the previous exclusive endpoint.
     pub fn scale_loop_pass(&mut self, double: bool) -> Result<()> {
+        self.resize_pass(double, false)
+    }
+
+    /// Keep the exclusive release fixed while changing the lead into it.
+    pub fn scale_loop_from_end(&mut self, double: bool) -> Result<()> {
+        self.resize_pass(double, true)
+    }
+
+    fn resize_pass(&mut self, double: bool, from_end: bool) -> Result<()> {
         let (start, end, enabled) = self.stored_pass()?;
         let span = end - start;
         let next = if double {
-            end.checked_add(span).context("Loop end out of range")?
+            if from_end {
+                ensure!(start >= span, "Doubled loop starts before the song");
+                (start - span, end)
+            } else {
+                (
+                    start,
+                    end.checked_add(span).context("Loop end out of range")?,
+                )
+            }
         } else {
             ensure!(
                 span % 2 == 0,
                 "Cannot halve an odd loop of {span} ticks exactly"
             );
-            start + span / 2
+            let midpoint = start + span / 2;
+            if from_end {
+                (midpoint, end)
+            } else {
+                (start, midpoint)
+            }
         };
-        self.set_loop(Some((start, next)), enabled)
+        self.set_loop(Some(next), enabled)
     }
 
     /// Replace the half-open tick range. Pass the existing range to disable
@@ -277,6 +299,32 @@ mod tests {
         assert_eq!(ctl.telemetry().status.position_samples, 96_000);
         assert_eq!(ctl.telemetry().position_ticks, 1920);
         assert_eq!(ctl.audio.map.ticks_to_samples(Ticks(960)), Samples(48_000));
+        Ok(())
+    }
+
+    #[test]
+    fn notes_loop_end_anchor_wraps_at_the_same_release_and_stops_at_origin() -> Result<()> {
+        let (mut ctl, backend) = controller()?;
+        assert!(ctl.scale_loop_from_end(false).is_err());
+        ctl.set_loop(Some((337, 674)), true)?;
+        let original = ctl.project().clone();
+        ctl.scale_loop_from_end(true)?;
+        assert_eq!(ctl.project().loop_range(), Some((Ticks(0), Ticks(674))));
+        assert!(ctl.project().loop_enabled());
+        let expanded = ctl.project().clone();
+        let depth = ctl.undo_stack().undo_len();
+        assert!(ctl.scale_loop_from_end(true).is_err());
+        assert!(Arc::ptr_eq(&expanded, ctl.project()));
+        assert_eq!(ctl.undo_stack().undo_len(), depth);
+        ctl.seek(664)?;
+        ctl.play()?;
+        backend.render(500).unwrap();
+        assert_eq!(ctl.telemetry().position_ticks, 10);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&original, ctl.project()));
+        assert!(ctl.scale_loop_from_end(false).is_err());
+        assert!(ctl.redo()?);
+        assert!(Arc::ptr_eq(&expanded, ctl.project()));
         Ok(())
     }
 
