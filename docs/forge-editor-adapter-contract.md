@@ -118,6 +118,15 @@ wire conversion, clamping, text parsing, discrete behavior and accessibility
 step size. The plugin adapter sees only the resulting normalized scalar and the
 stable canonical key.
 
+The revision captured when the transaction opens describes a parameter
+generation, not merely a numeric value. Patch-container import, host session
+replacement and factory preset replacement retire every host-backed scalar
+generation even when the replacement's effective value exactly matches the
+canonical `Reset` target. Input or commit retained from the older generation
+must reject without a stale `performEdit` or baseline restoration; the
+replacement value remains authoritative, while `endEdit` still balances the
+original `beginEdit` so host automation recording is not stranded.
+
 ## Transactional exact entry
 
 Host-backed playable rotaries and enabled continuous structural scalar

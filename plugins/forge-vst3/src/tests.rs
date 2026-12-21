@@ -12870,6 +12870,226 @@ fn factory_selection_during_active_scalar_gesture_preserves_replacement() {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResetReplacementPath {
+    PatchImport,
+    HostState,
+    PresetChange,
+}
+
+#[derive(Debug)]
+struct ResetReplacementCaseEvidence {
+    baseline_loaded_exact: bool,
+    reset_before_replacement_written: bool,
+    replacement_matching_effective_exact: bool,
+    stale_reset_rejected: bool,
+    stale_commit_rejected: bool,
+    replacement_preserved_exact: bool,
+    no_stale_begin_or_perform_exact: bool,
+    exactly_one_end_exact: bool,
+    post_replacement_host_parameter_events: usize,
+}
+
+fn reset_generation_matching_patch() -> String {
+    let mut patch: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+    patch["preset"] = serde_json::json!("Reset Generation Match");
+    patch["set"]["filter1.cutoff"] = serde_json::json!(0.4);
+    patch["set"]["osc1.pos"] = serde_json::json!(0.0);
+    patch.to_string()
+}
+
+fn exercise_reset_replacement(
+    path: ResetReplacementPath,
+    reset_before_replacement: bool,
+) -> ResetReplacementCaseEvidence {
+    unsafe {
+        let rig = plugin_rig(64);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        let patch = reset_generation_matching_patch();
+        let replacement_state = interchange_state_bytes(&patch);
+        let replacement_preset = write_vstpreset_container(&replacement_state, &replacement_state);
+        assert_eq!(patch_parameters(&patch)[index], 0.0);
+
+        if path == ResetReplacementPath::PresetChange {
+            assert_eq!(
+                rig.plugin.host_select_factory_preset("Rain Chain"),
+                kResultOk
+            );
+        }
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.62), kResultOk);
+        assert_eq!(rig.plugin.value(index), 0.62);
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(view.begin_scalar("osc1.pos"), kResultOk);
+        let baseline_loaded_exact = rig.plugin.editor_gesture_baselines[index].load(SeqCst)
+            == 0.62f64.to_bits();
+
+        let mut reset_before_replacement_written = false;
+        if reset_before_replacement {
+            assert_eq!(view.reset_scalar(), kResultOk);
+            reset_before_replacement_written = rig.plugin.value(index) == 0.0;
+        }
+        rig.recorder.0.borrow_mut().clear();
+
+        match path {
+            ResetReplacementPath::PatchImport => {
+                restore_vstpreset_container(&rig.component, &edit, &replacement_preset)
+                    .expect("matching patch import must restore");
+            }
+            ResetReplacementPath::HostState => {
+                assert_eq!(
+                    restore_state_bytes(&rig.component, &replacement_state),
+                    kResultOk
+                );
+            }
+            ResetReplacementPath::PresetChange => {
+                assert_eq!(
+                    rig.plugin.host_select_factory_preset("Floor Pillow"),
+                    kResultOk
+                );
+            }
+        }
+        let replacement_matching_effective_exact = rig.plugin.value(index) == 0.0;
+        rig.recorder.0.borrow_mut().clear();
+
+        let stale_reset_rejected = view.reset_scalar() == kResultFalse;
+        let stale_commit_rejected = view.commit_scalar() == kResultFalse;
+        let replacement_preserved_exact = rig.plugin.value(index) == 0.0
+            && serde_json::from_str::<serde_json::Value>(&rig.plugin.control.lock().unwrap().patch_json)
+                .unwrap()["set"]["osc1.pos"]
+                .as_f64()
+                == Some(0.0);
+        let events = rig.recorder.0.borrow().clone();
+        let scalar_events = events
+            .iter()
+            .filter(|(_, id, _)| *id == ID_OSC1_POS)
+            .copied()
+            .collect::<Vec<_>>();
+        let no_stale_begin_or_perform_exact = scalar_events
+            .iter()
+            .all(|(kind, _, _)| *kind != 0 && *kind != 1);
+        let exactly_one_end_exact = scalar_events
+            .iter()
+            .filter(|(kind, _, _)| *kind == 2)
+            .count()
+            == 1;
+        let post_replacement_host_parameter_events = scalar_events
+            .iter()
+            .filter(|(kind, _, _)| *kind != 2)
+            .count();
+        let evidence = ResetReplacementCaseEvidence {
+            baseline_loaded_exact,
+            reset_before_replacement_written: if reset_before_replacement {
+                reset_before_replacement_written
+            } else {
+                true
+            },
+            replacement_matching_effective_exact,
+            stale_reset_rejected,
+            stale_commit_rejected,
+            replacement_preserved_exact,
+            no_stale_begin_or_perform_exact,
+            exactly_one_end_exact,
+            post_replacement_host_parameter_events,
+        };
+        rig.shutdown();
+        evidence
+    }
+}
+
+fn reset_replacement_case_exact(evidence: &ResetReplacementCaseEvidence) -> bool {
+    evidence.baseline_loaded_exact
+        && evidence.reset_before_replacement_written
+        && evidence.replacement_matching_effective_exact
+        && evidence.stale_reset_rejected
+        && evidence.stale_commit_rejected
+        && evidence.replacement_preserved_exact
+        && evidence.no_stale_begin_or_perform_exact
+        && evidence.exactly_one_end_exact
+        && evidence.post_replacement_host_parameter_events == 0
+}
+
+#[derive(Debug)]
+struct DiffRestoreResetValidation {
+    patch_import_retained_exact: bool,
+    patch_import_performed_exact: bool,
+    host_state_retained_exact: bool,
+    host_state_performed_exact: bool,
+    preset_retained_exact: bool,
+    preset_performed_exact: bool,
+    matching_effective_values_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+}
+
+fn validate_diffrestore_reset_generation_contract() -> DiffRestoreResetValidation {
+    let patch_import_retained =
+        exercise_reset_replacement(ResetReplacementPath::PatchImport, false);
+    let patch_import_performed = exercise_reset_replacement(ResetReplacementPath::PatchImport, true);
+    let host_state_retained = exercise_reset_replacement(ResetReplacementPath::HostState, false);
+    let host_state_performed = exercise_reset_replacement(ResetReplacementPath::HostState, true);
+    let preset_retained = exercise_reset_replacement(ResetReplacementPath::PresetChange, false);
+    let preset_performed = exercise_reset_replacement(ResetReplacementPath::PresetChange, true);
+    let cases = [
+        &patch_import_retained,
+        &patch_import_performed,
+        &host_state_retained,
+        &host_state_performed,
+        &preset_retained,
+        &preset_performed,
+    ];
+    let exact_automation_ids = [
+        0x4647_0001,
+        0x4647_0002,
+        0x4647_0003,
+        0x4647_0004,
+        0x4647_0005,
+        0x4647_0006,
+        0x4647_0007,
+        0x4647_0101,
+        0x4647_0102,
+        0x4647_0103,
+        0x4647_0104,
+        0x4647_0105,
+        0x4647_0106,
+        0x4647_0107,
+    ];
+    DiffRestoreResetValidation {
+        patch_import_retained_exact: reset_replacement_case_exact(&patch_import_retained),
+        patch_import_performed_exact: reset_replacement_case_exact(&patch_import_performed),
+        host_state_retained_exact: reset_replacement_case_exact(&host_state_retained),
+        host_state_performed_exact: reset_replacement_case_exact(&host_state_performed),
+        preset_retained_exact: reset_replacement_case_exact(&preset_retained),
+        preset_performed_exact: reset_replacement_case_exact(&preset_performed),
+        matching_effective_values_exact: cases
+            .iter()
+            .all(|case| case.replacement_matching_effective_exact),
+        automation_ids_unchanged_exact: PARAM_IDS == exact_automation_ids,
+        host_parameter_event_count: cases
+            .iter()
+            .map(|case| case.post_replacement_host_parameter_events)
+            .sum(),
+    }
+}
+
+#[test]
+fn stale_reset_generation_is_rejected_across_patch_import_state_and_preset_replacement() {
+    let validation = validate_diffrestore_reset_generation_contract();
+    assert!(
+        validation.patch_import_retained_exact
+            && validation.patch_import_performed_exact
+            && validation.host_state_retained_exact
+            && validation.host_state_performed_exact
+            && validation.preset_retained_exact
+            && validation.preset_performed_exact
+            && validation.matching_effective_values_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "stale reset replacement validation failed: {validation:?}"
+    );
+}
+
 #[test]
 fn stale_gesture_host_race_matrix_keeps_one_balanced_gesture_and_authoritative_sound() {
     static SAME_BLOCK_UPDATE: [(i32, f64); 2] = [(0, 0.40), (32, 0.70)];
@@ -21545,6 +21765,53 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && lfo_sync_phase_pair.inspection_nonmutation_exact
                 && lfo_sync_phase_pair.automation_ids_unchanged_exact
                 && lfo_sync_phase_pair.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
+        let diffrestore_reset = validate_diffrestore_reset_generation_contract();
+        assert!(
+            diffrestore_reset.patch_import_retained_exact
+                && diffrestore_reset.patch_import_performed_exact
+                && diffrestore_reset.host_state_retained_exact
+                && diffrestore_reset.host_state_performed_exact
+                && diffrestore_reset.preset_retained_exact
+                && diffrestore_reset.preset_performed_exact
+                && diffrestore_reset.matching_effective_values_exact
+                && diffrestore_reset.automation_ids_unchanged_exact
+                && diffrestore_reset.host_parameter_event_count == 0,
+            "report stale-reset replacement case failed: {diffrestore_reset:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "stale_reset_generation_replacement_host_contract",
+            "queue_item": "PL-DIFFRESTORE-106",
+            "patch_import_retained_exact": diffrestore_reset.patch_import_retained_exact,
+            "patch_import_performed_exact": diffrestore_reset.patch_import_performed_exact,
+            "host_state_retained_exact": diffrestore_reset.host_state_retained_exact,
+            "host_state_performed_exact": diffrestore_reset.host_state_performed_exact,
+            "preset_retained_exact": diffrestore_reset.preset_retained_exact,
+            "preset_performed_exact": diffrestore_reset.preset_performed_exact,
+            "matching_effective_values_exact": diffrestore_reset.matching_effective_values_exact,
+            "automation_ids_unchanged_exact": diffrestore_reset.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": diffrestore_reset.host_parameter_event_count,
+            "fixtures": {
+                "loaded_baseline": 0.62,
+                "reset_default_normalized": 0.0,
+                "replacement_effective_normalized": 0.0,
+                "preset_change": "Rain Chain to Floor Pillow",
+                "patch_import": "valid Forge .vstpreset container whose osc1.pos effective value exactly matches the reset default",
+                "host_state": "serialized component-state replacement with the same matching effective value"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the actual editor scalar path begins from a loaded 0.62 osc1.pos baseline and is interrupted by valid patch-container import, host component-state replacement and factory preset change; each replacement semantically retires the earlier parameter generation even though its effective osc1.pos value exactly matches the descriptor reset default zero, a retained pre-replacement reset is rejected before performEdit, a reset already performed before replacement cannot commit or roll back the replacement, reconcile-to-host leaves the replacement value authoritative, exactly one endEdit closes the interrupted host gesture, no stale begin/perform event occurs after replacement, and append-only host automation IDs remain unchanged",
+            "passed": diffrestore_reset.patch_import_retained_exact
+                && diffrestore_reset.patch_import_performed_exact
+                && diffrestore_reset.host_state_retained_exact
+                && diffrestore_reset.host_state_performed_exact
+                && diffrestore_reset.preset_retained_exact
+                && diffrestore_reset.preset_performed_exact
+                && diffrestore_reset.matching_effective_values_exact
+                && diffrestore_reset.automation_ids_unchanged_exact
+                && diffrestore_reset.host_parameter_event_count == 0,
             "max_abs_difference": 0.0
         }));
 

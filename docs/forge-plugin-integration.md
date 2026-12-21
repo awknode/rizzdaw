@@ -1079,6 +1079,17 @@ Implemented and covered by the embedded host harness:
   host-superseded cancellation close without stale writeback. The trace grammar
   rejects nested begins, performs outside a transaction and orphan end-less
   gestures;
+- stale reset-generation replacement regression: the actual editor scalar
+  path opens from a loaded normalized `osc1.pos` baseline of 0.62 and is then
+  interrupted separately by valid `.vstpreset` patch-container import, host
+  component-state replacement and factory preset change (`Rain Chain` to
+  `Floor Pillow`). Each target's effective `osc1.pos` is exactly zero, matching
+  the canonical descriptor reset default. A retained pre-replacement reset is
+  rejected before `performEdit`; when the reset was already performed before
+  replacement, the stale commit cannot roll back or overwrite the replacement.
+  Exactly one `endEdit` closes the interrupted gesture, no post-replacement
+  stale begin/perform event occurs, and the 14 append-only automation IDs are
+  unchanged;
 - hidden restore before editor creation: a saved Flood Lock state with edited
   scalar and performance values restores through component `setState` plus the
   controller component-state handoff before any view exists. Two production
