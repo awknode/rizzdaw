@@ -10,7 +10,7 @@ Use each input independently on a compatible branch successor; report actual sou
 |---|---|
 | G | `cd41c53f559518f10e44cdec0e2eb25438d5418e` Windows Studio |
 | W | `f8053bafe23d2da66b9de05755a6b92098f614d4` combined release alignment, Room, bypass, stereo PWM and beat slicing trials |
-| P | `8864237d66a924f948fcc498f79eac3837fdd65f` VST3 cutoff entry and state restoration guards |
+| P | `949e7c98aed8f414cadd551f36412a3fbbd7fd6c` VST3 composite oscillator pitch entry |
 | S | `a64d64eacaea4c056b1edaf845c94537e6e3b270` Windows chord inversion, degrees and release times |
 | O | `dfaf58cedf5413f34d648595294ee1848fd5829a` editor: exact scaling from either end of the rehearsal pass |
 | J | `5c34abcd12a26609ee536f21752c46f3074a8cbe` shared LFO boundary enumeration, linked filter bounds, patch differences, VM `de112b6c9ae2bb7316b15af2127f41aa747c4940` |
@@ -24,9 +24,9 @@ Use each input independently on a compatible branch successor; report actual sou
 | V | `d505935bee69d53016855c0f0f1cc83d22376d09` Windows previous empty step and split fade preview |
 | Q | `014697f1e6b7582f4e6014ce0a8144d0cd9a34fd` editor: one-pass Notes copy and audible fade preservation at EOF |
 | M | `ea32c845b385184a2134f97090076a4961b28053` combined loop copy, cue bridge, stricter tail admission and margin release |
-| H | `53f6c80468bc91329f729e8683e13506cbdeddc0` research: isolated shared-key controls, send latency, warp crop and audition handover |
+| H | `c6673f5ecad3e3bf2f22246ef2014a9f3b59738d` research: looped crop audition and raw/preview levels |
 | R | `9f0cb60068ab834f9fd9c180870c127e485bda24` combined Linux units and timing |
-| D | `65780196d31c2c0cf03ad7025f962871950052b0` editor: Windows QA signed pass copy input |
+| D | `09a3bdf5813a8d8850a5b6cd2681f65fe6b4ab2a` editor: earlier and later fade-safe split choices |
 | N | `e85da7cdb026e8ed6738bc06b184fabbae2db972` [engineering inventory](091-round7-engineering.md), includes restored Studio control API and session benchmark |
 | F | `c4399b3f339c0f1afb3e3800f036c222e4f2f160` VST3 |
 | E | `c284c6bf10e59226d66a2072e2a32a941cca919e` shared VM through matrix |
@@ -65,8 +65,8 @@ Independent native input → recovery → adversarial output. Separate physical 
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-ARROWFOCUS-112 | ACTIVE | L | [Started](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7899140146). Transfer focus from Notes to the arrangement. Check modified vertical arrows no longer change selection or move clips on Edit, plain arrows still work, and a held shortcut does not add history. Carry Z horizontal walk. | Linux |
-| QA-LOOPEND-113 | READY | O | Shift+Page Up/Down in Notes: double and halve from the release. Check disabled and enabled playback, guard odd lengths and negative starts, verify unchanged selection and Undo/Redo. Carry D signed copies. | Linux |
+| QA-LOOPEND-113 | ACTIVE | O | [Started](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7899346029). Shift+Page Up/Down in Notes: double and halve from the release. Check enabled state, odd lengths, negative starts, selection and Undo/Redo. | Linux |
+| QA-SPLITPAIR-114 | READY | D | Use 48 kHz PCM at 120 BPM on ticks 3–43 with fades 13/23. At tick 18 verify separate common cuts 16 and 20. Apply the later one, undo, extend the release one tick and confirm the later option disappears. | Linux |
 | QA-CLIPNAME-102 | READY | W | Native rename in inspector with live typing armed. Verify text input, invalid name correction, OS blur and Undo. Reopen a renamed overlapping pair with automatic crossfades on and compare its PCM. | Linux |
 | QA-LOOPCOPY-97 | READY | M | Native volume and cutoff Copy to loop with disabled rehearsal playback. Verify preview and exclusive-end guard, occupied-loop refusal, one Undo and reopen. | Linux |
 | QA-GATE-98 | READY | K | Native Notes: combine O onset pickup, P pitch/velocity, half and three-quarter gates with chords. Check final-cell Back, same-key destination refusal, one Undo and reopen. | Linux |
@@ -89,8 +89,7 @@ VST3 playable controls → host-state integrity → native expression. Own task/
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| PL-PITCH-72 | ACTIVE | P+E | [Started](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7898701490). Install composite pitch entry with signed cents and one host gesture per commit. | QA |
-| PL-PHASEPAIR-105 | READY | P+J | Display the two synchronized LFO phase positions and next simultaneous boundary from the shared VM. Exercise negative pickup, transport discontinuity, stale tempo and no host writes. | IF |
+| PL-PHASEPAIR-105 | ACTIVE | P+J | [Assigned](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7899358619). Display both synchronized LFO positions and next common boundary. Check negative pickup, transport discontinuity, stale tempo and no host writes. | IF |
 | PL-DIFFRESTORE-106 | READY | P | Exercise the loaded baseline through patch import, host state replacement and preset changes. Reject retained reset gestures from an earlier parameter generation, including matching effective values. | QA |
 | PL-RULER-73 | READY | F+E | Render envelope time ruler from shared geometry across resize; preserve drag bounds. | IF |
 | PL-TRAVEL-74 | READY | F+E | Paint bipolar destination travel and clipped extents including inverted via routes. | IF |
@@ -163,10 +162,10 @@ Own task/rune-live-integration. [Principal backlog](091-principal.md). One conso
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-SPLITPAIR-306 | ACTIVE | O | [Started](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7899214339). Search both directions for all-rate fade-preserving cuts, retaining earlier ties and bounded work. Include a closer incompatible clock and asymmetrical fade margins. | QA |
-| LX-WARPLOOP-309 | READY | U | Rehearse a short frame range across multiple wraps in one worker block. Preserve exact period and stereo linkage; bound repeated work and compare with linear passes. | RE |
-| LX-WARPMETER-310 | READY | U | Measure sample peaks, first maxima and RMS of the exact selected prints with cancellable bounded scans, including mono and reverse virtual silence. Distinguish raw and tapered measurements. | RE |
-| LX-SENDTAIL-311 | READY | U | Compare a switched pre/post send under automated gain after source cutoff. Isolate retained return history from newly arriving upstream samples at constant output latency. | RE |
+| LX-SENDTAIL-311 | ACTIVE | H | [Started](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7899358635). Compare a switched pre/post send under automated gain after source cutoff. Isolate retained return history from newly arriving upstream samples at constant output latency. | RE |
+| LX-WARPPEAKS-313 | READY | H | Derive a bounded stereo min/max overview of a selected warp region with exact half-open pixel ownership, including reverse and partial last bins. Compare displayed peaks to the existing meter. | IF |
+| LX-WARPRETURN-314 | READY | H | Retarget loop audition to a revised marker layout while retaining the same slice-relative position. Handle removed slices explicitly and reject stale source identity. | RE |
+| LX-SPLITUNDO-315 | READY | D | Compare the stereo export before and after both directional intact split choices on a slipped non-native clip. Prove one-step history and stale second choice rejection. | RE |
 | LX-CUEGAIN-312 | READY | U | Exercise a release during a natural contextual taper, including a short selection whose remaining frames are less than 5 ms. Check linked gain, no extension and one retirement. | RE |
 | LX-CUEDEVICE-307 | READY | U | Reconnect an equal-rate device between key-up and retirement while a cached cue waits. Check ownership and clean restart without leaked release or credit. | RE |
 | LX-LOOPTRIM-308 | READY | L | Contract the stored pass to the first and last played selected edges inside it without extending either edge. Keep enabled state and reject empty intersections atomically. | QA |

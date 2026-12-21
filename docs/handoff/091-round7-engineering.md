@@ -14,6 +14,9 @@
 
 **Separate successors — outside this checkpoint**
 
+- [QA-control accepted the vertical arrow guard](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7899325956) at `39bc4d2c`. Focused regression and native Win32 transfer from Notes to Arrange/Edit passed. [Composite VST3 oscillator pitch](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7899258556) delivered on its own branch.
+- Editor `09a3bdf5` offers fade-safe shared cuts on either side of a conflicting playhead. Research `c6673f5e` adds bounded selection looping and cancellable per-plane peak/RMS measurement. Independent arithmetic covered 20,000 directional searches and 10,000 repeat phases. Local Rust admission deferred; preserve [the admitted and queued checks](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7899215925).
+
 - [QA-control accepted D](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7899106951): 4/4 focused checks plus Windows earlier/later pass copies, held-note refusal, stale selection, Undo and reopen on `65780196`. [RE-FADEPCM-321 passed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7899170731) at `014697f1`, lib 5/5 and Studio 12/12. `dfaf58ce` adds Shift+Page Up/Down to double/halve from the fixed release.
 - [Research compile failure](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7899179477) on `02a5d8a7`: missing `exact` after sinc plan extraction. Supersede both broken inputs with [corrective `68106283`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7899209493), which removes filter delay from the checked total and includes exact frame-range audition, source ownership and detector return trials. Local admission deferred at 5.2 GiB; independent Rust results pending.
 - [Shared LFO boundary enumeration](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7899123835) delivered at `5c34abcd`.
