@@ -451,9 +451,10 @@ pub fn overlay(
         if checked == Some(true) {
             children = children.child(p.label("✓", 12., 700., p.accent).absolute(6. * u, 4. * u));
         }
+        let (sc_x, max_chars) = crate::menus::hint_layout(WIDTH, item.shortcut);
         for (i, line) in item.label.lines().enumerate() {
             let label = if i == 0 {
-                p.label(line, 12.5, 550., ink)
+                p.label(crate::art::short(line, max_chars), 12.5, 550., ink)
             } else {
                 p.label(line, 10.5, 500., p.dim)
             };
@@ -462,7 +463,7 @@ pub fn overlay(
         if !item.shortcut.is_empty() {
             children = children.child(
                 p.label(item.shortcut, 10.5, 550., p.dim)
-                    .absolute((WIDTH - 12. - 86.) * u, 7. * u),
+                    .absolute(sc_x * u, 7. * u),
             );
         }
         popup = popup.child(row.child(children.absolute(0., 0.)).absolute(6. * u, y));

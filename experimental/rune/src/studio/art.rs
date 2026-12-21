@@ -119,7 +119,7 @@ fn submit_clip_name(s: &mut Studio, tx: &mut rune::Tx) {
     }
 }
 
-fn short(name: &str, max: usize) -> String {
+pub(crate) fn short(name: &str, max: usize) -> String {
     if name.chars().count() <= max {
         return name.to_owned();
     }

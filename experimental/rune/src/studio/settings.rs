@@ -6,16 +6,118 @@ use rune::{Color, El, Key, ScrollSpec, el, text};
 #[derive(Default)]
 pub struct State {
     devices: Vec<DeviceInfo>,
-    selected: usize,
+    /// Index of the synthetic not-present entry in `devices`, when the
+    /// selected device is missing from the enumeration. Kept separate from
+    /// the list so the choice stays visible instead of collapsing onto the
+    /// system default.
+    absent: Option<usize>,
+    /// The pending selection is a device identity, not a list position: a
+    /// re-enumeration can reorder, rename or drop entries, and an index would
+    /// silently retarget the musician's choice. `None` is the system default.
+    sel_id: Option<String>,
+    sel_name: Option<String>,
     rate: usize,
     buffer: usize,
     pub reduced: bool,
     pub hide_overview: bool,
-    /// Open output-device picker. The picker only edits `selected`; hardware
+    /// Open output-device picker. The picker only edits the request; hardware
     //  application stays behind the Apply button exactly as before.
     picker: bool,
     /// Roving keyboard row inside the picker.
     hot: usize,
+}
+
+impl State {
+    /// Seed the pending selection from the remembered output. Construction
+    /// and session rebuilds both call this; Refresh deliberately does not —
+    /// reseeding there would stomp a pending edit the musician is still making.
+    pub fn seed_request(&mut self, layout: &super::layout::Layout) {
+        self.sel_id = layout.audio_device_id.clone();
+        self.sel_name = layout.audio_device_name.clone();
+        self.rate = layout
+            .audio_sample_rate
+            .and_then(|r| RATES.iter().position(|&x| x == r))
+            .unwrap_or(0);
+        self.buffer = layout
+            .audio_buffer_size
+            .and_then(|b| BUFFERS.iter().position(|&x| x == b))
+            .unwrap_or(0);
+    }
+
+    /// Re-anchor the selection after a re-enumeration: the stable id first,
+    /// then a still-valid name (adopting the device's fresh id). A device
+    /// missing from the enumeration stays visible as a marked synthetic
+    /// entry — the musician must see that their choice is absent, not watch
+    /// it silently revert to the system default. A legacy memory carrying
+    /// only a name (no id) is still a real choice: it re-anchors by name or
+    /// stays visible as absent, keyed on the name itself — harmless because
+    /// the backend's own resolution falls back to the name anyway.
+    fn resolve(&mut self) {
+        self.absent = None;
+        if self.sel_id.is_none()
+            && let Some(name) = self.sel_name.clone()
+        {
+            if let Some(d) = self.devices.iter().find(|d| d.name == name) {
+                self.sel_id = Some(d.id.clone());
+            } else {
+                self.sel_id = Some(name);
+            }
+        }
+        let Some(id) = self.sel_id.clone() else {
+            return;
+        };
+        if self.devices.iter().any(|d| d.id == id) {
+            return;
+        }
+        if let Some(name) = self.sel_name.clone()
+            && let Some(d) = self.devices.iter().find(|d| d.name == name)
+        {
+            self.sel_id = Some(d.id.clone());
+            return;
+        }
+        let name = self
+            .sel_name
+            .clone()
+            .unwrap_or_else(|| "Remembered output".into());
+        self.devices.insert(
+            0,
+            DeviceInfo {
+                id,
+                name,
+                is_default: false,
+                sample_rates: Vec::new(),
+                default_rate: 0,
+                buffer_range: None,
+                channels: 0,
+            },
+        );
+        self.absent = Some(0);
+    }
+
+    fn selected_row(&self) -> usize {
+        self.sel_id
+            .as_ref()
+            .and_then(|id| self.devices.iter().position(|d| d.id == *id))
+            .map_or(0, |index| index + 1)
+    }
+
+    fn select_row(&mut self, row: usize) {
+        if row == 0 {
+            self.sel_id = None;
+            self.sel_name = None;
+        } else if let Some(device) = self.devices.get(row - 1) {
+            self.sel_id = Some(device.id.clone());
+            self.sel_name = Some(device.name.clone());
+        }
+    }
+
+    /// Advance the pending selection through System default plus every
+    /// enumerated device. Without an enumeration the only meaningful move is
+    /// back to the default — there is nothing else to offer yet.
+    #[cfg(test)]
+    fn cycle(&mut self) {
+        self.select_row((self.selected_row() + 1) % (self.devices.len() + 1));
+    }
 }
 
 const RATES: &[u32] = &[0, 44100, 48000, 88200, 96000, 176400, 192000];
@@ -26,7 +128,7 @@ fn list(s: &mut Studio) {
         Ok(devices) => {
             s.notice = format!("Found {} audio outputs", devices.len());
             s.settings.devices = devices;
-            s.settings.selected = 0;
+            s.settings.resolve();
         }
         Err(e) => s.notice = e.to_string(),
     }
@@ -38,20 +140,46 @@ fn apply(s: &mut Studio, silent: bool) {
         return;
     }
     let state = &s.settings;
-    let device = state
-        .selected
-        .checked_sub(1)
-        .and_then(|ix| state.devices.get(ix));
     let request = (!silent).then(|| AudioSettings {
-        device_id: device.map(|d| d.id.clone()),
-        device_name: device.map(|d| d.name.clone()),
+        device_id: state.sel_id.clone(),
+        device_name: state.sel_name.clone(),
         sample_rate: (state.rate != 0).then_some(RATES[state.rate]),
         buffer_size: (state.buffer != 0).then_some(BUFFERS[state.buffer]),
     });
+    let applied = request.clone();
     if let Err(e) = s.song.ctl.configure_output(request) {
+        // A failed apply is non-destructive: the remembered output survives
+        // so a later retry or the next launch can still restore it.
         s.notice = format!("Output unchanged: {e:#}");
         return;
     }
+    // A successful hardware apply is deliberate musician intent — remember
+    // the device (id first, name as the re-enumeration fallback) plus the
+    // rate and buffer of the same gesture, so the next launch reopens the
+    // same output. An explicit plain-system-default apply is just as
+    // deliberate: it clears the memory. A default-device apply with a custom
+    // rate or buffer is a real combination and persists with no device id.
+    // The silent driver is a session-only diagnostic and is never persisted:
+    // boot always tries real output first.
+    if !silent && let Some(req) = &applied {
+        let plain_default = req.device_id.is_none()
+            && req.device_name.is_none()
+            && req.sample_rate.is_none()
+            && req.buffer_size.is_none();
+        if plain_default {
+            s.layout.audio_device_id = None;
+            s.layout.audio_device_name = None;
+            s.layout.audio_sample_rate = None;
+            s.layout.audio_buffer_size = None;
+        } else {
+            s.layout.audio_device_id = req.device_id.clone();
+            s.layout.audio_device_name = req.device_name.clone();
+            s.layout.audio_sample_rate = req.sample_rate;
+            s.layout.audio_buffer_size = req.buffer_size;
+        }
+        s.layout.mark();
+    }
+    s.null_explicit = silent;
     s.lost = false;
     s.frame = None;
     s.null = s.song.ctl.telemetry().null_audio;
@@ -65,6 +193,62 @@ fn apply(s: &mut Studio, silent: bool) {
     }
 }
 
+/// Retry output reattempts the remembered intent — never the pending
+/// settings edit, and never destructively: a failed retry leaves the memory
+/// exactly as it was, so the next retry or launch can still succeed. With no
+/// memory the retry reopens the system default — real hardware, never the
+/// silent driver: `configure_output` treats `None` as the diagnostic
+/// `FakeBackend`, which always "succeeds" without probing anything, so the
+/// request is always `Some` here. A successful retry is also the way back
+/// from the explicit silent driver, so it clears the session-only silence
+/// flag.
+fn retry(s: &mut Studio) {
+    if s.playing || s.record.active() || s.output.busy() {
+        s.notice = "Stop playback and finish any recording or export first".into();
+        return;
+    }
+    let remembered = s.layout.audio_device_id.is_some()
+        || s.layout.audio_device_name.is_some()
+        || s.layout.audio_sample_rate.is_some()
+        || s.layout.audio_buffer_size.is_some();
+    let request = if remembered {
+        AudioSettings {
+            device_id: s.layout.audio_device_id.clone(),
+            device_name: s.layout.audio_device_name.clone(),
+            sample_rate: s.layout.audio_sample_rate,
+            buffer_size: s.layout.audio_buffer_size,
+        }
+    } else {
+        AudioSettings::default()
+    };
+    match s.song.ctl.configure_output(Some(request)) {
+        Ok(()) => {
+            s.null_explicit = false;
+            s.lost = false;
+            s.frame = None;
+            s.null = s.song.ctl.telemetry().null_audio;
+            s.seek(s.position);
+            s.notice = format!(
+                "Output: {}  /  {} Hz",
+                s.song.ctl.output_name(),
+                s.song.ctl.render_rate()
+            );
+        }
+        Err(e) => {
+            s.null = s.song.ctl.telemetry().null_audio;
+            s.notice = if remembered {
+                format!(
+                    "Output still unavailable: {e:#} — the remembered device is kept; plug it in or choose another output"
+                )
+            } else {
+                format!(
+                    "Output still unavailable: {e:#} — plug in a device or choose another output"
+                )
+            };
+        }
+    }
+}
+
 pub fn motion(s: &mut Studio) {
     s.settings.reduced = !s.settings.reduced;
     s.notice = if s.settings.reduced {
@@ -73,6 +257,26 @@ pub fn motion(s: &mut Studio) {
         "Follow system motion preference"
     }
     .into();
+}
+
+fn zoom_set(s: &mut Studio, k: f32) {
+    let k = (k * 100.).round().clamp(50., 200.) / 100.;
+    s.ui_zoom = k;
+    s.layout.ui_zoom = Some(k);
+    s.layout.mark();
+    s.notice = format!("Interface density {}%", (k * 100.).round() as i32);
+}
+
+pub fn zoom_out(s: &mut Studio) {
+    zoom_set(s, s.ui_zoom - 0.05);
+}
+
+pub fn zoom_in(s: &mut Studio) {
+    zoom_set(s, s.ui_zoom + 0.05);
+}
+
+pub fn zoom_reset(s: &mut Studio) {
+    zoom_set(s, 1.0);
 }
 
 pub fn overview(s: &mut Studio) {
@@ -95,7 +299,7 @@ fn rows(s: &Studio) -> usize {
 }
 
 fn pick(s: &mut Studio, tx: &mut rune::Tx, index: usize) {
-    s.settings.selected = index;
+    s.settings.select_row(index);
     s.settings.picker = false;
     tx.focus("output-device", true);
     tx.instant();
@@ -111,7 +315,7 @@ fn cancel_picker(s: &mut Studio, tx: &mut rune::Tx) {
 
 fn open_picker(s: &mut Studio, tx: &mut rune::Tx) {
     s.settings.picker = true;
-    s.settings.hot = s.settings.selected.min(rows(s) - 1);
+    s.settings.hot = s.settings.selected_row();
     let hot = s.settings.hot;
     tx.focus(format!("output-pick-{hot}"), true);
     tx.instant();
@@ -145,7 +349,7 @@ fn picker_overlay(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let height = content_h.min(PICK_MAX_H * u);
     let x = 140.0 * u;
     let y = (146.0 * u + 34.0 * u).min((h - height - 8.0).max(8.0));
-    let selected = s.settings.selected;
+    let selected = s.settings.selected_row();
     let hot = s.settings.hot;
 
     let scrim = el()
@@ -259,11 +463,30 @@ fn picker_overlay(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
     let state = &s.settings;
-    let name = state
-        .selected
-        .checked_sub(1)
-        .and_then(|ix| state.devices.get(ix))
-        .map_or("System default", |d| d.name.as_str());
+    let name = match &state.sel_id {
+        None => state
+            .sel_name
+            .clone()
+            .unwrap_or_else(|| "System default".to_owned()),
+        Some(id) => {
+            let base = state
+                .devices
+                .iter()
+                .find(|d| &d.id == id)
+                .map(|d| d.name.clone())
+                .or_else(|| state.sel_name.clone())
+                .unwrap_or_else(|| "Remembered output".into());
+            let missing = state
+                .absent
+                .and_then(|ix| state.devices.get(ix))
+                .is_some_and(|d| &d.id == id);
+            if missing {
+                format!("{base} · not connected")
+            } else {
+                base
+            }
+        }
+    };
     let name: String = name.chars().take(45).collect();
     let live_rate = s.song.ctl.render_rate().max(1) as f32;
     let buffer = if state.buffer == 0 {
@@ -347,7 +570,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         )
         .child(
             tooltip(
-                p.control("output-retry", "Retry output", 140., false, |s| apply(s, false)),
+                p.control("output-retry", "Retry output", 140., false, retry),
                 "Try the audio device again — useful after plugging headphones back in or closing another audio app",
             )
             .absolute(435. * u, 246. * u),
@@ -364,7 +587,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .child(
             p.label(
                 if s.lost || s.null {
-                    "No sound? Check that the right device is selected, that it is not in use by another app, then press Retry output. Editing and WAV export keep working even while audio is offline."
+                    "No sound? Check that the right device is selected, that it is not in use by another app,"
                 } else {
                     "Crackling or glitches usually mean the buffer is too small — try 512 samples or more."
                 },
@@ -399,6 +622,30 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(765. * u, 146. * u),
         )
         .child(
+            p.label(
+                format!("Interface density   {}%", (s.ui_zoom * 100.).round() as i32),
+                13.,
+                650.,
+                p.ink,
+            )
+            .absolute(600. * u, 189. * u),
+        )
+        .child(
+            p.control("zoom-out", "-", 36., false, zoom_out)
+                .label("Decrease interface density")
+                .absolute(762. * u, 182. * u),
+        )
+        .child(
+            p.control("zoom-in", "+", 36., false, zoom_in)
+                .label("Increase interface density")
+                .absolute(804. * u, 182. * u),
+        )
+        .child(
+            p.control("zoom-reset", "Reset", 66., false, zoom_reset)
+                .label("Reset interface density to 100%")
+                .absolute(846. * u, 182. * u),
+        )
+        .child(
             p.label("ABOUT   /   RizzDAW · Rune preview", 15., 650., p.accent)
                 .absolute(600. * u, 230. * u),
         )
@@ -415,6 +662,19 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.label("Ctrl+K   Search tools and shortcuts", 13., 500., p.dim)
                 .absolute(600. * u, 291. * u),
         );
+    if s.lost || s.null {
+        // The offline guidance is a second line, not a longer first one: a
+        // single sentence ran past the panel edge at 1024×640.
+        panel = panel.child(
+            p.label(
+                "then press Retry output. Editing and WAV export keep working even while audio is offline.",
+                13.,
+                500.,
+                p.dim,
+            )
+            .absolute(30. * u, 340. * u),
+        );
+    }
     if let Some(info) = &s.frame {
         let stat = &info.status;
         panel = panel.child(
@@ -434,7 +694,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 }
 
 #[cfg(test)]
-mod tests {
+mod picker_tests {
     use super::*;
     use crate::score::Score;
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -529,7 +789,12 @@ mod tests {
         rt.frame(0.016);
         rt.click("output-pick-7");
         rt.frame(0.016);
-        assert_eq!(rt.state.settings.selected, 7, "click picks that endpoint");
+        assert_eq!(
+            rt.state.settings.selected_row(),
+            7,
+            "click picks that endpoint"
+        );
+        assert_eq!(rt.state.settings.sel_id.as_deref(), Some("mock-7"));
         assert!(
             rect(&rt, "output-picker-popup").is_none(),
             "picking closes the popup"
@@ -547,14 +812,18 @@ mod tests {
     #[test]
     fn picker_escape_and_outside_press_cancel_without_changing() -> anyhow::Result<()> {
         let mut rt = settings_runtime()?;
-        rt.update(|s, _| s.settings.selected = 4);
+        rt.update(|s, _| s.settings.select_row(4));
         rt.frame(0.016);
         rt.click("output-device");
         rt.frame(0.016);
         key_tap(&mut rt, Key::Down);
         key_tap(&mut rt, Key::Escape);
         rt.frame(0.016);
-        assert_eq!(rt.state.settings.selected, 4, "escape cancels the rove");
+        assert_eq!(
+            rt.state.settings.selected_row(),
+            4,
+            "escape cancels the rove"
+        );
         assert!(rect(&rt, "output-picker-popup").is_none());
         // Outside press: same cancellation.
         rt.click("output-device");
@@ -563,7 +832,7 @@ mod tests {
         rt.pointer_down(30.0, 600.0);
         rt.pointer_up(30.0, 600.0);
         rt.frame(0.016);
-        assert_eq!(rt.state.settings.selected, 4, "outside press cancels");
+        assert_eq!(rt.state.settings.selected_row(), 4, "outside press cancels");
         assert!(rect(&rt, "output-picker-popup").is_none());
         Ok(())
     }
@@ -579,24 +848,33 @@ mod tests {
         rt.frame(0.016);
         // Roving starts on the current selection (system default, 0): two
         // downs land on endpoint index 2.
-        assert_eq!(rt.state.settings.selected, 2, "enter picks the roved row");
+        assert_eq!(
+            rt.state.settings.selected_row(),
+            2,
+            "enter picks the roved row"
+        );
         assert!(rect(&rt, "output-picker-popup").is_none());
         Ok(())
     }
 
     #[test]
-    fn missing_device_selection_falls_back_to_system_default() -> anyhow::Result<()> {
+    fn missing_device_selection_preserves_request_without_retargeting() -> anyhow::Result<()> {
         let mut rt = settings_runtime()?;
-        rt.update(|s, _| s.settings.selected = 9);
+        rt.update(|s, _| s.settings.select_row(9));
         rt.frame(0.016);
-        // A refresh that no longer contains the requested endpoint must not
-        // point at a different device: the request falls back to default.
-        rt.update(|s, _| s.settings.devices = mock_endpoints(3));
+        rt.update(|s, _| {
+            s.settings.devices.reverse();
+            s.settings.resolve();
+            assert_eq!(s.settings.selected_row(), 3);
+            s.settings.devices = mock_endpoints(3);
+            s.settings.resolve();
+        });
         rt.frame(0.016);
+        assert_eq!(rt.state.settings.sel_id.as_deref(), Some("mock-9"));
         let label = a11y_name(&rt, "output-device");
         assert_eq!(
             label.as_deref(),
-            Some("System default"),
+            Some("Mock endpoint 09 · not connected"),
             "stale index never names a surviving endpoint, got {label:?}"
         );
         Ok(())
@@ -613,6 +891,251 @@ mod tests {
             rt.state.notice.contains("Stop playback"),
             "stopped-apply guard preserved, got: {}",
             rt.state.notice
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Controller, Score, Studio};
+    use rizz_core::ProjectId;
+
+    #[test]
+    fn interface_density_adjusts_persists_and_resets() -> anyhow::Result<()> {
+        let path = std::env::temp_dir().join(format!("zoom-{}.rizz", ProjectId::new()));
+        let file = Controller::create(&path)?;
+        let mut s = Studio::new(Score::load(&file, true)?);
+        assert!((s.ui_zoom - 1.0).abs() < f32::EPSILON);
+        super::zoom_out(&mut s);
+        assert!((s.ui_zoom - 0.95).abs() < 0.001, "out steps down");
+        assert!(s.layout.dirty, "layout is marked for flushing");
+        assert_eq!(s.layout.ui_zoom, Some(0.95));
+        super::zoom_in(&mut s);
+        super::zoom_in(&mut s);
+        assert!((s.ui_zoom - 1.05).abs() < 0.001, "in steps up");
+        // The clamp keeps density inside the usable range.
+        for _ in 0..40 {
+            super::zoom_out(&mut s);
+        }
+        assert!((s.ui_zoom - 0.5).abs() < f32::EPSILON, "floor at 50%");
+        for _ in 0..60 {
+            super::zoom_in(&mut s);
+        }
+        assert!((s.ui_zoom - 2.0).abs() < f32::EPSILON, "ceiling at 200%");
+        super::zoom_reset(&mut s);
+        assert!((s.ui_zoom - 1.0).abs() < f32::EPSILON);
+        // The preference round-trips through layout.json serialization.
+        s.layout.ui_zoom = Some(0.55);
+        let text = serde_json::to_string(&s.layout)?;
+        let back: crate::layout::Layout = serde_json::from_str(&text)?;
+        assert_eq!(back.ui_zoom, Some(0.55));
+        let _ = std::fs::remove_file(&file);
+        Ok(())
+    }
+
+    fn device(id: &str, name: &str) -> DeviceInfo {
+        DeviceInfo {
+            id: id.into(),
+            name: name.into(),
+            is_default: false,
+            sample_rates: vec![48000],
+            default_rate: 48000,
+            buffer_range: None,
+            channels: 2,
+        }
+    }
+
+    fn memory_layout() -> super::super::layout::Layout {
+        let mut layout = super::super::layout::Layout::default();
+        layout.audio_device_id = Some("id-a".into());
+        layout.audio_device_name = Some("Interface A".into());
+        layout.audio_sample_rate = Some(96000);
+        layout.audio_buffer_size = Some(256);
+        layout
+    }
+
+    #[test]
+    fn seed_request_mirrors_the_remembered_output() {
+        let mut state = State::default();
+        state.seed_request(&memory_layout());
+        assert_eq!(state.sel_id.as_deref(), Some("id-a"));
+        assert_eq!(state.sel_name.as_deref(), Some("Interface A"));
+        assert_eq!(RATES[state.rate], 96000);
+        assert_eq!(BUFFERS[state.buffer], 256);
+    }
+
+    #[test]
+    fn seed_request_without_memory_is_plain_default() {
+        let mut state = State::default();
+        state.seed_request(&super::super::layout::Layout::default());
+        assert_eq!(state.sel_id, None);
+        assert_eq!(state.rate, 0);
+        assert_eq!(state.buffer, 0);
+    }
+
+    #[test]
+    fn resolve_keeps_a_present_device_anchored_by_id() {
+        let mut state = State {
+            sel_id: Some("id-a".into()),
+            sel_name: Some("Interface A".into()),
+            devices: vec![device("id-x", "Other"), device("id-a", "Interface A")],
+            ..Default::default()
+        };
+        state.resolve();
+        assert_eq!(state.sel_id.as_deref(), Some("id-a"));
+        assert_eq!(state.absent, None, "a present device is never synthetic");
+        assert_eq!(state.devices.len(), 2, "no synthetic entry is inserted");
+    }
+
+    #[test]
+    fn resolve_adopts_the_fresh_id_of_a_valid_name() {
+        // Re-enumeration can reissue ids (driver update, USB renegotiation):
+        // the still-valid name re-anchors the choice onto the fresh id rather
+        // than declaring the device missing.
+        let mut state = State {
+            sel_id: Some("stale-id".into()),
+            sel_name: Some("Interface A".into()),
+            devices: vec![device("fresh-id", "Interface A")],
+            ..Default::default()
+        };
+        state.resolve();
+        assert_eq!(state.sel_id.as_deref(), Some("fresh-id"));
+        assert_eq!(state.absent, None);
+        assert_eq!(
+            state.devices.len(),
+            1,
+            "a re-anchored device is not missing"
+        );
+    }
+
+    #[test]
+    fn resolve_keeps_the_missing_choice_visible() {
+        let mut state = State {
+            sel_id: Some("id-gone".into()),
+            sel_name: Some("Ghost USB DAC".into()),
+            devices: vec![device("id-x", "Other")],
+            ..Default::default()
+        };
+        state.resolve();
+        assert_eq!(
+            state.absent,
+            Some(0),
+            "the missing device stays visible as a marked synthetic entry"
+        );
+        assert_eq!(state.devices[0].id, "id-gone");
+        assert_eq!(state.devices[0].name, "Ghost USB DAC");
+        assert_eq!(
+            state.devices.len(),
+            2,
+            "the real enumeration is preserved too"
+        );
+    }
+
+    #[test]
+    fn resolve_never_synthesizes_for_system_default() {
+        let mut state = State {
+            devices: vec![device("id-x", "Other")],
+            ..Default::default()
+        };
+        state.resolve();
+        assert_eq!(state.absent, None);
+        assert_eq!(state.devices.len(), 1);
+    }
+
+    #[test]
+    fn cycle_walks_default_then_devices_then_back() {
+        let mut state = State {
+            devices: vec![device("id-a", "A"), device("id-b", "B")],
+            ..Default::default()
+        };
+        assert_eq!(state.sel_id, None);
+        state.cycle();
+        assert_eq!(state.sel_id.as_deref(), Some("id-a"));
+        state.cycle();
+        assert_eq!(state.sel_id.as_deref(), Some("id-b"));
+        state.cycle();
+        assert_eq!(state.sel_id, None, "the cycle returns to system default");
+    }
+
+    #[test]
+    fn cycle_without_enumeration_returns_to_default() {
+        let mut state = State {
+            sel_id: Some("id-gone".into()),
+            sel_name: Some("Ghost USB DAC".into()),
+            ..Default::default()
+        };
+        state.cycle();
+        assert_eq!(
+            state.sel_id, None,
+            "without an enumeration the only offer is the system default"
+        );
+    }
+
+    /// A legacy layout can carry only a device name (no id): the choice is
+    /// still real memory, re-anchored by name when the device is present.
+    #[test]
+    fn resolve_adopts_the_id_of_a_name_only_memory() {
+        let mut state = State {
+            sel_name: Some("Interface A".into()),
+            devices: vec![device("fresh-id", "Interface A")],
+            ..Default::default()
+        };
+        state.resolve();
+        assert_eq!(state.sel_id.as_deref(), Some("fresh-id"));
+        assert_eq!(state.absent, None);
+        assert_eq!(
+            state.devices.len(),
+            1,
+            "a re-anchored device is not missing"
+        );
+    }
+
+    /// The name-only memory that no longer enumerates stays visible as a
+    /// marked absent choice — it must never collapse onto the system default.
+    #[test]
+    fn resolve_keeps_a_name_only_memory_visible_when_missing() {
+        let mut state = State {
+            sel_name: Some("Ghost USB DAC".into()),
+            devices: vec![device("id-x", "Other")],
+            ..Default::default()
+        };
+        state.resolve();
+        assert_eq!(
+            state.absent,
+            Some(0),
+            "the name-only memory stays visible as a marked synthetic entry"
+        );
+        assert_eq!(state.devices[0].name, "Ghost USB DAC");
+        assert_eq!(state.devices.len(), 2);
+    }
+
+    /// The fresh-profile retry must probe real hardware — never the silent
+    /// driver's guaranteed-success path. `configure_output(None)` selects the
+    /// diagnostic `FakeBackend`, which reports success without opening
+    /// anything; this regression escaped exactly because no test covered
+    /// retry itself. The fixed behavior is one of two honest outcomes: a real
+    /// device opens, or the musician is told output is still unavailable.
+    #[test]
+    fn retry_without_memory_probes_hardware_never_the_silent_driver() -> anyhow::Result<()> {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let mut studio = Studio::new(crate::Score::load(&source, true)?);
+        studio.layout.audio_device_id = None;
+        studio.layout.audio_device_name = None;
+        studio.layout.audio_sample_rate = None;
+        studio.layout.audio_buffer_size = None;
+        retry(&mut studio);
+        assert!(
+            !studio.notice.contains("Silent driver"),
+            "a fresh-profile retry must never report success through the silent driver: {}",
+            studio.notice
+        );
+        assert!(
+            studio.notice.starts_with("Output still unavailable") || !studio.null,
+            "the honest outcome is a real device or an unavailable notice: {}",
+            studio.notice
         );
         Ok(())
     }

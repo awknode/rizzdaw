@@ -2,10 +2,19 @@
 .SYNOPSIS
   Build a native desktop release with its license notices (SPEC R-LIC-02).
   Requires cargo-about 0.9.3. Use -Offline only with a populated Cargo cache.
+
+.PACKAGING ARRANGEMENT (explicit, reproducible)
+  Every file in the output is produced by this script from the pinned source
+  tree — no manual post-package additions. In particular READ-ME-FIRST.md is
+  rendered here from scripts/package-readme.md with the revision, tree hash
+  and commit date of the packaged pin (never the wall-clock build date), so
+  rebuilding the same pin reproduces the same document byte-for-byte. The
+  strict release audit treats the file as intentional package content.
 #>
 [CmdletBinding()]
 param(
     [string]$Destination = 'target/package-rizzdaw',
+    [string]$Variant = 'evaluation',
     [switch]$Offline,
     [switch]$NoticesOnly
 )
@@ -75,6 +84,23 @@ try {
             throw 'Rune notices missing the full BSL-1.0 license text'
         }
         Copy-Item LICENSE-MIT,LICENSE-APACHE -Destination $tmp
+        # READ-ME-FIRST.md is intentional package content, rendered from the
+        # source-controlled template with the pin's own provenance. The commit
+        # date (not the build date) keeps the output reproducible per pin.
+        $readmeTemplate = Join-Path $root 'scripts/package-readme.md'
+        if (!(Test-Path -LiteralPath $readmeTemplate)) { throw 'Missing scripts/package-readme.md template' }
+        $readme = [IO.File]::ReadAllText($readmeTemplate, $utf8)
+        $revision = (& git rev-parse HEAD 2>$null)
+        $tree = (& git rev-parse 'HEAD^{tree}' 2>$null)
+        $commitDate = (& git show -s --format='%cI' HEAD 2>$null)
+        # The checkout-local branch name is deliberately not rendered: it
+        # differs between attached and detached worktrees for identical source,
+        # which broke byte-reproducibility across verifier checkouts. Revision,
+        # tree, commit date and variant already pin the build completely.
+        if (!$revision -or !$tree -or !$commitDate) { throw 'Cannot establish git provenance for READ-ME-FIRST.md' }
+        $readme = $readme.Replace('@REVISION@', $revision).Replace('@TREE@', $tree).Replace('@DATE@', $commitDate).Replace('@VARIANT@', $Variant)
+        if ($readme -match '@[A-Z]+@') { throw 'Unrendered placeholder remains in READ-ME-FIRST.md' }
+        [IO.File]::WriteAllText((Join-Path $tmp 'READ-ME-FIRST.md'), $readme, $utf8)
         # The independent verifier Release Engineering wrote for exactly this
         # package layout (pin 3610ffc5): root licenses, BSL-1.0 rows and full
         # text, and the Anomaly MIT attribution for every Rune workspace crate.

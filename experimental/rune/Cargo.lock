@@ -2909,6 +2909,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "cpal",
+ "directories",
  "hound",
  "midir",
  "midly",

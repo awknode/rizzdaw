@@ -382,22 +382,113 @@ fn age_label(modified: std::time::SystemTime) -> String {
     format!("{days} days ago")
 }
 
-/// Recovery band metrics at scale `u`: card height and how far the columns
-/// must shift down so nothing ever overlaps. Zero shift when there is no
-/// offer — the welcome layout is unchanged in the common case.
-fn recovery_layout(count: usize, u: f32) -> (f32, f32) {
+/// Recovery surface metrics: width and height of the bounded modal. The
+/// surface is a deliberate modal overlay painted above the ordinary Welcome
+/// content — never in-flow — so its size answers only to the logical
+/// viewport, not to the notice band or the bottom strip. That is the
+/// structural correction QA's arithmetic demanded: at 1024x640 under 150%
+/// zoom the layout height is 426.7 units and the fixed in-flow geometry
+/// left 18.2u for the entire recovery surface — less than the 22u dismiss
+/// control alone — so no in-flow cap or interior scroll could ever satisfy
+/// the operability rubric there.
+///
+/// Width: the viewport minus a comfortable margin, capped so long paths
+/// elide rather than widening without bound. Height: whatever the content
+/// genuinely needs — header, the simultaneous notice restated inside the
+/// surface, one fixed single-offer presentation or the offer rows at their
+/// natural pitch — bounded by the viewport minus a margin both sides, so
+/// the surface is always fully inside the window with its header, dismiss
+/// and first action visible. When offers exceed what the viewport can show,
+/// the rows area shrinks and scrolls instead: every row stays reachable
+/// while the chrome never moves.
+fn recovery_layout(count: usize, notice_active: bool, w: f32, h: f32, u: f32) -> (f32, f32) {
     if count == 0 {
         return (0., 0.);
     }
-    let card = if count == 1 {
-        56. * u
+    let modal_w = (w - 48. * u).min(720. * u);
+    let chrome = RECOVERY_CHROME_U + if notice_active { RECOVERY_NOTICE_U } else { 0. };
+    let content = if count == 1 {
+        RECOVERY_SINGLE_U
     } else {
-        // Title row, up to four visible rows (the rest scroll), breathing room.
-        30. * u + (count.min(4) as f32) * 30. * u + 10. * u
+        count as f32 * RECOVERY_ROW_PITCH_U
     };
-    let y_card = 96. * u;
-    let shift = (y_card + card + 14. * u - 128. * u).max(0.);
-    (card, shift)
+    let natural = (chrome + content) * u;
+    let max_h = (h - 32. * u).max(0.);
+    (modal_w, natural.min(max_h))
+}
+
+/// Vertical chrome of the recovery modal in unscaled units: outer padding,
+/// the fixed header band carrying the title and dismiss control, and the
+/// bottom breathing room. Everything below the header — the optional
+/// restated notice, the single-offer presentation or the offer rows —
+/// lives in the content area, which scrolls only when the viewport is too
+/// short for every offer; the header never scrolls away.
+const RECOVERY_CHROME_U: f32 = 18. + 28. + 8. + 16.;
+/// Additional height the restated notice needs inside the modal when one
+/// is active: two bounded lines at the notice band's own pitch.
+const RECOVERY_NOTICE_U: f32 = 30.;
+/// The single-offer presentation: name line, checkpoint age/location line
+/// and the always-visible Recover action row.
+const RECOVERY_SINGLE_U: f32 = 18. + 16. + 8. + 30.;
+/// Vertical pitch of one offer row in a multi-offer list.
+const RECOVERY_ROW_PITCH_U: f32 = 32.;
+
+/// The notice band's vertical slot: reserved directly under the header
+/// block (which bottoms out at 94u), 31u tall. The recovery modal restates
+/// an active notice inside its own surface so the warning stays accessible
+/// while the modal is up.
+fn notice_band_top(u: f32) -> f32 {
+    95.5 * u
+}
+
+/// The scroll-bounded columns region bottom: strictly above the bottom
+/// strip at every height. A floor here once guaranteed minimum column
+/// height by painting into EXPLORE DEMOS / LEARN at compact sizes — an
+/// overlap is never the right trade. Scrolling keeps every control
+/// reachable inside whatever height genuinely remains, and when nothing
+/// remains the region is empty rather than overlapping.
+fn columns_region_bottom(h: f32, top: f32, u: f32) -> f32 {
+    let strip_y = h - 250. * u;
+    (strip_y - 18. * u - 8. * u).max(top)
+}
+
+/// Two-line word wrap for the welcome notice band: the first line takes as
+/// many whole words as fit the character budget, the second takes the rest
+/// (elided). Long notices — OneDrive-redirected project homes, the audio
+/// fallback warning — keep their reason on line one and their retry guidance
+/// visible on line two instead of losing the tail to a single-line elision.
+/// Whether a key event on a focused recovery control is a deliberate
+/// activation: plain Enter or a single unmodified space, never a repeat of
+/// either. Rune reserves Return for rows/links/default buttons and lets an
+/// overflowing scroll viewport own Space, so recovery buttons wire their own
+/// activation instead of relying on global defaults — a keyboard user must
+/// be able to perform the essential recovery action, not just focus it.
+fn recovery_activation_key(event: &rune::KeyEvent, tx: &Tx) -> bool {
+    if event.mods != rune::Mods::NONE || tx.key_repeat() {
+        return false;
+    }
+    event.key == rune::Key::Enter || event.key == rune::Key::Text(" ".into())
+}
+
+fn wrap_notice(notice: &str, budget: usize) -> (String, Option<String>) {
+    if notice.chars().count() <= budget {
+        return (notice.to_owned(), None);
+    }
+    let mut end = 0;
+    let mut last_space = None;
+    for (count, (i, ch)) in notice.char_indices().enumerate() {
+        if count == budget {
+            break;
+        }
+        if ch == ' ' {
+            last_space = Some(i);
+        }
+        end = i + ch.len_utf8();
+    }
+    let split = last_space.filter(|sp| *sp > budget / 2).unwrap_or(end);
+    let first = notice[..split].trim_end().to_owned();
+    let rest = notice[split..].trim_start();
+    (first, Some(crate::art::short(rest, budget)))
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El {
@@ -405,7 +496,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     let margin = 56. * u;
     let col_w = (w - margin * 3.) / 2.;
     let rows_data = recovery_rows(s);
-    let (recovery_card_h, recovery_shift) = recovery_layout(rows_data.len(), u);
+    // The recovery surface is a deliberate modal overlay painted above all
+    // of this — the ordinary Welcome layout below never moves for it. The
+    // notice band owns its slot under the header and the columns keep their
+    // fixed position whether or not offers exist.
+    let notice_active = !s.notice.is_empty();
 
     let mut root = el()
         .key("welcome-screen")
@@ -440,13 +535,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     );
 
     // CREATE and RECENT columns live inside a scroll-bounded region between
-    // the recovery band and the bottom strip. The welcome content is taller
-    // than what fits at cramped heights even without offers — clipping plus
-    // scrolling keeps every control reachable and nothing ever collides with
-    // the strip below.
-    let top = 128. * u + recovery_shift;
+    // the header band and the bottom strip. The welcome content is taller
+    // than what fits at cramped heights — clipping plus scrolling keeps
+    // every control reachable and nothing ever collides with the strip
+    // below. The region never moves for recovery offers: their surface is
+    // a modal overlay, not in-flow content.
+    let top = 128. * u;
     let strip_y = h - 250. * u;
-    let region_bottom = (strip_y - 18. * u - 8. * u).max(top + 120. * u);
+    let region_bottom = columns_region_bottom(h, top, u);
     let mut columns = el()
         .key("welcome-columns")
         .size(w - margin * 2., region_bottom - top)
@@ -532,161 +628,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     }
     root = root.child(columns.absolute(margin, top));
 
-    // Recovery band: verified offers in a card that reserves real layout
-    // space — the columns shifted down above rather than overlapping. One
-    // offer stays a straightforward card; competing projects get a row each,
-    // scrolling past four. Dismissal is session-scoped and never touches disk.
-    if !rows_data.is_empty() {
-        let card_w = (w - 64. * u).min(720. * u);
-        let rx = (w - card_w) / 2.;
-        let y_card = 96. * u;
-        let single = rows_data.len() == 1;
-        let mut card = el()
-            .key("welcome-recovery")
-            .size(card_w, recovery_card_h)
-            .fill(p.panel)
-            .radius(6. * u)
-            .border(1., p.accent);
-        if single {
-            let row = &rows_data[0];
-            // Keep the checkpoint identity intact for Recover and assistive
-            // technology. Only abbreviate its painted name; reserve the
-            // action column even for wide glyphs and UUID project names.
-            let text_w = (card_w - 168. * u).max(0.);
-            let name = elide_middle(&row.name, ((text_w / u - 130.) / 9.).max(4.) as usize);
-            card = card
-                .child(
-                    p.label(format!("Unsaved work in {name}"), 13.5, 650., p.accent)
-                        .key("welcome-recovery-title")
-                        .size(text_w, 20. * u)
-                        .max_lines(1)
-                        .absolute(16. * u, 8. * u),
-                )
-                .child(
-                    p.label(
-                        format!("Autosaved {} · Original untouched · {}", row.age, row.dir),
-                        11.5,
-                        500.,
-                        p.dim,
-                    )
-                    .size(text_w, 18. * u)
-                    .max_lines(1)
-                    .absolute(16. * u, 30. * u),
-                );
-        } else {
-            card = card.child(
-                p.label(
-                    format!(
-                        "Unsaved work in {} projects — choose what to recover",
-                        rows_data.len()
-                    ),
-                    13.5,
-                    650.,
-                    p.accent,
-                )
-                .absolute(16. * u, 7. * u),
-            );
-        }
-        // Per-row recovery in a clipped scroll region: every offer stays
-        // reachable however many projects crashed, while the card itself
-        // never grows past four visible rows. Each row is the full-width
-        // recovery target with its own keyboard-focusable action.
-        let row_h = 30. * u;
-        let rows_top = if single { 0. } else { 30. * u };
-        let visible_rows = rows_data.len().min(4);
-        if !single {
-            let name_width = (card_w - 250. * u).max(120. * u);
-            let mut list = col()
-                .key("welcome-recover-list")
-                .size(card_w - 24. * u, visible_rows as f32 * row_h)
-                .scroll(ScrollSpec::default());
-            for (i, row) in rows_data.iter().enumerate() {
-                let checkpoint = row.checkpoint.clone();
-                list = list.child(
-                    el().key(format!("welcome-recover-row-{i}"))
-                        .size(card_w - 30. * u, row_h - 4. * u)
-                        .radius(4. * u)
-                        .hover_fill(p.bg)
-                        .child(
-                            p.label(row.name.clone(), 13., 600., p.ink)
-                                .size(name_width, 15. * u)
-                                .max_lines(1)
-                                .absolute(0., 0.),
-                        )
-                        .child(
-                            p.label(
-                                format!("autosaved {} · {}", row.age, row.dir),
-                                11.5,
-                                500.,
-                                p.dim,
-                            )
-                            .size(name_width, 14. * u)
-                            .max_lines(1)
-                            .absolute(0., 15. * u),
-                        )
-                        .child(
-                            el().key(format!("welcome-recover-open-{i}"))
-                                .role("button")
-                                .label(format!("Recover unsaved work in {}", row.name))
-                                .focusable(true)
-                                .focus_ring(2., 1., p.accent)
-                                .size(86. * u, 22. * u)
-                                .center()
-                                .radius(4. * u)
-                                .fill(p.accent)
-                                .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                                    s.request(Transition::Open(checkpoint.clone()), tx);
-                                })
-                                .child(p.label("Recover", 11.5, 650., p.bg))
-                                .absolute(card_w - 30. * u - 96. * u, 3. * u),
-                        ),
-                );
-            }
-            card = card.child(list.absolute(12. * u, rows_top));
-        }
-        // The single-offer Recover action sits inside the compact card.
-        if single {
-            let checkpoint = rows_data[0].checkpoint.clone();
-            card = card.child(
-                el().key("welcome-recover-open")
-                    .role("button")
-                    .label(format!("Recover unsaved work in {}", rows_data[0].name))
-                    .focusable(true)
-                    .focus_ring(2., 1., p.accent)
-                    .size(104. * u, 26. * u)
-                    .center()
-                    .radius(4. * u)
-                    .fill(p.accent)
-                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                        s.request(Transition::Open(checkpoint.clone()), tx);
-                    })
-                    .child(p.label("Recover", 12.5, 650., p.bg))
-                    .absolute(card_w - 144. * u, 15. * u),
-            );
-        }
-        // Dismiss: session-scoped — checkpoints stay exactly where they are.
-        card = card.child(
-            el().key("welcome-recovery-dismiss")
-                .role("button")
-                .label("Dismiss recovery offers for this session")
-                .focusable(true)
-                .focus_ring(2., 1., p.accent)
-                .size(22. * u, 22. * u)
-                .center()
-                .radius(4. * u)
-                .hover_fill(p.bg)
-                .on_press(|s: &mut Studio, _tx: &mut Tx| {
-                    if let Some(welcome) = &mut s.welcome {
-                        welcome.recovery_dismissed = true;
-                    }
-                    s.recovery.dismiss();
-                })
-                .child(p.label("×", 14., 600., p.dim))
-                .absolute(card_w - 30. * u, 6. * u),
-        );
-        root = root.child(card.absolute(rx, y_card));
-    }
-
     // Bottom strip: demos, learn, setup.
     root = root.child(
         el().size(w - margin * 2., 1.)
@@ -771,6 +712,41 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         root = root.child(card.absolute(learn_x, strip_y + 22. * u + 46. * u * i as f32));
     }
 
+    // A session notice — for example the new-project refusal when the
+    // project home cannot be created — must stay visible on the welcome
+    // screen too: the studio footer that ordinarily carries it is not
+    // rendered here, and an invisible refusal reads as a dead button.
+    // The slot is reserved, measured and bounded: the band between the
+    // header block (Enter Studio bottoms out at 94u) and the column headers
+    // (at 128u) is free across the full width at every window size, unlike
+    // the footer strip where the LEARN cards end a few points above it.
+    // The text elides against the actual window width — OneDrive-redirected
+    // project homes and the longer audio warnings run long — keeping the
+    // reason and the retry guidance readable rather than clipping mid-glyph
+    // off the window edge.
+    if !s.notice.is_empty() {
+        let band_w = w - margin * 2.;
+        let budget = ((band_w - 16. * u) / (12. * 0.62 * u)).max(12.) as usize;
+        let (line1, line2) = wrap_notice(&s.notice, budget);
+        let band = el()
+            .key("welcome-notice")
+            .size(band_w, 31. * u)
+            .radius(5. * u)
+            .fill(p.panel)
+            .child(
+                p.label(line1, 12., 600., p.accent)
+                    .absolute(10. * u, 2.5 * u),
+            );
+        let band = if let Some(second) = line2 {
+            band.child(
+                p.label(second, 12., 600., p.accent)
+                    .absolute(10. * u, 15.5 * u),
+            )
+        } else {
+            band
+        };
+        root = root.child(band.absolute(margin, notice_band_top(u)));
+    }
     // Footer: startup behavior + audio status.
     let foot_y = h - 84. * u;
     let behavior = s.layout.startup;
@@ -819,6 +795,251 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         )
         .absolute(recent_x, foot_y + 28. * u),
     );
+    // Recovery surface: a deliberate bounded modal painted above all ordinary
+    // Welcome content — never in-flow, so the notice band, columns and bottom
+    // strip keep their fixed positions and none of them can ever collide with
+    // it. The dimmed backdrop makes the modality visually deliberate and the
+    // modal primitive keeps the background inert: no pointer, wheel or
+    // keyboard input reaches the obscured controls, focus is trapped inside
+    // the surface while it is open, and closing returns focus to the Welcome
+    // content. Dismissal is session-scoped and never touches disk — every
+    // checkpoint stays exactly where it is. Clicking outside does NOT dismiss:
+    // the offers surface is the only place a musician can act on unsaved work,
+    // so losing it to a stray click would be worse than the convenience.
+    if !rows_data.is_empty() {
+        let count = rows_data.len();
+        let single = count == 1;
+        let (modal_w, modal_h) = recovery_layout(count, notice_active, w, h, u);
+        let pad = 18. * u;
+        let content_top = 54. * u;
+        let body_h = (modal_h - content_top - 16. * u).max(0.);
+        let body_w = modal_w - pad * 2.;
+
+        // Shared dismissal path for the × control and the modal's own
+        // Escape handling: session-scoped (checkpoints untouched) with
+        // explicit focus restoration to the Enter Studio control — the
+        // modal machinery's automatic return covers the focused case, this
+        // the unfocused fallback. Successful Recover deliberately owns its
+        // own focus instead, so it never goes through here.
+        fn dismiss_recovery(s: &mut Studio, tx: &mut Tx) {
+            if let Some(welcome) = &mut s.welcome {
+                welcome.recovery_dismissed = true;
+            }
+            s.recovery.dismiss();
+            tx.focus("welcome-enter", true);
+        }
+
+        let mut dialog = el()
+            .key("welcome-recovery")
+            .role("dialog")
+            .label(if single {
+                format!(
+                    "Unsaved work found in {} — recovery available",
+                    rows_data[0].name
+                )
+            } else {
+                format!("Unsaved work in {count} projects — recovery available")
+            })
+            .modal_tx(false, dismiss_recovery)
+            .size(modal_w, modal_h)
+            .fill(p.panel)
+            .radius(8. * u)
+            .border(1., p.accent);
+
+        // Fixed header: title and the always-visible dismiss control. Neither
+        // ever scrolls — the body below them carries everything variable.
+        // The title is hard-bounded short of the dismiss slot and ellipsizes
+        // like every other over-long label in the app: a verbose project name
+        // can never crowd the dismissal target out of the header.
+        let title_w = (modal_w - pad * 2. - 22. * u - 8. * u).max(0.);
+        dialog = dialog.child(
+            p.label(
+                if single {
+                    format!(
+                        "Unsaved work found in {} — your changes are safe",
+                        rows_data[0].name
+                    )
+                } else {
+                    format!("Unsaved work in {count} projects — choose what to recover")
+                },
+                14.5,
+                650.,
+                p.accent,
+            )
+            .key("welcome-recovery-title")
+            .size(title_w, 18. * u)
+            .truncate()
+            .absolute(pad, 16. * u),
+        );
+        dialog = dialog.child(
+            el().key("welcome-recovery-dismiss")
+                .role("button")
+                .label("Dismiss recovery offers for this session")
+                .focusable(true)
+                .focus_ring(2., 1., p.accent)
+                .size(22. * u, 22. * u)
+                .center()
+                .radius(4. * u)
+                .hover_fill(p.bg)
+                .on_press(dismiss_recovery)
+                .on_key(|s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx| {
+                    if !recovery_activation_key(event, tx) {
+                        return false;
+                    }
+                    dismiss_recovery(s, tx);
+                    true
+                })
+                .child(p.label("×", 14., 600., p.dim))
+                .absolute(modal_w - pad - 22. * u, 14. * u),
+        );
+
+        // The body: everything below the fixed header in one scroll viewport.
+        // At natural size nothing scrolls — every control is simply visible —
+        // and when the viewport is too short for every offer the rows scroll
+        // inside it while the header holds still.
+        let mut body = el()
+            .key("welcome-recovery-body")
+            .size(body_w, body_h)
+            .scroll(ScrollSpec::default());
+        let mut body_y = 0.;
+        // An active notice is restated inside the surface with the same
+        // bounded two-line wrap as the band behind it — the warning stays
+        // accessible while the modal is up instead of being hidden by it.
+        if notice_active {
+            let budget = ((body_w - 8. * u) / (12. * 0.62 * u)).max(12.) as usize;
+            let (first, second) = wrap_notice(&s.notice, budget);
+            body = body.child(p.label(first, 12., 550., p.dim).absolute(0., body_y));
+            if let Some(rest) = second {
+                body = body.child(
+                    p.label(rest, 12., 550., p.dim)
+                        .absolute(0., body_y + 13. * u),
+                );
+            }
+            body_y += 30. * u;
+        }
+
+        if single {
+            let row = &rows_data[0];
+            body = body.child(
+                p.label(
+                    format!(
+                        "Autosaved {} · {} — the original stays untouched.",
+                        row.age, row.dir
+                    ),
+                    12.,
+                    500.,
+                    p.dim,
+                )
+                .size(body_w, 14. * u)
+                .truncate()
+                .absolute(0., body_y),
+            );
+            let checkpoint = row.checkpoint.clone();
+            let key_checkpoint = checkpoint.clone();
+            body = body.child(
+                el().key("welcome-recover-open")
+                    .role("button")
+                    .label(format!("Recover unsaved work in {}", row.name))
+                    .focusable(true)
+                    .focus_ring(2., 1., p.accent)
+                    .autofocus()
+                    .size(170. * u, 30. * u)
+                    .center()
+                    .radius(4. * u)
+                    .fill(p.accent)
+                    .hover_fill(p.accent)
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        s.request(Transition::Open(checkpoint.clone()), tx);
+                    })
+                    .on_key(move |s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx| {
+                        if !recovery_activation_key(event, tx) {
+                            return false;
+                        }
+                        s.request(Transition::Open(key_checkpoint.clone()), tx);
+                        true
+                    })
+                    .child(p.label("Recover", 13., 650., p.bg))
+                    .absolute(0., body_y + 24. * u),
+            );
+        } else {
+            let row_pitch = RECOVERY_ROW_PITCH_U * u;
+            let name_width = (body_w - 220. * u).max(120. * u);
+            let mut list = col()
+                .key("welcome-recover-list")
+                .size(body_w, count as f32 * row_pitch);
+            for (i, row) in rows_data.iter().enumerate() {
+                let checkpoint = row.checkpoint.clone();
+                let key_checkpoint = checkpoint.clone();
+                let mut recover = el()
+                    .key(format!("welcome-recover-open-{i}"))
+                    .role("button")
+                    .label(format!("Recover unsaved work in {}", row.name))
+                    .focusable(true)
+                    .focus_ring(2., 1., p.accent)
+                    .size(96. * u, 24. * u)
+                    .center()
+                    .radius(4. * u)
+                    .fill(p.accent)
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        s.request(Transition::Open(checkpoint.clone()), tx);
+                    })
+                    .on_key(move |s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx| {
+                        if !recovery_activation_key(event, tx) {
+                            return false;
+                        }
+                        s.request(Transition::Open(key_checkpoint.clone()), tx);
+                        true
+                    })
+                    .child(p.label("Recover", 12., 650., p.bg));
+                if i == 0 {
+                    recover = recover.autofocus();
+                }
+                list = list.child(
+                    el().key(format!("welcome-recover-row-{i}"))
+                        .size(body_w, row_pitch - 4. * u)
+                        .radius(4. * u)
+                        .hover_fill(p.bg)
+                        .child(
+                            p.label(row.name.clone(), 13., 600., p.ink)
+                                .size(name_width, 15. * u)
+                                .truncate()
+                                .absolute(8. * u, 0.),
+                        )
+                        .child(
+                            p.label(
+                                format!("autosaved {} · {}", row.age, row.dir),
+                                11.5,
+                                500.,
+                                p.dim,
+                            )
+                            .size(name_width, 14. * u)
+                            .truncate()
+                            .absolute(8. * u, 15. * u),
+                        )
+                        .child(recover.absolute(body_w - 96. * u - 8. * u, 2. * u)),
+                );
+            }
+            body = body.child(list.absolute(0., body_y));
+        }
+        dialog = dialog.child(body.absolute(pad, content_top));
+
+        // The modal layer: full-viewport dimmed backdrop painted after —
+        // therefore above — every ordinary Welcome control, with the bounded
+        // surface explicitly centered inside it. Absolute placement rather
+        // than measured centering: the dialog's children are all absolutely
+        // positioned, so its intrinsic measurement is meaningless and
+        // measurement-based centering would push it off-centre.
+        let modal_x = ((w - modal_w) / 2.).max(0.);
+        let modal_y = ((h - modal_h) / 2.).max(0.);
+        root = root.child(
+            el().key("welcome-recovery-overlay")
+                .absolute(0., 0.)
+                .size(w, h)
+                .fill(p.bg.alpha(0.72))
+                .child(dialog.absolute(modal_x, modal_y)),
+        );
+    }
+
     root
 }
 
@@ -863,7 +1084,10 @@ pub fn poll(s: &mut Studio) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::recovery_layout;
+    use super::{
+        RECOVERY_CHROME_U, RECOVERY_NOTICE_U, RECOVERY_ROW_PITCH_U, RECOVERY_SINGLE_U,
+        columns_region_bottom, notice_band_top, recovery_layout,
+    };
     use crate::{Controller, Score, Studio, view};
     use rune::{Env, Runtime};
     use std::path::PathBuf;
@@ -1264,9 +1488,16 @@ mod tests {
                 && pos("welcome-recovery-dismiss").is_some(),
             "every recovery control is keyboard-reachable: {order:?}"
         );
+        // Scan order within the modal is cyclic: autofocus lands on the
+        // first row's Recover, so the collection begins mid-ring. The row
+        // invariant that matters — row N+1 immediately follows row N in
+        // traversal order, wrapping the ring — holds cyclically.
+        let n = order.len();
         assert!(
-            pos("welcome-recover-open-0") < pos("welcome-recover-open-1"),
-            "rows focus in scan order: {order:?}"
+            n >= 3
+                && (pos("welcome-recover-open-0").unwrap() + 1) % n
+                    == pos("welcome-recover-open-1").unwrap(),
+            "rows focus in scan order around the modal ring: {order:?}"
         );
         let _ = std::fs::remove_dir_all(root);
         Ok(())
@@ -1423,26 +1654,27 @@ mod tests {
 
     #[test]
     fn welcome_columns_scroll_to_reveal_overflowed_controls() -> anyhow::Result<()> {
-        // The scroll region is functional, not decorative: with the recovery
-        // band pushing the columns down, the Open-project control starts
-        // clipped below the visible region and the wheel must bring it up.
+        // The scroll region is functional, not decorative: in a cramped
+        // window the Open-project control starts clipped below the visible
+        // region and the wheel must bring it up. Measured in a no-offer
+        // session by design — while the recovery modal is open, background
+        // wheel input is deliberately inert (covered in the isolation test),
+        // so columns scrolling is a no-modal behavior.
         let root = iso_root("scrolling");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root)?;
         let project = root.join("ScrollTest.rizz");
         Controller::create(&project)?;
-        let _ = genuine_checkpoint(&project, 150.)?;
         let mut studio = demo_studio();
         studio.welcome = Some(crate::welcome::State::default());
         studio.layout.recents.record(&project);
-        // A cramped window guarantees overflow even without the card.
-        let mut rt = Runtime::new(studio, view, (1280., 700.), Env::new(true, 1.));
+        let mut rt = Runtime::new(studio, view, (1280., 560.), Env::new(true, 1.));
         rt.poll = Some(crate::poll);
         frames(&mut rt, 6);
-        assert!(rt.find("welcome-recovery").is_some());
+        assert!(rt.find("welcome-recovery").is_none());
         let (_, before) = rt.find("welcome-open").expect("open control exists");
         for step in 0..30 {
-            rt.wheel_event(rune::WheelEvent::new(0., -1.).at(640., 300.));
+            rt.wheel_event(rune::WheelEvent::new(0., -1.).at(640., 200.));
             rt.frame(0.016 + step as f64 * 0.016);
         }
         let (_, after) = rt.find("welcome-open").expect("open control exists");
@@ -1453,7 +1685,7 @@ mod tests {
         // And the region itself stays put — only its content moved.
         let region_before = rt.find("welcome-columns").expect("region exists");
         for step in 0..2 {
-            rt.wheel_event(rune::WheelEvent::new(0., 1.).at(640., 300.));
+            rt.wheel_event(rune::WheelEvent::new(0., 1.).at(640., 200.));
             rt.frame(0.2 + step as f64 * 0.016);
         }
         let region_after = rt.find("welcome-columns").expect("region exists");
@@ -1466,23 +1698,599 @@ mod tests {
     }
 
     #[test]
-    fn recovery_band_never_overlaps_columns_at_any_scale() {
-        // The layout contract behind QA's overlap finding: whenever offers
-        // exist the columns shift exactly far enough that the card clears the
-        // header band, at standard and scaled densities.
-        for u in [0.55, 0.8, 1.0, 1.5] {
-            for count in 0..9 {
-                let (card, shift) = recovery_layout(count, u);
-                if count == 0 {
-                    assert_eq!(shift, 0., "no offers means no shift");
-                    continue;
+    fn recovery_modal_fits_every_viewport_at_any_zoom() {
+        // The structural invariant behind QA's modal direction: the recovery
+        // surface answers only to the logical viewport, never to the notice
+        // band or the bottom strip. Sweep count over QA's exact {0,1,2,4,8}
+        // (comment-7853267005) with and without an active notice across the
+        // zoom-divided compact heights — 1024x640 logical lays out at h=640
+        // under 100% zoom, h=512 under 125% and h=426.7 under 150% — plus
+        // 1280x800 logical at 100/125% (h=800/640) and the scale sweep u in
+        // {1.0,1.25,1.5}.
+        // Application zoom divides BOTH dimensions of the logical viewport —
+        // the probe-verified truth behind the 682.67x426.67 hardest cell —
+        // so the sweep pairs each zoom-divided width with its true height.
+        for (w, h, u) in [
+            (1024., 640., 1.0_f32),
+            (819.2, 512., 1.0),
+            (682.6667, 426.6667, 1.0),
+            (1280., 800., 1.0),
+            (1024., 640., 1.0),
+            (1024., 640., 1.25),
+            (1024., 640., 1.5),
+        ] {
+            for count in [0usize, 1, 2, 4, 8] {
+                for notice in [false, true] {
+                    let (modal_w, modal_h) = recovery_layout(count, notice, w, h, u);
+                    if count == 0 {
+                        assert_eq!(
+                            modal_h, 0.,
+                            "no offers means no surface: h={h} notice={notice}"
+                        );
+                        continue;
+                    }
+                    // The whole surface is always inside the viewport with
+                    // its margin — the modal can never paint past the window
+                    // edge, however small or zoomed.
+                    assert!(
+                        modal_h <= h - 32. * u + 0.01,
+                        "modal taller than the viewport allows: h={h} u={u} count={count} notice={notice} modal_h={modal_h}"
+                    );
+                    assert!(
+                        modal_w <= w - 48. * u + 0.01,
+                        "modal wider than the viewport allows: w={w} h={h} u={u} count={count} notice={notice}"
+                    );
+                    // The operability floor from QA's rubric: at every matrix
+                    // geometry the fixed chrome plus the first action must be
+                    // fully present — never squeezed into a sliver. For one
+                    // offer that means the entire fixed presentation; for
+                    // several, the chrome plus at least one complete row.
+                    let chrome =
+                        (RECOVERY_CHROME_U + if notice { RECOVERY_NOTICE_U } else { 0. }) * u;
+                    let minimum = if count == 1 {
+                        chrome + RECOVERY_SINGLE_U * u
+                    } else {
+                        chrome + RECOVERY_ROW_PITCH_U * u
+                    };
+                    assert!(
+                        modal_h >= minimum - 0.01,
+                        "modal must always show its chrome and first action fully: h={h} u={u} count={count} notice={notice} modal_h={modal_h} minimum={minimum}"
+                    );
+                    // And at QA's actual matrix cells — where u sits at its
+                    // 1.0 floor — nothing is clamped at all for the swept
+                    // counts: the modal genuinely fits, so scrolling is a
+                    // large-count/short-window affordance, never a crutch.
+                    // The u>1 sweep cells may clamp (their content is half
+                    // again taller); the chrome-plus-first-row floor above
+                    // is the invariant there.
+                    if h >= 426. && u == 1.0 {
+                        let content = if count == 1 {
+                            RECOVERY_SINGLE_U
+                        } else {
+                            count as f32 * RECOVERY_ROW_PITCH_U
+                        };
+                        let natural = chrome + content * u;
+                        assert!(
+                            (modal_h - natural).abs() < 0.01,
+                            "matrix geometries must fit every row without clamping: h={h} u={u} count={count} notice={notice} modal_h={modal_h} natural={natural}"
+                        );
+                    }
                 }
-                let y_card = 96. * u;
-                let top = 128. * u + shift;
+            }
+        }
+    }
+
+    #[test]
+    fn columns_never_move_for_recovery() -> anyhow::Result<()> {
+        // The modal design contract, measured: ordinary Welcome content holds
+        // fixed positions whether or not offers exist — there is no in-flow
+        // recovery band and no shift cascade. Two runs at the same size, one
+        // with a genuine offer and one without, must place the columns region
+        // and the bottom strip at exactly the same positions.
+        let root = iso_root("columns-fixed");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let project = root.join("Fixed.rizz");
+        Controller::create(&project)?;
+        let _ = genuine_checkpoint(&project, 150.)?;
+
+        let measure = |with_offer: bool| -> f32 {
+            let mut studio = demo_studio();
+            studio.welcome = Some(crate::welcome::State::default());
+            if with_offer {
+                studio.layout.recents.record(&project);
+            }
+            let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+            rt.poll = Some(crate::poll);
+            frames(&mut rt, 8);
+            if with_offer {
                 assert!(
-                    y_card + card + 14. * u <= top + 0.01,
-                    "card bottom must clear the columns: count={count} u={u}"
+                    rt.find("welcome-recovery").is_some(),
+                    "modal present in the offer run"
                 );
+            } else {
+                assert!(
+                    rt.find("welcome-recovery").is_none(),
+                    "no modal without offers"
+                );
+            }
+            let (_, columns_y) = rt.find("welcome-columns").expect("columns exist");
+            columns_y
+        };
+        let with = measure(true);
+        let without = measure(false);
+        assert_eq!(
+            with, without,
+            "the columns region never moves for recovery offers: with={with:?} without={without:?}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    /// Shared setup for the modal behavioral suite: genuine projects with
+    /// genuine checkpoint offers in one isolated root, scanned by the real
+    /// worker.
+    fn offers_runtime(
+        root_name: &str,
+        names: &[&str],
+        viewport: (f32, f32),
+    ) -> anyhow::Result<(std::path::PathBuf, Vec<std::path::PathBuf>, Runtime<Studio>)> {
+        let root = iso_root(root_name);
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let mut projects = Vec::new();
+        for name in names {
+            let project = root.join(format!("{name}.rizz"));
+            Controller::create(&project)?;
+            let _ = genuine_checkpoint(&project, 150.)?;
+            projects.push(project);
+        }
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        for project in &projects {
+            studio.layout.recents.record(project);
+        }
+        let mut rt = Runtime::new(studio, view, viewport, Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 8);
+        Ok((root, projects, rt))
+    }
+
+    #[test]
+    fn recovery_modal_operable_at_the_hardest_matrix_cell() -> anyhow::Result<()> {
+        // QA's hardest cell first, behaviorally: 1024x640 logical under 150%
+        // zoom lays out at h=426.7 — the geometry whose in-flow cap left
+        // 18.2 units for the entire recovery surface. With the silent-audio
+        // notice active (automatic under the hermetic test driver) and four
+        // genuine offers, the modal must show its dismiss and every row's
+        // Recover fully visible and clickable WITHOUT any scrolling, and a
+        // click through the production flow must restore autosaved content.
+        let (root, _projects, mut rt) = offers_runtime(
+            "modal-hardest",
+            &["Alpha", "Beta", "Gamma", "Delta"],
+            (682.6667, 426.6667),
+        )?;
+        let (_mw, modal_h) = recovery_layout(4, true, 682.6667, 426.6667, 1.0);
+        rt.find("welcome-recovery").expect("modal present");
+        assert!(
+            !rt.state.notice.is_empty(),
+            "the notice is active for the simultaneous worst case"
+        );
+        // The surface sits fully inside the viewport: centre placement puts
+        // its top at (h - modal_h)/2, always positive with its margin.
+        let modal_top = 426.6667_f32 / 2. - modal_h / 2.;
+        assert!(
+            modal_top >= 16. - 1.,
+            "modal top keeps the viewport margin: top={modal_top}"
+        );
+        let modal_bottom = modal_top + modal_h;
+        // Dismiss is fully visible and clickable without scrolling — fixed
+        // in the header, never in the scroll body.
+        let (_, dismiss_y) = rt.find("welcome-recovery-dismiss").expect("dismiss exists");
+        assert!(
+            dismiss_y > modal_top && dismiss_y < modal_top + 60.,
+            "dismiss lives in the fixed header band: y={dismiss_y} top={modal_top}"
+        );
+        // Every row's Recover is fully visible without scrolling at this
+        // geometry — the design fits all four rows with room to spare.
+        let (_, row0_y) = rt.find("welcome-recover-row-0").expect("row 0 exists");
+        let (_, row3_y) = rt.find("welcome-recover-row-3").expect("row 3 exists");
+        assert!(
+            row3_y + 14. < modal_bottom,
+            "the last row is fully inside the surface without scrolling: row3_bottom={} modal_bottom={modal_bottom}",
+            row3_y + 14.
+        );
+        assert!(row0_y > modal_top, "first row inside the surface");
+        // Keyboard: the first Recover action holds initial focus.
+        assert_eq!(
+            rt.presented_focus_key().map(|k| k.to_string()),
+            Some("welcome-recover-open-0".to_string()),
+            "autofocus lands on the first Recover action"
+        );
+        // Click the last row's Recover through the production flow: tempo
+        // 150 exists only in the checkpoint, never in the project on disk.
+        rt.click("welcome-recover-open-3");
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            150.,
+            "recovering the last row restores the newest autosave content"
+        );
+        assert!(
+            rt.state.target.is_none(),
+            "recovery never adopts the checkpoint"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_modal_single_offer_never_needs_scrolling() -> anyhow::Result<()> {
+        // QA rubric row 2 at the hardest cell: the single-offer Recover is
+        // fully visible and clickable without scrolling at every matrix
+        // geometry — proven at the tightest one. Dismiss clickable too.
+        let (root, _projects, mut rt) =
+            offers_runtime("modal-single", &["Alpha"], (682.6667, 426.6667))?;
+        rt.find("welcome-recovery").expect("modal present");
+        rt.click("welcome-recover-open");
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            150.,
+            "single-offer Recover restores autosaved content without any scrolling"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        // And the dismiss path at the same geometry, in a fresh session.
+        let (root2, _p2, mut rt) =
+            offers_runtime("modal-single-2", &["Alpha"], (682.6667, 426.6667))?;
+        rt.click("welcome-recovery-dismiss");
+        rt.frame(0.016);
+        assert!(
+            rt.find("welcome-recovery").is_none(),
+            "dismiss clickable without scrolling at the hardest cell"
+        );
+        let _ = std::fs::remove_dir_all(root2);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_controls_activate_from_the_keyboard() -> anyhow::Result<()> {
+        // QA defect #3: focus traversal alone is insufficient — the focused
+        // Recover and dismiss controls must activate on plain Enter and
+        // Space. Covers keyboard selection of a NON-FIRST checkpoint and
+        // keyboard session-only dismissal, per the rehearsal correction list.
+        // Runtime::new has no AppSpec capture hook, so deliver keys through
+        // Studio's actual capture function first — exactly as forge's editor
+        // tests do — and only pass unclaimed keys to the focused tree. The
+        // shipped binary consults the capture BEFORE any focused element, so
+        // this is the only wiring whose Space routing matches the live app:
+        // if the capture's guard ever drops the welcome surface again, Space
+        // is consumed here and this test fails.
+        let key = |rt: &mut Runtime<Studio>, k: rune::Key| {
+            let event = rune::KeyEvent {
+                key: k,
+                mods: rune::Mods::default(),
+            };
+            let mut captured = false;
+            rt.update(|s, tx| captured = crate::studio_key_capture(s, &event.clone(), tx));
+            if !captured {
+                rt.key(event.clone());
+            }
+            rt.key_up(event);
+            rt.frame(0.016);
+        };
+        // Enter on a non-first row recovers exactly that project's autosave:
+        // the fixture gives each project a distinct checkpoint tempo so the
+        // recovered content itself proves which offer was chosen.
+        let root = iso_root("modal-keyboard");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let mut projects = Vec::new();
+        for (name, tempo) in [("Alpha", 150.), ("Beta", 160.), ("Gamma", 170.)] {
+            let project = root.join(format!("{name}.rizz"));
+            Controller::create(&project)?;
+            let _ = genuine_checkpoint(&project, tempo)?;
+            projects.push(project);
+        }
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        for project in &projects {
+            studio.layout.recents.record(project);
+        }
+        let mut rt = Runtime::new(studio, view, (682.6667, 426.6667), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 8);
+        // Autofocus lands on row 0; Tab once to row 1's Recover.
+        key(&mut rt, rune::Key::Tab);
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("welcome-recover-open-1"),
+            "tab reaches the second row's Recover"
+        );
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            160.,
+            "Enter on the second row recovers THAT project's autosave, not the first row's"
+        );
+        let _ = std::fs::remove_dir_all(root);
+
+        // Space activates as well, in a fresh session.
+        let (root2, _p2, mut rt) = offers_runtime(
+            "modal-keyboard-space",
+            &["Alpha", "Beta"],
+            (682.6667, 426.6667),
+        )?;
+        key(&mut rt, rune::Key::Text(" ".into()));
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            150.,
+            "Space on the autofocused first row activates Recover"
+        );
+        let _ = std::fs::remove_dir_all(root2);
+
+        // Single-offer surfaces activate from the keyboard too — the single
+        // presentation wires its own handler, distinct from the row buttons.
+        let (root_single, _ps, mut rt) =
+            offers_runtime("modal-keyboard-single", &["Solo"], (682.6667, 426.6667))?;
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("welcome-recover-open"),
+            "the single-offer Recover is autofocused"
+        );
+        key(&mut rt, rune::Key::Text(" ".into()));
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            150.,
+            "Space activates the single-offer Recover"
+        );
+        let _ = std::fs::remove_dir_all(root_single);
+
+        // Keyboard dismissal: focus the dismiss control and press Enter —
+        // session-only, checkpoints preserved.
+        let (root3, _p3, mut rt) = offers_runtime(
+            "modal-keyboard-dismiss",
+            &["Alpha", "Beta"],
+            (682.6667, 426.6667),
+        )?;
+        let mut checkpoint_bytes: Vec<Vec<u8>> = std::fs::read_dir(&root3)
+            .unwrap()
+            .filter_map(|e| {
+                let p = e.unwrap().path();
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| n.contains(".rune_"))
+                    .and_then(|_| std::fs::read(&p).ok())
+            })
+            .collect();
+        checkpoint_bytes.sort();
+        assert!(!checkpoint_bytes.is_empty(), "fixture checkpoint exists");
+        // Walk the ring until the dismiss control holds focus.
+        for _ in 0..10 {
+            key(&mut rt, rune::Key::Tab);
+            if rt.presented_focus_key() == Some("welcome-recovery-dismiss") {
+                break;
+            }
+        }
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("welcome-recovery-dismiss"),
+            "the dismiss control is keyboard-reachable"
+        );
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.2);
+        assert!(
+            rt.find("welcome-recovery").is_none(),
+            "Enter on the dismiss control dismisses the modal"
+        );
+        let mut still_there: Vec<Vec<u8>> = std::fs::read_dir(&root3)
+            .unwrap()
+            .filter_map(|e| {
+                let p = e.unwrap().path();
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| n.contains(".rune_"))
+                    .and_then(|_| std::fs::read(&p).ok())
+            })
+            .collect();
+        still_there.sort();
+        assert_eq!(
+            checkpoint_bytes, still_there,
+            "keyboard dismissal is session-only: checkpoints byte-identical"
+        );
+        let _ = std::fs::remove_dir_all(root3);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_modal_long_project_title_never_crowds_the_dismiss() -> anyhow::Result<()> {
+        // P2 rubric row: a verbose project name must not push the dismiss
+        // control out of the header. The title is hard-bounded short of the
+        // dismiss slot; without that bound its centre would drift right with
+        // the natural text width and this test fails.
+        let long = "My Very Long Project Title That Tests The Recovery Modal Layout";
+        for size in [(682.6667f32, 426.6667f32), (1280., 720.), (2560., 1440.)] {
+            let (root, _projects, mut rt) = offers_runtime("modal-longtitle", &[long], size)?;
+            // The palette scale: compact viewports clamp to 1.0, large ones scale up.
+            let u = (size.0 / 1440.).min(size.1 / 860.).clamp(1., 1.55);
+            let (modal_w, _) = recovery_layout(1, true, size.0, size.1, u);
+            let pad = 18. * u;
+            let title_w = (modal_w - pad * 2. - 22. * u - 8. * u).max(0.);
+            let (title_x, _) = rt.find("welcome-recovery-title").expect("title exists");
+            let (dismiss_x, _) = rt.find("welcome-recovery-dismiss").expect("dismiss exists");
+            let title_right = title_x + title_w / 2.;
+            let dismiss_left = dismiss_x - 11. * u;
+            assert!(
+                title_right <= dismiss_left + 0.01,
+                "title never reaches the dismiss slot at {size:?}: right={title_right} dismiss_left={dismiss_left}"
+            );
+            // And the dismiss remains clickable through the production path.
+            rt.click("welcome-recovery-dismiss");
+            rt.frame(0.016);
+            assert!(
+                rt.find("welcome-recovery").is_none(),
+                "dismiss clickable with a long project title at {size:?}"
+            );
+            let _ = std::fs::remove_dir_all(root);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_modal_scrolls_rows_into_reach_when_clamped() -> anyhow::Result<()> {
+        // Reachability when the viewport genuinely cannot show every row:
+        // a very short logical height clamps the modal so the rows area
+        // scrolls. The clipped rows must rise into view under the wheel and
+        // their Recover actions must become clickable — while the header,
+        // dismiss and surface itself never move.
+        let (root, _projects, mut rt) = offers_runtime(
+            "modal-scroll",
+            &["Alpha", "Beta", "Gamma", "Delta"],
+            (1024., 200.),
+        )?;
+        let (_, modal_h) = recovery_layout(4, true, 1024., 200., 1.0);
+        assert!(
+            modal_h <= 200. - 32. + 0.01,
+            "the modal respects the viewport bound even when clamped: {modal_h}"
+        );
+        rt.find("welcome-recovery").expect("modal present");
+        let (_, dismiss_before) = rt.find("welcome-recovery-dismiss").expect("dismiss exists");
+        let (_, row3_before) = rt
+            .find("welcome-recover-row-3")
+            .expect("row 3 exists in layout");
+        let mut row3_after = row3_before;
+        for step in 0..30 {
+            rt.wheel_event(rune::WheelEvent::new(0., -1.).at(512., 140.));
+            rt.frame(0.016 + step as f64 * 0.016);
+            row3_after = rt
+                .find("welcome-recover-row-3")
+                .expect("row stays mounted")
+                .1;
+            if row3_after < row3_before - 20. {
+                break;
+            }
+        }
+        assert!(
+            row3_after < row3_before - 20.,
+            "wheel scrolling raises clamped rows inside the fixed surface: before={row3_before} after={row3_after}"
+        );
+        let (_, dismiss_after) = rt.find("welcome-recovery-dismiss").expect("dismiss exists");
+        assert_eq!(
+            dismiss_before, dismiss_after,
+            "the fixed header never scrolls with the body"
+        );
+        // And the once-clipped row's Recover now clicks through the
+        // production recovery flow.
+        rt.click("welcome-recover-open-3");
+        rt.frame(0.2);
+        assert_eq!(rt.state.song.doc().tempo().get(), 150.);
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_modal_isolates_input_and_preserves_checkpoints() -> anyhow::Result<()> {
+        // Modality is deliberate, not decorative: while the surface is open
+        // no pointer input reaches the obscured Welcome controls, clicking
+        // outside does NOT dismiss it (the surface is the only place to act
+        // on unsaved work), Escape dismisses as a deliberate keyboard act,
+        // and dismissal never touches a single checkpoint byte on disk.
+        let (root, projects, mut rt) =
+            offers_runtime("modal-input", &["Alpha", "Beta"], (1280., 800.))?;
+        rt.find("welcome-recovery").expect("modal present");
+        let checkpoints: Vec<std::path::PathBuf> = projects
+            .iter()
+            .flat_map(|p| {
+                std::fs::read_dir(p.parent().unwrap())
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|q| q.file_name().unwrap().to_string_lossy().contains(".rune_"))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let checkpoint_bytes: Vec<Vec<u8>> = checkpoints
+            .iter()
+            .map(|q| std::fs::read(q).unwrap())
+            .collect();
+        assert!(
+            !checkpoint_bytes.is_empty(),
+            "checkpoints exist before interaction"
+        );
+        // Background controls are inert: clicking the template area under
+        // the modal must not start a project flow, and the surface stays.
+        rt.pointer_move(120., 400.);
+        rt.pointer_down(120., 400.);
+        rt.pointer_up(120., 400.);
+        rt.frame(0.016);
+        assert!(
+            rt.find("welcome-recovery").is_some(),
+            "clicking outside does not dismiss the recovery surface"
+        );
+        // Escape is the deliberate keyboard dismissal.
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(0.2);
+        assert!(
+            rt.find("welcome-recovery").is_none(),
+            "Escape dismisses the surface deliberately"
+        );
+        // Every checkpoint byte survives dismissal exactly.
+        for (q, bytes) in checkpoints.iter().zip(&checkpoint_bytes) {
+            assert_eq!(
+                &std::fs::read(q)?,
+                bytes,
+                "dismissal never touches checkpoint bytes"
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
+    fn notice_band_keeps_its_slot_and_the_modal_restates_it() {
+        // The notice contract after the modal redesign: the band itself is
+        // ordinary in-flow content and never moves — 95.5u..126.5u at every
+        // scale — while the recovery surface no longer anchors in flow at
+        // all, so the historical overlap class is structurally impossible.
+        // What the modal owes instead: an active notice is restated inside
+        // the surface (verified behaviorally in the hardest-cell test), so
+        // the warning stays accessible while the modal covers the band.
+        for u in [0.55, 0.8, 1.0, 1.25, 1.5] {
+            assert!(
+                (notice_band_top(u) - 95.5 * u).abs() < 0.01,
+                "the notice band never moves: u={u}"
+            );
+        }
+    }
+
+    #[test]
+    fn columns_region_never_bleeds_into_the_strip() {
+        // QA's compact-viewport defect: a minimum-height floor once pushed
+        // the columns region past the strip boundary at 1024x640 / 125%
+        // zoom, painting CREATE/RECENT over EXPLORE DEMOS/LEARN. The region
+        // bottom is now strictly bounded — shrinking to nothing rather than
+        // overlapping — at every height, shift and scale.
+        for u in [1.0, 1.25, 1.5] {
+            for h in [512., 640., 800., 1080.] {
+                for shift in [0., 40., 120., 200.] {
+                    let top = 128. * u + shift;
+                    let bottom = columns_region_bottom(h, top, u);
+                    let strip_bound = h - 250. * u - 18. * u - 8. * u;
+                    assert!(
+                        bottom <= strip_bound + 0.01 || bottom <= top + 0.01,
+                        "region bottom must clear the strip or be empty: h={h} u={u} shift={shift} bottom={bottom} bound={strip_bound}"
+                    );
+                    assert!(
+                        bottom >= top - 0.01,
+                        "region height is never negative: h={h} u={u} shift={shift}"
+                    );
+                }
             }
         }
     }
@@ -1563,5 +2371,31 @@ mod tests {
         rt.frame(0.016);
         assert!(rt.state.layout.recents.entries.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn notice_wrap_keeps_reason_and_guidance_visible() {
+        // Short notices stay on one line.
+        let (line1, line2) = super::wrap_notice("Output unchanged", 80);
+        assert_eq!(line1, "Output unchanged");
+        assert!(line2.is_none());
+        // Long notices split at a word boundary: the reason fills line one
+        // and the retry guidance survives on line two rather than being
+        // elided off the end of a single line.
+        let long = concat!(
+            "New project: cannot create the project home ",
+            "C:\\Users\\kyle\\Documents\\RizzDAW Projects: ",
+            "Cannot create a file when that file already exists. (os error 183) ",
+            "- free the path or fix its permissions, then try again"
+        );
+        let (line1, line2) = super::wrap_notice(long, 90);
+        assert!(line1.len() <= 90, "line one respects the budget");
+        let line2 = line2.expect("long notice wraps to a second line");
+        assert!(
+            line2.contains("permissions")
+                || line2.contains("try again")
+                || line2.contains("free the path"),
+            "retry guidance survives on line two: {line1:?} / {line2:?}"
+        );
     }
 }

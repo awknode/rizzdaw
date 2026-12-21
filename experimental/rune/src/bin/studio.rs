@@ -155,6 +155,7 @@ pub struct Studio {
     typing: typing::State,
     page: Page,
     prompt: Option<Transition>,
+    ui_zoom: f32,
     allow_close: bool,
     frame: Option<rizzdaw_rune::controller::Telemetry>,
     song: Score,
@@ -185,6 +186,13 @@ pub struct Studio {
     meter_width: Cell<f32>,
     lost: bool,
     null: bool,
+    /// The silent driver was chosen deliberately this session (Settings ->
+    /// Use silent driver), as opposed to the automatic null fallback a
+    /// missing or failing device produces. Session-only like the silence
+    /// itself: intentional null suppresses every hardware reapply, automatic
+    /// null never does. The two must never be confused — an automatic
+    /// fallback that acted intentional would strand the musician in silence.
+    null_explicit: bool,
     pending: u8,
     notice: String,
     /// Startup welcome hub; replaces the studio chrome until entered.
@@ -201,17 +209,44 @@ pub struct Studio {
 /// timestamped name so nothing ever collides or needs overwriting. The file
 /// is created by the ordinary `Controller::create` path, which means Ctrl+S
 /// and autosave work from the first second — no untitled-project limbo.
-fn blank_project_path() -> PathBuf {
-    let docs = if cfg!(windows) {
-        std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents"))
-    } else {
-        std::env::var_os("HOME").map(|p| PathBuf::from(p).join("Documents"))
-    };
-    let base = docs
+/// The musician's project home: Documents\RizzDAW Projects where the
+/// platform has a Documents folder, the app-data directory otherwise. New
+/// projects default here — never beside the bundled demo inside the install
+/// tree, which is read-only in real deployments and is nobody's project home.
+pub(crate) fn projects_dir() -> PathBuf {
+    // Tests must be hermetic: never create directories inside the real
+    // Documents folder, exactly as Studio::new never loads the real layout.
+    if cfg!(test) {
+        return std::env::temp_dir()
+            .join("rizzdaw-test-projects")
+            .join("RizzDAW Projects");
+    }
+    documents_dir()
         .unwrap_or_else(|| link::AppPaths::local().local.clone())
-        .join("RizzDAW Projects");
+        .join("RizzDAW Projects")
+}
+
+/// The musician's real Documents folder on Windows. `directories`' user-dirs
+/// resolution goes through SHGetKnownFolderPath(FOLDERID_Documents), which
+/// follows OneDrive Known Folder Move redirection — USERPROFILE\Documents is
+/// simply wrong whenever the folder has been redirected, and projects would
+/// land in a phantom directory the musician never sees. When the platform has
+/// no Documents folder at all the caller falls back to the app-data directory.
+fn documents_dir() -> Option<PathBuf> {
+    // One always-compiled function, no platform split: `directories` resolves
+    // Documents through the platform's own mechanism everywhere — on Windows
+    // SHGetKnownFolderPath (following OneDrive redirection), on Linux the
+    // xdg-user-dirs configuration. There is deliberately no USERPROFILE or
+    // HOME fallback: those guesses construct a phantom Documents folder
+    // whenever the real one is redirected, silently splitting the musician's
+    // projects across two locations. An unresolvable Documents folder is an
+    // honest None, and the caller falls back to the app-data directory.
+    directories::UserDirs::new().and_then(|dirs| dirs.document_dir().map(PathBuf::from))
+}
+
+fn blank_project_path() -> PathBuf {
     let stamp = rizz_persist::autosave::format_utc_compact(std::time::SystemTime::now());
-    base.join(format!("New Project {stamp}.rizz"))
+    projects_dir().join(format!("New Project {stamp}.rizz"))
 }
 
 /// Apply the pending template (if any) through the public edit API and save
@@ -297,6 +332,57 @@ fn adoptable_source(path: &std::path::Path) -> bool {
     meta.is_file() && !meta.file_type().is_symlink()
 }
 
+/// Reopen the musician's remembered hardware output. Boot always opens the
+/// system default first; when Settings persisted a deliberate
+/// device/rate/buffer choice, reapply it here. A missing device leaves the
+/// already-running default untouched (replace_output stages before swapping)
+/// and explains itself — the safe fallback is a working output, never
+/// silence. Three explicit states suppress the reapply: the env-forced null
+/// driver (RIZZ_AUDIO=0), the deliberately chosen silent driver, and the
+/// absence of any memory. Automatic null fallback does NOT suppress it —
+/// that silence is an accident to recover from, not a choice to honor.
+///
+/// This runs at process boot and after session rebuilds, never inside
+/// Studio::new itself: the constructor loads layout.json from disk, which a
+/// project transition must not re-read — the live, possibly unflushed memory
+/// carried across the rebuild is the only correct source.
+pub(crate) fn reapply_remembered_output(s: &mut Studio) {
+    // No cfg!(test) clause here on purpose: the reapply is inert in tests
+    // anyway because test layouts are hermetic and carry no memory, and the
+    // clause would make the suppression logic itself untestable.
+    let env_null = std::env::var("RIZZ_AUDIO").as_deref() == Ok("0");
+    if env_null || s.null_explicit {
+        return;
+    }
+    let remembered = s.layout.audio_device_id.is_some()
+        || s.layout.audio_device_name.is_some()
+        || s.layout.audio_sample_rate.is_some()
+        || s.layout.audio_buffer_size.is_some();
+    if !remembered {
+        return;
+    }
+    let request = rizz_audio_io::AudioSettings {
+        device_id: s.layout.audio_device_id.clone(),
+        device_name: s.layout.audio_device_name.clone(),
+        sample_rate: s.layout.audio_sample_rate,
+        buffer_size: s.layout.audio_buffer_size,
+    };
+    if let Err(e) = s.song.ctl.configure_output(Some(request)) {
+        s.notice = if s.null {
+            format!(
+                "Remembered audio output unavailable ({e:#}) — playback is silent; open Settings to retry or choose another device"
+            )
+        } else {
+            format!(
+                "Remembered audio output unavailable ({e:#}) — using the system default; open Settings to retry or choose another device"
+            )
+        };
+        return;
+    }
+    s.lost = false;
+    s.null = s.song.ctl.telemetry().null_audio;
+}
+
 impl Studio {
     fn new(mut song: Score) -> Self {
         let null = song.ctl.telemetry().null_audio;
@@ -325,6 +411,14 @@ impl Studio {
             .first()
             .and_then(|t| t.clips().get(clip))
             .map_or(0, |c| c.start().get());
+        // Interface density (UI zoom): a launch-time RIZZ_UI_ZOOM override when
+        // present, else the persisted preference, else the standard density.
+        let ui_zoom = std::env::var("RIZZ_UI_ZOOM")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|k| k.is_finite() && *k > 0.0)
+            .or(layout.ui_zoom)
+            .map_or(1.0, |k| k.clamp(0.5, 2.5));
         let mut s = Self {
             dock: Default::default(),
             paths,
@@ -359,6 +453,7 @@ impl Studio {
             typing: Default::default(),
             page: Page::Arrange,
             prompt: None,
+            ui_zoom,
             allow_close: false,
             frame: None,
             song,
@@ -385,6 +480,7 @@ impl Studio {
             meter_width: Cell::default(),
             lost: false,
             null,
+            null_explicit: false,
             pending: 0,
             notice: String::new(),
             welcome: None,
@@ -402,9 +498,12 @@ impl Studio {
         } else {
             None
         };
+        // The settings panel's pending selection starts from the remembered
+        // output, so the panel reflects reality before the first Refresh.
+        s.settings.seed_request(&s.layout);
         // First-launch guidance: the silent driver otherwise surfaces only as
         // a cryptic footer token. Device loss mid-session has its own notice.
-        if s.null {
+        if s.null && s.notice.is_empty() {
             s.notice =
                 "No audio output device · playback is silent — open Settings to choose a device"
                     .into();
@@ -828,6 +927,7 @@ fn zone_spring() -> rune::Spring {
 }
 
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    cx.zoom(s.ui_zoom);
     if s.settings.reduced {
         cx.reduced_motion(true);
     }
@@ -1177,6 +1277,10 @@ pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mu
         || s.dock.modal()
         || s.menus.is_open()
         || s.menus.access_keys_active()
+        // The Welcome screen is not a transport surface at all: while it is
+        // up, Space belongs to its focused controls (the recovery modal's
+        // Recover/dismiss in particular), never to transport.
+        || s.welcome.is_some()
     {
         return false;
     }
@@ -1300,6 +1404,10 @@ fn main() -> anyhow::Result<()> {
         }
         Err(e) => return Err(e),
     };
+    // Process boot is one of the two places the remembered output is
+    // reapplied (the session rebuild is the other); the constructor itself
+    // never does it — see reapply_remembered_output.
+    reapply_remembered_output(&mut state);
     // A fresh blank/template project is configured through the public edit
     // API and saved before the first frame, so the musician never sees a
     // dirty half-built session.
@@ -1579,4 +1687,61 @@ fn main() -> anyhow::Result<()> {
     }
     app.run();
     Ok(())
+}
+
+#[cfg(test)]
+mod boot_memory_tests {
+    use super::*;
+
+    fn studio_with_memory() -> Studio {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let mut s = Studio::new(Score::load(&source, true).expect("example project loads"));
+        s.layout.audio_device_id = Some("{00000000-0000-0000-0000-000000000000}.bogus".into());
+        s.layout.audio_device_name = Some("Ghost USB DAC ZZ9".into());
+        s.layout.audio_sample_rate = Some(96000);
+        s.layout.audio_buffer_size = Some(256);
+        s
+    }
+
+    #[test]
+    fn reapply_never_touches_hardware_when_explicitly_silent() {
+        // Deliberate silence is a choice: no transient hardware open, no
+        // probing, no failure notice — the reapply simply does not run.
+        let mut s = studio_with_memory();
+        s.null_explicit = true;
+        s.notice.clear();
+        reapply_remembered_output(&mut s);
+        assert!(
+            s.notice.is_empty(),
+            "explicit silence suppresses the reapply entirely: {}",
+            s.notice
+        );
+    }
+
+    #[test]
+    fn reapply_still_retries_when_null_is_automatic() {
+        // Automatic null fallback is an accident, not a choice: the
+        // remembered device is retried (and here fails, because the planted
+        // device does not exist — proving the attempt really ran).
+        let mut s = studio_with_memory();
+        s.null_explicit = false;
+        s.notice.clear();
+        reapply_remembered_output(&mut s);
+        assert!(
+            s.notice.contains("Remembered audio output unavailable"),
+            "automatic null must not suppress the retry: {}",
+            s.notice
+        );
+    }
+
+    #[test]
+    fn reapply_is_inert_without_memory() {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let mut s = Studio::new(Score::load(&source, true).expect("example project loads"));
+        s.notice.clear();
+        reapply_remembered_output(&mut s);
+        assert!(s.notice.is_empty(), "no memory, no reapply: {}", s.notice);
+    }
 }

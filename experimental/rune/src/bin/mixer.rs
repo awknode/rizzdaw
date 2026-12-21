@@ -23,7 +23,7 @@ fn main() -> Result<()> {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../examples/night-market/Night Market.rizz.json")
         });
-    let null = env::var("RIZZ_AUDIO").as_deref() != Ok("1");
+    let null = cfg!(test) || env::var("RIZZ_AUDIO").as_deref() == Ok("0");
     let ctl = Controller::open(&path, null)
         .with_context(|| format!("Cannot open {} for mixing", path.display()))?;
     for warning in ctl.warnings() {
