@@ -1100,6 +1100,62 @@ fn phrase_end_uses_longest_hold_and_accepts_exclusive_right_edge() -> anyhow::Re
 }
 
 #[test]
+fn notes_loop_copy_earlier_previews_and_preserves_original_selection() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    batch::edit_selection(&mut rt.state, &source, |ctl, indices| {
+        ctl.move_phrase_to(&source, indices, 914)
+    });
+    assert_pair_selected(&rt.state);
+    rt.state.song.ctl.set_loop(Some((16274, 16948)), false)?;
+    let position = rt.state.position;
+    let original = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    expected.extend([(64, 240, 360, 87), (66, 720, 194, 96)]);
+    for confirm in [false, true] {
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('W'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(
+            rt.find("notes-apply-loop-copy").is_some(),
+            "{}",
+            rt.state.notice
+        );
+        assert!(rt.find("roll-repeat-ghost-1").is_some());
+        assert!(rt.state.notice.contains("-674 ticks"));
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+        key(
+            &mut rt,
+            if confirm {
+                rune::Key::Enter
+            } else {
+                rune::Key::Escape
+            },
+        );
+        assert_pair_selected(&rt.state);
+    }
+    assert_eq!(published(&rt.state), expected);
+    assert_eq!(rt.state.position, position);
+    assert!(!rt.state.song.doc().loop_enabled());
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn notes_loop_copy_previews_irregular_pass_and_expires_on_undo() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     rt.state.song.ctl.set_loop(Some((15600, 16274)), false)?;

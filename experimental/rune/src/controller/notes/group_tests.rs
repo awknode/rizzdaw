@@ -54,8 +54,9 @@ fn notes_loop_copy_respects_slip_stationary_holds_and_exact_releases() -> Result
         ctl.set_loop(Some(bounds), false)?;
         let before = ctl.project().clone();
         let depth = ctl.undo_stack().undo_len();
-        assert!(ctl.loop_copy_plan(&source, CHORD).is_err());
-        assert!(ctl.copy_next_pass(&source, CHORD).is_err());
+        let interval = bounds.1 - bounds.0;
+        assert!(ctl.loop_copy_plan(&source, CHORD, interval).is_err());
+        assert!(ctl.copy_loop_pass(&source, CHORD, interval).is_err());
         assert_eq!(ctl.undo_stack().undo_len(), depth);
         assert!(Arc::ptr_eq(&before, ctl.project()));
     }
@@ -67,8 +68,8 @@ fn notes_loop_copy_respects_slip_stationary_holds_and_exact_releases() -> Result
         note(1247, 180, 67, 122),
         note(1200, 360, 60, 4),
     ];
-    assert_eq!(ctl.loop_copy_plan(&source, CHORD)?, expected);
-    ctl.copy_next_pass(&source, CHORD)?;
+    assert_eq!(ctl.loop_copy_plan(&source, CHORD, 960)?, expected);
+    ctl.copy_loop_pass(&source, CHORD, 960)?;
     let after = clip(&ctl, id);
     assert_eq!(
         &DocumentController::midi_grid(&after)?.notes[4..],
@@ -76,10 +77,54 @@ fn notes_loop_copy_respects_slip_stationary_holds_and_exact_releases() -> Result
     );
     assert!(!ctl.project().loop_enabled());
     assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
-    assert!(ctl.copy_next_pass(&source, CHORD).is_err());
-    assert!(ctl.copy_next_pass(&after, CHORD).is_err());
+    assert!(ctl.copy_loop_pass(&source, CHORD, 960).is_err());
+    assert!(ctl.copy_loop_pass(&after, CHORD, 960).is_err());
     assert!(ctl.undo()?);
     assert!(Arc::ptr_eq(&before, ctl.project()));
+    Ok(())
+}
+
+#[test]
+fn notes_loop_copy_earlier_guards_slipped_start_and_incoming_sustains() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    ctl.set_tempo(120.)?;
+    ctl.move_phrase_to(&clip(&ctl, id), CHORD, 1200)?;
+    ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 2300 - BAR)?;
+    ctl.slip_clip(id, 100)?;
+    let source = clip(&ctl, id);
+    // A stationary C holds [720,1200). At -360 the destination starts
+    // inside it; at -839 the destination ends one tick into it. -1101
+    // would archive the attack before the first playable source tick.
+    for span in [360, 839, 1101, 1201] {
+        ctl.set_loop(Some((1100, 1100 + span)), false)?;
+        let doc = ctl.project().clone();
+        let depth = ctl.undo_stack().undo_len();
+        assert!(ctl.copy_loop_pass(&source, CHORD, -span).is_err());
+        assert!(Arc::ptr_eq(&doc, ctl.project()));
+        assert_eq!(ctl.undo_stack().undo_len(), depth);
+    }
+    ctl.set_loop(Some((1100, 1940)), false)?;
+    assert_eq!(
+        ctl.loop_copy_plan(&source, CHORD, -840)?[2],
+        note(360, 360, 60, 4)
+    );
+    ctl.set_loop(Some((1100, 2200)), false)?;
+    let doc = ctl.project().clone();
+    for wrong in [-840, 0, i64::MIN, i64::MAX] {
+        assert!(ctl.copy_loop_pass(&source, CHORD, wrong).is_err());
+    }
+    ctl.copy_loop_pass(&source, CHORD, -1100)?;
+    let next = clip(&ctl, id);
+    assert_eq!(
+        &DocumentController::midi_grid(&next)?.notes[4..],
+        &[
+            note(123, 240, 64, 90),
+            note(147, 180, 67, 122),
+            note(100, 360, 60, 4)
+        ]
+    );
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
     Ok(())
 }
 

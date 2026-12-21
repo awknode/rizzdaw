@@ -258,7 +258,7 @@ pub(super) fn open(s: &mut Studio, tx: &mut Tx) {
     tx.select_all_text("notes-length-entry");
 }
 
-pub(super) fn loop_copy_entry(s: &mut Studio, tx: &mut Tx) -> anyhow::Result<()> {
+pub(super) fn loop_copy_entry(s: &mut Studio, tx: &mut Tx, earlier: bool) -> anyhow::Result<()> {
     use anyhow::{Context, ensure};
     ensure!(
         s.notes.drag.is_none() && s.notes.create.is_none() && s.notes.stroke.is_none(),
@@ -267,13 +267,17 @@ pub(super) fn loop_copy_entry(s: &mut Studio, tx: &mut Tx) -> anyhow::Result<()>
     let clip = current(s).context("Select a MIDI clip first")?;
     let primary = selected_note_index(s, clip).context("Select notes first")?;
     let group = batch::indices(s, clip);
-    let moved = s.song.ctl.loop_copy_plan(clip, &group)?;
     let (a, b) = s
         .song
         .doc()
         .loop_range()
         .context("Set a rehearsal loop first")?;
-    let interval = b.get() - a.get();
+    let interval = if earlier {
+        a.get() - b.get()
+    } else {
+        b.get() - a.get()
+    };
+    let moved = s.song.ctl.loop_copy_plan(clip, &group, interval)?;
     let target = Target {
         clip: Arc::downgrade(clip),
         revision: s.song.ctl.document_revision(),
@@ -295,7 +299,7 @@ pub(super) fn loop_copy_entry(s: &mut Studio, tx: &mut Tx) -> anyhow::Result<()>
         .max()
         .context("Select notes first")?;
     s.notice = format!(
-        "Copy {} notes +{interval} ticks · source {first}–{last} · Enter applies · Escape cancels",
+        "Copy {} notes {interval:+} ticks · source {first}–{last} · Enter applies · Escape cancels",
         moved.len()
     );
     s.notes.length = Entry {
@@ -577,9 +581,10 @@ pub(super) fn preview_caption(s: &Studio, notes: &[MidiNote]) -> Option<(String,
             ))
         }
         Command::Move(place) => Some((place.caption(), s.notes.length.message.clone())),
-        Command::LoopCopy { interval, .. } => {
-            Some((format!("Copy +{interval}t"), s.notes.length.message.clone()))
-        }
+        Command::LoopCopy { interval, .. } => Some((
+            format!("Copy {interval:+}t"),
+            s.notes.length.message.clone(),
+        )),
         _ => None,
     }
 }
@@ -659,10 +664,11 @@ fn apply_placement(s: &mut Studio, tx: &mut Tx) {
     }
     if let Command::LoopCopy { interval, .. } = command {
         batch::edit_selection(s, &source, |ctl, indices| {
-            ctl.copy_next_pass(&source, indices)
+            ctl.copy_loop_pass(&source, indices, interval)
         });
         if s.notice.is_empty() {
-            s.notice = format!("Copied one pass later · +{interval} ticks");
+            let direction = if interval < 0 { "earlier" } else { "later" };
+            s.notice = format!("Copied one pass {direction} · {interval:+} ticks");
         }
         return;
     }
