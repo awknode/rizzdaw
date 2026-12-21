@@ -13777,6 +13777,99 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for browser cursor wraparound.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct QueryWrapVectorReport {
+    pub case_count: usize,
+    pub wrap_forward_exact: bool,
+    pub wrap_backward_exact: bool,
+    pub query_retained: bool,
+    pub active_identity_retained: bool,
+    pub intermediate_steps_exact: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate browser cursor wraparound at both filtered-list ends: Next past
+/// the final match wraps to the first, Previous before the first wraps to
+/// the last, the query is retained unchanged throughout, and the active
+/// patch identity — the originally loaded patch — survives every preview.
+pub fn validate_query_wrap_vectors(target: Target) -> Result<QueryWrapVectorReport, String> {
+    use super::browser::{PresetBrowseKey, PresetBrowser};
+
+    let names = ["Wobble 1/8T", "Deep Diction", "Cloud Map"];
+    let presets = names
+        .into_iter()
+        .map(|name| {
+            rizz_dsp::forge::presets::find(name)
+                .ok_or_else(|| format!("wrap fixture missing {name}"))
+                .and_then(Preset::from_factory)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let opening_patch: Value = serde_json::from_str(
+        &rizz_dsp::forge::presets::find("Wobble 1/8T")
+            .ok_or("wrap fixture missing Wobble 1/8T")?
+            .patch_json(),
+    )
+    .map_err(|error| format!("wrap opening patch JSON: {error}"))?;
+    let mut draft = Draft::new(target, opening_patch)?;
+    let active_original = draft.original().clone();
+
+    let mut browser = PresetBrowser::new();
+    // All three fixture names contain the letter "o", so the filtered list
+    // is exactly the three-preset fixture in library order.
+    browser.set_query("o");
+    let matches = browser.matching_indices(&presets);
+    if matches.len() != 3 {
+        return Err(format!(
+            "wrap fixture expected 3 matches, found {}",
+            matches.len()
+        ));
+    }
+
+    // Step through every match forward: positions 0, 1, 2 in order.
+    let mut intermediate_steps_exact = true;
+    for expected in 0..3usize {
+        browser.preview_key(&mut draft, &presets, PresetBrowseKey::Next)?;
+        if browser.cursor() != Some(expected) {
+            intermediate_steps_exact = false;
+        }
+    }
+
+    // Next past the final match wraps exactly to the first.
+    let wrapped_forward = browser.preview_key(&mut draft, &presets, PresetBrowseKey::Next)?;
+    let wrap_forward_exact = browser.cursor() == Some(0)
+        && wrapped_forward.is_some_and(|preset| preset.name == "Wobble 1/8T");
+
+    // Previous before the first match wraps exactly to the last.
+    let wrapped_backward = browser.preview_key(&mut draft, &presets, PresetBrowseKey::Previous)?;
+    let wrap_backward_exact = browser.cursor() == Some(2)
+        && wrapped_backward.is_some_and(|preset| preset.name == "Cloud Map");
+
+    // Query retained unchanged through every wrap.
+    let query_retained = browser.query() == "o";
+
+    // Active patch identity — the originally loaded patch — is intact even
+    // though previews have moved the draft through the whole list.
+    let active_identity_retained = draft.original() == &active_original;
+
+    Ok(QueryWrapVectorReport {
+        case_count: 6,
+        wrap_forward_exact,
+        wrap_backward_exact,
+        query_retained,
+        active_identity_retained,
+        intermediate_steps_exact,
+        contract: "wrap the browser cursor exactly at both filtered-list ends — Next past the final match lands on the first and Previous before the first lands on the last — retaining the query unchanged and the originally loaded patch identity across every preview",
+        sample_text: format!(
+            "forward wrap → {:?} · backward wrap → {:?} · query {:?} retained",
+            wrapped_forward.map(|preset| preset.name.as_str()),
+            wrapped_backward.map(|preset| preset.name.as_str()),
+            browser.query()
+        ),
+    })
+}
+
 /// Machine-readable evidence for keybed chord span presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeybedSpanVectorReport {

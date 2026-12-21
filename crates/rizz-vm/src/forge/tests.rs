@@ -4042,6 +4042,46 @@ fn keybed_span_exact_distances_and_collapse() {
 }
 
 #[test]
+fn browser_cursor_wraps_at_both_ends_retaining_query() {
+    use crate::forge::browser::{PresetBrowseKey, PresetBrowser};
+    let names = ["Wobble 1/8T", "Deep Diction", "Cloud Map"];
+    let presets: Vec<_> = names
+        .into_iter()
+        .map(|name| {
+            crate::forge::Preset::from_factory(
+                rizz_dsp::forge::presets::find(name).expect("preset"),
+            )
+            .expect("fixture")
+        })
+        .collect();
+    let opening_patch: Value = serde_json::from_str(
+        &rizz_dsp::forge::presets::find("Wobble 1/8T")
+            .expect("preset")
+            .patch_json(),
+    )
+    .expect("json");
+    let mut draft = Draft::new(target(), opening_patch).expect("draft");
+    let original = draft.original().clone();
+    let mut browser = PresetBrowser::new();
+    browser.set_query("o");
+    for _ in 0..3 {
+        browser
+            .preview_key(&mut draft, &presets, PresetBrowseKey::Next)
+            .expect("preview");
+    }
+    browser
+        .preview_key(&mut draft, &presets, PresetBrowseKey::Next)
+        .expect("preview");
+    assert_eq!(browser.cursor(), Some(0));
+    browser
+        .preview_key(&mut draft, &presets, PresetBrowseKey::Previous)
+        .expect("preview");
+    assert_eq!(browser.cursor(), Some(2));
+    assert_eq!(browser.query(), "o");
+    assert_eq!(draft.original(), &original);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
