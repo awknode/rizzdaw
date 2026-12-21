@@ -28,6 +28,9 @@ pub struct State {
     /// Exact fade-length entry draft in the inspector, keyed by clip and
     /// edge. Nothing writes until the draft validates.
     pub fade_entry: Option<FadeEntry>,
+    /// Exact bar-count duplicate draft in the inspector, keyed by clip.
+    /// Nothing writes until the draft validates.
+    pub dup_entry: Option<DupEntry>,
     /// Arrangement insertion point while a browser file drag is overhead.
     pub file_drop: Option<FileDropTarget>,
 }
@@ -46,6 +49,14 @@ pub struct RenameEntry {
 pub struct FadeEntry {
     pub clip: rizz_core::ClipId,
     pub edge: FadeEdge,
+    pub edit: rune::TextEdit,
+    pub error: bool,
+}
+
+/// The inspector's bar-count duplicate draft. Keyed by clip so switching
+/// the selection never carries a foreign count into another clip.
+pub struct DupEntry {
+    pub clip: rizz_core::ClipId,
     pub edit: rune::TextEdit,
     pub error: bool,
 }
@@ -77,6 +88,22 @@ pub(super) fn fade_ticks_to_ms(ticks: i64, bpm: f64) -> f64 {
 /// (left fade-in, right fade-out).
 pub(super) fn split_fades(fade_in: i64, fade_out: i64, length: i64, cut: i64) -> (i64, i64) {
     (fade_in.min(cut), fade_out.min(length - cut))
+}
+
+/// WI-DUPRANGE-99: the exact back-to-back placements filling `bars` bars
+/// beyond a clip of `len` ticks ending at `end`. The fill is exact or it is
+/// nothing: the bar span must hold a whole number of copies, and zero
+/// copies is a refusal, not a no-op. Returns every copy's start tick.
+pub(super) fn dup_range_placements(len: i64, end: i64, bars: i64, bar: i64) -> Option<Vec<i64>> {
+    if len <= 0 || bars <= 0 {
+        return None;
+    }
+    let span = bars.checked_mul(bar)?;
+    let copies = span / len;
+    if copies == 0 || span % len != 0 {
+        return None;
+    }
+    Some((0..copies).map(|k| end + k * len).collect())
 }
 
 /// Whether the hovered browser payload becomes a timed clip or applies to the
@@ -429,6 +456,114 @@ impl Studio {
     /// all refuse with nothing written - critically, the opposite end is
     /// never shortened to make room. A valid draft commits through the
     /// shared atomic fade edit as one undo entry, both ends carried.
+    /// WI-DUPRANGE-99: the exact placements a bar-count draft would write,
+    /// or the refusal reason. Shared by the live preview caption and the
+    /// submit path so what the musician reads is exactly what commits.
+    /// Protected tracks and ranges already occupied on the lane refuse
+    /// before anything writes.
+    pub(super) fn dup_range_plan(
+        &self,
+        clip: &Clip,
+        bars: i64,
+    ) -> std::result::Result<Vec<i64>, String> {
+        let track = self
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .find(|t| t.clips().iter().any(|c| c.id() == clip.id()))
+            .ok_or("the clip is gone")?;
+        if self.song.ctl.track_locked(track.id()).unwrap_or(true)
+            || rizz_engine::freeze::is_frozen(track)
+        {
+            return Err("the track is protected".to_owned());
+        }
+        let len = clip.length().get();
+        let end = clip.end().get();
+        let placements = dup_range_placements(len, end, bars, rizz_core::time::TICKS_PER_BAR)
+            .ok_or_else(|| format!("{bars} bars never fill exactly in whole copies"))?;
+        for &start in &placements {
+            let range = start..start + len;
+            if let Some(blocker) = track.clips().iter().find(|c| {
+                c.id() != clip.id() && c.start().get() < range.end && range.start < c.end().get()
+            }) {
+                return Err(format!(
+                    "occupied at {} by {}",
+                    blocker.start().get(),
+                    blocker.name()
+                ));
+            }
+        }
+        Ok(placements)
+    }
+
+    /// WI-DUPRANGE-99: commit the inspector's bar-count duplicate. Every
+    /// placement validates against the live document first - protected
+    /// lanes, occupied ranges and inexact spans refuse atomically with the
+    /// draft kept for correction. A valid fill chains the shared duplicate
+    /// command inside one gesture: exactly one undo entry for the whole fill.
+    pub(super) fn submit_dup_entry(&mut self) {
+        let Some(entry) = self.edit.dup_entry.take() else {
+            return;
+        };
+        let Some(clip) = self
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .flat_map(|t| t.clips())
+            .find(|c| c.id() == entry.clip)
+            .map(AsRef::as_ref)
+        else {
+            return;
+        };
+        let reject = |s: &mut Studio, reason: &str, entry: DupEntry| {
+            s.notice = format!("{reason} - nothing was written");
+            s.edit.dup_entry = Some(DupEntry {
+                edit: entry.edit,
+                error: true,
+                ..entry
+            });
+        };
+        let parsed = entry.edit.text.trim().parse::<i64>();
+        let bars = match parsed {
+            Ok(bars) if bars > 0 => bars,
+            _ => {
+                reject(self, "not a bar count", entry);
+                return;
+            }
+        };
+        let placements = match self.dup_range_plan(clip, bars) {
+            Ok(placements) => placements,
+            Err(reason) => {
+                reject(self, &reason, entry);
+                return;
+            }
+        };
+        let clip_id = clip.id();
+        self.run(|ctl| {
+            ctl.begin_gesture("duplicate for bars");
+            let result = (|| -> anyhow::Result<()> {
+                let mut previous = clip_id;
+                for _ in &placements {
+                    previous = ctl.duplicate_clip(previous)?;
+                }
+                Ok(())
+            })();
+            ctl.end_gesture();
+            result
+        });
+        if self.notice.is_empty() {
+            self.edit.dup_entry = None;
+        } else {
+            self.edit.dup_entry = Some(DupEntry {
+                edit: entry.edit,
+                error: true,
+                ..entry
+            });
+        }
+    }
+
     pub(super) fn submit_fade_entry(&mut self) {
         let Some(entry) = self.edit.fade_entry.take() else {
             return;

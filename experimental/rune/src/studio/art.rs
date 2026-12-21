@@ -2300,6 +2300,118 @@ impl Palette {
                 }
             }
         }
+        // WI-DUPRANGE-99: exact bar-count duplicate, one row under the fade
+        // row. Audio clips only - the fill copies back-to-back, so the bar
+        // span must divide exactly into whole copies, and the live caption
+        // previews every placement or the refusal before anything writes.
+        let dup_fits = fade_fits;
+        if dup_fits && rizzdaw_rune::controller::Controller::midi_grid(c).is_err() {
+            let dup_y = fade_y + 21. * u;
+            let editing = s
+                .edit
+                .dup_entry
+                .as_ref()
+                .filter(|entry| entry.clip == c.id());
+            if let Some(entry) = editing {
+                let error = entry.error;
+                let caption = match entry.edit.text.trim().parse::<i64>() {
+                    Ok(bars) if bars > 0 => match s.dup_range_plan(c, bars) {
+                        Ok(placements) => {
+                            let list = placements
+                                .iter()
+                                .map(i64::to_string)
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            format!(
+                                "{} {}: {}",
+                                placements.len(),
+                                if placements.len() == 1 {
+                                    "copy"
+                                } else {
+                                    "copies"
+                                },
+                                list
+                            )
+                        }
+                        Err(reason) => reason,
+                    },
+                    _ => "not a bar count".to_owned(),
+                };
+                panel = panel.child(
+                    rune::text_input(&entry.edit, rune::TextStyle::new(12., 650.).lh(15.))
+                        .key("inspector-dup-bars-entry")
+                        .label("Duplicate for bars")
+                        .single_line()
+                        .size(70. * u, 18. * u)
+                        .padding(2.0)
+                        .color(self.ink)
+                        .fill(self.bg)
+                        .radius(3.0)
+                        .border(
+                            1.0,
+                            if error {
+                                Color::srgb(0xff647e)
+                            } else {
+                                self.accent
+                            },
+                        )
+                        .focus_ring(2.0, 1.0, self.ink)
+                        .help(if error {
+                            "A positive whole bar count filling exactly into copies, clear of other clips. Correct it, or press Escape to cancel."
+                        } else {
+                            "Type the exact bar count to fill and press Enter."
+                        })
+                        .on_edit(move |s: &mut Studio| {
+                            &mut s
+                                .edit
+                                .dup_entry
+                                .as_mut()
+                                .expect("dup entry field exists only while editing")
+                                .edit
+                        })
+                        .on_submit(|s: &mut Studio, _| s.submit_dup_entry())
+                        .on_focus_change(move |s: &mut Studio, focused, _| {
+                            if !focused {
+                                s.edit.dup_entry = None;
+                            }
+                        })
+                        .on_key_preview(move |s: &mut Studio, event, _tx: &mut rune::Tx| {
+                            if event.key == rune::Key::Escape {
+                                s.edit.dup_entry = None;
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                        .absolute(95. * u, dup_y),
+                );
+                panel = panel.child(
+                    self.label(&caption, 9., 500., self.dim)
+                        .max_w(95. * u)
+                        .truncate()
+                        .absolute(169. * u, dup_y + 5. * u),
+                );
+            } else if editing.is_none() {
+                let clip_id = c.id();
+                panel = panel.child(
+                    el().key("inspector-dup-bars")
+                        .size(66. * u, 18. * u)
+                        .radius(3.)
+                        .label("Duplicate for an exact bar count - activate to enter")
+                        .child(self.label("duplicate", 10.5, 600., self.dim))
+                        .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                            let edit = rune::TextEdit::new("");
+                            s.edit.dup_entry = Some(super::edit::DupEntry {
+                                clip: clip_id,
+                                edit,
+                                error: false,
+                            });
+                            tx.focus("inspector-dup-bars-entry".to_owned(), false);
+                        })
+                        .absolute(95. * u, dup_y),
+                );
+            }
+        }
         let area = w - x - 16. * u;
         let height = h - 30. * u;
         let mut grid = Shape::new().rect([0., 0., area, height], self.bg);
@@ -2817,6 +2929,226 @@ mod tests {
         Ok(())
     }
 
+    /// WI-DUPRANGE-99: the exact bar-count duplicate previews every
+    /// placement before commit and writes them in one undoable edit.
+    #[test]
+    fn dup_range_previews_and_commits_exact_placements_in_one_undo() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        // Drive off the second clip: it ends at 15360 with empty timeline
+        // beyond - the happy path needs room.
+        rt.update(|s, _| {
+            s.track = 0;
+            s.clip = 1;
+        });
+        rt.frame(0.016);
+        assert!(
+            rt.find("inspector-dup-bars").is_some(),
+            "the bar-count duplicate control shows for an audio clip"
+        );
+        rt.click("inspector-dup-bars");
+        rt.frame(0.016);
+        assert!(
+            rt.find("inspector-dup-bars-entry").is_some(),
+            "clicking opens the exact entry"
+        );
+        rt.paste("4");
+        rt.frame(0.016);
+        // The preview names every placement before commit: four bars of a
+        // two-bar clip is exactly two copies, at 15360 and 23040.
+        let caption = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains("copies") || t.contains("copy"))
+            .expect("the placement preview shows before commit");
+        assert!(
+            caption.contains("2") && caption.contains("15360") && caption.contains("23040"),
+            "every placement previews exactly: {caption}"
+        );
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let clips = &rt.state.song.doc().tracks()[0].clips();
+        assert_eq!(clips.len(), 4, "two copies join the fixture pair");
+        assert!(
+            clips
+                .iter()
+                .any(|c| c.start().get() == 15360 && c.length().get() == 7680),
+            "the first copy places exactly at the original end"
+        );
+        assert!(
+            clips
+                .iter()
+                .any(|c| c.start().get() == 23040 && c.length().get() == 7680),
+            "the second copy lands back-to-back exactly"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the whole fill is one undoable edit"
+        );
+        // One undo restores the fixture pair exactly.
+        rt.state.song.ctl.undo()?;
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips().len(),
+            2,
+            "one undo reverts the whole fill"
+        );
+        assert!(
+            rt.find("inspector-dup-bars-entry").is_none(),
+            "the entry closes after committing"
+        );
+        Ok(())
+    }
+
+    /// WI-DUPRANGE-99: occupied ranges, inexact spans and malformed input
+    /// refuse atomically - nothing written, no undo entry, the draft kept.
+    #[test]
+    fn dup_range_refuses_occupied_inexact_and_malformed_atomically() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        // The first clip ends at 7680 - exactly where the second fixture
+        // clip sits. Any fill is occupied from the first copy on.
+        rt.update(|s, _| {
+            s.track = 0;
+            s.clip = 0;
+        });
+        rt.frame(0.016);
+        rt.click("inspector-dup-bars");
+        rt.frame(0.016);
+        rt.paste("2");
+        rt.frame(0.016);
+        let caption = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains("occupied"))
+            .expect("the occupied refusal explains itself live");
+        assert!(
+            caption.contains("7680"),
+            "the refusal names the blocking position exactly: {caption}"
+        );
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips().len(),
+            2,
+            "an occupied fill writes nothing"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "no undo entry for a refusal"
+        );
+        assert!(
+            rt.find("inspector-dup-bars-entry").is_some(),
+            "the draft survives the refusal for correction"
+        );
+        // Inexact: three bars of a two-bar clip can never fill exactly.
+        // Switch to the unoccupied second clip and reopen there.
+        rt.update(|s, _| {
+            s.track = 0;
+            s.clip = 1;
+        });
+        rt.frame(0.016);
+        rt.click("inspector-dup-bars");
+        rt.frame(0.016);
+        rt.paste("3");
+        rt.frame(0.016);
+        let caption = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains("exactly") || t.contains("whole"))
+            .expect("the inexact refusal explains itself live");
+        assert!(
+            caption.contains("3"),
+            "the refusal carries the requested count: {caption}"
+        );
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips().len(),
+            2,
+            "an inexact fill writes nothing either"
+        );
+        // Malformed input refuses with the count untouched: delete the
+        // digit and type words.
+        key(&mut rt, rune::Key::Backspace);
+        rt.frame(0.016);
+        rt.paste("two");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips().len(),
+            2,
+            "malformed input writes nothing"
+        );
+        // Escape cancels: no writes, the entry closes.
+        key(&mut rt, rune::Key::Escape);
+        rt.frame(0.016);
+        assert!(
+            rt.find("inspector-dup-bars-entry").is_none(),
+            "escape cancels"
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips().len(),
+            2,
+            "cancellation never writes"
+        );
+        Ok(())
+    }
+
+    /// WI-DUPRANGE-99: a protected lane refuses before anything writes -
+    /// the refusal names the protection and the count never lands.
+    #[test]
+    fn dup_range_refuses_a_protected_track_atomically() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        rt.update(|s, _| {
+            s.track = 0;
+            s.clip = 1;
+        });
+        rt.frame(0.016);
+        let track_id = rt.state.song.doc().tracks()[0].id();
+        rt.state.song.ctl.set_track_locked(track_id, true)?;
+        rt.frame(0.016);
+        rt.click("inspector-dup-bars");
+        rt.frame(0.016);
+        rt.paste("4");
+        rt.frame(0.016);
+        let caption = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains("protected"))
+            .expect("the protection refusal explains itself live");
+        assert!(
+            caption.contains("track"),
+            "the refusal names what is protected: {caption}"
+        );
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips().len(),
+            2,
+            "a protected fill writes nothing"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "no undo entry for a protected refusal"
+        );
+        key(&mut rt, rune::Key::Escape);
+        rt.frame(0.016);
+        Ok(())
+    }
+
     /// WI-FADEUNIT-85: invalid, oversize and overlapping drafts reject with
     /// nothing written - and the opposite end is never shortened to fit.
     #[test]
@@ -2920,6 +3252,42 @@ mod tests {
     /// contract exactly - the left part keeps the fade-in clamped to its
     /// own length with no fade-out, the right part keeps the fade-out
     /// clamped likewise with no fade-in.
+    #[test]
+    fn dup_range_placements_math_is_exact_or_nothing() {
+        // A two-bar clip ending at 7680 filling four bars: exactly two
+        // copies, back-to-back at 7680 and 15360.
+        assert_eq!(
+            super::super::edit::dup_range_placements(7680, 7680, 4, 3840),
+            Some(vec![7680, 15360]),
+            "whole copies fill the span exactly"
+        );
+        // One bar requested of a two-bar clip: zero copies is a refusal.
+        assert_eq!(
+            super::super::edit::dup_range_placements(7680, 7680, 1, 3840),
+            None,
+            "a span shorter than one copy refuses"
+        );
+        // Three bars of a two-bar clip: the overhanging half-copy is
+        // inexact - refusal, never a silent truncation.
+        assert_eq!(
+            super::super::edit::dup_range_placements(7680, 7680, 3, 3840),
+            None,
+            "a fractional copy refuses"
+        );
+        // Zero and negative counts refuse.
+        assert_eq!(
+            super::super::edit::dup_range_placements(7680, 7680, 0, 3840),
+            None,
+            "zero bars is nothing"
+        );
+        // A single exact copy is the floor.
+        assert_eq!(
+            super::super::edit::dup_range_placements(3840, 960, 1, 3840),
+            Some(vec![960]),
+            "one exact copy places immediately after the end"
+        );
+    }
+
     #[test]
     fn split_fades_math_matches_the_document_contract_exactly() {
         // A cut beyond the fade-in keeps it whole on the left.
