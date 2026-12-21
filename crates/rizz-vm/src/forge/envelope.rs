@@ -1357,3 +1357,74 @@ pub fn envelope_curve_view(
         bounds,
     })
 }
+
+/// Host-neutral envelope retrigger-mode presentation. Canonical DSP gate
+/// semantics (pinned in the engine conformance tests): `restart` begins the
+/// attack from the level already reached, rising only the remaining distance
+/// over the full attack time; `legato` ignores the new gate while the
+/// envelope is still running, continuing the full attack slope; and
+/// `reset-to-zero` snaps the level to exactly zero so the attack starts from
+/// scratch. The three modes are distinguishable at any partial level, and
+/// the presentation must not understate or invent the audible difference.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeRetriggerTextView {
+    pub envelope: usize,
+    pub mode: String,
+    /// One-line exact semantic description of the mode's gate interaction.
+    pub semantic: String,
+    pub text: String,
+    pub accessibility_text: String,
+    pub implicit: bool,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Exact gate interaction per canonical mode. Shared between presentation
+/// and vectors so the wording is single-sourced.
+pub fn retrigger_mode_semantic(mode: &str) -> Option<&'static str> {
+    match mode {
+        "restart" => Some(
+            "a new gate restarts the attack from the current level, rising only the remaining distance over the full attack time",
+        ),
+        "legato" => Some(
+            "a new gate while the envelope is running changes nothing: the full attack slope continues uninterrupted",
+        ),
+        "reset-to-zero" => {
+            Some("a new gate snaps the level to exactly zero and the attack starts from scratch")
+        }
+        _ => None,
+    }
+}
+
+/// Read-only retrigger-mode presentation exact across all three modes.
+pub fn envelope_retrigger_text_view(
+    draft: &Draft,
+    envelope: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<EnvelopeRetriggerTextView, String> {
+    if !(1..=3).contains(&envelope) {
+        return Err("Forge retrigger text missing envelope".into());
+    }
+    let key = format!("env{envelope}.retrigger");
+    let control = super::control::ScalarControl::bind(draft, &key)
+        .ok_or("Forge retrigger text missing control")?;
+    let mode = control
+        .value()
+        .as_str()
+        .ok_or("Forge retrigger text missing value")?
+        .to_owned();
+    let semantic = retrigger_mode_semantic(&mode)
+        .ok_or("Forge retrigger text missing semantics")?
+        .to_owned();
+    let implicit = draft.patch()["set"].get(&key).is_none() || draft.patch()["set"][&key].is_null();
+    let text = format!("env{envelope} retrigger · {mode}");
+    let accessibility_text = format!("Envelope {envelope} retrigger mode is {mode}: {semantic}.");
+    Ok(EnvelopeRetriggerTextView {
+        envelope,
+        mode,
+        semantic,
+        text,
+        accessibility_text,
+        implicit,
+        bounds,
+    })
+}

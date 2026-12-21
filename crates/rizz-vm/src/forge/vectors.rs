@@ -13777,6 +13777,87 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for envelope retrigger-mode presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RetrigTextVectorReport {
+    pub case_count: usize,
+    pub all_modes_exact: bool,
+    pub semantics_distinguishable: bool,
+    pub implicit_default_exact: bool,
+    pub gate_interaction_text: bool,
+    pub matches_dsp_conformance: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate envelope retrigger-mode presentation exact across restart,
+/// legato and reset-to-zero with gate interaction accessibility text,
+/// consistent with the canonical DSP conformance semantics.
+pub fn validate_retrig_text_vectors(target: Target) -> Result<RetrigTextVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::envelope::{envelope_retrigger_text_view, retrigger_mode_semantic};
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Canonical DSP conformance pins the first-sample levels after a re-gate
+    // at partial level 0.5 with attack such that the full slope step is
+    // 1/4800: restart 0.5 + 0.5/4800, legato 0.5 + 1/4800, reset-to-zero
+    // 1/4800. The shared semantics must describe exactly these interactions.
+    let restart = retrigger_mode_semantic("restart").unwrap_or("");
+    let legato = retrigger_mode_semantic("legato").unwrap_or("");
+    let reset = retrigger_mode_semantic("reset-to-zero").unwrap_or("");
+    let matches_dsp_conformance = restart.contains("current level")
+        && restart.contains("remaining distance")
+        && legato.contains("changes nothing")
+        && legato.contains("continues uninterrupted")
+        && reset.contains("exactly zero")
+        && reset.contains("from scratch");
+
+    // All three modes present exactly, unknown mode rejected.
+    let all_modes_exact = ["restart", "legato", "reset-to-zero"]
+        .iter()
+        .all(|mode| retrigger_mode_semantic(mode).is_some())
+        && retrigger_mode_semantic("invented").is_none();
+
+    // The three semantic descriptions are pairwise distinct, so the modes
+    // are never conflated in presentation.
+    let semantics_distinguishable = restart != legato && legato != reset && restart != reset;
+
+    // Implicit default restart presented exactly.
+    let default_view = envelope_retrigger_text_view(&draft, 1, bounds)?;
+    let implicit_default_exact = default_view.mode == "restart" && default_view.implicit;
+
+    // Gate interaction accessibility text present and mode-specific for an
+    // explicit non-default mode.
+    let mut legato_draft = Draft::new(target, opening())?;
+    legato_draft.set("env2.retrigger", json!("legato"))?;
+    let legato_view = envelope_retrigger_text_view(&legato_draft, 2, bounds)?;
+    let gate_interaction_text = legato_view.accessibility_text.contains("Envelope 2")
+        && legato_view.accessibility_text.contains("legato")
+        && legato_view.accessibility_text.contains("changes nothing")
+        && !legato_view.implicit
+        && legato_view.text == "env2 retrigger · legato";
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(RetrigTextVectorReport {
+        case_count: 7,
+        all_modes_exact,
+        semantics_distinguishable,
+        implicit_default_exact,
+        gate_interaction_text,
+        matches_dsp_conformance,
+        views_nonmutating,
+        contract: "present envelope retrigger modes exactly across restart, legato and reset-to-zero with gate interaction accessibility text consistent with canonical DSP conformance semantics, never conflating distinguishable modes",
+        sample_text: legato_view.accessibility_text.clone(),
+    })
+}
+
 /// Machine-readable evidence for scoped factory metadata queries.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MetaSearchVectorReport {

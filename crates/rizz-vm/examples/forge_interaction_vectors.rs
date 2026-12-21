@@ -423,6 +423,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let retrig_text = match vectors::validate_retrig_text_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -575,6 +582,7 @@ fn main() {
             "pattern_count": pattern_count,
             "drive_path": drive_path,
             "meta_search": meta_search,
+            "retrig_text": retrig_text,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

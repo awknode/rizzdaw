@@ -4283,6 +4283,25 @@ fn scoped_factory_query_exact_and_no_custom_leakage() {
 }
 
 #[test]
+fn retrigger_semantics_distinguishable_and_default_restart() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::envelope::{envelope_retrigger_text_view, retrigger_mode_semantic};
+    let modes = ["restart", "legato", "reset-to-zero"];
+    let semantics: Vec<_> = modes
+        .iter()
+        .filter_map(|m| retrigger_mode_semantic(m))
+        .collect();
+    assert_eq!(semantics.len(), 3);
+    assert_ne!(semantics[0], semantics[1]);
+    assert_ne!(semantics[1], semantics[2]);
+    assert!(retrigger_mode_semantic("invented").is_none());
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = envelope_retrigger_text_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert_eq!(view.mode, "restart");
+    assert!(view.implicit);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
