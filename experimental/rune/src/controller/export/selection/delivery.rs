@@ -192,6 +192,74 @@ fn selected_mix_cue_postroll_includes_next_attack_and_keys_cache_by_compensated_
 }
 
 #[test]
+fn selected_mix_cue_context_origin_clamp_reuses_only_equivalent_pickups() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let folder = super::super::tests::Folder::new()?;
+    let path = DocumentController::create(&folder.0.join("Pickup.rizz"))?;
+    let mut ctl = DocumentController::open(path, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = ctl.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip, 0, 64, 960, 112)?;
+    ctl.set_loop(Some((8, 144)), true)?;
+    let doc = ctl.project().clone();
+    let backend = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), backend.clone(), 44_100, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&backend), [0.; 1024]);
+    let wav = ctl.export_wav_with(WavRange::Ticks(0, 960), WavDepth::Float32)?;
+    let master = rizz_media::decode_file(&wav)?.buffer;
+    let blocks = Arc::new(AtomicUsize::new(0));
+    let count = blocks.clone();
+    let (mut queue, worker) = queue::Queue::worker(
+        &sender,
+        move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+        },
+        true,
+    )?;
+    // Absolute ticks 8, 144 and 145 round to 184, 3308 and 3330 frames.
+    // Here a one-tick release is 22 frames, not the standalone 23.
+    for (lead, start, hit) in [
+        (8, 0, false),
+        (i64::MAX, 0, true),
+        (7, 23, false),
+        (9, 0, false),
+        (8, 0, true),
+    ] {
+        let _press = queue.press_context(&sender, &ctl, lead, 1)?;
+        queue.wait_ready();
+        assert_eq!(blocks.swap(0, Ordering::Relaxed) == 0, hit);
+        assert_eq!(queue.poll(&mut sender, &ctl)?, Some(true));
+        let mut expected = [0, 1].map(|ch| master.channel(ch)[start..3330].to_vec());
+        edges::apply(&mut expected, [184 - start, 22]);
+        for (ch, plane) in expected.iter().enumerate() {
+            let raw = master.channel(ch);
+            assert_ne!(plane[..184 - start], raw[start..184]);
+            assert_eq!(plane[184 - start..3308 - start], raw[184..3308]);
+            assert_ne!(plane[3308 - start..], raw[3308..3330]);
+        }
+        for block in 0..7 {
+            for (i, frame) in callback(&backend).chunks_exact(2).enumerate() {
+                for ch in 0..2 {
+                    assert_eq!(
+                        frame[ch],
+                        expected[ch].get(block * 512 + i).copied().unwrap_or(0.)
+                    );
+                }
+            }
+        }
+        assert!(sender.returned());
+    }
+    drop(queue);
+    worker.join().unwrap();
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_context_replays_nonzero_margins_without_reusing_selection_fades() -> Result<()>
 {
     use rizz_core::{BuiltinKind, edit::DeviceTarget};
