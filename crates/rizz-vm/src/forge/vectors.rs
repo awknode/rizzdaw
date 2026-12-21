@@ -13777,6 +13777,70 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for keybed chord span presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KeybedSpanVectorReport {
+    pub case_count: usize,
+    pub empty_honest: bool,
+    pub single_honest: bool,
+    pub distances_exact: bool,
+    pub octave_exact: bool,
+    pub duplicates_collapse: bool,
+    pub unordered_input_sorted: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate keybed chord span presentation: exact semitone distances from
+/// the lowest reference note, octave spans exact, duplicate keys collapse,
+/// unordered input is sorted, empty and single-note states honest.
+pub fn validate_keybed_span_vectors() -> KeybedSpanVectorReport {
+    use super::keybed::keybed_span_view;
+
+    // Empty: honest, no fabricated reference.
+    let empty = keybed_span_view(&[]);
+    let empty_honest =
+        empty.empty && empty.reference_key.is_none() && empty.text.contains("no held notes");
+
+    // Single note: no span, reference exact.
+    let single = keybed_span_view(&[60]);
+    let single_honest =
+        single.single && single.span_semitones == 0 && single.reference_key == Some(60);
+
+    // Exact distances: C4 E4 G4 (60, 64, 67) — major triad 0/4/7.
+    let triad = keybed_span_view(&[60, 64, 67]);
+    let distances_exact = triad.span_semitones == 7
+        && triad.notes.len() == 3
+        && triad.notes[0].semitones_above_reference == 0
+        && triad.notes[1].semitones_above_reference == 4
+        && triad.notes[2].semitones_above_reference == 7
+        && triad.reference_name.as_deref() == Some("C4");
+
+    // Exact octave: 12 semitones.
+    let octave = keybed_span_view(&[60, 72]);
+    let octave_exact = octave.span_semitones == 12;
+
+    // Duplicates collapse to distinct pitches.
+    let dupes = keybed_span_view(&[60, 64, 64, 67]);
+    let duplicates_collapse = dupes.notes.len() == 3 && dupes.span_semitones == 7;
+
+    // Unordered input sorted: same result regardless of input order.
+    let unordered = keybed_span_view(&[67, 60, 64]);
+    let unordered_input_sorted = unordered == triad;
+
+    KeybedSpanVectorReport {
+        case_count: 6,
+        empty_honest,
+        single_honest,
+        distances_exact,
+        octave_exact,
+        duplicates_collapse,
+        unordered_input_sorted,
+        contract: "present the held chord span with exact whole-semitone distances from the lowest reference note, collapsing duplicate keys, sorting unordered input, and honest empty and single-note states",
+        sample_text: triad.text.clone(),
+    }
+}
+
 /// Machine-readable evidence for vowel parameter presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct VowelVectorReport {

@@ -4029,6 +4029,19 @@ fn vowel_endpoints_and_quarters_land_exactly() {
 }
 
 #[test]
+fn keybed_span_exact_distances_and_collapse() {
+    use crate::forge::keybed::keybed_span_view;
+    let triad = keybed_span_view(&[67, 60, 64]);
+    assert_eq!(triad.span_semitones, 7);
+    assert_eq!(triad.notes.len(), 3);
+    assert_eq!(triad.notes[1].semitones_above_reference, 4);
+    assert_eq!(triad.reference_name.as_deref(), Some("C4"));
+    let dupes = keybed_span_view(&[60, 64, 64, 67]);
+    assert_eq!(dupes, triad);
+    assert!(keybed_span_view(&[]).empty);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

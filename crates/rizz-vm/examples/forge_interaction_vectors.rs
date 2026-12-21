@@ -338,6 +338,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let keybed_span = vectors::validate_keybed_span_vectors();
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -477,6 +478,7 @@ fn main() {
             "velocity_routing": velocity_routing,
             "cascade": cascade,
             "vowel": vowel,
+            "keybed_span": keybed_span,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

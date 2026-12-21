@@ -1117,3 +1117,106 @@ pub fn keybed_view(keybed: &Keybed, width: f32, height: f32) -> Result<KeybedVie
         frame,
     })
 }
+
+/// One held note in the span presentation, with its exact semitone distance
+/// from the reference (lowest) note.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KeybedSpanNote {
+    pub key: u8,
+    pub name: String,
+    /// Exact semitone distance above the reference note; zero for the
+    /// reference itself. Integer-exact — keys are whole semitones.
+    pub semitones_above_reference: i16,
+}
+
+/// Host-neutral span presentation for a held chord. Hosts supply the
+/// currently held MIDI keys (runtime performance state, never patch data);
+/// the reference note is the lowest held key, matching how musicians read
+/// chord voicings. Distances are exact whole semitones — no approximation is
+/// possible because keys are discrete. Unison duplicates collapse: the span
+/// is over distinct pitches. Empty and single-note states are honest.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KeybedSpanView {
+    pub empty: bool,
+    pub single: bool,
+    pub reference_key: Option<u8>,
+    pub reference_name: Option<String>,
+    /// Exact span in semitones from lowest to highest distinct key.
+    pub span_semitones: i16,
+    pub notes: Vec<KeybedSpanNote>,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
+/// Read-only span presentation for host-supplied held keys.
+pub fn keybed_span_view(held_keys: &[u8]) -> KeybedSpanView {
+    let mut distinct: Vec<u8> = held_keys.to_vec();
+    distinct.sort_unstable();
+    distinct.dedup();
+    if distinct.is_empty() {
+        return KeybedSpanView {
+            empty: true,
+            single: false,
+            reference_key: None,
+            reference_name: None,
+            span_semitones: 0,
+            notes: Vec::new(),
+            text: "span · no held notes".into(),
+            accessibility_text: "No held notes: the chord span is empty.".into(),
+        };
+    }
+    let reference = distinct[0];
+    let reference_name = super::touch::audition_note_name(reference);
+    let highest = distinct[distinct.len() - 1];
+    let span = i16::from(highest) - i16::from(reference);
+    let notes: Vec<KeybedSpanNote> = distinct
+        .iter()
+        .map(|&key| KeybedSpanNote {
+            key,
+            name: super::touch::audition_note_name(key),
+            semitones_above_reference: i16::from(key) - i16::from(reference),
+        })
+        .collect();
+    let single = distinct.len() == 1;
+    let text = if single {
+        format!("span · {reference_name} · single note")
+    } else {
+        format!(
+            "span · {} notes · {span} semitones · {reference_name} → {}",
+            distinct.len(),
+            super::touch::audition_note_name(highest)
+        )
+    };
+    let accessibility_text = if single {
+        format!("One held note: {reference_name}, no span.")
+    } else {
+        let detail = notes
+            .iter()
+            .map(|note| {
+                if note.semitones_above_reference == 0 {
+                    format!("{} (reference)", note.name)
+                } else {
+                    format!(
+                        "{} +{} semitones",
+                        note.name, note.semitones_above_reference
+                    )
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "{} held notes spanning {span} semitones from {reference_name}: {detail}.",
+            distinct.len()
+        )
+    };
+    KeybedSpanView {
+        empty: false,
+        single,
+        reference_key: Some(reference),
+        reference_name: Some(reference_name),
+        span_semitones: span,
+        notes,
+        text,
+        accessibility_text,
+    }
+}
