@@ -16367,7 +16367,10 @@ fn restaging_keeps_an_in_flight_linux_scan_valid() {
     assert_eq!(other, path);
     assert_eq!(rizz_plugin::FileKey::from_file(&other).unwrap(), key);
     // A filesystem with coarse timestamps could otherwise mask a replacement.
-    assert_eq!(file.metadata().unwrap().ino(), other.metadata().unwrap().ino());
+    assert_eq!(
+        file.metadata().unwrap().ino(),
+        other.metadata().unwrap().ino()
+    );
 }
 
 #[cfg(target_os = "linux")]

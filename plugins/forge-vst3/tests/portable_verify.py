@@ -49,8 +49,13 @@ class PortableTests(unittest.TestCase):
             a, b = Path(temp) / 'a', Path(temp) / 'b'
             save(a, 0.)
             save(b, 0.)
+            reference = a / 'reference.json'
+            v.dump(reference, dict(plan_sha256=v.sha((a / 'plan.json').read_bytes()),
+                                   pcm_sha256=[v.sha((a / '000.f32le').read_bytes())]))
             self.assertTrue(v.compare(a, b, spec)['exact'])
+            self.assertTrue(v.compare_hashes(reference, b, spec)['exact'])
             save(b, -0.)
+            self.assertFalse(v.compare_hashes(reference, b, spec)['exact'])
             result = v.compare(a, b, spec)
             self.assertFalse(result['exact'])
             diff = result['differences'][0]
@@ -58,6 +63,10 @@ class PortableTests(unittest.TestCase):
             (b / '000.f32le').write_bytes((a / '000.f32le').read_bytes())
             with self.assertRaisesRegex(ValueError, 'digest mismatch'):
                 v.compare(a, b, spec)
+            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                v.compare_hashes(reference, b, spec)
+            with self.assertRaisesRegex(ValueError, 'reference plan mismatch'):
+                v.compare_hashes(reference, b, dict(spec, required=[]))
             save(b, float('nan'))
             with self.assertRaisesRegex(ValueError, 'nonfinite'):
                 v.compare(a, b, spec)

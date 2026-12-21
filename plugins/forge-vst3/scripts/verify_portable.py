@@ -177,6 +177,28 @@ def diagnostics(a, b, rate):
                 residual_bin_power=power)
 
 
+def compare_hashes(reference, candidate, spec):
+    """Compare without transporting audio. Never accept an unverified local report."""
+    expected = json.loads(reference.read_bytes())
+    canonical = (json.dumps(spec, indent=2, allow_nan=False) + '\n').encode()
+    require(expected['plan_sha256'] == sha(canonical), 'reference plan mismatch')
+    require(json.loads((candidate / 'plan.json').read_bytes()) == spec, 'different plan')
+    report = json.loads((candidate / 'report.json').read_bytes())
+    require(report['passed'] == spec['required'], 'incomplete tests')
+    for hashes in (expected['pcm_sha256'], report['pcm_sha256']):
+        require(isinstance(hashes, list) and len(hashes) == len(spec['cases']), 'incomplete hashes')
+        require(all(isinstance(h, str) and len(h) == 64 and set(h) <= set('0123456789abcdef')
+                    for h in hashes), 'invalid digest')
+    differences = []
+    for i, case in enumerate(spec['cases']):
+        actual = sha(read_pcm(candidate, case)[0])
+        require(report['pcm_sha256'][i] == actual, f'PCM digest mismatch: {i}')
+        if expected['pcm_sha256'][i] != actual:
+            differences.append(dict(index=i, name=case['name'], rate=case['rate'],
+                                    expected=expected['pcm_sha256'][i], actual=actual))
+    return dict(exact=not differences, compared=len(spec['cases']), differences=differences)
+
+
 def compare(left, right, spec):
     reports = []
     for folder in (left, right):
@@ -204,9 +226,10 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('plan')
     commands.add_parser('run').add_argument('folder', type=Path)
-    diff = commands.add_parser('compare')
-    diff.add_argument('reference', type=Path)
-    diff.add_argument('candidate', type=Path)
+    for name in ('compare', 'compare-hashes'):
+        diff = commands.add_parser(name)
+        diff.add_argument('reference', type=Path)
+        diff.add_argument('candidate', type=Path)
     args = parser.parse_args()
     try:
         result = plan()
@@ -214,6 +237,8 @@ def main():
             result = run(args.folder, result)
         elif args.command == 'compare':
             result = compare(args.reference, args.candidate, result)
+        elif args.command == 'compare-hashes':
+            result = compare_hashes(args.reference, args.candidate, result)
         print(json.dumps(result, indent=2, allow_nan=False))
         return 0 if result.get('exact', True) else 1
     except (ValueError, OSError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as exc:
