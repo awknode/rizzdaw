@@ -20399,6 +20399,162 @@ fn validate_zero_width_scale_resize_bounds() -> ResizeBoundsValidation {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct LongPatchNameValidation {
+    exact_name_state_exact: bool,
+    expanded_display_exact: bool,
+    compact_display_exact: bool,
+    compact_shorter_exact: bool,
+    scale_display_unchanged_exact: bool,
+    scale_native_size_exact: bool,
+    wide_resize_restores_display_exact: bool,
+    state_bytes_exact_after_resize: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    name_chars: usize,
+    name_utf8_bytes: usize,
+    expanded_display_chars: usize,
+    compact_display_chars: usize,
+}
+
+#[cfg(target_os = "linux")]
+fn validate_long_patch_name_scale_resize() -> LongPatchNameValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let long_name = "Résonance Ø — ultra long custom patch name 0123456789ABCDEFGHIJK";
+        assert_eq!(long_name.chars().count(), 64);
+        let mut patch_value: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+        patch_value["preset"] = serde_json::json!(long_name);
+        let patch = patch_value.to_string();
+        let params = patch_parameters(&patch);
+        let state = encode_session_state(&patch, params, RecipeStateClass::Exact)
+            .unwrap()
+            .into_bytes();
+
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        assert_eq!(restore_state_bytes(&rig.component, &state), kResultOk);
+        rig.recorder.0.borrow_mut().clear();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let scale = view_ptr
+            .cast::<IPlugViewContentScaleSupport>()
+            .expect("editor must expose content scale support");
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let native = view.native_handle();
+        let painted_name = |needle: &str| {
+            view.test_paint_texts_containing(needle)
+                .into_iter()
+                .find(|text| text.starts_with("Réson"))
+                .unwrap_or_default()
+        };
+        view.test_process_visual_timer();
+        let expanded_display = painted_name("Réson");
+        let expanded_display_exact = expanded_display == "Résonance Ø — ultra long …";
+
+        let mut compact_rect = ViewRect {
+            left: 0,
+            top: 0,
+            right: 480,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut compact_rect), kResultOk);
+        view.test_process_visual_timer();
+        let compact_display = painted_name("Réson");
+        let compact_display_exact = compact_display == "Résonanc…";
+        let compact_shorter_exact = !compact_display.is_empty()
+            && compact_display.chars().count() < expanded_display.chars().count();
+
+        assert_eq!(scale.setContentScaleFactor(2.), kResultOk);
+        view.test_process_visual_timer();
+        let scaled_compact_display = painted_name("Réson");
+        let scale_display_unchanged_exact = scaled_compact_display == compact_display;
+        let scale_native_size_exact = parent.child_size(native) == Some((960, 1440));
+
+        let mut wide_rect = ViewRect {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1440,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide_rect), kResultOk);
+        view.test_process_visual_timer();
+        let restored_wide_display = painted_name("Réson");
+        let wide_resize_restores_display_exact = restored_wide_display == expanded_display;
+
+        let state_bytes_exact_after_resize = save_state_bytes(&rig.component) == state;
+        let exact_name_state_exact = saved_patch_preset_name(&rig.component) == long_name;
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_unchanged_exact = PARAM_IDS == exact_automation_ids
+            && edit.getParameterCount() == PARAM_COUNT as i32;
+        let host_parameter_event_count = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(kind, _, _)| *kind != 3)
+            .count();
+        let validation = LongPatchNameValidation {
+            exact_name_state_exact,
+            expanded_display_exact,
+            compact_display_exact,
+            compact_shorter_exact,
+            scale_display_unchanged_exact,
+            scale_native_size_exact,
+            wide_resize_restores_display_exact,
+            state_bytes_exact_after_resize,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            name_chars: long_name.chars().count(),
+            name_utf8_bytes: long_name.len(),
+            expanded_display_chars: expanded_display.chars().count(),
+            compact_display_chars: compact_display.chars().count(),
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_long_patch_name_scale_resize_preserves_state_and_normalized_display() {
+    let validation = validate_long_patch_name_scale_resize();
+    assert!(
+        validation.exact_name_state_exact
+            && validation.expanded_display_exact
+            && validation.compact_display_exact
+            && validation.compact_shorter_exact
+            && validation.scale_display_unchanged_exact
+            && validation.scale_native_size_exact
+            && validation.wide_resize_restores_display_exact
+            && validation.state_bytes_exact_after_resize
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "long patch-name scale/resize validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn editor_zero_width_resize_and_repeated_scale_changes_keep_last_valid_bounds_visible() {
     let validation = validate_zero_width_scale_resize_bounds();
@@ -21516,6 +21672,61 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && resize_bounds.native_restored_size == Some((640, 360))
                 && resize_bounds.paint_nonempty_after_restore
                 && resize_bounds.paint_has_text_after_restore,
+            "max_abs_difference": 0.0
+        }));
+
+        let long_patch_name = validate_long_patch_name_scale_resize();
+        assert!(
+            long_patch_name.exact_name_state_exact
+                && long_patch_name.expanded_display_exact
+                && long_patch_name.compact_display_exact
+                && long_patch_name.compact_shorter_exact
+                && long_patch_name.scale_display_unchanged_exact
+                && long_patch_name.scale_native_size_exact
+                && long_patch_name.wide_resize_restores_display_exact
+                && long_patch_name.state_bytes_exact_after_resize
+                && long_patch_name.automation_ids_unchanged_exact
+                && long_patch_name.host_parameter_event_count == 0,
+            "report long patch-name resize case failed: {long_patch_name:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "long_patch_name_scale_resize_state_preservation",
+            "queue_item": "PL-UTF-81",
+            "input_pin": "c4399b3f339c0f1afb3e3800f036c222e4f2f160",
+            "input_dependency": "Validate duplicate portable preset file identity",
+            "exact_name_state_exact": long_patch_name.exact_name_state_exact,
+            "expanded_display_exact": long_patch_name.expanded_display_exact,
+            "compact_display_exact": long_patch_name.compact_display_exact,
+            "compact_shorter_exact": long_patch_name.compact_shorter_exact,
+            "scale_display_unchanged_exact": long_patch_name.scale_display_unchanged_exact,
+            "scale_native_size_exact": long_patch_name.scale_native_size_exact,
+            "wide_resize_restores_display_exact": long_patch_name.wide_resize_restores_display_exact,
+            "state_bytes_exact_after_resize": long_patch_name.state_bytes_exact_after_resize,
+            "automation_ids_unchanged_exact": long_patch_name.automation_ids_unchanged_exact,
+            "host_parameter_event_count": long_patch_name.host_parameter_event_count,
+            "name_chars": long_patch_name.name_chars,
+            "name_utf8_bytes": long_patch_name.name_utf8_bytes,
+            "expanded_display_chars": long_patch_name.expanded_display_chars,
+            "compact_display_chars": long_patch_name.compact_display_chars,
+            "fixtures": {
+                "state_name": "Résonance Ø — ultra long custom patch name 0123456789ABCDEFGHIJK (64 chars / 68 UTF-8 bytes)",
+                "wide_logical": "1280 logical points paints the character-boundary clipped prefix Résonance Ø — ultra long …",
+                "compact_logical": "480 logical points paints the shorter character-boundary clipped prefix Résonanc…",
+                "scaled_compact": "2x content scale keeps the same compact logical display while the native child is 960×1440 pixels",
+                "wide_resize": "returning to 2560×1440 native pixels at 2x restores the wide logical display"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the actual native VST3 editor clips a maximum-length Unicode patch name only in painted presentation, computes that clipping in logical normalized units rather than host pixels, keeps the same compact logical text when 2x scaling doubles native pixels, recomputes rather than stickily truncating across compact and wide resize, preserves the full exact patch/session bytes and emits zero host parameter automation",
+            "passed": long_patch_name.exact_name_state_exact
+                && long_patch_name.expanded_display_exact
+                && long_patch_name.compact_display_exact
+                && long_patch_name.compact_shorter_exact
+                && long_patch_name.scale_display_unchanged_exact
+                && long_patch_name.scale_native_size_exact
+                && long_patch_name.wide_resize_restores_display_exact
+                && long_patch_name.state_bytes_exact_after_resize
+                && long_patch_name.automation_ids_unchanged_exact
+                && long_patch_name.host_parameter_event_count == 0,
             "max_abs_difference": 0.0
         }));
     }

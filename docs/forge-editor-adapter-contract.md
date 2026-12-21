@@ -963,7 +963,11 @@ the same cohesive-section model with an LFO1-LFO4 selector at compact widths.
 The Output page keeps the peak indicator independently reachable instead of
 squeezing it into the already dense playable surface. At compact widths the
 header compacts page navigation and omits factory/edit-status text only when
-it still would collide. This
+it still would collide. Patch-name clipping is presentation-only and is
+computed in logical units at Unicode scalar boundaries: host DPI scaling keeps
+the same logical clipped text while native pixels scale, compact/wide resize
+recomputes the prefix, and the full patch/session name is never truncated in
+state. This
 is not yet the complete professional Forge editor, remaining deep sections,
 complete global focus traversal or accessibility surface.
 

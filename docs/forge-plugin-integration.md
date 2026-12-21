@@ -1200,6 +1200,15 @@ Implemented and covered by the embedded host harness:
   request each. Zero-width, zero-height and inverted host `ViewRect`s reject
   without changing the logical/native 640×360 size or painted text, and
   reapplying those last valid bounds repaints a nonblank native editor;
+- long Unicode patch-name display: a maximum-length 64-character/68-byte
+  UTF-8 patch name is clipped only in painted presentation at character
+  boundaries. The wide logical header paints `Résonance Ø — ultra long …`,
+  a 480-logical-point compact resize paints the shorter `Résonanc…`, 2x
+  content scaling keeps that same compact logical text while doubling the
+  native child to 960×1440 pixels, and returning to wide geometry restores
+  the longer painted prefix. Painted clipping never writes back into patch
+  or session state, saved bytes remain exact, and resize/scale emits zero
+  host parameter automation;
 - duplicate UTF-8 portable display names in existing `.vstpreset`/session
   embedding: two distinct self-contained files named `Résonance Ø` preserve
   the exact name, ordered first→second→first restore remains byte-exact to the
