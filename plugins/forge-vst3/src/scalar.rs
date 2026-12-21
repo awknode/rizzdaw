@@ -205,8 +205,8 @@ pub(crate) struct FilterLinkedTransposeCapture {
     second_revision: u64,
     first_write_sequence: u64,
     second_write_sequence: u64,
-    first_descriptor: rizz_dsp::forge::params::Descriptor,
-    second_descriptor: rizz_dsp::forge::params::Descriptor,
+    first_descriptor: &'static rizz_dsp::forge::params::Descriptor,
+    second_descriptor: &'static rizz_dsp::forge::params::Descriptor,
 }
 
 struct SharedPerformanceGesture {
@@ -624,8 +624,8 @@ impl HeadlessScalarAdapter {
             second_revision: self.channel.revision(second_index),
             first_write_sequence: self.channel.host_write_sequence(first_index),
             second_write_sequence: self.channel.host_write_sequence(second_index),
-            first_descriptor: *first_control.descriptor(),
-            second_descriptor: *second_control.descriptor(),
+            first_descriptor: first_control.descriptor(),
+            second_descriptor: second_control.descriptor(),
         })
     }
 

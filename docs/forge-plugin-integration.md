@@ -974,6 +974,25 @@ Implemented and covered by the embedded host harness:
   evidence covers the shared four-route fixture, zero host events,
   byte-identical state after scrolling and the unchanged append-only 14-ID
   automation table;
+- paired matrix depth presentation: the VST3 matrix occupancy rows consume the
+  selective byte-exact paired-depth implementation/vector/test blocks from
+  IF-MATRIXDEPTHPAIR-105 (`e3b2387ec746dad3c5d814673e8a00eefa640ed4`,
+  consumable VM tree `3e0739053c0e56405d0a5729beda1db126809355`;
+  implementation block SHA-256
+  `85bd5c0cebcdef89f4426114a1809f7a598cbb4e660127451e6f17ca6ffa85ce`, vector
+  block SHA-256
+  `7d76405d8247d875a0735d86a8f9bddb485b058902ffd62bc96c2b478f8641cd`, test
+  block SHA-256
+  `5ddb34eb0b91aea37fd2673d84252ed384973437827e4e40207fb88c96825ada`).
+  Unrelated interface scope and the evidence-only reference UI tree remain
+  unconsumed. Each occupied occupancy row now paints the shared exact paired
+  text: preset-only rows say the preset depth is effective with no override;
+  override rows report both preset and physical override depths; and a
+  zero-physical override wins over a nonzero preset instead of falling back.
+  Machine evidence covers normalized wire `0.8` as exact physical
+  `0.6000000000000001`, wire `0.5` as exact zero, empty slots, stable slot
+  identity, read-only surfaces, byte-identical state, zero host events and the
+  unchanged append-only 14-ID automation table;
 - channel-preserving native-host note input: channel-aware native instrument
   events retain PCKN channels, the native VST3 event conversion emits them, and
   an actual hosted staged bundle validates monitor-style IDs `0x2003c` and

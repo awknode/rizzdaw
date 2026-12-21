@@ -514,3 +514,95 @@ pub fn matrix_slot_occupancy_view(
         bounds,
     }
 }
+
+/// Host-neutral paired preset-versus-override depth presentation for one
+/// matrix slot. Canonical semantics: the patch matrix row carries the
+/// preset depth directly; an explicit `matrix.N.depth` wire is normalized
+/// over −1..=1 and overrides it physically as wire × 2 − 1. The
+/// presentation reports both depths exactly and states which one is
+/// effective, never blending or renumbering.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixDepthPairView {
+    pub slot: usize,
+    /// Preset depth carried by the matrix row; `None` when the slot is empty.
+    pub preset_depth: Option<f64>,
+    /// Physical override depth wire × 2 − 1 when an explicit override exists.
+    pub override_depth: Option<f64>,
+    /// Exact effective depth the engine applies.
+    pub effective_depth: f64,
+    /// True when the effective depth comes from the override wire.
+    pub override_active: bool,
+    /// True when the slot carries no matrix row at all.
+    pub empty: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only paired depth presentation exact per slot.
+pub fn matrix_depth_pair_view(
+    draft: &Draft,
+    slot: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<MatrixDepthPairView, String> {
+    if !(1..=16).contains(&slot) {
+        return Err("Forge depth pair missing slot".into());
+    }
+    let rows = draft.routes().to_vec();
+    let row = rows
+        .iter()
+        .find(|row| row["slot"].as_u64() == Some(slot as u64))
+        .cloned();
+    let empty = row.is_none();
+    let preset_depth = row.as_ref().and_then(|row| row["depth"].as_f64());
+    let override_key = format!("matrix.{slot}.depth");
+    let override_wire = draft.patch()["set"]
+        .get(&override_key)
+        .and_then(|wire| wire.as_f64());
+    let override_depth = override_wire.map(|wire| wire * 2. - 1.);
+    let effective_depth = if let Some(row) = row.as_ref() {
+        super::compare::effective_route_depth(draft.patch(), row)
+    } else {
+        0.
+    };
+    let override_active = override_depth.is_some();
+    let text = if empty {
+        format!("matrix slot {slot} · empty")
+    } else if override_active {
+        format!(
+            "matrix slot {slot} · preset depth {} · override depth {} effective",
+            preset_depth.unwrap_or(0.),
+            override_depth.unwrap_or(0.)
+        )
+    } else {
+        format!(
+            "matrix slot {slot} · preset depth {} effective · no override",
+            preset_depth.unwrap_or(0.)
+        )
+    };
+    let accessibility_text = if empty {
+        format!("Matrix slot {slot} is empty: no modulation route occupies it.")
+    } else if override_active {
+        format!(
+            "Matrix slot {slot} carries a preset depth of exactly {}, but an explicit override of exactly {} is active, so the engine applies the override.",
+            preset_depth.unwrap_or(0.),
+            override_depth.unwrap_or(0.)
+        )
+    } else {
+        format!(
+            "Matrix slot {slot} applies its preset depth of exactly {} with no override.",
+            preset_depth.unwrap_or(0.)
+        )
+    };
+    Ok(MatrixDepthPairView {
+        slot,
+        preset_depth,
+        override_depth,
+        effective_depth,
+        override_active,
+        empty,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

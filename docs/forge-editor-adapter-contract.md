@@ -635,6 +635,18 @@ editors, undo/publication paths, host parameter gestures or automation events.
 Painted occupancy text is evidence and presentation only; it is not a claim of
 OS screen-reader or platform accessibility-object support.
 
+For occupied slots, the adapter consumes `matrix_depth_pair_view` rather than
+re-deriving preset/override semantics in plugin code. The shared view alone
+distinguishes a preset-only effective depth from an explicit override and
+preserves the critical zero-physical case: normalized wire `0.5` produces
+physical override depth `0`, which wins over a nonzero preset depth. Occupancy
+rows paint the shared exact pair text, including exact floating-point wire
+round-trips such as `0.6000000000000001` rather than rounding them into a
+cleaner but false display. Empty slots remain explicit and slot identity is
+never renumbered. This paired presentation inherits the same read-only host
+constraints: no hit target, focus stop, editor, patch write, undo path, host
+parameter gesture or automation event.
+
 The matrix section also mounts the shared exact synchronized-LFO pair ratio as
 a fixed read-only status row between the matrix status and scrollable rows.
 Pair selection and pixels are host-owned: the adapter scans ordered distinct

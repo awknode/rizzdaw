@@ -63,7 +63,7 @@ use rizz_vm::forge::{
     },
     matrix_inspection::{
         MatrixRemovalFocusTarget, MatrixSlotEnablement, matrix_destination_inspection_view,
-        matrix_removal_focus_recovery, matrix_slot_occupancy_view,
+        matrix_depth_pair_view, matrix_removal_focus_recovery, matrix_slot_occupancy_view,
     },
     modulation::{ModulationTravel, RouteField},
     oscillator::{
@@ -8731,16 +8731,19 @@ impl EditorView {
                     .as_deref()
                     .map(|via| format!(" via {via}"))
                     .unwrap_or_default();
-                let effective = slot
-                    .effective_depth
-                    .map(|depth| format!("{depth:+}"))
-                    .unwrap_or_else(|| "·".into());
-                let preset = slot
-                    .preset_depth
-                    .map(|depth| format!("{depth:+}"))
-                    .unwrap_or_else(|| "·".into());
+                let depth_pair = matrix_depth_pair_view(
+                    draft,
+                    slot.slot as usize,
+                    LogicalRect::default(),
+                )
+                .ok()?;
+                let pair_prefix = format!("matrix slot {} · ", slot.slot);
+                let pair_text = depth_pair
+                    .text
+                    .strip_prefix(&pair_prefix)
+                    .unwrap_or(&depth_pair.text);
                 format!(
-                    "{:02} {source}→{destination}{via} · {state_text} · eff {effective} · preset {preset}",
+                    "{:02} {source}→{destination}{via} · {state_text} · {pair_text}",
                     slot.slot
                 )
             } else {

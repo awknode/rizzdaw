@@ -21976,6 +21976,51 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "passed": matrix_slot_passed,
             "max_abs_difference": 0.0
         }));
+
+        let depth_pair = validate_matrix_depth_pair_contract();
+        let depth_pair_passed = depth_pair.preset_only_exact
+            && depth_pair.nonzero_override_pair_exact
+            && depth_pair.zero_override_wins_exact
+            && depth_pair.empty_slot_exact
+            && depth_pair.slots_not_renumbered_exact
+            && depth_pair.read_only_surface_exact
+            && depth_pair.patch_unchanged
+            && depth_pair.state_bytes_exact
+            && depth_pair.host_parameter_events_absent
+            && depth_pair.automation_ids_unchanged_exact;
+        assert!(
+            depth_pair_passed,
+            "report matrix depth-pair case failed: {depth_pair:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "matrix_depth_pair_readonly_override_source",
+            "queue_item": "PL-MATRIXDEPTHPAIR-109",
+            "input_pin": "e3b2387ec746dad3c5d814673e8a00eefa640ed4",
+            "consumable_vm_tree": "3e0739053c0e56405d0a5729beda1db126809355",
+            "input_dependency": "IF-MATRIXDEPTHPAIR-105 paired preset-versus-override depth presentation",
+            "preset_only_exact": depth_pair.preset_only_exact,
+            "nonzero_override_pair_exact": depth_pair.nonzero_override_pair_exact,
+            "zero_override_wins_exact": depth_pair.zero_override_wins_exact,
+            "empty_slot_exact": depth_pair.empty_slot_exact,
+            "slots_not_renumbered_exact": depth_pair.slots_not_renumbered_exact,
+            "read_only_surface_exact": depth_pair.read_only_surface_exact,
+            "patch_unchanged": depth_pair.patch_unchanged,
+            "state_bytes_exact": depth_pair.state_bytes_exact,
+            "host_parameter_events_absent": depth_pair.host_parameter_events_absent,
+            "automation_ids_unchanged_exact": depth_pair.automation_ids_unchanged_exact,
+            "host_parameter_event_count": depth_pair.host_parameter_event_count,
+            "nonzero_override_text": depth_pair.nonzero_override_text,
+            "fixtures": {
+                "slot_1": "preset depth 0.6 without override",
+                "slot_2": "preset depth 0.6 with matrix.2.depth wire 0.8, exact physical override 0.6000000000000001",
+                "slot_3": "preset depth 0.6 with matrix.3.depth wire 0.5, exact physical override 0 winning over the preset",
+                "slot_7": "empty"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "offline actual native VST3 editor comparison: the shared byte-exact paired depth view is mounted in the read-only matrix occupancy rows, reports preset-only depth as effective with no override, reports nonzero override depth exactly (including the 0.8 normalized wire roundtrip 0.6000000000000001), lets a zero-physical override win over a nonzero preset rather than falling back, keeps empty slots explicit and slot identities unrenumbered, supplies no occupancy hit/focus/mutation surface, leaves patch/session bytes unchanged, emits zero host parameter events and preserves the append-only 14-ID automation table",
+            "passed": depth_pair_passed,
+            "max_abs_difference": 0.0
+        }));
     }
 
     let duplicate_names = validate_duplicate_utf8_preset_file_identity();
@@ -29648,6 +29693,22 @@ struct MatrixSlotOccupancyValidation {
     host_parameter_event_count: usize,
     painted_slot_order: Vec<u64>,
     summary_text: String,
+}
+
+#[derive(Debug)]
+struct MatrixDepthPairValidation {
+    preset_only_exact: bool,
+    nonzero_override_pair_exact: bool,
+    zero_override_wins_exact: bool,
+    empty_slot_exact: bool,
+    slots_not_renumbered_exact: bool,
+    read_only_surface_exact: bool,
+    patch_unchanged: bool,
+    state_bytes_exact: bool,
+    host_parameter_events_absent: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    nonzero_override_text: String,
 }
 
 #[derive(Debug)]
@@ -38860,15 +38921,17 @@ fn validate_matrix_slot_occupancy_contract() -> MatrixSlotOccupancyValidation {
         ));
         let sixteen_slots_stable_order_exact = painted_slot_order == (1..=16).collect::<Vec<_>>();
         let has_slot_text = |prefix: &str| entries.iter().any(|(_, text)| text == prefix);
-        let enabled_state_exact =
-            has_slot_text("01 lfo1→filter1.cutoff · enabled · eff +0.7 · preset +0.7");
-        let override_disabled_state_exact = has_slot_text(
-            "02 lfo2→osc1.pos · override-disabled · eff +0 · preset +0.6",
+        let enabled_state_exact = has_slot_text(
+            "01 lfo1→filter1.cutoff · enabled · preset depth 0.7 effective · no override",
         );
-        let depth_zero_state_exact =
-            has_slot_text("05 key→filter2.cutoff · depth-zero · eff +0 · preset +0");
+        let override_disabled_state_exact = has_slot_text(
+            "02 lfo2→osc1.pos · override-disabled · preset depth 0.6 · override depth 0 effective",
+        );
+        let depth_zero_state_exact = has_slot_text(
+            "05 key→filter2.cutoff · depth-zero · preset depth 0 effective · no override",
+        );
         let exact_depths_exact = has_slot_text(
-            "09 lfo3→osc2.level via velocity · enabled · eff -0.4 · preset -0.4",
+            "09 lfo3→osc2.level via velocity · enabled · preset depth -0.4 effective · no override",
         );
         let free_slots_explicit_exact = [3_u64, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16]
             .iter()
@@ -38960,6 +39023,176 @@ fn editor_matrix_slot_occupancy_readonly_stable_scrollable_contract() {
             && validation.summary_text
                 == "4 occupied · 2 enabled · 1 depth-zero · 1 override-disabled · 12 free",
         "matrix slot occupancy validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_matrix_depth_pair_contract() -> MatrixDepthPairValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let session = decode_session_state(&save_state_bytes(&rig.component)).unwrap();
+        let depth_patch = serde_json::json!({
+            "version": 1,
+            "set": {
+                "matrix.2.depth": 0.8,
+                "matrix.3.depth": 0.5,
+            },
+            "route": [
+                {"slot": 1, "source": "velocity", "dest": "filter1.cutoff", "depth": 0.6},
+                {"slot": 2, "source": "velocity", "dest": "filter1.cutoff", "depth": 0.6},
+                {"slot": 3, "source": "velocity", "dest": "filter1.cutoff", "depth": 0.6},
+            ]
+        });
+        let depth_state = encode_session_state(
+            &depth_patch.to_string(),
+            session.params,
+            session.recipe_state,
+        )
+        .unwrap();
+        assert_eq!(
+            restore_state_bytes(&rig.component, depth_state.as_bytes()),
+            kResultOk
+        );
+        let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        click(view.test_matrix_geometry().page_button);
+        view.test_process_visual_timer();
+        rig.recorder.0.borrow_mut().clear();
+        let state_before = save_state_bytes(&rig.component);
+        let opening_geometry = view.test_matrix_geometry();
+        let slot_texts = || {
+            view.last_paint_commands()
+                .iter()
+                .filter_map(|command| match command {
+                    native_view::PaintCommand::Text { text, .. }
+                        if text.len() >= 3
+                            && text.as_bytes()[0].is_ascii_digit()
+                            && text.as_bytes()[1].is_ascii_digit()
+                            && text.as_bytes()[2] == b' ' =>
+                    {
+                        Some(text.clone())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let entries = slot_texts();
+        let has_slot_text = |expected: &str| entries.iter().any(|text| text == expected);
+        let preset_only_text = "01 velocity→filter1.cutoff · enabled · preset depth 0.6 effective · no override";
+        let nonzero_override_text = "02 velocity→filter1.cutoff · enabled · preset depth 0.6 · override depth 0.6000000000000001 effective";
+        let zero_override_text = "03 velocity→filter1.cutoff · override-disabled · preset depth 0.6 · override depth 0 effective";
+        let preset_only_exact = has_slot_text(preset_only_text);
+        let nonzero_override_pair_exact = has_slot_text(nonzero_override_text);
+        let zero_override_wins_exact = has_slot_text(zero_override_text);
+        let empty_slot_exact = has_slot_text("07 free");
+        let painted_slot_order = entries
+            .iter()
+            .filter_map(|text| text.get(..2).and_then(|slot| slot.parse::<u64>().ok()))
+            .collect::<Vec<_>>();
+        let slots_not_renumbered_exact = painted_slot_order == (1..=16).collect::<Vec<_>>()
+            && entries
+                .iter()
+                .any(|text| text.starts_with("02 velocity→filter1.cutoff"))
+            && entries
+                .iter()
+                .any(|text| text.starts_with("03 velocity→filter1.cutoff"));
+        let read_only_surface_exact = opening_geometry.choice_centers.len() == 9
+            && opening_geometry.scalar_centers.len() == 3
+            && opening_geometry.remove_centers.len() == 3
+            && opening_geometry.inspection_jump_centers.len() == 3
+            && opening_geometry.add_center.is_some();
+        let wheel_point = opening_geometry.viewport_bounds.center();
+        for _ in 0..2 {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: wheel_point.x.round() as i32,
+                y: wheel_point.y.round() as i32,
+                button: 5,
+                state: 0,
+            });
+        }
+        let state_bytes_exact = save_state_bytes(&rig.component) == state_before;
+        let patch_unchanged = rig.plugin.control.lock().unwrap().patch_json == patch_before;
+        let host_parameter_event_count = rig.recorder.0.borrow().len();
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let validation = MatrixDepthPairValidation {
+            preset_only_exact,
+            nonzero_override_pair_exact,
+            zero_override_wins_exact,
+            empty_slot_exact,
+            slots_not_renumbered_exact,
+            read_only_surface_exact,
+            patch_unchanged,
+            state_bytes_exact,
+            host_parameter_events_absent: host_parameter_event_count == 0,
+            automation_ids_unchanged_exact: PARAM_IDS == exact_automation_ids
+                && edit.getParameterCount() == PARAM_COUNT as i32,
+            host_parameter_event_count,
+            nonzero_override_text: nonzero_override_text.into(),
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_matrix_depth_pair_readonly_exact_override_source_contract() {
+    let validation = validate_matrix_depth_pair_contract();
+    assert!(
+        validation.preset_only_exact
+            && validation.nonzero_override_pair_exact
+            && validation.zero_override_wins_exact
+            && validation.empty_slot_exact
+            && validation.slots_not_renumbered_exact
+            && validation.read_only_surface_exact
+            && validation.patch_unchanged
+            && validation.state_bytes_exact
+            && validation.host_parameter_events_absent
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0
+            && validation
+                .nonzero_override_text
+                .contains("0.6000000000000001"),
+        "matrix depth-pair validation failed: {validation:?}"
     );
 }
 
