@@ -112,6 +112,66 @@ fn tailcut_bypass_keeps_waiting_audio_and_cold_starts_detector() {
     }
 }
 
+#[test]
+fn tailcut_key_delay_moves_between_source_and_insert_at_fixed_latency() {
+    assert!(alloc_guard::is_installed());
+    // The program arrives after 128 frames. Moving those 128 frames of key
+    // compensation into a new source limiter keeps the insert clock fixed,
+    // but neither the source limiter nor the old key FIFO is interchangeable.
+    let padded = marked(true, Tap::PreFader, false, 0);
+    let mut tracks = padded.doc.tracks().to_vec();
+    tracks[3] = Arc::new(
+        tracks[3]
+            .as_ref()
+            .clone()
+            .with_devices(vec![super::super::super::device(BuiltinKind::Limiter)]),
+    );
+    let limited = Fixture {
+        doc: padded.doc.clone().with_tracks(tracks),
+        pcm: padded.pcm.clone(),
+    };
+    let latency = 384;
+    let frames = CUT + latency + TAIL;
+    let control = |start| {
+        marked(false, Tap::PreFader, false, start)
+            .oracle(BLOCK)
+            .render(frames)
+    };
+    let hot = control(0);
+    let dry = control(300);
+    for switch in [KEY + 128 + 96, CUT, CUT + 1] {
+        let heard = switch + 256;
+        let fresh = switch + latency;
+        let cold = control((switch - KEY).min(300));
+        assert!(hot.1[heard] < dry.1[heard] * 0.6);
+        assert_eq!(cold.1[heard..fresh], dry.1[heard..fresh]);
+        if switch < CUT {
+            assert!(cold.1[fresh] < dry.1[fresh]);
+        } else {
+            assert_eq!(cold.1, dry.1);
+        }
+        let mut expected = hot.clone();
+        expected.1[heard..].copy_from_slice(&cold.1[heard..]);
+        for (from, to) in [(&padded, &limited), (&limited, &padded)] {
+            let old = from.plan(BLOCK);
+            let next = to.plan(BLOCK);
+            for plan in [&old, &next] {
+                assert!(plan.report().is_clean(), "{:?}", plan.report());
+                assert_eq!(plan.output_latency(), latency);
+            }
+            for sizes in [&[BLOCK][..], &[193, 1, 127, 3][..]] {
+                let mut pre = Drain::new(from, &old, CUT as i64, TAIL).unwrap();
+                let mut post = Drain::new(to, &next, CUT as i64, TAIL).unwrap();
+                let mut out = [vec![0.; frames], vec![0.; frames]];
+                append(&mut pre, switch, &mut out, sizes);
+                exchange(&mut pre, &mut post);
+                append(&mut post, frames, &mut out, sizes);
+                exact(&out[0], &out[1], &expected);
+            }
+        }
+    }
+}
+
 // At 120 BPM the key starts exactly on tick 245. The channel envelope
 // reaches unity on 253, then the track fader applies a separate -6 dB.
 // Bake the expected *detector* signal in f64 for a second, unautomated
