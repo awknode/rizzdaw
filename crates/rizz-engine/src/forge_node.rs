@@ -819,6 +819,10 @@ impl ForgeNode {
 /// Keep one instance per node and transfer compatible extension state alongside it.
 pub trait Hooks {
     #[cfg(test)]
+    fn triplet_trial(&self) -> bool {
+        false
+    }
+    #[cfg(test)]
     fn carrier_trial(&self) -> bool {
         false
     }
@@ -855,7 +859,15 @@ pub trait Hooks {
                 osc.advance_silent(&frame.patch.tables[i], frame.cycles, params);
                 continue;
             }
-            let raw = osc.next(&frame.patch.tables[i], frame.cycles, params);
+            #[cfg(test)]
+            let triplet = self.triplet_trial();
+            #[cfg(not(test))]
+            let triplet = false;
+            let raw = if triplet && i == 0 {
+                osc.next_triplet(&frame.patch.tables[i], frame.cycles, params)
+            } else {
+                osc.next(&frame.patch.tables[i], frame.cycles, params)
+            };
             for (sum, x) in mix.iter_mut().zip(raw) {
                 *sum += frame.values[i + 4] * x;
             }

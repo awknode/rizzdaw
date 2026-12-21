@@ -223,9 +223,9 @@ impl Oscillator for Osc {
             return [sample; 2];
         }
         if matches!(p.warp, Warp::None) {
-            self.unison::<false>(tables, step, p, n)
+            self.unison::<false, false>(tables, step, p, n)
         } else {
-            self.unison::<true>(tables, step, p, n)
+            self.unison::<true, false>(tables, step, p, n)
         }
     }
 }
@@ -239,7 +239,18 @@ impl Osc {
         self.mips[..3].copy_from_slice(&other.mips[..3]);
     }
 
-    fn unison<const WARPED: bool>(
+    /// Isolated three-lane experiment. Leave warp, coherence and every
+    /// other stack width on the ordinary path.
+    #[inline]
+    pub fn next_triplet(&mut self, tables: &Tables, step: f64, p: OscParams) -> [f32; 2] {
+        if p.unison != 3 || !matches!(p.warp, Warp::None) || !step.is_finite() {
+            return self.next(tables, step, p);
+        }
+        self.scatter(p.random);
+        self.unison::<false, true>(tables, step, p, 3)
+    }
+
+    fn unison<const WARPED: bool, const TRIPLET: bool>(
         &mut self,
         tables: &Tables,
         step: f64,
@@ -249,11 +260,28 @@ impl Osc {
         let amount = f64::from(unit(p.amount));
         self.stack.update(p, n);
         let morph = self.morph.resolve(tables, p.pos);
+        // Finish the three independent rate lookups together, before any
+        // table reads or dependent stereo sums. Keep the exact clamped rates
+        // for phase advancement. Never derive side pitches from a shared log.
+        let mut rates = [0.; 3];
+        if TRIPLET {
+            for (i, rate) in rates.iter_mut().enumerate() {
+                *rate = (step * self.stack.ratios[i]).clamp(-0.5, 0.5);
+                self.mips[i].prepare_lane(*rate);
+            }
+        }
         let mut out = [0.; 2];
         let mut separate = 0.;
+        let n = if TRIPLET { 3 } else { n };
         for (i, phase) in self.phases[..n].iter_mut().enumerate() {
-            let rate = (step * self.stack.ratios[i]).clamp(-0.5, 0.5);
-            let sample = if WARPED {
+            let rate = if TRIPLET {
+                rates[i]
+            } else {
+                (step * self.stack.ratios[i]).clamp(-0.5, 0.5)
+            };
+            let sample = if TRIPLET {
+                tables.read_prepared(*phase, morph, &self.mips[i])
+            } else if WARPED {
                 read_warped(
                     tables,
                     *phase,
@@ -346,6 +374,54 @@ mod tests {
     };
     fn sine() -> [f32; CYCLE] {
         std::array::from_fn(|i| (std::f32::consts::TAU * i as f32 / CYCLE as f32).sin())
+    }
+
+    #[test]
+    fn triplet_pair_matches_coordinates_phase_and_stereo() {
+        let cycle = sine();
+        let bank = Tables::build(&[cycle, cycle.map(|s| s.signum())]).unwrap();
+        let [mut reference, mut trial] = [Osc::default(), Osc::default()];
+        crate::alloc_guard::assert_no_alloc(|| {
+            for i in 0..32_768usize {
+                if i % 4096 == 0 {
+                    let seed = Seed {
+                        note_tick: i as i64,
+                        key: 57,
+                    };
+                    reference.reset(seed);
+                    trial.reset(seed);
+                }
+                let p = OscParams {
+                    unison: if i % 229 < 8 { 7 } else { 3 },
+                    detune_cents: [0., 10., 22., 100.][i / 83 % 4],
+                    pos: (i % 157) as f32 / 156.,
+                    warp: if i % 107 < 4 { Warp::Sync } else { Warp::None },
+                    random: 0.6,
+                    ..P
+                };
+                let edge = 0.5 / (1u32 << ((i / 17) % 12)) as f64;
+                let step = match i % 17 {
+                    0 => 0.,
+                    1 => edge.next_down(),
+                    2 => edge,
+                    3 => edge.next_up(),
+                    4 => -edge,
+                    5 => f64::INFINITY,
+                    _ => (i % 2048) as f64 / 1536. - 0.65,
+                };
+                let a = reference.next(&bank, step, p);
+                let b = trial.next_triplet(&bank, step, p);
+                assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits), "frame {i}");
+                assert_eq!(
+                    reference.phases.map(f64::to_bits),
+                    trial.phases.map(f64::to_bits)
+                );
+                assert_eq!(
+                    reference.mips.map(Mip::coordinates),
+                    trial.mips.map(Mip::coordinates)
+                );
+            }
+        });
     }
 
     #[test]

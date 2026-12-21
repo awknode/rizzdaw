@@ -37,6 +37,25 @@ pub(super) struct Mip {
     valid: bool,
 }
 
+impl Mip {
+    // The same division, logarithm and clamp as read_carrier. Within the
+    // bounded nonnegative octave range the level already is trunc(octave).
+    #[inline]
+    pub(super) fn prepare_lane(&mut self, rate: f64) {
+        if self.valid && self.rate == rate {
+            return;
+        }
+        let octave = (0.5 / rate.abs()).log2().clamp(1., LEVELS as f64) - 1.;
+        let level = octave as u8;
+        *self = Self {
+            rate,
+            level,
+            mix: (octave - f64::from(level)) as f32,
+            valid: true,
+        };
+    }
+}
+
 #[cfg(test)]
 impl Mip {
     // Trial only. A change of arithmetic order may cross either an octave
@@ -348,6 +367,11 @@ impl Tables {
                 valid: true,
             };
         }
+        self.read_prepared(phase, morph, mip)
+    }
+
+    #[inline]
+    pub(super) fn read_prepared(&self, phase: f64, morph: Morph, mip: &Mip) -> f32 {
         let level = usize::from(mip.level);
         let mix = mip.mix;
         let x = phase * CYCLE as f64;

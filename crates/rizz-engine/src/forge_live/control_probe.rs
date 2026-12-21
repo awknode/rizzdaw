@@ -69,6 +69,9 @@ enum Trial {
     Pitch,
     Carrier,
     StaticCarrier,
+    Triplet,
+    StaticTriplet,
+    Ensemble,
     Swell,
     Census,
 }
@@ -148,13 +151,17 @@ impl Hooks for PitchMemo<'_> {
     }
 }
 
-struct Carrier<'a> {
+struct Carrier<'a, const TRIPLET: bool> {
     live: ControlHook<'a>,
     hits: usize,
     misses: usize,
 }
 
-impl Hooks for Carrier<'_> {
+impl<const TRIPLET: bool> Hooks for Carrier<'_, TRIPLET> {
+    fn triplet_trial(&self) -> bool {
+        TRIPLET
+    }
+
     fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
         self.live.controls(inputs);
     }
@@ -174,6 +181,7 @@ impl Hooks for Carrier<'_> {
 }
 
 struct Part {
+    instrument: Option<usize>,
     work: [Work; 2],
     generation: Box<Generation>,
     root: u8,
@@ -184,19 +192,35 @@ struct Part {
 }
 
 impl Part {
-    fn new(control: &mut ControlState, i: usize) -> Self {
-        let name = if i.is_multiple_of(2) {
+    fn new(control: &mut ControlState, i: usize, ensemble: bool) -> Self {
+        let name = if ensemble {
+            [
+                "Pine Resin",
+                "Soft Focus",
+                "Ballast",
+                "Bowline",
+                "Gold Finch",
+                "Wobble 1/8T",
+                "Bowline",
+                "Gold Finch",
+            ][i]
+        } else if i.is_multiple_of(2) {
             "Pine Resin"
         } else {
             "Soft Focus"
         };
         let patch = presets::find(name).unwrap().patch_json();
         Self {
+            instrument: ensemble.then_some(i),
             work: Default::default(),
             generation: control
                 .prepare_generation(&patch, patch_parameters(&patch))
                 .unwrap(),
-            root: 36 + 12 * ((i / 2) % 3) as u8,
+            root: if ensemble {
+                [48, 60, 36, 60, 72, 48, 67, 60][i]
+            } else {
+                36 + 12 * ((i / 2) % 3) as u8
+            },
             left: [0.; N],
             right: [0.; N],
             hits: 0,
@@ -233,19 +257,31 @@ impl Part {
                 }
             }
         }
-        for edge in [0, BEAT * 3 / 4] {
+        // Two pads, a bass, staggered plucks and single-note melody lines.
+        // Shift the attacks and their releases equally, including across
+        // callback boundaries, with all offsets still inside one beat.
+        let shift = self
+            .instrument
+            .map_or(0, |i| [0, 0, 0, 3000, 1500, 0, 4500, 3000][i]);
+        for edge in [shift, shift + BEAT * 3 / 4] {
             let offset = (edge + BEAT - base % BEAT) % BEAT;
             if offset >= frames {
                 continue;
             }
             let chords = [[0, 4, 7, 11], [0, 4, 7, 9], [0, 4, 5, 9], [2, 5, 7, 11]];
-            for interval in chords[(base + offset) / BEAT % 4] {
+            let chord = chords[(base + offset) / BEAT % 4];
+            let notes = match self.instrument {
+                Some(2) => &chord[..1],
+                Some(i) if i >= 3 => std::slice::from_ref(&chord[((base + offset) / BEAT + i) % 4]),
+                _ => &chord[..],
+            };
+            for &interval in notes {
                 let pitch = self.root + interval;
                 let note_id = i32::from(pitch);
                 let sample = offset as u32;
                 push_adapter(
                     state,
-                    if edge == 0 {
+                    if edge == shift {
                         AdapterEvent::NoteOn {
                             sample,
                             channel: 0,
@@ -304,15 +340,35 @@ impl Part {
             }
             return true;
         }
-        if matches!(trial, Some(Trial::Carrier | Trial::StaticCarrier)) {
-            let mut hook = Carrier {
-                live: ControlHook::new(&state.automation),
-                hits: 0,
-                misses: 0,
+        if matches!(
+            trial,
+            Some(
+                Trial::Carrier
+                    | Trial::StaticCarrier
+                    | Trial::Triplet
+                    | Trial::StaticTriplet
+                    | Trial::Ensemble
+            )
+        ) {
+            // Both sides use the same wrapper, lookup counters and event path.
+            macro_rules! run {
+                ($triplet:literal) => {{
+                    let mut hook = Carrier::<$triplet> {
+                        live: ControlHook::new(&state.automation),
+                        hits: 0,
+                        misses: 0,
+                    };
+                    node.render_live(positions, &state.live_events, output.0, output.1, &mut hook);
+                    (hook.hits, hook.misses)
+                }};
+            }
+            let (hits, misses) = if matches!(trial, Some(Trial::Carrier | Trial::StaticCarrier)) {
+                run!(false)
+            } else {
+                run!(true)
             };
-            node.render_live(positions, &state.live_events, output.0, output.1, &mut hook);
-            self.hits += hook.hits;
-            self.misses += hook.misses;
+            self.hits += hits;
+            self.misses += misses;
             return true;
         }
         if trial == Some(Trial::Pitch) {
@@ -354,7 +410,7 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
     control.maxblock = N;
     let mut pair = array::from_fn::<_, 2, _>(|_| {
         (0..parts)
-            .map(|i| Part::new(&mut control, i))
+            .map(|i| Part::new(&mut control, i, trial == Trial::Ensemble))
             .collect::<Vec<_>>()
     });
     let mut times = [Vec::with_capacity(blocks), Vec::with_capacity(blocks)];
@@ -368,12 +424,14 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
             N
         };
         for side in [block % 2, 1 - block % 2] {
-            for part in &mut pair[side] {
+            for (i, part) in pair[side].iter_mut().enumerate() {
                 // A host edit without a queue must refresh on the first frame.
                 if irregular && block == 7 {
                     part.generation.params.values[2].store(0.125f64.to_bits(), Relaxed);
                 }
-                let moving = if irregular {
+                let moving = if trial == Trial::Ensemble {
+                    i == 4 || i == 1
+                } else if irregular {
                     block.is_multiple_of(3)
                 } else {
                     dense
@@ -383,15 +441,29 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
                     frames,
                     moving,
                     !moving
-                        && matches!(trial, Trial::Pitch | Trial::Carrier)
+                        && matches!(trial, Trial::Pitch | Trial::Carrier | Trial::Triplet)
                         && (!irregular || block % 3 == 1),
                 );
             }
+            // Timed comparisons isolate only the new delta. Irregular runs
+            // additionally check the combined path against unmodified PCM.
+            let mode = if side == 1 {
+                Some(trial)
+            } else if !irregular
+                && matches!(
+                    trial,
+                    Trial::Triplet | Trial::StaticTriplet | Trial::Ensemble
+                )
+            {
+                Some(Trial::Carrier)
+            } else {
+                None
+            };
             let (valid, elapsed) = alloc_guard::assert_no_alloc(|| {
                 let start = Instant::now();
                 let mut ok = true;
                 for part in &mut pair[side] {
-                    ok &= part.render(base, frames, (side == 1).then_some(trial));
+                    ok &= part.render(base, frames, mode);
                 }
                 (ok, start.elapsed().as_nanos())
             });
@@ -444,13 +516,36 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
         }
         return;
     }
-    if matches!(trial, Trial::Pitch | Trial::Carrier) {
+    if matches!(
+        trial,
+        Trial::Pitch | Trial::Carrier | Trial::Triplet | Trial::Ensemble
+    ) {
         let hits = pair[1].iter().map(|p| p.hits).sum::<usize>();
         let misses = pair[1].iter().map(|p| p.misses).sum::<usize>();
         assert!(hits > 0 && misses > 0, "unexercised pitch cache");
         println!("pitch conversions reused={hits} evaluated={misses} parts={parts}");
     }
     if !irregular {
+        if matches!(
+            trial,
+            Trial::Triplet | Trial::StaticTriplet | Trial::Ensemble
+        ) {
+            assert_eq!(times[0].len(), 1125);
+            for (a, b) in pair[0].iter().zip(&pair[1]) {
+                assert_eq!((a.hits, a.misses), (b.hits, b.misses));
+            }
+            let mut deltas: Vec<_> = times[0]
+                .iter()
+                .zip(&times[1])
+                .map(|(&a, &b)| a as i128 - b as i128)
+                .collect();
+            deltas.sort_unstable();
+            println!(
+                "{trial:?} dense={dense} baseline=carrier trial=carrier+triplet paired_median_saved_us={:.2} faster={}",
+                deltas[deltas.len() / 2] as f64 / 1e3,
+                deltas.iter().filter(|&&d| d > 0).count()
+            );
+        }
         for (side, mut samples) in times.into_iter().enumerate() {
             let mut burst = 0;
             let mut longest = 0;
@@ -516,6 +611,25 @@ fn paired_control_service_time() {
             false,
             Trial::Controls,
         );
+    }
+}
+
+#[test]
+fn triplet_pair_irregular_matches_original() {
+    compare(2, 560, false, true, Trial::Triplet);
+    compare(8, 560, false, true, Trial::Ensemble);
+}
+
+#[test]
+#[ignore = "alternating carrier vs carrier+triplet service"]
+fn triplet_pair_service() {
+    for (trial, dense) in [
+        (Trial::StaticTriplet, false),
+        (Trial::Triplet, false),
+        (Trial::Triplet, true),
+        (Trial::Ensemble, false),
+    ] {
+        compare(8, 48_000usize.div_ceil(N) + 1125, dense, false, trial);
     }
 }
 
