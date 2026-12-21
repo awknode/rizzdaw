@@ -35378,7 +35378,6 @@ fn editor_composite_pitch_entry_host_contract() {
     );
 }
 
-#[cfg(target_os = "linux")]
 #[cfg(all(test, any(target_os = "linux", windows)))]
 fn validate_filter_linked_transpose_contract() -> FilterLinkedTransposeValidation {
     unsafe {
@@ -35705,6 +35704,7 @@ fn editor_filter_linked_transpose_host_contract() {
     // Native editor validation is Linux/Windows-only.
 }
 
+#[cfg(target_os = "linux")]
 fn validate_filter_pair_interval_contract() -> FilterPairIntervalValidation {
     unsafe {
         let _native_window_serial = native_window_test_guard();
