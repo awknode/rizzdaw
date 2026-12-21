@@ -84,7 +84,7 @@
       <p>Make a 16-second song from an empty project. A soft chord rises under a pair of flute notes. When the chords come around again, the flute answers with a whole tune.</p>
       <div class="score" aria-hidden="true"><span>F</span><span>G</span><span>Am</span><span>C</span><span>F</span><span>G</span><span>Am</span><span>C</span></div>
       <p>Use a mouse and the built-in sounds in Forge-enabled Studio 0.9.2. You’ll finish with an editable project, a stereo WAV and four separate track files. No sample packs or MIDI keyboard needed.</p>
-      <p class="status"><strong>Interactive walkthrough pending.</strong> The controls below were checked against Studio source <code>05c1b29b</code>. This original song hasn’t yet been played through or exported in the app. The older 0.9.0 release lacks this Forge workflow.</p>
+      <p class="status"><strong>Interactive walkthrough pending.</strong> The controls below were checked against Studio source <code>5662eda3</code>. This original song hasn’t yet been played through or exported in the app. The older 0.9.0 release lacks this Forge workflow.</p>
     </div>
     <div class="layout">
       <nav aria-label="Tutorial steps">
@@ -108,14 +108,15 @@
             <li>Choose <strong>View → MIDI notes</strong> (<kbd>Ctrl+5</kbd>). Set <strong>Bars</strong> to <strong>4</strong>, then click <strong>+ MIDI at end</strong> once. This creates the clip at bar 1. Changing Bars alone only sets the length of the next clip.</li>
           </ol>
           <h3>Read the note grid</h3>
-          <p>Maximize Studio if controls are missing. Set <strong>Grid → 1/4</strong> for four cells per bar. The first number in <strong>2.3</strong> is the bar; the second is the beat. Use the time <strong>+</strong> to zoom in and <strong>‹ Bar</strong> or <strong>Bar ›</strong> to move along.</p>
+          <p>Maximize Studio if controls are missing. Each new clip starts on <strong>Grid 1/16</strong>. Click <strong>1/4</strong> beside <strong>Grid</strong> for four cells per bar. The first number in <strong>2.3</strong> is the bar within the clip; the second is the beat. Use the time <strong>+</strong> to zoom in and <strong>‹ Bar</strong> or <strong>Bar ›</strong> to move along.</p>
           <p>Higher rows play higher notes. <strong>C4</strong> is middle C. Use <strong>↓ Oct</strong> or <strong>↑ Oct</strong> to move by an octave, or scroll over the grid to move a few pitches. If only C labels fit, use <strong>Keys +</strong> where available or hold <kbd>Alt</kbd> and scroll to make the rows taller.</p>
-          <p>Click an empty cell for one grid step. For a longer note, drag horizontally from the center of the first cell to the center of the last, including both. Leave note velocity (how hard each note is struck) at the default <strong>96</strong>. Undo a mistake with <kbd>Ctrl+Z</kbd>.</p>
+          <p>Click an empty cell for one grid step. For a longer note, drag horizontally from the center of the first cell to the center of the last, including both. Leave note velocity (how hard each note is struck) at the default <strong>96</strong>. Right-click the start of a wrong note to remove it, or undo with <kbd>Ctrl+Z</kbd>.</p>
         </section>
         <section id="chords">
           <p class="tag">02 / Pad</p>
           <h2>Stack three notes into a chord</h2>
-          <p>Move down to find F3. In bar 1 drag on the F3 row from beat 1 through beat 4. Draw the same length on A3 and C4. All three notes should start together. Repeat with the next rows of the chart.</p>
+          <p>Move down to find F3. In bar 1 drag on the F3 row from <strong>1.1</strong> through <strong>1.4</strong>. Draw the same length on A3 and C4. All three notes should start together. Repeat with the next rows of the chart.</p>
+          <p><strong>Check the length.</strong> Click the start of the F3 note. One beat is 960 ticks, so a full bar is <strong>3840</strong>. If the bottom strip shows <strong>=960</strong> instead of <strong>=3840</strong>, click that button, type <strong>3840</strong> and press <kbd>Enter</kbd>.</p>
           <table>
             <caption>Pad · Grid 1/4 · one full bar per note</caption>
             <thead><tr><th scope="col">Bar</th><th scope="col">Chord</th><th scope="col">Rows to draw together</th></tr></thead>
@@ -136,7 +137,7 @@
           <ol>
             <li>In <strong>View → Tracks</strong>, click <strong>+ Audio</strong> once. Select the new row and use <strong>Rename… → Bass → Apply</strong>.</li>
             <li>In <strong>View → MIDI notes</strong> choose <strong>Bars 4 → + MIDI at end</strong>. Set <strong>Grid → 1/4</strong>. Find the C2 octave with <strong>↓ Oct</strong>.</li>
-            <li>In each bar, drag the first pitch through beats 1–2. Click the other two pitches on beats 3 and 4 respectively. Play only one pitch at a time.</li>
+            <li>In each bar, drag the first pitch through beats 1–2 (1920 ticks). Click once on beat 3 and once on beat 4 for two shorter notes (960 ticks each). Play only one pitch at a time.</li>
           </ol>
           <table>
             <caption>Bass · Grid 1/4 · three notes per bar</caption>
@@ -150,13 +151,14 @@
           </table>
           <p>With Bass active, use <strong>Browser → Forge</strong> again. Replace the search with <strong>Bowline</strong> and double-click the result.</p>
           <h3>Make a second section</h3>
-          <p>In <strong>View → Arrange</strong>, click the middle of the Pad clip once. Choose <strong>Edit → Duplicate</strong> (<kbd>Ctrl+D</kbd>). Click the original Bass clip and duplicate it once too. <strong>View → Fit song</strong> (<kbd>Ctrl+0</kbd>) should show two adjacent clips on each row: bars 1–4 and 5–8. The second starts at bar 5, eight seconds in.</p>
+          <p>In <strong>View → Arrange</strong>, find the Pad and Bass rows. Both clips can say <strong>MIDI pattern</strong>. Click the middle of the Pad clip once. Choose <strong>Edit → Duplicate</strong> (<kbd>Ctrl+D</kbd>). Click the original Bass clip and duplicate it once too. Use Arrange for this shortcut: in the note grid it duplicates selected notes.</p>
+          <p><strong>View → Fit song</strong> (<kbd>Ctrl+0</kbd>) should show two adjacent clips on each row: bars 1–4 and 5–8. The second starts at bar 5, eight seconds in.</p>
         </section>
         <section id="lead">
           <p class="tag">04 / Lead</p>
           <h2>Let the flute answer</h2>
           <p>In <strong>View → Tracks</strong> click <strong>+ Audio</strong>, rename the new track <strong>Flute</strong> and click <strong>Apply</strong>. Open <strong>MIDI notes</strong>. This time choose <strong>Bars 8</strong> before pressing <strong>+ MIDI at end</strong> once. Set <strong>Grid → 1/8</strong>.</p>
-          <p>Count eight cells in each bar: <strong>1 &amp; 2 &amp; 3 &amp; 4 &amp;</strong>. Beat 2 starts at cell 3. In the chart, <strong>5–6: D5</strong> means drag D5 across cells 5 and 6. A single number means click once. Leave all unlisted cells empty.</p>
+          <p>Count eight cells in each bar: <strong>1 &amp; 2 &amp; 3 &amp; 4 &amp;</strong>. Each cell lasts 480 ticks. Beat 2 starts at cell 3. For <strong>5–6: D5</strong> in bar 2, start at <strong>2.3</strong> and drag through the next cell, stopping before <strong>2.4</strong>. That makes one 960-tick note. A single number means click once. Leave all unlisted cells empty.</p>
           <table>
             <caption>Flute · Grid 1/8 · restart the cell count each bar</caption>
             <thead><tr><th scope="col">Bar</th><th scope="col">Cells: pitch</th></tr></thead>
@@ -177,8 +179,8 @@
         <section id="drums">
           <p class="tag">05 / Drum Rack</p>
           <h2>Build the beat in three grids</h2>
-          <p>Stop playback. Open <strong>View → Drums</strong> (<kbd>Ctrl+6</kbd>) and click <strong>+ Drum Rack</strong> once. This adds one bar of <strong>Pulse</strong>. Under <strong>Replace beat + kit</strong> click <strong>Empty</strong> to get four silent rows. This is a drum preset, separate from the project template.</p>
-          <p>Choose <strong>Toggle</strong>. The 16 columns divide each beat into four steps. Beats land on 01, 05, 09 and 13. Set <strong>Velocity</strong> to the number in the row heading, then click each listed step once. Click again to remove a hit. With grid focus, arrows move and <kbd>Enter</kbd> toggles.</p>
+          <p>Stop playback. Open <strong>View → Drums</strong> (<kbd>Ctrl+6</kbd>) and click <strong>+ Drum Rack</strong> once. The first clip, <strong>Beat · Bar 1</strong>, uses the <strong>Pulse</strong> preset. Under <strong>Replace beat + kit</strong> click <strong>Empty</strong> to get four silent rows. This is a drum preset, separate from the project template.</p>
+          <p>Choose <strong>Toggle</strong>. The 16 columns divide each beat into four steps. Beats land on 01, 05, 09 and 13. Start with column A only. Click the <strong>100</strong> velocity button before entering kick and snare, then <strong>80</strong> for hat and clap. Click each listed step once. Click again to remove a hit. With grid focus, arrows move and <kbd>Enter</kbd> toggles.</p>
           <table>
             <caption>One-bar patterns · numbers are lit steps, “none” means silence</caption>
             <thead><tr><th scope="col">Pad / velocity</th><th scope="col">A · start</th><th scope="col">B · lift</th><th scope="col">C · end</th></tr></thead>
@@ -189,9 +191,10 @@
               <tr><th scope="row">Clap / 80</th><td>None</td><td>13</td><td>09</td></tr>
             </tbody>
           </table>
+          <p><strong>Find the right bar.</strong> A, B and C are our chart labels. Copies keep the original clip name, and the <strong>Bar 1</strong> button refers to the single bar inside each clip. Read <strong>At bar</strong> for its position in the song.</p>
           <ol>
-            <li>Enter column <strong>A</strong> at bar 1. In <strong>Arrange</strong> click that one drum clip. Press <kbd>Ctrl+D</kbd> three times. Each copy becomes the selection. You now have four bars of A.</li>
-            <li>Return to <strong>Drums</strong>. Use <strong>‹ Clip</strong> or <strong>Clip ›</strong> to check <strong>At bar 4</strong>. Click <strong>+ Variation</strong> once. It appends a changed beat and selects it. Confirm <strong>At bar 5</strong>, choose <strong>Empty</strong> to remove the generated hits and enter column <strong>B</strong>.</li>
+            <li>Once A is ready, click that one drum clip in <strong>Arrange</strong>. Press <kbd>Ctrl+D</kbd> three times. Each copy becomes the selection. You now have four bars of A.</li>
+            <li>Return to <strong>Drums</strong>. Use <strong>‹ Clip</strong> or <strong>Clip ›</strong> if needed to reach <strong>At bar 4</strong>. Click <strong>+ Variation</strong> once. Studio varies the selected beat, appends the result at the end of the drum track and selects it. Confirm <strong>At bar 5</strong>. Choose <strong>Empty</strong> to reset the kit and generated hits, then enter B from scratch, starting at velocity <strong>100</strong>.</li>
             <li>In <strong>Arrange</strong> select only the drum clip at bar 5. Duplicate twice. Back in <strong>Drums</strong> select bar 7, press <strong>+ Variation</strong> once and confirm <strong>At bar 8</strong>. Choose <strong>Empty</strong> on that clip and enter column <strong>C</strong>.</li>
           </ol>
           <p class="listen"><strong>Check the arrangement.</strong> Fit the song in Arrange. From top to bottom expect 2 Pad clips, 2 Bass clips, 1 Flute clip and 8 drum clips: A A A A / B B B C. All four rows end at the start of bar 9. Save now.</p>
@@ -203,7 +206,7 @@
           <ol>
             <li>Stop playback, choose <strong>Transport → Return to start</strong>, then select Flute in <strong>View → Tracks</strong>. Open <strong>View → Automation</strong>. Choose <strong>Mixer → Pan offset</strong>.</li>
             <li>Use <strong>At playhead</strong> (without the plus). Press the zoom <strong>−</strong> until the beat labels read 1.00, 3.00, 5.00 and so on. Click <strong>Range ›</strong> once to start at 17.00. These labels count beats from the start of the song.</li>
-            <li>Click the graph at the four intersections below. Zero is halfway up. Negative values sit below the middle. Drag to adjust a point using the tick and value readout. Close is fine; <strong>−1 tick</strong> and <strong>+1 tick</strong> adjust timing precisely. Select a stray point and click <strong>Delete point</strong>.</li>
+            <li>Click the graph at the four intersections below. Zero is halfway up. Negative values sit below the middle. Points don’t snap to beats. Drag a point while watching the tick and value below the graph. Close is fine; <strong>−1 tick</strong> and <strong>+1 tick</strong> adjust timing precisely. Select a stray point and click <strong>Delete point</strong>.</li>
           </ol>
           <table>
             <caption>Flute pan · one point on each downbeat</caption>
@@ -215,7 +218,7 @@
               <tr><th scope="row">8</th><td>29.00</td><td>26880</td><td>0.00</td></tr>
             </tbody>
           </table>
-          <p>Studio draws straight lines between these points. The mixer’s pan control stays at its base setting while the sound moves.</p>
+          <p>Check for <strong>Pan offset · 4</strong>. Studio holds the first value before bar 5 and the last value from bar 8 onward, so keep both near zero. Between them, the flute glides left, then right, then back to center. The mixer’s pan control stays at its base setting.</p>
         </section>
         <section id="mix">
           <p class="tag">07 / Balance</p>
