@@ -35,12 +35,13 @@ use super::envelope::{
     envelope_adsr_view,
 };
 use super::filter::{
-    FilterDrag, FilterFrequencyEdit, FilterFrequencyPitchStepUnit, FilterFrequencyRollbackState,
-    FilterFrequencyRollbackStatus, FilterPairIntervalState, FilterResponseSectionView,
-    FilterResponseTaper, FrequencyInspectionState, filter_cutoff_axis_x_at_hz,
-    filter_cutoff_hz_at_axis_x, filter_cutoff_text_at_axis_x, filter_frequency_axis_travel,
-    filter_pair_interval, filter_pair_interval_view, filter_response_frame,
-    filter_response_required_height, filter1_response_view, frequency_inspection,
+    FREQUENCY_PITCH_TIE_POLICY, FilterDrag, FilterFrequencyEdit, FilterFrequencyPitchStepUnit,
+    FilterFrequencyRollbackState, FilterFrequencyRollbackStatus, FilterPairIntervalState,
+    FilterResponseSectionView, FilterResponseTaper, FrequencyInspectionState,
+    filter_cutoff_axis_x_at_hz, filter_cutoff_hz_at_axis_x, filter_cutoff_text_at_axis_x,
+    filter_frequency_axis_travel, filter_pair_interval, filter_pair_interval_view,
+    filter_response_frame, filter_response_required_height, filter_response_view,
+    filter1_response_view, frequency_inspection,
 };
 use super::keybed::{
     Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedKeyMarker, KeybedKeyMarkerFrame,
@@ -89,6 +90,7 @@ use super::voice::{
 };
 use super::{Draft, Preset, Target, json};
 use rizz_core::{DeviceId, NativeInstrumentSlot, Rgb, Track};
+use rizz_dsp::forge::params::V1;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -2112,6 +2114,8 @@ pub struct FrequencyInspectionVectorCase {
     pub nearest_midi_note: Option<i32>,
     pub cents: Option<f64>,
     pub cents_text: Option<String>,
+    pub nearest_tie: Option<bool>,
+    pub tie_policy: Option<&'static str>,
     pub accessibility_text: String,
     pub disabled_reason: Option<String>,
     pub unavailable_reason: Option<String>,
@@ -2139,10 +2143,69 @@ fn frequency_inspection_vector_case(
         nearest_midi_note: view.pitch.as_ref().map(|pitch| pitch.nearest_midi_note),
         cents: view.pitch.as_ref().map(|pitch| pitch.cents),
         cents_text: view.pitch.as_ref().map(|pitch| pitch.cents_text.clone()),
+        nearest_tie: view.pitch.as_ref().map(|pitch| pitch.nearest_tie),
+        tie_policy: view.pitch.as_ref().map(|pitch| pitch.tie_policy),
         accessibility_text: view.accessibility_text,
         disabled_reason: view.disabled_reason,
         unavailable_reason: view.unavailable_reason,
     }
+}
+
+/// Canonical cutoff inspection for one filter in a sparse default patch.
+/// Unlike the raw frequency-input cases above, this case is derived through
+/// the real descriptor/default draft and the same ruler view hosts embed.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CanonicalCutoffInspectionVectorCase {
+    pub id: &'static str,
+    pub key: String,
+    pub sparse_default_implicit: bool,
+    pub cutoff_hz: f64,
+    pub descriptor_default_hz: f64,
+    pub state: FrequencyInspectionState,
+    pub text: String,
+    pub pitch_text: Option<String>,
+    pub nearest_midi_note: Option<i32>,
+    pub cents: Option<f64>,
+    pub nearest_tie: Option<bool>,
+    pub tie_policy: Option<&'static str>,
+    pub accessibility_text: String,
+    pub disabled_reason: Option<String>,
+}
+
+fn canonical_cutoff_inspection_vector_case(
+    draft: &Draft,
+    n: usize,
+    width: f32,
+    height: f32,
+) -> Result<CanonicalCutoffInspectionVectorCase, String> {
+    let key = format!("filter{n}.cutoff");
+    let descriptor =
+        V1::get(&key).ok_or_else(|| format!("missing canonical cutoff descriptor {key}"))?;
+    let view = filter_response_view(draft, n, width, height)?;
+    let inspection = &view.frequency_ruler.inspection;
+    Ok(CanonicalCutoffInspectionVectorCase {
+        id: if n == 1 {
+            "sparse-default-filter1"
+        } else {
+            "sparse-default-filter2"
+        },
+        key: key.clone(),
+        sparse_default_implicit: draft.patch()["set"].get(&key).is_none(),
+        cutoff_hz: view.frequency_ruler.cutoff_hz,
+        descriptor_default_hz: f64::from(descriptor.default),
+        state: inspection.state,
+        text: inspection.text.clone(),
+        pitch_text: inspection.pitch.as_ref().map(|pitch| pitch.text.clone()),
+        nearest_midi_note: inspection
+            .pitch
+            .as_ref()
+            .map(|pitch| pitch.nearest_midi_note),
+        cents: inspection.pitch.as_ref().map(|pitch| pitch.cents),
+        nearest_tie: inspection.pitch.as_ref().map(|pitch| pitch.nearest_tie),
+        tie_policy: inspection.pitch.as_ref().map(|pitch| pitch.tie_policy),
+        accessibility_text: inspection.accessibility_text.clone(),
+        disabled_reason: inspection.disabled_reason.clone(),
+    })
 }
 
 /// One two-filter interval vector case. Invalid non-finite input is identified
@@ -2438,9 +2501,15 @@ pub struct FilterResponseVectorReport {
     pub frequency_inspection_spoken_explicit: bool,
     pub frequency_inspection_disabled_explicit: bool,
     pub frequency_inspection_nonfinite_unavailable: bool,
+    pub frequency_inspection_sparse_defaults_exact: bool,
+    pub frequency_inspection_descriptor_endpoints_exact: bool,
+    pub frequency_inspection_pitch_tie_explicit: bool,
     pub frequency_inspection_no_parameter_quantization: bool,
     pub frequency_inspection_contract: &'static str,
     pub frequency_inspection_cases: Vec<FrequencyInspectionVectorCase>,
+    pub canonical_cutoff_case_count: usize,
+    pub canonical_cutoff_cases_exact: bool,
+    pub canonical_cutoff_cases: Vec<CanonicalCutoffInspectionVectorCase>,
     pub pair_interval_case_count: usize,
     pub pair_interval_cases_exact: bool,
     pub pair_interval_signed_explicit: bool,
@@ -3085,6 +3154,13 @@ pub fn validate_filter_response_vectors(
         frequency_inspection_vector_case("high-endpoint", "20000", 20_000., true, None),
         frequency_inspection_vector_case("flat-a4", "430", 430., true, None),
         frequency_inspection_vector_case(
+            "pitch-half-cent-tie",
+            "440*2^(1/24)",
+            440. * 2_f64.powf(1. / 24.),
+            true,
+            None,
+        ),
+        frequency_inspection_vector_case(
             "upper-band-edge-tie",
             "500*sqrt2",
             500. * 2_f64.sqrt(),
@@ -3116,7 +3192,8 @@ pub fn validate_filter_response_vectors(
         let low = &frequency_inspection_cases[2];
         let high = &frequency_inspection_cases[3];
         let flat = &frequency_inspection_cases[4];
-        let edge = &frequency_inspection_cases[5];
+        let tie = &frequency_inspection_cases[5];
+        let edge = &frequency_inspection_cases[6];
         default.state == FrequencyInspectionState::Available
             && default.text == "band 1k · B5 +21.31ct"
             && default.band_center_hz == Some(1_000.)
@@ -3134,12 +3211,18 @@ pub fn validate_filter_response_vectors(
             && high.nearest_midi_note == Some(135)
             && flat.text == "band 500Hz · A4 -39.80ct"
             && (flat.cents.unwrap_or_default() + 39.800236722238935).abs() < 1e-9
+            && tie.nearest_midi_note == Some(70)
+            && tie.cents == Some(-50.)
+            && tie.cents_text.as_deref() == Some("-50.00ct")
+            && tie.nearest_tie == Some(true)
+            && tie.tie_policy == Some(FREQUENCY_PITCH_TIE_POLICY)
+            && tie.pitch_text.as_deref() == Some("A#4 -50.00ct")
             && edge.band_center_hz == Some(1_000.)
             && edge.text == "band 1k · F5 +21.31ct"
             && ruler.inspection.state == FrequencyInspectionState::Available
             && ruler.inspection.text == default.text
     };
-    let frequency_inspection_spoken_explicit = frequency_inspection_cases[..6].iter().all(|case| {
+    let frequency_inspection_spoken_explicit = frequency_inspection_cases[..5].iter().all(|case| {
         case.accessibility_text.contains("octave band")
             && case.accessibility_text.contains("nearest musical pitch")
             && case.accessibility_text.contains("does not quantize")
@@ -3148,9 +3231,15 @@ pub fn validate_filter_response_vectors(
         .contains("A4 exactly")
         && frequency_inspection_cases[4]
             .accessibility_text
-            .contains("flat");
+            .contains("flat")
+        && frequency_inspection_cases[5]
+            .accessibility_text
+            .contains("The frequency is exactly halfway between adjacent pitches")
+        && frequency_inspection_cases[5]
+            .accessibility_text
+            .contains("deterministic tie resolves upward");
     let frequency_inspection_disabled_explicit = {
-        let disabled = &frequency_inspection_cases[6];
+        let disabled = &frequency_inspection_cases[7];
         disabled.state == FrequencyInspectionState::Disabled
             && disabled.text == "inactive · band 1k · B5 +21.31ct"
             && disabled
@@ -3160,7 +3249,7 @@ pub fn validate_filter_response_vectors(
             && disabled.nearest_midi_note == Some(83)
     };
     let frequency_inspection_nonfinite_unavailable =
-        frequency_inspection_cases[7..].iter().all(|case| {
+        frequency_inspection_cases[8..].iter().all(|case| {
             case.state == FrequencyInspectionState::Unavailable
                 && case.band_center_hz.is_none()
                 && case.pitch_text.is_none()
@@ -3170,16 +3259,78 @@ pub fn validate_filter_response_vectors(
                     .accessibility_text
                     .contains("No octave band or nearest musical pitch")
         });
+    let filter1_descriptor = V1::get("filter1.cutoff")
+        .ok_or("missing filter1 cutoff descriptor for frequency inspection vectors")?;
+    let filter2_descriptor = V1::get("filter2.cutoff")
+        .ok_or("missing filter2 cutoff descriptor for frequency inspection vectors")?;
+    let sparse_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let sparse_defaults_absent = sparse_draft.patch()["set"].get("filter1.cutoff").is_none()
+        && sparse_draft.patch()["set"].get("filter2.cutoff").is_none();
+    let sparse_filter1 = filter_response_view(&sparse_draft, 1, 300., compact_height)?;
+    let sparse_filter2 = filter_response_view(&sparse_draft, 2, 300., compact_height)?;
+    let frequency_inspection_sparse_defaults_exact = sparse_defaults_absent
+        && (sparse_draft.plain("filter1.cutoff").unwrap_or_default()
+            - f64::from(filter1_descriptor.default))
+        .abs()
+            < 1e-9
+        && (sparse_draft.plain("filter2.cutoff").unwrap_or_default()
+            - f64::from(filter2_descriptor.default))
+        .abs()
+            < 1e-9
+        && (sparse_draft.plain("filter1.cutoff").unwrap_or_default() - 1_000.).abs() < 1e-9
+        && (sparse_draft.plain("filter2.cutoff").unwrap_or_default() - 1_000.).abs() < 1e-9
+        && sparse_filter1.frequency_ruler.inspection.text == frequency_inspection_cases[0].text
+        && sparse_filter2.frequency_ruler.inspection.text
+            == format!("inactive · {}", frequency_inspection_cases[0].text);
+    let canonical_cutoff_cases = vec![
+        canonical_cutoff_inspection_vector_case(&sparse_draft, 1, 300., compact_height)?,
+        canonical_cutoff_inspection_vector_case(&sparse_draft, 2, 300., compact_height)?,
+    ];
+    let canonical_cutoff_cases_exact = canonical_cutoff_cases.len() == 2
+        && canonical_cutoff_cases.iter().all(|case| {
+            case.sparse_default_implicit
+                && (case.cutoff_hz - case.descriptor_default_hz).abs() < 1e-9
+                && case.pitch_text.as_deref() == Some("B5 +21.31ct")
+                && case.nearest_midi_note == Some(83)
+                && case.tie_policy == Some(FREQUENCY_PITCH_TIE_POLICY)
+                && case.accessibility_text.contains("nearest musical pitch")
+        })
+        && canonical_cutoff_cases[0].state == FrequencyInspectionState::Available
+        && canonical_cutoff_cases[1].state == FrequencyInspectionState::Disabled
+        && canonical_cutoff_cases[1].disabled_reason.is_some();
+    if !canonical_cutoff_cases_exact {
+        return Err("canonical sparse cutoff inspection vector mismatch".into());
+    }
+    let frequency_inspection_descriptor_endpoints_exact = filter1_descriptor.min == 20.
+        && filter1_descriptor.max == 20_000.
+        && filter2_descriptor.min == filter1_descriptor.min
+        && filter2_descriptor.max == filter1_descriptor.max
+        && frequency_inspection_cases[2].input == "20"
+        && frequency_inspection_cases[3].input == "20000";
+    let frequency_inspection_pitch_tie_explicit = frequency_inspection_cases[5].nearest_tie
+        == Some(true)
+        && frequency_inspection_cases[5].tie_policy == Some(FREQUENCY_PITCH_TIE_POLICY)
+        && frequency_inspection_cases[5]
+            .accessibility_text
+            .contains("deterministic tie resolves upward")
+        && frequency_inspection_cases
+            .iter()
+            .filter_map(|case| case.tie_policy)
+            .all(|policy| policy == FREQUENCY_PITCH_TIE_POLICY);
     let frequency_inspection_no_parameter_quantization =
         draft.patch() == &patch_before_frequency_inspection;
     if !frequency_inspection_cases_exact
         || !frequency_inspection_spoken_explicit
         || !frequency_inspection_disabled_explicit
         || !frequency_inspection_nonfinite_unavailable
+        || !frequency_inspection_sparse_defaults_exact
+        || !frequency_inspection_descriptor_endpoints_exact
+        || !frequency_inspection_pitch_tie_explicit
+        || !canonical_cutoff_cases_exact
         || !frequency_inspection_no_parameter_quantization
     {
         return Err(format!(
-            "filter frequency inspection mismatch: exact={frequency_inspection_cases_exact} spoken={frequency_inspection_spoken_explicit} disabled={frequency_inspection_disabled_explicit} unavailable={frequency_inspection_nonfinite_unavailable} nonmutating={frequency_inspection_no_parameter_quantization}"
+            "filter frequency inspection mismatch: exact={frequency_inspection_cases_exact} spoken={frequency_inspection_spoken_explicit} disabled={frequency_inspection_disabled_explicit} unavailable={frequency_inspection_nonfinite_unavailable} sparse={frequency_inspection_sparse_defaults_exact} endpoints={frequency_inspection_descriptor_endpoints_exact} pitch-tie={frequency_inspection_pitch_tie_explicit} canonical={canonical_cutoff_cases_exact} nonmutating={frequency_inspection_no_parameter_quantization}"
         ));
     }
 
@@ -4042,9 +4193,15 @@ pub fn validate_filter_response_vectors(
         frequency_inspection_spoken_explicit,
         frequency_inspection_disabled_explicit,
         frequency_inspection_nonfinite_unavailable,
+        frequency_inspection_sparse_defaults_exact,
+        frequency_inspection_descriptor_endpoints_exact,
+        frequency_inspection_pitch_tie_explicit,
         frequency_inspection_no_parameter_quantization,
-        frequency_inspection_contract: "frequency inspection is derived presentation only: octave bands use exact powers of two around 1 kHz with geometric edges and deterministic upper-band edge ties, nearest pitch exposes the continuous MIDI position rounded to a note plus signed cents, disabled controls are explicitly inactive while retaining the mathematical readout, non-finite or non-positive input is unavailable rather than approximated, and inspection never writes or quantizes the source parameter",
+        frequency_inspection_contract: "frequency inspection is derived presentation only: octave bands use exact powers of two around 1 kHz with geometric edges and deterministic upper-band edge ties, nearest pitch exposes the continuous MIDI position rounded to a note plus signed cents with exact half-cent ties resolving upward, disabled controls are explicitly inactive while retaining the mathematical readout, non-finite or non-positive input is unavailable rather than approximated, sparse canonical cutoff defaults and descriptor endpoints are covered, and inspection never writes or quantizes the source parameter",
         frequency_inspection_cases,
+        canonical_cutoff_case_count: canonical_cutoff_cases.len(),
+        canonical_cutoff_cases_exact,
+        canonical_cutoff_cases,
         pair_interval_case_count: pair_interval_cases.len(),
         pair_interval_cases_exact,
         pair_interval_signed_explicit,

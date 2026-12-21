@@ -678,10 +678,19 @@ Implemented and covered by the embedded host harness:
   positions such as `D#10` are presentation rather than MIDI note events, an
   off filter remains explicitly inactive while retaining mathematical
   inspection, and non-finite/non-positive frequencies are explicitly
-  unavailable rather than approximated. Inspection is read-only: clicking or
-  repainting it writes no patch, host automation, undo or edit event, and
-  rounded pitch/band text is never written back to cutoff. OS screen-reader
-  plumbing is not claimed;
+  unavailable rather than approximated. PL-CUTOFFNOTE-102 consumes the
+  IF-CUTOFFNOTE-67 input-D inspection update (`7644c5b233cc7f30868f865459d76fe93fe03f4c`,
+  consumable VM tree `c4e5f2ba89564be68c0cf2bb2319a3331754e436`): sparse
+  implicit filter1/filter2 1 kHz defaults inspect as `B5 +21.31ct` without
+  materializing patch overrides, machine-readable `nearest_tie`/`tie_policy`
+  state is exposed, exact half-cent positions resolve upward (`A#4 -50.00ct`)
+  while signed cents remain relative to the resolved note, descriptor endpoint
+  cases are vector-covered, and real `setParamNormalized` host writes repaint
+  inspection without creating any inspection gesture. Inspection is read-only:
+  clicking or repainting it writes no patch, host automation, undo or edit
+  event, and rounded pitch/band text is never written back to cutoff. The
+  IF-CUTOFFNOTE reference `rizz-ui` tree remains evidence-only and unconsumed.
+  OS screen-reader plumbing is not claimed;
 - filter physical-frequency ruler: the VST3 filter page consumes the shared
   IF-CUTOFF-53 ruler contract (`5f19504450ee21d963183a1ac5efcac4247b6f4b`) as
   carried together with the already-consumed inspection block in the

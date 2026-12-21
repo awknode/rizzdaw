@@ -4263,10 +4263,15 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(filter.frequency_pitch_step_cancel_sparse_exact);
     assert!(filter.frequency_pitch_step_commit_noop_distinct);
     assert!(filter.frequency_pitch_step_accessibility_explicit);
-    assert_eq!(filter.frequency_inspection_case_count, 12);
+    assert_eq!(filter.frequency_inspection_case_count, 13);
     assert!(filter.frequency_inspection_cases_exact);
     assert!(filter.frequency_inspection_disabled_explicit);
     assert!(filter.frequency_inspection_nonfinite_unavailable);
+    assert!(filter.frequency_inspection_sparse_defaults_exact);
+    assert!(filter.frequency_inspection_descriptor_endpoints_exact);
+    assert!(filter.frequency_inspection_pitch_tie_explicit);
+    assert_eq!(filter.canonical_cutoff_case_count, 2);
+    assert!(filter.canonical_cutoff_cases_exact);
     assert!(filter.frequency_inspection_no_parameter_quantization);
     let oscillator = rizz_vm::forge::vectors::validate_oscillator_section_vectors(target)
         .unwrap_or_else(|error| panic!("oscillator section vectors: {error}"));
@@ -21804,49 +21809,71 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             frequency_inspection.mounted_geometry_exact
                 && frequency_inspection.concise_visible_exact
                 && frequency_inspection.exact_frequency_fields_exact
+                && frequency_inspection.sparse_default_identity_exact
                 && frequency_inspection.signed_cents_update_exact
+                && frequency_inspection.tie_policy_exact
+                && frequency_inspection.live_host_update_exact
                 && frequency_inspection.generalized_pitch_exact
                 && frequency_inspection.disabled_explicit_exact
                 && frequency_inspection.unavailable_contract_exact
                 && frequency_inspection.spoken_accessibility_exact
                 && frequency_inspection.physical_units_parameter_identity_exact
-                && frequency_inspection.inspection_readonly_nonmutation_exact,
+                && frequency_inspection.inspection_readonly_nonmutation_exact
+                && frequency_inspection.automation_ids_unchanged_exact
+                && frequency_inspection.host_parameter_event_count == 0,
             "report filter frequency-inspection case failed: {frequency_inspection:?}"
         );
         audio_comparisons.push(serde_json::json!({
             "name": "filter_frequency_inspection_readonly_shared_contract",
-            "interface_input": "IF-BANDS-55",
+            "interface_input": "IF-BANDS-55 plus PL-CUTOFFNOTE-102 input D",
             "interface_pin": "f45fa8433c8ce653f54d6d3f7ebcf20c1298b037",
+            "cutoffnote_pin": "7644c5b233cc7f30868f865459d76fe93fe03f4c",
             "consumable_vm_tree": "58ad08708cafae951e727cac47bbbdc063d844ad",
-            "frequency_inspection_block_sha256": "818cbcec38f3e3dee1f770f1321e668cf4566af397f498164dcf489f1c277ab6",
-            "shared_consumption": "byte-exact frequency-inspection block; the shared cutoff ruler mounted later is validated in filter_frequency_ruler_shared_contract",
+            "cutoffnote_consumable_vm_tree": "c4e5f2ba89564be68c0cf2bb2319a3331754e436",
+            "input_d_filter_rs_sha256": "518eeb79fe3d144c35e7ad7de5c71d869165a3df841804987517dac3b0d5bac4",
+            "cutoffnote_vector_case_block_sha256": "7322a5957816b7afde35a52eb978bb40aed4e8f01d904c8ae13123e77b8d423a",
+            "cutoffnote_vector_validation_block_sha256": "adb2d4a0617191cea8aef68aee0382a997426e7220759048e1d6c19177f4e1f7",
+            "shared_consumption": "byte-exact input-D filter.rs plus selective byte-exact IF-CUTOFFNOTE vector/test blocks; canonical filter_response vector object matched input D exactly at SHA-256 07b0ae4e36346a7b6472e9108065bdaedc4630b2cebc2f571f92d664f9323570, while the shared cutoff ruler mounted later is validated in filter_frequency_ruler_shared_contract",
             "mounted_geometry_exact": frequency_inspection.mounted_geometry_exact,
             "concise_visible_exact": frequency_inspection.concise_visible_exact,
             "default_text": "band 1k · B5 +21.31ct",
-            "fixture": "both cutoff parameters are explicitly set to 1.0 kHz before initial inspection evidence; later 430 Hz and 20 kHz host-backed scalar edits exercise signed cents and generalized pitch",
+            "fixture": "sparse implicit filter1/filter2 defaults are inspected before explicit 1.0 kHz setup; a real setParamNormalized host write at 440*2^(1/24) Hz exercises the exact half-cent tie, then 430 Hz and 20 kHz edits exercise signed cents and generalized pitch",
             "signed_cents_text": "band 500Hz · A4 -39.80ct",
+            "tie_text": "band 500Hz · A#4 -50.00ct",
             "generalized_pitch_text": "band 16k · D#10 +7.62ct",
             "inactive_text": "inactive · band 1k · B5 +21.31ct",
+            "sparse_default_identity_exact": frequency_inspection.sparse_default_identity_exact,
             "exact_frequency_fields_exact": frequency_inspection.exact_frequency_fields_exact,
             "signed_cents_update_exact": frequency_inspection.signed_cents_update_exact,
+            "tie_policy_exact": frequency_inspection.tie_policy_exact,
+            "live_host_update_exact": frequency_inspection.live_host_update_exact,
             "generalized_pitch_exact": frequency_inspection.generalized_pitch_exact,
             "disabled_explicit_exact": frequency_inspection.disabled_explicit_exact,
             "unavailable_contract_exact": frequency_inspection.unavailable_contract_exact,
             "spoken_accessibility_exact": frequency_inspection.spoken_accessibility_exact,
             "physical_units_parameter_identity_exact": frequency_inspection.physical_units_parameter_identity_exact,
             "inspection_readonly_nonmutation_exact": frequency_inspection.inspection_readonly_nonmutation_exact,
+            "automation_ids_unchanged_exact": frequency_inspection.automation_ids_unchanged_exact,
+            "host_parameter_event_count": frequency_inspection.host_parameter_event_count,
+            "tie_hz": frequency_inspection.tie_hz,
+            "tie_policy": rizz_vm::forge::filter::FREQUENCY_PITCH_TIE_POLICY,
             "accessibility_surface": "the native editor stores and paints shared concise/accessibility strings; OS screen-reader plumbing is not claimed",
-            "comparison": "the VST3 filter inspector derives octave band, nearest pitch and signed cents only through the shared frequency_inspection view from the same canonical filter cutoff parameter, preserves hertz/cents physical units and normalized parameter identity, presents generalized note indices such as D#10 as presentation rather than MIDI events, keeps off-filter mathematical inspection explicitly inactive, keeps nonfinite/non-positive input explicitly unavailable through shared vectors, and gives inspection no independent write path; a host-reserved click plus repaint performs no patch mutation or host automation, while ordinary unmodified ruler drags are validated separately in filter_frequency_ruler_shared_contract",
+            "comparison": "the VST3 filter inspector derives octave band, nearest pitch, signed cents and deterministic half-cent tie policy only through the shared frequency_inspection view from the same canonical filter cutoff parameter, preserves hertz/cents physical units and normalized parameter identity, presents generalized note indices such as D#10 as presentation rather than MIDI events, keeps off-filter mathematical inspection explicitly inactive, keeps nonfinite/non-positive input explicitly unavailable through shared vectors, and gives inspection no independent write path; a host-reserved click plus repaint performs no patch mutation or host automation, while ordinary unmodified ruler drags are validated separately in filter_frequency_ruler_shared_contract",
             "passed": frequency_inspection.mounted_geometry_exact
                 && frequency_inspection.concise_visible_exact
                 && frequency_inspection.exact_frequency_fields_exact
+                && frequency_inspection.sparse_default_identity_exact
                 && frequency_inspection.signed_cents_update_exact
+                && frequency_inspection.tie_policy_exact
+                && frequency_inspection.live_host_update_exact
                 && frequency_inspection.generalized_pitch_exact
                 && frequency_inspection.disabled_explicit_exact
                 && frequency_inspection.unavailable_contract_exact
                 && frequency_inspection.spoken_accessibility_exact
                 && frequency_inspection.physical_units_parameter_identity_exact
-                && frequency_inspection.inspection_readonly_nonmutation_exact,
+                && frequency_inspection.inspection_readonly_nonmutation_exact
+                && frequency_inspection.automation_ids_unchanged_exact
+                && frequency_inspection.host_parameter_event_count == 0,
             "max_abs_difference": 0.0
         }));
 
@@ -27593,14 +27620,20 @@ struct LfoSyncToFreeValidation {
 struct FrequencyInspectionValidation {
     mounted_geometry_exact: bool,
     concise_visible_exact: bool,
+    sparse_default_identity_exact: bool,
     exact_frequency_fields_exact: bool,
     signed_cents_update_exact: bool,
+    tie_policy_exact: bool,
+    live_host_update_exact: bool,
     generalized_pitch_exact: bool,
     disabled_explicit_exact: bool,
     unavailable_contract_exact: bool,
     spoken_accessibility_exact: bool,
     physical_units_parameter_identity_exact: bool,
     inspection_readonly_nonmutation_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    tie_hz: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -31517,6 +31550,90 @@ fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
             assert_eq!(view.type_scalar(text), kResultOk);
             assert_eq!(view.commit_scalar(), kResultOk);
         };
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let patch_has_key = |key: &str| {
+            serde_json::from_str::<serde_json::Value>(&patch_json())
+                .ok()
+                .and_then(|patch| {
+                    patch.get("set").and_then(|set| set.get(key)).cloned()
+                })
+                .is_some()
+        };
+        let host_parameter_events =
+            |events: &[(u8, ParamID, f64)]| events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_count_before = edit.getParameterCount();
+        let automation_ids_before_exact = PARAM_IDS == exact_automation_ids;
+        let mut host_parameter_event_count = 0usize;
+
+        let mut sparse_patch_json: serde_json::Value =
+            serde_json::from_str(&factory_patch()).unwrap();
+        {
+            let set = sparse_patch_json["set"].as_object_mut().unwrap();
+            set.remove("filter1.cutoff");
+            set.remove("filter2.cutoff");
+        }
+        let sparse_patch = sparse_patch_json.to_string();
+        let sparse_params = patch_parameters(&sparse_patch);
+        let sparse_state = encode_session_state(&sparse_patch, sparse_params, RecipeStateClass::Exact)
+            .unwrap()
+            .into_bytes();
+        assert_eq!(
+            restore_state_bytes(&rig.component, &sparse_state),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+
+        rig.recorder.0.borrow_mut().clear();
+        let sparse_opening_patch = patch_json();
+        view.test_process_visual_timer();
+        let sparse_geometry = view.test_filter_geometry();
+        let sparse_first = sparse_geometry
+            .frequency_inspections
+            .first()
+            .expect("sparse filter1 inspection must mount")
+            .clone();
+        let sparse_second = sparse_geometry
+            .frequency_inspections
+            .get(1)
+            .expect("sparse filter2 inspection must mount")
+            .clone();
+        let sparse_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&sparse_events);
+        let sparse_default_identity_exact = !patch_has_key("filter1.cutoff")
+            && !patch_has_key("filter2.cutoff")
+            && patch_json() == sparse_opening_patch
+            && sparse_events.is_empty()
+            && sparse_first.state == rizz_vm::forge::filter::FrequencyInspectionState::Available
+            && sparse_first.text == "band 1k · B5 +21.31ct"
+            && sparse_second.state == rizz_vm::forge::filter::FrequencyInspectionState::Disabled
+            && sparse_second.text == "inactive · band 1k · B5 +21.31ct"
+            && sparse_first.pitch.as_ref().is_some_and(|pitch| {
+                !pitch.nearest_tie
+                    && pitch.tie_policy
+                        == rizz_vm::forge::filter::FREQUENCY_PITCH_TIE_POLICY
+            })
+            && sparse_second.pitch.as_ref().is_some_and(|pitch| {
+                !pitch.nearest_tie
+                    && pitch.tie_policy
+                        == rizz_vm::forge::filter::FREQUENCY_PITCH_TIE_POLICY
+            });
+
         edit_scalar("filter1.cutoff", "1.0 kHz");
         edit_scalar("filter2.cutoff", "1.0 kHz");
         view.test_process_visual_timer();
@@ -31539,7 +31656,8 @@ fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
                 .preview_bounds
                 .iter()
                 .all(|bounds| bounds.width >= 600.);
-        let concise_visible_exact = view.test_paint_has_text("band 1k · B5 +21.31ct")
+        let concise_visible_exact = view.test_paint_has_text("1.000 kHz")
+            && view.test_paint_has_text("band 1k · B5 +21.31ct")
             && view.test_paint_has_text("inactive · band 1k · B5 +21.31ct");
         let exact_frequency_fields_exact = first.state
             == rizz_vm::forge::filter::FrequencyInspectionState::Available
@@ -31557,6 +31675,9 @@ fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
                     && (pitch.cents - 21.30948536491246).abs() < 1e-9
                     && pitch.cents_text == "+21.31ct"
                     && pitch.text == "B5 +21.31ct"
+                    && !pitch.nearest_tie
+                    && pitch.tie_policy
+                        == rizz_vm::forge::filter::FREQUENCY_PITCH_TIE_POLICY
             });
         let disabled_explicit_exact = second.state
             == rizz_vm::forge::filter::FrequencyInspectionState::Disabled
@@ -31611,6 +31732,40 @@ fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
                 .hz
                 .is_some_and(|hz| (hz - host_cutoff_plain).abs() < 1e-6);
 
+        let tie_target_hz = 440. * 2_f64.powf(1. / 24.);
+        let tie_normalized = edit.plainParamToNormalized(ID_FILTER1_CUTOFF, tie_target_hz);
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER1_CUTOFF, tie_normalized),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let host_tie_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&host_tie_events);
+        let tie = view.test_filter_geometry().frequency_inspections[0].clone();
+        let tie_hz = tie.hz;
+        let live_host_update_exact = host_tie_events.is_empty()
+            && tie_hz.is_some_and(|hz| (hz - tie_target_hz).abs() < 1e-6)
+            && view.test_paint_has_text("A#4 -50.00ct");
+        let tie_policy_exact = tie.text == "band 500Hz · A#4 -50.00ct"
+            && tie.pitch.as_ref().is_some_and(|pitch| {
+                pitch.nearest_midi_note == 70
+                    && pitch.note_name == "A#4"
+                    && pitch.octave == 4
+                    && (pitch.cents + 50.).abs() < 1e-9
+                    && pitch.cents_text == "-50.00ct"
+                    && pitch.nearest_tie
+                    && pitch.tie_policy
+                        == rizz_vm::forge::filter::FREQUENCY_PITCH_TIE_POLICY
+            })
+            && tie
+                .accessibility_text
+                .contains("exactly halfway between adjacent pitches")
+            && tie
+                .accessibility_text
+                .contains("deterministic tie resolves upward")
+            && tie.accessibility_text.contains("does not quantize");
+
         edit_scalar("filter1.cutoff", "20 kHz");
         view.test_process_visual_timer();
         let high = view.test_filter_geometry().frequency_inspections[0].clone();
@@ -31639,17 +31794,28 @@ fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
                     .contains("No octave band or nearest musical pitch")
         });
 
+        let automation_ids_unchanged_exact = automation_ids_before_exact
+            && automation_count_before == PARAM_COUNT as i32
+            && edit.getParameterCount() == PARAM_COUNT as i32
+            && PARAM_IDS == exact_automation_ids;
+
         let validation = FrequencyInspectionValidation {
             mounted_geometry_exact,
             concise_visible_exact,
+            sparse_default_identity_exact,
             exact_frequency_fields_exact,
             signed_cents_update_exact,
+            tie_policy_exact,
+            live_host_update_exact,
             generalized_pitch_exact,
             disabled_explicit_exact,
             unavailable_contract_exact,
             spoken_accessibility_exact,
             physical_units_parameter_identity_exact,
             inspection_readonly_nonmutation_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            tie_hz,
         };
         let _ = view_ptr.removed();
         rig.shutdown();

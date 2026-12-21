@@ -359,6 +359,15 @@ automation changes the mirrored canonical state. Existing cutoff editing
 remains only through the established `filter1.cutoff`/`filter2.cutoff` host
 IDs and the shared frequency-ruler transaction contract.
 
+Frequency inspection is likewise read-only shared presentation. The concise
+status text displays octave band, nearest pitch and signed cents beside the
+cutoff value, including sparse implicit 1 kHz defaults before any explicit
+patch override exists. Machine-readable `nearest_tie`/`tie_policy` state comes
+only from the shared view: exact half-cent positions resolve upward while
+signed cents remain relative to the resolved note. Inspection repaints after
+real host cutoff parameter writes, never quantizes or rewrites cutoff state,
+and emits no host automation gesture of its own.
+
 When narrow geometry shows one filter at a time, the F1/F2 selector state is
 adapter-local navigation rather than document state. Keyboard traversal must
 be able to move from either visible cutoff presentation to the other:

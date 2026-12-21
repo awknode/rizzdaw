@@ -404,6 +404,12 @@ pub struct FrequencyOctaveBandView {
     pub label: String,
 }
 
+/// Deterministic nearest-pitch tie policy. Half-cent positions resolve to the
+/// upper equal-tempered pitch, independent of the arbitrary sign of the
+/// generalized MIDI-style position.
+pub const FREQUENCY_PITCH_TIE_POLICY: &str =
+    "exact half-cent ties resolve to the upper equal-tempered pitch";
+
 /// Nearest equal-tempered musical pitch for a frequency. `midi_note` is the
 /// continuous unrounded pitch position; `nearest_midi_note` and `cents` expose
 /// the rounded inspection without changing the source frequency. The MIDI-style
@@ -417,6 +423,8 @@ pub struct FrequencyPitchInspectionView {
     pub octave: i32,
     pub cents: f64,
     pub cents_text: String,
+    pub nearest_tie: bool,
+    pub tie_policy: &'static str,
     pub text: String,
 }
 
@@ -491,8 +499,9 @@ fn pitch_inspection_view(hz: f64) -> FrequencyPitchInspectionView {
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
     let midi_note = 69. + 12. * (hz / 440.).log2();
-    let nearest_midi_note = midi_note.round() as i32;
+    let nearest_midi_note = (midi_note + 0.5).floor() as i32;
     let cents = (midi_note - f64::from(nearest_midi_note)) * 100.;
+    let nearest_tie = (cents.abs() - 50.).abs() <= 1e-9;
     let octave = nearest_midi_note.div_euclid(12) - 1;
     let note_name = format!(
         "{}{octave}",
@@ -506,6 +515,8 @@ fn pitch_inspection_view(hz: f64) -> FrequencyPitchInspectionView {
         octave,
         cents,
         cents_text: cents_text.clone(),
+        nearest_tie,
+        tie_policy: FREQUENCY_PITCH_TIE_POLICY,
         text: format!("{note_name} {cents_text}"),
     }
 }
@@ -548,6 +559,11 @@ pub fn frequency_inspection(
     let cents_abs = pitch.cents.abs();
     let pitch_sentence = if cents_abs <= 1e-9 {
         format!("{} exactly", pitch.note_name)
+    } else if pitch.nearest_tie {
+        format!(
+            "exactly halfway between adjacent pitches; the deterministic tie resolves upward to {}",
+            pitch.note_name
+        )
     } else {
         format!(
             "{}, {:.2} cents {}",
@@ -556,8 +572,13 @@ pub fn frequency_inspection(
             if pitch.cents < 0. { "flat" } else { "sharp" }
         )
     };
+    let pitch_clause = if pitch.nearest_tie {
+        format!("The frequency is {pitch_sentence}.")
+    } else {
+        format!("The nearest musical pitch is {pitch_sentence}.")
+    };
     let detail = format!(
-        "The octave band is centered at {}, spanning {} to {}. The nearest musical pitch is {pitch_sentence}. This readout is presentation only and does not quantize the frequency.",
+        "The octave band is centered at {}, spanning {} to {}. {pitch_clause} This readout is presentation only and does not quantize the frequency.",
         inspection_frequency_text(octave_band.center_hz),
         inspection_frequency_text(octave_band.lower_hz),
         inspection_frequency_text(octave_band.upper_hz),
