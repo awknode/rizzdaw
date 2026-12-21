@@ -699,6 +699,7 @@ mod tests {
             }
         }
         let new = save_options(&dir.join("Mix.rizz"), SaveIntent::New);
+        assert_eq!(new.directory, Some(crate::projects_dir()));
         assert_eq!(new.file_name.as_deref(), Some("Untitled.rizz"));
     }
 

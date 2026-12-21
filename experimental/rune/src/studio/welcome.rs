@@ -1233,8 +1233,12 @@ mod tests {
         };
         let title = rect("welcome-recovery-title");
         let action = rect("welcome-recover-open");
-        assert!(title[0] + title[2] < action[0]);
-        assert!(action[0] + action[2] < rect("welcome-recovery-dismiss")[0]);
+        // In the modal the action is below the title. Only the dismiss
+        // button occupies the same row as the long project name.
+        let dismiss = rect("welcome-recovery-dismiss");
+        assert!(title[0] + title[2] < dismiss[0]);
+        assert!(title[1] + title[3] < action[1]);
+        assert!(dismiss[1] + dismiss[3] < action[1]);
         rt.click("welcome-recover-open");
         rt.frame(0.2);
         assert_eq!(
