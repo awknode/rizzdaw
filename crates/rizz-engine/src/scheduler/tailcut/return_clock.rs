@@ -98,6 +98,74 @@ impl Clock {
 }
 
 #[test]
+fn tailcut_send_pdc_tracks_source_automation_when_latency_moves_before_the_taps() {
+    assert!(alloc_guard::is_installed());
+    // Move the right return's transparent limiter to the common source.
+    // The left return and dry path should lose 128 frames of compensation,
+    // and the source lane must now read the delayed position history.
+    let upstream = |score: &Fixture| {
+        let mut tracks = score.doc.tracks().to_vec();
+        let mut devices = tracks[0].devices().to_vec();
+        let limiter = devices.pop().unwrap();
+        assert_eq!(devices.len(), 1);
+        assert!(tracks[2].devices().is_empty());
+        tracks[0] = Arc::new(tracks[0].as_ref().clone().with_devices(devices));
+        tracks[2] = Arc::new(tracks[2].as_ref().clone().with_devices(vec![limiter]));
+        Fixture {
+            doc: score.doc.clone().with_tracks(tracks),
+            pcm: score.pcm.clone(),
+        }
+    };
+    for (rate, bpm, edge, short, long) in [
+        (44_100, 137, 5170, 4828, 9657),
+        (48_000, 113, 6823, 6372, 12743),
+        (96_000, 137, 11255, 10511, 21022),
+    ] {
+        let clock = Clock { rate, bpm };
+        for (pre, cut) in [(0, edge), (1, edge + 1)] {
+            let reference = clock.score(cut, pre, true, false);
+            let before = clock.plan(&reference);
+            let moved = upstream(&reference);
+            let after = clock.plan(&moved);
+            let source = reference.doc.tracks()[2].id();
+            assert_eq!(
+                before.tracks[before.find_track(source).unwrap()].departure,
+                0
+            );
+            assert_eq!(
+                after.tracks[after.find_track(source).unwrap()].departure,
+                128
+            );
+            let dry = cut - 1 + 256;
+            let frames = dry + long + 139;
+            let render = |plan| {
+                OfflineRenderer::new(Arc::new(plan), BLOCK)
+                    .unwrap()
+                    .render(frames)
+            };
+            let original = render(before);
+            let shifted = render(after);
+            for (plane, at) in [
+                (&original.0, dry),
+                (&original.1, dry),
+                (&original.0, dry + short),
+                (&original.1, dry + long),
+            ] {
+                assert_eq!(plane[at - 1], 0.);
+                assert!(plane[at].abs() > 1e-4);
+            }
+            assert_eq!(original.0, shifted.0, "left {rate} pre={pre}");
+            assert_eq!(original.1, shifted.1, "right {rate} pre={pre}");
+            // Impulses at cut and cut+1 are real and would leak into both
+            // the dry output and repeats if a late source read were allowed.
+            let running = upstream(&clock.score(cut, pre, true, true));
+            let plan = clock.plan(&running);
+            compare_cut(&running, &plan, &original, cut);
+        }
+    }
+}
+
+#[test]
 fn tailcut_return_clock_uses_audible_points_and_independent_echo_lengths() {
     assert!(alloc_guard::is_installed());
     // At 44.1 kHz the short echo crosses tick 497 one frame late at 120
