@@ -1026,6 +1026,15 @@ pub fn env1_adsr_view(
     envelope_adsr_view(draft, 1, width, height)
 }
 
+/// Axis constraint for an envelope handle gesture: horizontal (time) or
+/// vertical (level) movement only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvelopeDragAxis {
+    Time,
+    Level,
+}
+
 /// One direct-manipulation gesture for an envelope handle.
 ///
 /// `change` receives cumulative deltas measured from pointer-down: seconds
@@ -1122,6 +1131,62 @@ impl EnvelopeDrag {
             level.refresh(draft)?;
         }
         Ok(true)
+    }
+
+    /// Apply an axis-constrained cumulative delta measured from pointer-down:
+    /// horizontal motion edits only the time scalar and vertical motion only
+    /// the level scalar. The perpendicular axis is never written, so its wire
+    /// stays bit-identical to whatever it was before the call. `fine` scales
+    /// the delta by the canonical fine-adjustment ratio. Constraining to the
+    /// level axis on a handle that has no level scalar is an explicit
+    /// rejection rather than a silent no-op. Bounds behavior is unchanged:
+    /// values saturate at descriptor range ends.
+    pub fn change_axis(
+        &mut self,
+        draft: &mut Draft,
+        axis: EnvelopeDragAxis,
+        delta: f64,
+        fine: bool,
+    ) -> Result<bool, String> {
+        if !delta.is_finite() {
+            return Err("Forge envelope axis drag delta must be finite".into());
+        }
+        self.validate_draft(draft)?;
+        let delta = if fine {
+            delta * super::control::FINE_STEP_RATIO
+        } else {
+            delta
+        };
+        // The perpendicular axis must not be written at all: routing through
+        // `change` with a zero delta would recompute that axis from the drag
+        // baseline and snap it back, which is correct for a genuine 2D drag
+        // returning to origin but wrong for an axis-locked gesture.
+        match axis {
+            EnvelopeDragAxis::Time => {
+                let time_next = self.time.next_physical_wire(delta)?;
+                if time_next == *self.time.control.value() {
+                    return Ok(false);
+                }
+                write_wires(draft, &[(&self.time, time_next)])?;
+                self.time.refresh(draft)?;
+                Ok(true)
+            }
+            EnvelopeDragAxis::Level => {
+                let Some(level) = self.level.as_mut() else {
+                    return Err(
+                        "Forge envelope handle has no level scalar; vertical-axis drags are unsupported for it"
+                            .into(),
+                    );
+                };
+                let level_next = level.next_physical_wire(delta)?;
+                if level_next == *level.control.value() {
+                    return Ok(false);
+                }
+                write_wires(draft, &[(level, level_next)])?;
+                level.refresh(draft)?;
+                Ok(true)
+            }
+        }
     }
 
     /// End the drag normally. Exact reversal restores the baseline

@@ -219,6 +219,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let envelope_axis = match vectors::validate_envelope_axis_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -341,6 +348,7 @@ fn main() {
             "voice_count": voice_count,
             "macro_multi": macro_multi,
             "matrix_search": matrix_search,
+            "envelope_axis": envelope_axis,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

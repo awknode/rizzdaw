@@ -3872,6 +3872,27 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn envelope_axis_vectors_cover_constraint_fine_bounds_cancel_and_rejection() {
+    let report = crate::forge::vectors::validate_envelope_axis_vectors(target()).unwrap();
+    assert_eq!(report.case_count, 11);
+    assert!(report.time_axis_leaves_level_identical);
+    assert!(report.level_axis_leaves_time_identical);
+    assert!(report.axis_target_exact);
+    assert!(report.fine_mode_ratio_exact);
+    assert!(report.bounds_saturate_exactly);
+    assert!(report.no_level_rejected_explicitly);
+    assert!(report.cancel_restores_exactly);
+    assert!(report.reversal_noop_exact);
+    assert!(report.stale_rejected);
+    assert!(report.nonfinite_rejected);
+    assert!(
+        report
+            .contract
+            .contains("perpendicular axis stays bit-identical")
+    );
+}
+
+#[test]
 fn matrix_search_vectors_cover_disabled_rows_identities_and_selection_return() {
     let report = crate::forge::vectors::validate_matrix_search_vectors(target()).unwrap();
     assert_eq!(report.case_count, 12);

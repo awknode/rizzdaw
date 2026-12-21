@@ -13777,6 +13777,161 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for axis-constrained envelope handle gestures.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeAxisVectorReport {
+    pub case_count: usize,
+    pub time_axis_leaves_level_identical: bool,
+    pub level_axis_leaves_time_identical: bool,
+    pub axis_target_exact: bool,
+    pub fine_mode_ratio_exact: bool,
+    pub bounds_saturate_exactly: bool,
+    pub no_level_rejected_explicitly: bool,
+    pub cancel_restores_exactly: bool,
+    pub reversal_noop_exact: bool,
+    pub stale_rejected: bool,
+    pub nonfinite_rejected: bool,
+    pub contract: &'static str,
+    pub decay_wire_text: String,
+}
+
+/// Validate axis-constrained envelope handle gestures: time-only drags never
+/// touch the level wire and vice versa, targets land on the canonical
+/// log/linear wire positions, fine mode scales by the exact canonical ratio,
+/// bounds saturate exactly at descriptor endpoints, level-axis drags on
+/// time-only handles reject explicitly, cancellation restores the exact
+/// representation, exact reversal commits as a no-op and stale gestures
+/// reject.
+pub fn validate_envelope_axis_vectors(target: Target) -> Result<EnvelopeAxisVectorReport, String> {
+    use super::control::ScalarGestureEnd;
+    use super::envelope::{EnvelopeDrag, EnvelopeDragAxis, EnvelopeHandle};
+
+    let opening = || json!({"version":1,"set":{}});
+
+    // Time-axis drag on the decay handle: sustain wire untouched bit-for-bit.
+    let mut draft = Draft::new(target, opening())?;
+    let sustain_before = draft.value("env1.sustain");
+    let mut drag =
+        EnvelopeDrag::begin(&draft, EnvelopeHandle::DecayEnd, 1).ok_or("missing decay drag")?;
+    let changed = drag.change_axis(&mut draft, EnvelopeDragAxis::Time, 0.5, false)?;
+    let sustain_after = draft.value("env1.sustain");
+    let time_axis_leaves_level_identical =
+        changed && sustain_before == sustain_after && sustain_before.is_some();
+    // Decay target: canonical descriptor endpoints are f32 values, so the
+    // baseline is f32(0.2) = 0.20000000298023224 roundtripped through the log
+    // wire (0.20000000298023238), plus 0.5 = 0.7000000029802323 physical with
+    // f32(0.001) = 0.0010000000474974513 as the log minimum — the canonical
+    // wire is 0.6614922559825903, not the idealized exact-decimal value.
+    let decay_wire = draft.value("env1.decay").and_then(|wire| wire.as_f64());
+    let axis_target_exact =
+        decay_wire.is_some_and(|wire| (wire - 0.6614922559825903).abs() < 1e-12);
+    let decay_wire_text = format!("{decay_wire:?}");
+
+    // Level-axis drag on a fresh decay handle: decay wire untouched.
+    let mut draft2 = Draft::new(target, opening())?;
+    let decay_before = draft2.value("env1.decay");
+    let mut drag2 =
+        EnvelopeDrag::begin(&draft2, EnvelopeHandle::DecayEnd, 1).ok_or("missing decay drag")?;
+    let changed2 = drag2.change_axis(&mut draft2, EnvelopeDragAxis::Level, -0.3, false)?;
+    let decay_after = draft2.value("env1.decay");
+    let sustain_wire = draft2.value("env1.sustain").and_then(|wire| wire.as_f64());
+    // Sustain baseline is f32(0.8) = 0.800000011920929, so a -0.3 level drag
+    // lands on 0.5000000119209289, not an idealized exact 0.5.
+    let level_axis_leaves_time_identical = changed2
+        && decay_before == decay_after
+        && sustain_wire.is_some_and(|wire| (wire - 0.5000000119209289).abs() < 1e-9);
+
+    // Fine mode: the same 0.5 s delta moves exactly one tenth as far.
+    let mut draft3 = Draft::new(target, opening())?;
+    let mut drag3 =
+        EnvelopeDrag::begin(&draft3, EnvelopeHandle::DecayEnd, 1).ok_or("missing decay drag")?;
+    drag3.change_axis(&mut draft3, EnvelopeDragAxis::Time, 0.5, true)?;
+    let fine_wire = draft3.value("env1.decay").and_then(|wire| wire.as_f64());
+    // f32-corrected canonical wire for baseline + 0.05 physical.
+    let fine_mode_ratio_exact =
+        fine_wire.is_some_and(|wire| (wire - 0.5575269196307389).abs() < 1e-9);
+
+    // Bounds: extreme deltas saturate exactly at the canonical endpoints.
+    let mut draft4 = Draft::new(target, opening())?;
+    let mut drag4 =
+        EnvelopeDrag::begin(&draft4, EnvelopeHandle::DecayEnd, 1).ok_or("missing decay drag")?;
+    drag4.change_axis(&mut draft4, EnvelopeDragAxis::Time, 1e6, false)?;
+    let hi_wire = draft4.value("env1.decay").and_then(|wire| wire.as_f64());
+    let mut draft5 = Draft::new(target, opening())?;
+    let mut drag5 =
+        EnvelopeDrag::begin(&draft5, EnvelopeHandle::DecayEnd, 1).ok_or("missing decay drag")?;
+    drag5.change_axis(&mut draft5, EnvelopeDragAxis::Time, -1e6, false)?;
+    let lo_wire = draft5.value("env1.decay").and_then(|wire| wire.as_f64());
+    let bounds_saturate_exactly = hi_wire == Some(1.) && lo_wire == Some(0.);
+
+    // Attack handle has no level scalar: vertical-axis drags reject.
+    let mut draft6 = Draft::new(target, opening())?;
+    let patch6 = draft6.patch().clone();
+    let mut drag6 =
+        EnvelopeDrag::begin(&draft6, EnvelopeHandle::AttackEnd, 1).ok_or("missing attack drag")?;
+    let rejection = drag6.change_axis(&mut draft6, EnvelopeDragAxis::Level, 0.2, false);
+    let no_level_rejected_explicitly = rejection
+        .as_ref()
+        .err()
+        .is_some_and(|error| error.contains("no level scalar"))
+        && *draft6.patch() == patch6;
+
+    // Cancellation restores the exact representation after axis edits,
+    // including implicit defaults staying implicit.
+    let mut draft7 = Draft::new(target, opening())?;
+    let original_patch = draft7.patch().clone();
+    let mut drag7 =
+        EnvelopeDrag::begin(&draft7, EnvelopeHandle::DecayEnd, 1).ok_or("missing decay drag")?;
+    drag7.change_axis(&mut draft7, EnvelopeDragAxis::Time, 0.5, false)?;
+    drag7.change_axis(&mut draft7, EnvelopeDragAxis::Level, -0.2, false)?;
+    let end = drag7.cancel(&mut draft7)?;
+    let cancel_restores_exactly = matches!(end, ScalarGestureEnd::Cancel { restored: true })
+        && *draft7.patch() == original_patch;
+
+    // Exact reversal on one axis commits as a no-op.
+    let mut draft8 = Draft::new(target, opening())?;
+    let mut drag8 =
+        EnvelopeDrag::begin(&draft8, EnvelopeHandle::DecayEnd, 1).ok_or("missing decay drag")?;
+    drag8.change_axis(&mut draft8, EnvelopeDragAxis::Time, 0.5, false)?;
+    drag8.change_axis(&mut draft8, EnvelopeDragAxis::Time, 0.0, false)?;
+    let end8 = drag8.commit(&mut draft8)?;
+    let reversal_noop_exact = matches!(end8, ScalarGestureEnd::Commit { changed: false });
+
+    // Stale gestures reject: an unrelated host edit invalidates the drag.
+    let mut draft9 = Draft::new(target, opening())?;
+    let mut drag9 =
+        EnvelopeDrag::begin(&draft9, EnvelopeHandle::DecayEnd, 1).ok_or("missing decay drag")?;
+    draft9.set_plain("env1.decay", 0.9)?;
+    let stale_rejected = drag9
+        .change_axis(&mut draft9, EnvelopeDragAxis::Time, 0.5, false)
+        .is_err();
+
+    let nonfinite_rejected = {
+        let mut draft10 = Draft::new(target, opening())?;
+        let mut drag10 = EnvelopeDrag::begin(&draft10, EnvelopeHandle::DecayEnd, 1)
+            .ok_or("missing decay drag")?;
+        drag10
+            .change_axis(&mut draft10, EnvelopeDragAxis::Time, f64::NAN, false)
+            .is_err()
+    };
+
+    Ok(EnvelopeAxisVectorReport {
+        case_count: 11,
+        time_axis_leaves_level_identical,
+        level_axis_leaves_time_identical,
+        axis_target_exact,
+        fine_mode_ratio_exact,
+        bounds_saturate_exactly,
+        no_level_rejected_explicitly,
+        cancel_restores_exactly,
+        reversal_noop_exact,
+        stale_rejected,
+        nonfinite_rejected,
+        contract: "axis-constrained envelope handle gestures write only the constrained axis wire (the perpendicular axis stays bit-identical, never snapped to the drag baseline), scale fine-mode deltas by the exact canonical ratio, saturate exactly at descriptor endpoints, reject level-axis drags on time-only handles explicitly, restore the exact representation on cancel, commit exact reversals as no-ops and reject stale or non-finite input",
+        decay_wire_text,
+    })
+}
+
 /// Machine-readable evidence for matrix search.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MatrixSearchVectorReport {
