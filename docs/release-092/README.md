@@ -30,7 +30,7 @@
 - [x] **RE — independent structural and payload verification:** 21 checks passed. Structural repack equivalence alone does not prove byte reproducibility.
 - [x] **WI — native acceptance disposition:** owner accepted the measured scope and the three unverified cases above.
 - [x] **Stable distribution:** public release, source tag, assets, rendered default README, lesson and all four approved screenshots verified.
-- [ ] **Website activation:** stable site and backup checked. Host authentication required for the production switch; previous download remains until activation.
+- [x] **[Production website](https://daw.rizz.click/) activated 2026-12-21 21:43:23 UTC.** All 128 HTTPS files matched the staged build. HTTP redirect, ETag validation, audio ranges, the four approved screenshots, [tutorial](https://daw.rizz.click/tutorial.html), both download hashes and 28 Chromium layout checks passed. No 0.9.0 download links or coming-soon notices across 17 pages. Prior site and verified backup retained.
 
 ### Evidence applicability · pre-assembly parent `98411874`
 
