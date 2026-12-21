@@ -48,6 +48,7 @@ struct PitchClock {
     pcm: Arc<[Box<[f32]>]>,
     edges: Vec<usize>,
     rate: u32,
+    cents: i16,
 }
 
 impl<'a> Phrase<'a> {
@@ -271,6 +272,7 @@ impl<'a> Phrase<'a> {
         }
         self.pitched = Some(Arc::new(PitchClock {
             rate,
+            cents,
             pcm: pcm.into_iter().map(Vec::into_boxed_slice).collect(),
             edges,
         }));
@@ -476,6 +478,7 @@ impl<'a> Revision<'a> {
             let edges = self.phrase.pitch_edges(clock.pcm[0].len(), clock.rate)?;
             self.phrase.pitched = Some(Arc::new(PitchClock {
                 rate: clock.rate,
+                cents: clock.cents,
                 pcm: clock.pcm.clone(),
                 edges,
             }));
