@@ -144,6 +144,7 @@ pub(crate) struct SplitRead {
     aligned: [Option<AlignedCut>; 2],
     common: Option<AlignedCut>,
     common_here: bool,
+    conflict: Option<rizzdaw_rune::controller::SplitConflict>,
     shortens: bool,
 }
 
@@ -219,9 +220,10 @@ impl SplitRead {
                     || fade_out < original_out,
             })
         };
-        let (aligned, common, common_here, shortens) = match windows {
+        let (aligned, common, common_here, conflict, shortens) = match windows {
             Some([left, right]) => {
-                let [before, after, shared, intact] = ctl.split_candidates(source, s.position);
+                let options = ctl.split_options(source, s.position);
+                let [before, after, shared, intact] = options.candidates;
                 let mut aligned = if left.splice_delta(right).is_some_and(|d| d != 0) {
                     [before, after].map(|at| at.and_then(check))
                 } else {
@@ -248,10 +250,11 @@ impl SplitRead {
                     aligned,
                     common,
                     here,
+                    options.conflict,
                     shortens || (here && intact != shared),
                 )
             }
-            None => ([None; 2], None, false, shortens),
+            None => ([None; 2], None, false, None, shortens),
         };
         Some(Self {
             clip,
@@ -265,6 +268,7 @@ impl SplitRead {
             aligned,
             common,
             common_here,
+            conflict,
             shortens,
         })
     }
@@ -273,11 +277,16 @@ impl SplitRead {
         let Some([left, right]) = self.windows else {
             return "Split at playhead".into();
         };
-        let seam = match left.splice_delta(right) {
+        let describe = |delta: Option<i64>| match delta {
             Some(0) => "aligned".to_owned(),
             Some(n) if n > 0 => format!("skip {n}f"),
             Some(n) => format!("repeat {}f", n.unsigned_abs()),
             None => "silence at cut".to_owned(),
+        };
+        let seam = describe(left.splice_delta(right));
+        let conflict = match self.conflict {
+            Some(c) if c.rate != self.rate => format!("\n{} Hz · {}", c.rate, describe(c.delta)),
+            _ => String::new(),
         };
         let rates = match self.common {
             _ if self.common_here => "\n44.1 / 48 / 96 kHz aligned",
@@ -294,7 +303,7 @@ impl SplitRead {
             ""
         };
         format!(
-            "Split · {seam} · {} Hz\nLeft {}f + {} silent · in {}f\nRight {}f + {} silent · out {}f{rates}{warning}",
+            "Split · {seam} · {} Hz{conflict}\nLeft {}f + {} silent · in {}f\nRight {}f + {} silent · out {}f{rates}{warning}",
             self.rate,
             left.played,
             left.silent,
@@ -4084,6 +4093,40 @@ mod tests {
     }
 
     #[test]
+    fn split_read_names_a_repeat_after_slip_and_rejects_the_old_repair() -> anyhow::Result<()> {
+        use rizz_core::edit::TrimEdge;
+        let mut rt = inspector_runtime()?;
+        rt.state.select_clip(0, 0);
+        let clip = rt.state.selected().unwrap().id();
+        rt.state.song.ctl.trim_clip(clip, TrimEdge::End, -7663)?;
+        rt.state.song.ctl.slip_clip(clip, 7663)?;
+        rt.state.song.ctl.move_clip(clip, 17)?;
+        rt.state.position = 19;
+        rt.frame(0.016);
+        let preview = SplitRead::capture(&rt.state).unwrap();
+        // 191575 native frames -> 176010, 191625 -> 176055. The timeline
+        // spans 46 frames, so a split repeats frame 176055 at 44.1 kHz.
+        assert!(preview.label().contains("aligned · 48000 Hz"));
+        assert!(preview.label().contains("44100 Hz · repeat 1f"));
+        assert_eq!(preview.common.unwrap().tick, 18);
+        rt.state.song.ctl.slip_clip(clip, -1)?;
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.update(|s, tx| {
+            arrangement_execute(
+                s,
+                tx,
+                "ctx-clip-split-common",
+                &ctxmenu::Target::Clip(Some(preview.clone())),
+            )
+        });
+        assert!(rt.state.notice.contains("reopen"));
+        assert_eq!(depth, rt.state.song.ctl.undo_stack().undo_len());
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
     fn split_read_offers_a_common_cut_when_only_the_active_rate_aligns() -> anyhow::Result<()> {
         use rizz_core::edit::TrimEdge;
         let mut rt = inspector_runtime()?;
@@ -4099,6 +4142,7 @@ mod tests {
         // but it is still the exclusive end of this shortened clip.
         let short = SplitRead::capture(&rt.state).unwrap();
         assert!(short.label().contains("No common cut"));
+        assert!(short.label().contains("44100 Hz · skip 1f"));
         assert!(short.common.is_none());
         rt.state.song.ctl.trim_clip(clip, TrimEdge::End, 1)?;
         let before = rt.state.song.doc().clone();

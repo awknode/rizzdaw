@@ -950,6 +950,9 @@ mod tests {
         let source = ctl.project().tracks()[0].clip(clip).unwrap();
         assert_eq!(source.source_offset().get(), 0);
         assert_eq!(ctl.split_candidates(source, 8)[2], Some(7));
+        assert_eq!(ctl.split_options(source, 7).conflict, None);
+        let conflict = ctl.split_options(source, 8).conflict.unwrap();
+        assert_eq!((conflict.rate, conflict.delta), (96_000, Some(1)));
         for (rate, seam, offset) in [
             (48_000, 200_usize, 200),
             (44_100, 184, 184),

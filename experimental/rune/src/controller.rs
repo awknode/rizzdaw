@@ -1,7 +1,7 @@
 //! Framework-independent project and audio controller.
 
 mod arrange;
-pub use arrange::AudioWindow;
+pub use arrange::{AudioWindow, SplitConflict, SplitOptions};
 mod audio;
 mod automation;
 mod bounce;

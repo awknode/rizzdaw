@@ -32,6 +32,20 @@ impl AudioWindow {
     }
 }
 
+/// The first incompatible clock at the requested cut, device first. A
+/// missing delta means one side has no adjacent PCM at this rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SplitConflict {
+    pub rate: u32,
+    pub delta: Option<i64>,
+}
+
+#[derive(Default)]
+pub struct SplitOptions {
+    pub candidates: [Option<i64>; 4],
+    pub conflict: Option<SplitConflict>,
+}
+
 // A split advances the native offset by a rounded *duration*, while the
 // arrangement rounds two absolute positions. The two clocks need not agree.
 struct SplitClock {
@@ -49,14 +63,17 @@ fn converted_offset(native_frame: i64, native_rate: u32, rate: u32) -> i128 {
 }
 
 impl SplitClock {
-    fn aligned(&self, at: Ticks, right: i64, native_rate: u32) -> bool {
+    fn delta(&self, at: Ticks, right: i64, native_rate: u32) -> Option<i64> {
         let boundary = self.map.ticks_to_samples(at).get();
         if boundary <= self.origin || boundary >= self.end {
-            return false;
+            return None;
         }
-        let played = boundary - self.origin;
+        let expected = self.offset + i128::from(boundary - self.origin);
         let next = converted_offset(right, native_rate, self.map.sample_rate());
-        next < self.frames && next == self.offset + i128::from(played)
+        if next >= self.frames || expected > self.frames {
+            return None;
+        }
+        i64::try_from(next - expected).ok()
     }
 }
 
@@ -477,13 +494,20 @@ impl DocumentController {
     /// cut retaining both written and audible fades. Shared cuts include 44.1/48/96 kHz
     /// and may be the playhead itself. Prefer earlier on a tie.
     pub fn split_candidates(&self, clip: &Clip, at: i64) -> [Option<i64>; 4] {
-        let mut found = [None; 4];
+        self.split_options(clip, at).candidates
+    }
+
+    /// Explain the playhead conflict using the same clocks and rounding as
+    /// the candidate search. A nearby repair must not hide the original gap.
+    pub fn split_options(&self, clip: &Clip, at: i64) -> SplitOptions {
+        let mut options = SplitOptions::default();
         if at <= clip.start().get() || at >= clip.end().get() {
-            return found;
+            return options;
         }
         let Some((native, clocks)) = self.split_clocks(clip) else {
-            return found;
+            return options;
         };
+        let found = &mut options.candidates;
         let span = (at - clip.start().get()).max(clip.end().get() - at);
         for distance in 0..=rizz_core::PPQ.min(span - 1) {
             for (side, delta) in [-distance, distance].into_iter().enumerate() {
@@ -502,9 +526,19 @@ impl DocumentController {
                 let Some(right) = clip.source_offset().get().checked_add(shift) else {
                     continue;
                 };
-                let matches =
-                    |clock: &SplitClock| clock.aligned(Ticks(tick), right, native.sample_rate());
-                if !matches(&clocks[0]) {
+                let gap =
+                    |clock: &SplitClock| clock.delta(Ticks(tick), right, native.sample_rate());
+                let device = gap(&clocks[0]);
+                if distance == 0 {
+                    options.conflict = clocks.iter().find_map(|clock| {
+                        let delta = gap(clock);
+                        (delta != Some(0)).then_some(SplitConflict {
+                            rate: clock.map.sample_rate(),
+                            delta,
+                        })
+                    });
+                }
+                if device != Some(0) {
                     continue;
                 }
                 if distance != 0 {
@@ -513,7 +547,7 @@ impl DocumentController {
                 let intact = tick - clip.start().get() >= clip.fade_in().get()
                     && clip.end().get() - tick >= clip.fade_out().get();
                 if (found[2].is_none() || (intact && found[3].is_none()))
-                    && clocks[1..].iter().all(matches)
+                    && clocks[1..].iter().all(|clock| gap(clock) == Some(0))
                 {
                     found[2].get_or_insert(tick);
                     // At an aligned cut all left-hand frames play, so the
@@ -532,7 +566,7 @@ impl DocumentController {
                 break;
             }
         }
-        found
+        options
     }
 
     /// Set both fade lengths in ticks and their shared shape.
@@ -809,6 +843,21 @@ mod tests {
         // Only tick 18 is aligned. Later cuts would repeat a frame;
         // an aligned offset beyond the file cannot be offered either.
         let only = [Some(18), None, Some(18), Some(18)];
+        assert_eq!(ctl.split_options(clip, 18).conflict, None);
+        assert_eq!(
+            ctl.split_options(clip, 19).conflict,
+            Some(SplitConflict {
+                rate: 44_100,
+                delta: Some(-1)
+            })
+        );
+        assert_eq!(
+            ctl.split_options(&shifted(192000)?, 19).conflict,
+            Some(SplitConflict {
+                rate: 44_100,
+                delta: None
+            })
+        );
         assert_eq!(ctl.split_candidates(clip, 19), only);
         assert_eq!(ctl.split_candidates(clip, 33), only);
         assert_eq!(ctl.split_candidates(&shifted(192000)?, 19), [None; 4]);
