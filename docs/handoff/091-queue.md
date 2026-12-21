@@ -196,15 +196,23 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 | IF-KEYFOLLOW-143 | DONE | E | Key-track destination readout exact: semitone-per-semitone response at full depth, scaled responses exact in cents per octave. Done at pin `3afa41f2`. | WI |
 | IF-MATRIXCLEAR-144 | DONE | E | Matrix row clearing exact: clearing one row retains all other rows byte-identically and reindexes nothing. Done at pin `3afa41f2`. | Hosts |
 | IF-ENVVELOCITY-145 | DONE | E | Velocity sensitivity absence disclosure per envelope already covered—extend to exact velocity response curves where canonical velocity routing exists. Done at pin `3afa41f2`. | Hosts |
-| IF-RETRIGCHOICE-146 | READY | E | Envelope retrigger choice presentation exact across restart/legato/reset-to-zero with per-mode voice interaction disclosure. | Hosts |
-| IF-CUTOFFCOUPLE-147 | READY | E | Filter cutoff coupling visibility exact: independent filter frequencies in Hz with ratio and octave separation, bypass interaction. | Plugin |
-| IF-PRESETMORPH-148 | READY | E | Macro-to-wobble-mapping presentation exact for factory performance macros, custom patches disclosed as unmapped. | Hosts |
-| IF-BIPOLARDEPTH-149 | READY | E | Bipolar depth extreme presentation exact: full positive and negative depths in destination units, zero crossing exactness. | Hosts |
-| IF-LFOSTEPSHAPE-150 | READY | E | Steps shape randomization readout exact: seeded per-step values deterministic per note, global versus per-voice ownership. | Hosts |
-| IF-CURVEAMOUNT-151 | READY | E | Unison curve distribution readout exact across the canonical curve range, endpoint behaviors disclosed. | WI |
-| IF-DELAYFADE-152 | READY | E | LFO delay and fade interaction readout exact in bars, simultaneous delay-plus-fade ordering exact. | WI |
-| IF-LEGATOPHASE-153 | FALLBACK | E | Legato phase continuity disclosure exact: oscillator phase behavior across retargeted notes in mono/legato. | Hosts |
-| IF-CHOICELABEL-154 | FALLBACK | E | Choice parameter label integrity vectors: every canonical choice value renders its exact registered label across all selects. | Hosts |
+| IF-RETRIGCHOICE-146 | DONE | E | Envelope retrigger choice presentation exact across restart/legato/reset-to-zero with per-mode voice interaction disclosure. Done at pin `089274fe`. | Hosts |
+| IF-CUTOFFCOUPLE-147 | DONE | E | Filter cutoff coupling visibility exact: independent filter frequencies in Hz with ratio and octave separation, bypass interaction. Done at pin `089274fe`. | Plugin |
+| IF-PRESETMORPH-148 | DONE | E | Macro-to-wobble-mapping presentation exact for factory performance macros, custom patches disclosed as unmapped. Done at pin `089274fe`. | Hosts |
+| IF-BIPOLARDEPTH-149 | DONE | E | Bipolar depth extreme presentation exact: full positive and negative depths in destination units, zero crossing exactness. Done at pin `f27a23b7`. | Hosts |
+| IF-LFOSTEPSHAPE-150 | DONE | E | Steps shape randomization readout exact: seeded per-step values deterministic per note, global versus per-voice ownership. Done at pin `f27a23b7`. | Hosts |
+| IF-CURVEAMOUNT-151 | DONE | E | Unison curve distribution readout exact across the canonical curve range, endpoint behaviors disclosed. Done at pin `f27a23b7`. | WI |
+| IF-DELAYFADE-152 | DONE | E | LFO delay and fade interaction readout exact in bars, simultaneous delay-plus-fade ordering exact. Done at pin `f27a23b7`. | WI |
+| IF-LEGATOPHASE-153 | DONE | E | Legato phase continuity disclosure exact: oscillator phase behavior across retargeted notes in mono/legato. Done at pin `f27a23b7`. | Hosts |
+| IF-CHOICELABEL-154 | DONE | E | Choice parameter label integrity vectors: every canonical choice value renders its exact registered label across all selects. Done at pin `f27a23b7`. | Hosts |
+| IF-ATTACKCURVE-155 | READY | E | Envelope attack curve readout exact across -100..100 percent, linear at zero, bend direction disclosure. | Hosts |
+| IF-TABLESCAN-156 | READY | E | Wavetable position scan interaction exact: frame decomposition already covered—fill gaps on scan direction and endpoint wrapping honesty. | Plugin |
+| IF-RESPOLE-157 | READY | E | Resonance peak interaction with cutoff exact: damping derivation disclosed at extremes, self-oscillation honesty where canonical. | Hosts |
+| IF-MODWHEEL-158 | READY | E | Wheel/pressure host-input presentation exact: live controller state distinguished from patch content, unavailable host input never fabricated. | Hosts |
+| IF-BROWSERCOUNT-159 | READY | E | Browser match-count presentation exact across query refinement, already covered—fill gaps on zero-match guidance honesty. | WI |
+| IF-PRESETTAGS-160 | READY | E | Tag inheritance visibility exact: which factory tags a preset carries versus query-matched tags, custom presets absent. | WI |
+| IF-NONFINITE-161 | FALLBACK | E | Non-finite host input rejection vectors across all host-supplied evidence entry points, never propagated into presentation. | Hosts |
+| IF-UNDOENTRY-162 | FALLBACK | E | Undo-compatible transaction semantics verification across numeric entry paths: single undo step per committed entry, no intermediate states. | Hosts |
 
 ### Release Engineering · #9
 
