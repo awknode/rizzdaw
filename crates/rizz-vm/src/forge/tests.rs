@@ -3910,6 +3910,20 @@ fn measure_precision_vectors_cover_sub_ms_near_zero_and_integration() {
 }
 
 #[test]
+fn envelope_endpoints_exact_and_nonmutating() {
+    use crate::forge::envelope::envelope_endpoint_view;
+    let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let before = draft.patch().clone();
+    let view = envelope_endpoint_view(&draft, 1, bounds).expect("view");
+    assert_eq!(view.attack_s, 0.004999999888241291);
+    assert_eq!(view.decay_s, 0.20000000298023238);
+    assert!(view.attack_implicit && view.decay_implicit);
+    assert_eq!(draft.patch(), &before);
+    assert!(envelope_endpoint_view(&draft, 4, bounds).is_err());
+}
+
+#[test]
 fn empty_browser_keyboard_reset_retains_active_patch() {
     use crate::forge::browser::{PresetBrowseKey, PresetBrowser};
     let names = ["Wobble 1/8T", "Deep Diction", "Cloud Map"];

@@ -13777,6 +13777,96 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for exact envelope endpoints.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeEndpointVectorReport {
+    pub case_count: usize,
+    pub implicit_defaults_exact: bool,
+    pub implicit_disclosure_exact: bool,
+    pub edited_roundtrip_honest: bool,
+    pub cumulative_endpoints_exact: bool,
+    pub cancellation_restores_baseline: bool,
+    pub no_quantization: bool,
+    pub views_nonmutating: bool,
+    pub invalid_index_rejected: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate exact envelope segment endpoints: f32-corrected implicit
+/// defaults, honest wire roundtrips for edited values, exact cumulative
+/// attack/decay endpoints, cancellation restoring the baseline exactly, no
+/// quantization anywhere, read-only inspection and invalid-index rejection.
+pub fn validate_envelope_endpoint_vectors(
+    target: Target,
+) -> Result<EnvelopeEndpointVectorReport, String> {
+    use super::envelope::envelope_endpoint_view;
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let view = envelope_endpoint_view(&draft, 1, bounds)?;
+
+    // Implicit defaults are f32-corrected canonical values roundtripped
+    // through the normalized wire: f32(0.2) denormalizes as 0.20000000298023238.
+    let implicit_defaults_exact = view.attack_s == 0.004999999888241291
+        && view.decay_s == 0.20000000298023238
+        && view.sustain == 0.800000011920929
+        && view.release_s == 0.20000000298023238;
+    let implicit_disclosure_exact = view.attack_implicit
+        && view.decay_implicit
+        && view.sustain_implicit
+        && view.release_implicit;
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    // Edited values roundtrip through the canonical wire honestly: decay
+    // 0.5 lands on 0.5000000000000004, never a quantized 0.5.
+    let mut edited = Draft::new(target, opening())?;
+    edited.set_plain("env1.attack", 0.25)?;
+    edited.set_plain("env1.decay", 0.5)?;
+    edited.set_plain("env1.sustain", 0.65)?;
+    let eview = envelope_endpoint_view(&edited, 1, bounds)?;
+    let edited_roundtrip_honest =
+        eview.decay_s == 0.5000000000000004 && eview.attack_s == 0.25 && eview.sustain == 0.65;
+    let cumulative_endpoints_exact = eview.attack_end_s == 0.25
+        && eview.decay_end_s == 0.7500000000000004
+        && eview.release_duration_s == 0.20000000298023238;
+    let edited_disclosure =
+        !eview.attack_implicit && !eview.decay_implicit && eview.release_implicit;
+
+    // Cancellation: undoing the edit restores the exact baseline endpoints.
+    let mut cancel = Draft::new(target, opening())?;
+    let baseline = envelope_endpoint_view(&cancel, 1, bounds)?;
+    cancel.set_plain("env1.decay", 0.5)?;
+    cancel.cancel();
+    let restored = envelope_endpoint_view(&cancel, 1, bounds)?;
+    let cancellation_restores_baseline = restored == baseline;
+
+    // No quantization: the exact f32-corrected default appears in the text
+    // rather than a rounded decimal.
+    let no_quantization = view.text.contains("0.20000000298023238")
+        && view.accessibility_text.contains("0.20000000298023238");
+
+    let invalid_index_rejected = envelope_endpoint_view(&draft, 0, bounds).is_err()
+        && envelope_endpoint_view(&draft, 4, bounds).is_err();
+
+    Ok(EnvelopeEndpointVectorReport {
+        case_count: 9,
+        implicit_defaults_exact,
+        implicit_disclosure_exact,
+        edited_roundtrip_honest,
+        cumulative_endpoints_exact: cumulative_endpoints_exact && edited_disclosure,
+        cancellation_restores_baseline,
+        no_quantization,
+        views_nonmutating,
+        invalid_index_rejected,
+        contract: "expose exact envelope segment endpoints in canonical seconds and sustain ratio for visualization, keep f32-corrected implicit defaults and honest wire roundtrips with no quantization, disclose implicit versus edited per segment, compute cumulative attack and decay endpoints exactly, restore baseline endpoints exactly on cancellation, and never mutate the patch",
+        sample_text: view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for empty filtered preset lists and keyboard
 /// reset.
 #[derive(Clone, Debug, PartialEq, Serialize)]

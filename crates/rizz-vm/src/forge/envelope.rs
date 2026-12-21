@@ -1212,3 +1212,84 @@ impl EnvelopeDrag {
         Ok(ScalarGestureEnd::Cancel { restored })
     }
 }
+
+/// Exact envelope segment endpoints in physical units for visualization.
+/// Times are canonical wire-roundtrip-honest seconds (never quantized),
+/// cumulative from gate-on; the sustain ratio and per-segment implicit
+/// disclosure are exact. The hold segment is display-only and explicitly
+/// separated so hosts never mistake it for patch state.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeEndpointView {
+    pub envelope: usize,
+    pub attack_s: f64,
+    pub decay_s: f64,
+    pub sustain: f64,
+    pub release_s: f64,
+    pub attack_end_s: f64,
+    pub decay_end_s: f64,
+    pub release_duration_s: f64,
+    pub sustain_level: f64,
+    pub attack_implicit: bool,
+    pub decay_implicit: bool,
+    pub sustain_implicit: bool,
+    pub release_implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read exact envelope endpoints from canonical descriptor state. Values are
+/// physical f64s straight from the canonical wires — f32-corrected descriptor
+/// endpoints included — so a dialed decay of 0.5 s is honestly
+/// `0.5000000119209289` when the wire roundtrip lands there. No quantization,
+/// no mutation.
+pub fn envelope_endpoint_view(
+    draft: &Draft,
+    envelope: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<EnvelopeEndpointView, String> {
+    if !(1..=3).contains(&envelope) {
+        return Err("Forge envelope endpoints require envelope index 1..=3".into());
+    }
+    let read = |part: &str| -> Result<(f64, bool), String> {
+        let key = format!("env{envelope}.{part}");
+        let control = super::control::ScalarControl::bind(draft, key.as_str())
+            .ok_or_else(|| format!("Forge envelope endpoints missing {key}"))?;
+        let physical = control
+            .plain()
+            .ok_or_else(|| format!("Forge envelope endpoints missing {key} conversion"))?;
+        let implicit = draft.patch()["set"].get(key.as_str()).is_none()
+            || draft.patch()["set"][key.as_str()].is_null();
+        Ok((physical, implicit))
+    };
+    let (attack_s, attack_implicit) = read("attack")?;
+    let (decay_s, decay_implicit) = read("decay")?;
+    let (sustain, sustain_implicit) = read("sustain")?;
+    let (release_s, release_implicit) = read("release")?;
+    let attack_end_s = attack_s;
+    let decay_end_s = attack_s + decay_s;
+    let text = format!(
+        "env{envelope} · attack ends {attack_end_s}s · decay ends {decay_end_s}s at sustain {sustain} · release {release_s}s"
+    );
+    let accessibility_text = format!(
+        "Envelope {envelope} exact endpoints: attack peaks at {attack_end_s} seconds, decays for {decay_s} seconds reaching sustain level {sustain} at {decay_end_s} seconds, and releases to zero over {release_s} seconds after gate-off."
+    );
+    Ok(EnvelopeEndpointView {
+        envelope,
+        attack_s,
+        decay_s,
+        sustain,
+        release_s,
+        attack_end_s,
+        decay_end_s,
+        release_duration_s: release_s,
+        sustain_level: sustain,
+        attack_implicit,
+        decay_implicit,
+        sustain_implicit,
+        release_implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

@@ -268,6 +268,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let envelope_endpoint = match vectors::validate_envelope_endpoint_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -397,6 +404,7 @@ fn main() {
             "lfo_cycle_count": lfo_cycle_count,
             "label_elision": label_elision,
             "empty_browser": empty_browser,
+            "envelope_endpoint": envelope_endpoint,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
