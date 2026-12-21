@@ -1580,6 +1580,20 @@ impl IPluginFactory3Trait for Factory {
 // Stable release identity. Do not regenerate after publishing a build.
 const CLASS_ID: TUID = uid(0x52495A5A, 0x464F5247, 0x4553594E, 1);
 
+// No process-wide UI state. Hosts may enter more than once or scan off-main.
+// The borrowed CFBundleRef is not needed beyond entry; the host owns it.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bundleEntry(_: *mut c_void) -> bool {
+    true
+}
+
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bundleExit() -> bool {
+    true
+}
+
 #[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
 pub extern "C" fn ModuleEntry(_: *mut c_void) -> bool {
