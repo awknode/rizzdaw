@@ -990,6 +990,55 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let midi_cc = match vectors::validate_midi_cc_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let aftertouch = match vectors::validate_aftertouch_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let preset_morph_honesty = match vectors::validate_preset_morph_honesty_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let glide_poly = match vectors::validate_glide_poly_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let step_values = match vectors::validate_step_values_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let voice_steal = match vectors::validate_voice_steal_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let tuning = match vectors::validate_tuning_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -1223,6 +1272,13 @@ fn main() {
             "preset_bank_nav": preset_bank_nav,
             "sync_origin": sync_origin,
             "filter_mix": filter_mix,
+            "midi_cc": midi_cc,
+            "aftertouch": aftertouch,
+            "preset_morph_honesty": preset_morph_honesty,
+            "glide_poly": glide_poly,
+            "step_values": step_values,
+            "voice_steal": voice_steal,
+            "tuning": tuning,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
