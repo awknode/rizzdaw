@@ -212,6 +212,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let matrix_search = match vectors::validate_matrix_search_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -333,6 +340,7 @@ fn main() {
             "bend": bend,
             "voice_count": voice_count,
             "macro_multi": macro_multi,
+            "matrix_search": matrix_search,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

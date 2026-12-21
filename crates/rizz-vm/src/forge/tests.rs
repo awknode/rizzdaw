@@ -3872,6 +3872,28 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn matrix_search_vectors_cover_disabled_rows_identities_and_selection_return() {
+    let report = crate::forge::vectors::validate_matrix_search_vectors(target()).unwrap();
+    assert_eq!(report.case_count, 12);
+    assert!(report.source_match_exact);
+    assert!(report.via_match_exact);
+    assert!(report.case_insensitive);
+    assert!(report.disabled_rows_included);
+    assert!(report.override_disabled_included);
+    assert!(report.stable_identities);
+    assert!(report.selection_return_exact);
+    assert!(report.empty_result_explicit);
+    assert!(report.overlong_query_rejected);
+    assert!(report.views_nonmutating);
+    assert!(report.accessibility_explicit);
+    assert!(
+        report
+            .contract
+            .contains("include effective-depth-zero disabled rows")
+    );
+}
+
+#[test]
 fn macro_multi_vectors_cover_order_direction_overflow_and_nonmutation() {
     let report = crate::forge::vectors::validate_macro_multi_vectors(target()).unwrap();
     assert_eq!(report.case_count, 10);

@@ -7,6 +7,7 @@
 //! recovery after route deletion.
 
 use super::Draft;
+use super::control::LogicalRect;
 use super::matrix::MATRIX_SECTION_MAX_ROWS;
 use super::modulation::{
     RouteField, destinations, modulation_depth_accessibility_text, modulation_depth_display_text,
@@ -376,4 +377,156 @@ pub fn matrix_removal_focus_recovery(
         row_index: None,
         focus_order: after.len() * 5 + 1,
     }))
+}
+
+/// One matrix row in the search result. `enabled` is the canonical
+/// effective-depth-nonzero state; rows whose effective depth is zero remain
+/// searchable and selectable exactly like enabled rows. `selection_identity`
+/// is the stable semantic focus identity of the row's first control — it
+/// never changes with filtering, so a host selection can return to the same
+/// row whenever the row is present again.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixSearchRowView {
+    pub slot: u64,
+    pub source: String,
+    pub via: Option<String>,
+    pub destination: String,
+    pub depth: f64,
+    pub effective_depth: f64,
+    pub enabled: bool,
+    pub selection_identity: String,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
+/// Read-only matrix search view. Rows are the populated routing slots in
+/// ascending slot order; filtering narrows the visible rows but never
+/// renumbers or reorders them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixSearchView {
+    pub query: String,
+    pub total_rows: usize,
+    pub matched_rows: usize,
+    pub rows: Vec<MatrixSearchRowView>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+const MATRIX_SEARCH_QUERY_LIMIT: usize = 256;
+
+/// Read-only matrix search across source, via and destination identities.
+/// Matching is case-insensitive substring over the slot, source, via and
+/// destination. Disabled rows (effective-depth-zero routes, including rows
+/// disabled through a `matrix.N.depth` override) are included exactly like
+/// enabled rows.
+pub fn matrix_search_view(
+    draft: &Draft,
+    query: &str,
+    bounds: LogicalRect,
+) -> Result<MatrixSearchView, String> {
+    let query = query.trim();
+    if query.len() > MATRIX_SEARCH_QUERY_LIMIT {
+        return Err(format!(
+            "Forge matrix search query must be at most {MATRIX_SEARCH_QUERY_LIMIT} characters"
+        ));
+    }
+    let needle = query.to_lowercase();
+    let mut rows = Vec::new();
+    for row in draft.routes() {
+        let Some(slot) = row["slot"].as_u64() else {
+            continue;
+        };
+        let source = row["source"].as_str().unwrap_or("").to_owned();
+        let destination = row["dest"].as_str().unwrap_or("").to_owned();
+        let via = row
+            .get("via")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        let depth = row["depth"].as_f64().unwrap_or(0.);
+        let override_key = format!("matrix.{slot}.depth");
+        let effective_depth = match draft.patch()["set"]
+            .get(&override_key)
+            .and_then(|wire| wire.as_f64())
+        {
+            Some(wire) => wire * 2. - 1.,
+            None => depth,
+        };
+        let enabled = effective_depth != 0.;
+        let haystack = format!(
+            "slot {slot} {source} {destination} {}",
+            via.clone().unwrap_or_default()
+        )
+        .to_lowercase();
+        if !needle.is_empty() && !haystack.contains(&needle) {
+            continue;
+        }
+        let selection_identity = matrix_row_first_focus_id(slot);
+        let state = if enabled { "enabled" } else { "disabled" };
+        let text = format!(
+            "slot {slot} · {source}→{destination}{} · {state}",
+            via.as_ref()
+                .map(|via| format!(" via {via}"))
+                .unwrap_or_default()
+        );
+        let accessibility_text = format!(
+            "Matrix slot {slot}: {source} to {destination}{}, {state} with effective depth {effective_depth:+.2}. Selection identity {selection_identity} is stable while filtering.",
+            via.as_ref()
+                .map(|via| format!(" scaled by {via}"))
+                .unwrap_or_default()
+        );
+        rows.push(MatrixSearchRowView {
+            slot,
+            source,
+            via,
+            destination,
+            depth,
+            effective_depth,
+            enabled,
+            selection_identity,
+            text,
+            accessibility_text,
+        });
+    }
+    let total_rows = draft.routes().len();
+    let matched_rows = rows.len();
+    let text = if needle.is_empty() {
+        format!("{total_rows} matrix rows")
+    } else {
+        format!("{matched_rows} of {total_rows} matrix rows match `{query}`")
+    };
+    let accessibility_text = if needle.is_empty() {
+        format!(
+            "{total_rows} populated matrix rows in ascending slot order, including any disabled rows."
+        )
+    } else if matched_rows == 0 {
+        format!(
+            "No matrix rows match the search `{query}`; {total_rows} populated rows exist unfiltered, including disabled rows."
+        )
+    } else {
+        format!(
+            "{matched_rows} of {total_rows} matrix rows match the search `{query}`, including disabled rows. Row selection identities are stable while filtering."
+        )
+    };
+    Ok(MatrixSearchView {
+        query: query.to_owned(),
+        total_rows,
+        matched_rows,
+        rows,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
+
+/// Selection-return resolution: the stable selection identity for `slot`
+/// when that row is present in the current search result, or `None` when the
+/// filter hides it. A host restoring selection after the filter changes can
+/// distinguish "row present, selection returns" from "row filtered out" with
+/// no positional guessing.
+pub fn matrix_search_selection_return(view: &MatrixSearchView, slot: u64) -> Option<String> {
+    view.rows
+        .iter()
+        .find(|row| row.slot == slot)
+        .map(|row| row.selection_identity.clone())
 }

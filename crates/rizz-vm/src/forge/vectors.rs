@@ -13777,6 +13777,136 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for matrix search.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixSearchVectorReport {
+    pub case_count: usize,
+    pub source_match_exact: bool,
+    pub via_match_exact: bool,
+    pub case_insensitive: bool,
+    pub disabled_rows_included: bool,
+    pub override_disabled_included: bool,
+    pub stable_identities: bool,
+    pub selection_return_exact: bool,
+    pub empty_result_explicit: bool,
+    pub overlong_query_rejected: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub search_text: String,
+}
+
+/// Validate matrix search: source and via matching, case-insensitivity,
+/// disabled rows included (both preset-depth-zero and override-driven),
+/// stable row selection identities through filtering, exact selection-return
+/// resolution, explicit empty results and read-only inspection.
+pub fn validate_matrix_search_vectors(target: Target) -> Result<MatrixSearchVectorReport, String> {
+    use super::matrix_inspection::{matrix_search_selection_return, matrix_search_view};
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+    let draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"matrix.2.depth":0.5},"route":[
+            {"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.5},
+            {"slot":2,"source":"env1","dest":"filter2.cutoff","depth":0.7,"via":"velocity"},
+            {"slot":4,"source":"key","dest":"osc1.pos","depth":0.0},
+            {"slot":7,"source":"bend","dest":"glide.time","depth":0.25}
+        ]}),
+    )?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let mut views_nonmutating = true;
+    let mut track = |patch: &serde_json::Value, rev: u64| {
+        views_nonmutating =
+            views_nonmutating && *draft.patch() == *patch && draft.edit_revision() == rev;
+    };
+
+    // matrix.2.depth wire 0.5 normalizes -1..1, so effective depth is 0.0:
+    // slot 2 is disabled through the override even though its preset depth
+    // is 0.7. Slot 4 is disabled through its preset depth of 0.
+    let all = matrix_search_view(&draft, "", bounds)?;
+    let disabled_rows_included = all.rows.iter().any(|row| row.slot == 4 && !row.enabled)
+        && all.rows.iter().any(|row| row.slot == 2 && !row.enabled)
+        && all.rows.iter().any(|row| row.slot == 1 && row.enabled)
+        && all.total_rows == 4
+        && all.matched_rows == 4;
+    let override_disabled_included = all
+        .rows
+        .iter()
+        .find(|row| row.slot == 2)
+        .is_some_and(|row| row.depth == 0.7 && row.effective_depth.abs() < 1e-12 && !row.enabled);
+    track(&before.clone(), revision);
+
+    let by_source = matrix_search_view(&draft, "lfo1", bounds)?;
+    let source_match_exact = by_source.matched_rows == 1
+        && by_source.rows.first().is_some_and(|row| row.slot == 1)
+        && by_source.text == "1 of 4 matrix rows match `lfo1`";
+
+    let by_via = matrix_search_view(&draft, "velocity", bounds)?;
+    let via_match_exact = by_via.matched_rows == 1
+        && by_via
+            .rows
+            .first()
+            .is_some_and(|row| row.slot == 2 && row.via.as_deref() == Some("velocity"));
+
+    let upper = matrix_search_view(&draft, "BEND", bounds)?;
+    let case_insensitive =
+        upper.matched_rows == 1 && upper.rows.first().is_some_and(|row| row.slot == 7);
+
+    // Identical queries at different filter breadth keep identical row
+    // identities for the rows present in both.
+    let narrow = matrix_search_view(&draft, "filter1", bounds)?;
+    let wide = matrix_search_view(&draft, "", bounds)?;
+    let identity_in = |view: &super::matrix_inspection::MatrixSearchView, slot: u64| {
+        view.rows
+            .iter()
+            .find(|row| row.slot == slot)
+            .map(|row| row.selection_identity.clone())
+    };
+    let stable_identities = identity_in(&narrow, 1) == Some("matrix.1.source".to_owned())
+        && identity_in(&narrow, 1) == identity_in(&wide, 1)
+        && identity_in(&all, 4) == Some("matrix.4.source".to_owned());
+
+    let selection_return_exact = matrix_search_selection_return(&narrow, 1)
+        == Some("matrix.1.source".to_owned())
+        && matrix_search_selection_return(&narrow, 2).is_none()
+        && matrix_search_selection_return(&wide, 2) == Some("matrix.2.source".to_owned());
+
+    let empty = matrix_search_view(&draft, "zzz", bounds)?;
+    let empty_result_explicit = empty.matched_rows == 0
+        && empty.total_rows == 4
+        && empty
+            .accessibility_text
+            .contains("4 populated rows exist unfiltered, including disabled rows");
+
+    let overlong_query_rejected = matrix_search_view(&draft, &"x".repeat(257), bounds).is_err();
+
+    let accessibility_explicit = all
+        .rows
+        .iter()
+        .all(|row| row.accessibility_text.contains("stable while filtering"))
+        && all
+            .accessibility_text
+            .contains("including any disabled rows");
+    track(&before, revision);
+
+    Ok(MatrixSearchVectorReport {
+        case_count: 12,
+        source_match_exact,
+        via_match_exact,
+        case_insensitive,
+        disabled_rows_included,
+        override_disabled_included,
+        stable_identities,
+        selection_return_exact,
+        empty_result_explicit,
+        overlong_query_rejected,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "search the matrix case-insensitively by slot, source, via and destination, include effective-depth-zero disabled rows whether disabled by preset depth or matrix.N.depth override, keep row selection identities stable through filtering, resolve selection return exactly or explicitly none when filtered out, keep empty results explicit, and never mutate the patch",
+        search_text: all.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for multi-destination macro summaries.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MacroMultiVectorReport {
