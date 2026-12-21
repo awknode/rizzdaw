@@ -18,6 +18,7 @@
 | Standalone locked test roots | `58ae615e84271306fc58ba5b36c5be94d60ef025` | `df39025747d253c43e61eea9e73a120b5d21840f` |
 | MIDI queue fence and cold expression ownership | `8131f4e213b95f4244a187a07ea673404c3af590` | `7e94be817d1b91a6b9e486d89eb4be794c61220e` |
 | Launch guides and extracted payload gate | `a8cf7d4f9e88db72404b3806695887109be8b67c` | `ea8c271abf567b4c0f9be98aa83e796e734f6db7` |
+| Studio version probe and native assembly instructions | `466fa76cde9a7d039190fb9fcac9e9a37debce07` | `ea8b6f6641c5eed1c184a020f57f3559f1cc53da` |
 
 Historical `rizzdaw-0.9.1-rc4-final-windows-x64.zip`: 88,154,251 bytes, recorded SHA-256 `f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5`. Preserve as-is. A distributable 0.9.2 archive has not been designated. The musician pin is a stable source exercise; the combined build adds the recovered device, session and packaging changes. Carry only compatible evidence across that boundary.
 
@@ -49,6 +50,8 @@ Historical `rizzdaw-0.9.1-rc4-final-windows-x64.zip`: 88,154,251 bytes, recorded
 | Staggered ensemble | 1.576→1.499 | 1.481→1.440 | 1.890→1.785 | 2.985→2.188 | 15.494→13.891 | 9/2→4/1 | 42.84 µs / 894 |
 
 Within-run bend reduction is 6.18%. The same carrier arm changed by 2.873 ms between runs, well above the 0.299 ms paired difference. Wall timing cannot isolate scheduling, clocks or code layout. `task/092-expression-pair` `c158d2ab20dd3cc64398b1d4b8a7c208d39ae033` tree `72d28f5fc57c311bc1cb5033fed6c28e915157d8` [adds reversed order and shared expression trials](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7912657082). All three branches remain outside Desktop. Do not cut audible tails or change voice limits. Test mixed arrangements at 48 kHz on the actual default device period, including 256 frames where available; try 512 where supported if needed. Recommend only a measured stable configuration after full-song playback, not a fixed track count.
+
+**Rollback update.** [Original-version Linux CLIs](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7912864976) built locked at `745e4ab7` and `251cba2f` each validated all three untouched backups. This closes the historical reader check; native Windows GUI rollback and media playback remain part of installation acceptance. Do not open the 0.9.2 saves in place of the backups.
 
 ### Inventory and retention
 
