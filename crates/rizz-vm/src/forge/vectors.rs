@@ -13777,6 +13777,100 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for per-LFO timing ownership visibility.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoTimingVectorReport {
+    pub case_count: usize,
+    pub all_local_default: bool,
+    pub per_lfo_exact: bool,
+    pub mixed_exact: bool,
+    pub no_renumbering: bool,
+    pub meaning_distinguished: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate per-LFO global/local timing visibility across all four LFOs:
+/// shared timing ownership distinguished from independent per-voice phase,
+/// mixed states counted exactly, slots never renumbered.
+pub fn validate_lfo_timing_vectors(target: Target) -> Result<LfoTimingVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::lfo::lfo_timing_view;
+    let bounds = LogicalRect::default();
+
+    // Default: all four local (implicit false).
+    let draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let default_view = lfo_timing_view(&draft, bounds)?;
+    let all_local_default = default_view.global_count == 0
+        && default_view.local_count == 4
+        && default_view.entries.iter().all(|entry| entry.implicit);
+
+    // Each LFO individually global.
+    let mut per_lfo_exact = true;
+    for lfo in 1..=4usize {
+        let case = Draft::new(
+            target,
+            json!({"version":1,"set":{format!("lfo{lfo}.global"): true}}),
+        )?;
+        let view = lfo_timing_view(&case, bounds)?;
+        if view.global_count != 1
+            || !view.entries[lfo - 1].global
+            || view
+                .entries
+                .iter()
+                .enumerate()
+                .any(|(i, entry)| i != lfo - 1 && entry.global)
+        {
+            per_lfo_exact = false;
+        }
+    }
+
+    // Mixed: LFOs 1 and 3 global, 2 and 4 local — counted exactly.
+    let mixed = Draft::new(
+        target,
+        json!({"version":1,"set":{"lfo1.global": true, "lfo3.global": true}}),
+    )?;
+    let mixed_view = lfo_timing_view(&mixed, bounds)?;
+    let mixed_exact = mixed_view.global_count == 2
+        && mixed_view.local_count == 2
+        && mixed_view.entries[0].global
+        && !mixed_view.entries[1].global
+        && mixed_view.entries[2].global
+        && !mixed_view.entries[3].global;
+
+    // No renumbering: entries retain canonical indices 1..=4 in order.
+    let no_renumbering = mixed_view
+        .entries
+        .iter()
+        .enumerate()
+        .all(|(i, entry)| entry.lfo == i + 1);
+
+    // Meaning distinguished in text.
+    let meaning_distinguished = mixed_view.entries[0]
+        .text
+        .contains("shared transport phase")
+        && mixed_view.entries[1]
+            .text
+            .contains("independent per-voice phase");
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(LfoTimingVectorReport {
+        case_count: 8,
+        all_local_default,
+        per_lfo_exact,
+        mixed_exact,
+        no_renumbering,
+        meaning_distinguished,
+        views_nonmutating,
+        contract: "show per-LFO timing ownership exactly across all four LFOs in stable canonical order, distinguishing shared transport phase from independent per-voice phase, counting mixed states exactly and never renumbering or mutating",
+        sample_text: mixed_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for envelope curve presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EnvelopeCurveVectorReport {

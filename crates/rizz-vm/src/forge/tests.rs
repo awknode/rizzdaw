@@ -4136,6 +4136,23 @@ fn envelope_curve_signed_percent_exact() {
 }
 
 #[test]
+fn lfo_timing_mixed_exact_and_never_renumbered() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::lfo::lfo_timing_view;
+    let draft = Draft::new(
+        target(),
+        json!({"version":1,"set":{"lfo1.global": true, "lfo3.global": true}}),
+    )
+    .expect("draft");
+    let view = lfo_timing_view(&draft, LogicalRect::default()).expect("view");
+    assert_eq!(view.global_count, 2);
+    assert!(view.entries[0].global);
+    assert!(!view.entries[1].global);
+    assert!(view.entries[2].global);
+    assert_eq!(view.entries[3].lfo, 4);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

@@ -5523,3 +5523,79 @@ pub fn lfo_cycle_count_view(
         None,
     ))
 }
+
+/// Host-neutral per-LFO timing ownership presentation. The canonical
+/// `lfo{N}.global` wire chooses shared transport phase across voices
+/// (global) or per-voice independent phase (local). Slots are never
+/// renumbered: each LFO keeps its canonical index regardless of the others'
+/// settings.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoTimingEntry {
+    pub lfo: usize,
+    pub global: bool,
+    pub implicit: bool,
+    pub text: String,
+}
+
+/// Read-only timing ownership summary across all four LFOs in stable order.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoTimingView {
+    pub entries: Vec<LfoTimingEntry>,
+    pub global_count: usize,
+    pub local_count: usize,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Exact per-LFO global/local timing visibility across all four LFOs.
+pub fn lfo_timing_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<LfoTimingView, String> {
+    let mut entries = Vec::new();
+    for lfo in 1..=4usize {
+        let key = format!("lfo{lfo}.global");
+        let wire = &draft.patch()["set"][&key];
+        let global = match wire {
+            serde_json::Value::Bool(value) => *value,
+            serde_json::Value::String(name) => name == "true",
+            _ => false,
+        };
+        let implicit = wire.is_null();
+        let mode = if global { "global" } else { "local" };
+        let meaning = if global {
+            "shared transport phase across voices"
+        } else {
+            "independent per-voice phase"
+        };
+        entries.push(LfoTimingEntry {
+            lfo,
+            global,
+            implicit,
+            text: format!("lfo{lfo} · {mode} · {meaning}"),
+        });
+    }
+    let global_count = entries.iter().filter(|entry| entry.global).count();
+    let local_count = entries.len() - global_count;
+    let text = format!("lfo timing · {global_count} global · {local_count} local of 4");
+    let detail = entries
+        .iter()
+        .map(|entry| {
+            let mode = if entry.global { "global" } else { "local" };
+            format!("LFO {} is {mode}", entry.lfo)
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let accessibility_text = format!(
+        "LFO timing ownership: {global_count} of 4 LFOs share transport phase across voices; the rest run independent per-voice phase. {detail}."
+    );
+    Ok(LfoTimingView {
+        entries,
+        global_count,
+        local_count,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
