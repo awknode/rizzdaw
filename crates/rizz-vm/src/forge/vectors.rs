@@ -13777,6 +13777,88 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for numerical precision labels.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MeasurePrecisionVectorReport {
+    pub case_count: usize,
+    pub sub_ms_nonzero_exact: bool,
+    pub zero_is_zero: bool,
+    pub negative_zero_normalized: bool,
+    pub normal_values_bit_identical: bool,
+    pub negative_tiny_signed: bool,
+    pub deep_tier_extended: bool,
+    pub below_precision_explicit: bool,
+    pub near_zero_ratio_exact: bool,
+    pub nonfinite_passthrough: bool,
+    pub readout_integration_exact: bool,
+    pub contract: &'static str,
+    pub samples: Vec<String>,
+}
+
+/// Validate the shared numerical precision labels: sub-millisecond times
+/// never display as zero, exact zero still displays as zero, negative zero is
+/// normalized, values already visible at base precision are bit-identical,
+/// deep tiers extend precision deterministically, below-precision values get
+/// an explicit nonzero label and the canonical control readout integrates the
+/// rule.
+pub fn validate_measure_precision_vectors() -> Result<MeasurePrecisionVectorReport, String> {
+    use super::control::precision_label;
+    let mut samples = Vec::new();
+    let mut sample = |value: f64, decimals: usize| {
+        let text = precision_label(value, decimals);
+        samples.push(format!("{value}@{decimals} → {text}"));
+        text
+    };
+
+    // 0.04 ms (an attack time of 0.00004 s) previously displayed "0.0 ms".
+    let sub_ms_nonzero_exact = sample(0.04, 1) == "0.04";
+    let zero_is_zero = sample(0.0, 1) == "0.0";
+    let negative_zero_normalized = sample(-0.0, 1) == "0.0";
+    let normal_values_bit_identical = sample(0.3, 1) == "0.3"
+        && precision_label(440.42, 2) == "440.42"
+        && precision_label(0.42, 2) == "0.42";
+    let negative_tiny_signed = sample(-0.04, 1) == "-0.04";
+    // 0.00004 needs five places before the first significant digit appears.
+    let deep_tier_extended = sample(0.00004, 1) == "0.00004";
+    // 1e-9 is below even six places: explicit nonzero label, never 0.000000.
+    let below_precision_explicit =
+        sample(1e-9, 1) == "<0.000001" && precision_label(-1e-9, 1) == "-<0.000001";
+    // Near-zero plain ratios: 0.004 previously displayed "0.00".
+    let near_zero_ratio_exact = sample(0.004, 2) == "0.004";
+    let nonfinite_passthrough =
+        precision_label(f64::NAN, 2) == "NaN" && precision_label(f64::INFINITY, 2) == "inf";
+
+    // Integration through the canonical control readout: an attack time of
+    // 0.00004 s reads "0.04 ms", and ordinary values are unchanged.
+    let attack =
+        rizz_dsp::forge::params::V1::get("env1.attack").ok_or("missing env1.attack descriptor")?;
+    let wire = attack
+        .normalize(0.00004)
+        .ok_or("0.00004 s is inside the attack range")?;
+    let readout = super::control::readout(attack, &json!(wire));
+    let normal_readout = super::control::readout(
+        attack,
+        &json!(attack.normalize(0.3).ok_or("0.3 s in range")?),
+    );
+    let readout_integration_exact = readout == "0.04 ms" && normal_readout == "300.0 ms";
+
+    Ok(MeasurePrecisionVectorReport {
+        case_count: 11,
+        sub_ms_nonzero_exact,
+        zero_is_zero,
+        negative_zero_normalized,
+        normal_values_bit_identical,
+        negative_tiny_signed,
+        deep_tier_extended,
+        below_precision_explicit,
+        near_zero_ratio_exact,
+        nonfinite_passthrough,
+        readout_integration_exact,
+        contract: "shared numerical precision labels never display a nonzero value as zero: precision extends to the first significant digit up to six places, below-precision values get an explicit signed below-precision label, exact zero (including negative zero) displays as positive zero, values already visible at base precision are bit-identical, and the canonical control readout integrates the rule for sub-millisecond times and near-zero ratios",
+        samples,
+    })
+}
+
 /// Machine-readable evidence for patch-origin classification.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PatchOriginVectorReport {

@@ -3872,6 +3872,27 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn measure_precision_vectors_cover_sub_ms_near_zero_and_integration() {
+    let report = crate::forge::vectors::validate_measure_precision_vectors().unwrap();
+    assert_eq!(report.case_count, 11);
+    assert!(report.sub_ms_nonzero_exact);
+    assert!(report.zero_is_zero);
+    assert!(report.negative_zero_normalized);
+    assert!(report.normal_values_bit_identical);
+    assert!(report.negative_tiny_signed);
+    assert!(report.deep_tier_extended);
+    assert!(report.below_precision_explicit);
+    assert!(report.near_zero_ratio_exact);
+    assert!(report.nonfinite_passthrough);
+    assert!(report.readout_integration_exact);
+    assert!(
+        report
+            .contract
+            .contains("never display a nonzero value as zero")
+    );
+}
+
+#[test]
 fn patch_origin_vectors_cover_factory_renamed_edited_missing_and_custom() {
     let report = crate::forge::vectors::validate_patch_origin_vectors().unwrap();
     assert_eq!(report.case_count, 9);

@@ -713,17 +713,50 @@ pub fn default_position(d: &Descriptor) -> f64 {
     .clamp(0., 1.)
 }
 
+fn has_nonzero_digit(text: &str) -> bool {
+    text.chars().any(|c| c.is_ascii_digit() && c != '0')
+}
+
+/// Format `value` with `decimals` places, but never display a nonzero value
+/// as zero. When the base precision would round to zero, precision extends
+/// until the first significant digit appears (up to six places); beyond
+/// that, an explicit below-precision `<0.000001` label is used rather than
+/// printing `0.000000`. The sign is preserved, exact zero (including
+/// negative zero) normalizes to positive zero, and non-finite input passes
+/// through the plain formatter. Values already showing a nonzero digit at
+/// base precision are bit-identical to the plain format.
+pub fn precision_label(value: f64, decimals: usize) -> String {
+    if !value.is_finite() {
+        return format!("{value:.decimals$}");
+    }
+    if value == 0. {
+        return format!("{:.decimals$}", 0.0_f64);
+    }
+    let base = format!("{value:.decimals$}");
+    if has_nonzero_digit(&base) {
+        return base;
+    }
+    for extra in (decimals + 1)..=6usize {
+        let text = format!("{value:.extra$}");
+        if has_nonzero_digit(&text) {
+            return text;
+        }
+    }
+    let sign = if value < 0. { "-" } else { "" };
+    format!("{sign}<0.000001")
+}
+
 pub fn readout(d: &Descriptor, value: &Value) -> String {
     if let Some(plain) = value.as_f64().and_then(|x| d.denormalize(x)) {
         return match d.unit {
-            "r" => format!("{plain:.3}"),
-            "s" if plain < 1. => format!("{:.1} ms", plain * 1000.),
+            "r" => precision_label(plain, 3usize),
+            "s" if plain < 1. => format!("{} ms", precision_label(plain * 1000., 1usize)),
             "Hz" if plain >= 1000. * (1. - 1e-12) => format!("{:.3} kHz", plain / 1000.),
             "cents" => pitch_readout(plain)
                 .map(|pitch| pitch.text)
                 .unwrap_or_else(|_| "pitch unavailable".into()),
-            "" => format!("{plain:.2}"),
-            unit => format!("{plain:.2} {unit}"),
+            "" => precision_label(plain, 2usize),
+            unit => format!("{} {unit}", precision_label(plain, 2usize)),
         };
     }
     match value {
