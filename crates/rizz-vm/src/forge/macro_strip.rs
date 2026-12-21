@@ -138,6 +138,12 @@ pub struct MacroRouteView {
     pub end_max_normalized: f64,
     pub reversed: bool,
     pub via_scaled: bool,
+    pub end_min_unclamped: f64,
+    pub end_max_unclamped: f64,
+    pub overflows_low: bool,
+    pub overflows_high: bool,
+    pub overflow_text: Option<String>,
+    pub direction_text: String,
     pub summary: String,
     pub compact_summary: String,
     pub help: String,
@@ -179,6 +185,14 @@ pub struct MacroStripItemView {
     pub state_text: String,
     pub routes: Vec<MacroRouteView>,
     pub via_uses: Vec<MacroViaUseView>,
+    /// Direct destinations in deterministic matrix-slot order. A macro routed
+    /// to several destinations always summarizes them in this order
+    /// regardless of the order the slots were authored or edited.
+    pub destination_order: Vec<String>,
+    /// Present when the macro directly routes to two or more distinct
+    /// destinations: one aggregate line with deterministic order, per-route
+    /// direction and any clamp overflow detail.
+    pub multi_destination_summary: Option<String>,
     pub summary_lines: Vec<String>,
     pub accessibility_label: String,
     pub accessibility_value: String,
@@ -221,17 +235,47 @@ fn route_view(
     let descriptor = V1::get(route.destination)?;
     let base = super::control::position(descriptor, &draft.value(route.destination)?)?;
     let start = base;
-    let (end_min, end_max, via_scaled) = match route.via {
+    let (raw_min, raw_max, via_scaled) = match route.via {
         Some(via) => {
             let (via_lo, via_hi) = draft.modulation_source_range(via)?;
             let a = base + route.depth * via_lo;
             let b = base + route.depth * via_hi;
-            (a.min(b).clamp(0., 1.), a.max(b).clamp(0., 1.), true)
+            (a.min(b), a.max(b), true)
         }
         None => {
-            let end = (base + route.depth).clamp(0., 1.);
+            let end = base + route.depth;
             (end, end, false)
         }
+    };
+    // Displayed endpoints are the final canonical clamp positions; the
+    // unclamped isolated contribution and the overflow direction/amount are
+    // disclosed separately instead of hiding the clamp inside the endpoints.
+    let end_min = raw_min.clamp(0., 1.);
+    let end_max = raw_max.clamp(0., 1.);
+    let overflows_low = raw_min < 0.;
+    let overflows_high = raw_max > 1.;
+    let overflow_text = match (overflows_low, overflows_high) {
+        (true, true) => Some(format!(
+            "overflows both directions · {} below 0.00 · {} above 1.00",
+            normalized_text(-raw_min),
+            normalized_text(raw_max - 1.)
+        )),
+        (true, false) => Some(format!(
+            "overflows low · {} below 0.00",
+            normalized_text(-raw_min)
+        )),
+        (false, true) => Some(format!(
+            "overflows high · {} above 1.00",
+            normalized_text(raw_max - 1.)
+        )),
+        (false, false) => None,
+    };
+    let direction_text = if route.depth < 0. {
+        "reversed".to_owned()
+    } else if route.depth > 0. {
+        "forward".to_owned()
+    } else {
+        "inert".to_owned()
     };
     let caption = destination_caption(route.destination);
     let endpoint = if (end_max - end_min).abs() < 1e-9 {
@@ -258,8 +302,12 @@ fn route_view(
         compact_destination_label(route.destination),
         route.depth
     );
+    let overflow_clause = overflow_text
+        .as_ref()
+        .map(|text| format!(" The isolated contribution {text} before the final clamp."))
+        .unwrap_or_default();
     let help = format!(
-        "Matrix slot {} routes this macro to {}. Signed normalized depth is {:+.2}; isolated macro endpoints are {}. Other routes, live via signals and final destination clamping can move the resulting value.",
+        "Matrix slot {} routes this macro to {}. Signed normalized depth is {:+.2} ({direction_text} direction); isolated macro endpoints are {}. Other routes, live via signals and final destination clamping can move the resulting value.{overflow_clause}",
         route.slot, route.destination, route.depth, endpoint
     );
     Some(MacroRouteView {
@@ -275,6 +323,12 @@ fn route_view(
         end_max_normalized: end_max,
         reversed: route.depth < 0.,
         via_scaled,
+        end_min_unclamped: raw_min,
+        end_max_unclamped: raw_max,
+        overflows_low,
+        overflows_high,
+        overflow_text,
+        direction_text,
         summary,
         compact_summary,
         help,
@@ -338,12 +392,48 @@ fn macro_item_view(
         .map(|route| route.summary.clone())
         .collect::<Vec<_>>();
     summary_lines.extend(via_uses.iter().map(|route| route.summary.clone()));
+    // `draft.routes_from` yields routes in ascending matrix-slot order, so
+    // both the destination order and the aggregate line are deterministic
+    // independent of authoring order.
+    let destination_order = routes
+        .iter()
+        .map(|route| route.destination.clone())
+        .collect::<Vec<_>>();
+    let distinct_destinations = destination_order
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    let multi_destination_summary = (distinct_destinations >= 2).then(|| {
+        let parts = routes
+            .iter()
+            .map(|route| {
+                let mut part = format!(
+                    "{} {} (slot {})",
+                    route.destination, route.direction_text, route.slot
+                );
+                if let Some(overflow) = &route.overflow_text {
+                    part.push_str(&format!(" · {overflow}"));
+                }
+                part
+            })
+            .collect::<Vec<_>>();
+        format!(
+            "{} routes to {} destinations in slot order: {}",
+            routes.len(),
+            distinct_destinations,
+            parts.join(" · ")
+        )
+    });
     let caption = format!("Macro {}", index + 1);
     let accessibility_label = control.accessibility_label(&caption);
     let mapping_help = if mapped {
         let details = summary_lines.join("; ");
+        let multi = multi_destination_summary
+            .as_ref()
+            .map(|line| format!(" Multi-destination summary: {line}."))
+            .unwrap_or_default();
         format!(
-            "{}. Endpoints are normalized positions for this macro's isolated contribution; other routes, live via signals and final destination clamping can move the resulting value.",
+            "{}. Endpoints are normalized positions for this macro's isolated contribution; other routes, live via signals and final destination clamping can move the resulting value.{multi}",
             details
         )
     } else {
@@ -369,6 +459,8 @@ fn macro_item_view(
         state_text,
         routes,
         via_uses,
+        destination_order,
+        multi_destination_summary,
         summary_lines,
         accessibility_label,
         accessibility_value: control.readout(),

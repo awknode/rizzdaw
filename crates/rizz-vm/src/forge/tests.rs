@@ -3872,6 +3872,27 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn macro_multi_vectors_cover_order_direction_overflow_and_nonmutation() {
+    let report = crate::forge::vectors::validate_macro_multi_vectors(target()).unwrap();
+    assert_eq!(report.case_count, 10);
+    assert!(report.deterministic_slot_order);
+    assert!(report.direction_explicit);
+    assert!(report.overflow_high_exact);
+    assert!(report.overflow_low_exact);
+    assert!(report.no_false_overflow);
+    assert!(report.multi_summary_exact);
+    assert!(report.single_destination_no_multi);
+    assert!(report.endpoint_clamp_canonical);
+    assert!(report.views_nonmutating);
+    assert!(report.accessibility_explicit);
+    assert!(
+        report
+            .contract
+            .contains("deterministic ascending matrix-slot order")
+    );
+}
+
+#[test]
 fn voice_count_vectors_cover_known_unknown_saturation_and_nonmutation() {
     let report = crate::forge::vectors::validate_voice_count_vectors(target()).unwrap();
     assert_eq!(report.case_count, 10);

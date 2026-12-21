@@ -13777,6 +13777,163 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for multi-destination macro summaries.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MacroMultiVectorReport {
+    pub case_count: usize,
+    pub deterministic_slot_order: bool,
+    pub direction_explicit: bool,
+    pub overflow_high_exact: bool,
+    pub overflow_low_exact: bool,
+    pub no_false_overflow: bool,
+    pub multi_summary_exact: bool,
+    pub single_destination_no_multi: bool,
+    pub endpoint_clamp_canonical: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub multi_text: String,
+    pub overflow_text: String,
+}
+
+/// Validate the multi-destination macro summary: deterministic matrix-slot
+/// destination order independent of authoring order, explicit forward and
+/// reversed range direction, exact clamp overflow disclosure in both
+/// directions with no false positives, canonical clamped endpoints preserved
+/// alongside unclamped detail, single-destination macros unsummarized and
+/// read-only inspection.
+pub fn validate_macro_multi_vectors(target: Target) -> Result<MacroMultiVectorReport, String> {
+    use super::macro_strip::macro_strip_view;
+    // macro1 routes to three destinations authored out of slot order. Depths
+    // are preset-row depths; wire 0.0 keeps each macro itself at rest.
+    let draft = Draft::new(
+        target,
+        json!({"version":1,"set":{},"route":[
+            {"slot":9,"source":"macro1","dest":"glide.time","depth":-0.4},
+            {"slot":1,"source":"macro1","dest":"filter1.cutoff","depth":1.0},
+            {"slot":5,"source":"macro1","dest":"osc1.pos","depth":-0.9}
+        ]}),
+    )?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let mut views_nonmutating = true;
+    let mut track = |patch: &serde_json::Value, rev: u64| {
+        views_nonmutating =
+            views_nonmutating && *draft.patch() == *patch && draft.edit_revision() == rev;
+    };
+
+    let strip = macro_strip_view(&draft, 1200., 400.)?;
+    let item = strip
+        .items
+        .iter()
+        .find(|item| item.key == "macro1")
+        .ok_or("missing macro1 lane")?;
+    let deterministic_slot_order = item.destination_order
+        == ["filter1.cutoff", "osc1.pos", "glide.time"]
+        && item
+            .routes
+            .iter()
+            .map(|route| route.slot)
+            .collect::<Vec<_>>()
+            == [1, 5, 9];
+    track(&before.clone(), revision);
+
+    let filter_route = &item.routes[0];
+    let pos_route = &item.routes[1];
+    let glide_route = &item.routes[2];
+    let direction_explicit = filter_route.direction_text == "forward"
+        && pos_route.direction_text == "reversed"
+        && glide_route.direction_text == "reversed"
+        && !filter_route.reversed
+        && pos_route.reversed;
+
+    // filter1.cutoff default base is wire 0.566 normalized; a +1.0 depth
+    // isolated contribution reaches base+1.0, overflowing high. Compute the
+    // canonical base exactly from the descriptor default.
+    let base = 1000_f64;
+    let base_wire = (base / 20.).ln() / 1000_f64.ln();
+    let expected_end = base_wire + 1.0;
+    let overflow_high_exact = filter_route.overflows_high
+        && !filter_route.overflows_low
+        && (filter_route.end_max_unclamped - expected_end).abs() < 1e-9
+        && filter_route.end_max_normalized == 1.
+        && filter_route
+            .overflow_text
+            .as_ref()
+            .is_some_and(|text| text.contains("overflows high"))
+        && filter_route
+            .overflow_text
+            .as_ref()
+            .is_some_and(|text| text.contains("above 1.00"));
+
+    // glide.time default is 0.0 normalized; a reversed -0.4 depth reaches
+    // 0.0 - 0.4 = -0.4 unclamped, overflowing low by 0.4.
+    let overflow_low_exact = glide_route.overflows_low
+        && !glide_route.overflows_high
+        && (glide_route.end_min_unclamped - -0.4).abs() < 1e-9
+        && glide_route.end_min_normalized == 0.
+        && glide_route
+            .overflow_text
+            .as_ref()
+            .is_some_and(|text| text.contains("overflows low · 0.40 below 0.00"));
+
+    // osc1.pos default 0.0 with -0.9 depth: -0.9 also overflows low. Use a
+    // no-overflow probe instead: osc2.pos at depth 0 is inert and clamped.
+    let no_overflow_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{},"route":[
+            {"slot":1,"source":"macro2","dest":"osc1.pos","depth":0.5}
+        ]}),
+    )?;
+    let probe_strip = macro_strip_view(&no_overflow_draft, 1200., 400.)?;
+    let probe = probe_strip
+        .items
+        .iter()
+        .find(|item| item.key == "macro2")
+        .ok_or("missing macro2 lane")?;
+    let no_false_overflow = !probe.routes[0].overflows_low
+        && !probe.routes[0].overflows_high
+        && probe.routes[0].overflow_text.is_none();
+
+    let multi_summary_exact = item.multi_destination_summary.as_ref().is_some_and(|line| {
+        line.starts_with(
+            "3 routes to 3 destinations in slot order: filter1.cutoff forward (slot 1)",
+        ) && line.contains("osc1.pos reversed (slot 5)")
+            && line.contains("glide.time reversed (slot 9)")
+    });
+    let single_destination_no_multi =
+        probe.multi_destination_summary.is_none() && probe.destination_order == ["osc1.pos"];
+
+    let endpoint_clamp_canonical = filter_route.end_max_normalized == 1.
+        && filter_route.end_max_unclamped > 1.
+        && glide_route.end_min_normalized == 0.
+        && glide_route.end_min_unclamped < 0.;
+
+    let accessibility_explicit = item
+        .accessibility_help
+        .contains("Multi-destination summary")
+        && filter_route.help.contains("overflows high")
+        && filter_route.help.contains("forward direction");
+    track(&before, revision);
+
+    Ok(MacroMultiVectorReport {
+        case_count: 10,
+        deterministic_slot_order,
+        direction_explicit,
+        overflow_high_exact,
+        overflow_low_exact,
+        no_false_overflow,
+        multi_summary_exact,
+        single_destination_no_multi,
+        endpoint_clamp_canonical,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "render multi-destination macro summaries in deterministic ascending matrix-slot order independent of authoring order, disclose forward or reversed range direction per route, keep canonical clamped endpoints while reporting exact unclamped overflow direction and amount with no false positives, leave single-destination macros unsummarized, and never mutate the patch",
+        multi_text: item.multi_destination_summary.clone().unwrap_or_default(),
+        overflow_text: glide_route.overflow_text.clone().unwrap_or_default(),
+    })
+}
+
 /// Machine-readable evidence for voice-count presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct VoiceCountVectorReport {
