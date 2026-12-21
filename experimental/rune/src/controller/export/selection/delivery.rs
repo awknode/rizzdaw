@@ -431,6 +431,76 @@ fn selected_mix_cue_rehearsal_preserves_history_and_revokes_after_loop_undo() ->
 }
 
 #[test]
+fn selected_mix_cue_blur_refocus_cannot_resume_a_displaced_release() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let path = DocumentController::create(&folder.0.join("Refocus.rizz"))?;
+    let mut ctl = DocumentController::open(path, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let source = ctl.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&source, 0, 60, 960, 96)?;
+    ctl.set_loop(Some((240, 360)), false)?;
+    let doc = ctl.project().clone();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    let blocks = Arc::new(AtomicUsize::new(0));
+    let counter = blocks.clone();
+    let (mut q, worker) = queue::Queue::worker(
+        &sender,
+        move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        },
+        true,
+    )?;
+
+    let first = q.press_loop(&sender, &ctl)?;
+    q.wait_ready();
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    let attack = callback(&trial);
+    assert!(attack.iter().any(|v| v.abs() > 1e-5));
+    first.release(&mut sender);
+    let mut prefix = [0.; 122];
+    let cb = trial.callbacks().unwrap();
+    alloc_guard::assert_no_alloc(|| cb.render(&mut prefix, 2));
+    assert!(prefix.iter().any(|v| v.abs() > 1e-5));
+
+    // This replacement gets a complete cached result but not publication
+    // credit. Revoke it and refocus before *any* further callback runs.
+    assert!(blocks.swap(0, Ordering::Relaxed) > 0);
+    let displaced = q.press_loop(&sender, &ctl)?;
+    q.wait_ready();
+    assert_eq!(blocks.load(Ordering::Relaxed), 0);
+    assert_eq!(q.poll(&mut sender, &ctl)?, None);
+    q.blur(&sender);
+    assert!(displaced.progress.cancelled());
+    q.refocus(&sender);
+    let fresh = q.press_loop(&sender, &ctl)?;
+    q.wait_ready();
+    assert!(blocks.load(Ordering::Relaxed) > 0);
+    assert_eq!(q.poll(&mut sender, &ctl)?, None);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    displaced.release(&mut sender);
+    assert_eq!(callback(&trial), attack);
+    assert!(!sender.returned());
+    fresh.release(&mut sender);
+    let release = callback(&trial);
+    assert_eq!(release[..122], prefix);
+    assert!(release[480..].iter().all(|&v| v == 0.));
+    assert!(sender.returned());
+    assert!(!sender.returned());
+    drop(q);
+    worker.join().unwrap();
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_blur_revokes_inflight_replacement_and_audible_release() -> Result<()> {
     use std::{sync::mpsc::sync_channel, time::Duration};
     assert!(alloc_guard::is_installed());
