@@ -815,6 +815,62 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let attack_curve = match vectors::validate_attack_curve_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let mod_wheel = match vectors::validate_mod_wheel_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let browser_count2 = match vectors::validate_browser_count2_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let preset_tags = match vectors::validate_preset_tags_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let table_scan = match vectors::validate_table_scan_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let res_pole = match vectors::validate_res_pole_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let non_finite = match vectors::validate_non_finite_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let undo_entry = match vectors::validate_undo_entry_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -1023,6 +1079,14 @@ fn main() {
             "delay_fade": delay_fade,
             "legato_phase": legato_phase,
             "choice_label": choice_label,
+            "attack_curve": attack_curve,
+            "mod_wheel": mod_wheel,
+            "browser_count2": browser_count2,
+            "preset_tags": preset_tags,
+            "table_scan": table_scan,
+            "res_pole": res_pole,
+            "non_finite": non_finite,
+            "undo_entry": undo_entry,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
