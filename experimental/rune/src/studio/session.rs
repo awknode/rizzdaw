@@ -131,6 +131,9 @@ impl Studio {
             return;
         }
         if self.page != page {
+            if self.page == Page::Browser {
+                super::browser::import::dismiss(self);
+            }
             crate::typing::cancel(self);
             self.edit.rename_entry = None;
             self.edit.fade_entry = None;
@@ -338,19 +341,13 @@ fn choose_open(s: &mut Studio, tx: &mut Tx, missing: Option<PathBuf>) {
     });
 }
 pub fn import_dialog(s: &mut Studio, tx: &mut Tx) {
-    super::link::before_chooser(s);
-    let session_id = s.session_id;
-    let opts = FileDialogOptions {
-        title: "Import audio at playhead".into(),
-        ..Default::default()
+    // A missing Linux portal may look just like an explicit Cancel. Never
+    // require a native reply to make the in-app file picker reachable.
+    if cfg!(target_os = "linux") {
+        super::browser::import::open(s, tx);
+    } else {
+        super::browser::import::native(s, tx);
     }
-    .filter("WAV, FLAC or MP3", &["wav", "flac", "mp3"]);
-    tx.open_file(opts, move |s: &mut Studio, answer, _| match answer {
-        _ if session_id != s.session_id || s.prompt.is_some() => {}
-        Ok(Some(path)) => s.import(&path),
-        Ok(None) => {}
-        Err(e) => s.notice = format!("Import: {e}"),
-    });
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

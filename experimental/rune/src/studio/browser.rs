@@ -24,6 +24,8 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+#[path = "browser/import.rs"]
+pub(super) mod import;
 #[path = "browser/user_presets.rs"]
 mod user_presets;
 
@@ -59,6 +61,7 @@ pub enum ImportDestination {
 }
 
 pub struct State {
+    import: Option<import::Entry>,
     user_presets: user_presets::State,
     core: BrowserLibrary,
     preview: BrowserPreview,
@@ -85,6 +88,7 @@ pub struct State {
 }
 
 pub fn open_forge(s: &mut Studio) {
+    import::dismiss(s);
     s.browser.user_presets.open = false;
     s.browser.mode = Mode::Forge;
     reset_row_position(s);
@@ -110,6 +114,7 @@ impl State {
         let query = core.preferences().query.clone();
         let volume = core.preferences().volume;
         let mut state = Self {
+            import: None,
             user_presets: Default::default(),
             core,
             preview,
@@ -611,8 +616,7 @@ fn activate_row(s: &mut Studio, tx: &mut Tx, import: bool) {
     if import && let Some(preset) = row.forge {
         super::browser_forge::apply(s, preset, s.track);
     } else if import && row.audio() {
-        let tick = s.position;
-        start_file_import(s, &row.path, None, tick, s.browser.import_destination);
+        import_row(s, &row.path);
     } else {
         select_row(s, &row);
     }
@@ -654,6 +658,9 @@ fn rows_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn select_row(s: &mut Studio, row: &Row) {
+    if s.browser.mode == Mode::Files {
+        import::select(s, row.audio().then_some(row.path.as_path()));
+    }
     if row.is_dir {
         s.browser.mode = Mode::Files;
         s.browser.core.navigate_to(row.path.clone());
@@ -678,6 +685,15 @@ fn select_row(s: &mut Studio, row: &Row) {
         s.browser
             .preview
             .select_with_output(row.path.clone(), row.size, row.modified_ms, !s.null);
+    }
+}
+
+fn import_row(s: &mut Studio, path: &Path) {
+    if s.browser.import.is_some() && s.browser.mode == Mode::Files {
+        import::select(s, Some(path));
+        import::confirm(s);
+    } else {
+        start_file_import(s, path, None, s.position, s.browser.import_destination);
     }
 }
 
@@ -778,8 +794,12 @@ fn browser_execute(s: &mut Studio, tx: &mut Tx, key: &str, target: &ctxmenu::Tar
         return;
     };
     match key {
+        "ctx-browser-import-selected" if *audio && s.browser.import.is_some() => {
+            import_row(s, path)
+        }
         "ctx-browser-import-selected" if *audio => s.import(path),
         "ctx-browser-import-new" if *audio => {
+            import::dismiss(s);
             let tick = s.position;
             start_file_import(s, path, None, tick, ImportDestination::Arrange);
         }
@@ -831,6 +851,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         changed = true;
     }
     let auditioning = s.browser.preview.sync_playback(!s.null);
+    changed |= import::cancel_if_stale(s);
     let import_active = s.song.ctl.browser_import_active();
     match s.song.ctl.poll_browser_import() {
         BrowserImportPoll::None | BrowserImportPoll::Running => {}
@@ -858,6 +879,10 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
             if let Some((track_index, clip_index)) = location {
                 s.select_clip(track_index, clip_index);
             }
+            if import::finish(s, true) {
+                s.switch(crate::Page::Arrange);
+                tx.focus_when_shown("arrangement", true);
+            }
             s.notice = format!(
                 "Imported {}{}",
                 display_path(&done.path),
@@ -870,7 +895,14 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
             changed = true;
         }
         BrowserImportPoll::Finished(Err(error)) => {
-            s.notice = format!("Browser import failed: {error}");
+            if import::finish(s, false) {
+                s.notice = format!(
+                    "Import failed: {error} · check the path or choose another WAV, FLAC or MP3"
+                );
+                tx.focus_when_shown("import-path", true);
+            } else {
+                s.notice = format!("Browser import failed: {error}");
+            }
             changed = true;
         }
     }
@@ -897,6 +929,9 @@ fn mode_button(p: &Palette, mode: Mode, current: Mode, name: &str, width: f32) -
         width,
         mode == current,
         move |s| {
+            if mode != Mode::Files {
+                import::dismiss(s);
+            }
             s.browser.mode = mode;
             if mode != Mode::Forge {
                 s.browser.selected_forge = None;
@@ -983,13 +1018,12 @@ fn sidebar(s: &Studio, p: &Palette, width: f32, height: f32) -> El {
                 .gap(4. * u)
                 .h(30. * u)
                 .child(mode_button(p, Mode::Forge, s.browser.mode, "Forge", 66.))
-                .child(p.control(
-                    "browser-user-bank",
-                    "User presets…",
-                    128.,
-                    false,
-                    user_presets::open,
-                )),
+                .child(
+                    p.control("browser-user-bank", "User presets…", 128., false, |s| {
+                        import::dismiss(s);
+                        user_presets::open(s);
+                    }),
+                ),
         )
         .child(p.label("PLACES", 10.5, 760., p.dim).h(18. * u));
     for (index, path) in browser_index::system_locations().into_iter().enumerate() {
@@ -1305,8 +1339,7 @@ fn row_view(
                 super::browser_forge::apply(s, preset, s.track);
                 tx.instant();
             } else if double.audio() {
-                let tick = s.position;
-                start_file_import(s, &double.path, None, tick, s.browser.import_destination);
+                import_row(s, &double.path);
                 tx.instant();
             }
         })
@@ -1317,8 +1350,7 @@ fn row_view(
             if let Some(preset) = keyboard.forge {
                 super::browser_forge::apply(s, preset, s.track);
             } else if keyboard.audio() {
-                let tick = s.position;
-                start_file_import(s, &keyboard.path, None, tick, s.browser.import_destination);
+                import_row(s, &keyboard.path);
             } else {
                 return false;
             }
@@ -1982,6 +2014,12 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
                     .fill(p.accent),
             ),
     );
+    if s.browser.import.is_some() {
+        return panel.child(
+            p.label("Double-click to import at playhead", 11., 600., p.dim)
+                .absolute(12. * u, target_btns_y),
+        );
+    }
     if let Some(target_label_y) = target_label_y {
         panel = panel.child(
             p.label("DROP / DOUBLE-CLICK TARGET", 10., 720., p.dim)
@@ -2088,6 +2126,17 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    if let Some(entry) = &s.browser.import {
+        let bar = 68. * p.scale;
+        return el()
+            .size(w, h)
+            .child(import::bar(s, entry, p, w))
+            .child(contents(s, p, w, (h - bar).max(1.)).absolute(0., bar));
+    }
+    contents(s, p, w, h)
+}
+
+fn contents(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     if s.browser.user_presets.open {
         return user_presets::view(s, p, w, h);
     }
@@ -2974,8 +3023,7 @@ fn compact_row_view(
                 super::browser_forge::apply(s, preset, s.track);
                 tx.instant();
             } else if double.audio() {
-                let tick = s.position;
-                start_file_import(s, &double.path, None, tick, s.browser.import_destination);
+                import_row(s, &double.path);
                 tx.instant();
             }
         })
@@ -2986,8 +3034,7 @@ fn compact_row_view(
             if let Some(preset) = keyboard.forge {
                 super::browser_forge::apply(s, preset, s.track);
             } else if keyboard.audio() {
-                let tick = s.position;
-                start_file_import(s, &keyboard.path, None, tick, s.browser.import_destination);
+                import_row(s, &keyboard.path);
             } else {
                 return false;
             }
@@ -3166,11 +3213,192 @@ mod tests {
                 rt.invalidate();
             }
             rt.frame(0.016);
-            if rt.find("browser-row-0").is_some() {
+            if !matches!(rt.state.browser.core.list_status(), ListStatus::Loading)
+                && rt.find("browser-row-0").is_some()
+            {
                 break;
             }
         }
         assert!(rt.find("browser-row-0").is_some(), "filesystem rows render");
+    }
+
+    fn drain_import(rt: &mut Runtime<Studio>) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while rt.state.song.ctl.browser_import_active() {
+            assert!(std::time::Instant::now() < deadline, "{}", rt.state.notice);
+            rt.update(|s, tx| {
+                poll(s, tx);
+            });
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        rt.frame(0.016);
+    }
+
+    #[test]
+    fn portal_free_import_at_playhead_is_one_undoable_edit() -> anyhow::Result<()> {
+        let (mut rt, config) = isolated_runtime()?;
+        let source = rt.state.song.ctl.source().to_owned();
+        let audio = config.join("Drum loop 曲.WAV");
+        std::fs::copy(source.with_file_name("break.wav"), &audio)?;
+        let doc = rt.state.song.doc().clone();
+        rt.state.track = 1;
+        rt.state.position = 19_200;
+        rt.on_key = Some(crate::studio_key);
+        rt.frame(0.);
+        if cfg!(target_os = "linux") {
+            key(&mut rt, rune::Key::Command('i'));
+        } else {
+            rt.update(import::open);
+        }
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(rt.file_dialog().is_none());
+        assert_eq!(rt.state.browser.mode, Mode::Files);
+        assert_eq!(rt.presented_focus_key(), Some("import-path"));
+        key(&mut rt, rune::Key::Text(audio.to_str().unwrap().into()));
+        assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+        key(&mut rt, rune::Key::Enter);
+        assert!(
+            rt.state.song.ctl.browser_import_active(),
+            "{}",
+            rt.state.notice
+        );
+        drain_import(&mut rt);
+        assert!(rt.state.page == crate::Page::Arrange, "{}", rt.state.notice);
+        assert_eq!(rt.state.track, 1);
+        assert_eq!(rt.state.selected().unwrap().start().get(), 19_200);
+        assert_eq!(rt.state.song.doc().tracks().len(), doc.tracks().len());
+        assert_eq!(
+            rt.state.song.doc().tracks()[1].clips().len(),
+            doc.tracks()[1].clips().len() + 1
+        );
+        assert_eq!(rt.state.song.ctl.source(), source);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+        std::fs::remove_file(audio)?;
+        Ok(())
+    }
+
+    #[test]
+    fn portal_free_import_chooser_error_retries_with_files_row() -> anyhow::Result<()> {
+        let (mut rt, config) = isolated_runtime()?;
+        let doc = rt.state.song.doc().clone();
+        rt.frame(0.);
+        // Rune rejects a competing chooser via the same error callback as a
+        // missing portal. A real Cancel is tested separately below.
+        rt.update(|_, tx| tx.open_folder(Default::default(), |_: &mut Studio, _, _| {}));
+        rt.update(import::native);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.state.notice.contains("Chooser unavailable"),
+            "{}",
+            rt.state.notice
+        );
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.016);
+        for (path, hint) in [
+            (PathBuf::from("relative.wav"), "full local"),
+            (rt.state.song.ctl.source().to_owned(), "WAV, FLAC or MP3"),
+        ] {
+            import::select(&mut rt.state, Some(&path));
+            rt.click("confirm-import");
+            rt.frame(0.016);
+            assert!(rt.state.notice.contains(hint), "{}", rt.state.notice);
+            assert!(!rt.state.song.ctl.browser_import_active());
+        }
+        let bad = config.join("broken.wav");
+        std::fs::write(&bad, b"not audio")?;
+        import::select(&mut rt.state, Some(&bad));
+        rt.click("confirm-import");
+        drain_import(&mut rt);
+        assert!(
+            rt.state.notice.contains("Import failed"),
+            "{}",
+            rt.state.notice
+        );
+        assert!(rt.find("import-path").is_some());
+        assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+        std::fs::remove_file(bad)?;
+
+        pump_files(&mut rt);
+        let row = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("browser-row-"))
+                    && element
+                        .label
+                        .as_deref()
+                        .is_some_and(|label| label.ends_with("break.wav"))
+            })
+            .and_then(|e| e.key)
+            .expect("fixture WAV");
+        rt.click(&row);
+        rt.frame(0.016);
+        assert!(!rt.state.song.ctl.browser_import_active());
+        rt.click("confirm-import");
+        drain_import(&mut rt);
+        assert_eq!(rt.state.song.doc().tracks().len(), doc.tracks().len());
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips().len(),
+            doc.tracks()[0].clips().len() + 1,
+            "{}",
+            rt.state.notice
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn portal_free_import_cancel_and_stale_results_leave_project_intact() -> anyhow::Result<()> {
+        let (mut rt, _config) = isolated_runtime()?;
+        let doc = rt.state.song.doc().clone();
+        let audio = rt.state.song.ctl.source().with_file_name("break.wav");
+        let revision = rt.state.song.ctl.document_revision();
+        rt.frame(0.);
+        rt.update(import::native);
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.016);
+        assert!(rt.state.browser.import.is_none());
+        assert!(rt.state.notice.contains("cancelled"));
+        rt.update(import::open);
+        rt.frame(0.016);
+        rt.click("import-native");
+        rt.state.switch(crate::Page::Arrange);
+        rt.resolve_file_dialog(Some(audio.clone())).unwrap();
+        rt.frame(0.016);
+        assert!(!rt.state.song.ctl.browser_import_active());
+        for cancel in ["escape", "button", "retarget"] {
+            rt.update(import::open);
+            rt.frame(0.016);
+            import::select(&mut rt.state, Some(&audio));
+            rt.click("confirm-import");
+            rt.frame(0.016);
+            assert!(
+                rt.state.song.ctl.browser_import_active(),
+                "{}",
+                rt.state.notice
+            );
+            match cancel {
+                "escape" => key(&mut rt, rune::Key::Escape),
+                "button" => {
+                    rt.click("cancel-import");
+                }
+                _ => rt.state.track = 1,
+            }
+            rt.update(|s, tx| {
+                poll(s, tx);
+            });
+            rt.frame(0.016);
+            assert!(rt.state.browser.import.is_none(), "{cancel}");
+            assert!(!rt.state.song.ctl.browser_import_active());
+            assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+            assert_eq!(revision, rt.state.song.ctl.document_revision());
+        }
+        Ok(())
     }
 
     #[test]
