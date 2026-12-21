@@ -169,7 +169,9 @@ fn selected_mix_cue_postroll_includes_next_attack_and_keys_cache_by_compensated_
         }
         assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
         let mut expected = [0, 1].map(|ch| master.channel(ch)[6120..end].to_vec());
-        edges::taper(&mut expected, 48_000);
+        // One tick of lead is 25 frames, even though this fixture happens
+        // to be silent throughout that margin. The release has room for 5 ms.
+        edges::apply(&mut expected, [25, 240]);
         for block in 0..expected[0].len().div_ceil(512) {
             for (i, frame) in callback(&trial).chunks_exact(2).enumerate() {
                 for ch in 0..2 {
@@ -177,6 +179,105 @@ fn selected_mix_cue_postroll_includes_next_attack_and_keys_cache_by_compensated_
                         frame[ch],
                         expected[ch].get(block * 512 + i).copied().unwrap_or(0.)
                     );
+                }
+            }
+        }
+        assert!(sender.returned());
+    }
+    drop(q);
+    worker.join().unwrap();
+    assert_eq!(ctl.undo_stack().undo_len(), depth);
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    Ok(())
+}
+
+#[test]
+fn selected_mix_cue_context_replays_nonzero_margins_without_reusing_selection_fades() -> Result<()>
+{
+    use rizz_core::{BuiltinKind, edit::DeviceTarget};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let path = DocumentController::create(&folder.0.join("Audible margins.rizz"))?;
+    let mut ctl = DocumentController::open(path, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    // The held lower voice is already audible on both sides of the short
+    // selection. Both requests will render exactly ticks [240, 360).
+    for (start, key, duration) in [(0, 60, 960), (240, 67, 120)] {
+        let clip = ctl.project().track(id).unwrap().clips()[0].clone();
+        ctl.insert_note(&clip, start, key, duration, 96)?;
+    }
+    let shaper = ctl.insert_builtin(DeviceTarget::Master, 0, BuiltinKind::Shaper)?;
+    ctl.set_builtin_param(DeviceTarget::Master, shaper, "mix", 0.)?;
+    ctl.set_loop(Some((241, 358)), false)?;
+    let doc = ctl.project().clone();
+    let clip = doc.track(id).unwrap().clips()[0].clone();
+    let depth = ctl.undo_stack().undo_len();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert_eq!(ctl.note_span(&clip, &[1])?.frames, 6000..9000);
+    let wav = ctl.export_wav_with(WavRange::Ticks(0, 960), WavDepth::Float32)?;
+    let master = rizz_media::decode_file(&wav)?.buffer;
+    // 120 frames of Shaper compensation. Require signal at both ends so
+    // a wrong fade cannot pass by multiplying a run of zeroes.
+    let raw = [0, 1].map(|ch| &master.channel(ch)[6120..9120]);
+    for plane in raw {
+        for margin in [&plane[1..25], &plane[2950..2999]] {
+            assert!(margin.iter().any(|v| v.abs() > 1e-5));
+        }
+    }
+    let blocks = Arc::new(AtomicUsize::new(0));
+    let count = blocks.clone();
+    let (mut q, worker) = queue::Queue::worker(
+        &sender,
+        move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+        },
+        true,
+    )?;
+    for (context, hit) in [
+        (true, false),
+        (true, true),
+        (false, false),
+        (false, true),
+        (true, false),
+    ] {
+        let _press = if context {
+            q.press_context(&sender, &ctl, 1, 2)?
+        } else {
+            q.press(&sender, &ctl, &clip, &[1])?
+        };
+        q.wait_ready();
+        assert_eq!(blocks.swap(0, Ordering::Relaxed) == 0, hit);
+        assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+        let (attack, release) = if context { (25, 50) } else { (240, 240) };
+        // Independent f64 cubic oracle. The interior and final 72 silent
+        // frames of the sixth callback must be exact, not merely close.
+        for block in 0..6 {
+            for (i, frame) in callback(&trial).chunks_exact(2).enumerate() {
+                let at = 512 * block + i;
+                for ch in 0..2 {
+                    if at >= 3000 {
+                        assert_eq!(frame[ch], 0.);
+                    } else if (attack..3000 - release).contains(&at) {
+                        assert_eq!(frame[ch], raw[ch][at]);
+                    } else {
+                        let t = if at < attack {
+                            at as f64 / attack as f64
+                        } else {
+                            (2999 - at) as f64 / release as f64
+                        };
+                        let expected = f64::from(raw[ch][at]) * (3. * t * t - 2. * t * t * t);
+                        assert!(
+                            (f64::from(frame[ch]) - expected).abs() < 3e-7,
+                            "{context} {at} {ch}"
+                        );
+                    }
                 }
             }
         }
