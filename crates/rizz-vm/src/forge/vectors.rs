@@ -13777,6 +13777,80 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for Unicode-safe label elision.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LabelElisionVectorReport {
+    pub case_count: usize,
+    pub ascii_budget_exact: bool,
+    pub fitting_label_unchanged: bool,
+    pub multibyte_scalar_safe: bool,
+    pub combining_cluster_never_severed: bool,
+    pub emoji_scalar_safe: bool,
+    pub zero_budget_empty: bool,
+    pub unit_budget_ellipsis_only: bool,
+    pub full_name_always_accessible: bool,
+    pub contract: &'static str,
+    pub sample_visible: String,
+}
+
+/// Validate Unicode-safe label elision: scalar-accurate budgets including
+/// the ellipsis, unchanged fitting labels, multibyte and emoji safety,
+/// combining clusters never severed, degenerate budgets explicit, and the
+/// accessible full name always complete.
+pub fn validate_label_elision_vectors() -> Result<LabelElisionVectorReport, String> {
+    use super::control::elide_label;
+
+    // ASCII: budget 5 reserves one scalar for the ellipsis.
+    let ascii = elide_label("Dreamachine", 5);
+    let ascii_budget_exact =
+        ascii.visible == "Drea…" && ascii.visible.chars().count() == 5 && ascii.elided;
+
+    // A label already fitting is returned unchanged and not marked elided.
+    let fitting = elide_label("Orbit", 5);
+    let fitting_label_unchanged = fitting.visible == "Orbit" && !fitting.elided;
+
+    // CJK scalars are multibyte; the budget counts scalars, not bytes.
+    // Label written with escapes because the transport is ASCII-only:
+    // \u{306E}\u{3082}\u{306E}\u{3071} is four scalars of three bytes each.
+    let cjk = elide_label("\u{306E}\u{3082}\u{306E}\u{3071}", 3);
+    let multibyte_scalar_safe =
+        cjk.visible == "\u{306E}\u{3082}\u{2026}" && cjk.visible.chars().count() == 3;
+
+    // A combining mark at the cut boundary must never be severed from its
+    // base character; the whole partial cluster backs out of the visible
+    // text rather than showing a base stripped of its accents.
+    let combining = elide_label("abce\u{301}z", 5);
+    let combining_cluster_never_severed =
+        combining.visible == "abc\u{2026}" && combining.full == "abce\u{301}z";
+
+    // A single emoji scalar is never split even though it is four bytes.
+    let emoji = elide_label("a\u{1F3B9}b", 2);
+    let emoji_scalar_safe = emoji.visible == "a\u{2026}" && emoji.visible.is_char_boundary(1);
+
+    let zero_budget_empty =
+        elide_label("Orbit", 0).visible.is_empty() && elide_label("Orbit", 0).elided;
+    let unit = elide_label("Orbit", 1);
+    let unit_budget_ellipsis_only = unit.visible == "…";
+
+    let full_name_always_accessible = ascii.accessibility_text == "full name: Dreamachine"
+        && combining.accessibility_text.contains("abce\u{301}z")
+        && cjk.accessibility_text.contains("\u{3071}");
+
+    Ok(LabelElisionVectorReport {
+        case_count: 8,
+        ascii_budget_exact,
+        fitting_label_unchanged,
+        multibyte_scalar_safe,
+        combining_cluster_never_severed,
+        emoji_scalar_safe,
+        zero_budget_empty,
+        unit_budget_ellipsis_only,
+        full_name_always_accessible,
+        contract: "elide display labels by Unicode scalar budget with the ellipsis counting toward the budget, never split a UTF-8 scalar or sever a combining cluster, return fitting labels unchanged, expose empty or ellipsis-only degenerate budgets explicitly, and always carry the complete untruncated label as the accessible full name while presentation pixel width stays host-owned",
+        sample_visible: ascii.visible.clone(),
+    })
+}
+
 /// Machine-readable evidence for exact LFO cycle counting.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LfoCycleCountVectorReport {

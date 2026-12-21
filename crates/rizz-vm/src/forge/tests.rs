@@ -3910,18 +3910,32 @@ fn measure_precision_vectors_cover_sub_ms_near_zero_and_integration() {
 }
 
 #[test]
+fn label_elision_unicode_safe() {
+    use crate::forge::control::elide_label;
+    let ascii = elide_label("Dreamachine", 5);
+    assert_eq!(ascii.visible, "Drea\u{2026}");
+    assert!(ascii.elided);
+    let fitting = elide_label("Orbit", 5);
+    assert!(!fitting.elided);
+    assert_eq!(fitting.visible, "Orbit");
+    let combining = elide_label("abce\u{301}z", 5);
+    assert_eq!(combining.visible, "abc\u{2026}");
+    assert!(combining.accessibility_text.contains("abce\u{301}z"));
+    assert!(elide_label("Orbit", 0).visible.is_empty());
+    assert_eq!(elide_label("Orbit", 1).visible, "\u{2026}");
+}
+
+#[test]
 fn lfo_cycle_count_exact_and_distinct_states() {
     use crate::forge::lfo::{LfoCycleCountState, lfo_cycle_count_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
-    let draft =
-        Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
     let view = lfo_cycle_count_view(&draft, 1, 0., 4., None, bounds).expect("view");
     assert_eq!(view.state, LfoCycleCountState::Exact);
     assert_eq!(view.complete_cycles.as_deref(), Some("4"));
     assert_eq!(view.remainder_numerator.as_deref(), Some("0"));
     assert!(lfo_cycle_count_view(&draft, 1, 4., 2., None, bounds).is_err());
-    let mut free =
-        Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let mut free = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
     free.set("lfo1.sync", json!("free")).expect("sync");
     let missing = lfo_cycle_count_view(&free, 1, 0., 4., None, bounds).expect("view");
     assert_eq!(missing.state, LfoCycleCountState::UnavailableTempo);

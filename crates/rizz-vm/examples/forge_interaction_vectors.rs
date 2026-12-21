@@ -254,6 +254,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let label_elision = match vectors::validate_label_elision_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -381,6 +388,7 @@ fn main() {
             "measure_precision": measure_precision,
             "pinned_performance": pinned_performance,
             "lfo_cycle_count": lfo_cycle_count,
+            "label_elision": label_elision,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

@@ -898,3 +898,97 @@ pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
             .ok_or_else(|| format!("Choose a listed value for {}", d.key)),
     }
 }
+
+/// Unicode combining-mark ranges covering the blocks in common use. Without a
+/// segmentation dependency the elision contract conservatively treats any
+/// combining mark as part of the preceding cluster and never severes it.
+fn is_combining_mark(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036F | 0x0483..=0x0489 | 0x0591..=0x05BD | 0x05BF
+        | 0x05C1..=0x05C2 | 0x05C4..=0x05C5 | 0x05C7 | 0x0610..=0x061A
+        | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC | 0x06DF..=0x06E4
+        | 0x06E7..=0x06E8 | 0x06EA..=0x06ED | 0x0711 | 0x0730..=0x074A
+        | 0x07A6..=0x07B0 | 0x07EB..=0x07F3 | 0x0816..=0x0819
+        | 0x081B..=0x0823 | 0x0825..=0x0827 | 0x0829..=0x082D
+        | 0x0859..=0x085B | 0x08E3..=0x0902 | 0x093A | 0x093C
+        | 0x0941..=0x0948 | 0x094D | 0x0951..=0x0957 | 0x0962..=0x0963
+        | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF
+        | 0xFE00..=0xFE0F | 0xFE20..=0xFE2F | 0xE0100..=0xE01EF)
+}
+
+/// Unicode-safe elision of a display label: the visible text never splits a
+/// UTF-8 scalar, never severs a base character from its combining marks, and
+/// the accessible full name is always the complete untruncated label. Width
+/// is counted in Unicode scalar values as a host-neutral approximation;
+/// presentation pixels remain host-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LabelElision {
+    pub visible: String,
+    pub full: String,
+    pub elided: bool,
+    pub accessibility_text: String,
+}
+
+/// Elide `label` to at most `max_chars` scalar values, using a single
+/// ellipsis scalar `…` that itself counts toward the budget. A budget of
+/// zero yields an empty visible string; a budget too small for the ellipsis
+/// truncates without it rather than exceeding the budget. Labels already
+/// fitting are returned unchanged with `elided: false`.
+pub fn elide_label(label: &str, max_chars: usize) -> LabelElision {
+    let total = label.chars().count();
+    let full = label.to_owned();
+    let accessibility_text = format!("full name: {full}");
+    if total <= max_chars {
+        return LabelElision {
+            visible: full.clone(),
+            full,
+            elided: false,
+            accessibility_text,
+        };
+    }
+    if max_chars == 0 {
+        return LabelElision {
+            visible: String::new(),
+            full,
+            elided: true,
+            accessibility_text,
+        };
+    }
+    // Reserve one scalar for the ellipsis when it fits.
+    let body_budget = max_chars - 1;
+    let mut byte_end = 0usize;
+    if body_budget == 0 {
+        byte_end = 0;
+    } else {
+        let mut found = false;
+        for (cut, (byte, _)) in label.char_indices().enumerate() {
+            if cut == body_budget {
+                byte_end = byte;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            byte_end = label.len();
+        }
+    }
+    // Never sever a base character from following combining marks: if the
+    // first excluded scalar is a combining mark, back the cut off entirely
+    // before the partial cluster.
+    let rest: &str = &label[byte_end..];
+    if rest.chars().next().is_some_and(is_combining_mark) {
+        if let Some((last_byte, _)) = label[..byte_end].char_indices().next_back() {
+            byte_end = last_byte;
+        } else {
+            byte_end = 0;
+        }
+    }
+    let mut visible = label[..byte_end].to_owned();
+    visible.push('…');
+    LabelElision {
+        visible,
+        full,
+        elided: true,
+        accessibility_text,
+    }
+}
