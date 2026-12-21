@@ -75,16 +75,44 @@ impl Stack {
         if self.key == Some(key) {
             return;
         }
-        self.key = Some(key);
+        // A moving stereo field must not invalidate pitch ratios. Likewise,
+        // detuning a held chord need not rebuild the pan and normalization.
+        let old = self.key.replace(key);
+        if old.is_none_or(|k| k[..3] != key[..3]) {
+            self.tune(p, n);
+        }
+        if old.is_some_and(|k| k[0] == key[0] && k[3..] == key[3..]) {
+            return;
+        }
+        self.balance(p, n);
+    }
+
+    fn tune(&mut self, p: OscParams, n: usize) {
         let cents = 100. * unit(p.detune_cents / 100.);
+        if cents == 0. {
+            self.ratios[..n].fill(1.);
+            return;
+        }
         let curve = p.curve.max(0.25).clamp(0.25, 4.);
+        // Opposite lanes have the same |x|. Share only the magnitude;
+        // reciprocal rates would not preserve the two rounded exp2 results.
+        for i in 0..n / 2 {
+            let x = (n - 1 - 2 * i) as f32 / (n - 1) as f32;
+            let tune = f64::from(x.powf(curve) * cents) / 1200.;
+            self.ratios[i] = (-tune).exp2();
+            self.ratios[n - 1 - i] = tune.exp2();
+        }
+        if n % 2 == 1 {
+            self.ratios[n / 2] = 1.;
+        }
+    }
+
+    fn balance(&mut self, p: OscParams, n: usize) {
         let blend = unit(p.blend);
         let mut power = 0.;
         for i in 0..n {
             let offset = 2 * i as i32 + 1 - n as i32;
             let x = offset as f32 / (n - 1).max(1) as f32;
-            let tune = x.signum() * x.abs().powf(curve) * cents;
-            self.ratios[i] = (f64::from(tune) / 1200.).exp2();
             let centre = if n == 2 { i == 0 } else { offset.abs() <= 1 };
             let gain = if centre { 1. - blend } else { blend };
             let pan = x * unit(p.spread);
@@ -241,6 +269,9 @@ impl Osc {
         let amount = f64::from(unit(p.amount));
         self.stack.update(p, n);
         let morph = self.morph.resolve(tables, p.pos);
+        // At zero detune, dense pitch bend changes one effective frequency
+        // per frame. Share its exact mip coordinates, never phase or audio.
+        let linked = !WARPED && p.detune_cents == 0.;
         let mut out = [0.; 2];
         let mut separate = 0.;
         for (i, phase) in self.phases[..n].iter_mut().enumerate() {
@@ -256,6 +287,9 @@ impl Osc {
                     &mut self.mips[i],
                 )
             } else {
+                if linked && i != 0 {
+                    self.mips[i] = self.mips[0];
+                }
                 tables.read_carrier(*phase, morph, rate, &mut self.mips[i])
             };
             *phase = advance_phase(*phase, rate);
@@ -420,6 +454,57 @@ mod tests {
                         expected.map(f32::to_bits)
                     );
                 }
+            }
+        });
+    }
+
+    #[test]
+    fn pitch_span_keeps_scalar_tuning_and_independent_carriers_during_expression() {
+        let bank = Tables::build(&[sine(), sine().map(|x| -x)]).unwrap();
+        let seed = Seed {
+            note_tick: 139,
+            key: 57,
+        };
+        let [mut fast, mut scalar] = [Osc::default(), Osc::default()];
+        fast.reset(seed);
+        scalar.reset(seed);
+        crate::alloc_guard::assert_no_alloc(|| {
+            for frame in 0..16_384_u32 {
+                let p = OscParams {
+                    unison: (2 + frame / 101 % 15) as u8,
+                    detune_cents: [0., 7.5, 100., 0., 0.01][(frame / 47 % 5) as usize],
+                    curve: [0.25, 1., 1.375, 4.][(frame / 83 % 4) as usize],
+                    spread: (frame / 11 % 41) as f32 / 40.,
+                    blend: (frame / 13 % 53) as f32 / 52.,
+                    random: 0.8,
+                    pos: (frame % 181) as f32 / 180.,
+                    ..P
+                };
+                let n = usize::from(p.unison);
+                // A negative control value clamps to zero cents but takes the
+                // independent per-lane lookup even on a completely flat stack.
+                let mut q = p;
+                if q.detune_cents == 0. {
+                    q.detune_cents = -1.;
+                }
+                scalar.stack.key = None;
+                scalar.stack.update(q, n);
+                for i in 0..n {
+                    let x = (2 * i as i32 + 1 - n as i32) as f32 / (n - 1) as f32;
+                    let cents = 100. * unit(p.detune_cents / 100.);
+                    let tune = x.signum() * x.abs().powf(p.curve) * cents;
+                    scalar.stack.ratios[i] = (f64::from(tune) / 1200.).exp2();
+                }
+                let bend = f64::from(frame % 512) / 512. - 0.5;
+                let step = (if frame % 997 < 47 { -1. } else { 1. }) * bend.exp2() / 128.;
+                let expected = scalar.next(&bank, step, q);
+                let actual = fast.next(&bank, step, p);
+                assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+                assert_eq!(fast.phases, scalar.phases);
+                assert_eq!(
+                    fast.mips.map(Mip::coordinates),
+                    scalar.mips.map(Mip::coordinates)
+                );
             }
         });
     }
