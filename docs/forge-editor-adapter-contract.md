@@ -623,17 +623,17 @@ undo/publication path; it only explains the existing canonical depth control.
 Shared spoken accessibility text uses explicit `plus`/`minus` wording instead
 of relying on punctuation.
 
-Below the canonical matrix rows and Add control, the adapter mounts the shared
-read-only matrix slot occupancy view in the host-owned scrolling viewport. The
-shared VM alone classifies all sixteen canonical slots in stable numeric order:
-occupied slots distinguish enabled, preset-depth-zero and override-disabled by
-exact effective-depth cause; free slots remain explicit; and canonical preset
-plus effective depths are retained without renumbering or mutation. The host
-may choose row pixels, clipping and scrolling, but must not turn occupancy
-rows into hit targets, focus stops, editors, undo/publication paths, host
-parameter gestures or automation events. Painted occupancy text is evidence
-and presentation only; it is not a claim of OS screen-reader or platform
-accessibility-object support.
+Below the canonical matrix rows, Add control and destination inspection, the
+adapter mounts the shared read-only matrix slot occupancy view in the
+host-owned scrolling viewport. The shared VM alone classifies all sixteen
+canonical slots in stable numeric order: occupied slots distinguish enabled,
+preset-depth-zero and override-disabled by exact effective-depth cause; free
+slots remain explicit; and canonical preset plus effective depths are retained
+without renumbering or mutation. The host may choose row pixels, clipping and
+scrolling, but must not turn occupancy rows into hit targets, focus stops,
+editors, undo/publication paths, host parameter gestures or automation events.
+Painted occupancy text is evidence and presentation only; it is not a claim of
+OS screen-reader or platform accessibility-object support.
 
 The matrix section also mounts the shared exact synchronized-LFO pair ratio as
 a fixed read-only status row between the matrix status and scrollable rows.

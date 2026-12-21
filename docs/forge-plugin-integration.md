@@ -955,21 +955,25 @@ Implemented and covered by the embedded host harness:
   IF-MATRIXSLOT-78 (`e04c62b00eae8c38af3e194f7fe69f8fa2569ea7`, consumable VM
   tree `c477a5e561c5bdd6204cbb59e2978d69ee4c63ec`; implementation block
   SHA-256 `654b4fe717fad0899d67b4e406ccaffff18cef04005a9bd6ad7af12297ce3693`,
-  vector block SHA-256 `1f5f87f9a7374d9dcf25f8197243259840e313b07112210b1c8ea5fe37a9fd0c`,
-  test block SHA-256 `ed02de2fab13a4ca8f08c2d268b9e92e0faea96ea96be2c1b6d00ef8cf7ec1d2`).
-  Because matrix-route diff scope remains unconsumed, the small exact canonical
+  vector block SHA-256
+  `1f5f87f9a7374d9dcf25f8197243259840e313b07112210b1c8ea5fe37a9fd0c`, test
+  block SHA-256
+  `ed02de2fab13a4ca8f08c2d268b9e92e0faea96ea96be2c1b6d00ef8cf7ec1d2`). Because
+  matrix-route diff scope remains unconsumed, the small exact canonical
   effective-depth helper required by the occupancy contract is carried
-  selectively (SHA-256 `f66daf7942c8f3f4ebe92344a945fa91473d7829044854d60c541494e3d92665`);
+  selectively (SHA-256
+  `f66daf7942c8f3f4ebe92344a945fa91473d7829044854d60c541494e3d92665`);
   unrelated interface scope and the evidence-only reference UI tree remain
-  unconsumed. The host paints all sixteen slots in stable numeric order beneath
-  the existing matrix rows inside the existing scrolling viewport, with free
-  slots explicit and enabled/depth-zero/override-disabled causes plus exact
-  preset/effective depths visible. The rows are read-only painted evidence:
-  they add no hit target, focus stop, editor, patch write, undo path, host
-  parameter gesture or automation event, and no OS accessibility object is
-  claimed. Machine evidence covers the shared four-route fixture, zero host
-  events, byte-identical state after scrolling and the unchanged append-only
-  14-ID automation table;
+  unconsumed. The host paints all sixteen slots in stable numeric order
+  beneath the existing matrix rows and destination inspection inside the
+  existing scrolling viewport, with free slots explicit. Enabled,
+  depth-zero and override-disabled causes plus exact preset/effective depths
+  are visible. The rows are read-only painted evidence: they add no hit
+  target, focus stop, editor, patch write, undo path, host parameter gesture
+  or automation event, and no OS accessibility object is claimed. Machine
+  evidence covers the shared four-route fixture, zero host events,
+  byte-identical state after scrolling and the unchanged append-only 14-ID
+  automation table;
 - channel-preserving native-host note input: channel-aware native instrument
   events retain PCKN channels, the native VST3 event conversion emits them, and
   an actual hosted staged bundle validates monitor-style IDs `0x2003c` and

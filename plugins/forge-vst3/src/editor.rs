@@ -8601,78 +8601,8 @@ impl EditorView {
             );
         }
 
-        let mut occupancy_y = view.frame.height + VM_MATRIX_SECTION_SPACING;
-        let occupancy_title = scrolled(LogicalRect::new(
-            0.,
-            occupancy_y,
-            geometry.width,
-            MATRIX_OCCUPANCY_TITLE_HEIGHT,
-        ));
-        push_left_text(
-            commands,
-            &clipped_text(
-                &format!("Slot occupancy · {}", occupancy.text),
-                geometry.width - 8.,
-                7.5,
-            ),
-            LogicalPoint::new(occupancy_title.x + 4., occupancy_title.y + 2.),
-            7.5,
-            0x0072_7f89,
-            scale,
-        );
-        occupancy_y += MATRIX_OCCUPANCY_TITLE_HEIGHT;
-        for slot in &occupancy.slots {
-            let row = scrolled(LogicalRect::new(
-                0.,
-                occupancy_y,
-                geometry.width,
-                MATRIX_OCCUPANCY_ROW_HEIGHT,
-            ));
-            push_logical_fill_rect(commands, row, 0x0014_1a20, scale);
-            let (state_text, color) = match slot.enablement {
-                Some(MatrixSlotEnablement::Enabled) => ("enabled", 0x0075_c7aa),
-                Some(MatrixSlotEnablement::DepthZero) => ("depth-zero", 0x00d8_9f58),
-                Some(MatrixSlotEnablement::OverrideDisabled) => {
-                    ("override-disabled", 0x00d8_9f58)
-                }
-                None => ("free", 0x0055_616b),
-            };
-            let text = if slot.occupied {
-                let source = slot.source.as_deref().unwrap_or_default();
-                let destination = slot.destination.as_deref().unwrap_or_default();
-                let via = slot
-                    .via
-                    .as_deref()
-                    .map(|via| format!(" via {via}"))
-                    .unwrap_or_default();
-                let effective = slot
-                    .effective_depth
-                    .map(|depth| format!("{depth:+}"))
-                    .unwrap_or_else(|| "·".into());
-                let preset = slot
-                    .preset_depth
-                    .map(|depth| format!("{depth:+}"))
-                    .unwrap_or_else(|| "·".into());
-                format!(
-                    "{:02} {source}→{destination}{via} · {state_text} · eff {effective} · preset {preset}",
-                    slot.slot
-                )
-            } else {
-                format!("{:02} free", slot.slot)
-            };
-            push_left_text(
-                commands,
-                &clipped_text(&text, geometry.width - 8., 6.8),
-                LogicalPoint::new(row.x + 4., row.y + 2.),
-                6.8,
-                color,
-                scale,
-            );
-            occupancy_y += MATRIX_OCCUPANCY_ROW_PITCH;
-        }
-
         if inspection.total_route_count > 0 {
-            let mut y = view.frame.height + occupancy_height;
+            let mut y = view.frame.height + VM_MATRIX_SECTION_SPACING;
             push_left_text(
                 commands,
                 &clipped_text(
@@ -8755,6 +8685,76 @@ impl EditorView {
                     y += MATRIX_INSPECTION_ROW_PITCH;
                 }
             }
+        }
+
+        let mut occupancy_y = view.frame.height + inspection_height + VM_MATRIX_SECTION_SPACING;
+        let occupancy_title = scrolled(LogicalRect::new(
+            0.,
+            occupancy_y,
+            geometry.width,
+            MATRIX_OCCUPANCY_TITLE_HEIGHT,
+        ));
+        push_left_text(
+            commands,
+            &clipped_text(
+                &format!("Slot occupancy · {}", occupancy.text),
+                geometry.width - 8.,
+                7.5,
+            ),
+            LogicalPoint::new(occupancy_title.x + 4., occupancy_title.y + 2.),
+            7.5,
+            0x0072_7f89,
+            scale,
+        );
+        occupancy_y += MATRIX_OCCUPANCY_TITLE_HEIGHT;
+        for slot in &occupancy.slots {
+            let row = scrolled(LogicalRect::new(
+                0.,
+                occupancy_y,
+                geometry.width,
+                MATRIX_OCCUPANCY_ROW_HEIGHT,
+            ));
+            push_logical_fill_rect(commands, row, 0x0014_1a20, scale);
+            let (state_text, color) = match slot.enablement {
+                Some(MatrixSlotEnablement::Enabled) => ("enabled", 0x0075_c7aa),
+                Some(MatrixSlotEnablement::DepthZero) => ("depth-zero", 0x00d8_9f58),
+                Some(MatrixSlotEnablement::OverrideDisabled) => {
+                    ("override-disabled", 0x00d8_9f58)
+                }
+                None => ("free", 0x0055_616b),
+            };
+            let text = if slot.occupied {
+                let source = slot.source.as_deref().unwrap_or_default();
+                let destination = slot.destination.as_deref().unwrap_or_default();
+                let via = slot
+                    .via
+                    .as_deref()
+                    .map(|via| format!(" via {via}"))
+                    .unwrap_or_default();
+                let effective = slot
+                    .effective_depth
+                    .map(|depth| format!("{depth:+}"))
+                    .unwrap_or_else(|| "·".into());
+                let preset = slot
+                    .preset_depth
+                    .map(|depth| format!("{depth:+}"))
+                    .unwrap_or_else(|| "·".into());
+                format!(
+                    "{:02} {source}→{destination}{via} · {state_text} · eff {effective} · preset {preset}",
+                    slot.slot
+                )
+            } else {
+                format!("{:02} free", slot.slot)
+            };
+            push_left_text(
+                commands,
+                &clipped_text(&text, geometry.width - 8., 6.8),
+                LogicalPoint::new(row.x + 4., row.y + 2.),
+                6.8,
+                color,
+                scale,
+            );
+            occupancy_y += MATRIX_OCCUPANCY_ROW_PITCH;
         }
 
         commands.push(PaintCommand::PopClip);
