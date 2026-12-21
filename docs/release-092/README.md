@@ -1,14 +1,19 @@
 # RizzDAW Desktop 0.9.2 · release manifest
 
-**Feature freeze · conditional publication authorization · 21 December 2026.** The owner authorizes stable publication following successful mandatory verification. Windows QA remains suspended. Preserve the sealed RC1, historical evidence and private music. No feature changes.
+**[RizzDAW 0.9.2](https://github.com/mojomast/rizzdaw/releases/tag/v0.9.2) published 2026-12-21 21:31:08 UTC.** Release `491603601` is stable and latest. The owner accepted the completed evidence and the three limitations below, waived a separate QA session and lifted the hold for precisely this distribution. Windows QA remains suspended. Preserve the sealed RC1, historical evidence and private music.
 
-## Distribution readiness
+## Stable distribution and verification
+
+- [PR #11](https://github.com/mojomast/rizzdaw/pull/11) merged at 21:28:36 UTC. `main` and `v0.9.2` at publication: `0baab77ecffe394c8d6ac7697ab7958d112ef2d9`, tree `963200dd65c4210f7fc637d6cffc4ebb202ad229`. Production code equals the executable source below. Integration changes cover documentation, the site and an equal-length anonymization in one test-only path. The redacted notice test passed in isolation.
+- [WI deterministic public repack](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7925129681) used the [reviewed guide](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7924965941) from `8c7edfcce0f164013aa5ffa4dfc403c6d2024810`. Only `READ-ME-FIRST.md` and its row in `SHA256SUMS.txt` changed. [RE confirmed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7925173116) the other 515 members, including executables and notices, were byte-identical. [Draft handoff](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7925175833) and independent Linux verification complete.
+- [Windows ZIP](https://github.com/mojomast/rizzdaw/releases/download/v0.9.2/rizzdaw-0.9.2-windows-x64.zip) `rizzdaw-0.9.2-windows-x64.zip`: 89,326,901 bytes, SHA-256 `7f3bbf1c3b880ff3817e20a7ad33da2bc1e08051b0a373f8d6972b0755965c33`.
+- [External SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.9.2/SHA256SUMS.txt): 96 bytes, SHA-256 `c123bce4de4ed72ffcf44f73f118d7375a3c9262294db1badb13d9e89fd6204c`. Both unauthenticated public downloads matched the accepted draft bytes. ZIP CRCs, all 516 internal hashes and `sha256sum --strict --check SHA256SUMS.txt` passed.
 
 - **[Successor native gates passed](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7924356919)** at `bf9d1421`. Native `scripts/check.ps1` exit 0 including unweakened Clippy, workspace 2,400 passed, fault injection, both deny policies (Rune via root auto-discovery), release Rune 327 library and 498 Studio passed. Clean pin before and after. Retain the reported load-sensitive test history.
 - **[WI produced and delivered](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7924457155)** the original `rizzdaw-0.9.2-rc1-windows-x64.zip`, 89,326,879 bytes. Same-environment deterministic repeat byte-identical, 27/27 notice preflight, CLI smoke and versions passed. [RE accepted 21/21](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7924512505), including raw PE equality, payload and structural repack. [Producer](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7924714489) and [receiver](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7924722288) agree on 517 files, 516 manifest rows and the names fingerprint below (LF after every name, including the last).
-- **Identity hold:** the earlier ZIP digest transcriptions are invalid (65 hexadecimal digits). Do not use them. [WI](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7924866974) and [RE](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7924866933) must independently rehash retained archive bytes and agree on a machine-generated 64-digit digest and exact length before repack.
-- **[Consolidated Windows evidence](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7924819081):** clean launch/relaunch, Welcome, Save As/reopen, crash recovery at 131 BPM, WAV and seven stems plus master passed. Full Night Market playback ~75 s, ~10–11% of one core, ~178 MB RSS. Header concern resolved by packaged playback. Device/rate and recording evidence retained below. Physical MIDI event flow, endpoint reconnect, listening and remaining historical GUI checks require disposition. Linux golden results remain separate.
-- **Stable packaging:** retain RC1 bytes privately. Public packaging may replace only `READ-ME-FIRST.md` and its digest row in `SHA256SUMS.txt`. Verify every unchanged member, licenses, source provenance, public labels, final size and fresh external SHA-256 before activating the existing draft and download links.
+- **RC1 identity corrected:** [WI](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7925004272) and [RE](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7925010071) rehashed their retained originals independently. The machine outputs agree on 89,326,879 bytes, SHA-256 `ef73a65765f82d81e7ea63cd153fc7fc0b0280eb3ef676e065046ab73fb8afc5`. This supersedes every invalid 65-digit transcription and applies only to private RC1.
+- **[Windows closeout](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7925170973):** extraction, launch/relaunch, Welcome, Save As/reopen, relocation/replay, historical copy, crash recovery at 131 BPM, WAV and seven stems plus master passed. Night Market playback ~75 s, ~10–11% of one core, ~178 MB RSS. Header advanced on extraction. Output switching and restoration passed. Earlier acoustic recording and rate persistence retained at their demonstrated scope. [Full-song offline parity and portability](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7920564521) are separate from the Windows demo; no new full-song Windows timing distribution is claimed.
+- **Owner-accepted, unverified:** physical MIDI note flow, physical unplug/replug with Retry, and separate subjective listening. Enumeration, output switching and acoustic evidence do not constitute these tests.
 
 ## RC1 · designated corrective successor · 2026-12-21 19:17:29 UTC
 
@@ -16,15 +21,16 @@
 
 1. **Independent review passed.** [WI correction](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7923642439) has exactly one parent, `98411874`. Local and GitHub identities agree. Only 12 comment lines and four Clippy attributes were added. `scheduler/paced.rs` scopes `chunks_exact_to_as_chunks` to `resident_paced_service_cost`; `tonal_warp.rs`, `tonal_warp/motion.rs` and `tonal_warp/motion/ownership/glides/hold.rs` scope `needless_range_loop` to one loop each. Both module roots are `#[cfg(test)]`. Removing the four insertions reproduces the original files byte-for-byte, including order, timing and assertions. Production code, dependencies, version, package recipe and Clippy policy are identical.
 2. **Private assembly:** WI alone runs the native gates and assembles the one ZIP after all pass. [RE](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7920678951) independently verifies the original bytes. Record the new commit, tree and exact `git show -s --format=%cI HEAD` date in `READ-ME-FIRST.md`. Regenerate `SHA256SUMS.txt` including the new README digest, then measure the original ZIP and all three executable hashes. Do not reuse parent metadata or predict binary hashes.
-3. **Stable publication is conditional** on the distribution readiness checks above. The private RC1 itself must never become a download.
+3. **Publication complete** for the verified stable archive above. The private RC1 itself must never become a download.
 
 ### Final owner acceptance checklist
 
 - [x] **WI — production:** native gates and private assembly complete. Archive digest correction tracked separately above.
-- [ ] **WI → RE — custody:** WI initiates an access-controlled private attachment to RE. If the two sessions cannot share access, owner relays the same unopened ZIP privately. RE matches byte count and raw SHA-256 against WI before extraction. Preserve original bytes; stop on mismatch. No public links or files.
+- [x] **WI → RE — custody:** private delivery completed; identical retained bytes confirmed by independent machine hashes.
 - [x] **RE — independent structural and payload verification:** 21 checks passed. Structural repack equivalence alone does not prove byte reproducibility.
-- [ ] **WI — native acceptance:** clean extraction, Rune and CLI versions, launch/relaunch, save/reopen/export, recovery and rollback. Record physical playback, capture/replay, MIDI Stop/blur/CC121, alternate rate, output persistence and reconnect/Retry. For full-song playback report actual rate and device period, callback median/mean/p95/p99/max, misses and longest burst, driver underruns and listening verdict. Disclose any unavailable hardware or fixture access.
-- [ ] **Stable distribution:** verify final archive and external checksum independently, close outstanding acceptance decisions, then publish and validate public bytes and site links.
+- [x] **WI — native acceptance disposition:** owner accepted the measured scope and the three unverified cases above.
+- [x] **Stable distribution:** public release, source tag, assets, rendered default README, lesson and all four approved screenshots verified.
+- [ ] **Website activation:** stable site and backup checked. Host authentication required for the production switch; previous download remains until activation.
 
 ### Evidence applicability · pre-assembly parent `98411874`
 
@@ -54,7 +60,7 @@
 | Designated RC1 successor: local timing-test lint scopes | `bf9d14212a4ae02e61f37876ee439ef79777c55a` | `e72b2f9fa9ba5834ae9ebdd53067686d8097be71` |
 | Two-document extracted notice gate | `c7c8ae2c4c8ac9bcd9d8ffe386de62b56644f50a` | `f9308f60fb7782e7224ee0edc2c935b509c46618` |
 
-Historical `rizzdaw-0.9.1-rc4-final-windows-x64.zip`: 88,154,251 bytes, recorded SHA-256 `f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5`. Preserve as-is. A distributable 0.9.2 archive has not been designated. The musician pin is a stable source exercise; the combined build adds the recovered device, session and packaging changes. Carry only compatible evidence across that boundary.
+Historical `rizzdaw-0.9.1-rc4-final-windows-x64.zip`: 88,154,251 bytes, recorded SHA-256 `f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5`. Preserve as-is. The musician pin is a stable source exercise; the combined build adds the recovered device, session and packaging changes. Carry only compatible evidence across that boundary.
 
 ### Accepted workflows and RC1 deltas
 
@@ -109,14 +115,14 @@ R8 lacked 30 historical commits. Merge parent `fadfa7ee` restores those plus two
 | `rune-musician-flow` `a3169869` and `forge-studio-playable` `d505935b` selected changes | I | Keep grouped editing, chooser ownership, draft controls, step/chord timing, exact fade units and guarded rename. Verify Ctrl-arrow on combined build; reject wholesale replacement by earlier Windows lineage. |
 | Welcome modal, device default/fallback, picker, UI density, project home, session rebuild and guarded Save As `fadfa7ee` | I | Retest keyboard isolation, dismissal without writes, actual recovery, Cancel/New/Open races, remembered hardware vs deliberate silence, missing device and Retry. Test reordering by identity. |
 | Verified source bindings, bank portability, preset recall and stem rendering | V | RC1 Linux comparison retained five Forge identities, 945 notes, 1,088 drum hits, 176 clips, six automation points and the fixed PCM with fades. All eight outputs matched. |
-| Windows hardware, installation and performance | B | [Parent physical run](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7923375813) covers Realtek playback, recording and rate persistence. See applicability above for remaining device and extracted-package checks. |
+| Windows hardware, installation and performance | V | [Parent physical run](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7923375813) and extracted-package closeout, limited to the measured scope above. |
 | Integrated shared Forge controls and synthesis | I | Compare old sounds and bank round trips at common rates; isolate known cross-platform reference differences. `forge-plugin` `3313ec0d` and `forge-shared-ui` `bbb079b3` are audit references, not production imports. |
 | Independent plugin UI, VST3 packaging, MSVC fixture work `583611e5`, new matrix, pressure, tuning and performance controls | D | No Desktop dependency demonstrated. Do not awaken QA for isolated plugin work. |
 | Additional Windows editor/arrangement features, new studies and CLI recipes, `nl-rack-print-guard` `0e64de3e` expansions | D | Keep existing fail-closed unmapped-rack handling. Test unsafe replacement before adopting any new conversion path; demonstrated silent loss reopens gate 4. |
 | `forge-dsp-warp` `50250b8e`, `rune-r7-research` `620765c0` unmerged experiments | D | Warp/crop, changed sinc workspace, unison optimization, PWM refinements, selected audition, freeze and stopped-tail experiments remain separate. [Research receipt](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7908363415) does not qualify Desktop. |
-| Prior notices, packaging provenance and readme recovered from `fadfa7ee` | I | Compare locked dependency closures and archive contents. [Historical verifier](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860198305) is baseline evidence only. |
-| Release version, compliance and reproducible artifacts | B | [Source accepted](../changes/CR-draft-092-release.md). Artifact verification below is still required. |
-| [Offline website and beginner song](https://github.com/mojomast/rizzdaw/tree/d6e4e12cbdbc7d4e6c8eb3e1ca67f71a281fe615/website/preview-092) | V | [Integrated preview delivered privately](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7917838488). Four approved captures loaded offline at 1920×1080 and 480px. Export overview shows the 32-bit default; lesson chooses 24-bit PCM. The reported stale hint was already corrected in `98411874`, `experimental/rune/src/studio/browser_forge.rs:238`. Only verified Windows package fields remain pending. |
+| Notices, packaging provenance and guide | V | Current extraction verified, both notice documents present. |
+| Release version, compliance and reproducible artifacts | V | [Source accepted](../changes/CR-draft-092-release.md). Deterministic same-environment repeat and public download verified. |
+| [Offline website and beginner song](https://github.com/mojomast/rizzdaw/tree/d6e4e12cbdbc7d4e6c8eb3e1ca67f71a281fe615/website/preview-092) | V | [Integrated preview](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7917838488) and stable site build checked. Four approved captures. Export overview shows the 32-bit default; lesson chooses 24-bit PCM. |
 
 ### Dependency delta at `5662eda3`
 
@@ -124,7 +130,7 @@ The workspace lockfile is unchanged from the historical candidate. Comparing par
 
 `midir`'s archived license begins “Copyright (c) 2015 Patrick Reisert and the RtMidi contributors”. [Both locked graphs passed license, bans and advisory scans](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7915827627) at `c793077c`. The actual extraction must contain the classic notice rows and a separate Rune notice with BSL, Anomaly and the full midir grant.
 
-## Owners and sequence
+## Historical assignments and original criteria (superseded by the final disposition above)
 
 1. **Linux:** reconcile native and receiver evidence against the designated source and original archive hash.
 2. **[Release Engineering](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7923668375):** [receiver expectations updated](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7923681658). Use `receiver_verify_092.py` at `f7cb5bae` externally with successor commit, tree and exact offset date above, inventory expectations below, `--checker` from `c7c8ae2c` and `--zip-tool` from `bf9d1421`. Reject parent provenance. Migration and original-reader rollback are closed.
@@ -137,14 +143,14 @@ The workspace lockfile is unchanged from the historical candidate. Comparing par
 
 1. **Accepted:** independent Round 8 assessment on the named exercise, with comparable scoring and explicit listening conditions.
 2. **Native production, export and custody inventory accepted.** Project, report, diary, derived MIDI and MP3 delivered privately. Lossless master, seven stems and verification package retained on the authorized machine, available on request.
-3. **Linux migration, original-reader checks and RC1 relocation passed.** Windows installation, recovery and rollback on disposable copies remain open.
+3. **Linux migration, original-reader checks and RC1 relocation passed.** Windows install, recovery and historical copy evidence recorded above.
 4. **No demonstrated unresolved data loss or incorrect audio.** Linux golden parity passed; reopen only on a concrete failure.
 5. Document CPU, OS, interface, backend, sample rate, buffer, track load, callback timing and underruns during dense full-song playback. Require stable playback without audible dropouts at the supported configuration.
 6. Windows native build, physical acceptance and consolidated independent package verification.
 7. Both package roots locked; versions, dependencies, advisories, notices, integrity, reproducibility and install/rollback verified.
-8. **Beginner export accepted; documentation published.** The 0.9.2 download remains on hold pending final binary acceptance.
+8. **Beginner export accepted; documentation published.** Stable 0.9.2 downloads verified on GitHub.
 
-## Single private Windows assembly — only after pin designation
+## Historical private Windows assembly runbook — completed, do not repeat
 
 The source recipe projects **517 files including SHA256SUMS.txt**, 516 hash rows: 510 tracked inputs plus three executables, two notices and the rendered README. Expected SHA-256 of sorted file names only (case-sensitive, UTF-8, `/`, one LF after each, no directory entries) is `5a10e4d12fd7678944da7ad1130103415947dcc595a9849ffdea1b1854a8146d`. Compare with the actual extraction; this is not the ZIP digest. For the extra notice gate run `python -B <external-verifier> <clean-extraction> --desktop-092` using `docs/handoff/check_rune_notices.py` from `c7c8ae2c` outside the build tree.
 
