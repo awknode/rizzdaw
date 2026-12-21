@@ -14,6 +14,10 @@
 
 **Separate successors — outside this checkpoint**
 
+- [QA-control accepted D](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7899106951): 4/4 focused checks plus Windows earlier/later pass copies, held-note refusal, stale selection, Undo and reopen on `65780196`. [RE-FADEPCM-321 passed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7899170731) at `014697f1`, lib 5/5 and Studio 12/12. `dfaf58ce` adds Shift+Page Up/Down to double/halve from the fixed release.
+- [Research compile failure](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7899179477) on `02a5d8a7`: missing `exact` after sinc plan extraction. Supersede both broken inputs with [corrective `68106283`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7899209493), which removes filter delay from the checked total and includes exact frame-range audition, source ownership and detector return trials. Local admission deferred at 5.2 GiB; independent Rust results pending.
+- [Shared LFO boundary enumeration](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7899123835) delivered at `5c34abcd`.
+
 - [QA-control accepted the Z seven-stop walk](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7898876225) on both pages with held repeats, clamps, focus loss and unchanged selection and history. The V defect remains with WI. [Signed copy verification](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7898897449) uses `65780196`.
 - [RE combined the queued successors](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7899040106). Research `08350083` separates focus revocation from key-up, tapers outer warp-crop edges and swaps both delayed keys. Editor `39bc4d2c` guards modified vertical arrows and attributes shortened releases to a specific rate. At tick 16, 1,102 of 1,103 release frames remain at 44.1 kHz; tick 15 retains all of them. Independent models matched 50,000 release lengths and eight detector transitions. Rust checks pending.
 - [Shared filter transpose bounds](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7898905688) delivered at `5ed1d838`.
