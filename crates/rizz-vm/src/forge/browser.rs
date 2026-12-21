@@ -19,6 +19,10 @@ pub enum PresetBrowseKey {
     Previous,
     /// Preview the current match, defaulting to the first match.
     Submit,
+    /// Reset the filter and restore the cursor to the active patch identity.
+    /// Browser state only: the draft patch is never mutated, so the active
+    /// patch is retained exactly across the reset.
+    Reset,
 }
 
 /// Maximum canonical preset token length accepted by the v1 patch format.
@@ -624,6 +628,10 @@ impl PresetBrowser {
                 draft.select(preset)?;
                 self.cursor = Some(index);
                 Ok(Some(preset))
+            }
+            PresetBrowseKey::Reset => {
+                self.clear_query_to_selection(presets, draft.name());
+                Ok(None)
             }
         }
     }

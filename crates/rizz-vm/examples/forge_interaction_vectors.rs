@@ -261,6 +261,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let empty_browser = match vectors::validate_empty_browser_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -389,6 +396,7 @@ fn main() {
             "pinned_performance": pinned_performance,
             "lfo_cycle_count": lfo_cycle_count,
             "label_elision": label_elision,
+            "empty_browser": empty_browser,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

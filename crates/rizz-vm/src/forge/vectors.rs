@@ -13777,6 +13777,114 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for empty filtered preset lists and keyboard
+/// reset.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EmptyBrowserVectorReport {
+    pub case_count: usize,
+    pub empty_state_explicit: bool,
+    pub empty_keyboard_noop: bool,
+    pub reset_clears_query: bool,
+    pub reset_restores_active_cursor: bool,
+    pub reset_never_mutates_patch: bool,
+    pub reset_on_empty_honest: bool,
+    pub active_identity_retained: bool,
+    pub contract: &'static str,
+    pub empty_status_text: String,
+}
+
+/// Validate empty filtered preset list behavior: explicit empty state,
+/// keyboard browsing as a strict no-op on empty lists, keyboard reset
+/// clearing the filter and restoring the cursor to the active patch identity
+/// without ever mutating the draft patch, and honest no-op reset when the
+/// filter is already clear.
+pub fn validate_empty_browser_vectors(target: Target) -> Result<EmptyBrowserVectorReport, String> {
+    use super::browser::{PresetBrowseKey, PresetBrowser, factory_browser_view};
+
+    let names = ["Wobble 1/8T", "Deep Diction", "Cloud Map"];
+    let presets = names
+        .into_iter()
+        .map(|name| {
+            rizz_dsp::forge::presets::find(name)
+                .ok_or_else(|| format!("empty browser fixture missing {name}"))
+                .and_then(Preset::from_factory)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let opening_patch: Value = serde_json::from_str(
+        &rizz_dsp::forge::presets::find("Wobble 1/8T")
+            .ok_or("empty browser fixture missing Wobble 1/8T")?
+            .patch_json(),
+    )
+    .map_err(|error| format!("empty browser opening patch JSON: {error}"))?;
+    let mut draft = Draft::new(target, opening_patch)?;
+    let active_patch = draft.patch().clone();
+    let active_name = draft.name().to_owned();
+
+    let frame = factory_browser_frame(400., 200.)?;
+    let mut browser = PresetBrowser::new();
+
+    // A query matching nothing yields an explicit empty state.
+    browser.set_query("zzzz-no-such-preset");
+    let empty_view = factory_browser_view(&browser, &presets, &draft, frame);
+    let empty_state_explicit = empty_view.rows.is_empty()
+        && empty_view.empty_text == "No presets match"
+        && empty_view
+            .status_accessibility
+            .contains("0 matching presets")
+        && empty_view.status_accessibility.contains("presets total");
+
+    // Keyboard browsing on an empty list is a strict no-op: no preview, no
+    // cursor, byte-identical patch.
+    let before_keys = draft.patch().clone();
+    let revision_before = draft.edit_revision();
+    let mut empty_keyboard_noop = true;
+    for key in [
+        PresetBrowseKey::Next,
+        PresetBrowseKey::Previous,
+        PresetBrowseKey::Submit,
+    ] {
+        let previewed = browser.preview_key(&mut draft, &presets, key)?;
+        empty_keyboard_noop = empty_keyboard_noop
+            && previewed.is_none()
+            && browser.cursor().is_none()
+            && draft.patch() == &before_keys
+            && draft.edit_revision() == revision_before;
+    }
+
+    // Keyboard reset clears the query, restores the cursor to the active
+    // patch identity and never mutates the draft patch.
+    let reset_result = browser.preview_key(&mut draft, &presets, PresetBrowseKey::Reset)?;
+    let reset_clears_query = browser.query().is_empty() && reset_result.is_none();
+    let reset_view = factory_browser_view(&browser, &presets, &draft, frame);
+    let reset_restores_active_cursor = reset_view
+        .rows
+        .iter()
+        .any(|row| row.cursor && row.selected && row.name == active_name);
+    let reset_never_mutates_patch =
+        draft.patch() == &active_patch && draft.edit_revision() == revision_before;
+
+    // Reset with an already-clear filter is an honest no-op (no error, no
+    // mutation, no preview).
+    let already_clear = browser.preview_key(&mut draft, &presets, PresetBrowseKey::Reset)?;
+    let reset_on_empty_honest =
+        already_clear.is_none() && browser.query().is_empty() && draft.patch() == &active_patch;
+
+    let active_identity_retained = draft.name() == active_name;
+
+    Ok(EmptyBrowserVectorReport {
+        case_count: 7,
+        empty_state_explicit,
+        empty_keyboard_noop,
+        reset_clears_query,
+        reset_restores_active_cursor,
+        reset_never_mutates_patch,
+        reset_on_empty_honest,
+        active_identity_retained,
+        contract: "present an explicit empty state for a filtered preset list with no matches, treat keyboard browsing on empty lists as a strict no-op with byte-identical patch and no cursor, let the keyboard reset clear the filter and restore the cursor to the active patch identity without ever mutating the draft, report reset on an already-clear filter as an honest no-op, and always retain the active patch identity",
+        empty_status_text: empty_view.status_accessibility.clone(),
+    })
+}
+
 /// Machine-readable evidence for Unicode-safe label elision.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LabelElisionVectorReport {

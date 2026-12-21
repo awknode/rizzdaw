@@ -3910,6 +3910,43 @@ fn measure_precision_vectors_cover_sub_ms_near_zero_and_integration() {
 }
 
 #[test]
+fn empty_browser_keyboard_reset_retains_active_patch() {
+    use crate::forge::browser::{PresetBrowseKey, PresetBrowser};
+    let names = ["Wobble 1/8T", "Deep Diction", "Cloud Map"];
+    let presets = names
+        .into_iter()
+        .map(|name| {
+            rizz_dsp::forge::presets::find(name)
+                .and_then(|factory| crate::forge::Preset::from_factory(factory).ok())
+                .expect("factory preset")
+        })
+        .collect::<Vec<_>>();
+    let opening: serde_json::Value = serde_json::from_str(
+        &rizz_dsp::forge::presets::find("Wobble 1/8T")
+            .expect("factory")
+            .patch_json(),
+    )
+    .expect("json");
+    let mut draft = Draft::new(target(), opening).expect("draft");
+    let active = draft.patch().clone();
+    let mut browser = PresetBrowser::new();
+    browser.set_query("zzzz-no-such-preset");
+    assert!(
+        browser
+            .preview_key(&mut draft, &presets, PresetBrowseKey::Next)
+            .expect("preview")
+            .is_none()
+    );
+    assert_eq!(draft.patch(), &active);
+    browser
+        .preview_key(&mut draft, &presets, PresetBrowseKey::Reset)
+        .expect("reset");
+    assert!(browser.query().is_empty());
+    assert_eq!(draft.patch(), &active);
+    assert_eq!(browser.cursor(), Some(0));
+}
+
+#[test]
 fn label_elision_unicode_safe() {
     use crate::forge::control::elide_label;
     let ascii = elide_label("Dreamachine", 5);
