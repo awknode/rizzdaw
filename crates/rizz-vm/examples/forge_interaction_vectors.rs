@@ -184,6 +184,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let filter_match = match vectors::validate_filter_match_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -301,6 +308,7 @@ fn main() {
             "lfo_boundary_range": lfo_boundary_range,
             "filter_key_track": filter_key_track,
             "matrix_route_diff": matrix_route_diff,
+            "filter_match": filter_match,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

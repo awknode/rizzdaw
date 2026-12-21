@@ -3872,6 +3872,23 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn filter_match_vectors_cover_interval_bounds_rejection_and_nonmutation() {
+    let report = crate::forge::vectors::validate_filter_match_vectors(target()).unwrap();
+    assert_eq!(report.case_count, 10);
+    assert!(report.octave_target_exact);
+    assert!(report.cents_preserved);
+    assert!(report.negative_interval_exact);
+    assert!(report.both_direction_bounds_exact);
+    assert!(report.endpoints_inclusive);
+    assert!(report.out_of_range_rejected_unclamped);
+    assert!(report.invalid_inputs_rejected);
+    assert!(report.roundtrip_error_honest);
+    assert!(report.views_nonmutating);
+    assert!(report.accessibility_explicit);
+    assert!(report.contract.contains("without silently clamping"));
+}
+
+#[test]
 fn matrix_route_diff_vectors_cover_slot_grouping_kinds_and_stable_targets() {
     let report = crate::forge::vectors::validate_matrix_route_diff_vectors(target()).unwrap();
     assert_eq!(report.case_count, 12);

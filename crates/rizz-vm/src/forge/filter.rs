@@ -2566,3 +2566,134 @@ impl FilterDrag {
         Ok(ScalarGestureEnd::Cancel { restored })
     }
 }
+
+/// Rejection for a target second-cutoff derivation that cannot be represented
+/// in the canonical filter range. Out-of-range results are never clamped:
+/// the requested signed interval either produces an in-range target or the
+/// edit does not exist.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterMatchRejection {
+    pub reason: String,
+}
+
+/// Read-only derivation of a target second filter cutoff from the first
+/// filter cutoff and a signed pitch interval in semitones. Fractional
+/// semitones (cents) are preserved exactly in the ideal result; the canonical
+/// result is the same frequency after the normalized-wire roundtrip the patch
+/// would store, with the roundtrip error reported in cents. The admissible
+/// interval is bounded in both directions by the canonical 20 Hz–20 kHz
+/// range, inclusive at the endpoints.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterMatchView {
+    pub first_hz: f64,
+    pub requested_semitones: f64,
+    pub target_hz: Option<f64>,
+    pub canonical_target_hz: Option<f64>,
+    pub roundtrip_cent_error: Option<f64>,
+    pub admissible_min_semitones: f64,
+    pub admissible_max_semitones: f64,
+    pub rejected: bool,
+    pub rejection_reason: Option<String>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Pure derivation: target cutoff for `first_hz` shifted by a signed pitch
+/// interval in semitones, bounded by the canonical range in both directions.
+/// Endpoints are inclusive; anything outside is rejected rather than clamped.
+pub fn filter_match_target_hz(first_hz: f64, semitones: f64) -> Result<f64, FilterMatchRejection> {
+    if !first_hz.is_finite() || !(FILTER_CUTOFF_MIN_HZ..=FILTER_CUTOFF_MAX_HZ).contains(&first_hz) {
+        return Err(FilterMatchRejection {
+            reason: format!(
+                "first cutoff {first_hz} Hz is outside the canonical {FILTER_CUTOFF_MIN_HZ}..{FILTER_CUTOFF_MAX_HZ} Hz range"
+            ),
+        });
+    }
+    if !semitones.is_finite() {
+        return Err(FilterMatchRejection {
+            reason: "pitch interval is not finite".into(),
+        });
+    }
+    let (min_st, max_st) = filter_match_admissible_interval(first_hz);
+    if semitones < min_st || semitones > max_st {
+        return Err(FilterMatchRejection {
+            reason: format!(
+                "requested interval {semitones:+.2} st is unrepresentable: admissible range is {min_st:+.2}..{max_st:+.2} st for a {first_hz} Hz first cutoff; the target is never clamped"
+            ),
+        });
+    }
+    Ok(first_hz * 2_f64.powf(semitones / 12.))
+}
+
+/// Inclusive admissible signed semitone interval for a first cutoff, bounded
+/// in both directions by the canonical frequency range.
+pub fn filter_match_admissible_interval(first_hz: f64) -> (f64, f64) {
+    (
+        12. * (FILTER_CUTOFF_MIN_HZ / first_hz).log2(),
+        12. * (FILTER_CUTOFF_MAX_HZ / first_hz).log2(),
+    )
+}
+
+/// Read-only view deriving the target second cutoff from the draft's filter1
+/// cutoff and a signed pitch interval. The canonical target is roundtripped
+/// through the normalized cutoff wire exactly as a commit would store it, and
+/// the cent error between requested and canonical intervals is reported
+/// without hiding representation error.
+pub fn filter_match_view(
+    draft: &Draft,
+    semitones: f64,
+    bounds: super::control::LogicalRect,
+) -> Result<FilterMatchView, String> {
+    let control = super::control::ScalarControl::bind(draft, "filter1.cutoff")
+        .ok_or("Missing Forge control filter1.cutoff")?;
+    let first_hz = control
+        .plain()
+        .ok_or("Missing Forge cutoff conversion for filter1.cutoff")?;
+    let (min_st, max_st) = filter_match_admissible_interval(first_hz);
+    let outcome = filter_match_target_hz(first_hz, semitones);
+    let rejected = outcome.is_err();
+    let (target_hz, canonical_target_hz, roundtrip_cent_error, rejection_reason) = match outcome {
+        Ok(target) => {
+            // Roundtrip through the canonical normalized wire exactly as a
+            // patch commit would store it: x = ln(f/20)/ln(1000), and back.
+            let wire = (target / FILTER_CUTOFF_MIN_HZ).ln() / 1000_f64.ln();
+            let canonical = 20. * 1000_f64.powf(wire);
+            let canonical_interval = 12. * (canonical / first_hz).log2();
+            let cent_error = (canonical_interval - semitones) * 100.;
+            (Some(target), Some(canonical), Some(cent_error), None)
+        }
+        Err(rejection) => (None, None, None, Some(rejection.reason)),
+    };
+    let text = match (target_hz, &rejection_reason) {
+        (Some(target), _) => format!(
+            "{first_hz:.2} Hz {semitones:+.2} st → {target:.2} Hz (canonical {canonical_target_hz:.10} Hz, roundtrip {roundtrip_cent_error:+.9} ct; admissible {min_st:+.2}..{max_st:+.2} st)",
+            canonical_target_hz = canonical_target_hz.unwrap_or(0.),
+            roundtrip_cent_error = roundtrip_cent_error.unwrap_or(0.)
+        ),
+        (None, Some(reason)) => format!("rejected · {reason}"),
+        (None, None) => "unavailable".into(),
+    };
+    let accessibility_text = match (target_hz, &rejection_reason) {
+        (Some(target), _) => format!(
+            "A signed pitch interval of {semitones:+.2} semitones above the first cutoff of {first_hz:.2} Hertz targets {target:.2} Hertz for the second filter. The canonical stored value reproduces the interval within {roundtrip_cent_error:+.9} cents. The admissible interval is bounded in both directions: {min_st:+.2} to {max_st:+.2} semitones.",
+            roundtrip_cent_error = roundtrip_cent_error.unwrap_or(0.)
+        ),
+        (None, Some(reason)) => format!("Target second cutoff rejected: {reason}."),
+        (None, None) => "Target second cutoff unavailable.".into(),
+    };
+    Ok(FilterMatchView {
+        first_hz,
+        requested_semitones: semitones,
+        target_hz,
+        canonical_target_hz,
+        roundtrip_cent_error,
+        admissible_min_semitones: min_st,
+        admissible_max_semitones: max_st,
+        rejected,
+        rejection_reason,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

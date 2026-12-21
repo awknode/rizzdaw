@@ -13777,6 +13777,132 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for target second-cutoff derivation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterMatchVectorReport {
+    pub case_count: usize,
+    pub octave_target_exact: bool,
+    pub cents_preserved: bool,
+    pub negative_interval_exact: bool,
+    pub both_direction_bounds_exact: bool,
+    pub endpoints_inclusive: bool,
+    pub out_of_range_rejected_unclamped: bool,
+    pub invalid_inputs_rejected: bool,
+    pub roundtrip_error_honest: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+    pub rejection_sample: String,
+}
+
+/// Validate the target second-cutoff derivation: exact octave targets, cents
+/// preserved through fractional intervals, admissible bounds in both
+/// directions, inclusive endpoints, unrepresentable intervals rejected
+/// without silent clamping, honest wire-roundtrip cent error and read-only
+/// inspection.
+pub fn validate_filter_match_vectors(target: Target) -> Result<FilterMatchVectorReport, String> {
+    use super::filter::{
+        filter_match_admissible_interval, filter_match_target_hz, filter_match_view,
+    };
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+    let draft = Draft::new(target, json!({"version":1,"set":{"filter1.cutoff":0.5}}))?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let mut views_nonmutating = true;
+    let mut track = |patch: &serde_json::Value, rev: u64| {
+        views_nonmutating =
+            views_nonmutating && *draft.patch() == *patch && draft.edit_revision() == rev;
+    };
+
+    let octave = filter_match_view(&draft, 12., bounds)?;
+    // Canonical wire 0.5 roundtrips bit-exactly to 632.4555320336758 Hz, so
+    // the octave target is exactly twice that value.
+    let octave_target_exact = octave.target_hz == Some(1264.9110640673516)
+        && octave.first_hz == 632.4555320336758
+        && octave
+            .canonical_target_hz
+            .is_some_and(|hz| (hz - 1264.9110640673516).abs() < 1e-9)
+        && !octave.rejected;
+    track(&before.clone(), revision);
+
+    let fractional = filter_match_view(&draft, 7.03, bounds)?;
+    let cents_preserved = fractional
+        .target_hz
+        .is_some_and(|hz| (hz - 949.2561105423822).abs() < 1e-9)
+        && fractional
+            .roundtrip_cent_error
+            .is_some_and(|error| error.abs() < 1e-9);
+
+    let negative = filter_match_view(&draft, -5.5, bounds)?;
+    let negative_interval_exact = negative
+        .target_hz
+        .is_some_and(|hz| (hz - 460.3179541054846).abs() < 1e-9);
+
+    let both_direction_bounds_exact = (octave.admissible_min_semitones - -59.794705707972525).abs()
+        < 1e-12
+        && (octave.admissible_max_semitones - 59.794705707972525).abs() < 1e-12;
+
+    // Endpoint admissibility is proven on the pure function with an exact
+    // 440 Hz first cutoff, whose bounds differ from the wire-0.5 draft view.
+    let (lo440, hi440) = filter_match_admissible_interval(440.);
+    assert!((lo440 - -53.51317942364757).abs() < 1e-12);
+    assert!((hi440 - 66.07623199229748).abs() < 1e-12);
+    let hi_hit = filter_match_target_hz(440., hi440).map_err(|rejection| rejection.reason)?;
+    let lo_hit = filter_match_target_hz(440., lo440).map_err(|rejection| rejection.reason)?;
+    let endpoints_inclusive = (hi_hit - 20_000.).abs() < 1e-6 && (lo_hit - 20.).abs() < 1e-6;
+
+    let over_hi = filter_match_target_hz(440., hi440 + 1e-9);
+    let over_lo = filter_match_target_hz(440., lo440 - 1e-9);
+    let out_of_range_rejected_unclamped = over_hi.is_err()
+        && over_lo.is_err()
+        && over_hi
+            .as_ref()
+            .err()
+            .is_some_and(|rejection| rejection.reason.contains("never clamped"))
+        && over_hi
+            .err()
+            .is_some_and(|rejection| rejection.reason.contains("unrepresentable"));
+
+    let invalid_inputs_rejected = filter_match_target_hz(10., 12.).is_err()
+        && filter_match_target_hz(440., f64::NAN).is_err()
+        && filter_match_target_hz(f64::INFINITY, 1.).is_err();
+
+    let mid = filter_match_view(&draft, 3.5, bounds)?;
+    let roundtrip_error_honest = mid.roundtrip_cent_error.is_some()
+        && mid.text.contains("roundtrip")
+        && mid.text.contains("admissible");
+
+    let sample_text = octave.text.clone();
+    let rejection_view = filter_match_view(&draft, 200., bounds)?;
+    let rejection_sample = rejection_view.rejection_reason.clone().unwrap_or_default();
+    let rejection_explicit = rejection_view.rejected && rejection_view.target_hz.is_none();
+    track(&before, revision);
+
+    let accessibility_explicit = octave
+        .accessibility_text
+        .contains("bounded in both directions")
+        && rejection_view.accessibility_text.contains("rejected")
+        && rejection_explicit;
+
+    Ok(FilterMatchVectorReport {
+        case_count: 10,
+        octave_target_exact,
+        cents_preserved,
+        negative_interval_exact,
+        both_direction_bounds_exact,
+        endpoints_inclusive,
+        out_of_range_rejected_unclamped,
+        invalid_inputs_rejected,
+        roundtrip_error_honest,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "derive the target second cutoff from the first cutoff and a signed pitch interval, preserve cents exactly in the ideal result, bound the admissible interval in both directions with inclusive endpoints, reject unrepresentable requested intervals without silently clamping, roundtrip the canonical stored wire honestly with cent error reported, and never mutate the patch",
+        sample_text,
+        rejection_sample,
+    })
+}
+
 /// Machine-readable evidence for slot-grouped effective matrix route diffs.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MatrixRouteDiffVectorReport {
