@@ -13623,7 +13623,7 @@ pub fn validate_filter_key_track_vectors(
 
     // Positive tracking at canonical effective depth 0.5, independently
     // derived expectations.
-    let mut draft = Draft::new(
+    let draft = Draft::new(
         target,
         json!({"version":1,"set":{"filter1.cutoff":0.5},"route":[
             {"slot":1,"source":"key","dest":"filter1.cutoff","depth":0.5}
