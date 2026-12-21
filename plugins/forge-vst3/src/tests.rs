@@ -9611,8 +9611,10 @@ fn editor_output_peak_page_paints_measurements_and_reset_is_indicator_only() {
             button: 1,
             state: 0,
         });
-        assert!(view.test_paint_has_text("OUTPUT / MEASURED PEAK"));
+        assert!(view.test_paint_has_text("OUTPUT / SAMPLE PEAK"));
+        assert!(view.test_paint_has_text("sample peak"));
         assert!(view.test_paint_has_text("measurement unavailable"));
+        assert!(view.test_paint_has_text("true peak unavailable"));
         let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
 
         rig.plugin
@@ -9625,7 +9627,10 @@ fn editor_output_peak_page_paints_measurements_and_reset_is_indicator_only() {
                 && meter.status() == rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale
         });
         view.test_process_visual_timer();
+        assert!(view.test_paint_has_text("sample peak"));
+        assert!(view.test_paint_has_text("held"));
         assert!(view.test_paint_has_text("over full scale"));
+        assert!(view.test_paint_has_text("true peak unavailable"));
         assert!(view.test_paint_has_text("+1.6 dBFS"));
 
         rig.plugin
@@ -23272,6 +23277,66 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let output_peak = validate_output_peak_contract();
+        assert!(
+            output_peak.shared_peak_vector_exact
+                && output_peak.initial_unavailable_exact
+                && output_peak.measured_process_peak_exact
+                && output_peak.sample_peak_status_exact
+                && output_peak.true_peak_unavailable_exact
+                && output_peak.clipping_caption_exact
+                && output_peak.over_hold_reset_exact
+                && output_peak.independent_hold_reset_exact
+                && output_peak.compact_reset_geometry_exact
+                && output_peak.nonmutating_exact
+                && output_peak.automation_ids_unchanged_exact
+                && output_peak.host_parameter_event_count == 0,
+            "report output peak case failed: {output_peak:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "measured_sample_peak_unavailable_true_peak_host_contract",
+            "queue_item": "PL-LEVEL-76",
+            "input_f_pin": "c4399b3f339c0f1afb3e3800f036c222e4f2f160",
+            "input_e_pin": "c284c6bf10e59226d66a2072e2a32a941cca919e",
+            "shared_consumption": "existing byte-exact shared measured-output peak presentation and hold/reset vectors; no new Interface pin or reference UI tree was consumed",
+            "shared_peak_vector_exact": output_peak.shared_peak_vector_exact,
+            "initial_unavailable_exact": output_peak.initial_unavailable_exact,
+            "measured_process_peak_exact": output_peak.measured_process_peak_exact,
+            "measured_left_peak": output_peak.measured_left_peak,
+            "measured_right_peak": output_peak.measured_right_peak,
+            "sample_peak_status_exact": output_peak.sample_peak_status_exact,
+            "true_peak_unavailable_exact": output_peak.true_peak_unavailable_exact,
+            "clipping_caption_exact": output_peak.clipping_caption_exact,
+            "over_hold_reset_exact": output_peak.over_hold_reset_exact,
+            "independent_hold_reset_exact": output_peak.independent_hold_reset_exact,
+            "compact_reset_geometry_exact": output_peak.compact_reset_geometry_exact,
+            "nonmutating_exact": output_peak.nonmutating_exact,
+            "automation_ids_unchanged_exact": output_peak.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": output_peak.host_parameter_event_count,
+            "fixtures": {
+                "initial": "1280×720 Output page before any process measurement",
+                "process": "one stereo note-on process block measured directly from actual left/right output samples",
+                "hold_reset": "first instance observes 1.2 then 0.2 sample peaks; reset clears the older over-range hold to the current 0.2 baseline",
+                "independence": "second instance remains over-held when the first instance resets",
+                "compact": "640×540 output page reset control remains inside visible host geometry"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the VST3 Output page measures actual stereo sample peaks from the audio callback through a lock-free per-instance channel, presents them explicitly as sample peaks using shared geometry/status/reset semantics, truthfully marks intersample true peak unavailable rather than approximating it, holds over-range evidence independently per instance until explicit reset, keeps compact reset hit geometry visible, and performs no patch mutation, host automation gesture or automation-ID change",
+            "passed": output_peak.shared_peak_vector_exact
+                && output_peak.initial_unavailable_exact
+                && output_peak.measured_process_peak_exact
+                && output_peak.sample_peak_status_exact
+                && output_peak.true_peak_unavailable_exact
+                && output_peak.clipping_caption_exact
+                && output_peak.over_hold_reset_exact
+                && output_peak.independent_hold_reset_exact
+                && output_peak.compact_reset_geometry_exact
+                && output_peak.nonmutating_exact
+                && output_peak.automation_ids_unchanged_exact
+                && output_peak.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let collapsed_focus = validate_collapsed_focus_contract();
         assert!(
             collapsed_focus.shared_focus_vector_exact
@@ -28996,6 +29061,24 @@ struct FilterCutoffTraversalValidation {
 }
 
 #[derive(Debug)]
+struct OutputPeakValidation {
+    shared_peak_vector_exact: bool,
+    initial_unavailable_exact: bool,
+    measured_process_peak_exact: bool,
+    sample_peak_status_exact: bool,
+    true_peak_unavailable_exact: bool,
+    clipping_caption_exact: bool,
+    over_hold_reset_exact: bool,
+    independent_hold_reset_exact: bool,
+    compact_reset_geometry_exact: bool,
+    nonmutating_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    measured_left_peak: f32,
+    measured_right_peak: f32,
+}
+
+#[derive(Debug)]
 struct CollapsedFocusValidation {
     shared_focus_vector_exact: bool,
     oscillator_narrow_geometry_exact: bool,
@@ -34489,6 +34572,195 @@ fn validate_filter_cutoff_traversal_contract() -> FilterCutoffTraversalValidatio
 }
 
 #[cfg(target_os = "linux")]
+fn validate_output_peak_contract() -> OutputPeakValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(64);
+        let second = plugin_rig(64);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let peak_vectors = rizz_vm::forge::vectors::validate_peak_indicator_vectors()
+            .unwrap_or_else(|error| panic!("peak indicator vectors: {error}"));
+        let shared_peak_vector_exact = peak_vectors.initial_status
+            == rizz_vm::forge::peak::PeakIndicatorStatus::Unavailable
+            && peak_vectors.initial_value_text == "no host output levels supplied"
+            && peak_vectors.quiet_status_text == "held -6.0 dBFS · within full scale"
+            && peak_vectors.over_latch_survives_lower_current
+            && peak_vectors.reset_cleared_over_latch
+            && peak_vectors.reset_does_not_hide_current_over
+            && peak_vectors.invalid_negative_rejected
+            && peak_vectors.invalid_nonfinite_rejected
+            && peak_vectors.invalid_input_preserved_state
+            && peak_vectors.unavailable_after_mark
+            && peak_vectors.compact_hit_geometry_valid
+            && peak_vectors.expanded_hit_geometry_valid
+            && peak_vectors.measurement_contract.contains("host-measured output peak");
+
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page = view.test_output_peak_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page.x.round() as i32,
+            y: page.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.test_process_visual_timer();
+        let initial_unavailable_exact = view.test_paint_has_text("OUTPUT / SAMPLE PEAK")
+            && view.test_paint_has_text("sample peak")
+            && view.test_paint_has_text("measurement unavailable")
+            && view.test_paint_has_text("true peak unavailable")
+            && view.test_output_peak_geometry().reset_bounds.width > 0.;
+        let opening_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+
+        let events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let (left, right) = process(&rig.processor, events.as_ptr(), 64);
+        let expected_left = left.iter().copied().map(f32::abs).fold(0f32, f32::max);
+        let expected_right = right.iter().copied().map(f32::abs).fold(0f32, f32::max);
+        let measured = wait_for_peak_meter(&rig.plugin, "output contract process measurement", |meter| {
+            meter.current().is_some_and(|current| {
+                (current.left_peak - expected_left).abs() < 1e-7
+                    && (current.right_peak - expected_right).abs() < 1e-7
+            })
+        });
+        let measured_current = measured.current().unwrap();
+        let measured_process_peak_exact = expected_left > 0.
+            && expected_right > 0.
+            && (measured_current.left_peak - expected_left).abs() < 1e-7
+            && (measured_current.right_peak - expected_right).abs() < 1e-7
+            && measured
+                .held()
+                .is_some_and(|held| held.left_peak >= measured_current.left_peak);
+        view.test_process_visual_timer();
+        let sample_peak_status_exact = view.test_paint_has_text("sample peak")
+            && view.test_paint_has_text("held")
+            && view.test_paint_has_text("full scale");
+        let true_peak_unavailable_exact = view.test_paint_has_text("true peak unavailable");
+
+        second
+            .plugin
+            .output_peak_feed
+            .publish_output_block(&[1.1], &[0.5]);
+        wait_for_peak_meter(&second.plugin, "independent over-range measurement", |meter| {
+            meter.status() == rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale
+        });
+        rig.plugin
+            .output_peak_feed
+            .publish_output_block(&[1.2], &[0.2]);
+        wait_for_peak_meter(&rig.plugin, "first over-range measurement", |meter| {
+            meter.status() == rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale
+        });
+        rig.plugin
+            .output_peak_feed
+            .publish_output_block(&[0.2], &[0.1]);
+        wait_for_peak_meter(&rig.plugin, "first quieter current", |meter| {
+            meter.current().is_some_and(|current| {
+                (current.left_peak - 0.2).abs() < 1e-7
+                    && (current.right_peak - 0.1).abs() < 1e-7
+            }) && meter.status() == rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale
+        });
+        view.test_process_visual_timer();
+        let over_clipping_caption_exact = view.test_paint_has_text("clip held");
+        let reset = view.test_output_peak_geometry();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: reset.reset_center.x.round() as i32,
+            y: reset.reset_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let first_after_reset = *rig.plugin.output_peak_meter.lock().unwrap();
+        let second_after_first_reset = *second.plugin.output_peak_meter.lock().unwrap();
+        let over_hold_reset_exact = first_after_reset.status()
+            == rizz_vm::forge::peak::PeakIndicatorStatus::WithinFullScale
+            && first_after_reset
+                .held()
+                .is_some_and(|held| (held.maximum() - 0.2).abs() < 1e-7)
+            && view.test_paint_has_text("held -14.0 dBFS · within full scale")
+            && view.test_paint_has_text("true peak unavailable");
+        let independent_hold_reset_exact = second_after_first_reset.status()
+            == rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale;
+        let clipping_caption_exact = over_clipping_caption_exact
+            && view.test_paint_has_text("clip idle");
+
+        let mut compact = ViewRect {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 540,
+        };
+        assert_eq!(view_ptr.onSize(&mut compact), kResultOk);
+        view.test_process_visual_timer();
+        let compact_geometry = view.test_output_peak_geometry();
+        let compact_reset_geometry_exact = compact_geometry.reset_bounds.width >= 56.
+            && compact_geometry.reset_bounds.height >= 28.
+            && compact_geometry.reset_bounds.right() <= 640.
+            && view.test_paint_has_text("true peak unavailable");
+
+        let events = rig.recorder.0.borrow().clone();
+        let host_parameter_event_count = events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let nonmutating_exact = events.is_empty()
+            && rig.plugin.control.lock().unwrap().patch_json == opening_patch;
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_unchanged_exact = PARAM_IDS == exact_automation_ids
+            && edit.getParameterCount() == PARAM_COUNT as i32;
+        let validation = OutputPeakValidation {
+            shared_peak_vector_exact,
+            initial_unavailable_exact,
+            measured_process_peak_exact,
+            sample_peak_status_exact,
+            true_peak_unavailable_exact,
+            clipping_caption_exact,
+            over_hold_reset_exact,
+            independent_hold_reset_exact,
+            compact_reset_geometry_exact,
+            nonmutating_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            measured_left_peak: measured_current.left_peak,
+            measured_right_peak: measured_current.right_peak,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        second.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_output_peak_contract() -> OutputPeakValidation {
+    unreachable!("native output peak validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
 fn validate_collapsed_focus_contract() -> CollapsedFocusValidation {
     unsafe {
         let _native_window_serial = native_window_test_guard();
@@ -34837,6 +35109,27 @@ fn editor_filter_cutoff_traversal_host_contract() {
             && validation.automation_ids_unchanged_exact
             && validation.host_parameter_event_count == 0,
         "filter cutoff traversal validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_output_peak_host_contract() {
+    let validation = validate_output_peak_contract();
+    assert!(
+        validation.shared_peak_vector_exact
+            && validation.initial_unavailable_exact
+            && validation.measured_process_peak_exact
+            && validation.sample_peak_status_exact
+            && validation.true_peak_unavailable_exact
+            && validation.clipping_caption_exact
+            && validation.over_hold_reset_exact
+            && validation.independent_hold_reset_exact
+            && validation.compact_reset_geometry_exact
+            && validation.nonmutating_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "output peak validation failed: {validation:?}"
     );
 }
 

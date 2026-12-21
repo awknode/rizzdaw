@@ -709,18 +709,21 @@ macro-containing patch plus existing host-backed scalar state.
 ## Measured output peak indicator
 
 The measured-output peak surface is read-only instrument feedback, not a patch
-control. The VST3 audio callback scans the actual stereo output buffers after
-rendering and publishes bounded per-block absolute peak magnitudes through
-atomic max accumulators. It performs no allocation, lock, I/O, patch write or
+control. Host presentation labels it explicitly as a sample-peak measurement
+and marks intersample true peak unavailable rather than approximating it. The
+VST3 audio callback scans the actual stereo output buffers after rendering and
+publishes bounded per-block absolute peak magnitudes through atomic max
+accumulators. It performs no allocation, lock, I/O, patch write or
 gain correction. A control-side service consumes those accumulators at its
 existing polling cadence and owns exactly one `OutputPeakMeter` per plugin
 instance; editor views only read that meter. If the host stops supplying
 process callbacks, the service marks the meter unavailable after a bounded
 stale cadence rather than presenting stale measurements as current evidence.
 
-The indicator uses `peak_indicator_view` logical y-down geometry. Over-range
-is strictly a measured magnitude greater than `1.0`; exact `1.0` is
-`AtFullScale` while the clipping latch remains idle. Resonance, cascade,
+The indicator uses `peak_indicator_view` logical y-down geometry and paints
+the shared clipping-hold caption (`clip idle`, `clip held` or unavailable) in
+the title lane. Over-range is strictly a measured magnitude greater than `1.0`;
+exact `1.0` is `AtFullScale` while the clipping latch remains idle. Resonance, cascade,
 gain or other patch state are never inferred. `Reset held peak` calls only
 `OutputPeakMeter::reset_held`, so it clears indicator history/latch according
 to the shared semantics and must never write patch/document state or emit host
@@ -888,7 +891,8 @@ structural-rate previews, exact LFO choice wires, conditional inactive-lane
 rejection/dimming, LFO focus-order traversal, integer step-count input and
 independent per-LFO state. The adapter-owned Output page paints
 the canonical measured stereo lanes, held-peak markers, full-scale reference,
-explicit unavailable state and indicator-only reset button. At sizes that can fit the section, the
+explicit sample-peak/unavailable-true-peak status, clipping-hold caption and
+indicator-only reset button. At sizes that can fit the section, the
 seven host-backed rotaries move to the top row and the independent ENV1/ENV2/ENV3 ADSR target sections
 section is placed beneath them; smaller sizes retain the prior centered rotary
 layout without clipping a partial envelope section. The adapter-owned Filters

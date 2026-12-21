@@ -68,8 +68,9 @@ use rizz_vm::forge::{
         OscillatorSectionView, oscillator_section_required_height,
     },
     peak::{
-        OutputPeakMeter, PEAK_INDICATOR_COMPACT_WIDTH, PEAK_INDICATOR_MINIMUM_WIDTH,
-        PeakIndicatorStatus, peak_indicator_required_height, peak_indicator_view,
+        ClippingHoldState, OutputPeakMeter, PEAK_INDICATOR_COMPACT_WIDTH,
+        PEAK_INDICATOR_MINIMUM_WIDTH, PeakIndicatorStatus, peak_indicator_required_height,
+        peak_indicator_view,
     },
     performance::PerformanceMappingView,
     replacement::{ReplacementAction, ReplacementConfirmation, ReplacementFocusTarget},
@@ -1685,6 +1686,22 @@ fn peak_status_color(status: PeakIndicatorStatus) -> u32 {
         PeakIndicatorStatus::WithinFullScale => 0x0075_c7aa,
         PeakIndicatorStatus::AtFullScale => 0x00d7_a24a,
         PeakIndicatorStatus::OverFullScale => 0x00e0_6155,
+    }
+}
+
+fn output_peak_host_status_text(status: PeakIndicatorStatus, shared_status_text: &str) -> String {
+    if status == PeakIndicatorStatus::Unavailable {
+        "sample peak · true peak unavailable · measurement unavailable".into()
+    } else {
+        format!("sample peak · true peak unavailable · {shared_status_text}")
+    }
+}
+
+fn clipping_hold_color(state: ClippingHoldState) -> u32 {
+    match state {
+        ClippingHoldState::Unavailable => 0x0072_7f89,
+        ClippingHoldState::Idle => 0x0075_c7aa,
+        ClippingHoldState::Clipping => 0x00e0_6155,
     }
 }
 
@@ -5998,16 +6015,29 @@ impl EditorView {
         let title = logical_offset_rect(view.frame.title_bounds, origin);
         push_left_text(
             commands,
-            "OUTPUT / MEASURED PEAK",
+            "OUTPUT / SAMPLE PEAK",
             LogicalPoint::new(title.x + 10., title.y + 4.),
             8.5,
             0x0089_d7c4,
             scale,
         );
+        let clip = logical_offset_rect(view.frame.clip_bounds, origin);
+        let clipping_color = clipping_hold_color(view.clipping);
+        push_logical_fill_rect(commands, clip, 0x0010_1418, scale);
+        Self::push_rect_outline(commands, clip, clipping_color, scale);
+        Self::push_centered_text(
+            commands,
+            &clipped_text(view.clipping_text, clip.width - 8., 7.5),
+            clip.center(),
+            7.5,
+            clipping_color,
+            scale,
+        );
         let status = logical_offset_rect(view.frame.status_bounds, origin);
+        let host_status_text = output_peak_host_status_text(view.status, &view.status_text);
         push_left_text(
             commands,
-            &clipped_text(&view.status_text, status.width - 20., 8.5),
+            &clipped_text(&host_status_text, status.width - 20., 8.5),
             LogicalPoint::new(status.x + 10., status.y + 4.),
             8.5,
             peak_status_color(view.status),
