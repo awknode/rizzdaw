@@ -486,6 +486,20 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let drive_mix = match vectors::validate_drive_mix_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let env_velocity = match vectors::validate_env_velocity_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -647,6 +661,8 @@ fn main() {
             "depth_pair": depth_pair,
             "preset_tag": preset_tag,
             "macro_slots": macro_slots,
+            "drive_mix": drive_mix,
+            "env_velocity": env_velocity,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

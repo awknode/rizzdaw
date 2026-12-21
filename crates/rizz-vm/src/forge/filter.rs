@@ -3019,3 +3019,66 @@ pub fn filter_routing_view(
         bounds,
     })
 }
+
+/// Host-neutral filter drive-versus-output distinction readout. Canonical
+/// truth: `filterN.drive` is pre-saturation gain staging applied before the
+/// filter's saturation stage, and the canonical registry defines NO
+/// post-filter level or mix parameter — there is no control that scales the
+/// filter's output after processing. Presentation must never conflate drive
+/// with output level and must state the absence of a post-filter control
+/// rather than implying one exists.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterDriveMixView {
+    pub filter: usize,
+    pub drive_db: f64,
+    /// Always true: drive is applied before saturation, not after.
+    pub pre_saturation: bool,
+    /// Always true in the canonical registry: no post-filter level exists.
+    pub post_filter_level_absent: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only drive/output distinction exact per filter.
+pub fn filter_drive_mix_view(
+    draft: &Draft,
+    filter: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<FilterDriveMixView, String> {
+    if !(1..=2).contains(&filter) {
+        return Err("Forge drive mix missing filter".into());
+    }
+    let key = format!("filter{filter}.drive");
+    let control = super::control::ScalarControl::bind(draft, &key)
+        .ok_or("Forge drive mix missing control")?;
+    let drive_db = control
+        .plain()
+        .ok_or("Forge drive mix missing conversion")?;
+    // Registry truth check: any post-filter level parameter would surface as
+    // a filterN output/level/mix descriptor; none exist canonically.
+    let prefix = format!("filter{filter}.");
+    let post_filter_level_absent = rizz_dsp::forge::params::DESCRIPTORS
+        .iter()
+        .all(|descriptor| {
+            !(descriptor.key.starts_with(&prefix)
+                && (descriptor.key.contains("level")
+                    || descriptor.key.contains("output")
+                    || descriptor.key.contains("mix")))
+        });
+    let text = format!(
+        "filter{filter} drive · {drive_db} dB pre-saturation · no post-filter level control"
+    );
+    let accessibility_text = format!(
+        "Filter {filter} drive of {drive_db} dB is pre-saturation gain staging applied before the filter saturates, not an output level. The canonical Forge registry defines no post-filter level or mix control, so this drive must not be read as loudness compensation."
+    );
+    Ok(FilterDriveMixView {
+        filter,
+        drive_db,
+        pre_saturation: true,
+        post_filter_level_absent,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

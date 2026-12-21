@@ -4408,6 +4408,28 @@ fn macro_occupancy_eight_stable_slots() {
 }
 
 #[test]
+fn filter_drive_is_pre_saturation_no_post_level() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::filter::filter_drive_mix_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = filter_drive_mix_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(view.pre_saturation);
+    assert!(view.post_filter_level_absent);
+    assert!(view.text.contains("no post-filter level control"));
+}
+
+#[test]
+fn no_envelope_velocity_sensitivity_parameter_exists() {
+    let absent = rizz_dsp::forge::params::DESCRIPTORS
+        .iter()
+        .all(|descriptor| {
+            !(descriptor.key.starts_with("env")
+                && (descriptor.key.contains("velocity") || descriptor.key.contains("sens")))
+        });
+    assert!(absent);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
