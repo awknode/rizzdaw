@@ -465,6 +465,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let depth_pair = match vectors::validate_depth_pair_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -623,6 +630,7 @@ fn main() {
             "filter_route": filter_route,
             "voice_mode": voice_mode,
             "lfo_shape": lfo_shape,
+            "depth_pair": depth_pair,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

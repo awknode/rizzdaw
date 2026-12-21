@@ -4369,6 +4369,20 @@ fn lfo_shape_random_family_ownership_disclosed() {
 }
 
 #[test]
+fn matrix_depth_pair_distinguishes_override_source() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::matrix_inspection::matrix_depth_pair_view;
+    let patch = json!({"version":1,"set":{},"route":[{"slot":1,"source":"velocity","dest":"filter1.cutoff","depth":0.6}]});
+    let draft = Draft::new(target(), patch).expect("draft");
+    let view = matrix_depth_pair_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert_eq!(view.preset_depth, Some(0.6));
+    assert!(!view.override_active);
+    assert_eq!(view.effective_depth, 0.6);
+    let empty = matrix_depth_pair_view(&draft, 2, LogicalRect::default()).expect("view");
+    assert!(empty.empty);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

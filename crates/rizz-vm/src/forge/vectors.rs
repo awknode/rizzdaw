@@ -13777,6 +13777,91 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for paired matrix depth presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DepthPairVectorReport {
+    pub case_count: usize,
+    pub preset_only_exact: bool,
+    pub override_pair_exact: bool,
+    pub effective_source_exact: bool,
+    pub empty_slot_exact: bool,
+    pub slots_not_renumbered: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate paired preset-versus-override matrix depth presentation exact
+/// per slot: both depths reported, effective source distinguished, empty
+/// slots exact, stable slot identity.
+pub fn validate_depth_pair_vectors(target: Target) -> Result<DepthPairVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::matrix_inspection::matrix_depth_pair_view;
+    let bounds = LogicalRect::default();
+    let route = |slot: u64, depth: f64| json!({"slot":slot,"source":"velocity","dest":"filter1.cutoff","depth":depth});
+    let with_route =
+        |slot: u64, depth: f64| json!({"version":1,"set":{},"route":[route(slot, depth)]});
+
+    // Preset-only: effective equals preset depth exactly, no override.
+    let preset_only = Draft::new(target, with_route(1, 0.6))?;
+    let before = preset_only.patch().clone();
+    let revision = preset_only.edit_revision();
+    let preset_view = matrix_depth_pair_view(&preset_only, 1, bounds)?;
+    let preset_only_exact = preset_view.preset_depth == Some(0.6)
+        && preset_view.override_depth.is_none()
+        && preset_view.effective_depth == 0.6
+        && !preset_view.override_active
+        && preset_view.accessibility_text.contains("no override");
+
+    // Override pair: preset 0.6, wire 0.8 → physical 0.6 effective from the
+    // override, both reported. Wire 0.5 → physical exactly 0.
+    let mut paired = Draft::new(target, with_route(1, 0.6))?;
+    paired.set("matrix.1.depth", json!(0.8))?;
+    let paired_view = matrix_depth_pair_view(&paired, 1, bounds)?;
+    let override_pair_exact = paired_view.preset_depth == Some(0.6)
+        && paired_view.override_depth == Some(0.8 * 2. - 1.)
+        && paired_view.override_active
+        && paired_view.effective_depth == 0.8 * 2. - 1.;
+
+    // Effective source exact: zero-physical override (wire 0.5) wins over a
+    // nonzero preset depth — the pair must not fall back to the preset.
+    let mut zeroed = Draft::new(target, with_route(1, 0.6))?;
+    zeroed.set("matrix.1.depth", json!(0.5))?;
+    let zeroed_view = matrix_depth_pair_view(&zeroed, 1, bounds)?;
+    let effective_source_exact = zeroed_view.effective_depth == 0.
+        && zeroed_view.override_active
+        && zeroed_view.override_depth == Some(0.)
+        && zeroed_view.preset_depth == Some(0.6);
+
+    // Empty slot exact.
+    let empty = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let empty_view = matrix_depth_pair_view(&empty, 7, bounds)?;
+    let empty_slot_exact = empty_view.empty
+        && empty_view.preset_depth.is_none()
+        && empty_view.effective_depth == 0.
+        && empty_view.text.contains("empty");
+
+    // Slot identity stable: a route in slot 3 never appears in slot 1.
+    let three = Draft::new(target, with_route(3, 0.4))?;
+    let slots_not_renumbered = matrix_depth_pair_view(&three, 1, bounds)?.empty
+        && matrix_depth_pair_view(&three, 3, bounds)?.preset_depth == Some(0.4);
+
+    let views_nonmutating =
+        preset_only.patch() == &before && preset_only.edit_revision() == revision;
+
+    Ok(DepthPairVectorReport {
+        case_count: 6,
+        preset_only_exact,
+        override_pair_exact,
+        effective_source_exact,
+        empty_slot_exact,
+        slots_not_renumbered,
+        views_nonmutating,
+        contract: "present paired preset-versus-override matrix depths exactly per slot: both values reported, effective source distinguished including zero-physical overrides winning over nonzero presets, empty slots exact, slot identity never renumbered, read-only inspection",
+        sample_text: paired_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for per-LFO waveform-shape readout.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LfoShapeVectorReport {
