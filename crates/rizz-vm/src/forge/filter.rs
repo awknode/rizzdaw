@@ -1172,6 +1172,321 @@ pub fn filter_pair_interval_view(
     ))
 }
 
+/// Whether a linked two-filter transpose preview is presentable.
+/// Bypassed filters keep their stored mathematical span but are explicitly
+/// inactive, matching the interval readout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FilterLinkedTransposeState {
+    Available,
+    Inactive,
+    Unavailable,
+}
+
+/// Read-only admissible joint transpose span for the two canonical filter
+/// cutoffs. A linked transpose scales both frequencies by the same ratio, so
+/// the signed interval (detuning) between them is preserved. The bounds are
+/// the semitone interval inside which both frequencies stay within the
+/// canonical 20 Hz to 20 kHz cutoff descriptor range. Bounds are display
+/// guidance; authoritative validation always re-computes the exact resulting
+/// frequencies in `filter_linked_transpose_edit`, which returns either both
+/// edits or neither.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterLinkedTransposeView {
+    pub state: FilterLinkedTransposeState,
+    pub first_hz: Option<f64>,
+    pub second_hz: Option<f64>,
+    pub first_active: bool,
+    pub second_active: bool,
+    pub interval_semitones: Option<f64>,
+    pub min_semitones: Option<f64>,
+    pub max_semitones: Option<f64>,
+    pub lower_limited_by: Option<String>,
+    pub upper_limited_by: Option<String>,
+    pub identity_included: bool,
+    pub admissible_nonempty: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub state_reason: Option<String>,
+    pub bounds: LogicalRect,
+}
+
+/// One atomically validated linked transpose result: both new cutoff
+/// frequencies or neither. `detune_error_cents` is the exact floating-point
+/// difference between the pre- and post-transpose signed interval; one shared
+/// multiplication per frequency keeps it at representation error only.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterLinkedTransposeEdit {
+    pub semitones: f64,
+    pub ratio: f64,
+    pub first_new_hz: f64,
+    pub second_new_hz: f64,
+    pub interval_before_semitones: f64,
+    pub interval_after_semitones: f64,
+    pub detune_error_cents: f64,
+}
+
+/// Atomic linked-transpose rejection. No partial edit ever exists beside it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterLinkedTransposeRejection {
+    pub semitones: f64,
+    pub reason: String,
+}
+
+const FILTER_CUTOFF_MIN_HZ: f64 = 20.;
+const FILTER_CUTOFF_MAX_HZ: f64 = 20_000.;
+
+fn semitone_bounds_for(hz: f64) -> (f64, f64) {
+    (
+        12. * (FILTER_CUTOFF_MIN_HZ / hz).log2(),
+        12. * (FILTER_CUTOFF_MAX_HZ / hz).log2(),
+    )
+}
+
+fn unavailable_linked_transpose(
+    reason: String,
+    first_hz: f64,
+    second_hz: f64,
+    first_active: bool,
+    second_active: bool,
+    bounds: LogicalRect,
+) -> FilterLinkedTransposeView {
+    FilterLinkedTransposeView {
+        state: FilterLinkedTransposeState::Unavailable,
+        first_hz: first_hz.is_finite().then_some(first_hz),
+        second_hz: second_hz.is_finite().then_some(second_hz),
+        first_active,
+        second_active,
+        interval_semitones: None,
+        min_semitones: None,
+        max_semitones: None,
+        lower_limited_by: None,
+        upper_limited_by: None,
+        identity_included: false,
+        admissible_nonempty: false,
+        text: "linked transpose unavailable · invalid cutoff".into(),
+        accessibility_text: format!(
+            "Linked filter transpose is unavailable because {reason}. No transpose bounds are approximated. This preview is presentation only and does not modify the patch."
+        ),
+        state_reason: Some(reason),
+        bounds,
+    }
+}
+
+/// Pure admissible linked-transpose span presentation. Inputs are physical
+/// cutoff Hz and whether each filter is active. The function never edits
+/// state and can represent invalid host input explicitly.
+pub fn filter_linked_transpose(
+    first_hz: f64,
+    second_hz: f64,
+    first_active: bool,
+    second_active: bool,
+    bounds: LogicalRect,
+) -> FilterLinkedTransposeView {
+    let mut invalid = Vec::new();
+    if !first_hz.is_finite() {
+        invalid.push("filter 1 cutoff is not finite");
+    } else if first_hz <= 0. {
+        invalid.push("filter 1 cutoff is not positive");
+    }
+    if !second_hz.is_finite() {
+        invalid.push("filter 2 cutoff is not finite");
+    } else if second_hz <= 0. {
+        invalid.push("filter 2 cutoff is not positive");
+    }
+    if !invalid.is_empty() {
+        return unavailable_linked_transpose(
+            invalid.join(" and "),
+            first_hz,
+            second_hz,
+            first_active,
+            second_active,
+            bounds,
+        );
+    }
+
+    let interval_semitones = 12. * (second_hz / first_hz).log2();
+    if !interval_semitones.is_finite() {
+        return unavailable_linked_transpose(
+            "the interval exceeds the finite presentation range".into(),
+            first_hz,
+            second_hz,
+            first_active,
+            second_active,
+            bounds,
+        );
+    }
+
+    let (lo1, hi1) = semitone_bounds_for(first_hz);
+    let (lo2, hi2) = semitone_bounds_for(second_hz);
+    let min_semitones = lo1.max(lo2);
+    let max_semitones = hi1.min(hi2);
+    let admissible_nonempty = min_semitones <= max_semitones;
+    let identity_included = admissible_nonempty && min_semitones <= 0. && 0. <= max_semitones;
+    let lower_limited_by = if lo1 == lo2 {
+        "both filters".to_owned()
+    } else if lo1 > lo2 {
+        "filter 1".to_owned()
+    } else {
+        "filter 2".to_owned()
+    };
+    let upper_limited_by = if hi1 == hi2 {
+        "both filters".to_owned()
+    } else if hi1 < hi2 {
+        "filter 1".to_owned()
+    } else {
+        "filter 2".to_owned()
+    };
+
+    let inactive_reason = bypass_reason(first_active, second_active);
+    let state = if inactive_reason.is_some() {
+        FilterLinkedTransposeState::Inactive
+    } else {
+        FilterLinkedTransposeState::Available
+    };
+    let (interval_text, spoken_interval) =
+        signed_pair_decimal_texts(interval_semitones, 2, "st", "semitones");
+    let span_text = if admissible_nonempty {
+        let (lo_text, _) = signed_pair_decimal_texts(min_semitones, 2, "st", "semitones");
+        let (hi_text, _) = signed_pair_decimal_texts(max_semitones, 2, "st", "semitones");
+        format!("linked {lo_text}..{hi_text}")
+    } else {
+        "linked transpose empty · no shared semitone keeps both in range".to_owned()
+    };
+    let suffix = bypass_suffix(first_active, second_active);
+    let text = format!("F2/F1 {interval_text} · {span_text}{suffix}");
+    let (spoken_lo, spoken_hi) = if admissible_nonempty {
+        let (_, lo) = signed_pair_decimal_texts(min_semitones, 2, "st", "semitones");
+        let (_, hi) = signed_pair_decimal_texts(max_semitones, 2, "st", "semitones");
+        (lo, hi)
+    } else {
+        (String::new(), String::new())
+    };
+    let span_sentence = if admissible_nonempty {
+        format!(
+            "A linked transpose preserves this interval exactly because both cutoffs scale by the same ratio. The admissible joint range is {spoken_lo} to {spoken_hi}; the lower edge is limited by {lower_limited_by} and the upper edge by {upper_limited_by} within the canonical 20 Hz to 20 kHz cutoff range."
+        )
+    } else {
+        "No joint transpose keeps both cutoffs inside the canonical 20 Hz to 20 kHz range because at least one stored cutoff already lies outside it.".to_owned()
+    };
+    let bypass_sentence = inactive_reason
+        .map(|reason| {
+            format!(" Because {reason}, this is an inactive mathematical preview of the stored cutoff values.")
+        })
+        .unwrap_or_default();
+    FilterLinkedTransposeView {
+        state,
+        first_hz: Some(first_hz),
+        second_hz: Some(second_hz),
+        first_active,
+        second_active,
+        interval_semitones: Some(interval_semitones),
+        min_semitones: admissible_nonempty.then_some(min_semitones),
+        max_semitones: admissible_nonempty.then_some(max_semitones),
+        lower_limited_by: admissible_nonempty.then_some(lower_limited_by),
+        upper_limited_by: admissible_nonempty.then_some(upper_limited_by),
+        identity_included,
+        admissible_nonempty,
+        text,
+        accessibility_text: format!(
+            "Linked filter transpose: the signed interval is {spoken_interval}. {span_sentence} Edits are validated atomically: a transpose that would push either cutoff out of range is rejected before either edit is returned.{bypass_sentence} This preview is presentation only and does not modify the patch.",
+        ),
+        state_reason: inactive_reason.map(str::to_owned),
+        bounds,
+    }
+}
+
+/// Atomically validate a linked transpose request. Both resulting frequencies
+/// are computed with one shared exact ratio first; if either lands outside the
+/// canonical 20 Hz to 20 kHz descriptor range, the request is rejected before
+/// either edit exists. A zero transpose returns the inputs unchanged.
+pub fn filter_linked_transpose_edit(
+    first_hz: f64,
+    second_hz: f64,
+    semitones: f64,
+) -> Result<FilterLinkedTransposeEdit, FilterLinkedTransposeRejection> {
+    let reject = |reason: String| FilterLinkedTransposeRejection { semitones, reason };
+    if !semitones.is_finite() {
+        return Err(reject("transpose amount is not finite".into()));
+    }
+    if !first_hz.is_finite() || !second_hz.is_finite() {
+        return Err(reject("a cutoff frequency is not finite".into()));
+    }
+    if first_hz <= 0. || second_hz <= 0. {
+        return Err(reject("a cutoff frequency is not positive".into()));
+    }
+    let ratio = 2_f64.powf(semitones / 12.);
+    if !ratio.is_finite() || ratio <= 0. {
+        return Err(reject("transpose ratio exceeds the finite range".into()));
+    }
+    let first_new_hz = first_hz * ratio;
+    let second_new_hz = second_hz * ratio;
+    let mut out_of_range = Vec::new();
+    if !(FILTER_CUTOFF_MIN_HZ..=FILTER_CUTOFF_MAX_HZ).contains(&first_new_hz) {
+        out_of_range.push(format!(
+            "filter 1 would land at {} outside 20 Hz to 20 kHz",
+            pair_frequency_text(first_new_hz)
+        ));
+    }
+    if !(FILTER_CUTOFF_MIN_HZ..=FILTER_CUTOFF_MAX_HZ).contains(&second_new_hz) {
+        out_of_range.push(format!(
+            "filter 2 would land at {} outside 20 Hz to 20 kHz",
+            pair_frequency_text(second_new_hz)
+        ));
+    }
+    if !out_of_range.is_empty() {
+        return Err(reject(format!(
+            "{}; neither edit is returned",
+            out_of_range.join(" and ")
+        )));
+    }
+    let interval_before = 12. * (second_hz / first_hz).log2();
+    let interval_after = 12. * (second_new_hz / first_new_hz).log2();
+    Ok(FilterLinkedTransposeEdit {
+        semitones,
+        ratio,
+        first_new_hz,
+        second_new_hz,
+        interval_before_semitones: interval_before,
+        interval_after_semitones: interval_after,
+        detune_error_cents: (interval_after - interval_before) * 100.,
+    })
+}
+
+/// Resolve the canonical linked-transpose span from real Forge patch state.
+pub fn filter_linked_transpose_view(
+    draft: &Draft,
+    bounds: LogicalRect,
+) -> Result<FilterLinkedTransposeView, String> {
+    let first_control = ScalarControl::bind(draft, "filter1.cutoff")
+        .ok_or("Missing Forge control filter1.cutoff")?;
+    let second_control = ScalarControl::bind(draft, "filter2.cutoff")
+        .ok_or("Missing Forge control filter2.cutoff")?;
+    let first_hz = first_control
+        .plain()
+        .ok_or("Missing Forge cutoff conversion for filter1.cutoff")?;
+    let second_hz = second_control
+        .plain()
+        .ok_or("Missing Forge cutoff conversion for filter2.cutoff")?;
+    let first_active = draft
+        .value("filter1.mode")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or("Missing Forge control filter1.mode")?
+        != "off";
+    let second_active = draft
+        .value("filter2.mode")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or("Missing Forge control filter2.mode")?
+        != "off";
+    Ok(filter_linked_transpose(
+        first_hz,
+        second_hz,
+        first_active,
+        second_active,
+        bounds,
+    ))
+}
+
 /// Musical interval unit for strict keyboard pitch steps. Semitone and
 /// octave steps are exact normalized-axis moves; unlike continuous octave/cent
 /// moves they refuse endpoint overflow rather than clamping, because clamping
