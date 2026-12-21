@@ -1,4 +1,4 @@
-#![recursion_limit = "512"]
+#![recursion_limit = "1024"]
 
 //! Replay and print the canonical paired Forge interaction vectors.
 //! The JSON report is host-independent scalar, rotary, direct-visual,
@@ -934,6 +934,62 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let pan = match vectors::validate_pan_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let env_loop = match vectors::validate_env_loop_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let macro_map = match vectors::validate_macro_map_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let velocity_curve = match vectors::validate_velocity_curve_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let grid_snap = match vectors::validate_grid_snap_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let preset_bank_nav = match vectors::validate_preset_bank_nav_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let sync_origin = match vectors::validate_sync_origin_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let filter_mix = match vectors::validate_filter_mix_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -1159,6 +1215,14 @@ fn main() {
             "hz_entry": hz_entry,
             "matrix_sort": matrix_sort,
             "lfo_count": lfo_count,
+            "pan": pan,
+            "env_loop": env_loop,
+            "macro_map": macro_map,
+            "velocity_curve": velocity_curve,
+            "grid_snap": grid_snap,
+            "preset_bank_nav": preset_bank_nav,
+            "sync_origin": sync_origin,
+            "filter_mix": filter_mix,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
