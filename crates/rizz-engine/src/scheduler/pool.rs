@@ -266,6 +266,7 @@ impl Harness {
                 &self.unity,
                 &mut self.meters,
                 time,
+                None,
             );
             for lane in &mut self.lanes {
                 for s in &mut lane.home.as_mut().unwrap().slots {

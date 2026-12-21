@@ -3,6 +3,7 @@
 use super::*;
 use rizz_engine::freeze::{ensure_editable, has_pattern, render_native, store, thaw};
 use rizz_ui::model::linked;
+pub(crate) mod forge;
 
 fn group(clip: &Clip) -> Option<ClipId> {
     let text = clip
@@ -190,6 +191,15 @@ pub(super) fn finish(
             return Err("Project changed while rendering. Freeze the track again.".into());
         }
         let track = snapshot.track(id).ok_or("Missing track")?;
+        if forge::present(track) {
+            let next = forge::toggle(snapshot, id)?;
+            let label = if rizz_engine::freeze::is_frozen(track) {
+                "Thaw Forge"
+            } else {
+                "Freeze Forge"
+            };
+            return editor.commit_routing(label, next);
+        }
         let mut files = ready.iter();
         let mut clips = Vec::new();
         for c in track.clips() {

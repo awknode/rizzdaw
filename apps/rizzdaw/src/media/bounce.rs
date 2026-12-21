@@ -41,6 +41,9 @@ fn archive(track: &Track) -> Result<Passthrough, String> {
 
 fn isolated(doc: &Document, id: TrackId) -> Result<Document, String> {
     let track = doc.track(id).ok_or("Missing track")?;
+    if freeze::forge::present(track) {
+        return Err("Use Freeze track to preserve the Forge score and instrument".into());
+    }
     rizz_engine::freeze::ensure_editable(track)?;
     if rizz_engine::mix::MusicRack::read(track)?.is_some_and(|rack| !rack.bypass) {
         return Err("Bypass Rizz Rack before printing. Use WAV export to include the rack.".into());
@@ -68,6 +71,17 @@ fn isolated(doc: &Document, id: TrackId) -> Result<Document, String> {
 
 impl Session {
     pub(crate) fn bounce(&mut self, id: TrackId, freeze: bool) -> Result<(), String> {
+        if self
+            .document()
+            .track(id)
+            .is_some_and(|t| freeze::forge::present(t))
+        {
+            return if freeze {
+                self.set_frozen(id, true)
+            } else {
+                Err("Use Freeze track to preserve the Forge score and instrument".into())
+            };
+        }
         if self.plugins.dirty() {
             return Err("Allow pending plugin edits to settle before printing".into());
         }

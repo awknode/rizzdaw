@@ -177,6 +177,20 @@ pub trait Processor: Send {
     /// `frames <= max_block`. Parameter targets are read from `params` (once
     /// per block or per sub-block) and smoothed internally.
     fn process(&mut self, left: &mut [f32], right: &mut [f32], frames: usize, params: &ParamBlock);
+
+    /// As [`Self::process`], with an optional, latency-aligned stereo detector
+    /// input (CR-015). Both key slices cover `frames`; they are borrowed for
+    /// this call only. Non-keyable processors never mix or inspect this input.
+    fn process_with_key(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        frames: usize,
+        params: &ParamBlock,
+        _key: Option<(&[f32], &[f32])>,
+    ) {
+        self.process(left, right, frames, params);
+    }
 }
 
 #[cfg(test)]
@@ -274,5 +288,23 @@ mod tests {
         p.process(&mut l, &mut r, 4, &block);
         assert!((l[0] - 0.1).abs() < 1e-6 && (r[3] - 0.1).abs() < 1e-6);
         assert_eq!(p.latency_samples(), 0);
+    }
+
+    #[test]
+    fn default_key_dispatch_preserves_the_main_signal_and_frame_bound() {
+        let mut p: Box<dyn Processor> = Box::new(Gain);
+        let block = ParamBlock::from_descs(p.params());
+        block.set(0, -20.0);
+        let input = ([1.0, -0.0, 0.25], [-0.25, 0.5, -1.0]);
+        let (mut expected_l, mut expected_r) = input;
+        p.process(&mut expected_l, &mut expected_r, 2, &block);
+        let key = [1.0, -1.0];
+        for detector in [None, Some((&key[..], &key[..]))] {
+            let (mut l, mut r) = input;
+            p.process_with_key(&mut l, &mut r, 2, &block, detector);
+            assert_eq!(l.map(f32::to_bits), expected_l.map(f32::to_bits));
+            assert_eq!(r.map(f32::to_bits), expected_r.map(f32::to_bits));
+            assert_eq!((l[2], r[2]), (0.25, -1.0));
+        }
     }
 }

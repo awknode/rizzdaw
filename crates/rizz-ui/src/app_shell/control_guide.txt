@@ -1,0 +1,63 @@
+docs/sound.md#choose-a-processor
+Choose a processor
+Use Gain/Pan to balance the channels or check mono. Use Filter to remove rumble and Equalizer for several corrections at once. Put Compressor after the filter if low rumble triggers too much compression. Match loudness before comparing with bypass.
+
+docs/sound-eq.md#eight-band-equalizer
+Eight-band equalizer
+Select a number above the plot or click its matching handle. The numbered buttons also let you reach bands whose handles overlap. Drag left or right for frequency and up or down for gain. Flat resets all eight bands. A preset is one undo step and clears any solos.
+
+docs/sound-color.md#shape-the-attack-without-losing-the-original
+Shape the attack without losing the original
+Try Saturation on a drum loop. Start with Tape, turn Drive up to 9 dB and listen to the snare peaks. Set Output so the processed loop sounds about as loud as the original, then pull Mix back to 40% to bring back some attack.
+
+docs/sound-color.md#keep-bass-centred-while-widening-a-stereo-part
+Keep bass centred while widening a stereo part
+Try Imager on a stereo pad. Set Mono bass to 120 Hz, then raise Width to 125%. Compare with Width at 0% to hear what survives a mono sum. If the part disappears, check for opposite polarity between channels.
+
+docs/sound-dynamics.md#multiband-compressor
+Multiband compressor
+Solo a band, move the crossovers until the sound you want to control is isolated, then lower that band's threshold. Turn solo off and compare with the band's bypass switch. Match loudness with makeup while comparing.
+
+docs/sound-dynamics.md#gate
+Gate
+Set the threshold just above the noise between phrases. If words get cut short, increase hold or release. If the gate chatters, increase hysteresis. For a quieter but still natural room sound, reduce the range.
+
+docs/sound-dynamics.md#de-esser
+De-esser
+Turn Listen on to hear the detector. Tune frequency between 2 and 14 kHz until sibilants stand out. Turn Listen back off before rendering. Adjust threshold to catch those sounds, then cap the cut with range.
+
+docs/sound-dynamics.md#limiter
+Limiter
+Start with ceiling at −1 dB and increase drive until peaks are controlled. Lengthen release if bass starts to distort; shorten it if a hit keeps the rest of the mix too quiet.
+
+docs/sound-space.md#reverb
+Reverb
+Choose a space before adjusting the length. Start with a room for close percussion or a hall for sustained chords. Increase predelay to separate the dry attack from reflections and shorten decay until the next chord is clear.
+
+docs/sound-space.md#delay
+Delay
+With Sync on, Division follows project tempo. At 120 BPM, the default dotted eighth places the first echo 375 ms after the note. Switch Sync off to set Time directly (1–2000 ms). The two time settings are independent.
+
+docs/sound-space.md#chorus-flanger-and-phaser
+Chorus, flanger and phaser
+Rate sets sweep speed and Depth sets excursion. Stereo offsets the right sweep by up to half a cycle; at 0% both sides move together. Negative Feedback reverses the returning signal's polarity.
+
+docs/sound-bass.md#squash
+Squash
+Start at zero Depth, then raise it until the tail stays audible between hits. Positive meter values mean lift, negative values mean attenuation. Solo each band to locate harshness and bypass it to compare. Time scales the response of all bands.
+
+docs/sound-bass.md#shaper
+Shaper
+The transfer preview plots input against the driven nonlinear stage before DC filtering and the dry blend. Increase Drive to reach the bend sooner. Bias changes the asymmetric curve.
+
+docs/sound-bass.md#crush
+Crush
+Bits changes the height of the staircase; Rate controls how often samples are held. Reduce Jitter to make repeated edges steadier. Paper Rotor filters the reduced-rate signal and adds a long dip.
+
+docs/sound-bass.md#auto-filter
+Auto Filter
+Use Canal Teeth for an eighth-note sweep or Cross Hatch for triplets. Ink Bloom switches off the cyclic sweep so the input envelope opens the filter. The trace uses logarithmic frequency; the reference line shows the base cutoff.
+
+docs/sound-bass.md#pump
+Pump
+Offset moves the dip later; Depth zero restores unity. The graph shows the target before smoothing. On Custom, each point starts one sixteenth of a beat; its tension bends the segment into the next point.

@@ -1,5 +1,8 @@
 # Studio · first session
 
+This guide covers the classic app (`rizzdaw.exe`). For Rune Studio
+(`studio.exe`), start with [First run](first-run.md).
+
 For a first remix, open [Afterglow Live](../examples/afterglow/README.md)
 with **Ctrl+O**. Save a copy with **Ctrl+Shift+S**. Try [changing the
 melody](#make-a-melody) or [slicing the drums](#chop-the-drums), then
@@ -409,7 +412,7 @@ project separately to keep editing.
 
 ## What travels with the song?
 
-- **The roll** stores up to 4,096 notes in 1–16 bars of 4/4. **Export**
+- **The roll** stores up to 4,096 notes in 1–64 bars of 4/4. **Export**
   in MIDI Studio writes a type 0 Standard MIDI File. Import accepts metrical
   type 0/1 files up to 2 MiB and combines the note tracks at project tempo.
   Controllers, programs and tempo maps aren't preserved. Keep your original.

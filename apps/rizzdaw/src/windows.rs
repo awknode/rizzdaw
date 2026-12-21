@@ -4,6 +4,9 @@ use crate::Session;
 use rizz_audio_io::{AudioSettings, DeviceInfo, IoState};
 use rizz_core::DeviceKind;
 use rizz_ui::UiModel;
+mod forge;
+#[cfg(test)]
+pub(crate) use forge::tests::{settle as settle_forge, synth as forge_synth};
 mod workbench;
 
 #[derive(Default)]
@@ -12,6 +15,7 @@ pub(crate) struct Windows {
     pub error: Option<String>,
     pub plugins: bool,
     pub workbench: workbench::Workbench,
+    pub forge: forge::Panel,
     settings_open: bool,
     devices: Vec<DeviceInfo>,
     audio: AudioSettings,
@@ -48,6 +52,7 @@ impl Windows {
     pub fn show(&mut self, ctx: &egui::Context, s: &mut Session) {
         self.export.show(ctx, s);
         self.workbench.show(ctx, s);
+        self.forge.show(ctx, s);
         egui::Window::new("Settings")
             .open(&mut self.settings_open)
             .vscroll(true)
@@ -170,7 +175,9 @@ impl Windows {
                 );
                 ui.horizontal(|ui| {
                     let result = if ui.button("Restore").clicked() {
-                        s.restore_recovery()
+                        self.forge
+                            .guard_replacement(s)
+                            .and_then(|()| s.restore_recovery())
                     } else if ui.button("Discard").clicked() {
                         s.discard_recovery()
                     } else if ui.button("Open folder").clicked() {

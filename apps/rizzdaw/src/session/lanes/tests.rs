@@ -76,6 +76,7 @@ fn automated_clap_freeze_prints_exact_step_and_thaws_after_container_reopen() {
     let mut s = Session::new(&AppOptions {
         null_audio: true,
         scanner: Some(bin.join(format!("rizzdaw-cli{EXE_SUFFIX}"))),
+        isolated_clap_files: Some(vec![dir.join("gain.clap")]),
         paths: Some(AppPaths::under(dir)),
         ..Default::default()
     })

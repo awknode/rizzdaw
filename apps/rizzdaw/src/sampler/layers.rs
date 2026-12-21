@@ -205,6 +205,7 @@ impl Sampler {
             return Err("Remove a layer first · 8 maximum".into());
         }
         self.request(Request {
+            browser: false,
             path,
             target: Target::Add(clip),
         });

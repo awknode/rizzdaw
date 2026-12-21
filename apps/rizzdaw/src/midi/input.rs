@@ -1,5 +1,5 @@
 //! MIDI driver callback -> bounded SPSC -> application update. Only the UI owns a take.
-use super::{BAR, MAX_BARS, MAX_NOTES, MidiStudio, Note, Pattern};
+use super::{BAR, MAX_NOTES, MidiStudio, Note, Pattern};
 use crate::capture::keyboard::{Message, Monitor, Wheels};
 use midir::{Ignore, MidiInput, MidiInputConnection};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -14,6 +14,7 @@ use std::{
 
 const CAPACITY: usize = 512;
 const COMPUTER: u8 = 16;
+const LIVE_RECORD_BARS: u32 = 16;
 
 #[derive(Clone, Copy)]
 struct Event {
@@ -260,7 +261,7 @@ impl MidiStudio {
                 .input
                 .take
                 .as_ref()
-                .is_none_or(|t| t.position(Instant::now()) >= f64::from(MAX_BARS * BAR))
+                .is_none_or(|t| t.position(Instant::now()) >= f64::from(LIVE_RECORD_BARS * BAR))
     }
 
     pub(crate) fn end_linear(&mut self) -> Result<(serde_json::Value, u32), String> {
@@ -286,8 +287,8 @@ impl MidiStudio {
             .as_ref()
             .map_or(0, |t| t.position(Instant::now()) as u32);
         ui.label(format!(
-            "Bar {} / 16 · {} sounding · Sustain {}",
-            (tick / BAR + 1).min(MAX_BARS),
+            "Bar {} / {LIVE_RECORD_BARS} · {} sounding · Sustain {}",
+            (tick / BAR + 1).min(LIVE_RECORD_BARS),
             self.input.sounding.len(),
             if self.input.pedal.contains(&true) {
                 "on"
@@ -486,7 +487,7 @@ impl MidiStudio {
     // One loop at most per held key; split a wrapped gate into two editable segments.
     fn gate(&mut self, key: u8, velocity: u8, on: u64, off: u64) {
         if let Some(pattern) = &mut self.input.linear {
-            let end = u64::from(MAX_BARS * BAR);
+            let end = u64::from(LIVE_RECORD_BARS * BAR);
             if on >= end {
                 return;
             }

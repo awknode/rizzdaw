@@ -114,7 +114,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/uuid" },
         "enabled": { "type": "boolean", "default": true },
-        "type": { "enum": ["builtin.gain_pan", "builtin.filter", "builtin.compressor", "builtin.equalizer", "builtin.reverb", "builtin.delay", "builtin.chorus", "builtin.flanger", "builtin.phaser", "builtin.saturation", "builtin.distortion", "builtin.multiband", "builtin.gate", "builtin.de_esser", "builtin.limiter", "builtin.imager", "clap"] },
+        "type": { "enum": ["builtin.gain_pan", "builtin.filter", "builtin.compressor", "builtin.equalizer", "builtin.reverb", "builtin.delay", "builtin.chorus", "builtin.flanger", "builtin.phaser", "builtin.saturation", "builtin.distortion", "builtin.multiband", "builtin.gate", "builtin.de_esser", "builtin.limiter", "builtin.imager", "builtin.squash", "builtin.shaper", "builtin.crush", "builtin.auto_filter", "builtin.pump", "builtin.freq_shift", "builtin.transient", "builtin.formant", "clap"] },
         "params": { "$ref": "#/$defs/params" },
         "plugin_id": { "type": "string", "description": "CLAP plugin id (clap only)." },
         "plugin_name": { "type": "string", "description": "Display name, shown for a missing plugin (clap only)." },

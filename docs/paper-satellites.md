@@ -1,6 +1,6 @@
 # Paper Satellites · Your first song in Studio
 
-> **Requires the upcoming RizzDAW Studio 0.9.2.** The current 0.9.0 download does not include Studio or Forge. For a lesson you can play today, try [Night Market](https://daw.rizz.click/night-market.html).
+> **Use [RizzDAW Studio 0.9.2](https://daw.rizz.click/#get).** Launch `studio.exe` to follow this lesson. You can also [read the illustrated tutorial online](https://daw.rizz.click/tutorial.html).
 
 Make a 16-second song in eight bars at 120 BPM. A soft chord rises under a pair of flute notes. When the chords come around again, the flute answers with a whole tune. You’ll use a mouse, three Forge instruments and a Drum Rack.
 

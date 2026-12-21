@@ -1,0 +1,713 @@
+//! V10: immediate-mode projection of the local patch, with no document writes.
+use crate::vm::forge::{Mapping, WOBBLE_RATES, control as forge_control};
+use crate::{
+    theme::{
+        self,
+        signal::{AQUA, LILAC},
+    },
+    vm::forge::{Action, Draft, Inputs},
+    widgets::Knob,
+};
+use egui::{Color32, RichText, Stroke, Ui, pos2, vec2};
+use rizz_core::params::ParamUnit;
+use rizz_dsp::forge::params::{Taper, V1};
+use serde_json::json;
+mod modulation;
+mod scalar;
+mod sound;
+pub use scalar::{ScalarChange, ScalarOutcome, scalar_slider};
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Page {
+    #[default]
+    Instrument,
+    Oscillators,
+    Filter,
+    Mod,
+}
+
+#[derive(Default)]
+pub struct Editor {
+    pub page: Page,
+    error: Option<String>,
+    query: String,
+    browser_index: Option<usize>,
+    sound: sound::Cache,
+    lfo: usize,
+    env: usize,
+}
+
+impl Editor {
+    pub fn show(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) -> Option<Action> {
+        let mut action = None;
+        ui.push_id(("Forge", draft.target()), |ui| {
+            ui.spacing_mut().item_spacing = vec2(10., 9.);
+            ui.spacing_mut().button_padding = vec2(12., 7.);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("FORGE").size(24.).strong().color(AQUA));
+                for (page, label) in [
+                    (Page::Instrument, "Instrument"),
+                    (Page::Oscillators, "Oscillators"),
+                    (Page::Filter, "Filter"),
+                    (Page::Mod, "Mod"),
+                ] {
+                    ui.selectable_value(&mut self.page, page, label);
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        draft.dirty(),
+                        egui::Button::new(RichText::new("Apply").color(LILAC)),
+                    )
+                    .on_hover_text("Submit the patch and regenerate its backing")
+                    .clicked()
+                {
+                    action = draft.request().map(Action::Apply);
+                }
+                if ui
+                    .button("Cancel")
+                    .on_hover_text("Discard all changes to this patch")
+                    .clicked()
+                {
+                    draft.cancel();
+                    self.error = None;
+                    action = Some(Action::Cancel);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(draft.name());
+                ui.colored_label(
+                    theme::TEXT_DIM,
+                    if draft.dirty() {
+                        "Local changes"
+                    } else {
+                        "Saved patch"
+                    },
+                );
+                if let Some(key) = draft.last_touched() {
+                    ui.colored_label(LILAC, format!("Automation · {key}"));
+                }
+                if draft.shaper_requested() {
+                    let help = "Keep filter 1 drive and leave all Shaper inserts unchanged. Use this if multiple Shapers are enabled.";
+                    let label = "Unlink Grit from Shaper";
+                    if describe(ui.button(label), label, help).clicked() {
+                        draft.unlink_shaper();
+                    }
+                }
+                if let Some(error) = &self.error {
+                    ui.colored_label(theme::WARNING, error);
+                }
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt(("forge-page", self.page))
+                .auto_shrink([false, false])
+                .show(ui, |ui| match self.page {
+                    Page::Instrument => self.instrument_page(ui, draft, inputs),
+                    Page::Oscillators | Page::Filter => self.sound_page(ui, draft),
+                    Page::Mod => self.modulation(ui, draft),
+                });
+        });
+        action
+    }
+
+    fn shared_scalar(&mut self, ui: &mut Ui, draft: &mut Draft, key: &str, caption: &str) {
+        if let Some(outcome) = scalar_slider(ui, draft, key, caption)
+            && let Some(error) = outcome.error
+        {
+            self.error = Some(error);
+        }
+        destination_feedback(ui, draft, key);
+    }
+
+    fn overview_oscillator(&mut self, ui: &mut Ui, draft: &mut Draft, waveform: &[f32]) {
+        ui.colored_label(AQUA, RichText::new("OSCILLATOR 01").strong());
+        self.control(ui, draft, "osc1.table", "Wavetable");
+        self.shared_scalar(ui, draft, "osc1.pos", "Position");
+        self.shared_scalar(ui, draft, "osc1.level", "Level");
+        if waveform.is_empty() {
+            ui.colored_label(theme::TEXT_DIM, "Preparing waveform preview…");
+        } else {
+            describe(
+                plot(ui, waveform, 74., AQUA),
+                "Oscillator 1 waveform preview",
+                "Interpolated wavetable frame at the current oscillator position.",
+            );
+        }
+    }
+
+    fn overview_filter(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        ui.colored_label(LILAC, RichText::new("FILTER 01").strong());
+        self.control(ui, draft, "filter1.mode", "Response");
+        self.shared_scalar(ui, draft, "filter1.cutoff", "Cutoff");
+        self.shared_scalar(ui, draft, "filter1.resonance", "Resonance");
+        self.filter_plot(ui, draft, 1, 92., LILAC);
+        ui.colored_label(theme::TEXT_DIM, "20 Hz – 20 kHz · ±36 dB");
+    }
+
+    fn overview_envelope(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        ui.colored_label(AQUA, RichText::new("ENVELOPE 01").strong());
+        for (key, label) in [
+            ("env1.attack", "Attack"),
+            ("env1.decay", "Decay"),
+            ("env1.sustain", "Sustain"),
+            ("env1.release", "Release"),
+        ] {
+            self.shared_scalar(ui, draft, key, label);
+        }
+        self.envelope_plot(ui, draft, 1, 92., AQUA);
+        ui.colored_label(theme::TEXT_DIM, "Canonical DSP preview · 0.25 s hold");
+    }
+
+    fn instrument_overview(&mut self, ui: &mut Ui, draft: &mut Draft, waveform: &[f32]) {
+        card(ui, "INSTRUMENT  /  OSC · FILTER · ENV", |ui| {
+            if ui.available_width() >= 960. {
+                ui.columns(3, |cols| {
+                    self.overview_oscillator(&mut cols[0], draft, waveform);
+                    self.overview_filter(&mut cols[1], draft);
+                    self.overview_envelope(&mut cols[2], draft);
+                });
+            } else {
+                self.overview_oscillator(ui, draft, waveform);
+                ui.separator();
+                self.overview_filter(ui, draft);
+                ui.separator();
+                self.overview_envelope(ui, draft);
+            }
+        });
+    }
+
+    fn instrument_page(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
+        card(ui, "PRESETS", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let narrow = ui.available_width() < 540.;
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .desired_width(if narrow { 112. } else { 192. })
+                        .hint_text("Find preset"),
+                );
+                let enter_pressed = preset_enter_pressed(ui);
+                let search_focused =
+                    search.has_focus() || (enter_pressed && search.lost_focus());
+                if search.changed() {
+                    self.browser_index = None;
+                }
+                describe(
+                    search,
+                    "Find preset",
+                    "Filter by name or metadata. Factory presets accept bank:, genre: and character: terms. Arrow Down/Up previews matches; Enter previews the current match.",
+                );
+                let query = self.query.trim();
+                let matches: Vec<_> = inputs
+                    .presets
+                    .iter()
+                    .filter(|p| p.matches_query(query))
+                    .collect();
+                if matches.is_empty() {
+                    ui.label(if inputs.presets.is_empty() {
+                        "No presets supplied"
+                    } else {
+                        "No matches"
+                    });
+                } else {
+                    let browse = if search_focused { preset_browse_key(ui) } else { 0 };
+                    if browse != 0 {
+                        let len = matches.len() as isize;
+                        let next = match self.browser_index {
+                            None if browse > 0 => 0,
+                            None => (len - 1) as usize,
+                            Some(index) => (index as isize + browse).rem_euclid(len) as usize,
+                        };
+                        self.browser_index = Some(next);
+                    }
+                    if search_focused && (browse != 0 || enter_pressed) {
+                        let index = self.browser_index.unwrap_or(0).min(matches.len() - 1);
+                        self.browser_index = Some(index);
+                        let preset = matches[index];
+                        self.error = draft.select(preset).err();
+                    }
+                    let title = draft.name();
+                    let picker = egui::ComboBox::from_id_salt(("preset picker", &query))
+                        .width(if narrow { 166. } else { 270. })
+                        .height(240.)
+                        .selected_text(title)
+                        .show_ui(ui, |ui| {
+                            for preset in &matches {
+                                if ui
+                                    .selectable_label(preset.name == draft.name(), &preset.name)
+                                    .clicked()
+                                {
+                                    self.error = draft.select(preset).err();
+                                    if self.error.is_none() {
+                                        self.query.clear();
+                                    }
+                                }
+                            }
+                        })
+                        .response;
+                    describe(
+                        picker,
+                        "Choose preset",
+                        "Replace the local draft with a preset.",
+                    );
+                    ui.colored_label(
+                        theme::TEXT_DIM,
+                        format!("{} / {}", matches.len(), inputs.presets.len()),
+                    );
+                }
+            });
+        });
+        self.instrument_overview(ui, draft, inputs.waveform);
+        let macros = draft.mappings(inputs.mappings).to_vec();
+        if !macros.is_empty() && ui.available_width() >= 1100. {
+            ui.columns(2, |cols| {
+                self.performance_card(&mut cols[0], draft, &macros);
+                self.macro_matrix_card(&mut cols[1], draft);
+            });
+        } else {
+            if !macros.is_empty() {
+                self.performance_card(ui, draft, &macros);
+            }
+            self.macro_matrix_card(ui, draft);
+        }
+    }
+
+    fn performance_card(&mut self, ui: &mut Ui, draft: &mut Draft, macros: &[Mapping]) {
+        card(ui, "PERFORMANCE", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for m in macros {
+                    self.mapped_control(ui, draft, &m.key, &m.label, Some(m));
+                }
+            });
+        });
+    }
+
+    fn macro_matrix_card(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        card(ui, "MACROS  /  MATRIX SOURCES", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for i in 1..=8 {
+                    self.control_sized(ui, draft, &format!("macro{i}"), &format!("Macro {i}"), 54.);
+                }
+            });
+            let routed: Vec<String> = (1..=8)
+                .filter_map(|i| {
+                    let source = format!("macro{i}");
+                    let rows = source_rows(draft, &source);
+                    (!rows.is_empty()).then(|| format!("{source} → {}", rows.join(", ")))
+                })
+                .collect();
+            if !routed.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(theme::TEXT_DIM, "Macro routing");
+                    for row in routed {
+                        ui.colored_label(LILAC, row);
+                    }
+                });
+            }
+        });
+    }
+
+    fn control(&mut self, ui: &mut Ui, draft: &mut Draft, key: &str, caption: &str) {
+        self.mapped_control(ui, draft, key, caption, None);
+    }
+
+    fn control_sized(
+        &mut self,
+        ui: &mut Ui,
+        draft: &mut Draft,
+        key: &str,
+        caption: &str,
+        diameter: f32,
+    ) {
+        self.mapped_control_sized(ui, draft, key, caption, None, Some(diameter));
+    }
+
+    fn mapped_control(
+        &mut self,
+        ui: &mut Ui,
+        draft: &mut Draft,
+        key: &str,
+        caption: &str,
+        mapping: Option<&Mapping>,
+    ) {
+        self.mapped_control_sized(ui, draft, key, caption, mapping, None);
+    }
+
+    fn mapped_control_sized(
+        &mut self,
+        ui: &mut Ui,
+        draft: &mut Draft,
+        key: &str,
+        caption: &str,
+        mapping: Option<&Mapping>,
+        diameter_override: Option<f32>,
+    ) {
+        let Some(d) = V1::get(key) else {
+            ui.colored_label(theme::WARNING, format!("Unavailable: {key}"));
+            return;
+        };
+        let label = format!("{caption} · {}", d.key);
+        // push_id creates a child UI, so the wrapping parent can't anticipate
+        // the width of its contents. Break before opening the control scope.
+        let diameter = diameter_override.unwrap_or(if mapping.is_some() { 64. } else { 68. });
+        let needed = match d.taper {
+            Taper::Linear | Taper::Log => diameter,
+            Taper::Choice(_) if !d.is_boolean() => 134.,
+            _ => 0.,
+        };
+        if ui.available_size_before_wrap().x < needed {
+            ui.end_row();
+        }
+        ui.push_id((key, caption), |ui| {
+            let current = draft.value(key).unwrap_or_default();
+            match d.taper {
+                Taper::Linear | Taper::Log => {
+                    let performance = mapping.filter(|m| m.performance_max().is_some());
+                    let performance_max = performance.and_then(Mapping::performance_max);
+                    let Some(control) = forge_control::ScalarControl::bind(draft, key) else {
+                        ui.colored_label(theme::WARNING, format!("{caption}: no route"));
+                        return;
+                    };
+                    // Knob travel is always the canonical normalized domain. Performance
+                    // mappings use their documented narrower span; patch controls use the
+                    // descriptor's full normalized wire domain, including log tapers.
+                    let mut x = if let Some(max) = performance_max {
+                        control.plain().unwrap_or_default() / f64::from(max)
+                    } else {
+                        control.normalized()
+                    }
+                    .clamp(0., 1.) as f32;
+                    let default = if let Some(max) = performance_max {
+                        (d.default / max).clamp(0., 1.)
+                    } else {
+                        forge_control::default_position(d) as f32
+                    };
+                    let unit = match d.unit {
+                        "Hz" => ParamUnit::Hz,
+                        "dB" => ParamUnit::Db,
+                        "%" => ParamUnit::Percent,
+                        _ => ParamUnit::None,
+                    };
+                    let response = ui.add(
+                        Knob::new(&mut x, 0.0..=1.0, &label)
+                            .caption(caption)
+                            .diameter(diameter)
+                            .default_value(default)
+                            .step_size(control.normalized_step() as f32)
+                            .unit(unit)
+                            .bipolar(d.min < 0.)
+                            .exact_entry_value(move |v| {
+                                if let Some(max) = performance_max {
+                                    f64::from(v) * f64::from(max)
+                                } else {
+                                    d.denormalize(f64::from(v)).unwrap_or_default()
+                                }
+                            })
+                            .exact_parser(move |text| {
+                                let wire = forge_control::parse(d, text).ok()?;
+                                if let Some(max) = performance_max {
+                                    wire.as_f64()
+                                        .and_then(|wire| d.denormalize(wire))
+                                        .map(|plain| plain / f64::from(max))
+                                } else {
+                                    forge_control::position(d, &wire)
+                                }
+                            })
+                            .format(move |v| {
+                                let wire = if let Some(max) = performance_max {
+                                    let plain = f64::from(v) * f64::from(max);
+                                    d.normalize(plain)
+                                        .map(|x| forge_control::wire(d, x))
+                                } else {
+                                    Some(forge_control::wire(d, f64::from(v)))
+                                };
+                                wire.map_or_else(|| format!("{v:.2}"), |wire| {
+                                    forge_control::readout(d, &wire)
+                                })
+                            }),
+                    );
+                    let detail = match (key, mapping.map(|m| m.label.as_str())) {
+                        ("filter1.drive", Some("Grit")) => "Grit also sets the enabled Shaper if present. Unlink to keep only filter drive.",
+                        ("filter1.drive", None) => "Editing Drive directly unlinks Grit from the Shaper.",
+                        _ => "",
+                    };
+                    if describe(response, &label, &registry_help(key, detail)).changed() {
+                        self.error = match performance {
+                            Some(m) => {
+                                let max = f64::from(m.performance_max().unwrap_or_default());
+                                draft.performance(m, f64::from(x) * max)
+                            }
+                            None => control
+                                .apply(draft, forge_control::Gesture::SetPosition(f64::from(x)))
+                                .map(|_| ()),
+                        }
+                        .err();
+                    }
+                }
+                Taper::Integer => {
+                    let mut n = current.as_u64().unwrap_or_default();
+                    let r = ui
+                        .add(egui::Slider::new(&mut n, d.min as u64..=d.max as u64).text(caption));
+                    if describe(r, &label, d.help).changed() {
+                        self.error = draft.set(key, json!(n)).err();
+                    }
+                }
+                Taper::Choice(_) if d.is_boolean() => {
+                    let mut on = current == true;
+                    let r = ui.checkbox(&mut on, caption);
+                    if describe(r, &label, d.help).changed() {
+                        self.error = draft.set(key, json!(on)).err();
+                    }
+                }
+                Taper::Choice(items) => {
+                    let rate = mapping.is_some() && key == "lfo1.sync";
+                    let items = if rate { WOBBLE_RATES } else { items };
+                    let patterned = rate && draft.patch()["set"].get("lfo1.pattern").is_some();
+                    ui.vertical(|ui| {
+                        ui.colored_label(theme::TEXT_DIM, caption);
+                        let r = egui::ComboBox::from_id_salt(key)
+                            .width(if rate { 112. } else { 134. })
+                            .selected_text(if patterned {
+                                "Pattern"
+                            } else {
+                                current.as_str().unwrap_or("—")
+                            })
+                            .show_ui(ui, |ui| {
+                                for &item in items {
+                                    if ui.selectable_label(current == item, item).clicked() {
+                                        self.error = if rate {
+                                            draft.wobble_rate(item)
+                                        } else {
+                                            draft.set(key, json!(item))
+                                        }
+                                        .err();
+                                    }
+                                }
+                            })
+                            .response;
+                        let detail = if patterned {
+                            "Choosing a fixed division clears the current rate pattern."
+                        } else {
+                            ""
+                        };
+                        describe(r, &label, &registry_help(key, detail));
+                    });
+                }
+            }
+        });
+    }
+}
+
+// Structural editors have no scalar descriptor of their own. Keep the
+// associated registry help and add the local action's consequence.
+
+fn preset_browse_key(ui: &Ui) -> isize {
+    ui.input(|input| {
+        input
+            .raw
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Key {
+                    key: egui::Key::ArrowDown,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.is_none() => Some(1),
+                egui::Event::Key {
+                    key: egui::Key::ArrowUp,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.is_none() => Some(-1),
+                _ => None,
+            })
+            .sum()
+    })
+}
+
+fn preset_enter_pressed(ui: &Ui) -> bool {
+    ui.input(|input| {
+        input.raw.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.is_none()
+            )
+        })
+    })
+}
+
+fn feedback_depth(route: &crate::vm::forge::modulation::RouteFeedback<'_>) -> String {
+    if route.depth_overridden {
+        format!("{:.2} (base {:.2})", route.depth, route.base_depth)
+    } else {
+        format!("{:.2}", route.depth)
+    }
+}
+
+fn destination_feedback(ui: &mut Ui, draft: &Draft, key: &str) {
+    let sources: Vec<String> = draft
+        .routes_to(key)
+        .iter()
+        .map(|route| {
+            let depth = feedback_depth(route);
+            if let Some(via) = route.via {
+                format!("{} via {via} depth {depth}", route.source)
+            } else {
+                format!("{} depth {depth}", route.source)
+            }
+        })
+        .collect();
+    if !sources.is_empty() {
+        ui.colored_label(LILAC, format!("{key} ← {}", sources.join(", ")));
+    }
+}
+
+fn source_rows(draft: &Draft, source: &str) -> Vec<String> {
+    let direct = draft.routes_from(source).into_iter().map(|route| {
+        (
+            route.slot,
+            format!("{} depth {}", route.destination, feedback_depth(&route)),
+        )
+    });
+    let scaled = draft.routes_via(source).into_iter().map(|route| {
+        (
+            route.slot,
+            format!(
+                "{} scaling {} depth {}",
+                route.destination,
+                route.source,
+                feedback_depth(&route)
+            ),
+        )
+    });
+    let mut rows: Vec<_> = direct.chain(scaled).collect();
+    rows.sort_by_key(|(slot, _)| *slot);
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+fn source_feedback(ui: &mut Ui, draft: &Draft, source: &str) {
+    let destinations = source_rows(draft, source);
+    if !destinations.is_empty() {
+        ui.colored_label(LILAC, format!("{source} → {}", destinations.join(", ")));
+    }
+}
+
+fn registry_help(key: &str, detail: &str) -> String {
+    match V1::get(key) {
+        Some(d) if detail.is_empty() => d.help.to_owned(),
+        Some(d) => format!("{} {detail}", d.help),
+        None => detail.to_owned(),
+    }
+}
+
+fn describe(r: egui::Response, label: &str, help: &str) -> egui::Response {
+    r.ctx.accesskit_node_builder(r.id, |node| {
+        node.set_label(label);
+        node.set_description(help);
+    });
+    if r.gained_focus() {
+        r.scroll_to_me(None);
+    }
+    r.on_hover_text(help)
+}
+
+fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    egui::Frame::new()
+        .fill(theme::PANEL)
+        .stroke(Stroke::new(1., theme::STROKE))
+        .corner_radius(9)
+        .inner_margin(13)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.colored_label(AQUA, RichText::new(title).strong());
+            body(ui);
+        });
+}
+
+fn plot_positive(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 6., theme::BG);
+    for i in 1..8 {
+        p.vline(
+            rect.left() + rect.width() * i as f32 / 8.,
+            rect.y_range(),
+            Stroke::new(1., theme::PANEL),
+        );
+    }
+    for i in 1..4 {
+        p.hline(
+            rect.x_range(),
+            rect.bottom() - rect.height() * i as f32 / 4.,
+            Stroke::new(1., theme::STROKE),
+        );
+    }
+    let n = samples.len().min(1024);
+    if n >= 2 {
+        let points: Vec<_> = (0..n)
+            .map(|i| {
+                let v = samples[i * (samples.len() - 1) / (n - 1)];
+                pos2(
+                    rect.left() + rect.width() * i as f32 / (n - 1) as f32,
+                    rect.bottom() - 5. - v.clamp(0., 1.) * (rect.height() - 10.),
+                )
+            })
+            .collect();
+        p.add(egui::Shape::line(points, Stroke::new(2., color)));
+    }
+    p.hline(
+        rect.x_range(),
+        rect.bottom() - 4.,
+        Stroke::new(1.5, theme::TEXT_DIM.gamma_multiply(0.45)),
+    );
+    response
+}
+
+fn plot(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 6., theme::BG);
+    for i in 1..16 {
+        p.vline(
+            rect.left() + rect.width() * i as f32 / 16.,
+            rect.y_range(),
+            Stroke::new(1., theme::PANEL),
+        );
+    }
+    for i in 1..4 {
+        p.hline(
+            rect.x_range(),
+            rect.top() + rect.height() * i as f32 / 4.,
+            Stroke::new(1., theme::STROKE),
+        );
+    }
+    let n = samples.len().min(2048);
+    if n >= 2 {
+        let points = (0..n)
+            .map(|i| {
+                let v = samples[i * (samples.len() - 1) / (n - 1)];
+                pos2(
+                    rect.left() + rect.width() * i as f32 / (n - 1) as f32,
+                    rect.center().y
+                        - if v.is_finite() {
+                            v.clamp(-1., 1.) * height * 0.46
+                        } else {
+                            0.
+                        },
+                )
+            })
+            .collect();
+        p.add(egui::Shape::line(points, Stroke::new(2., color)));
+    }
+    response
+}

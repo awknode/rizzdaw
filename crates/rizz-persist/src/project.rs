@@ -13,6 +13,8 @@ use crate::error::{LoadWarning, PersistError};
 use crate::mapping::{Extensions, ParamCodec, SCHEMA_VERSION, from_dto, to_dto};
 use crate::migrate::{detect_version, migrate};
 
+pub(crate) mod score_bounds;
+
 /// On-disk encoding of a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FileFormat {
@@ -87,7 +89,8 @@ pub fn to_json_bytes(
     } else {
         serde_json::to_vec(&dto)
     };
-    r.map_err(|e| PersistError::Schema(e.to_string()))
+    let bytes = r.map_err(|e| PersistError::Schema(e.to_string()))?;
+    score_bounds::for_save(bytes, doc)
 }
 
 /// Encodes a document as a `.rizz` container (compact JSON, zstd level 9).
@@ -182,7 +185,10 @@ pub fn decode_json_value(
 pub fn decode_json(bytes: &[u8], codec: &dyn ParamCodec) -> Result<LoadedProject, PersistError> {
     let root: Value =
         serde_json::from_slice(bytes).map_err(|e| PersistError::Json(e.to_string()))?;
-    decode_json_value(root, codec)
+    let checked = score_bounds::CheckedCodec::new(bytes, &root, codec)?;
+    let mut loaded = decode_json_value(root, &checked)?;
+    checked.restore(&mut loaded)?;
+    Ok(loaded)
 }
 
 /// Decodes `.rizz` container bytes (all container checks first).
@@ -203,12 +209,11 @@ pub fn decode_any(bytes: &[u8], codec: &dyn ParamCodec) -> Result<LoadedProject,
     if container::has_magic(bytes) {
         decode_rizz(bytes, codec)
     } else {
-        let trimmed = bytes
-            .iter()
-            .position(|b| !b.is_ascii_whitespace())
-            .map_or(&bytes[..0], |i| &bytes[i..]);
+        let trimmed = bytes.trim_ascii_start();
         let trimmed = trimmed.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(trimmed);
-        if trimmed.first() == Some(&b'{') {
+        // A UTF-8 marker can precede the JSON document's own whitespace.
+        // Leave that whitespace for the parser to validate.
+        if trimmed.trim_ascii_start().first() == Some(&b'{') {
             decode_json(trimmed, codec)
         } else {
             // Neither a container nor JSON: report the container check.
@@ -240,9 +245,25 @@ pub enum OpenError {
 /// # Errors
 /// [`OpenError`].
 pub fn open_project(path: &Path, codec: &dyn ParamCodec) -> Result<LoadedProject, OpenError> {
-    let bytes = std::fs::read(path).map_err(|source| OpenError::Io {
+    Ok(decode_any(&read_project(path)?, codec)?)
+}
+
+/// Decode a project and return the BLAKE3 hex digest of the same snapshot.
+/// Editors use this digest to guard subsequent saves against sibling writers.
+///
+/// # Errors
+/// [`OpenError`] as for [`open_project`].
+pub fn open_project_with_digest(
+    path: &Path,
+    codec: &dyn ParamCodec,
+) -> Result<(LoadedProject, String), OpenError> {
+    let bytes = read_project(path)?;
+    Ok((decode_any(&bytes, codec)?, blake3::hash(&bytes).to_string()))
+}
+
+fn read_project(path: &Path) -> Result<Vec<u8>, OpenError> {
+    std::fs::read(path).map_err(|source| OpenError::Io {
         path: path.display().to_string(),
         source,
-    })?;
-    Ok(decode_any(&bytes, codec)?)
+    })
 }

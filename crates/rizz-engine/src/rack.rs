@@ -5,6 +5,7 @@ use std::{f32::consts::TAU, path::Path};
 use rizz_core::TempoBpm;
 use serde::{Deserialize, Serialize};
 
+pub mod macro_lanes;
 mod rhythm;
 pub use rhythm::{Expression, Groove};
 #[cfg(test)]

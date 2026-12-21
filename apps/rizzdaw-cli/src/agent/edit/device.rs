@@ -39,7 +39,7 @@ fn parameters(slot: DeviceSlot, changes: &Value) -> Result<DeviceSlot, String> {
     Ok(slot.with_params(params))
 }
 
-pub(super) fn edit(doc: &Document, a: &Value, op: &str) -> Result<Document, String> {
+pub fn edit(doc: &Document, a: &Value, op: &str) -> Result<Document, String> {
     let track = a["track"]
         .as_str()
         .map(|s| track_index(doc, s))
@@ -70,6 +70,13 @@ pub(super) fn edit(doc: &Document, a: &Value, op: &str) -> Result<Document, Stri
         )?
     };
     let mut slot = (*slots[index]).clone();
+    // The wire enum also recognizes preserved slots from newer builds.
+    // Don't create or edit one even if the request supplies no parameters.
+    if let DeviceKind::Builtin(kind) = slot.kind()
+        && rizz_dsp::builtin_params(*kind).is_empty()
+    {
+        return Err(format!("{} is unavailable in this build", kind.type_str()));
+    }
     if let Some(enabled) = a["enabled"].as_bool() {
         slot = slot.with_enabled(enabled);
     }

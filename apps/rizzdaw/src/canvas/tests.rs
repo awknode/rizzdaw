@@ -145,6 +145,37 @@ fn add_track(s: &mut Session, name: &str) {
 }
 
 #[test]
+fn mixer_graph_counts_both_send_taps_and_blocks_duplicate_destinations() {
+    use rizz_ui::vm::mixer::{Action as Mix, ReturnKind, SendSlot};
+    let home = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = harness(home.path());
+    let (_, s) = h.state_mut().as_mut().unwrap();
+    add_track(s, "Keys");
+    let room = s.add_return(ReturnKind::Reverb).unwrap();
+    let empty = s.add_return(ReturnKind::Empty).unwrap();
+    for (index, target) in [room, empty].into_iter().enumerate() {
+        let intent = s.mixer_strips()[0]
+            .intent(Mix::Send {
+                index,
+                value: Some(SendSlot {
+                    target,
+                    db: -18.,
+                    pre: index == 1,
+                }),
+            })
+            .unwrap();
+        s.apply_mixer_intent(intent).unwrap();
+    }
+    let g = Graph::read(s).unwrap();
+    assert!(g.edges.contains(&(0, 1, Route::Copy)));
+    assert!(g.edges.contains(&(0, 2, Route::Copy)));
+    assert_eq!(g.nodes[2].kind(), "RETURN");
+    assert!(g.eligible(0, Route::Copy)[2].is_err());
+    assert!(g.eligible(0, Route::Main)[2].is_err());
+    h.run_steps(3);
+}
+
+#[test]
 fn tall_map_starts_at_first_row_reveals_last_row_and_fits_all() {
     let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     let mut h = harness(&home);

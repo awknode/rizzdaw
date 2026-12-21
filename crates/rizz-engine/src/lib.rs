@@ -9,7 +9,7 @@
 //!               handle.submit_plan(Arc::new(plan))                  // EngineCommandSink
 //!               handle.transport(TransportCmd::Play)
 //!               plan.track_mix_params(id).set(MIX_VOLUME_SLOT, -6.0) // fast path
-//! Audio thread: engine.process_block(&mut out, frames)              // only RT entry
+//! Audio thread: engine.process_block(&mut out, frames)              // shared RT path
 //! Collector:    Collector::spawn(retired)                            // drops plans
 //! ```
 //!
@@ -26,16 +26,26 @@ mod clock;
 pub mod compose;
 mod config;
 mod engine;
+pub mod forge_live;
+pub mod forge_node;
+pub mod forge_patch;
+pub mod forge_print;
+pub mod forge_score;
+pub mod forge_studio;
 pub mod freeze;
 mod handle;
 pub mod inspire;
 mod instrument;
+mod key_peak;
 pub mod mix;
+pub mod modulators;
+pub mod music;
 mod music_rack;
 mod null_io;
 mod offline;
 mod plan;
 pub mod plugin_node;
+mod prepared;
 pub mod rack;
 mod render;
 mod rt;
@@ -43,6 +53,8 @@ mod rt;
 mod scheduler;
 mod stream_source;
 mod synth;
+#[cfg(test)]
+mod tonal_warp;
 
 pub use adapters::{
     MediaBuffer, MediaProvider, NoPlugins, PluginCheckoutError, PluginDevice, PluginProvider,
@@ -52,14 +64,15 @@ pub use adapters_impl::{DspProcessorFactory, MediaCacheProvider};
 pub use clip_index::ClipLookup;
 pub use clock::{Clock, MonotonicClock};
 pub use config::EngineConfig;
-pub use engine::{Engine, EngineError, EngineParts, TRANSPORT_FADE_MS};
+pub use engine::{Engine, EngineError, EngineParts, TRANSPORT_FADE_MS, TrackMonitor};
 pub use handle::{Collector, EngineHandle, RetireQueue};
 pub use music_rack::{compile, recompile};
 pub use null_io::NullAudioIo;
-pub use offline::{OfflineRenderer, PagedRenderer};
+pub use offline::{MasterLevels, OfflineRenderer, PagedRenderer};
 pub use plan::{
     CompileIssue, CompileIssueKind, CompileReport, MASTER_MIX_PARAMS, MIX_PAN_SLOT,
     MIX_VOLUME_SLOT, NodeKind, PlanNode, RenderPlan, TRACK_MIX_PARAMS, VOLUME_FLOOR_DB,
 };
+pub use prepared::{PlaybackReceipt, PreparedPlayback, SeekError, SeekRequest};
 pub use rt::pan_gains;
 pub use stream_source::{StreamStats, StreamWorker};

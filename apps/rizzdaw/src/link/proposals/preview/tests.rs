@@ -92,7 +92,7 @@ fn preview_requires_local_intent_and_rechecks_on_every_poll() {
                 );
             }
             "reject" => {
-                review.decision = Some((id, false));
+                review.queue_test_decision(id, rizz_ui::vm::proposal::Decision::Reject);
                 review.decide(s, true);
             }
             "disconnect" => {

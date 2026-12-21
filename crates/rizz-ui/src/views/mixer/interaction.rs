@@ -2,6 +2,197 @@ use super::*;
 use egui::Event;
 use egui_kittest::{Harness, kittest::Queryable};
 
+#[test]
+fn detached_1920_bank_keeps_master_and_return_visible_at_large_size() {
+    use crate::model::TrackView;
+    use crate::vm::mixer::layout::Size;
+    use crate::vm::mixer::{Duck, SendSlot, Strip};
+    use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
+    let mut tracks = Vec::new();
+    let mut details = Vec::new();
+    let mut routes = HashMap::new();
+    for n in 1..=24 {
+        let id = TrackId::from_u128(n);
+        let name = match n {
+            1 => "Bass".into(),
+            2 => "Kick".into(),
+            3 => "Pad".into(),
+            17..=24 => format!("Return {}", n - 16),
+            _ => format!("Part {n}"),
+        };
+        let color = theme::track_color(n as usize);
+        tracks.push(MixerStripData {
+            track_id: id,
+            name: name.clone(),
+            color,
+            volume_db: 0.,
+            pan: 0.,
+            mute: false,
+            solo: false,
+            meter: StereoMeterData {
+                peak_l: 0.7 / n as f32,
+                peak_r: 0.65 / n as f32,
+                rms_l: 0.3 / n as f32,
+                rms_r: 0.25 / n as f32,
+            },
+            selected: false,
+        });
+        details.push(TrackView {
+            id,
+            name,
+            color,
+            volume_db: 0.,
+            pan: 0.,
+            mute: false,
+            solo: false,
+            clips: vec![],
+            devices: if n == 1 {
+                ["Auto Filter", "Shaper", "Squash"]
+                    .into_iter()
+                    .map(|label| crate::model::DeviceView {
+                        id: rizz_core::DeviceId::new(),
+                        kind_label: label.into(),
+                        enabled: true,
+                        params: vec![],
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
+            comps: vec![],
+            folder: None,
+        });
+        routes.insert(
+            id,
+            Route {
+                bus: if n >= 17 { Bus::Room } else { Bus::Track },
+                output: None,
+                send: None,
+                send_db: -12.,
+            },
+        );
+    }
+    let data = MixerData {
+        tracks,
+        master: MasterStripData {
+            volume_db: 0.,
+            meter: StereoMeterData::default(),
+        },
+    };
+    let mut view = MixerView {
+        routes: Some(routes),
+        ..Default::default()
+    };
+    let destinations: std::sync::Arc<[_]> = data.tracks[16..]
+        .iter()
+        .map(|t| (t.track_id, t.name.clone()))
+        .collect();
+    let sources: std::sync::Arc<[_]> = data.tracks[..16]
+        .iter()
+        .map(|t| (t.track_id, t.name.clone()))
+        .collect();
+    for t in &data.tracks[..16] {
+        let bass = t.name == "Bass";
+        view.strips.insert(
+            t.track_id,
+            Strip {
+                revision: 1,
+                track: t.track_id,
+                output: None,
+                sends: if bass {
+                    destinations
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (target, _))| SendSlot {
+                            target: *target,
+                            db: -12. - i as f32,
+                            pre: i % 2 == 0,
+                        })
+                        .collect()
+                } else {
+                    vec![]
+                },
+                duck: Duck {
+                    source: bass.then_some(data.tracks[1].track_id),
+                    amount_db: 9.,
+                    attack_ms: 1.,
+                    release_ms: 120.,
+                    muted_trigger: false,
+                },
+                keys: vec![],
+                destinations: destinations.clone(),
+                sources: sources.clone(),
+            },
+        );
+    }
+    let renderer = WgpuTestRenderer::from_render_state(create_render_state(
+        default_wgpu_setup(),
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    ));
+    let mut h = Harness::builder()
+        .with_size(vec2(1920., 1080.))
+        .with_step_dt(1.0 / 60.)
+        .with_context_setup(theme::install)
+        .renderer(renderer)
+        .build_ui_state(
+            move |ui, (view, size): &mut (MixerView, Size)| {
+                view.show_detached(ui, &data, &details, size);
+            },
+            (view, Size::Medium),
+        );
+    h.run_steps(4);
+    let master = h.get_by_label("Master volume").rect();
+    h.get_by_label("L").click();
+    h.event(Event::PointerGone);
+    h.run_steps(24);
+    assert_eq!(h.state().1, Size::Large);
+    assert_eq!(h.get_by_label("Master volume").rect(), master);
+    let first = h.get_by_label("Channel Bass").rect();
+    let pinned = h.get_by_label("Channel Return 1").rect();
+    assert_eq!(first.width(), 228.);
+    assert_eq!(pinned.width(), 228.);
+    assert!(first.right() < pinned.left() && pinned.right() < master.left());
+    assert!(master.right() < 1920. && master.bottom() < 1080.);
+    assert!(h.get_by_label("Squash").rect().bottom() < h.get_by_label("Bass pan").rect().top());
+    let frame = h.render().expect("detached mixer snapshot");
+    assert_eq!(frame.dimensions(), (1920, 1080));
+    if let Some(folder) = std::env::var_os("RIZZ_W2_CAPTURE") {
+        let folder = std::path::PathBuf::from(folder);
+        std::fs::create_dir(&folder).unwrap();
+        frame.save(folder.join("mixer-1920x1080.png")).unwrap();
+    }
+    h.get_by_label("Less").click();
+    h.run_steps(3);
+    h.get_by_label("+6").click();
+    h.run_steps(3);
+    assert!(h.get_by_label("Send 8 level").rect().bottom() < master.bottom());
+    let track_map = h.get_by_label("Track overview").rect();
+    let return_map = h.get_by_label("Return overview").rect();
+    assert!(track_map.right() < return_map.left());
+    for overview in [track_map, return_map] {
+        assert!(overview.bottom() <= 1072., "overview clipped: {overview:?}");
+        assert!(overview.top() >= first.bottom());
+    }
+    let mut click = |pos| {
+        h.event(Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            h.event(Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Default::default(),
+            });
+            h.run_steps(2);
+        }
+    };
+    click(track_map.right_center() - vec2(2., 0.));
+    h.run_steps(4);
+    assert!(h.get_by_label("Channel Part 16").rect().right() <= pinned.left());
+    assert_eq!(h.get_by_label("Channel Return 1").rect(), pinned);
+    assert_eq!(h.get_by_label("Master volume").rect(), master);
+    assert!(h.state().0.routing_edit.is_none());
+}
+
 struct Console {
     view: MixerView,
     data: MixerData,

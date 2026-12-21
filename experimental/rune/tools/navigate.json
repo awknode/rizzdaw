@@ -1,0 +1,7 @@
+[
+  {"t": 0.05, "type": "wheel", "x": 710, "y": 220, "dy": -8000},
+  {"t": 0.15, "type": "tap", "key": "tracks-down"},
+  {"t": 0.25, "type": "tap", "key": "tracks-up"},
+  {"t": 0.35, "type": "wheel", "x": 710, "y": 220, "dy": 40, "ctrl": true},
+  {"t": 0.45, "type": "wheel", "x": 710, "y": 220, "dx": -240, "dy": 0}
+]

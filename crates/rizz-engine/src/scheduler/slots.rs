@@ -16,6 +16,40 @@ pub(super) struct Slot {
     positions: Vec<Box<[i64]>>,
 }
 
+/// Staging for one additional block, including the delayed automation clocks.
+/// This never contains a processor, a graph borrow or a live parameter handle.
+pub(super) struct Input {
+    left: Box<[f32]>,
+    right: Box<[f32]>,
+    positions: Vec<Box<[i64]>>,
+}
+
+impl Input {
+    pub(super) fn prepare(slot: &Slot) -> Self {
+        Self {
+            left: slot.left.clone(),
+            right: slot.right.clone(),
+            positions: slot.positions.clone(),
+        }
+    }
+
+    pub(super) fn capture(&mut self, slot: &Slot, n: usize) {
+        self.left[..n].copy_from_slice(&slot.left[..n]);
+        self.right[..n].copy_from_slice(&slot.right[..n]);
+        for (dst, src) in self.positions.iter_mut().zip(&slot.positions) {
+            if !dst.is_empty() {
+                dst[..n].copy_from_slice(&src[..n]);
+            }
+        }
+    }
+
+    pub(super) fn install(&mut self, slot: &mut Slot) {
+        swap(&mut self.left, &mut slot.left);
+        swap(&mut self.right, &mut slot.right);
+        swap(&mut self.positions, &mut slot.positions);
+    }
+}
+
 impl Slot {
     pub(super) fn roots(plan: &RenderPlan, rt: &RtState) -> Vec<Self> {
         let mut slots = Vec::new();
@@ -88,7 +122,18 @@ impl Slot {
                 if positions.is_empty() {
                     p.process(l, r, n, &d.params);
                 } else {
-                    automation::builtin(p.as_mut(), d, &state.automation, l, r, positions.iter());
+                    automation::builtin(
+                        p.as_mut(),
+                        d,
+                        crate::modulators::inserts::Controls {
+                            scratch: &state.automation,
+                            plan: None,
+                        },
+                        l,
+                        r,
+                        positions.iter(),
+                        None,
+                    );
                 }
                 let bad = render::scrub(l, r);
                 if bad > 0 {

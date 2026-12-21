@@ -240,6 +240,119 @@ fn validate_and_info_commands() {
 }
 
 #[test]
+fn validate_distinguishes_generated_midi_from_audio_sharing_the_same_media() {
+    use rizz_core::{Passthrough, TempoBpm};
+    use serde_json::json;
+
+    let temp = TempDir::new("tempo-validation");
+    let (media, mid, _) = write_media(&temp.path, "Pattern-legacy.wav", vec![0.25; 96_000], 48_000);
+    let note = json!({"key":67,"start":3792,"duration":48,"velocity":110});
+    let recipe = |version: u32, voices: usize| {
+        Passthrough::from_json(
+            json!({"org.rizzdaw.pattern": {
+                "version":version, "instrument":"synth", "midi":{
+                    "version":1,"bars":1,"root":0,"scale":"Chromatic","step":240,
+                    "tone":"Silk","notes":vec![note.clone(); voices]
+                }
+            }})
+            .to_string(),
+        )
+    };
+    let clip = |start, length| Clip::new(ClipId::new(), mid, Ticks(start), Ticks(length)).unwrap();
+    let midi = clip(0, 3840).with_passthrough(recipe(1, 1));
+    let doc = project_with_clip("Legacy MIDI", media, mid, midi, vec![])
+        .with_tempo(TempoBpm::new(118.).unwrap());
+    let saved = save_project(&temp.path, "midi.rizz", &doc);
+    let valid = cli(&[OsStr::new("validate"), saved.as_os_str()]);
+    assert_success(&valid);
+    assert!(valid.stderr.is_empty(), "{}", stderr(&valid));
+
+    let mut track = (*doc.tracks()[0]).clone();
+    for c in [
+        clip(3840, 3840),
+        clip(7680, 3840).with_passthrough(recipe(2, 1)),
+        clip(11520, 3840).with_passthrough(recipe(1, 33)),
+        clip(15360, 4000).with_passthrough(recipe(1, 1)),
+    ] {
+        track = track.with_clip(Arc::new(c));
+    }
+    let mixed = doc.with_tracks(vec![Arc::new(track)]);
+    let saved = save_project(&temp.path, "mixed.rizz", &mixed);
+    let valid = cli(&[OsStr::new("validate"), saved.as_os_str()]);
+    assert_success(&valid);
+    // Real audio, unsupported recipe, polyphony fallback, actual overrun.
+    let warnings = stderr(&valid);
+    assert_eq!(warnings.matches("will be clamped").count(), 4, "{warnings}");
+}
+
+#[test]
+fn repeated_live_midi_does_not_spend_synth_lanes_or_hide_shared_pcm_clamps() {
+    use rizz_core::{NativeInstrumentSlot, Passthrough, TempoBpm};
+    use serde_json::json;
+
+    let temp = TempDir::new("tempo-live");
+    let (media, mid, _) = write_media(&temp.path, "Pattern.wav", vec![0.; 384_000], 48_000);
+    let mut doc = Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        "Repeated MIDI",
+        "2026-01-01T00:00:00Z",
+        "0.1.0",
+    ))
+    .with_media(Arc::new(media))
+    .with_tempo(TempoBpm::new(114.).unwrap());
+    let notes: Vec<_> = (48..80)
+        .map(|key| json!({"key":key,"start":15200,"duration":160,"velocity":110}))
+        .collect();
+    let fields = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+        "version":1,"tone":"Silk","bars":4,"step":240,"root":0,"scale":"Chromatic","notes":notes
+    }}});
+    let clip = |n: i64| Clip::new(ClipId::new(), mid, Ticks(n * 15_360), Ticks(15_360)).unwrap();
+    // 24 repeated four-bar placements: 8 simultaneous Forge tracks would
+    // wrongly exhaust all 256 synth lanes if opened with the fallback codec.
+    for _ in 0..8 {
+        let mut track = Track::new(TrackId::new(), "Live", Rgb::new(1, 2, 3))
+            .with_native_instrument(Some(NativeInstrumentSlot {
+                id: DeviceId::new(),
+                enabled: true,
+                patch_json: json!({"version":1,"set":{}}).to_string(),
+            }))
+            .with_passthrough(Passthrough::from_json(
+                json!({"org.rizzdaw.live-midi":1}).to_string(),
+            ));
+        for n in 0..3 {
+            track = track.with_clip(Arc::new(
+                clip(n).with_passthrough(Passthrough::from_json(fields.to_string())),
+            ));
+        }
+        doc = doc.with_track(Arc::new(track));
+    }
+    let mixed = Track::new(TrackId::new(), "Mixed", Rgb::new(4, 5, 6))
+        .with_clip(Arc::new(
+            clip(0).with_passthrough(Passthrough::from_json(fields.to_string())),
+        ))
+        .with_clip(Arc::new(clip(1)));
+    doc = doc.with_track(Arc::new(mixed));
+    let path = temp.path.join("mixed.rizz");
+    let dsp = rizz_engine::DspProcessorFactory::new();
+    let host = rizzdaw_cli::forge::ProjectForge::new(&path, &TestParamCodec, &dsp);
+    std::fs::write(
+        &path,
+        rizz_persist::encode_rizz(&doc, &Extensions::default(), &host).unwrap(),
+    )
+    .unwrap();
+    for cmd in ["validate", "info"] {
+        let result = cli(&[OsStr::new(cmd), path.as_os_str()]);
+        assert_success(&result);
+        let warnings = stderr(&result);
+        assert_eq!(warnings.matches("will be clamped").count(), 1, "{warnings}");
+        assert!(
+            warnings.contains("404211 but media has 384000"),
+            "{warnings}"
+        );
+    }
+}
+
+#[test]
 fn verified_paged_export_matches_resident_and_refuses_changed_input() {
     let temp = TempDir::new("paged-export");
     let project = dsp_project(&temp.path);
@@ -521,6 +634,273 @@ fn render_applies_clip_gain_and_pcm24_writes_dithered_24_bit_wav() {
     assert!(reader.samples::<i32>().count() > 0);
 }
 
+fn direct_midi_fixture(temp: &TempDir) -> serde_json::Value {
+    use rizz_engine::forge_score::LIVE_MIDI_KEY;
+    use serde_json::json;
+
+    let (media, id, _) = write_media(&temp.path, "silence.wav", vec![0.; 96_000], 48000);
+    let clip = Clip::new(ClipId::new(), id, Ticks::ZERO, Ticks(3840)).unwrap();
+    let doc = project_with_clip("marker", media, id, clip, vec![]);
+    let mut data =
+        rizz_persist::project::to_json_value(&doc, &Extensions::default(), &TestParamCodec)
+            .unwrap();
+    let track = &mut data["project"]["tracks"][0];
+    track["clips"][0]["org.rizzdaw.pattern"] = json!({
+        "version":1,"instrument":"synth","midi":{
+            "version":1,"bars":1,"tone":"Silk","root":0,"scale":"Chromatic","step":240,
+            "notes":[{"start":0,"duration":960,"key":69,"velocity":100}]
+        }
+    });
+    track[LIVE_MIDI_KEY] = json!(1);
+    track["org.rizzdaw.forge"] = json!({"version":1,"id":DeviceId::new(),"enabled":true,
+        "patch":{"version":1,"set":{"osc1.pos":0.25}}});
+    data
+}
+
+fn check_direct_rejection(temp: &TempDir, data: &serde_json::Value, reason: &str) {
+    let project = temp.path.join("broken.rizz.json");
+    let out = temp.path.join("rejected.wav");
+    let bytes = serde_json::to_vec(data).unwrap();
+    std::fs::write(&project, &bytes).unwrap();
+    let run = |verb: &str| cli(&[OsStr::new(verb), project.as_os_str()]);
+    for failed in [
+        render(&project, &out, 256, &[]),
+        run("validate"),
+        run("info"),
+    ] {
+        let message = stderr(&failed);
+        assert_eq!(failed.status.code(), Some(2), "{message}");
+        assert!(
+            message.contains("cannot verify live MIDI instrument")
+                && message.contains("fixture track")
+                && message.contains(reason),
+            "{message}"
+        );
+    }
+    for verb in ["inspect", "overview"] {
+        let output = run(verb);
+        assert_success(&output);
+        let view: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let row = &view["tracks"][0];
+        let error = row["forge_error"].as_str().unwrap();
+        assert!(
+            error.contains(reason) && error.contains("backup"),
+            "{error}"
+        );
+        assert!(row.get("forge").is_none(), "{row}");
+        assert_eq!(view["overview"]["note_count"], 1);
+    }
+    assert!(!out.exists());
+    assert_eq!(std::fs::read(&project).unwrap(), bytes);
+}
+
+#[test]
+fn direct_midi_slowdown_classifies_each_clip_even_with_shared_backing() {
+    use rizz_engine::forge_score::LIVE_MIDI_KEY;
+    use serde_json::{Value, json};
+
+    let temp = TempDir::new("direct-slowdown");
+    let path = temp.path.join("slow.rizz.json");
+    let mut data = direct_midi_fixture(&temp);
+    let project = &mut data["project"];
+    assert_eq!(project["tempo_bpm"].as_f64(), Some(120.));
+    project["tempo_bpm"] = json!(96.);
+    let mut fixed = project["tracks"][0].clone();
+    fixed["id"] = json!(TrackId::new());
+    let id = ClipId::new();
+    fixed["clips"][0]["id"] = json!(id);
+    for key in [LIVE_MIDI_KEY, "org.rizzdaw.forge"] {
+        assert!(fixed.as_object_mut().unwrap().remove(key).is_some());
+    }
+    assert!(
+        fixed["clips"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("org.rizzdaw.pattern")
+            .is_some()
+    );
+    let run = |verb: &str| {
+        let output = cli(&[OsStr::new(verb), path.as_os_str()]);
+        assert_success(&output);
+        output
+    };
+    for expected in [0, 1] {
+        if expected == 1 {
+            data["project"]["tracks"]
+                .as_array_mut()
+                .unwrap()
+                .push(fixed.clone());
+        }
+        let bytes = serde_json::to_vec(&data).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        for verb in ["validate", "info", "inspect", "overview"] {
+            let output = run(verb);
+            let messages = if matches!(verb, "inspect" | "overview") {
+                let view: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(view["overview"]["note_count"], 1);
+                assert_eq!(view["overview"]["end_ticks"], 3840);
+                assert_eq!(view["tracks"][0]["forge"]["enabled"], true);
+                view["warnings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(Value::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                stderr(&output)
+            };
+            assert_eq!(
+                messages.matches("will be clamped").count(),
+                expected,
+                "{verb}: {messages}"
+            );
+            if expected == 1 {
+                assert!(
+                    messages.contains("120000")
+                        && messages.contains("96000")
+                        && messages.contains(&id.to_string()),
+                    "{verb}: {messages}"
+                );
+            }
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn direct_midi_requires_embedded_settings_for_an_unknown_preset() {
+    use serde_json::{Value, json};
+
+    const SLOT: &str = "org.rizzdaw.forge";
+    let temp = TempDir::new("direct-preset");
+    let project = temp.path.join("live.rizz.json");
+    let mut data = direct_midi_fixture(&temp);
+    let factory = rizzdaw_cli::forge_edit::patch(None, &json!({"preset":"Ballast"})).unwrap();
+    data["project"]["tracks"][0][SLOT]["patch"] = serde_json::from_str(&factory).unwrap();
+    let play = |data: &Value, file: &str| {
+        std::fs::write(&project, data.to_string()).unwrap();
+        let output = temp.path.join(file);
+        assert_success(&render(&project, &output, 256, &[]));
+        let samples = read_float_wav(&output).1;
+        assert!(samples.iter().any(|v| v.abs() > 0.001));
+        samples
+    };
+    let reference = play(&data, "factory.wav");
+    let label = data["project"]["tracks"][0][SLOT]["patch"]
+        .get_mut("preset")
+        .unwrap();
+    assert_eq!(label.as_str(), Some("Ballast"));
+    let name = "My missing reed";
+    *label = json!(name);
+    assert_eq!(reference, play(&data, "custom.wav"));
+    for verb in ["validate", "info", "inspect", "overview"] {
+        let result = cli(&[OsStr::new(verb), project.as_os_str()]);
+        assert_success(&result);
+        if verb != "validate" {
+            let view: Value = serde_json::from_slice(&result.stdout).unwrap();
+            let row = &view["tracks"][0];
+            assert_eq!(row["forge"], data["project"]["tracks"][0][SLOT]);
+            assert!(row.get("forge_error").is_none());
+        }
+    }
+    for case in ["empty", "missing", "opaque", "invalid"] {
+        let mut broken = data.clone();
+        let row = &mut broken["project"]["tracks"][0];
+        let reason = match case {
+            "empty" => {
+                let set = row[SLOT]["patch"].get_mut("set").unwrap();
+                assert!(!set.as_object().unwrap().is_empty());
+                *set = json!({});
+                name
+            }
+            "missing" => {
+                assert!(row.as_object_mut().unwrap().remove(SLOT).is_some());
+                "Missing"
+            }
+            "opaque" => {
+                assert_eq!(row[SLOT]["version"], 1);
+                row[SLOT]["version"] = json!(2);
+                name
+            }
+            _ => {
+                assert!(row[SLOT]["patch"]["set"]["osc1.pos"].is_number());
+                row[SLOT]["patch"]["set"]["osc1.pos"] = json!("bad");
+                name
+            }
+        };
+        assert_ne!(broken, data);
+        check_direct_rejection(&temp, &broken, reason);
+    }
+    data["project"]["tracks"][0][SLOT]["patch"] = json!({"version":1,"set":{}});
+    assert_ne!(reference, play(&data, "default.wav"));
+}
+
+#[test]
+fn unmarked_opaque_forge_keeps_compatibility_playback() {
+    use rizz_engine::forge_score::LIVE_MIDI_KEY;
+    use serde_json::{Value, json};
+
+    let temp = TempDir::new("legacy-forge");
+    let mut data = direct_midi_fixture(&temp);
+    let row = &mut data["project"]["tracks"][0];
+    assert_eq!(
+        row.as_object_mut().unwrap().remove(LIVE_MIDI_KEY),
+        Some(json!(1))
+    );
+    assert!(
+        row["clips"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("org.rizzdaw.pattern")
+            .is_some()
+    );
+    let patch = row["org.rizzdaw.forge"].get_mut("patch").unwrap();
+    assert_eq!(patch["set"]["osc1.pos"], 0.25);
+    *patch = json!({"version":1,"preset":"Missing Reed","set":{}});
+    let project = temp.path.join("legacy.rizz.json");
+    std::fs::write(&project, data.to_string()).unwrap();
+    let out = temp.path.join("print.wav");
+    assert_success(&render(&project, &out, 256, &[]));
+    assert!(read_float_wav(&out).1.iter().all(|v| *v == 0.));
+    for verb in ["validate", "info", "overview"] {
+        let result = cli(&[OsStr::new(verb), project.as_os_str()]);
+        assert_success(&result);
+        if verb == "overview" {
+            let view: Value = serde_json::from_slice(&result.stdout).unwrap();
+            let track = &view["tracks"][0];
+            assert!(track.get("forge_error").is_none());
+            assert_eq!(
+                track["forge"],
+                data["project"]["tracks"][0]["org.rizzdaw.forge"]
+            );
+        }
+    }
+}
+
+#[test]
+fn render_rejects_unsupported_live_markers_before_synth_fallback() {
+    use rizz_engine::forge_score::LIVE_MIDI_KEY;
+    use serde_json::json;
+
+    let temp = TempDir::new("live-marker");
+    let data = direct_midi_fixture(&temp);
+    let project = temp.path.join("live.rizz.json");
+    let reference = temp.path.join("valid.wav");
+    std::fs::write(&project, data.to_string()).unwrap();
+    assert_success(&render(&project, &reference, 256, &[]));
+    assert!(read_float_wav(&reference).1.iter().any(|x| x.abs() > 0.001));
+    for marker in [json!(true), json!("1"), json!(1.0), json!(2), json!(null)] {
+        let mut invalid = data.clone();
+        let existing = invalid["project"]["tracks"][0]
+            .get_mut(LIVE_MIDI_KEY)
+            .unwrap();
+        assert_eq!(existing.as_u64(), Some(1));
+        *existing = marker;
+        check_direct_rejection(&temp, &invalid, "Unsupported live MIDI version");
+    }
+}
+
 #[test]
 fn render_skips_unused_revisions_but_requires_the_live_clips_backing_wav() {
     let temp = TempDir::new("revisions");
@@ -613,15 +993,15 @@ fn scan_plugins_child_protocol_and_cached_parent_scan() {
     assert_eq!(report_json["format_version"], 1);
     assert_eq!(report_json["result"]["kind"], "error");
 
-    let common = temp.path.join("common");
-    let local = temp.path.join("local");
-    std::fs::create_dir_all(&common).unwrap();
-    std::fs::create_dir_all(&local).unwrap();
+    let cache_path = temp.path.join("scan.json");
+    std::fs::write(scan_root.join("other.clap"), b"unrelated").unwrap();
     let run_scan = || {
         Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
-            .arg("scan-plugins")
-            .env("COMMONPROGRAMFILES", &common)
-            .env("LOCALAPPDATA", &local)
+            .args(["scan-plugins", "--isolated-file"])
+            .arg(&fake)
+            .arg("--cache")
+            .arg(&cache_path)
+            .env("LOCALAPPDATA", &temp.path)
             .env("CLAP_PATH", &scan_root)
             .output()
             .unwrap()
@@ -629,39 +1009,28 @@ fn scan_plugins_child_protocol_and_cached_parent_scan() {
     let first = run_scan();
     assert_success(&first);
     let first_stdout = stdout(&first);
-    // Windows does not allow child-process overrides of COMMONPROGRAMFILES,
-    // so real system VST3 plugins may appear in scan counts. Verify the cache
-    // lifecycle rather than exact totals: first scan probes everything, second
-    // scan reuses the cache without re-probing.
-    let parse = |text: &str, key: &str| -> usize {
-        text.split_whitespace()
-            .find_map(|tok| tok.strip_prefix(key)?.parse().ok())
-            .unwrap_or(0)
-    };
-    let first_files = parse(&first_stdout, "files=");
-    let first_probed = parse(&first_stdout, "probed=");
-    let first_failed = parse(&first_stdout, "failed=");
-    assert!(first_files >= 1, "{first_stdout}");
-    assert!(first_probed >= 1, "{first_stdout}");
-    assert!(first_failed >= 1, "{first_stdout}");
-    let cache_path = local
-        .join("RizzDAW")
-        .join("plugins")
-        .join("clap-cache.json");
+    assert_eq!(
+        first_stdout.lines().next().unwrap(),
+        "scan complete: files=1 probed=1 cached=0 failed=1 plugins=0"
+    );
     assert!(cache_path.is_file(), "scan cache was not written");
 
     let second = run_scan();
     assert_success(&second);
     let second_stdout = stdout(&second);
-    let second_probed = parse(&second_stdout, "probed=");
-    let second_cached = parse(&second_stdout, "cached=");
-    assert_eq!(second_probed, 0, "{second_stdout}");
-    assert!(second_cached >= 1, "{second_stdout}");
+    assert_eq!(
+        second_stdout.lines().next().unwrap(),
+        "scan complete: files=1 probed=0 cached=1 failed=1 plugins=0"
+    );
+    std::fs::write(&cache_path, b"corrupt").unwrap();
+    assert!(!run_scan().status.success());
+    assert_eq!(std::fs::read(&cache_path).unwrap(), b"corrupt");
+    assert!(!temp.path.join("RizzDAW/plugins/clap-cache.json").exists());
 }
 
 #[test]
-fn scan_plugins_preserves_gui_quarantine_without_reporting_or_retrying_it() {
-    use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ProbeOutcome, ScanCache, scan_with_cache};
+fn scan_plugins_isolated_cache_drops_foreign_entries_without_reporting_or_retrying_them() {
+    use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ScanCache};
 
     let temp = TempDir::new("shared-cache");
     let gui = temp.path.join("gui-only");
@@ -698,39 +1067,26 @@ fn scan_plugins_preserves_gui_quarantine_without_reporting_or_retrying_it() {
     std::fs::write(&stale, b"replacement").unwrap();
 
     let scan = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
-        .arg("scan-plugins")
-        .env("HOME", &temp.path)
-        .env("COMMONPROGRAMFILES", &temp.path)
+        .args(["scan-plugins", "--isolated-file"])
+        .arg(&visible)
+        .arg("--cache")
+        .arg(&cache_path)
         .env("LOCALAPPDATA", &temp.path)
-        .env("CLAP_PATH", &cli)
+        .env("CLAP_PATH", &gui)
         .output()
         .unwrap();
     assert_success(&scan);
-    let mut after = ScanCache::load(&cache_path).unwrap();
-    for path in [&locked, &pending] {
-        assert_eq!(after.entry_for_path(path), before.entry_for_path(path));
-    }
-    for path in [&removed, &changed, &stale] {
-        assert!(after.entry_for_path(path).is_none());
-    }
+    let after = ScanCache::load(&cache_path).unwrap();
+    assert_eq!(after.entries.len(), 1);
+    assert_eq!(after.entries[0].key.path, visible);
     assert!(!after.needs_probe(&FileKey::from_file(&visible).unwrap()));
     assert!(stderr(&scan).contains("visible.clap"));
     assert!(!stderr(&scan).contains("gui-only"));
     assert!(!stderr(&scan).contains("previous timeout"));
-    // System roots may contribute other failures on developer machines.
-    let failed = format!("failed={}", after.failed().count() - 2);
-    assert!(stdout(&scan).split_whitespace().any(|s| s == failed));
-
-    let summary = scan_with_cache(
-        &[locked, pending.clone()],
-        &mut after,
-        |path| {
-            assert_eq!(path, pending, "only explicit Retry can lift quarantine");
-            ProbeOutcome::Failed("retried".into())
-        },
-        |_, _, _| {},
+    assert_eq!(
+        stdout(&scan).lines().next().unwrap(),
+        "scan complete: files=1 probed=1 cached=0 failed=1 plugins=0"
     );
-    assert_eq!((summary.probed, summary.cached), (1, 1));
 }
 
 #[test]
@@ -827,16 +1183,23 @@ fn scanned_clap_gain_after_compressor_matches_half_the_dry_mix() {
         .join("debug")
         .join(format!("{DLL_PREFIX}rizz_test_plugin{DLL_SUFFIX}"));
     std::fs::copy(fixture, &plugin).unwrap();
+    let cache = dir.join("RizzDAW/plugins/clap-cache.json");
     let scan = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
-        .arg("scan-plugins")
-        .env("CLAP_PATH", dir)
-        .env("LOCALAPPDATA", dir)
-        .env_remove("COMMONPROGRAMFILES")
+        .args(["scan-plugins", "--isolated-file"])
+        .arg(&plugin)
+        .arg("--cache")
+        .arg(&cache)
         .output()
         .unwrap();
     assert_success(&scan);
-    let cache = dir.join("RizzDAW/plugins/clap-cache.json");
     let mut host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::load(&cache).unwrap());
+    assert_eq!(host.cache().entries.len(), 1);
+    let [descriptor] = host.registry().plugins() else {
+        panic!("expected one test gain")
+    };
+    assert_eq!(descriptor.name, PLUGIN_NAME);
+    assert_eq!(descriptor.id, PLUGIN_ID);
+    assert_eq!(descriptor.path, plugin);
     let instance = host.instantiate(PLUGIN_ID).unwrap();
     host.set_param(instance, PARAM_GAIN, 0.5).unwrap();
     let state = host.capture_state(instance).unwrap().unwrap();
@@ -1040,17 +1403,17 @@ fn vst3_scan_container_recall_and_worker_render() {
     let temp = TempDir::new("vst3");
     let dir = &temp.path;
     let binary = fixture();
+    let cache = dir.join("vst3.json");
     let scan = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
-        .arg("scan-plugins")
-        .env("CLAP_PATH", binary.ancestors().nth(3).unwrap())
-        .env("LOCALAPPDATA", dir)
-        .env("HOME", dir)
-        .env_remove("COMMONPROGRAMFILES")
+        .args(["scan-plugins", "--isolated-file"])
+        .arg(binary)
+        .arg("--cache")
+        .arg(&cache)
         .output()
         .unwrap();
     assert_success(&scan);
-    let cache = dir.join("RizzDAW/plugins/clap-cache.json");
     let mut host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::load(&cache).unwrap());
+    assert_eq!(host.cache().entries.len(), 1);
     assert_eq!(host.cache().trusted_instrument(SYNTH).unwrap().path, binary);
     let instance = host.instantiate(FX).unwrap();
     let mut device = host.processor_for_instance(instance, 48_000, 64).unwrap();

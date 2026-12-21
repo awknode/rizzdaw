@@ -46,6 +46,7 @@ pub(crate) fn slots(doc: &Document) -> impl Iterator<Item = &DeviceSlot> {
 pub(crate) struct Plugins {
     pub host: PluginHostService,
     cache: PathBuf,
+    isolated: Option<Vec<PathBuf>>,
     pub(crate) scanner: PathBuf,
     live: BTreeMap<Id, DeviceKind>,
     failed_restore: BTreeSet<Id>,
@@ -61,11 +62,39 @@ pub(crate) struct Plugins {
 }
 
 impl Plugins {
-    pub fn new(cache: PathBuf, scanner: PathBuf, folders: &[PathBuf]) -> Self {
-        let host = PluginHostService::new_with_clap(ScanCache::load(&cache).unwrap_or_default());
+    pub fn new(
+        directory: PathBuf,
+        scanner: PathBuf,
+        folders: &[PathBuf],
+        isolated: Option<Vec<PathBuf>>,
+    ) -> Result<Self, String> {
+        let (cache, initial) = if let Some(files) = &isolated {
+            if !directory.is_absolute() || !scanner.is_absolute() || !scanner.is_file() {
+                return Err("Expected absolute private profile and installed scanner".into());
+            }
+            Self::check_files(files)?;
+            let cache = directory.join("isolated-clap-cache.json");
+            if cache.is_symlink() {
+                return Err("Expected a private plugin cache, not a symlink".into());
+            }
+            let mut initial = ScanCache::load(&cache).map_err(|e| e.to_string())?;
+            // Restore can run before the worker publishes its results. Never
+            // register a foreign or stale descriptor, even momentarily.
+            initial.retain_paths(files);
+            initial.entries.retain(|entry| {
+                files.contains(&entry.key.path) && (entry.is_failed() || entry.is_current())
+            });
+            (cache, initial)
+        } else {
+            let cache = directory.join("clap-cache.json");
+            let initial = ScanCache::load(&cache).unwrap_or_default();
+            (cache, initial)
+        };
+        let host = PluginHostService::new_with_clap(initial);
         let mut plugins = Self {
             host,
             cache,
+            isolated,
             scanner,
             live: BTreeMap::new(),
             failed_restore: BTreeSet::new(),
@@ -79,22 +108,58 @@ impl Plugins {
             rebuild: false,
             warnings: vec![],
         };
-        plugins.scan_with(folders, ChildScanner::new(&plugins.scanner).for_startup());
-        plugins
+        let result = plugins.scan_with(folders, ChildScanner::new(&plugins.scanner).for_startup());
+        if let Err(e) = result {
+            if plugins.isolated.is_some() {
+                return Err(e);
+            }
+            plugins.warnings.push(e);
+        }
+        Ok(plugins)
+    }
+
+    fn check_files(files: &[PathBuf]) -> Result<(), String> {
+        for file in files {
+            if !file.is_absolute()
+                || file.to_str().is_none()
+                || file.extension().is_none_or(|e| e != "clap")
+                || !file.symlink_metadata().is_ok_and(|m| m.is_file())
+            {
+                return Err(format!(
+                    "Expected absolute CLAP fixture file: {}",
+                    file.display()
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub fn scan(&mut self, folders: &[PathBuf]) {
-        self.scan_with(folders, ChildScanner::new(&self.scanner));
+        if let Err(e) = self.scan_with(folders, ChildScanner::new(&self.scanner)) {
+            self.warnings.push(e);
+        }
     }
 
-    fn scan_with(&mut self, folders: &[PathBuf], scanner: ChildScanner) {
+    fn scan_with(&mut self, folders: &[PathBuf], scanner: ChildScanner) -> Result<(), String> {
         if self.host.scan_running() {
-            return;
+            return Ok(());
+        }
+        if let Some(files) = &self.isolated {
+            Self::check_files(files)?;
+            if !self.scanner.is_file() {
+                return Err("Missing isolated plugin scanner".into());
+            }
+            self.host
+                .configure_scanning(scanner, SearchPaths::new(), &self.cache);
+            return self
+                .host
+                .start_scan_in_roots(files)
+                .map_err(|e| e.to_string());
         }
         // Do not poison the failure cache if the CLI wasn't installed.
         if !self.scanner.is_file() {
             tracing::warn!("Missing plugin scanner {}", self.scanner.display());
-            return;
+            return Ok(());
         }
         self.host.configure_scanning(
             scanner,
@@ -103,9 +168,7 @@ impl Plugins {
                 .user_folders(folders),
             &self.cache,
         );
-        if let Err(e) = self.host.start_scan() {
-            self.warnings.push(e.to_string());
-        }
+        self.host.start_scan().map_err(|e| e.to_string())
     }
 
     pub fn pending(&self) -> bool {

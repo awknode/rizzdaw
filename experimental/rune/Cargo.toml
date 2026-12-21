@@ -1,0 +1,66 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "rizzdaw-rune"
+version = "0.9.2"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+# The capture worker is shared with the desktop app through #[path] modules.
+# Its journey-only synthetic input path is compiled out here, but the feature
+# must exist in this crate for the cfgs in that shared source to be well-formed.
+journey-capture = []
+
+[dependencies]
+anyhow = "1"
+cpal = { version = "=0.18.2", features = ["realtime"] }
+rtrb = "=0.4.1"
+blake3 = "=1.8.9"
+hound = "=3.5.1"
+midly = { version = "=0.5.3", default-features = false, features = ["std", "strict"] }
+midir = "=0.11.2"
+serde = { version = "=1.0.228", features = ["derive"] }
+uuid = { version = "=1.29.3", features = ["v4"] }
+png = "0.18"
+serde_json = "1"
+directories = "=6.0.0"
+rizz-core = { path = "../../crates/rizz-core" }
+rizz-engine = { path = "../../crates/rizz-engine" }
+rizz-dsp = { path = "../../crates/rizz-dsp", features = ["nl2-effects"] }
+rizz-vm = { path = "../../crates/rizz-vm", features = ["engine"] }
+rizz-media = { path = "../../crates/rizz-media" }
+rizz-persist = { path = "../../crates/rizz-persist" }
+rizz-plugin = { path = "../../crates/rizz-plugin" }
+rizz-plugin-clap = { path = "../../crates/rizz-plugin-clap" }
+rizz-audio-io = { path = "../../crates/rizz-audio-io" }
+rizzdaw-cli = { path = "../../apps/rizzdaw-cli" }
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3", default-features = false, features = [
+    "embedded-fonts", "png", "tooling", "wayland-csd-title", "x11", "native-file-dialog",
+] }
+
+# Cargo only applies patches declared by the active workspace root.
+[patch.crates-io]
+cpal = { path = "../../vendor/cpal" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
+naga = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
+winit = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
+parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
+
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+# Keep the production sinc path practical for mixed-rate demo sessions in dev.
+[profile.dev.package.rubato]
+opt-level = 2
+
+[profile.dev.package.rizz-media]
+opt-level = 2

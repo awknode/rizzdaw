@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use rizz_core::params::{ParamDesc, ParamScale, ParamUnit};
 use rizz_core::processor::{AtomicF32, ParamBlock, Processor};
 
+use crate::key::{KeyFilter, KeyedProcessor, StereoKey};
 use crate::smoother::Smoother;
 use crate::util::{DEFAULT_SAMPLE_RATE, db_to_lin, read_param};
 
@@ -77,6 +78,8 @@ pub mod idx {
     pub const MIX: usize = 6;
     /// `detector`
     pub const DETECTOR: usize = 7;
+    /// `key` (followed by `key_hp` and `key_hp_hz`)
+    pub const KEY: usize = 8;
 }
 
 const fn cont(
@@ -101,7 +104,7 @@ const fn cont(
     }
 }
 
-static PARAMS: [ParamDesc; 8] = [
+static PARAMS: [ParamDesc; 11] = [
     cont(
         "threshold_db",
         "Threshold",
@@ -176,6 +179,9 @@ static PARAMS: [ParamDesc; 8] = [
         smoothing_ms: 0.0,
         choices: &["peak", "rms"],
     },
+    crate::key::KEY,
+    crate::key::HP,
+    crate::key::HZ,
 ];
 
 /// Parameter table of [`Compressor`] (§3.3).
@@ -215,6 +221,7 @@ fn one_pole_coef(time_ms: f32, sample_rate: u32) -> f32 {
 /// once per block.
 #[derive(Debug)]
 pub struct Compressor {
+    key_filter: KeyFilter,
     sample_rate: u32,
     threshold: Smoother,
     ratio: Smoother,
@@ -247,6 +254,7 @@ impl Compressor {
     pub fn new() -> Self {
         let sm = |i: usize| Smoother::new(PARAMS[i].default, 0);
         let mut c = Self {
+            key_filter: KeyFilter::default(),
             sample_rate: DEFAULT_SAMPLE_RATE,
             threshold: sm(idx::THRESHOLD_DB),
             ratio: sm(idx::RATIO),
@@ -336,6 +344,7 @@ impl Processor for Compressor {
     }
 
     fn reset(&mut self) {
+        self.key_filter = KeyFilter::default();
         for s in self.smoothers() {
             s.reset();
         }
@@ -349,6 +358,30 @@ impl Processor for Compressor {
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], frames: usize, params: &ParamBlock) {
+        self.process_keyed(left, right, frames, params, None);
+    }
+
+    fn process_with_key(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        frames: usize,
+        params: &ParamBlock,
+        key: Option<(&[f32], &[f32])>,
+    ) {
+        self.process_keyed(left, right, frames, params, key.map(Into::into));
+    }
+}
+
+impl KeyedProcessor for Compressor {
+    fn process_keyed(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        frames: usize,
+        params: &ParamBlock,
+        key: Option<StereoKey<'_>>,
+    ) {
         let frames = frames.min(left.len()).min(right.len());
         for (i, s) in self.smoothers().into_iter().enumerate() {
             s.set_target(read_param(params, &PARAMS, i));
@@ -356,7 +389,12 @@ impl Processor for Compressor {
         let detector = Detector::from_index(read_param(params, &PARAMS, idx::DETECTOR));
         let sr = self.sample_rate;
 
-        for (l, r) in left[..frames].iter_mut().zip(right[..frames].iter_mut()) {
+        let key = self.key_filter.select(key, params, &PARAMS, idx::KEY, sr);
+        for (i, (l, r)) in left[..frames]
+            .iter_mut()
+            .zip(right[..frames].iter_mut())
+            .enumerate()
+        {
             let times_ramping = self.attack_ms.is_active() || self.release_ms.is_active();
             let thr = self.threshold.next_value();
             let ratio = self.ratio.next_value();
@@ -372,7 +410,10 @@ impl Processor for Compressor {
             }
 
             let (dl, dr) = (*l, *r);
-            let d = dl.abs().max(dr.abs());
+            let d = match key {
+                Some(key) => self.key_filter.peak(key, i, sr),
+                None => dl.abs().max(dr.abs()),
+            };
             let d = if d.is_finite() { d } else { 0.0 };
             // Peak follower: instant attack, release towards `d`.
             self.peak_env = if d >= self.peak_env {

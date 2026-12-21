@@ -37,6 +37,15 @@ impl Channel {
         }
     }
 
+    /// Routing v2 duck settings. Defaults keep the legacy duck arithmetic.
+    pub fn with_duck(patch: &Patch, map: &ConstantTempoMap, settings: super::v2::Duck) -> Self {
+        let mut channel = Self::new(patch, map);
+        if let Some(source) = patch.duck_from {
+            channel.duck = Some(Duck::from_settings(source, map.sample_rate(), settings));
+        }
+        channel
+    }
+
     /// Positions are absolute engine samples and can jump, e.g. at loop wraps.
     /// Negative positions have no timeline automation.
     pub fn process<'a>(
@@ -83,6 +92,7 @@ impl Channel {
         }
         if let (Some(new), Some(old)) = (&mut self.duck, &previous.duck)
             && new.source == old.source
+            && new.tap == old.tap
         {
             new.envelope = old.envelope;
         }
@@ -131,24 +141,60 @@ struct Duck {
     envelope: f32,
     attack: f32,
     release: f32,
+    /// Linked peak gain into the detector; 2.0 is the legacy 0.5 threshold.
+    scale: f32,
+    tap: super::v2::Tap,
 }
 
 impl Duck {
     fn new(source: TrackId, amount_db: f32, rate: u32) -> Self {
-        let coefficient = |seconds: f32| -(-1. / (seconds * rate as f32)).exp_m1();
         Self {
             source,
             amount_db,
             envelope: 0.,
-            attack: coefficient(0.006),
-            release: coefficient(0.140),
+            attack: Self::coefficient(0.006, rate),
+            release: Self::coefficient(0.140, rate),
+            scale: 2.,
+            tap: super::v2::Tap::PostFader,
         }
     }
 
+    fn from_settings(source: TrackId, rate: u32, settings: super::v2::Duck) -> Self {
+        let attack = if settings.attack_ms == 6. {
+            Self::coefficient(0.006, rate)
+        } else {
+            Self::coefficient(settings.attack_ms / 1000., rate)
+        };
+        let release = if settings.release_ms == 140. {
+            Self::coefficient(0.140, rate)
+        } else {
+            Self::coefficient(settings.release_ms / 1000., rate)
+        };
+        // Keep the historical -6 dBFS default at exactly 0.5, not 10^(-6/20).
+        let scale = if settings.full_depth_dbfs == -6. {
+            2.
+        } else {
+            10f32.powf(-settings.full_depth_dbfs / 20.)
+        };
+        Self {
+            source,
+            amount_db: settings.amount_db,
+            envelope: 0.,
+            attack,
+            release,
+            scale,
+            tap: settings.key_tap,
+        }
+    }
+
+    fn coefficient(seconds: f32, rate: u32) -> f32 {
+        -(-1. / (seconds * rate as f32)).exp_m1()
+    }
+
     fn step(&mut self, (l, r): (f32, f32)) -> f32 {
-        // Linked peak detector: a -6 dBFS key reaches full depth. Opposite
-        // polarities must not cancel. Missing keys release towards unity.
-        let target = (2. * finite(l).abs().max(finite(r).abs())).min(1.);
+        // Linked peak detector: full depth at the configured threshold.
+        // Opposite polarities must not cancel. Missing keys release to unity.
+        let target = (self.scale * finite(l).abs().max(finite(r).abs())).min(1.);
         let coeff = if target > self.envelope {
             self.attack
         } else {

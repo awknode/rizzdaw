@@ -1,0 +1,322 @@
+//! Unified-window zone layout: left browser dock, tabbed bottom slot, floating panels.
+//!
+//! Follows the Studio One / Bitwig zone model: the arrangement is always central,
+//! the bottom slot swaps between Mixer / Editor / Devices, and the browser docks
+//! left. Zones are resizable, toggleable, and persisted to `layout.json` in the
+//! app's local data directory. Panels can additionally detach into floating
+//! shared windows for dual-monitor work.
+use rizzdaw_rune::design::{Accent, Direction};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum BottomTab {
+    Editor,
+    Mixer,
+    Devices,
+}
+
+impl BottomTab {
+    pub fn name(self) -> &'static str {
+        match self {
+            BottomTab::Editor => "Editor",
+            BottomTab::Mixer => "Mixer",
+            BottomTab::Devices => "Devices",
+        }
+    }
+    pub const ALL: [BottomTab; 3] = [BottomTab::Editor, BottomTab::Mixer, BottomTab::Devices];
+}
+
+/// Serializable subset of `rune::WindowPlacement` — physical pixels plus the
+/// monitor-independent restore frame, enough to reopen a window where it was.
+/// What launching without an explicit project does. Logic Pro's "Ask" is
+/// the model for `Welcome` (the default): beginners keep the hub, power users
+/// switch to reopening their last project or a blank canvas.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartupBehavior {
+    /// Show the welcome screen over the featured demo project.
+    #[default]
+    Welcome,
+    /// Create a fresh timestamped blank project in the projects folder.
+    Blank,
+    /// Reopen the most recent project that still exists; welcome when none.
+    LastProject,
+    /// Instantiate the chosen default template.
+    Template,
+}
+
+impl StartupBehavior {
+    pub fn name(self) -> &'static str {
+        match self {
+            StartupBehavior::Welcome => "Welcome screen",
+            StartupBehavior::Blank => "Blank project",
+            StartupBehavior::LastProject => "Reopen last project",
+            StartupBehavior::Template => "Default template",
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            StartupBehavior::Welcome => StartupBehavior::Blank,
+            StartupBehavior::Blank => StartupBehavior::LastProject,
+            StartupBehavior::LastProject => StartupBehavior::Template,
+            StartupBehavior::Template => StartupBehavior::Welcome,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct SavedPlacement {
+    pub position: (i32, i32),
+    pub content_size: (u32, u32),
+    pub scale: f64,
+    pub maximized: bool,
+    pub full_screen: bool,
+    pub restore: Option<((i32, i32), (u32, u32))>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub browser_open: bool,
+    /// Browser dock width in points at scale 1.0.
+    pub browser_width: f32,
+    pub bottom_open: bool,
+    /// Legacy shared bottom height in points at scale 1.0. Files written before
+    /// per-tab heights use it as the seed for all three tabs; new sessions keep
+    /// it as a compatibility mirror of the most recently resized tab.
+    pub bottom_height: f32,
+    /// Editor-tab bottom slot height in points at scale 1.0.
+    pub bottom_height_editor: f32,
+    /// Mixer-tab bottom slot height in points at scale 1.0.
+    pub bottom_height_mixer: f32,
+    /// Devices-tab bottom slot height in points at scale 1.0.
+    pub bottom_height_devices: f32,
+    pub bottom_tab: BottomTab,
+    /// Visual direction (theme). Missing in pre-appearance-preference files,
+    /// where the historical startup default was Precision.
+    pub theme: Direction,
+    /// User-selected accent override; `None` keeps the theme's authored accent.
+    pub accent: Option<Accent>,
+    /// Interface density (UI zoom), 1.0 when unset. Persisted so a musician
+    /// sets it once per machine; missing in pre-density-preference files.
+    pub ui_zoom: Option<f32>,
+    /// Detached panels reopen on launch (positions restored too, when known).
+    pub float_mixer: bool,
+    pub float_devices: bool,
+    pub float_editor: bool,
+    pub float_browser: bool,
+    /// Last desktop placement of the main window and of each floating window.
+    pub placement_main: Option<SavedPlacement>,
+    pub placement_mixer: Option<SavedPlacement>,
+    pub placement_devices: Option<SavedPlacement>,
+    pub placement_editor: Option<SavedPlacement>,
+    pub placement_browser: Option<SavedPlacement>,
+    /// Startup behavior when no explicit project is given.
+    pub startup: StartupBehavior,
+    /// Recent-project memory (pinned entries lead; recovery artifacts never enter).
+    pub recents: crate::recents::Recents,
+    /// The quick tour has been completed or skipped; Help can always restart it.
+    pub tour_done: bool,
+    /// Template instantiated by the Template startup behavior.
+    pub default_template: String,
+    /// Remembered hardware output device id from Settings — stable across
+    /// restarts and matched first. `None` follows the system default output,
+    /// the behavior before this preference existed.
+    pub audio_device_id: Option<String>,
+    /// Remembered device display name — the fallback match when the id
+    /// changed (devices can be re-enumerated on another port).
+    pub audio_device_name: Option<String>,
+    /// Requested sample rate from the same Apply gesture; `None` uses the
+    /// device's own rate.
+    pub audio_sample_rate: Option<u32>,
+    /// Requested buffer size in frames from the same Apply gesture.
+    pub audio_buffer_size: Option<u32>,
+    /// Runtime-only: floating windows reopen once, on the first poll after launch.
+    #[serde(skip)]
+    pub floats_restored: bool,
+    /// Runtime-only: layout changed since last save; poll() flushes at most every 1.5s.
+    #[serde(skip)]
+    pub dirty: bool,
+    #[serde(skip)]
+    last_save: Option<std::time::Instant>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            browser_open: false,
+            browser_width: 320.0,
+            bottom_open: true,
+            bottom_height: 300.0,
+            bottom_height_editor: 300.0,
+            bottom_height_mixer: 300.0,
+            bottom_height_devices: 300.0,
+            bottom_tab: BottomTab::Editor,
+            theme: Direction::Precision,
+            accent: None,
+            ui_zoom: None,
+            float_mixer: false,
+            float_devices: false,
+            float_editor: false,
+            float_browser: false,
+            placement_main: None,
+            placement_mixer: None,
+            placement_devices: None,
+            placement_editor: None,
+            placement_browser: None,
+            startup: StartupBehavior::Welcome,
+            recents: crate::recents::Recents::default(),
+            tour_done: false,
+            default_template: "empty".to_string(),
+            audio_device_id: None,
+            audio_device_name: None,
+            audio_sample_rate: None,
+            audio_buffer_size: None,
+            floats_restored: false,
+            dirty: false,
+            last_save: None,
+        }
+    }
+}
+
+impl Layout {
+    pub fn load(dir: &Path) -> Self {
+        let path = dir.join("layout.json");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return Self::default();
+        };
+        let has_editor = value.get("bottom_height_editor").is_some();
+        let has_mixer = value.get("bottom_height_mixer").is_some();
+        let has_devices = value.get("bottom_height_devices").is_some();
+        let mut layout = serde_json::from_value::<Self>(value).unwrap_or_default();
+        // Versions before per-tab heights stored one shared bottom_height. Seed
+        // each missing tab from it exactly once; after the first resize all three
+        // keys are present and this migration no longer applies.
+        if !has_editor {
+            layout.bottom_height_editor = layout.bottom_height;
+        }
+        if !has_mixer {
+            layout.bottom_height_mixer = layout.bottom_height;
+        }
+        if !has_devices {
+            layout.bottom_height_devices = layout.bottom_height;
+        }
+        layout
+    }
+
+    pub fn save(&mut self, dir: &Path) {
+        if !self.dirty {
+            return;
+        }
+        if self
+            .last_save
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1500))
+        {
+            return;
+        }
+        self.dirty = false;
+        self.last_save = Some(std::time::Instant::now());
+        self.write(dir);
+    }
+
+    /// Unthrottled flush for teardown paths: a musician who closes or quits
+    /// immediately after Save As must not lose the recents update because a
+    /// routine flush happened moments earlier. The throttle exists for poll
+    /// traffic, never for the last chance to persist.
+    pub fn flush(&mut self, dir: &Path) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        self.last_save = Some(std::time::Instant::now());
+        self.write(dir);
+    }
+
+    fn write(&self, dir: &Path) {
+        let _ = std::fs::create_dir_all(dir);
+        if let Ok(text) = serde_json::to_string_pretty(self) {
+            let path = dir.join("layout.json");
+            let tmp = dir.join("layout.json.tmp");
+            if std::fs::write(&tmp, &text).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+    }
+
+    pub fn mark(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Clamp browser width in points to a sane range for the window.
+    pub fn browser_width(&self, u: f32, w: f32) -> f32 {
+        (self.browser_width * u).clamp(240.0 * u, (w * 0.45).max(240.0 * u))
+    }
+
+    /// The remembered height for one bottom tab, in points at scale 1.0.
+    pub fn bottom_tab_height(&self, tab: BottomTab) -> f32 {
+        match tab {
+            BottomTab::Editor => self.bottom_height_editor,
+            BottomTab::Mixer => self.bottom_height_mixer,
+            BottomTab::Devices => self.bottom_height_devices,
+        }
+    }
+
+    /// Remember one tab's height in points at scale 1.0. The legacy shared
+    /// field mirrors the write so older layout readers still see a plausible
+    /// height, while the per-tab fields are authoritative going forward.
+    pub fn set_bottom_tab_height(&mut self, tab: BottomTab, height: f32) {
+        match tab {
+            BottomTab::Editor => self.bottom_height_editor = height,
+            BottomTab::Mixer => self.bottom_height_mixer = height,
+            BottomTab::Devices => self.bottom_height_devices = height,
+        }
+        self.bottom_height = height;
+    }
+
+    /// Clamp the active tab's bottom height in points to a sane range for the window.
+    pub fn bottom_height(&self, u: f32, avail: f32) -> f32 {
+        (self.bottom_tab_height(self.bottom_tab) * u)
+            .clamp(150.0 * u, (avail * 0.68).max(150.0 * u))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembered_audio_output_round_trips() {
+        let mut layout = Layout::default();
+        assert!(layout.audio_device_id.is_none(), "no memory by default");
+        layout.audio_device_id = Some("{0.0.0}.guid".into());
+        layout.audio_device_name = Some("Speakers (USB DAC)".into());
+        layout.audio_sample_rate = Some(96_000);
+        layout.audio_buffer_size = Some(256);
+        let text = serde_json::to_string(&layout).unwrap();
+        let back: Layout = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.audio_device_id.as_deref(), Some("{0.0.0}.guid"));
+        assert_eq!(
+            back.audio_device_name.as_deref(),
+            Some("Speakers (USB DAC)")
+        );
+        assert_eq!(back.audio_sample_rate, Some(96_000));
+        assert_eq!(back.audio_buffer_size, Some(256));
+    }
+
+    #[test]
+    fn layout_files_without_audio_memory_still_load() {
+        // Files written before the preference existed carry no audio keys;
+        // they must load with the follow-the-default memory rather than fail.
+        let text = r#"{"browser_open":true,"startup":"welcome"}"#;
+        let layout: Layout = serde_json::from_str(text).unwrap();
+        assert!(layout.audio_device_id.is_none());
+        assert!(layout.audio_device_name.is_none());
+        assert!(layout.audio_sample_rate.is_none());
+        assert!(layout.audio_buffer_size.is_none());
+        assert!(layout.browser_open);
+    }
+}

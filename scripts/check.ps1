@@ -22,6 +22,8 @@ if ((Test-Path $cargoBin) -and -not (($env:PATH -split ';') -contains $cargoBin)
 
 $steps = @(
     @{ Name = 'fmt';        Cmd = { cargo fmt --all -- --check } },
+    @{ Name = 'perf';       Cmd = { cargo check --locked --manifest-path benches/perf/Cargo.toml } },
+    @{ Name = 'journeys';   Cmd = { cargo check --locked --manifest-path tests/journeys/Cargo.toml --features gui --tests } },
     @{ Name = 'clippy';     Cmd = { cargo clippy --workspace --all-targets -- -D warnings } },
     @{ Name = 'test';       Cmd = { cargo test --workspace } },
     @{ Name = 'test-fault'; Cmd = { cargo test -p rizz-persist --features fault-injection } },

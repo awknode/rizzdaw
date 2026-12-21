@@ -1,0 +1,600 @@
+//! Rune-only checkpoints. The active project and every earlier generation are inputs,
+//! never save targets. Open an offer through the normal guarded project transition.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::{Builder, JoinHandle};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, anyhow};
+use rizz_core::{Document, ProjectId};
+use rizz_persist::AutosavePolicy;
+
+use super::{Controller, project};
+
+// Include the exact original filename: Save As and Save Copy preserve the UUID.
+// Strip just our own strictly parsed suffix when checkpointing a recovered file.
+fn checkpoint_parts(path: &Path) -> Option<(PathBuf, ProjectId, u128)> {
+    if path.extension()? != "rizz" {
+        return None;
+    }
+    let stem = Path::new(path.file_stem()?);
+    let mut fields = stem.extension()?.to_str()?.split('_');
+    if fields.next()? != "rune" {
+        return None;
+    }
+    let id = fields.next()?.parse::<ProjectId>().ok()?;
+    let time = fields.next()?.parse().ok()?;
+    fields.next()?.parse::<ProjectId>().ok()?;
+    if fields.next().is_some() {
+        return None;
+    }
+    Some((path.with_file_name(stem.file_stem()?), id, time))
+}
+
+fn generation(path: &Path, id: ProjectId) -> Option<(PathBuf, u128)> {
+    let (owner, actual, time) = checkpoint_parts(path)?;
+    (actual == id).then_some((owner, time))
+}
+
+fn timestamp() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
+
+fn destination(source: &Path, id: ProjectId, time: u128) -> PathBuf {
+    let mut base = generation(source, id).map_or_else(|| source.to_owned(), |(base, _)| base);
+    base.as_mut_os_string()
+        .push(format!(".rune_{id}_{time}_{}.rizz", ProjectId::new()));
+    base
+}
+
+fn discover(source: &Path, original: &Document, before: u128) -> Result<Option<PathBuf>> {
+    let id = original.meta().id;
+    let (base, opened) = generation(source, id).unwrap_or_else(|| (source.to_owned(), 0));
+    let modified = fs::metadata(source)?.modified()?;
+    let mut found = Vec::new();
+    for entry in fs::read_dir(source.parent().context("missing project directory")?)? {
+        let entry = entry?;
+        let path = entry.path();
+        if let Some((owner, time)) = generation(&path, id)
+            && owner == base
+            && time > opened
+            && time <= before
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
+            && entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|m| m >= modified)
+        {
+            found.push((time, path));
+        }
+    }
+    Ok(newest_edit(found, original).map(|(_, path)| path))
+}
+
+fn newest_edit(mut found: Vec<(u128, PathBuf)>, original: &Document) -> Option<(u128, PathBuf)> {
+    found.sort_unstable();
+    // Ignore torn, unsupported or misnamed containers, not all earlier generations.
+    for (time, path) in found.into_iter().rev() {
+        if let Ok(loaded) = project::read_preserving(&path)
+            && loaded.document.meta().id == original.meta().id
+        {
+            return (loaded.document.as_ref() != original).then_some((time, path));
+        }
+    }
+    None
+}
+
+/// A verified offer, not a save target. Display the original path so projects
+/// with the same name in different folders remain distinguishable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentOffer {
+    pub source: PathBuf,
+    pub checkpoint: PathBuf,
+    pub modified: SystemTime,
+}
+
+/// Default choice for consumers that cannot display the full list. Production
+/// presents the whole disambiguated list, so this exists for the scan tests.
+#[cfg(test)]
+pub fn recent_candidate(sources: &[PathBuf]) -> Option<PathBuf> {
+    recent_offers(sources)
+        .into_iter()
+        .next()
+        .map(|x| x.checkpoint)
+}
+
+/// Call on a worker. One verified edit per recent project. Within a project
+/// the writer's monotonic generation orders checkpoints (as for `discover`);
+/// across projects use actual file mtime, generation and a stable path tie.
+/// Open the selected checkpoint through the normal guarded transition.
+pub fn recent_offers(sources: &[PathBuf]) -> Vec<RecentOffer> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let before = timestamp();
+    let mut projects = BTreeMap::new();
+    let mut dirs = BTreeSet::new();
+    for source in sources {
+        if let Some(dir) = source.parent()
+            && let Ok(meta) = fs::symlink_metadata(source)
+            && meta.is_file()
+            && let Ok(modified) = meta.modified()
+            && checkpoint_parts(source).is_none()
+        {
+            dirs.insert(dir);
+            projects.insert(source, (modified, Vec::new()));
+        }
+    }
+    // Enumerate each directory once. Do not decode projects with no plausible
+    // checkpoint or use directory order as a proxy for generation time.
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Some((owner, id, time)) = checkpoint_parts(&path)
+                && time > 0
+                && time <= before
+                && let Some((modified, found)) = projects.get_mut(&owner)
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+                && entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|m| m >= *modified)
+            {
+                found.push((id, time, path));
+            }
+        }
+    }
+    let mut ranked: Vec<_> = projects
+        .into_iter()
+        .filter_map(|(source, (_, found))| {
+            if found.is_empty() {
+                return None;
+            }
+            let original = project::read_preserving(source).ok()?.document;
+            let matching = found
+                .into_iter()
+                .filter_map(|(id, time, path)| (id == original.meta().id).then_some((time, path)))
+                .collect();
+            let (generation, checkpoint) = newest_edit(matching, &original)?;
+            let meta = fs::symlink_metadata(&checkpoint).ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            Some((
+                generation,
+                RecentOffer {
+                    source: source.clone(),
+                    checkpoint,
+                    modified: meta.modified().ok()?,
+                },
+            ))
+        })
+        .collect();
+    ranked.sort_unstable_by(|(ta, a), (tb, b)| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| tb.cmp(ta))
+            .then_with(|| a.source.cmp(&b.source))
+    });
+    ranked.into_iter().map(|(_, offer)| offer).collect()
+}
+
+type Scan = JoinHandle<Result<Option<PathBuf>>>;
+type Checkpoint = (u64, Arc<Document>);
+type Write = JoinHandle<Result<Checkpoint>>;
+
+#[derive(Default)]
+pub struct Recovery {
+    source: PathBuf,
+    scan: Option<Scan>,
+    candidate: Option<PathBuf>,
+    write: Option<Write>,
+    saved: Option<Checkpoint>,
+    since: Option<Instant>,
+    last_time: u128,
+}
+
+impl Recovery {
+    // Undo can restore the same Arc after an in-place save has made the
+    // earlier checkpoint too old for discovery. Only coalesce within a revision.
+    fn checkpointed(&self, ctl: &Controller) -> bool {
+        self.saved.as_ref().is_some_and(|(revision, doc)| {
+            *revision == ctl.document_revision() && Arc::ptr_eq(doc, ctl.project())
+        })
+    }
+
+    pub fn next_wake(&self) -> Option<std::time::Duration> {
+        if self.write.is_some() || self.scan.is_some() {
+            return Some(std::time::Duration::from_millis(150));
+        }
+        self.since
+            .map(|t| AutosavePolicy::DEFAULT_INTERVAL.saturating_sub(t.elapsed()))
+    }
+    fn bind(&mut self, ctl: &Controller) -> Result<()> {
+        if self.source != ctl.source() {
+            // A detached writer still owns the old source and snapshot. Its result
+            // must never mark a new Save As destination as checkpointed.
+            let source = ctl.source().to_owned();
+            let doc = ctl.project().clone();
+            let cutoff = timestamp();
+            *self = Self {
+                source: source.clone(),
+                last_time: generation(&source, doc.meta().id)
+                    .map_or(cutoff, |(_, t)| t.max(cutoff)),
+                ..Self::default()
+            };
+            self.scan = Some(
+                Builder::new()
+                    .name("rune-discover".into())
+                    .spawn(move || discover(&source, &doc, cutoff))?,
+            );
+        }
+        Ok(())
+    }
+
+    /// Poll from the UI timer, including during stopped transport. A returned
+    /// notice means a new offer or a failure; the offer persists until dismissed.
+    pub fn tick(&mut self, ctl: &Controller) -> Option<String> {
+        match self.poll(ctl, Instant::now()) {
+            Ok(true) => Some("Rune recovery snapshot available".into()),
+            Ok(false) => None,
+            Err(e) => Some(format!("Recovery: {e:#}")),
+        }
+    }
+
+    fn poll(&mut self, ctl: &Controller, now: Instant) -> Result<bool> {
+        self.bind(ctl)?;
+        if let Some(worker) = self.write.take_if(|w| w.is_finished()) {
+            self.saved = Some(
+                worker
+                    .join()
+                    .map_err(|_| anyhow!("snapshot worker failed"))??,
+            );
+        }
+        if ctl.plugin_changes_pending()
+            || !ctl.undo_stack().is_dirty()
+            || ctl.undo_stack().in_gesture()
+            || self.checkpointed(ctl)
+        {
+            self.since = None;
+        } else if now.duration_since(*self.since.get_or_insert(now))
+            >= AutosavePolicy::DEFAULT_INTERVAL
+            && self.write.is_none()
+        {
+            self.since = Some(now);
+            self.snapshot(ctl)?;
+        }
+        if let Some(worker) = self.scan.take_if(|w| w.is_finished()) {
+            self.candidate = worker
+                .join()
+                .map_err(|_| anyhow!("discovery worker failed"))??;
+            return Ok(self.candidate.is_some());
+        }
+        Ok(false)
+    }
+
+    pub fn candidate(&self) -> Option<&Path> {
+        self.candidate.as_deref()
+    }
+
+    /// Hide this session's offer only. Never unlink a path from discovery.
+    pub fn dismiss(&mut self) {
+        self.scan = None;
+        self.candidate = None;
+    }
+
+    /// Request an immediate checkpoint. False means clean, unchanged or busy.
+    /// Completion/error is polled by `tick`; even a successful write is not Save As.
+    pub fn snapshot(&mut self, ctl: &Controller) -> Result<bool> {
+        self.bind(ctl)?;
+        if !ctl.undo_stack().is_dirty() || self.write.is_some() || self.checkpointed(ctl) {
+            return Ok(false);
+        }
+        let source = self.source.clone();
+        let revision = ctl.document_revision();
+        let doc = ctl.project().clone();
+        // Keep this exact generation alive across further edits or shutdown.
+        let drums = super::drums::pending(&doc)?;
+        let extensions = ctl.extensions().clone();
+        self.last_time = timestamp().max(
+            self.last_time
+                .checked_add(1)
+                .context("snapshot time overflow")?,
+        );
+        let target = destination(&source, doc.meta().id, self.last_time);
+        self.write = Some(
+            Builder::new()
+                .name("rune-checkpoint".into())
+                .spawn(move || {
+                    drums.publish()?;
+                    project::publish(&source, &target, &doc, &extensions)?;
+                    Ok((revision, doc))
+                })?,
+        );
+        self.since = Some(Instant::now());
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Result<Self> {
+            let dir = std::env::temp_dir().join(format!("rune-recovery-{}", ProjectId::new()));
+            fs::create_dir(&dir)?;
+            Ok(Self(dir))
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn settle(state: &mut Recovery, ctl: &Controller) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            state.poll(ctl, Instant::now())?;
+            if state.scan.is_none() && state.write.is_none() {
+                return Ok(());
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn checkpoint_pins_old_beat_while_collected_copy_tracks_the_next_edit() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("Session.rizz"))?;
+        let original = fs::read(&source)?;
+        let mut ctl = Controller::open(&source, true)?;
+        let beat = ctl.add_drum_track()?;
+        ctl.set_drum_step(beat, 0, 0, 55)?;
+        let mut state = Recovery::default();
+        assert!(state.snapshot(&ctl)?);
+        ctl.set_drum_step(beat, 0, 0, 91)?;
+        settle(&mut state, &ctl)?;
+        let mut scan = Recovery::default();
+        settle(&mut scan, &ctl)?;
+        let checkpoint = Controller::open(scan.candidate().unwrap(), true)?;
+        assert_eq!(checkpoint.drum_rack(beat)?.pads[0].steps[0], 55);
+        let copy = Controller::open(ctl.collect_copy(&folder.0)?, true)?;
+        assert_eq!(copy.drum_rack(beat)?.pads[0].steps[0], 91);
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.drum_rack(beat)?.pads[0].steps[0], 55);
+        assert_eq!(fs::read(source)?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn dirty_interval_coalesces_and_save_as_scopes_offers() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("take.a.rizz"))?;
+        let mut ctl = Controller::open(&source, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let mut state = Recovery::default();
+        assert!(!state.snapshot(&ctl)?);
+        settle(&mut state, &ctl)?;
+        ctl.set_pan(track, 0.25)?;
+        let start = Instant::now();
+        state.poll(&ctl, start)?;
+        state.poll(&ctl, start + Duration::from_secs(119))?;
+        assert!(state.write.is_none());
+        state.poll(&ctl, start + Duration::from_secs(120))?;
+        assert!(state.write.is_some());
+        assert!(!state.snapshot(&ctl)?);
+        settle(&mut state, &ctl)?;
+        assert!(ctl.undo_stack().is_dirty());
+        assert!(!state.snapshot(&ctl)?);
+        assert!(ctl.undo()?);
+        assert!(!state.snapshot(&ctl)?);
+        assert_eq!(fs::read_dir(&folder.0)?.count(), 2);
+        let mut reopened = Recovery::default();
+        settle(&mut reopened, &ctl)?;
+        let offer = reopened.candidate().unwrap().to_owned();
+        ctl.save_as(&folder.0.join("take.b.rizz"))?;
+        settle(&mut reopened, &ctl)?;
+        assert!(reopened.candidate().is_none());
+        assert!(offer.exists());
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(any(unix, windows))]
+    fn undo_after_in_place_save_refreshes_an_older_checkpoint() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("Session.rizz"))?;
+        let mut ctl = Controller::open_preserving(&source, true)?;
+        let mut target = crate::controller::save::SaveTarget::adopt(&ctl)?;
+        let mut state = Recovery::default();
+        settle(&mut state, &ctl)?;
+        ctl.set_tempo(150.)?;
+        let take = ctl.project().clone();
+        assert!(state.snapshot(&ctl)?);
+        settle(&mut state, &ctl)?;
+        let sources = std::slice::from_ref(&source);
+        let old = recent_candidate(sources).unwrap();
+
+        ctl.set_tempo(177.)?;
+        target.save(&mut ctl)?;
+        // Force distinct mtimes even on a coarse filesystem.
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&old)?
+            .set_modified(fs::metadata(&source)?.modified()? - Duration::from_secs(60))?;
+        assert!(recent_candidate(sources).is_none());
+        assert!(ctl.undo()? && ctl.undo_stack().is_dirty());
+        assert!(Arc::ptr_eq(&take, ctl.project()));
+        let now = Instant::now();
+        state.poll(&ctl, now)?;
+        state.poll(&ctl, now + Duration::from_secs(120))?;
+        settle(&mut state, &ctl)?;
+
+        let fresh = recent_candidate(sources).context("undo missing from recovery")?;
+        assert_ne!(fresh, old);
+        assert_eq!(project::load(&fresh)?.document.tempo().get(), 150.);
+        assert_eq!(project::load(&source)?.document.tempo().get(), 177.);
+        assert!(!state.snapshot(&ctl)?);
+        Ok(())
+    }
+
+    #[test]
+    fn newest_file_wins_across_projects_even_with_reversed_names_and_generations() -> Result<()> {
+        let folder = Folder::new()?;
+        let mut pairs = Vec::new();
+        for (name, bpm) in [("Alpha.rizz", 91.), ("Zeta.rizz", 177.)] {
+            let source = Controller::create(&folder.0.join(name))?;
+            let mut ctl = Controller::open(&source, true)?;
+            let mut state = Recovery::default();
+            settle(&mut state, &ctl)?;
+            ctl.set_tempo(bpm)?;
+            assert!(state.snapshot(&ctl)?);
+            settle(&mut state, &ctl)?;
+            let offer = recent_offers(std::slice::from_ref(&source)).pop().unwrap();
+            pairs.push((source, offer.checkpoint, bpm));
+        }
+        let now = SystemTime::now();
+        let hour = Duration::from_secs(3600);
+        let set_time = |path: &Path, time| {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .set_modified(time)
+        };
+        for (source, _, _) in &pairs {
+            set_time(source, now - hour * 3)?;
+        }
+        for newest in [0, 1] {
+            set_time(&pairs[1 - newest].1, now - hour * 2)?;
+            set_time(&pairs[newest].1, now)?;
+            for first in [0, 1] {
+                let entries = [
+                    pairs[first].0.clone(),
+                    pairs[1 - first].0.clone(),
+                    pairs[first].0.clone(),
+                ];
+                let offers = recent_offers(&entries);
+                assert_eq!(offers.len(), 2);
+                for (offer, i) in offers.iter().zip([newest, 1 - newest]) {
+                    assert_eq!(offer.source, pairs[i].0);
+                    assert_eq!(offer.checkpoint, pairs[i].1);
+                    assert_eq!(
+                        project::load(&offer.checkpoint)?.document.tempo().get(),
+                        pairs[i].2
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recent_offer_is_the_newest_verified_edit_not_the_first_directory_entry() -> Result<()> {
+        let a = Folder::new()?;
+        let b = Folder::new()?;
+        let source = Controller::create(&a.0.join("Mix.v1.rizz"))?;
+        let other = Controller::create(&b.0.join("Mix.v1.rizz"))?;
+        let original = fs::read(&source)?;
+        let mut ctl = Controller::open(&source, true)?;
+        let id = ctl.project().meta().id;
+        let mut state = Recovery::default();
+        settle(&mut state, &ctl)?;
+        ctl.set_tempo(150.)?;
+        assert!(state.snapshot(&ctl)?);
+        settle(&mut state, &ctl)?;
+        let old = recent_candidate(std::slice::from_ref(&source)).unwrap();
+        let mut second = Controller::open(&other, true)?;
+        let mut second_state = Recovery::default();
+        settle(&mut second_state, &second)?;
+        second.set_tempo(165.)?;
+        assert!(second_state.snapshot(&second)?);
+        settle(&mut second_state, &second)?;
+        state.last_time = state.last_time.max(second_state.last_time);
+        ctl.set_tempo(177.)?;
+        assert!(state.snapshot(&ctl)?);
+        settle(&mut state, &ctl)?;
+        let latest = discover(&source, &project::load(&source)?.document, u128::MAX)?.unwrap();
+        assert_ne!(old, latest);
+        let saved = fs::read(&latest)?;
+        fs::write(destination(&source, id, state.last_time + 1), b"torn")?;
+        fs::copy(&other, destination(&source, id, state.last_time + 2))?;
+        fs::copy(&latest, destination(&source, id, u128::MAX))?;
+        fs::create_dir(destination(&source, id, state.last_time + 3))?;
+        fs::copy(&latest, a.0.join("Mix.v1.rizz.rune_invalid.rizz"))?;
+        fs::copy(
+            &latest,
+            destination(&a.0.join("No.rizz"), id, state.last_time + 4),
+        )?;
+        for entries in [[source.clone(), other.clone()], [other, source.clone()]] {
+            let offer = recent_candidate(&entries).unwrap();
+            assert_eq!(offer, latest);
+            assert_eq!(project::load(&offer)?.document.tempo().get(), 177.);
+        }
+        assert_eq!(fs::read(&latest)?, saved);
+        assert_eq!(fs::read(&source)?, original);
+        // A later valid checkpoint equal to the saved document suppresses
+        // earlier edits; never resurrect a reverted take.
+        fs::copy(&source, destination(&source, id, state.last_time + 5))?;
+        assert_eq!(recent_candidate(&[source]), None);
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_recovery_preserves_input_snapshots_and_external_media() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("mix.rizz"))?;
+        let original = fs::read(&source)?;
+        let mut ctl = Controller::open(&source, true)?;
+        let id = ctl.project().meta().id;
+        let track = ctl.project().tracks()[0].id();
+        let wav = folder.0.join("break.wav");
+        fs::write(
+            &wav,
+            include_bytes!("../../../../examples/afterglow/break.wav"),
+        )?;
+        ctl.import_audio(&wav, track, 0)?;
+        let mut state = Recovery::default();
+        assert!(state.snapshot(&ctl)?);
+        ctl.set_pan(track, 0.75)?;
+        settle(&mut state, &ctl)?;
+        let base = project::load(&source)?.document;
+        let first = discover(&source, &base, u128::MAX)?.unwrap();
+        let bytes = fs::read(&first)?;
+        let mut recovered = Controller::open(&first, true)?;
+        assert_ne!(recovered.project().tracks()[0].pan(), 0.75);
+        let media = recovered.project().tracks()[0].clips()[0].media();
+        assert_eq!(recovered.native_audio(media).unwrap().frames(), 192_000);
+        settle(&mut state, &recovered)?;
+        assert!(state.candidate().is_none());
+        recovered.set_pan(track, -0.5)?;
+        assert!(state.snapshot(&recovered)?);
+        settle(&mut state, &recovered)?;
+        let second = discover(&source, &base, u128::MAX)?.unwrap();
+        assert_ne!(first, second);
+        assert_eq!(project::load(&second)?.document.tracks()[0].pan(), -0.5);
+        assert!(recovered.save_copy_to(&first).is_err());
+        assert!(ctl.save_copy_to(&second).is_err());
+        fs::write(destination(&source, id, state.last_time + 1), b"broken")?;
+        Controller::create(&destination(&source, id, state.last_time + 2))?;
+        assert_eq!(discover(&source, &base, u128::MAX)?, Some(second.clone()));
+        state.dismiss();
+        assert!(second.exists());
+        assert_eq!(fs::read(first)?, bytes);
+        assert_eq!(fs::read(source)?, original);
+        Ok(())
+    }
+}

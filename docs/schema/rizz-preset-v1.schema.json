@@ -8,7 +8,7 @@
   "properties": {
     "rizz": { "const": "preset" },
     "schema_version": { "const": 1 },
-    "device_type": { "enum": ["builtin.gain_pan", "builtin.filter", "builtin.compressor", "builtin.equalizer", "builtin.reverb", "builtin.delay", "builtin.chorus", "builtin.flanger", "builtin.phaser", "builtin.saturation", "builtin.distortion", "builtin.multiband", "builtin.gate", "builtin.de_esser", "builtin.limiter", "builtin.imager", "clap"] },
+    "device_type": { "enum": ["builtin.gain_pan", "builtin.filter", "builtin.compressor", "builtin.equalizer", "builtin.reverb", "builtin.delay", "builtin.chorus", "builtin.flanger", "builtin.phaser", "builtin.saturation", "builtin.distortion", "builtin.multiband", "builtin.gate", "builtin.de_esser", "builtin.limiter", "builtin.imager", "builtin.squash", "builtin.shaper", "builtin.crush", "builtin.auto_filter", "builtin.pump", "builtin.freq_shift", "builtin.transient", "builtin.formant", "clap"] },
     "plugin_id": { "type": "string" },
     "name": { "type": "string" },
     "params": {

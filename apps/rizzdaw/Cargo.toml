@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Deterministic input for the standalone recording journeys only.
+journey-capture = []
+
 [dependencies]
 rizzdaw-cli = { path = "../rizzdaw-cli" }
 rizz-core.workspace = true
@@ -22,6 +26,7 @@ rizz-persist.workspace = true
 rizz-plugin.workspace = true
 rizz-plugin-clap.workspace = true
 rizz-ui.workspace = true
+rizz-vm = { workspace = true, features = ["engine"] }
 eframe = { workspace = true, features = ["wgpu", "accesskit", "x11", "wayland"] }
 egui.workspace = true
 serde.workspace = true

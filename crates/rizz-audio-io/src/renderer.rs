@@ -12,6 +12,11 @@ pub const ENGINE_CHANNELS: usize = 2;
 /// [`AudioRenderer::prepare`] is called from a non-real-time thread while no
 /// `process` call can run, and may allocate.
 pub trait AudioRenderer: Send + 'static {
+    /// The bridge is about to switch drivers, including device↔Null or
+    /// reconnects at the same format. Called exclusively, off the callback,
+    /// before any new driver can consume commands from the previous one.
+    fn driver_changed(&mut self) {}
+
     /// Prepares for blocks of at most `max_block` frames at `sample_rate` Hz.
     /// Called before the first `process` call and whenever the stream format
     /// changes (R-IO-03).

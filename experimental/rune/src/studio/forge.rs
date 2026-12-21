@@ -1,0 +1,1060 @@
+//! Forge instrument pedal. Patch gestures edit one bound VM draft until Apply.
+//! Rack macros remain direct controller commands outside the patch editor.
+
+#[path = "forge/adsr.rs"]
+mod adsr;
+#[path = "forge/audition.rs"]
+pub(crate) mod audition;
+#[path = "forge/cohesive.rs"]
+mod cohesive;
+#[path = "forge/controls.rs"]
+mod controls;
+
+pub(crate) fn cancel_entry(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    let key = s.forge.controls.entry.as_ref().map(|(key, _)| *key);
+    if let Some(key) = key
+        && controls::cancel_entry(s)
+    {
+        let surface = if s.forge.playable { "play" } else { "deep" };
+        dock::focus(s, tx, format!("forge-{surface}-{key}"));
+        return true;
+    }
+    false
+}
+#[path = "forge/dock.rs"]
+mod dock;
+#[path = "forge/editor.rs"]
+mod editor;
+#[path = "forge/fresponse.rs"]
+mod fresponse;
+#[path = "forge/keybed.rs"]
+pub(crate) mod keybed;
+#[path = "forge/lfosection.rs"]
+mod lfosection;
+#[path = "forge/macstrip.rs"]
+mod macstrip;
+#[path = "forge/matrix.rs"]
+mod matrix;
+#[path = "forge/osection.rs"]
+mod osection;
+#[path = "forge/picker.rs"]
+pub(crate) mod picker;
+#[path = "forge/playable.rs"]
+pub(crate) mod playable;
+#[cfg(test)]
+#[path = "forge/playable_journey.rs"]
+mod playable_journey;
+#[path = "forge/viz.rs"]
+mod viz;
+#[path = "forge/vsection.rs"]
+mod vsection;
+use editor::edit;
+pub(super) use editor::{replace_view, select_for_editor};
+
+use std::rc::Rc;
+
+use rizz_core::TrackId;
+use rizzdaw_rune::controller::forge::{self as model, ForgeEdit, ForgeEditPoll};
+use rizzdaw_rune::design::{CAPTION, Direction, LABEL, NUMBER, SECTION, Tokens};
+use rune::{Color, El, Phase, col, el, row, spacer, text};
+
+use super::{
+    Studio,
+    art::Style,
+    fx::{self, PedalColors},
+};
+
+pub struct State {
+    pub open: bool,
+    editor: Option<editor::Editor>,
+    controls: controls::State,
+    dock_cursor: Option<String>,
+    cutoff_draft: Option<(TrackId, f32)>,
+    macro_draft: Option<(TrackId, usize, f32)>,
+    /// View choice for an open editor session: the playable performance
+    /// surface when true, the deep patch editor when false.
+    playable: bool,
+    /// Preset picker overlay for the playable surface. Session-bound: it is
+    /// dropped in poll the moment no editor session exists.
+    pub(crate) picker: Option<picker::Picker>,
+    /// Armed replacement confirmation: a browser preset choice that would
+    /// discard the dirty custom draft, modal until the musician decides.
+    pub(crate) replace: Option<editor::Replace>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            open: true,
+            editor: None,
+            controls: Default::default(),
+            dock_cursor: None,
+            cutoff_draft: None,
+            macro_draft: None,
+            playable: false,
+            picker: None,
+            replace: None,
+        }
+    }
+}
+
+pub(super) fn editing(s: &Studio) -> bool {
+    s.forge.editor.is_some()
+}
+
+pub(super) fn stop_audition(s: &mut Studio) {
+    if let Some(editor) = &mut s.forge.editor {
+        editor.audition.set_enabled(false);
+    }
+}
+/// A prepared monitor instrument is installed for the open session: live
+/// input can sound at any moment independent of the transport, so meter
+/// telemetry and repaint cadence must treat the engine as audible.
+pub(super) fn monitor_live(s: &Studio) -> bool {
+    crate::typing::ready(s)
+}
+
+pub(super) fn pending(s: &Studio) -> bool {
+    s.song.ctl.forge_edit_active()
+        || s.forge.editor.as_ref().is_some_and(editor::Editor::dirty)
+        || control_edit_active(s)
+}
+
+fn control_edit_active(s: &Studio) -> bool {
+    let controls = &s.forge.controls;
+    editing(s)
+        && (controls.entry.is_some()
+            || controls.transaction.is_some()
+            || controls.env_drag.is_some()
+            || controls.filter_drag.is_some())
+}
+
+/// Adding a track changes the document revision and selects the new track.
+/// Don't invalidate a draft, including text that hasn't reached the patch yet.
+pub(super) fn can_add_track(s: &mut Studio) -> bool {
+    let reason = if s.song.ctl.forge_edit_active() {
+        "Wait for the Forge print to finish before adding a track"
+    } else if control_edit_active(s) {
+        "Finish or cancel the Forge control edit before adding a track"
+    } else if pending(s) {
+        "Apply or cancel the Forge draft before adding a track"
+    } else {
+        return true;
+    };
+    if editing(s) {
+        reveal(s);
+    }
+    s.notice = reason.into();
+    false
+}
+
+/// Called only after a guarded, synchronous addition actually succeeded.
+pub(super) fn track_added(s: &mut Studio) {
+    crate::typing::cancel(s);
+    s.forge = State {
+        open: s.forge.open,
+        ..Default::default()
+    };
+}
+
+pub(super) fn reveal(s: &mut Studio) {
+    s.forge.open = true;
+    s.switch(crate::Page::Devices);
+}
+
+/// Capture/verification entry: open the patch editor on the first track with
+/// an enabled native instrument, mirroring the pedal's "Edit patch" press.
+pub(super) fn open_first_editor(s: &mut Studio) {
+    reveal(s);
+    let found = s.song.doc().tracks().iter().find_map(|track| {
+        let slot = track.native_instrument()?;
+        (slot.enabled && !rizz_engine::freeze::is_frozen(track)).then(|| rizz_vm::forge::Target {
+            track: track.id(),
+            slot: slot.id,
+            revision: s.song.ctl.document_revision(),
+        })
+    });
+    if let Some(target) = found {
+        editor::open(s, target, None);
+    }
+}
+
+/// Capture/verification entry: open the deep editor on the first forge track
+/// with the given sound-page group selected.
+fn open_first_editor_group(s: &mut Studio, group: usize) {
+    open_first_editor(s);
+    if s.forge.editor.is_some() {
+        s.forge.controls.group = group;
+    }
+}
+
+/// Capture/verification entry: cohesive ENV1 ADSR section.
+pub(super) fn open_first_editor_env1(s: &mut Studio) {
+    open_first_editor_group(s, 5);
+}
+
+/// Capture/verification entry: cohesive voice section with corrected
+/// zero-base modulated glide eligibility.
+pub(super) fn open_first_editor_voice(s: &mut Studio) {
+    open_first_editor_group(s, 0);
+    if let Some(e) = s.forge.editor.as_mut() {
+        // Canonical corrected state for capture: base glide at zero with a
+        // constant route able to raise it, so the trigger/type lanes read
+        // active through modulation eligibility and the status says so.
+        let _ = e.draft.set_plain("glide.time", 0.);
+        let _ = e.draft.route(
+            2,
+            Some(
+                serde_json::json!({"slot":2,"source":"constant","dest":"glide.time","depth":0.35}),
+            ),
+        );
+    }
+}
+
+/// Capture/verification entry: cohesive performance macro strip with seeded
+/// matrix topology so source, via and unmapped lane states all render.
+pub(super) fn open_first_editor_macros(s: &mut Studio) {
+    open_first_editor_group(s, 16);
+    if let Some(e) = s.forge.editor.as_mut() {
+        let _ = e.draft.route(
+            1,
+            Some(
+                serde_json::json!({"slot":1,"source":"macro1","dest":"filter1.cutoff","depth":0.4}),
+            ),
+        );
+        let _ = e.draft.route(
+            2,
+            Some(serde_json::json!({"slot":2,"source":"macro1","dest":"osc1.pos","depth":-0.2})),
+        );
+        let _ = e.draft.route(
+            3,
+            Some(serde_json::json!({"slot":3,"source":"macro2","via":"env1","dest":"filter1.cutoff","depth":0.5})),
+        );
+        let _ = e.draft.route(
+            4,
+            Some(serde_json::json!({"slot":4,"source":"lfo1","via":"macro2","dest":"osc1.pos","depth":0.5})),
+        );
+    }
+}
+
+/// Capture/verification entry: cohesive ENV2 section with the independent
+/// target selector, an enabled scoped reset and assigned-route rows — the
+/// capture seeds edits and matrix topology so every chrome row is visible.
+pub(super) fn open_first_editor_env2(s: &mut Studio) {
+    open_first_editor_group(s, 6);
+    if let Some(e) = s.forge.editor.as_mut() {
+        let _ = e.draft.set_plain("env2.decay", 1.4);
+        let _ = e.draft.set_plain("env2.sustain", 0.55);
+        let _ = e.draft.route(
+            2,
+            Some(serde_json::json!({"slot":2,"source":"env2","dest":"osc1.pos","depth":0.35})),
+        );
+        let _ = e.draft.route(
+            3,
+            Some(serde_json::json!({"slot":3,"source":"lfo1","via":"env2","dest":"filter1.cutoff","depth":-0.25})),
+        );
+        let _ = e.draft.set_plain("matrix.2.depth", -0.5);
+    }
+}
+
+/// Capture/verification entry: cohesive filter 1 response section.
+pub(super) fn open_first_editor_filter1(s: &mut Studio) {
+    open_first_editor_group(s, 3);
+}
+
+/// Capture/verification entry: cohesive modulation matrix page.
+pub(super) fn open_first_editor_matrix(s: &mut Studio) {
+    open_first_editor(s);
+    if let Some(e) = s.forge.editor.as_mut() {
+        e.page = editor::Page::Matrix;
+    }
+}
+
+/// Capture/verification entry: open the deep editor on the Osc 1 group.
+pub(super) fn open_first_editor_osc1(s: &mut Studio) {
+    open_first_editor_group(s, 1);
+}
+
+/// Capture/verification entry: open the deep editor on the LFO 1 group.
+pub(super) fn open_first_editor_lfo1(s: &mut Studio) {
+    open_first_editor_group(s, 8);
+}
+
+/// Capture/verification entry: open the playable surface with the preset
+/// picker overlay on the first forge track.
+pub(super) fn open_first_picker(s: &mut Studio) {
+    open_first_playable(s);
+    if s.forge.editor.is_some() && s.forge.picker.is_none() {
+        s.forge.picker = Some(picker::Picker::open());
+    }
+}
+
+/// Capture/verification entry: open the playable surface on the first track
+/// with an enabled native instrument, mirroring the pedal's "Play" press.
+pub(super) fn open_first_playable(s: &mut Studio) {
+    reveal(s);
+    let found = s.song.doc().tracks().iter().find_map(|track| {
+        let slot = track.native_instrument()?;
+        (slot.enabled && !rizz_engine::freeze::is_frozen(track)).then(|| rizz_vm::forge::Target {
+            track: track.id(),
+            slot: slot.id,
+            revision: s.song.ctl.document_revision(),
+        })
+    });
+    if let Some(target) = found {
+        if let Some(index) = s
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .position(|t| t.id() == target.track)
+        {
+            s.select_track(index);
+        }
+        playable::open(s, target);
+    }
+}
+
+fn colors() -> PedalColors {
+    let enclosure = Color::srgb(0x252049);
+    PedalColors {
+        enclosure,
+        edge: enclosure.mix(Color::BLACK, 0.48),
+        accent: Color::srgb(0x9d8cff),
+        ink: Color::srgb(0xf2edff),
+        metal: Color::srgb(0xa9adb8),
+    }
+}
+
+fn descriptor(key: &str) -> &'static rizz_dsp::forge::params::Descriptor {
+    rizz_dsp::forge::params::DESCRIPTORS
+        .iter()
+        .find(|d| d.key == key)
+        .unwrap_or(&rizz_dsp::forge::params::DESCRIPTORS[0])
+}
+
+fn cutoff_readout(normalized: f32) -> String {
+    let desc = descriptor("filter1.cutoff");
+    let hz = desc.denormalize(f64::from(normalized)).unwrap_or(1000.0);
+    if hz >= 1000.0 {
+        format!("{:.2} kHz", hz / 1000.0)
+    } else {
+        format!("{hz:.0} Hz")
+    }
+}
+
+fn shell(label: &str, readout: String, face: El, width: f32, ink: Color) -> El {
+    col()
+        .items_center()
+        .justify_center()
+        .w(width)
+        .gap(2.0)
+        .child(text(label.to_owned()).font(CAPTION).color(ink).max_lines(1))
+        .child(face)
+        .child(text(readout).font(NUMBER).color(ink).max_lines(1))
+}
+
+type DraftCallback = Rc<dyn Fn(&mut Studio, Option<f32>)>;
+type CommitCallback = Rc<dyn Fn(&mut Studio, f32)>;
+
+struct ControlSpec {
+    t: Tokens,
+    colors: PedalColors,
+    key: String,
+    label: String,
+    size: f32,
+    value: f32,
+    reset: f32,
+    enabled: bool,
+    draft: DraftCallback,
+    commit: CommitCallback,
+}
+
+fn normalized_control(spec: ControlSpec) -> El {
+    let ControlSpec {
+        t,
+        colors,
+        key,
+        label,
+        size,
+        value,
+        reset,
+        enabled,
+        draft,
+        commit,
+    } = spec;
+    let control = fx::knob_face(size, value, colors, enabled, None)
+        .key(key)
+        .role("slider")
+        .label(label.clone())
+        .range_value(f64::from(value), 0.0, 1.0)
+        .a11y_value(format!("{:.0}%", value * 100.0))
+        .help(format!(
+            "{label}. Drag vertically or use focused arrows or wheel. Shift for fine changes."
+        ));
+    if !enabled {
+        return control.disabled(true);
+    }
+    let step_commit = commit.clone();
+    let limit_commit = commit.clone();
+    let set_commit = commit.clone();
+    let reset_commit = commit.clone();
+    let wheel_commit = commit.clone();
+    let drag_commit = commit.clone();
+    control
+        .focusable(true)
+        .focus_ring(2., 1., t.text)
+        .on_step(move |s: &mut Studio, delta, _| {
+            let next = (value + delta as f32 / 100.0).clamp(0.0, 1.0);
+            if next != value {
+                step_commit(s, next);
+            }
+        })
+        .on_step_limit(move |s: &mut Studio, end, _| {
+            limit_commit(s, if end { 1.0 } else { 0.0 });
+        })
+        .on_set_value(move |s: &mut Studio, v, _| {
+            if v.is_finite() {
+                set_commit(s, (v as f32).clamp(0.0, 1.0));
+            }
+        })
+        .on_double_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+            if reset != value {
+                reset_commit(s, reset);
+            }
+            tx.instant();
+        })
+        .on_wheel(move |s: &mut Studio, wheel, tx| {
+            if wheel.cancelled || wheel.momentum || wheel.mods.cmd || wheel.mods.alt {
+                return true;
+            }
+            let ticks = -wheel
+                .ticks
+                .unwrap_or_else(|| wheel.unrouted_dy.unwrap_or(wheel.dy) / 40.0);
+            if ticks == 0.0 || !ticks.is_finite() {
+                return false;
+            }
+            let amount = ticks / if wheel.mods.shift { 1000.0 } else { 100.0 };
+            let next = (value + amount).clamp(0.0, 1.0);
+            if next != value {
+                wheel_commit(s, next);
+                tx.instant();
+            }
+            true
+        })
+        .on_drag(move |s: &mut Studio, d, tx| {
+            if d.phase == Phase::Down {
+                d.data = value;
+                draft(s, Some(value));
+                return;
+            }
+            if d.cancelled() {
+                draft(s, None);
+                return;
+            }
+            let dominant = if d.dx.abs() > d.dy.abs() { d.dx } else { -d.dy };
+            let fine = if d.press_mods().shift { 10.0 } else { 1.0 };
+            let next = (d.data + dominant / (180.0 * fine)).clamp(0.0, 1.0);
+            if d.phase == Phase::Up {
+                draft(s, None);
+                if next != value {
+                    drag_commit(s, next);
+                }
+            } else {
+                draft(s, Some(next));
+                tx.instant();
+            }
+        })
+}
+
+fn footswitch(
+    t: Tokens,
+    colors: PedalColors,
+    track: TrackId,
+    enabled: bool,
+    audible_live: bool,
+    movable: bool,
+    compact: bool,
+) -> El {
+    let (w, h) = if compact { (60.0, 32.0) } else { (76.0, 44.0) };
+    let led = el()
+        .size(
+            if compact { 8.0 } else { 10.0 },
+            if compact { 8.0 } else { 10.0 },
+        )
+        .radius(if compact { 4.0 } else { 5.0 })
+        .fill(if enabled {
+            colors.accent
+        } else {
+            fx::dark(colors.edge, 0.30)
+        })
+        .shadow(
+            0.0,
+            if enabled { 13.0 } else { 0.0 },
+            colors.accent.alpha(if enabled { 0.82 } else { 0.0 }),
+        );
+    let cap = if compact { 19.0 } else { 26.0 };
+    let switch = el()
+        .key("forge-enabled")
+        .role("switch")
+        .label(if enabled {
+            "Forge enabled"
+        } else {
+            "Forge compatibility print"
+        })
+        .checked(enabled)
+        .size(w, h)
+        .center()
+        .radius(9.0)
+        .fill(Color::BLACK.alpha(0.36))
+        .border(1.2, colors.edge)
+        .shadow(2.0, 6.0, Color::BLACK.alpha(0.38))
+        .child(
+            el().size(cap, cap)
+                .radius(cap / 2.0)
+                .fill(if enabled {
+                    fx::light(colors.metal, 0.10)
+                } else {
+                    fx::dark(colors.metal, 0.30)
+                })
+                .gradient(fx::light(colors.metal, 0.34), fx::dark(colors.metal, 0.42))
+                .border(1.0, Color::BLACK.alpha(0.58))
+                .shadow(1.0, 3.0, Color::BLACK.alpha(0.45)),
+        );
+    let switch = if movable {
+        switch
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2., 1., t.text)
+            .hover_border(colors.ink)
+            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                s.run(|c| c.set_forge_enabled(track, !enabled));
+                tx.instant();
+            })
+    } else {
+        switch.disabled(true)
+    };
+    row().center_y().gap(8.0).child(led).child(switch).child(
+        text(if audible_live { "LIVE" } else { "PRINT" })
+            .font(CAPTION)
+            .color(colors.ink),
+    )
+}
+
+fn empty_panel(t: Tokens, w: f32, h: f32, message: &'static str) -> El {
+    el().size(w, h)
+        .fill(t.panel)
+        .radius(t.panel_radius)
+        .center()
+        .child(text(message).font(SECTION).color(t.secondary))
+}
+
+pub fn view(s: &Studio, w: f32, h: f32) -> El {
+    let t = match s.style {
+        Style::Precision => Direction::Precision,
+        Style::Instrument => Direction::Instrument,
+        Style::Minimal => Direction::Technical,
+    }
+    .tokens();
+    if let Some(editor) = &s.forge.editor {
+        return if s.forge.playable {
+            playable::view(s, editor, t, w, h)
+        } else {
+            editor::view(s, editor, t, w, h)
+        };
+    }
+    let Some(track) = s.song.doc().tracks().get(s.track) else {
+        return empty_panel(t, w, h, "Select a track");
+    };
+    let slot = match model::read_forge_slot(track) {
+        Ok(Some(slot)) => slot,
+        Ok(None) => return empty_panel(t, w, h, "No Forge instrument on this track"),
+        Err(_error) => {
+            return empty_panel(t, w, h, "Unsupported Forge instrument · original preserved");
+        }
+    };
+    // A tall floating window can still have a narrow inspector beside the
+    // browser and pedalboard. The macro bank needs 593 pt at full size.
+    let compact = h < 480.0 || w < 660.;
+    let colors = colors();
+    let locked = rizz_engine::freeze::is_frozen(track);
+    let busy = s.song.ctl.forge_edit_active();
+    let track_id = track.id();
+    let panel = el().size(w, h).fill(t.panel).radius(t.panel_radius);
+    let inset = if compact { 6.0 } else { 10.0 };
+    let pedal_w = (w - 2.0 * inset)
+        .max(1.0)
+        .min(if compact { 980.0 } else { 900.0 });
+    let pedal_h = (h - 2.0 * inset).clamp(1.0, 640.0);
+    let pedal_x = (w - pedal_w) / 2.0;
+    let pedal_y = (h - pedal_h) / 2.0;
+    let header_h = if compact { 30.0 } else { 38.0 };
+    let footer_h = if compact { 34.0 } else { 44.0 };
+    let editable = slot.enabled && !slot.opaque && !locked && !busy && !s.lost;
+    let target = rizz_vm::forge::Target {
+        track: track_id,
+        slot: slot.id,
+        revision: s.song.ctl.document_revision(),
+    };
+    let edit_patch = fx::button(
+        t,
+        "forge-edit",
+        "Edit patch",
+        82.,
+        false,
+        editable,
+        move |s| editor::open(s, target, None),
+    )
+    .press_on_return()
+    .h(24.);
+    let play_button = fx::button(t, "forge-play", "Play", 48., false, editable, move |s| {
+        playable::open(s, target)
+    })
+    .press_on_return()
+    .help("Open the playable performance surface: seven shared controls, presets, audition.")
+    .h(24.);
+    let switch = footswitch(
+        t,
+        colors,
+        track_id,
+        slot.enabled,
+        slot.enabled && !slot.opaque,
+        !locked && !busy,
+        compact,
+    );
+    // A single compact row needs 78 + 12 + 8×48 + 7×3 points. Split the
+    // bank before shrinking the knobs; labels and hit areas keep their size.
+    let split = pedal_w < 524.;
+    let stacked = split && pedal_w < 320.;
+    let minimum_h = if stacked {
+        352.
+    } else if split {
+        244.
+    } else {
+        192.
+    };
+    if pedal_w < 278. || pedal_h < minimum_h {
+        // At minimum dock height only one row is visible. Do not create
+        // offscreen knobs that still intercept tabs, arrows and wheel input.
+        if w < 92. || h < 32. {
+            return empty_panel(t, w, h, "Enlarge Devices");
+        }
+        let mut strip = row()
+            .key("forge-pedal")
+            .role("group")
+            .label("Forge synthesizer instrument")
+            .size(w, h)
+            .padding(4.)
+            .center_y()
+            .justify_center()
+            .gap(8.)
+            .fill(colors.enclosure)
+            .radius(8.)
+            .child(play_button)
+            .child(edit_patch);
+        if w >= 304. && !matches!(s.page, crate::Page::Devices) {
+            strip = strip.child(
+                fx::button(t, "forge-show-rack", "Macros", 62., false, true, reveal)
+                    .press_on_return()
+                    .label("Open full Devices for Forge macros")
+                    .h(24.),
+            );
+        }
+        if w >= 232. && h >= 40. {
+            strip = strip.child(switch);
+        }
+        return strip;
+    }
+
+    let preset = model::instrument_name(track)
+        .or_else(|| model::patch_preset(&slot.patch_json))
+        .unwrap_or_else(|| "Custom patch".into());
+    let live_midi = model::live_midi(track);
+    let state = if busy {
+        ("Rendering verified print…", t.warning)
+    } else if slot.opaque {
+        ("Compatibility print / unverified source", t.warning)
+    } else if live_midi && slot.enabled {
+        ("Live MIDI", colors.accent)
+    } else if live_midi {
+        ("Live MIDI / Forge bypassed", t.warning)
+    } else if slot.enabled {
+        ("Live Forge / verified print", colors.accent)
+    } else {
+        ("Compatibility print / Forge bypassed", t.warning)
+    };
+    let mut header = row()
+        .h(header_h)
+        .center_y()
+        .gap(if compact { 6.0 } else { 10.0 })
+        .child(
+            text("RIZZ")
+                .font(CAPTION)
+                .color(colors.ink.mix(colors.enclosure, 0.25)),
+        )
+        .child(
+            text("FORGE")
+                .font(SECTION)
+                .color(if slot.enabled { colors.ink } else { t.warning }),
+        )
+        .child(spacer());
+    if pedal_w >= 700. {
+        header = header
+            .child(
+                text(preset.clone())
+                    .font(LABEL)
+                    .color(colors.accent)
+                    .min_w(0.)
+                    .truncate()
+                    .help_when_truncated(preset),
+            )
+            .child(text(state.0).font(CAPTION).color(state.1).max_lines(1));
+    }
+    let header = header.child(play_button).child(edit_patch).child(
+        fx::button(
+            t,
+            "forge-open-inserts",
+            "Inserts",
+            if compact { 54.0 } else { 64.0 },
+            false,
+            true,
+            |s| {
+                s.forge.open = false;
+            },
+        )
+        .press_on_return()
+        .h(24.0),
+    );
+
+    let base_cutoff =
+        model::patch_control(&slot.patch_json, "filter1.cutoff").unwrap_or_else(|| {
+            descriptor("filter1.cutoff")
+                .normalize(1000.0)
+                .unwrap_or(0.5)
+        }) as f32;
+    let cutoff = s
+        .forge
+        .cutoff_draft
+        .filter(|(id, _)| *id == track_id)
+        .map_or(base_cutoff, |(_, value)| value);
+    let cutoff_commit = Rc::new(move |s: &mut Studio, value: f32| {
+        editor::open(s, target, Some(value));
+    });
+    let cutoff_draft = Rc::new(move |s: &mut Studio, value: Option<f32>| {
+        s.forge.cutoff_draft = value.map(|v| (track_id, v));
+    });
+    let cutoff_reset = descriptor("filter1.cutoff")
+        .normalize(1000.0)
+        .unwrap_or(0.5) as f32;
+    let hero = shell(
+        "CUTOFF",
+        cutoff_readout(cutoff),
+        normalized_control(ControlSpec {
+            t,
+            colors,
+            key: "forge-cutoff".into(),
+            label: "Forge filter cutoff".into(),
+            size: if compact { 58.0 } else { 104.0 },
+            value: cutoff,
+            reset: cutoff_reset,
+            enabled: editable,
+            draft: cutoff_draft,
+            commit: cutoff_commit,
+        }),
+        if compact { 78.0 } else { 132.0 },
+        colors.ink,
+    );
+
+    let rack = model::forge_rack(track).ok().flatten();
+    let macro_row = || {
+        row()
+            .center_y()
+            .justify_center()
+            .gap(if compact { 3.0 } else { 7.0 })
+    };
+    let mut macros = macro_row();
+    let mut first_row = None;
+    for index in 0..8 {
+        if split && index == 4 {
+            first_row = Some(macros);
+            macros = macro_row();
+        }
+        let (label, base, mapped) =
+            rack.as_ref()
+                .map_or((format!("M{}", index + 1), 0.0, false), |rack| {
+                    (
+                        rack.labels[index].clone(),
+                        rack.macros[index],
+                        rack.mapped[index],
+                    )
+                });
+        let value = s
+            .forge
+            .macro_draft
+            .filter(|(id, macro_index, _)| *id == track_id && *macro_index == index)
+            .map_or(base, |(_, _, value)| value);
+        let commit = Rc::new(move |s: &mut Studio, value: f32| {
+            s.run(|c| c.start_forge_edit(track_id, ForgeEdit::SetMacro { index, value }));
+        });
+        let draft = Rc::new(move |s: &mut Studio, value: Option<f32>| {
+            s.forge.macro_draft = value.map(|v| (track_id, index, v));
+        });
+        let max_label = if compact { 6 } else { 8 };
+        let short = if label.len() > max_label {
+            format!("M{}", index + 1)
+        } else {
+            label.clone()
+        };
+        macros = macros.child(shell(
+            &short,
+            if mapped {
+                format!("{:.0}%", value * 100.0)
+            } else {
+                "—".into()
+            },
+            normalized_control(ControlSpec {
+                t,
+                colors,
+                key: format!("forge-macro-{}", index + 1),
+                label: if label.is_empty() {
+                    format!("Forge macro {}", index + 1)
+                } else {
+                    format!("Forge macro {label}")
+                },
+                size: if compact { 31.0 } else { 45.0 },
+                value,
+                reset: 0.0,
+                enabled: editable && mapped,
+                draft,
+                commit,
+            }),
+            if compact { 48.0 } else { 68.0 },
+            if mapped {
+                colors.ink
+            } else {
+                colors.ink.alpha(0.34)
+            },
+        ));
+    }
+
+    let macros = match first_row {
+        Some(first) => col().items_center().gap(4.).child(first).child(macros),
+        None => macros,
+    };
+    let content = if compact && !stacked {
+        row()
+            .center_y()
+            .justify_center()
+            .gap(12.0)
+            .child(hero)
+            .child(macros)
+            .grow(1.0)
+            .min_h(0.0)
+    } else {
+        col()
+            .items_center()
+            .justify_center()
+            .gap(12.0)
+            .child(hero)
+            .child(macros)
+            .grow(1.0)
+            .min_h(0.0)
+    };
+
+    let source = if live_midi {
+        format!("Track: {}", track.name())
+    } else if track.clips().len() == 1 {
+        track.clips()[0].name().to_owned()
+    } else {
+        "No single compatibility print".into()
+    };
+    let mut footer = row().h(footer_h).center_y().gap(8.0).child(
+        text(if live_midi {
+            "MIDI SOURCE"
+        } else if slot.enabled && !slot.opaque {
+            "LIVE SOURCE"
+        } else {
+            "PRINT SOURCE"
+        })
+        .font(CAPTION)
+        .color(if slot.enabled && !slot.opaque {
+            colors.accent
+        } else {
+            t.warning
+        }),
+    );
+    if pedal_w >= 700. {
+        footer = footer
+            .child(
+                text(source.clone())
+                    .font(CAPTION)
+                    .color(colors.ink.mix(colors.enclosure, 0.20))
+                    .min_w(0.)
+                    .truncate()
+                    .help_when_truncated(source),
+            )
+            .child(spacer())
+            .child(
+                text(if locked || slot.opaque {
+                    "PRINT ONLY"
+                } else if busy {
+                    "PRINTING"
+                } else if !slot.enabled {
+                    "FORGE BYPASSED"
+                } else if !editable {
+                    "EDITING UNAVAILABLE"
+                } else {
+                    "APPLY PATCH / DIRECT MACROS"
+                })
+                .font(CAPTION)
+                .color(colors.ink.mix(colors.enclosure, 0.25)),
+            );
+    } else {
+        footer = footer.child(spacer());
+    }
+    let footer = footer.child(switch);
+
+    let pedal = col()
+        .key("forge-pedal")
+        .role("group")
+        .label("Forge synthesizer instrument")
+        .size(pedal_w, pedal_h)
+        .padding(if compact { 8.0 } else { 14.0 })
+        .gap(if compact { 3.0 } else { 8.0 })
+        .fill(colors.enclosure)
+        .gradient(
+            fx::light(colors.enclosure, 0.07),
+            fx::dark(colors.enclosure, 0.38),
+        )
+        .radius(if compact { 14.0 } else { 20.0 })
+        .border(1.4, colors.edge)
+        .shadow(7.0, 22.0, Color::BLACK.alpha(0.48))
+        .clip_rounded(if compact { 14.0 } else { 20.0 })
+        .child(header)
+        .child(content)
+        .child(footer)
+        .child(fx::screw(7.0, 7.0, colors))
+        .child(fx::screw(pedal_w - 15.0, 7.0, colors))
+        .child(fx::screw(7.0, pedal_h - 15.0, colors))
+        .child(fx::screw(pedal_w - 15.0, pedal_h - 15.0, colors));
+    panel.child(pedal.absolute(pedal_x, pedal_y))
+}
+
+pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    // Visualization tables build off-thread; reap them here so the plot
+    // appears without a user gesture, and keep the frames worker-fed.
+    let mut viz_landed = false;
+    if let Some(e) = &mut s.forge.editor {
+        let group = viz::viz_group(s.forge.controls.group).unwrap_or("");
+        viz_landed = viz::maintain(&mut e.viz, &e.draft, group);
+        viz_landed |= viz::reap(&mut e.viz);
+    }
+    if s.forge.editor.as_ref().is_some_and(|e| e.viz.waiting()) {
+        tx.wake_after(std::time::Duration::from_millis(16));
+    }
+    if viz_landed {
+        // Frame tables land off-thread: nothing in the element inputs carries
+        // them, so the memoized strip would keep its placeholder forever
+        // without an explicit invalidation — the same failure class as the
+        // welcome scan repaint.
+        tx.invalidate_memos_by_prefix("forge-viz");
+    }
+    // The picker is session-bound state: no session, no overlay. While it
+    // lives, the shared query machine mirrors the host text field.
+    if s.forge.editor.is_none() {
+        s.forge.picker = None;
+    }
+    picker::maintain(s);
+    // A session whose document moved on must never keep playing: the draft
+    // it previews no longer exists in the arrangement. Stopping here covers
+    // every view and every input path; the buttons gate on top of this
+    // backstop.
+    let stale_playing = s
+        .forge
+        .editor
+        .as_ref()
+        .is_some_and(|e| !e.current(s) && e.audition.enabled());
+    if stale_playing && let Some(e) = &mut s.forge.editor {
+        e.audition.set_enabled(false);
+    }
+    // Currency is computed before the mutable session borrow: once the
+    // document moves on, the patch compare calls loaded is no longer loaded,
+    // so the inspection must end even though the draft itself never changed.
+    let editor_current = s.forge.editor.as_ref().is_some_and(|e| e.current(s));
+    if let Some(e) = &mut s.forge.editor {
+        // Compare sync runs before anything that reads the session: a newer
+        // edit or a reopened revision makes the draft authoritative again.
+        // Target errors cannot occur — the machine binds this session's own
+        // draft — but a failure must never stall the poll.
+        let _ = e.compare.sync(&e.draft);
+        if !editor_current && e.compare.comparing() {
+            let _ = e.compare.restore(&e.draft);
+        }
+        // Entering or restoring inspection does not bump the draft's edit
+        // revision, yet the inspected patch flips; the compare revision joins
+        // the render key so the audition hears exactly what the surface shows.
+        let revision = e
+            .draft
+            .edit_revision()
+            .wrapping_add(e.compare.compare_revision() << 32);
+        let draft = &e.draft;
+        let compare = &mut e.compare;
+        let audition = &mut e.audition;
+        // The worker input is the whole validated canonical patch through
+        // DraftPreview, never the Apply request body: that payload uses JSON
+        // null deletions for inherited rate patterns and can misrender a
+        // perfectly valid draft. 64 KiB bounded, owned, immutable. Compare
+        // preview returns the draft patch outside inspection, so this one
+        // path serves both phases.
+        let body = || {
+            compare
+                .preview(draft)
+                .ok()
+                .and_then(|preview| preview.to_bounded_json().ok())
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+        };
+        if audition.maintain(body, revision) {
+            tx.wake_after(std::time::Duration::from_millis(32));
+        }
+    }
+    let viz = viz_landed;
+    let printed = match s.song.ctl.poll_forge_edit() {
+        ForgeEditPoll::None => false,
+        ForgeEditPoll::Running => {
+            tx.wake_after(std::time::Duration::from_millis(16));
+            false
+        }
+        ForgeEditPoll::Finished(Ok(done)) => {
+            let submitted = s.forge.editor.as_ref().is_some_and(|e| e.submitted);
+            editor::finished(s, Some(done.track));
+            let lane = s
+                .song
+                .doc()
+                .tracks()
+                .iter()
+                .position(|track| track.id() == done.track);
+            s.song.reindex();
+            if let Some(lane) = lane {
+                s.select_clip(lane, 0);
+            }
+            s.forge.open = true;
+            if submitted && !editing(s) {
+                tx.focus("forge-edit", true);
+            }
+            s.notice = format!("{} / verified print ready", done.label);
+            s.pending = 6;
+            true
+        }
+        ForgeEditPoll::Finished(Err(error)) => {
+            let submitted = s.forge.editor.as_ref().is_some_and(|e| e.submitted);
+            editor::finished(s, None);
+            if submitted {
+                dock::focus(s, tx, editor::retry_key(s));
+            }
+            s.notice = error;
+            s.pending = 6;
+            true
+        }
+    };
+    printed || viz
+}

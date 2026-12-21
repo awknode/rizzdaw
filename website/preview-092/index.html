@@ -3,8 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Make music with RizzDAW, a free, open-source workstation. Download 0.9.0 for Windows, listen to Gravity and explore Forge in the upcoming Studio 0.9.2.">
-  <title>RizzDAW · Free, open-source music production</title>
+  <meta name="description" content="Download RizzDAW Studio 0.9.2 for Windows, hear Gravity and write your first song with Forge. Free and open source, with Linux builds from source.">
+  <meta property="og:title" content="RizzDAW Studio 0.9.2 · Make music with Forge">
+  <meta property="og:image" content="https://daw.rizz.click/shots/approved_night_market_arrangement_mix.png">
+  <title>RizzDAW Studio 0.9.2 · Free, open-source music production</title>
   <link rel="icon" href="../mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="preview.css">
 </head>
@@ -24,27 +26,27 @@
   <main id="main">
     <div class="hero">
       <div class="wrap">
-        <p class="label">RizzDAW · Inside the upcoming Studio 0.9.2</p>
+        <p class="label">RizzDAW Studio 0.9.2 · Free and open source</p>
         <h1>One note.<br><span>Three pulses.</span></h1>
         <p class="intro">RizzDAW is a free, open-source music workstation. Draw a bass line, play it through a Forge synth and build a beat around it. Swap the sound without rewriting the notes, then export the mix and individual tracks as WAV files.</p>
         <div class="actions">
-          <a class="button" href="#get">Get 0.9.0 for Windows <span aria-hidden="true">↓</span></a>
+          <a class="button" href="https://github.com/mojomast/rizzdaw/releases/download/v0.9.2/rizzdaw-0.9.2-windows-x64.zip">Download 0.9.2 for Windows <span aria-hidden="true">↓</span></a>
           <a class="button secondary" href="#listen">Listen to Gravity</a>
         </div>
-        <p class="note">Available now: <a href="classic.html">0.9.0 Classic</a>. The screenshots, Forge exercise and <a href="tutorial.html">Paper Satellites tutorial</a> show Studio 0.9.2, coming soon.</p>
+        <p class="note">Windows x64 · Extract the ZIP and launch <strong>studio.exe</strong>. <a href="#windows">Installation and checksum</a> · <a href="tutorial.html">Make your first song</a></p>
       </div>
     </div>
 
     <section class="wrap" aria-label="Studio in practice">
       <figure class="shot">
         <img src="shots/approved_night_market_arrangement_mix.png" width="1920" height="1080" alt="RizzDAW Studio arrange view of the built-in Night Market demo: nine instrument tracks with named clips across 28 bars, the Forge factory preset browser on the left, and the nine-channel mixer with master bus below.">
-        <figcaption>Night Market in the upcoming Studio · nine tracks, their clips and the mixer in one view</figcaption>
+        <figcaption>Night Market in Rune Studio · nine tracks, their clips and the mixer in one view</figcaption>
       </figure>
     </section>
 
     <section id="forge" class="wrap split" aria-labelledby="forge-title">
       <div>
-        <p class="label">01 / Coming in Studio 0.9.2</p>
+        <p class="label">01 / Forge in Studio 0.9.2</p>
         <h2 id="forge-title">Make the filter sing in triplets</h2>
         <p>Forge is Studio’s built-in wavetable synth. Start with a factory sound and shape its tone as you play. In this exercise the filter opens and closes three times per beat, all inside a single held note.</p>
         <figure>
@@ -93,7 +95,7 @@
       <p class="label">02 / Feature matrix</p>
       <h2 id="features-title">From first take to final mix</h2>
       <table>
-        <caption>Coming in Studio 0.9.2. For the version you can download now, see the <a href="classic.html#features">0.9.0 feature catalog</a> and <a href="classic.html#tutorials">Classic tutorials</a>.</caption>
+        <caption>Studio 0.9.2 workflows. For older sessions, see the <a href="classic.html#features">Classic feature catalog</a> and <a href="classic.html#tutorials">Classic tutorials</a>.</caption>
         <thead><tr><th scope="col">Workflow</th><th scope="col">Try it</th><th scope="col">Keep in mind</th></tr></thead>
         <tbody>
           <tr><th scope="row">Forge synth</th><td>Preview sounds, edit oscillator position, envelopes and filter settings, then save a user preset.</td><td>Direct MIDI tracks retain their written notes when you replace the sound. Keep the project’s referenced media.</td></tr>
@@ -112,23 +114,23 @@
           <tr><th scope="row">CLI and agents</th><td>Validate projects, render a WAV and measure a section with the CLI. Use the <a href="https://github.com/mojomast/rizzdaw/blob/main/docs/agent-guide.md">agent guide</a> to review proposed edits.</td><td>These tools are also available in 0.9.0. Live access is opt-in. Keep a saved copy before applying edits.</td></tr>
         </tbody>
       </table>
-      <h3 id="new">What’s coming in 0.9.2</h3>
-      <p>The preview adds rehearsal-loop editing and sample-aware split choices. Generated track names follow preset changes until you confirm a name. Ctrl+I offers an in-app path on Linux. Source diagnostics distinguish live MIDI from fixed audio.</p>
+      <h3 id="new">What’s new in 0.9.2</h3>
+      <p>Studio adds rehearsal-loop editing and sample-aware split choices. Generated track names follow preset changes until you confirm a name. Ctrl+I offers an in-app path on Linux. Source diagnostics distinguish live MIDI from fixed audio.</p>
       <p><a href="release.html">Compare with 0.9.0, plan your upgrade and review limitations →</a></p>
       <h3 id="tutorials">Write your first song</h3>
-      <p>In <a href="tutorial.html">Paper Satellites</a>, build eight bars of chords, bass, flute and drums. Pan the melody, save the project and export five WAVs. You’ll need Studio 0.9.2. For a session you can try today, <a href="night-market.html">open Night Market in 0.9.0</a>.</p>
+      <p>In <a href="tutorial.html">Paper Satellites</a>, build eight bars of chords, bass, flute and drums. Pan the melody, save the project and export five WAVs. To explore a finished arrangement first, choose <strong>Enter Studio →</strong> on Welcome for Night Market.</p>
     </section>
 
     <section id="windows" class="wrap split" aria-labelledby="windows-title">
       <div>
         <p class="label" id="get">03 / Windows setup</p>
-        <h2 id="windows-title">Download 0.9.0</h2>
-        <p><a class="button" href="https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/rizzdaw-0.9.0-windows-x64.zip">Windows x64 · ZIP · 61.2 MB</a></p>
-        <p><a href="https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/SHA256SUMS.txt">SHA-256 checksum</a> · <a href="https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0">0.9.0 release notes</a></p>
+        <h2 id="windows-title">Download 0.9.2</h2>
+        <p><a class="button" href="https://github.com/mojomast/rizzdaw/releases/download/v0.9.2/rizzdaw-0.9.2-windows-x64.zip">Studio · Windows x64 ZIP</a></p>
+        <p><a href="https://github.com/mojomast/rizzdaw/releases/download/v0.9.2/SHA256SUMS.txt">SHA-256 checksum</a> · <a href="https://github.com/mojomast/rizzdaw/releases/tag/v0.9.2">0.9.2 release notes</a> · <a href="https://github.com/mojomast/rizzdaw/tree/v0.9.2">Source</a></p>
         <p>Check the ZIP in PowerShell:</p>
-        <code class="command">certutil -hashfile rizzdaw-0.9.0-windows-x64.zip SHA256</code>
-        <p>Compare the full checksum. If it matches, extract the entire ZIP to a new writable folder. Run <strong>rizzdaw.exe</strong> and keep <code>rizzdaw-cli.exe</code> beside it.</p>
-        <p>Desktop requirements from the verified 0.9.0 release:</p>
+        <code class="command">Get-FileHash .\rizzdaw-0.9.2-windows-x64.zip -Algorithm SHA256</code>
+        <p>Compare the entire result with the checksum downloaded from GitHub. If it differs, stop.</p>
+        <p>Windows requirements:</p>
         <ul>
           <li>Windows 10 or 11, x64</li>
           <li>A standard WASAPI audio device</li>
@@ -137,12 +139,9 @@
         <p><strong>1920×1080 recommended minimum</strong> for the Studio workspace. This is a display recommendation, not an enforced cutoff.</p>
       </div>
       <div>
-        <aside><strong>Studio 0.9.2 is coming soon</strong><p>The 0.9.0 download doesn’t include Studio or Forge. Windows validation is in progress.</p></aside>
-        <h3>When Studio becomes available</h3>
+        <aside><strong>Run studio.exe for Rune Studio</strong><p>The ZIP also includes the Classic editor and the command-line tools.</p></aside>
+        <h3>First launch</h3>
         <ol>
-          <li>Use the official release ZIP and its matching <code>SHA256SUMS.txt</code>. In PowerShell, replace the example filename with the actual ZIP name:
-            <code class="command">certutil -hashfile "package.zip" SHA256</code>
-            Compare the entire hash. If it differs, stop.</li>
           <li>Extract the entire ZIP into a new writable folder. Keep your previous version and back up projects together with their media.</li>
           <li>Open <code>studio.exe</code> from the extracted folder. Keep the examples and other programs beside it. Start at low volume and check the output device in Settings.</li>
           <li>For the tutorial choose <strong>Empty project</strong>. To try an older song, open a copy first, check playback and save to a new name.</li>
@@ -173,8 +172,8 @@
         <p>In a separate Linux production exercise, a musician made an 80-bar song with five Forge parts, a drum track and an audio clip. All 945 notes survived reopening. The mix and seven stems each covered the full 3:20. Both exercises used silent systems; these checks cover editing and rendered files, not live listening.</p>
         <h3>Forge · Linux preset tests</h3>
         <p>In test report T-282, all 128 presets produced audible, unclipped one-bar renders at C1, C3 and C5 at 140 BPM. On A3, Wobble 1/8T measured 7.00 Hz at 140 BPM and 7.50 Hz at 150 BPM. These are offline measurements, not a live CPU benchmark.</p>
-        <h3>Studio · Earlier Windows releases</h3>
-        <p>The 0.8.3 production test covered plugin state, freeze, bounce and stereo export. The 0.9.0 core checks ran on Windows 11 x64 with built-in WASAPI devices. Neither report certifies 0.9.2, every plugin or your interface.</p>
+        <h3>Studio · Windows 11 x64</h3>
+        <p>Night Market played through a Realtek output at 48 kHz. A one-minute run at 480 frames reported zero underruns. Physical recording, 44.1 kHz output persistence, crash recovery and WAV export were also checked. Performance varies with the interface and project.</p>
         <a href="tutorial.html">Continue to the tutorial <span aria-hidden="true">→</span></a>
       </div>
     </section>

@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "meta": {
+    "name": "Pressure Lock",
+    "description": "A high signal over a half-time backbeat. Two pressure builds open onto a six-phrase bass exchange.",
+    "bpm": {"min": 140, "default": 140, "max": 140},
+    "feel": "half-time", "keys": ["Fm", "Em", "Gm"], "tags": ["dubstep", "half-time", "wobble"]
+  },
+  "tracks": [
+    {"role": "kick", "source": {"rack": {"version": 2, "length": 64, "swing": 0, "pads": [
+      {"sound": "kick", "gain_db": 0, "steps": [0,0,124,0,0,0,109,0,0,0,0,0,0,0,0,0], "extra": [
+        [0,0,124,0,0,0,0,0,0,0,0,109,0,0,0,0],
+        [0,0,124,0,0,0,109,0,0,0,0,0,101,0,0,0],
+        [0,0,124,0,0,0,0,0,0,0,0,0,109,0,0,0]]},
+      {"sound": "perc", "gain_db": -16, "cycle": 16, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},
+      {"sound": "snare", "gain_db": -9, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},
+      {"sound": "hat", "gain_db": -12, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
+    ]}}, "chain": [{"type": "builtin.gate", "enabled": true, "params": {
+      "threshold_db": -6, "attack_ms": 0.2, "hold_ms": 0, "release_ms": 5, "range_db": 60, "hysteresis_db": 1
+    }}], "mix": {"gain_db": -2, "pan": 0}},
+    {"role": "snare", "source": {"rack": {"version": 2, "length": 64, "swing": 0, "pads": [
+      {"sound": "snare", "gain_db": 0, "cycle": 16, "steps": [0,0,0,0,0,0,0,0,127,0,0,0,0,0,0,0]},
+      {"sound": "clap", "gain_db": -8, "cycle": 16, "steps": [0,0,0,0,0,0,0,0,110,0,0,0,0,0,0,0]},
+      {"sound": "snare", "gain_db": -11, "pitch": 3, "cycle": 32, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], "extra": [
+        [0,0,0,0,0,35,0,0,0,0,0,0,0,0,40,0],
+        [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+        [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]},
+      {"sound": "perc", "gain_db": -12, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
+    ]}}, "chain": [{"type": "builtin.filter", "enabled": true, "params": {"mode": 1, "freq_hz": 205, "slope": 1}}],
+      "mix": {"gain_db": -2, "pan": 0}},
+    {"role": "hats", "source": {"rack": {"version": 2, "length": 64, "swing": 18, "pads": [
+      {"sound": "hat", "gain_db": -2, "cycle": 16, "steps": [124,0,78,34,118,0,71,0,0,36,80,0,120,0,79,31]},
+      {"sound": "hat", "gain_db": -6, "pitch": 5, "pan": 24, "cycle": 16, "steps": [0,29,0,0,0,41,0,0,0,0,0,38,0,34,0,0]},
+      {"sound": "perc", "gain_db": -8, "pitch": 7, "pan": -24, "cycle": 16, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,64,0,0]},
+      {"sound": "hat", "gain_db": -5, "pitch": -4, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], "extra": [
+        [0,0,0,0,0,0,0,0,0,0,0,0,0,0,73,0],
+        [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+        [0,0,0,0,0,0,0,0,0,0,0,0,54,62,75,88]]}
+    ]}}, "chain": [], "mix": {"gain_db": -8, "pan": 0}},
+    {"role": "perc", "build": "snare_roll", "source": {"rack": {"version": 2, "length": 64, "swing": 0, "pads": [
+      {"sound": "snare", "gain_db": -2, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},
+      {"sound": "snare", "gain_db": -8, "pitch": 6, "cycle": 16, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,75,0,0,0]},
+      {"sound": "clap", "gain_db": -13, "cycle": 16, "steps": [0,0,0,0,0,0,0,0,65,0,0,0,0,0,0,0]},
+      {"sound": "hat", "gain_db": -10, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
+    ]}}, "chain": [], "mix": {"gain_db": -8, "pan": 0}},
+    {"role": "sub", "source": {
+      "compose": {"style": "chords", "tone": "Hollow", "root": 29, "scale": "minor", "progression": [1,1,2,1,1,2,1,1]},
+      "forge": {"version": 1, "preset": "Floor Pillow", "set": {
+        "mode": "mono", "osc1.table": "Basic", "osc1.pos": 0, "osc1.unison": 1, "osc1.level": 0.98,
+        "osc2.level": 0, "filter1.cutoff": 0.22, "filter1.resonance": 0,
+        "env1.attack": 0.002, "env1.release": 0.87, "env1.sustain": 1
+      }, "route": []}
+    }, "chain": [{"type": "builtin.delay", "enabled": true, "params": {"sync": 1, "division": 2, "feedback": 0, "mix": 100}}],
+      "mix": {"gain_db": 4, "pan": 0}},
+    {"role": "bass", "source": {
+      "compose": {"style": "chords", "tone": "Prism", "root": 53, "scale": "minor", "progression": [1,1,2,1,1,2,1,1]},
+      "forge": {"version": 1, "preset": "Crosswalk", "set": {
+        "osc1.table": "Basic", "osc1.pos": 0.54, "osc1.level": 0.72, "osc1.unison": 1,
+        "mode": "mono", "env1.attack": 0.0003, "env1.sustain": 1, "env1.release": 0.81,
+        "filter1.cutoff": 0.5, "filter1.resonance": 0.17, "filter1.drive": 0.08, "lfo1.phase": 0.75,
+        "lfo1.global": true, "lfo1.origin": "transport", "lfo1.shape": "sine", "lfo1.bipolar": true,
+        "lfo1.pattern": {"mode": "reset", "steps": [
+          {"length":"1/4","rate":"1/4"}, {"length":"1/4","rate":"1/4"}, {"length":"1/4","rate":"1/4"}, {"length":"1/4","rate":"1/4"},
+          {"length":"1/4","rate":"1/8"}, {"length":"1/4","rate":"1/8"}, {"length":"1/4","rate":"1/8"}, {"length":"1/4","rate":"1/8"},
+          {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/8T"},
+          {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/16"},
+          {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/16"},
+          {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/8T"}
+        ]}
+      }, "route": [
+        {"slot": 1, "source": "lfo1", "dest": "filter1.cutoff", "depth": 0.3},
+        {"slot": 2, "source": "lfo1", "dest": "osc1.pos", "depth": 0.12},
+        {"slot": 3, "source": "lfo1", "dest": "osc1.level", "depth": 0.22}
+      ]}
+    }, "modulators": [{"source": {"type": "lfo", "sync": "1/1", "shape": "triangle", "retrigger": "transport"},
+      "targets": [{"param": "forge:osc1.pos", "depth": 0.075}]}],
+      "chain": [{"type": "builtin.squash", "enabled": true, "params": {"depth": 32}},
+                {"type": "builtin.shaper", "enabled": true, "params": {"drive_db": 9, "output_db": -5}},
+                {"type": "builtin.filter", "enabled": true, "params": {"mode": 1, "freq_hz": 170, "slope": 1}}],
+      "mix": {"gain_db": 1, "pan": 0}},
+    {"role": "fx", "build": "cutoff_rise", "source": {
+      "compose": {"style": "chords", "tone": "Silk", "root": 41, "scale": "minor", "progression": [1,1,2,3,4,5,6,7]},
+      "forge": {"version": 1, "preset": "Pressure Valve", "set": {
+        "osc1.table": "Steam Tunnel", "osc1.level": 0.6, "osc2.level": 0.015,
+        "filter1.cutoff": 0.43, "env1.attack": 0.035, "env2.attack": 0.13
+      }, "route": [{"slot": 1, "source": "env2", "dest": "osc1.pos", "depth": 0.6},
+                    {"slot": 2, "source": "env2", "dest": "filter1.cutoff", "depth": 0.15}]}
+    }, "chain": [], "mix": {"gain_db": -5, "pan": 0}},
+    {"role": "lead", "source": {"compose": {"style": "arp", "tone": "Silk", "root": 65, "scale": "minor", "progression": [1,1,6,4,1,7,3,2]}},
+      "chain": [], "mix": {"gain_db": -14, "pan": 0.09}}
+  ],
+  "sections": [
+    {"name": "Intro", "bars": 16, "energy": 0.32, "active": ["lead","hats","snare"], "variations": [0,4]},
+    {"name": "Build", "bars": 8, "energy": 0.68, "active": ["kick","hats","perc","fx"], "variations": [0]},
+    {"name": "Drop", "bars": 16, "energy": 1, "active": ["kick","snare","hats","sub","bass"], "variations": [0,3,4]},
+    {"name": "Break", "bars": 8, "energy": 0.26, "active": ["lead","hats"], "variations": [2,6]},
+    {"name": "Build 2", "bars": 8, "energy": 0.79, "active": ["kick","perc","fx"], "variations": [0]},
+    {"name": "Drop 2", "bars": 8, "energy": 1, "active": ["kick","snare","hats","sub","bass","lead"], "variations": [0,4]}
+  ],
+  "mix": {
+    "buses": [], "sends": [],
+    "ducks": [{"track": "sub", "duck_from": "kick", "duck_db": 5}, {"track": "bass", "duck_from": "kick", "duck_db": 14}],
+    "master": [{"type": "builtin.limiter", "enabled": true, "params": {"drive_db": 12.5, "ceiling_db": -1.6}}],
+    "targets": {"integrated_lufs": [-11,-7], "true_peak_estimate_dbtp": -1, "sub_mono_below_hz": 120,
+                "tilt_db_per_octave": [-6,-2], "sidechain_dip_db": [3,9]}
+  },
+  "agent": [
+    {"request": "Leave more space for the snare", "actions": [{"op": "mix", "track": "bass", "volume_db": -2}]},
+    {"request": "Bring the warning signal forward", "actions": [{"op": "mix", "track": "lead", "volume_db": -11}]}
+  ]
+}

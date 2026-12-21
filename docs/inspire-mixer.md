@@ -12,8 +12,25 @@ browser and inspector at their previous sizes. Transport stays available.
 - Click the coloured name strip to select a channel. The bank scrolls to a
   newly selected track. **Master** stays pinned at the right, even with no
   tracks. Click its header to target the main output.
-- Shift-drag a fader for fine control. Double-click to type a level or
-  Ctrl-click to return to unity. Double-click pan to centre it.
+- Shift-drag a fader for fine control. Ctrl-click or press Enter on a
+  focused fader to type a level such as `-6dB`. Double-click a fader to
+  return to unity or double-click pan to centre it.
+
+## Use a second display
+
+Press **Ctrl+Shift+M** to move the mixer into its own window. Enlarge it
+to see **Strip width**. Choose **S**, **M** or **L**. The mixer remembers
+the choice in your window preferences. Double-click a strip's title to
+rename it, then press Enter. Escape cancels the edit.
+
+- **L** opens the sends, duck controls and insert list above the fader.
+  Scroll within this section on a shorter display. **Less** hides sends
+  after the first two; click the remaining count to open them again.
+- Use **−** on a group to fold its members and **+** to show them again.
+  A folded channel keeps playing.
+- Drag the coloured overview below the strip bank to move around a large
+  project. Returns have their own bank at the right, beside **Master**.
+  When that bank overflows, its overview scrolls independently.
 
 ## Share a return
 
@@ -23,13 +40,17 @@ browser and inspector at their previous sizes. Transport stays available.
 2. On the source, click **Send +** (in a very short dock, click the icon next
    to the channel name). Choose the return. This adds a copy while keeping
    the original output. Repeat on another track to share the return.
-3. Click the destination name on the source strip to adjust its send from
-   −60 to 0 dB. The starting level is −12 dB. Release the slider to apply
-   the new level. Use the return fader to balance all its sources together.
-4. **Disconnect send** removes that copy. Undo restores the previous route.
-   The same connections appear in Mix Map. Each channel supports one send,
-   to a group or effect bus other than its direct output or itself. Mix Map's
-   graph checks also reject feedback loops.
+3. The starting level is −12 dB. Release the level control to apply the
+   change. In the expanded send controls each slot has its own level
+   (−60 to +6 dB) and **Pre** switch. Pre takes the signal before mute and
+   the source fader. Use the return fader to balance its sources together.
+4. **Disconnect send** or **Remove send** removes that copy. Undo restores
+   the previous route. The same connections appear in Mix Map. A channel
+   supports up to eight distinct sends. A send cannot target its own strip
+   or its direct output. Graph checks also reject feedback loops.
+
+For a complete group, wet chain or sidechain setup, choose a
+[routing recipe](routing.md) from **+ Return**.
 
 ## Read the meters
 

@@ -15,6 +15,8 @@
 
 mod about;
 pub mod arrange;
+pub(crate) mod control_help;
+pub mod detached;
 pub mod dialogs;
 pub mod docks;
 pub mod layout;
@@ -71,6 +73,8 @@ pub struct Workspace {
     pub replace_dock: bool,
     /// Another editor owns shortcuts; the shell still accepts pointer input.
     pub editor_focus: bool,
+    /// A root dialog may own input before egui has installed its modal layer.
+    pub host_blocked: bool,
     /// A take, worker or nested dialog requires a read-only backdrop.
     pub locked: bool,
 }
@@ -178,7 +182,7 @@ impl RizzUi {
     /// [`Self::take_close_confirmed`] turns `true` once the user decides to
     /// close (R-UI-09).
     pub fn request_close(&mut self, model: &dyn UiModel) -> bool {
-        if self.allow_close || !model.is_dirty() {
+        if std::mem::take(&mut self.allow_close) || !model.is_dirty() {
             return true;
         }
         if !self.unsaved.is_open() {
@@ -190,6 +194,13 @@ impl RizzUi {
     /// Returns `true` once after the user confirmed closing in the dialog.
     pub fn take_close_confirmed(&mut self) -> bool {
         std::mem::take(&mut self.close_confirmed)
+    }
+
+    /// A host-only draft or operation vetoed this close. A subsequent
+    /// request must ask about any unsaved work again.
+    pub fn revoke_close(&mut self) {
+        self.allow_close = false;
+        self.close_confirmed = false;
     }
 
     /// Draws one frame of the whole UI into `ui` (the root `Ui` from
@@ -212,6 +223,17 @@ impl RizzUi {
         workspace: Workspace,
         inspector: impl FnOnce(&mut Ui, &mut Intents),
     ) {
+        // Close the old owner before dispatching commands or entering a
+        // read-only backdrop which discards ordinary widget intents.
+        if (workspace.locked
+            || workspace.replace_dock
+            || !self.layout.dock_open
+            || self.layout.dock_tab != DockTab::Devices)
+            && self.docks.device_view.interrupt_filter()
+        {
+            let result = model.apply(ModelAction::EndGesture);
+            self.report(result);
+        }
         if workspace.locked {
             ui.disable();
         }
@@ -281,13 +303,15 @@ impl RizzUi {
             // A View popup can outlive the frame that opened it.
             if !workspace.locked && !modal_open {
                 self.layout.waveform_only = waveform_only;
-                if let Some(path) = sample
+                if let Some((path, browser)) = sample
                     && !ctx.any_popup_open()
                 {
                     if let Ok(name) = path.into_os_string().into_string() {
-                        self.docks
-                            .actions
-                            .push(docks::DockAction::LoadSampler(name));
+                        self.docks.actions.push(if browser {
+                            docks::DockAction::LoadSampler(name)
+                        } else {
+                            docks::DockAction::ExternalSampler(name)
+                        });
                     } else {
                         self.toasts.push(
                             Kind::Info,
@@ -403,12 +427,23 @@ impl RizzUi {
         self.layout.track_height = self.arrange.track_height;
         self.last_central_rect = central;
 
+        self.show_mixer_window(
+            &ctx,
+            model,
+            &mut intents,
+            modal_open || workspace.host_blocked || workspace.locked,
+        );
+
         // Disabled widgets alone cannot guard raw drops or deferred actions.
         if workspace.locked {
             return;
         }
 
         // ---- Overlays -----------------------------------------------------------
+        control_help::finish(
+            &ctx,
+            modal_open || workspace.host_blocked || workspace.editor_focus,
+        );
         if self.palette.open {
             let mut entries = palette::entries(&model.recent_files(), &model.insertable_devices());
             if !self.transport.native {
@@ -530,6 +565,7 @@ impl RizzUi {
             GuardedAction::New => model.apply(ModelAction::Command(CommandId::NewProject)),
             GuardedAction::Open => model.apply(ModelAction::Command(CommandId::OpenProject)),
             GuardedAction::OpenRecent(f) => model.apply(ModelAction::OpenRecent(f)),
+            GuardedAction::OpenBrowserSong(f) => model.apply(ModelAction::OpenBrowserSong(f)),
             GuardedAction::Close => {
                 self.allow_close = true;
                 self.close_confirmed = true;
@@ -567,6 +603,7 @@ impl RizzUi {
             CommandId::ToggleBrowser => self.layout.browser_open = !self.layout.browser_open,
             CommandId::ToggleOverview => self.layout.overview_open = !self.layout.overview_open,
             CommandId::ToggleInspector => self.layout.inspector_open = !self.layout.inspector_open,
+            CommandId::ToggleMixerWindow => self.toggle_mixer_window(),
             CommandId::ShowMixer => {
                 self.layout.dock_open = true;
                 self.layout.dock_tab = DockTab::Mixer;
@@ -757,6 +794,10 @@ fn menus(
                 .color(TEXT_DIM),
             |ui| {
                 ui.set_min_width(240.0);
+                if native && g == Group::Help && ui.button("Guided tour").clicked() {
+                    crate::vm::welcome::replay(ui.ctx());
+                    ui.close();
+                }
                 for c in COMMANDS.iter().filter(|c| c.group == g) {
                     if !native
                         && matches!(

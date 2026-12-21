@@ -50,7 +50,6 @@ fn traced(root: &Path, label: &str, args: &[&str]) -> (Output, String) {
         .env("LOCALAPPDATA", root)
         .env("HOME", root)
         .env("XDG_DATA_HOME", root)
-        .env("CLAP_PATH", root)
         .env("RIZZ_PAGED_EXPORT", "0")
         .env("LD_DEBUG", "files")
         .env("LD_DEBUG_OUTPUT", logs.join("loader"))
@@ -135,6 +134,8 @@ fn capture_key(plugin: &Path, cache_path: &Path) -> (PluginInstanceId, Vec<u8>) 
     let descriptors: Vec<_> = cache.plugins().collect();
     assert_eq!(descriptors.len(), 1, "{cache:?}");
     assert_eq!(descriptors[0].id, KEY);
+    assert_eq!(descriptors[0].name, PLUGIN_NAME);
+    assert_eq!(descriptors[0].path, plugin);
     assert!(
         descriptors[0]
             .features

@@ -38,7 +38,7 @@ fn invalid(e: serde_json::Error) -> PersistError {
     PersistError::InvalidValue(format!("invalid passthrough: {e}"))
 }
 
-fn pack(data: &impl Serialize) -> Result<Passthrough, PersistError> {
+pub(super) fn pack(data: &impl Serialize) -> Result<Passthrough, PersistError> {
     let mut value = serde_json::to_value(data).map_err(invalid)?;
     if value.as_object().is_some_and(JsonMap::is_empty) {
         return Ok(Passthrough::default());
@@ -305,13 +305,19 @@ pub(super) fn attach(mut doc: Document, ext: &Extensions) -> Result<Document, Pe
     for track in doc.tracks() {
         let mut updated = (**track).clone();
         if let Some(fields) = ext.tracks.get(&track.id()) {
-            updated = updated.with_passthrough(pack(fields)?);
+            let data =
+                crate::project::score_bounds::repack_track(track.passthrough(), pack(fields)?)?;
+            updated = updated.with_passthrough(data);
         }
         if !ext.clips.is_empty() {
             let mut clips = Vec::with_capacity(track.clips().len());
             for c in track.clips() {
                 clips.push(match ext.clips.get(&c.id()) {
-                    Some(fields) => Arc::new((**c).clone().with_passthrough(pack(fields)?)),
+                    Some(fields) => {
+                        let data =
+                            crate::project::score_bounds::repack(c.passthrough(), pack(fields)?)?;
+                        Arc::new((**c).clone().with_passthrough(data))
+                    }
                     None => Arc::clone(c),
                 });
             }

@@ -1,5 +1,6 @@
 //! One immutable frame of the map. Positions are in map units, never pixels.
 use super::*;
+use rizz_engine::mix::v2;
 use rizz_ui::model::MeterReading;
 use std::collections::{HashMap, HashSet};
 
@@ -11,6 +12,7 @@ pub(super) struct Node {
     pub name: String,
     pub color: Color32,
     pub patch: Patch,
+    pub routing: v2::Patch,
     pub volume: f32,
     pub pan: f32,
     pub mute: bool,
@@ -26,6 +28,7 @@ impl Node {
         }
         match self.patch.role {
             Role::Track => "TRACK",
+            Role::Group if self.routing.role == v2::Role::Return => "RETURN",
             Role::Group => "GROUP",
             Role::Echo => "ECHO",
             Role::Room => "ROOM",
@@ -50,6 +53,7 @@ pub(super) enum Route {
     Main,
     Copy,
     Space,
+    Key,
 }
 
 impl Route {
@@ -58,6 +62,7 @@ impl Route {
             Self::Main => p.output,
             Self::Copy => p.send,
             Self::Space => p.duck_from,
+            Self::Key => None,
         }
     }
 
@@ -66,6 +71,7 @@ impl Route {
             Self::Main => p.output = id,
             Self::Copy => p.send = id,
             Self::Space => p.duck_from = id,
+            Self::Key => {} // Keys are edited on their device, not via audio ports.
         }
     }
 
@@ -74,6 +80,7 @@ impl Route {
             Self::Main => source,
             Self::Copy => PINK,
             Self::Space => GOLD,
+            Self::Key => LILAC,
         }
     }
 }
@@ -89,8 +96,9 @@ impl Graph {
     pub fn read(session: &Session) -> Result<Self, String> {
         let mut nodes = vec![];
         for (i, t) in session.doc().tracks.iter().enumerate() {
-            let patch = Patch::read(&session.document().tracks()[i])
+            let routing = v2::Patch::read(&session.document().tracks()[i])
                 .map_err(|e| format!("Can't read the connections for {}: {e}", t.name))?;
+            let patch = Session::map_fields(&routing);
             let color = match patch.role {
                 Role::Group => LILAC,
                 Role::Echo => PINK,
@@ -112,6 +120,7 @@ impl Graph {
                 },
                 color,
                 patch,
+                routing,
                 volume: t.volume_db,
                 pan: t.pan,
                 mute: t.mute,
@@ -125,6 +134,7 @@ impl Graph {
             name: "Final mix".into(),
             color: TEAL,
             patch: Patch::default(),
+            routing: v2::Patch::default(),
             volume: session.doc().master_volume_db,
             pan: 0.,
             mute: false,
@@ -135,7 +145,17 @@ impl Graph {
         let index: HashMap<_, _> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
         let mut edges = vec![];
         for (i, n) in nodes.iter().enumerate().filter(|(_, n)| n.id.is_some()) {
-            for route in [Route::Main, Route::Copy, Route::Space] {
+            for send in &n.routing.sends {
+                if let Some(&to) = index.get(&Some(send.target)) {
+                    edges.push((i, to, Route::Copy));
+                }
+            }
+            for key in &n.routing.device_keys {
+                if let Some(&from) = index.get(&Some(key.source)) {
+                    edges.push((from, i, Route::Key));
+                }
+            }
+            for route in [Route::Main, Route::Space] {
                 let target = route.get(&n.patch);
                 if route != Route::Main && target.is_none() {
                     continue;
@@ -200,7 +220,10 @@ impl Graph {
                     Err("Choose another card.")
                 } else if n.id.is_none() && route != Route::Main {
                     Err("Choose a track or group.")
-                } else if n.id.is_some() && route == Route::Main && n.patch.role != Role::Group {
+                } else if n.id.is_some()
+                    && route == Route::Main
+                    && n.routing.role != v2::Role::Group
+                {
                     Err("Sound can go to a group or the Final mix. For effects, send a copy.")
                 } else if route == Route::Copy && n.patch.role == Role::Track {
                     Err("Send a copy to a group, echo or room.")
@@ -208,9 +231,23 @@ impl Graph {
                     Err("This would send sound back into itself. Choose another card.")
                 } else if n.id.is_some()
                     && ((route == Route::Copy && p.output == n.id)
-                        || (route == Route::Main && p.send == n.id))
+                        || (route == Route::Main
+                            && self.nodes[from]
+                                .routing
+                                .sends
+                                .iter()
+                                .any(|s| Some(s.target) == n.id)))
                 {
                     Err("The sound and its copy need different destinations.")
+                } else if route == Route::Copy
+                    && self.nodes[from]
+                        .routing
+                        .sends
+                        .iter()
+                        .skip(1)
+                        .any(|s| Some(s.target) == n.id)
+                {
+                    Err("A second send already uses this destination.")
                 } else {
                     Ok(())
                 }

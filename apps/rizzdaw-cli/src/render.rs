@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use rizz_core::{DeviceKind, Document, PluginInstanceId};
 use rizz_engine::plugin_node::ClapPluginProvider;
 use rizz_engine::{
-    CompileIssueKind, DspProcessorFactory, EngineConfig, MediaProvider, OfflineRenderer,
-    PagedRenderer, compile,
+    CompileIssueKind, EngineConfig, MediaProvider, OfflineRenderer, PagedRenderer,
+    ProcessorFactory, compile,
 };
 use rizz_plugin::{CacheEntry, ScanCache};
 use rizz_plugin_clap::host_service::{PluginHostEvent, PluginHostService, RestoreOutcome};
@@ -159,12 +159,13 @@ impl Output {
         host: &mut impl WorkerHost,
         doc: &Document,
         media: &dyn MediaProvider,
+        processors: &dyn ProcessorFactory,
         config: EngineConfig,
     ) -> Result<bool> {
         let plan = compile(
             doc,
             media,
-            &DspProcessorFactory,
+            processors,
             &ClapPluginProvider::new(host.service()),
             config,
         )?;
@@ -241,6 +242,7 @@ pub fn run(
     args: &RenderArgs,
     doc: &Document,
     media: &dyn MediaProvider,
+    processors: &dyn ProcessorFactory,
     config: EngineConfig,
     frames: usize,
 ) -> Result<()> {
@@ -266,6 +268,7 @@ pub fn run(
         },
         doc,
         media,
+        processors,
         config,
     )
 }
@@ -275,6 +278,7 @@ fn render<H: WorkerHost>(
     mut fresh_host: impl FnMut() -> Result<H>,
     doc: &Document,
     media: &dyn MediaProvider,
+    processors: &dyn ProcessorFactory,
     config: EngineConfig,
 ) -> Result<()> {
     for _ in 0..3 {
@@ -282,7 +286,7 @@ fn render<H: WorkerHost>(
         // state. Drop the retired host between attempts and restore every
         // instance from the immutable project before rendering frame zero.
         let mut host = fresh_host()?;
-        let result = output.pass(&mut host, doc, media, config);
+        let result = output.pass(&mut host, doc, media, processors, config);
         // The offline engine and all its plan Arcs are gone, even on error.
         // Retirement synchronously drains all releases. Deactivation callbacks
         // can still invalidate a finished WAV, even after the last block poll.

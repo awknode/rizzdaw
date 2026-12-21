@@ -1,9 +1,16 @@
 //! Offline, single-pass mono/stereo measurements. Never called from the engine callback.
 
+pub mod key;
 mod loudness;
+pub mod lowend;
+mod peak;
+pub use peak::true_peak_estimate;
 pub mod review;
+pub mod rhythm;
+pub mod spectral;
 #[cfg(test)]
 mod tests;
+pub mod wobble;
 
 #[derive(Debug, serde::Serialize)]
 pub struct Analysis {

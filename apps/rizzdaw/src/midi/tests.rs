@@ -140,6 +140,24 @@ fn preview_and_audition_are_non_destructive_then_one_undo_restores_everything() 
 }
 
 #[test]
+fn studio_can_reopen_and_edit_bar_64() {
+    let mut value = serde_json::json!({"version":1,"bars":64,"step":240,"root":0,
+        "scale":"Major","tone":"Silk","notes":[{"start":245520,"duration":240,"key":60,"velocity":96}]});
+    let mut studio = MidiStudio::default();
+    studio.restore(&value).unwrap();
+    assert_eq!(studio.save(), value);
+    let mut g = generate::Generator::new(&studio.pattern);
+    g.degrees[63] = 7;
+    studio.generator = Some(g);
+    let ctx = egui::Context::default();
+    rizz_ui::theme::install(&ctx);
+    frame(&ctx, &mut studio, vec![]);
+    assert_eq!(studio.save(), value);
+    value["bars"] = serde_json::json!(65);
+    assert!(studio.restore(&value).is_err());
+}
+
+#[test]
 fn full_length_generator_fits_and_all_styles_restore_and_render() {
     let ctx = egui::Context::default();
     rizz_ui::theme::install(&ctx);

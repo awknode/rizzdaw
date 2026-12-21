@@ -3,14 +3,17 @@
 
 mod fallback;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rizz_core::document::DeviceSlot;
 use rizz_core::time::{ConstantTempoMap, TICKS_PER_BAR, TimeMap};
 use rizz_core::validate::{Severity, validate};
-use rizz_core::{BuiltinKind, DeviceKind, Document, MediaId, MediaRef};
+use rizz_core::{
+    BuiltinKind, DeviceKind, Document, MediaId, MediaRef, NativeInstrumentSlot, Track,
+};
+use rizz_engine::forge_score::{checked_live_slot, live_midi};
 use rizz_engine::{EngineConfig, MediaBuffer, MediaCacheProvider, MediaProvider};
 use rizz_media::stream::{Fallback, Selection, Source, scan};
 use rizz_media::{ImportOptions, MediaCache, import_blocking};
@@ -39,11 +42,40 @@ impl ParamCodec for BuiltinParamCodec {
             .find(|desc| desc.key == key)?;
         desc.is_discrete().then_some(desc.choices)
     }
+
+    // Inspection has no trusted project folder. Admit only self-contained
+    // MIDI through the same verifier as render, never compatibility prints.
+    fn accepts_forge(&self, doc: &Document, track: &Track, slot: &NativeInstrumentSlot) -> bool {
+        if !live_midi(track) {
+            return false;
+        }
+        let dsp = rizz_engine::DspProcessorFactory::new();
+        let forge = rizzdaw_cli::forge::ProjectForge::new(Path::new(""), self, &dsp);
+        forge.accepts_forge(doc, track, slot)
+    }
 }
 
 fn load_project(project: &Path) -> Result<LoadedProject, u8> {
-    match open_project(project, &BuiltinParamCodec) {
-        Ok(loaded) => Ok(loaded),
+    // Validate/info need the same direct-MIDI classification as playback.
+    // Otherwise these clips consume the ordinary synth lane budget and can
+    // produce spurious fallback-range warnings on unrelated tracks. Do not
+    // resolve or authorize legacy print files for a metadata-only command.
+    let dsp = rizz_engine::DspProcessorFactory::new();
+    let forge = rizzdaw_cli::forge::ProjectForge::new(project, &BuiltinParamCodec, &dsp);
+    load_with_codec(project, &LiveMidiCodec(&forge))
+}
+
+fn load_with_codec(project: &Path, codec: &dyn ParamCodec) -> Result<LoadedProject, u8> {
+    match open_project(project, codec) {
+        Ok(loaded) => {
+            for track in loaded.document.tracks() {
+                if let Err(error) = checked_live_slot(track) {
+                    eprintln!("invalid project {}: {error}", project.display());
+                    return Err(EXIT_INVALID_PROJECT);
+                }
+            }
+            Ok(loaded)
+        }
         Err(error) => {
             eprintln!("invalid project {}: {error}", project.display());
             Err(EXIT_INVALID_PROJECT)
@@ -66,9 +98,18 @@ pub(crate) fn describe_load_warning(warning: &LoadWarning) -> String {
     }
 }
 
+/// Classify after native slot lifting, using the same generated-source budget
+/// and playable span as Studio. A shared WAV can still back a fixed clip.
+pub(crate) fn load_warnings(loaded: &LoadedProject) -> impl Iterator<Item = String> + '_ {
+    let mut fallback_range = rizz_engine::freeze::fallback_range_warning(&loaded.document);
+    loaded.warnings.iter().filter(move |warning| {
+        !matches!(warning, LoadWarning::Validation(issue) if fallback_range(issue))
+    }).map(describe_load_warning)
+}
+
 fn print_load_warnings(loaded: &LoadedProject) {
-    for warning in &loaded.warnings {
-        eprintln!("warning: {}", describe_load_warning(warning));
+    for warning in load_warnings(loaded) {
+        eprintln!("warning: {warning}");
     }
 }
 
@@ -80,8 +121,10 @@ pub fn validate_command(project: &Path) -> u8 {
         Err(code) => return code,
     };
     print_load_warnings(&loaded);
+    // Persistence already returned the core warnings. Check the lifted
+    // document for errors without printing the same PCM diagnostics again.
     let issues = validate(&loaded.document);
-    for issue in &issues {
+    for issue in issues.iter().filter(|i| i.severity == Severity::Error) {
         eprintln!("{issue}");
     }
     if issues.iter().any(|i| i.severity == Severity::Error) {
@@ -146,7 +189,7 @@ pub(crate) fn summary(doc: &Document) -> serde_json::Value {
         .tracks()
         .iter()
         .map(|track| {
-            json!({
+            let mut row = json!({
                 "id": track.id().to_string(),
                 "name": track.name(),
                 "kind": "audio",
@@ -164,7 +207,23 @@ pub(crate) fn summary(doc: &Document) -> serde_json::Value {
                     "gain_db": clip.gain_db(),
                 })).collect::<Vec<_>>(),
                 "devices": track.devices().iter().map(|slot| device_json(slot)).collect::<Vec<_>>(),
-            })
+            });
+            // Inspect/overview share this projection. A lifted direct slot
+            // no longer appears in passthrough; retain its saved wire shape.
+            match checked_live_slot(track) {
+                Err(error) => row["forge_error"] = json!(error),
+                Ok(true) => {
+                    if let Some(slot) = track.native_instrument()
+                        && let Ok(patch) =
+                            serde_json::from_str::<serde_json::Value>(&slot.patch_json)
+                    {
+                        row["forge"] =
+                            json!({"version":1,"id":slot.id,"enabled":slot.enabled,"patch":patch});
+                    }
+                }
+                Ok(false) => {}
+            }
+            row
         })
         .collect();
     let media: Vec<_> = doc
@@ -268,7 +327,15 @@ fn import_export_media(
     let mut short = 0;
     let mut resampled = 0;
     let mut failures = Vec::new();
-    let required = rizzdaw_cli::export_media_ids(doc);
+    // Direct Forge clips use only the media's timing metadata. Collect from
+    // the other tracks so a shared reference still requires a verified WAV.
+    let required: BTreeSet<_> = doc
+        .tracks()
+        .iter()
+        .filter(|track| track.native_instrument().is_none() || !live_midi(track))
+        .flat_map(|track| track.clips())
+        .map(|clip| clip.media())
+        .collect();
     for media in doc.media().values() {
         if !required.contains(&media.id()) {
             continue;
@@ -390,10 +457,40 @@ fn import_export_media(
     }
 }
 
+/// Use Studio's slot and score verifier for self-contained MIDI without
+/// authorizing the local compatibility-print resolver for other tracks.
+struct LiveMidiCodec<'a>(&'a dyn ParamCodec);
+
+impl ParamCodec for LiveMidiCodec<'_> {
+    fn choices(&self, ty: &str, key: &str) -> Option<&'static [&'static str]> {
+        self.0.choices(ty, key)
+    }
+
+    fn models_number(&self, ty: &str, key: &str) -> bool {
+        self.0.models_number(ty, key)
+    }
+
+    fn accepts_forge(&self, doc: &Document, track: &Track, slot: &NativeInstrumentSlot) -> bool {
+        live_midi(track) && self.0.accepts_forge(doc, track, slot)
+    }
+}
+
 /// Implements `render <project> <out.wav>` through the same engine
 /// `process_block` path as live playback (R-ENG-06).
 pub fn render_command(args: &RenderArgs) -> u8 {
-    let loaded = match load_project(&args.project) {
+    // Resolve media only in the isolated export worker. No project field
+    // or recipe can enable the trusted local resolver. Use the same banks
+    // for lifting and each compilation (including plugin restart retries).
+    let dsp = rizz_engine::DspProcessorFactory::new();
+    let forge = rizzdaw_cli::forge::ProjectForge::new(&args.project, &BuiltinParamCodec, &dsp);
+    let midi = LiveMidiCodec(&forge);
+    let (codec, processors): (&dyn ParamCodec, &dyn rizz_engine::ProcessorFactory) =
+        if std::env::var_os("RIZZ_FORGE_EXPORT").as_deref() == Some(std::ffi::OsStr::new("1")) {
+            (&forge, &forge)
+        } else {
+            (&midi, &dsp)
+        };
+    let loaded = match load_with_codec(&args.project, codec) {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
@@ -446,7 +543,7 @@ pub fn render_command(args: &RenderArgs) -> u8 {
         }
     };
     let config = EngineConfig::new(rate, args.block);
-    match crate::render::run(args, &doc, &provider, config, frames) {
+    match crate::render::run(args, &doc, &provider, processors, config, frames) {
         Ok(()) => EXIT_OK,
         Err(e) => {
             eprintln!("render error: {e}");
