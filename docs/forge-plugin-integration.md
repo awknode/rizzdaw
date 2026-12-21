@@ -622,6 +622,24 @@ Implemented and covered by the embedded host harness:
   reject before publication. Committed state round-trips byte-exactly, both
   LFO identities remain structural patch state outside the append-only 14-ID
   host automation table, and no host automation gesture is emitted;
+- paired common-span alternatives: the VST3 paired-fit overlay consumes the
+  selective byte-exact paired-span production block, 15-case vector block and
+  test assertions from IF-PAIRSPAN-68 input J
+  (`757d478aa921253855f3e1819f2a3ee233b53a33`, consumable VM tree
+  `c281abfc7551a681550f41e25345007a6a3d32e2`); the unchanged evidence-only
+  reference UI tree and unrelated upstream scope remain unconsumed. For
+  `l1 4 + l2 8 in 7/8`, the first capture displays the exact smaller
+  `3/4`-beat assignments (`1/32D`/`1/64D`) and larger one-beat assignments
+  (`1/16`/`1/32`) without writing and preserves requested counts `4`/`8`.
+  Up/Down explicitly selects the shorter or longer span; Enter then
+  recaptures the unchanged cycle counts at that exact span through the shared
+  paired-fit machine and commits both canonical identities atomically. Raw
+  host tempo bits captured with the preview must still match at activation,
+  even though the arithmetic is tempo-independent, so changed tempo evidence
+  refuses without mutation. No-common input is explicit and read-only;
+  alternatives outside the host `u64` entry representation refuse rather than
+  truncate. State reload, the 14 append-only host automation IDs and the
+  zero-host-gesture structural boundary are machine-validated;
 - captured synchronized-to-free conversion: the VST3 Modulation page consumes
   the byte-exact shared conversion machine/view/helpers and exact 14-case
   vector block from IF-SYNCHOLD-61 input D

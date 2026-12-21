@@ -21645,6 +21645,83 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let lfo_sync_span_pair = validate_lfo_sync_span_pair_contract();
+        assert!(
+            lfo_sync_span_pair.mounted_sync_control_exact
+                && lfo_sync_span_pair.unavailable_capture_nonmutating_exact
+                && lfo_sync_span_pair.exact_common_span_math_exact
+                && lfo_sync_span_pair.alternative_display_explicit_exact
+                && lfo_sync_span_pair.cycle_counts_preserved_exact
+                && lfo_sync_span_pair.explicit_selection_required_exact
+                && lfo_sync_span_pair.selection_nonmutating_exact
+                && lfo_sync_span_pair.stale_tempo_rejection_exact
+                && lfo_sync_span_pair.stale_tempo_nonmutation_exact
+                && lfo_sync_span_pair.selected_longer_commit_exact
+                && lfo_sync_span_pair.commit_atomic_restart_exact
+                && lfo_sync_span_pair.state_reload_exact
+                && lfo_sync_span_pair.no_common_explicit_exact
+                && lfo_sync_span_pair.automation_ids_unchanged_exact
+                && lfo_sync_span_pair.host_parameter_event_count == 0,
+            "report LFO paired common-span case failed: {lfo_sync_span_pair:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "lfo_sync_span_pair_host_contract",
+            "queue_item": "PL-PAIRSPAN-103",
+            "interface_input": "IF-PAIRSPAN-68 carried by PL-PAIRSPAN input J",
+            "interface_pin": "757d478aa921253855f3e1819f2a3ee233b53a33",
+            "consumable_vm_tree": "c281abfc7551a681550f41e25345007a6a3d32e2",
+            "reference_ui_tree_evidence_only": "6eb3145a69952d1f9c99052078a73365bcc35ab4",
+            "vectors_sha256": "5fd34b2066105ca7d73be730c75b4a403ca92c86a4611710451155c99baa0d88",
+            "production_sync_span_pair_block_sha256": "a4670c23c87feab064c1462a13aecd48b9b20d1cce24997e8b3ecdd94ff366ff",
+            "sync_span_pair_vector_block_sha256": "e605a1c23995f20125bbf259715c68093282ce4f8a4c2a9fbab59821c676fbf5",
+            "sync_span_pair_test_assertion_block_sha256": "cd56c1400029e6b7e30d94e38138b0fbb6f51d4046ced1cc411986655607831d",
+            "sync_span_pair_vector_object_sha256": "11bb376c90ca822f2ffcda18deb90b184de273064bf570138d67286253c38b2d",
+            "sync_span_pair_vector_matches_input_j": true,
+            "shared_consumption": "selective exact paired common-span production, 15-case vector and test-assertion blocks are consumed byte-exactly from input J; the evidence-only reference UI and unrelated upstream scope remain unconsumed",
+            "mounted_sync_control_exact": lfo_sync_span_pair.mounted_sync_control_exact,
+            "unavailable_capture_nonmutating_exact": lfo_sync_span_pair.unavailable_capture_nonmutating_exact,
+            "exact_common_span_math_exact": lfo_sync_span_pair.exact_common_span_math_exact,
+            "alternative_display_explicit_exact": lfo_sync_span_pair.alternative_display_explicit_exact,
+            "cycle_counts_preserved_exact": lfo_sync_span_pair.cycle_counts_preserved_exact,
+            "explicit_selection_required_exact": lfo_sync_span_pair.explicit_selection_required_exact,
+            "selection_nonmutating_exact": lfo_sync_span_pair.selection_nonmutating_exact,
+            "stale_tempo_rejection_exact": lfo_sync_span_pair.stale_tempo_rejection_exact,
+            "stale_tempo_nonmutation_exact": lfo_sync_span_pair.stale_tempo_nonmutation_exact,
+            "selected_longer_commit_exact": lfo_sync_span_pair.selected_longer_commit_exact,
+            "commit_atomic_restart_exact": lfo_sync_span_pair.commit_atomic_restart_exact,
+            "state_reload_exact": lfo_sync_span_pair.state_reload_exact,
+            "no_common_explicit_exact": lfo_sync_span_pair.no_common_explicit_exact,
+            "automation_ids_unchanged_exact": lfo_sync_span_pair.automation_ids_unchanged_exact,
+            "host_parameter_event_count": lfo_sync_span_pair.host_parameter_event_count,
+            "fixtures": {
+                "unavailable_pair": "l1 4 + l2 8 in 7/8",
+                "smaller_span": lfo_sync_span_pair.smaller_span_text,
+                "larger_span": lfo_sync_span_pair.larger_span_text,
+                "selected_commit": "explicitly selected longer span preserves 4 and 8 cycles and commits L1 1/16 plus L2 1/32",
+                "division_a": lfo_sync_span_pair.division_a,
+                "division_b": lfo_sync_span_pair.division_b,
+                "no_common_pair": "l1 1 + l2 5 in 1"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the actual native VST3 host captures paired synchronized-span mathematics nonmutatingly, displays the exact nearest shorter and longer common spans for an unrepresentable requested pair while preserving both requested cycle counts, requires an explicit Up/Down span selection before activation, never auto-applies either alternative, refuses activation when raw host tempo evidence changed since capture even though the shared mathematics is tempo-independent, commits the explicitly selected span by recapturing the same cycle counts at the exact alternative span through the shared atomic paired commit path, exposes no-common input explicitly without a write, round-trips committed state, preserves the 14 append-only host automation IDs and emits no host parameter begin/perform/end events for these structural LFO division edits",
+            "passed": lfo_sync_span_pair.mounted_sync_control_exact
+                && lfo_sync_span_pair.unavailable_capture_nonmutating_exact
+                && lfo_sync_span_pair.exact_common_span_math_exact
+                && lfo_sync_span_pair.alternative_display_explicit_exact
+                && lfo_sync_span_pair.cycle_counts_preserved_exact
+                && lfo_sync_span_pair.explicit_selection_required_exact
+                && lfo_sync_span_pair.selection_nonmutating_exact
+                && lfo_sync_span_pair.stale_tempo_rejection_exact
+                && lfo_sync_span_pair.stale_tempo_nonmutation_exact
+                && lfo_sync_span_pair.selected_longer_commit_exact
+                && lfo_sync_span_pair.commit_atomic_restart_exact
+                && lfo_sync_span_pair.state_reload_exact
+                && lfo_sync_span_pair.no_common_explicit_exact
+                && lfo_sync_span_pair.automation_ids_unchanged_exact
+                && lfo_sync_span_pair.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let lfo_period = validate_lfo_period_entry_contract();
         assert!(
             lfo_period.mounted_free_control_exact
@@ -27553,6 +27630,29 @@ struct LfoSyncFitPairValidation {
 }
 
 #[derive(Debug)]
+struct LfoSyncSpanPairValidation {
+    mounted_sync_control_exact: bool,
+    unavailable_capture_nonmutating_exact: bool,
+    exact_common_span_math_exact: bool,
+    alternative_display_explicit_exact: bool,
+    cycle_counts_preserved_exact: bool,
+    explicit_selection_required_exact: bool,
+    selection_nonmutating_exact: bool,
+    stale_tempo_rejection_exact: bool,
+    stale_tempo_nonmutation_exact: bool,
+    selected_longer_commit_exact: bool,
+    commit_atomic_restart_exact: bool,
+    state_reload_exact: bool,
+    no_common_explicit_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    smaller_span_text: Option<String>,
+    larger_span_text: Option<String>,
+    division_a: Option<String>,
+    division_b: Option<String>,
+}
+
+#[derive(Debug)]
 struct LfoPeriodEntryValidation {
     mounted_free_control_exact: bool,
     exact_control_connected_exact: bool,
@@ -30489,6 +30589,420 @@ fn editor_lfo_sync_fit_pair_host_contract() {
             && validation.automation_ids_unchanged_exact
             && validation.host_parameter_event_count == 0,
         "LFO paired synchronized fit validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_lfo_sync_span_pair_contract() -> LfoSyncSpanPairValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_lfo_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("lfo1.sync", "1/4");
+        view.test_process_visual_timer();
+
+        let mut tempo120 = continuous_transport_context(0, 0., 120.);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo120);
+        view.test_process_visual_timer();
+
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let patch_choice = |key: &str| {
+            serde_json::from_str::<serde_json::Value>(&patch_json())
+                .ok()?
+                .get("set")
+                .and_then(|set| set.get(key))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        let host_parameter_events =
+            |events: &[(u8, ParamID, f64)]| events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let restart_only = |events: &[(u8, ParamID, f64)]| {
+            events == [(3, 0, f64::from(RestartFlags_::kParamValuesChanged))]
+        };
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_count_before = edit.getParameterCount();
+        let automation_ids_before_exact = PARAM_IDS == exact_automation_ids;
+        let mut host_parameter_event_count = 0usize;
+
+        let sync_choice_center = || {
+            view.test_lfo_geometry()
+                .choice_centers
+                .get(1)
+                .copied()
+                .expect("sync division choice must be mounted")
+        };
+        let ctrl_click_sync = |view: &crate::editor::EditorView| {
+            let center = sync_choice_center();
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: center.x.round() as i32,
+                y: center.y.round() as i32,
+                button: 1,
+                state: 4,
+            });
+        };
+        let type_text = |text: &str| {
+            for character in text.chars() {
+                assert_eq!(
+                    view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                    kResultOk
+                );
+            }
+        };
+
+        let geometry = view.test_lfo_geometry();
+        let mounted_sync_control_exact = geometry.choice_centers.len() >= 2
+            && geometry
+                .rate_display
+                .as_ref()
+                .is_some_and(|display| {
+                    display.kind == rizz_vm::forge::lfo::LfoRateDisplayKind::FixedDivision
+                });
+
+        ctrl_click_sync(&view);
+        type_text("l1 4 + l2 8 in 7/8");
+        let opening_patch = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let capture_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&capture_events);
+        let pair_capture = view.test_sync_fit_pair_entry_state();
+        let span_capture = view.test_sync_fit_pair_span_state();
+        let pair_entry = view.test_exact_entry_state();
+        let exact_common_span_math_exact = span_capture.as_ref().is_some_and(
+            |(span, selected, tempo_bits)| {
+                selected.is_none()
+                    && *tempo_bits == Some(120_f64.to_bits())
+                    && span.as_ref().is_some_and(|span| {
+                        span.state == rizz_vm::forge::lfo::LfoSyncSpanPairState::UnavailableSpan
+                            && span.lfo_a == 1
+                            && span.lfo_b == 2
+                            && span.common_span_count == 18
+                            && span.matching_span_index.is_none()
+                            && span.matching_span.is_none()
+                            && span.tempo_independent
+                            && span.application_policy
+                                == "read-only derivation; no beat span or division is applied; neither LFO is changed"
+                            && span.smaller_span.as_ref().is_some_and(|smaller| {
+                                smaller.span_ticks == "720"
+                                    && smaller.span_beats_text == "3/4"
+                                    && smaller.assignments.len() == 1
+                                    && smaller.assignments[0].division_a == "1/32D"
+                                    && smaller.assignments[0].division_b == "1/64D"
+                            })
+                            && span.larger_span.as_ref().is_some_and(|larger| {
+                                larger.span_ticks == "960"
+                                    && larger.span_beats_text == "1"
+                                    && larger.assignments.len() == 1
+                                    && larger.assignments[0].division_a == "1/16"
+                                    && larger.assignments[0].division_b == "1/32"
+                            })
+                    })
+            },
+        );
+        let cycle_counts_preserved_exact = span_capture.as_ref().is_some_and(|(span, _, _)| {
+            span.as_ref().is_some_and(|span| {
+                span.requested_cycles_a == "4"
+                    && span.requested_cycles_b == "8"
+                    && span.requested_span_beats_text == "7/8"
+            })
+        });
+        let alternative_display_explicit_exact = pair_entry
+            .as_ref()
+            .and_then(|(_, _, error)| error.as_ref())
+            .is_some_and(|error| {
+                error.contains("no exact pair")
+                    && error.contains("partial application refused")
+                    && error.contains("span unavailable")
+                    && error.contains("smaller 3/4 beats")
+                    && error.contains("larger 1 beat")
+                    && error.contains("Up/Down selects span")
+                    && error.contains("no write")
+            })
+            && view.test_paint_has_text("span unavailable");
+        let pair_capture_no_exact = pair_capture.as_ref().is_some_and(|(_, preview)| {
+            preview.as_ref().is_some_and(|preview| {
+                preview.state == rizz_vm::forge::lfo::LfoSyncFitPairState::NoExactPair
+                    && preview.target_sync_wire_a.is_none()
+                    && preview.target_sync_wire_b.is_none()
+                    && preview.common_repeat.is_none()
+            })
+        });
+        let unavailable_capture_nonmutating_exact = pair_capture_no_exact
+            && capture_events.is_empty()
+            && patch_json() == opening_patch
+            && patch_choice("lfo1.sync").as_deref() == Some("1/4")
+            && patch_choice("lfo2.sync").is_none();
+
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let unselected_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&unselected_events);
+        let explicit_selection_required_exact = unselected_events.is_empty()
+            && patch_json() == opening_patch
+            && view
+                .test_exact_entry_state()
+                .as_ref()
+                .and_then(|(_, _, error)| error.as_ref())
+                .is_some_and(|error| error.contains("partial application"));
+
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_UP as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let smaller_selection = view.test_sync_fit_pair_span_state();
+        let smaller_selection_exact = smaller_selection.as_ref().is_some_and(
+            |(_, selected, _)| {
+                *selected == Some(crate::editor::SyncFitPairSpanRelation::Smaller)
+            },
+        ) && view
+            .test_exact_entry_state()
+            .as_ref()
+            .and_then(|(_, _, error)| error.as_ref())
+            .is_some_and(|error| error.contains("selected shorter span · Enter commits"));
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DOWN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let larger_selection = view.test_sync_fit_pair_span_state();
+        let larger_selection_exact = larger_selection.as_ref().is_some_and(
+            |(_, selected, _)| {
+                *selected == Some(crate::editor::SyncFitPairSpanRelation::Larger)
+            },
+        ) && view
+            .test_exact_entry_state()
+            .as_ref()
+            .and_then(|(_, _, error)| error.as_ref())
+            .is_some_and(|error| error.contains("selected longer span · Enter commits"));
+        let selection_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&selection_events);
+        let selection_nonmutating_exact = smaller_selection_exact
+            && larger_selection_exact
+            && selection_events.is_empty()
+            && patch_json() == opening_patch;
+
+        let mut tempo121 = continuous_transport_context(8, 0.1, 121.);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo121);
+        view.test_process_visual_timer();
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let stale_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&stale_events);
+        let stale_entry = view.test_exact_entry_state();
+        let stale_tempo_rejection_exact = stale_entry
+            .as_ref()
+            .and_then(|(_, _, error)| error.as_ref())
+            .is_some_and(|error| error.contains("stale because host tempo changed"));
+        let stale_tempo_nonmutation_exact = stale_events.is_empty()
+            && patch_json() == opening_patch
+            && patch_choice("lfo1.sync").as_deref() == Some("1/4")
+            && patch_choice("lfo2.sync").is_none();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+
+        let mut tempo120_again = continuous_transport_context(16, 0.2, 120.);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo120_again);
+        view.test_process_visual_timer();
+        ctrl_click_sync(&view);
+        type_text("l1 4 + l2 8 in 7/8");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DOWN as int16, 0),
+            kResultOk
+        );
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let commit_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&commit_events);
+        let division_a = patch_choice("lfo1.sync");
+        let division_b = patch_choice("lfo2.sync");
+        let selected_longer_commit_exact = division_a.as_deref() == Some("1/16")
+            && division_b.as_deref() == Some("1/32")
+            && patch_json() != opening_patch;
+        let commit_atomic_restart_exact = restart_only(&commit_events)
+            && view.test_exact_entry_state().is_none();
+
+        let state_committed = save_state_bytes(&rig.component);
+        let patch_committed = patch_json();
+        edit_scalar("lfo1.sync", "1/8");
+        edit_scalar("lfo2.sync", "1/16");
+        assert_ne!(patch_json(), patch_committed);
+        assert_eq!(
+            restore_state_bytes(&rig.component, &state_committed),
+            kResultOk
+        );
+        let state_reload_exact = patch_json() == patch_committed
+            && patch_choice("lfo1.sync").as_deref() == Some("1/16")
+            && patch_choice("lfo2.sync").as_deref() == Some("1/32")
+            && save_state_bytes(&rig.component) == state_committed;
+        view.test_process_visual_timer();
+
+        ctrl_click_sync(&view);
+        type_text("l1 1 + l2 5 in 1");
+        let no_common_opening = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let no_common_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&no_common_events);
+        let no_common_state = view.test_sync_fit_pair_span_state();
+        let no_common_explicit_exact = no_common_events.is_empty()
+            && patch_json() == no_common_opening
+            && no_common_state.as_ref().is_some_and(|(span, _, _)| {
+                span.as_ref().is_some_and(|span| {
+                    span.state == rizz_vm::forge::lfo::LfoSyncSpanPairState::NoCommonSpan
+                        && span.common_span_count == 0
+                        && span.smaller_span.is_none()
+                        && span.larger_span.is_none()
+                })
+            })
+            && view
+                .test_exact_entry_state()
+                .as_ref()
+                .and_then(|(_, _, error)| error.as_ref())
+                .is_some_and(|error| {
+                    error.contains("no common exact span") && error.contains("no write")
+                });
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+
+        let smaller_span_text = span_capture
+            .as_ref()
+            .and_then(|(span, _, _)| span.as_ref())
+            .and_then(|span| span.smaller_span.as_ref())
+            .map(|span| span.text.clone());
+        let larger_span_text = span_capture
+            .as_ref()
+            .and_then(|(span, _, _)| span.as_ref())
+            .and_then(|span| span.larger_span.as_ref())
+            .map(|span| span.text.clone());
+        let automation_ids_unchanged_exact = automation_ids_before_exact
+            && automation_count_before == PARAM_COUNT as i32
+            && edit.getParameterCount() == PARAM_COUNT as i32
+            && PARAM_IDS == exact_automation_ids;
+
+        let validation = LfoSyncSpanPairValidation {
+            mounted_sync_control_exact,
+            unavailable_capture_nonmutating_exact,
+            exact_common_span_math_exact,
+            alternative_display_explicit_exact,
+            cycle_counts_preserved_exact,
+            explicit_selection_required_exact,
+            selection_nonmutating_exact,
+            stale_tempo_rejection_exact,
+            stale_tempo_nonmutation_exact,
+            selected_longer_commit_exact,
+            commit_atomic_restart_exact,
+            state_reload_exact,
+            no_common_explicit_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            smaller_span_text,
+            larger_span_text,
+            division_a,
+            division_b,
+        };
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_lfo_sync_span_pair_contract() -> LfoSyncSpanPairValidation {
+    unreachable!("native paired synchronized span validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_lfo_sync_span_pair_host_contract() {
+    let validation = validate_lfo_sync_span_pair_contract();
+    assert!(
+        validation.mounted_sync_control_exact
+            && validation.unavailable_capture_nonmutating_exact
+            && validation.exact_common_span_math_exact
+            && validation.alternative_display_explicit_exact
+            && validation.cycle_counts_preserved_exact
+            && validation.explicit_selection_required_exact
+            && validation.selection_nonmutating_exact
+            && validation.stale_tempo_rejection_exact
+            && validation.stale_tempo_nonmutation_exact
+            && validation.selected_longer_commit_exact
+            && validation.commit_atomic_restart_exact
+            && validation.state_reload_exact
+            && validation.no_common_explicit_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "LFO paired synchronized span validation failed: {validation:?}"
     );
 }
 

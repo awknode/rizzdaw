@@ -1704,6 +1704,379 @@ pub struct LfoSyncFitPairRequest {
     pub span_beats_denominator: u64,
 }
 
+/// Whether the host-requested beat span is itself an exact common span for
+/// the two requested cycle counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfoSyncSpanPairState {
+    ExactSpan,
+    UnavailableSpan,
+    NoCommonSpan,
+}
+
+/// One canonical division assignment supporting the same exact common span.
+/// Wires identify the canonical choices for host presentation or a later
+/// explicit host-owned transaction; constructing this view applies neither.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncSpanPairAssignmentView {
+    pub division_a: String,
+    pub wire_a: Value,
+    pub ticks_a: i64,
+    pub division_b: String,
+    pub wire_b: Value,
+    pub ticks_b: i64,
+    pub text: String,
+}
+
+/// One exact common beat span. Canonical ticks are an integer because the
+/// span is a whole number of cycles of both canonical base periods. Exact
+/// integer and fractional components are decimal strings rather than floats.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncSpanPairSpanView {
+    pub span_ticks: String,
+    pub span_ticks_text: String,
+    pub span_beats_numerator: String,
+    pub span_beats_denominator: String,
+    pub span_beats_text: String,
+    pub assignments: Vec<LfoSyncSpanPairAssignmentView>,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
+fn sync_span_pair_assignment_view(
+    division_a: &CanonicalSyncDivision,
+    division_b: &CanonicalSyncDivision,
+    lfo_a: usize,
+    lfo_b: usize,
+) -> LfoSyncSpanPairAssignmentView {
+    LfoSyncSpanPairAssignmentView {
+        division_a: division_a.value.clone(),
+        wire_a: division_a.wire.clone(),
+        ticks_a: division_a.ticks,
+        division_b: division_b.value.clone(),
+        wire_b: division_b.wire.clone(),
+        ticks_b: division_b.ticks,
+        text: format!(
+            "L{lfo_a} {} ({} ticks) · L{lfo_b} {} ({} ticks)",
+            division_a.value, division_a.ticks, division_b.value, division_b.ticks
+        ),
+    }
+}
+
+fn sync_span_pair_span_view(
+    span_ticks: u128,
+    mut assignments: Vec<(&CanonicalSyncDivision, &CanonicalSyncDivision)>,
+    lfo_a: usize,
+    lfo_b: usize,
+) -> Result<LfoSyncSpanPairSpanView, String> {
+    assignments.sort_by_key(|(division_a, division_b)| (division_a.ticks, division_b.ticks));
+    let assignments = assignments
+        .into_iter()
+        .map(|(division_a, division_b)| {
+            sync_span_pair_assignment_view(division_a, division_b, lfo_a, lfo_b)
+        })
+        .collect::<Vec<_>>();
+    let beats = ExactPositiveRatio::reduced(span_ticks, 960)?;
+    let (span_beats_numerator, span_beats_denominator, span_beats_text) = exact_ratio_fields(beats);
+    let beats_spoken = exact_unit_text_parts(
+        &span_beats_numerator,
+        &span_beats_denominator,
+        &span_beats_text,
+        "beat",
+        "beats",
+    );
+    let assignment_text = assignments
+        .iter()
+        .map(|assignment| assignment.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let assignment_count = assignments.len();
+    let text = format!(
+        "{beats_spoken} · {assignment_text}{}",
+        if assignment_count > 1 {
+            format!(" · {assignment_count} assignments")
+        } else {
+            String::new()
+        }
+    );
+    Ok(LfoSyncSpanPairSpanView {
+        span_ticks: span_ticks.to_string(),
+        span_ticks_text: span_ticks.to_string(),
+        span_beats_numerator,
+        span_beats_denominator,
+        span_beats_text,
+        assignments,
+        text,
+        accessibility_text: format!(
+            "Common span exactly {span_ticks} canonical ticks, {beats_spoken}. Canonical assignments: {assignment_text}. Each requested cycle count is exact in this span."
+        ),
+    })
+}
+
+fn compare_positive_integer_to_ratio(
+    integer: u128,
+    ratio: ExactPositiveRatio,
+) -> std::cmp::Ordering {
+    // Compare `integer` with `numerator / denominator` without forming the
+    // cross product. This is the integer-span analogue of the division-fit
+    // comparison and remains exact for very large host cycle counts.
+    let quotient = ratio.numerator / integer;
+    let remainder = ratio.numerator % integer;
+    match ratio.denominator.cmp(&quotient) {
+        std::cmp::Ordering::Less => std::cmp::Ordering::Less,
+        std::cmp::Ordering::Greater => std::cmp::Ordering::Greater,
+        std::cmp::Ordering::Equal => {
+            if remainder == 0 {
+                std::cmp::Ordering::Equal
+            } else {
+                std::cmp::Ordering::Less
+            }
+        }
+    }
+}
+
+/// Read-only derivation of every common beat span supported by two requested
+/// cycle counts and the canonical synchronized-division table. For a common
+/// span `S` ticks, the chosen divisions `A` and `B` satisfy
+/// `cycles_a * ticks_a == cycles_b * ticks_b == S`. The requested host span is
+/// classified exactly; when unavailable, the nearest smaller and larger common
+/// spans are exposed as read-only alternatives. Neither LFO is changed.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncSpanPairView {
+    pub state: LfoSyncSpanPairState,
+    pub lfo_a: usize,
+    pub lfo_b: usize,
+    pub requested_cycles_a: String,
+    pub requested_cycles_b: String,
+    pub requested_span_beats_numerator: String,
+    pub requested_span_beats_denominator: String,
+    pub requested_span_beats_text: String,
+    pub requested_span_ticks_numerator: String,
+    pub requested_span_ticks_denominator: String,
+    pub requested_span_ticks_text: String,
+    pub common_span_count: usize,
+    pub common_spans: Vec<LfoSyncSpanPairSpanView>,
+    pub matching_span_index: Option<usize>,
+    pub matching_span: Option<LfoSyncSpanPairSpanView>,
+    pub smaller_span: Option<LfoSyncSpanPairSpanView>,
+    pub larger_span: Option<LfoSyncSpanPairSpanView>,
+    pub tempo_independent: bool,
+    pub application_policy: &'static str,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+/// Derive all exact common beat spans for the paired request. This function
+/// is pure canonical mathematics over base synchronized divisions before the
+/// separate fine multiplier: it does not inspect or mutate draft patch state,
+/// and active rate patterns do not matter because no write is offered here.
+pub fn lfo_sync_span_pair_view(
+    request: LfoSyncFitPairRequest,
+    bounds: LogicalRect,
+) -> Result<LfoSyncSpanPairView, String> {
+    let LfoSyncFitPairRequest {
+        lfo_a,
+        requested_cycles_a,
+        lfo_b,
+        requested_cycles_b,
+        span_beats_numerator,
+        span_beats_denominator,
+    } = request;
+    if !(1..=4).contains(&lfo_a) || !(1..=4).contains(&lfo_b) {
+        return Err("Forge synchronized span pair requires LFO indices 1..=4".into());
+    }
+    if lfo_a == lfo_b {
+        return Err("Forge synchronized span pair requires two distinct LFOs".into());
+    }
+    if requested_cycles_a == 0 || requested_cycles_b == 0 {
+        return Err("Forge synchronized span pair cycle counts must be positive".into());
+    }
+    if span_beats_numerator == 0 {
+        return Err("Forge synchronized span pair beat span must be positive".into());
+    }
+    if span_beats_denominator == 0 {
+        return Err("Forge synchronized span pair beat-span denominator must be positive".into());
+    }
+
+    let divisions = canonical_sync_divisions()?;
+    let mut raw_spans: Vec<(u128, Vec<(&CanonicalSyncDivision, &CanonicalSyncDivision)>)> =
+        Vec::new();
+    for division_a in &divisions {
+        let ticks_a = u128::try_from(division_a.ticks)
+            .map_err(|_| "Forge synchronized span pair periods must be positive".to_owned())?;
+        let span_a = u128::from(requested_cycles_a)
+            .checked_mul(ticks_a)
+            .ok_or("Forge synchronized span pair exact span overflow")?;
+        for division_b in &divisions {
+            let ticks_b = u128::try_from(division_b.ticks)
+                .map_err(|_| "Forge synchronized span pair periods must be positive".to_owned())?;
+            let span_b = u128::from(requested_cycles_b)
+                .checked_mul(ticks_b)
+                .ok_or("Forge synchronized span pair exact span overflow")?;
+            if span_a != span_b {
+                continue;
+            }
+            if let Some((_, assignments)) = raw_spans.iter_mut().find(|(ticks, _)| *ticks == span_a)
+            {
+                assignments.push((division_a, division_b));
+            } else {
+                raw_spans.push((span_a, vec![(division_a, division_b)]));
+            }
+        }
+    }
+    raw_spans.sort_by_key(|(ticks, _)| *ticks);
+
+    let requested_ticks_numerator_raw = u128::from(span_beats_numerator)
+        .checked_mul(960)
+        .ok_or("Forge synchronized span pair exact requested-span overflow")?;
+    let requested_ticks = ExactPositiveRatio::reduced(
+        requested_ticks_numerator_raw,
+        u128::from(span_beats_denominator),
+    )?;
+    let mut matching_span_index = None;
+    let mut smaller_span_index = None;
+    let mut larger_span_index = None;
+    for (index, (ticks, _)) in raw_spans.iter().enumerate() {
+        match compare_positive_integer_to_ratio(*ticks, requested_ticks) {
+            std::cmp::Ordering::Less => smaller_span_index = Some(index),
+            std::cmp::Ordering::Equal => {
+                matching_span_index = Some(index);
+                break;
+            }
+            std::cmp::Ordering::Greater => {
+                larger_span_index = Some(index);
+                break;
+            }
+        }
+    }
+    let exact_requested = matching_span_index.is_some();
+    if exact_requested {
+        smaller_span_index = None;
+        larger_span_index = None;
+    }
+
+    let common_spans = raw_spans
+        .into_iter()
+        .map(|(ticks, assignments)| sync_span_pair_span_view(ticks, assignments, lfo_a, lfo_b))
+        .collect::<Result<Vec<_>, _>>()?;
+    let matching_span = matching_span_index.map(|index| common_spans[index].clone());
+    let smaller_span = (!exact_requested)
+        .then(|| smaller_span_index.map(|index| common_spans[index].clone()))
+        .flatten();
+    let larger_span = (!exact_requested)
+        .then(|| larger_span_index.map(|index| common_spans[index].clone()))
+        .flatten();
+    let state = if common_spans.is_empty() {
+        LfoSyncSpanPairState::NoCommonSpan
+    } else if exact_requested {
+        LfoSyncSpanPairState::ExactSpan
+    } else {
+        LfoSyncSpanPairState::UnavailableSpan
+    };
+
+    let requested_span_beats = ExactPositiveRatio::reduced(
+        u128::from(span_beats_numerator),
+        u128::from(span_beats_denominator),
+    )?;
+    let (
+        requested_span_beats_numerator,
+        requested_span_beats_denominator,
+        requested_span_beats_text,
+    ) = exact_ratio_fields(requested_span_beats);
+    let (
+        requested_span_ticks_numerator,
+        requested_span_ticks_denominator,
+        requested_span_ticks_text,
+    ) = exact_ratio_fields(requested_ticks);
+    let requested_span_spoken = exact_unit_text_parts(
+        &requested_span_beats_numerator,
+        &requested_span_beats_denominator,
+        &requested_span_beats_text,
+        "beat",
+        "beats",
+    );
+    let cycles_a_text = exact_unit_text(
+        ExactPositiveRatio::reduced(u128::from(requested_cycles_a), 1)?,
+        "cycle",
+        "cycles",
+    );
+    let cycles_b_text = exact_unit_text(
+        ExactPositiveRatio::reduced(u128::from(requested_cycles_b), 1)?,
+        "cycle",
+        "cycles",
+    );
+    let common_span_count = common_spans.len();
+    let (text, accessibility_text) = match state {
+        LfoSyncSpanPairState::ExactSpan => {
+            let matching = matching_span
+                .as_ref()
+                .ok_or("Forge synchronized span pair missing exact matching span")?;
+            (
+                format!("exact common span {requested_span_spoken}"),
+                format!(
+                    "Exact common beat span: {requested_span_spoken} supports LFO {lfo_a} {cycles_a_text} and LFO {lfo_b} {cycles_b_text} with canonical synchronized divisions. {} There are {common_span_count} exact common spans in total. This derivation is tempo independent, read-only and does not change either LFO.",
+                    matching.accessibility_text,
+                ),
+            )
+        }
+        LfoSyncSpanPairState::UnavailableSpan => {
+            let mut visual = format!("span unavailable · {common_span_count} common");
+            let mut spoken = format!(
+                "Requested beat span {requested_span_spoken} is not an exact common span for LFO {lfo_a} {cycles_a_text} and LFO {lfo_b} {cycles_b_text}."
+            );
+            if let Some(smaller) = &smaller_span {
+                visual.push_str(&format!(" · smaller {}", smaller.text));
+                spoken.push_str(&format!(
+                    " The nearest smaller exact alternative is {}.",
+                    smaller.accessibility_text
+                ));
+            }
+            if let Some(larger) = &larger_span {
+                visual.push_str(&format!(" · larger {}", larger.text));
+                spoken.push_str(&format!(
+                    " The nearest larger exact alternative is {}.",
+                    larger.accessibility_text
+                ));
+            }
+            spoken.push_str(&format!(
+                " All {common_span_count} exact common spans are exposed. These alternatives are read-only and neither LFO is changed."
+            ));
+            (visual, spoken)
+        }
+        LfoSyncSpanPairState::NoCommonSpan => (
+            "no common exact span".to_owned(),
+            format!(
+                "No pair of canonical synchronized divisions can satisfy LFO {lfo_a} {cycles_a_text} and LFO {lfo_b} {cycles_b_text} over any one common beat span. No nearest alternatives exist. This derivation is read-only and neither LFO is changed."
+            ),
+        ),
+    };
+    Ok(LfoSyncSpanPairView {
+        state,
+        lfo_a,
+        lfo_b,
+        requested_cycles_a: requested_cycles_a.to_string(),
+        requested_cycles_b: requested_cycles_b.to_string(),
+        requested_span_beats_numerator,
+        requested_span_beats_denominator,
+        requested_span_beats_text,
+        requested_span_ticks_numerator,
+        requested_span_ticks_denominator,
+        requested_span_ticks_text,
+        common_span_count,
+        common_spans,
+        matching_span_index,
+        matching_span,
+        smaller_span,
+        larger_span,
+        tempo_independent: true,
+        application_policy: "read-only derivation; no beat span or division is applied; neither LFO is changed",
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
+
 /// Captured paired synchronized-fit preview. Construction derives both sides
 /// read-only as canonical base divisions before the separate fine multiplier.
 /// Commit revalidates that both captured LFO sync, origin, global, fine and

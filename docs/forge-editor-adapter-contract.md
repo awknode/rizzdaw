@@ -430,7 +430,20 @@ state before activation; the shared machine validates the complete paired
 target and writes both canonical division wires in one local structural
 revision, or neither when either side has no exact fit. No-match adjacent
 alternatives are read-only explanation and are never partially applied.
-Canonical fine remains
+The same first capture also derives the read-only shared paired-span view.
+When the requested span is not an exact common span, the overlay exposes the
+nearest smaller and nearest larger exact common spans with their canonical
+division assignments while keeping both requested cycle counts unchanged.
+Neither alternative is applied automatically: Up or Down explicitly selects
+an available span, and a later Enter recaptures the same two cycle counts at
+that exact span through the shared paired-fit machine before the normal
+atomic commit. Tempo never participates in the span mathematics, but the
+adapter records the raw host tempo evidence at capture and refuses the
+selected-span activation without mutation if that evidence has changed; this
+keeps host transport context from becoming stale while preserving exact
+tempo-independent arithmetic. A no-common result is explicit and read-only.
+Alternative beat components outside the host entry's `u64` representation
+refuse nonmutatingly rather than truncating. Canonical fine remains
 unchanged, captured sync/origin/global/fine/rate-pattern state is rechecked
 by the shared commit machine, and adapter structural replacement invalidates
 the overlay before publication. A repeated exact target is an exact no-op.

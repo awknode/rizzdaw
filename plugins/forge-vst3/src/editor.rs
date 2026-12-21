@@ -40,9 +40,10 @@ use rizz_vm::forge::{
         LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateDisplayKind, LfoRateDisplayView,
         LfoRateIncrementView, LfoSectionView, LfoSyncFitDivisionRelation, LfoSyncFitPairPreview,
         LfoSyncFitPairRequest, LfoSyncFitPairState, LfoSyncFitView, LfoSyncPreviewState,
-        LfoSyncRatioState, LfoSyncRatioView, LfoSyncToFreeConversion, LfoSyncToFreeConversionView,
-        LfoTransportState, lfo_choice_cycle_view, lfo_section_required_height,
-        lfo_section_tempo_unavailable, lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_view,
+        LfoSyncRatioState, LfoSyncRatioView, LfoSyncSpanPairState, LfoSyncSpanPairView,
+        LfoSyncToFreeConversion, LfoSyncToFreeConversionView, LfoTransportState,
+        lfo_choice_cycle_view, lfo_section_required_height, lfo_section_tempo_unavailable,
+        lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_view, lfo_sync_span_pair_view,
     },
     macro_strip::{
         MACRO_KEYS, MACRO_STRIP_MINIMUM_WIDTH, MacroStripView, macro_strip_hit_geometry_valid,
@@ -646,11 +647,21 @@ enum BrowserPress {
     CancelReplacement,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SyncFitPairSpanRelation {
+    Smaller,
+    Larger,
+}
+
 #[derive(Clone)]
 struct SyncFitEntryState {
     lfo: usize,
     query: Option<LfoSyncFitView>,
     pair_query: Option<LfoSyncFitPairPreview>,
+    pair_request: Option<LfoSyncFitPairRequest>,
+    pair_span_query: Option<LfoSyncSpanPairView>,
+    pair_span_selected: Option<SyncFitPairSpanRelation>,
+    pair_tempo_bits: Option<u64>,
     selected: Option<LfoSyncFitDivisionRelation>,
 }
 
@@ -2462,6 +2473,10 @@ impl EditorView {
                         lfo,
                         query: None,
                         pair_query: None,
+                        pair_request: None,
+                        pair_span_query: None,
+                        pair_span_selected: None,
+                        pair_tempo_bits: None,
                         selected: None,
                     }),
                 });
@@ -2687,11 +2702,41 @@ impl EditorView {
         text
     }
 
-    fn sync_fit_pair_status_text(preview: &LfoSyncFitPairPreview) -> String {
+    fn sync_fit_pair_status_text(
+        preview: &LfoSyncFitPairPreview,
+        span_query: Option<&LfoSyncSpanPairView>,
+        span_selected: Option<SyncFitPairSpanRelation>,
+    ) -> String {
         if preview.state == LfoSyncFitPairState::ExactPair {
             return format!("{} · Enter commits", preview.text);
         }
         let mut text = "no exact pair · partial application refused".to_owned();
+        let mut selected_span_available = false;
+        if let Some(span) = span_query {
+            match span.state {
+                LfoSyncSpanPairState::UnavailableSpan => {
+                    text.push_str(" · ");
+                    text.push_str(&span.text);
+                    match span_selected {
+                        Some(SyncFitPairSpanRelation::Smaller) if span.smaller_span.is_some() => {
+                            selected_span_available = true;
+                            text.push_str(" · selected shorter span · Enter commits");
+                        }
+                        Some(SyncFitPairSpanRelation::Larger) if span.larger_span.is_some() => {
+                            selected_span_available = true;
+                            text.push_str(" · selected longer span · Enter commits");
+                        }
+                        _ => text.push_str(" · Up/Down selects span"),
+                    }
+                }
+                LfoSyncSpanPairState::NoCommonSpan => {
+                    text.push_str(" · no common exact span");
+                }
+                LfoSyncSpanPairState::ExactSpan => {
+                    text.push_str(" · exact common span");
+                }
+            }
+        }
         for (lfo, fit) in [
             (preview.lfo_a, &preview.first),
             (preview.lfo_b, &preview.second),
@@ -2714,8 +2759,56 @@ impl EditorView {
                 }
             }
         }
-        text.push_str(" · no write");
+        if !selected_span_available && !text.ends_with(" · no write") {
+            text.push_str(" · no write");
+        }
         text
+    }
+
+    fn commit_selected_sync_fit_pair_span(
+        &self,
+        request: LfoSyncFitPairRequest,
+        span_query: &LfoSyncSpanPairView,
+        selected: SyncFitPairSpanRelation,
+        captured_tempo_bits: Option<u64>,
+    ) -> Result<bool, String> {
+        let current_tempo_bits = self.host_tempo_bits.load(SeqCst);
+        if captured_tempo_bits.is_some_and(|bits| bits != current_tempo_bits) {
+            return Err("sync span selection is stale because host tempo changed; reopen the entry".into());
+        }
+        let alternative = match selected {
+            SyncFitPairSpanRelation::Smaller => span_query.smaller_span.as_ref(),
+            SyncFitPairSpanRelation::Larger => span_query.larger_span.as_ref(),
+        }
+        .ok_or_else(|| "selected paired common span is unavailable; no write".to_owned())?;
+        if alternative.assignments.len() != 1 {
+            return Err("selected paired common span is ambiguous; no write".into());
+        }
+        let span_beats_numerator = alternative
+            .span_beats_numerator
+            .parse::<u64>()
+            .map_err(|_| "selected paired common span exceeds the host entry range; no write".to_owned())?;
+        let span_beats_denominator = alternative
+            .span_beats_denominator
+            .parse::<u64>()
+            .map_err(|_| "selected paired common span exceeds the host entry range; no write".to_owned())?;
+        let selected_request = LfoSyncFitPairRequest {
+            span_beats_numerator,
+            span_beats_denominator,
+            ..request
+        };
+        let fresh = self
+            .scalar
+            .lock()
+            .unwrap()
+            .capture_lfo_sync_fit_pair(selected_request)?;
+        if fresh.state != LfoSyncFitPairState::ExactPair {
+            return Err("selected paired common span is no longer exact; no write".into());
+        }
+        self.scalar
+            .lock()
+            .unwrap()
+            .commit_lfo_sync_fit_pair(&fresh)
     }
 
     fn update_exact_entry_error(control_index: usize, error: String, state: &mut EditorViewState) {
@@ -2752,11 +2845,28 @@ impl EditorView {
         };
         if let Some(request) = pair_request {
             if let Some(preview) = fit.pair_query.clone() {
-                let committed = self
-                    .scalar
-                    .lock()
-                    .unwrap()
-                    .commit_lfo_sync_fit_pair(&preview);
+                let committed = if preview.state == LfoSyncFitPairState::ExactPair {
+                    self.scalar
+                        .lock()
+                        .unwrap()
+                        .commit_lfo_sync_fit_pair(&preview)
+                } else if let (Some(original_request), Some(span_query), Some(selected)) = (
+                    fit.pair_request,
+                    fit.pair_span_query.as_ref(),
+                    fit.pair_span_selected,
+                ) {
+                    self.commit_selected_sync_fit_pair_span(
+                        original_request,
+                        span_query,
+                        selected,
+                        fit.pair_tempo_bits,
+                    )
+                } else {
+                    self.scalar
+                        .lock()
+                        .unwrap()
+                        .commit_lfo_sync_fit_pair(&preview)
+                };
                 match committed {
                     Ok(_) => {
                         let mut state = self.state.lock().unwrap();
@@ -2791,7 +2901,18 @@ impl EditorView {
                     return false;
                 }
             };
-            let status = Self::sync_fit_pair_status_text(&preview);
+            let span_preview = match lfo_sync_span_pair_view(
+                request,
+                rizz_vm::forge::control::LogicalRect::new(0., 0., 320., 36.),
+            ) {
+                Ok(span) => span,
+                Err(error) => {
+                    set_error(error);
+                    self.refresh_visual();
+                    return false;
+                }
+            };
+            let status = Self::sync_fit_pair_status_text(&preview, Some(&span_preview), None);
             {
                 let mut state = self.state.lock().unwrap();
                 if state
@@ -2804,6 +2925,10 @@ impl EditorView {
                     if let Some(active_fit) = active.sync_fit.as_mut() {
                         active_fit.query = None;
                         active_fit.pair_query = Some(preview);
+                        active_fit.pair_request = Some(request);
+                        active_fit.pair_span_query = Some(span_preview);
+                        active_fit.pair_span_selected = None;
+                        active_fit.pair_tempo_bits = Some(self.host_tempo_bits.load(SeqCst));
                         active_fit.selected = None;
                     }
                 }
@@ -3075,6 +3200,10 @@ impl EditorView {
                     if let Some(fit) = entry.sync_fit.as_mut() {
                         fit.query = None;
                         fit.pair_query = None;
+                        fit.pair_request = None;
+                        fit.pair_span_query = None;
+                        fit.pair_span_selected = None;
+                        fit.pair_tempo_bits = None;
                         fit.selected = None;
                     }
                 }
@@ -3093,6 +3222,10 @@ impl EditorView {
                     if let Some(fit) = entry.sync_fit.as_mut() {
                         fit.query = None;
                         fit.pair_query = None;
+                        fit.pair_request = None;
+                        fit.pair_span_query = None;
+                        fit.pair_span_selected = None;
+                        fit.pair_tempo_bits = None;
                         fit.selected = None;
                     }
                 }
@@ -3143,19 +3276,46 @@ impl EditorView {
                 let mut changed = false;
                 if let Some(entry) = state.exact_entry.as_mut()
                     && let Some(fit) = entry.sync_fit.as_mut()
-                    && fit.pair_query.is_none()
-                    && fit.query.as_ref().is_some_and(|query| query.exact.is_none())
                 {
-                    let query = fit.query.clone().unwrap();
-                    let available = match selected {
-                        LfoSyncFitDivisionRelation::ShorterFaster => query.shorter_faster.is_some(),
-                        LfoSyncFitDivisionRelation::LongerSlower => query.longer_slower.is_some(),
-                        LfoSyncFitDivisionRelation::Exact => false,
-                    };
-                    if available {
-                        fit.selected = Some(selected);
-                        entry.error = Some(Self::sync_fit_status_text(&query, Some(selected)));
-                        changed = true;
+                    if let (Some(preview), Some(span)) =
+                        (fit.pair_query.clone(), fit.pair_span_query.clone())
+                    {
+                        if preview.state == LfoSyncFitPairState::NoExactPair
+                            && span.state == LfoSyncSpanPairState::UnavailableSpan
+                        {
+                            let span_selected = if key_code == VirtualKeyCodes_::KEY_UP as int16 {
+                                SyncFitPairSpanRelation::Smaller
+                            } else {
+                                SyncFitPairSpanRelation::Larger
+                            };
+                            let available = match span_selected {
+                                SyncFitPairSpanRelation::Smaller => span.smaller_span.is_some(),
+                                SyncFitPairSpanRelation::Larger => span.larger_span.is_some(),
+                            };
+                            if available {
+                                fit.pair_span_selected = Some(span_selected);
+                                entry.error = Some(Self::sync_fit_pair_status_text(
+                                    &preview,
+                                    Some(&span),
+                                    Some(span_selected),
+                                ));
+                                changed = true;
+                            }
+                        }
+                    } else if fit.query.as_ref().is_some_and(|query| query.exact.is_none()) {
+                        let query = fit.query.clone().unwrap();
+                        let available = match selected {
+                            LfoSyncFitDivisionRelation::ShorterFaster => {
+                                query.shorter_faster.is_some()
+                            }
+                            LfoSyncFitDivisionRelation::LongerSlower => query.longer_slower.is_some(),
+                            LfoSyncFitDivisionRelation::Exact => false,
+                        };
+                        if available {
+                            fit.selected = Some(selected);
+                            entry.error = Some(Self::sync_fit_status_text(&query, Some(selected)));
+                            changed = true;
+                        }
                     }
                 }
                 changed
@@ -3179,6 +3339,10 @@ impl EditorView {
                 if let Some(fit) = entry.sync_fit.as_mut() {
                     fit.query = None;
                     fit.pair_query = None;
+                    fit.pair_request = None;
+                    fit.pair_span_query = None;
+                    fit.pair_span_selected = None;
+                    fit.pair_tempo_bits = None;
                     fit.selected = None;
                 }
             }
@@ -13040,6 +13204,30 @@ impl EditorView {
                     .sync_fit
                     .as_ref()
                     .map(|fit| (fit.lfo, fit.pair_query.clone()))
+            })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_sync_fit_pair_span_state(
+        &self,
+    ) -> Option<(
+        Option<LfoSyncSpanPairView>,
+        Option<SyncFitPairSpanRelation>,
+        Option<u64>,
+    )> {
+        self.state
+            .lock()
+            .unwrap()
+            .exact_entry
+            .as_ref()
+            .and_then(|entry| {
+                entry.sync_fit.as_ref().map(|fit| {
+                    (
+                        fit.pair_span_query.clone(),
+                        fit.pair_span_selected,
+                        fit.pair_tempo_bits,
+                    )
+                })
             })
     }
 
