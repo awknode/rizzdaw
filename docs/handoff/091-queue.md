@@ -222,14 +222,22 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 | IF-HZENTRY-169 | DONE | E | Frequency numeric entry roundtrip exact in Hz across cutoff range, unit suffix handling, invalid input rejection preserving prior value. Done at pin `741833ef`. | WI |
 | IF-MATRIXSORT-170 | DONE | E | Matrix row presentation ordering exact: stable slot order regardless of insertion sequence. Done at pin `741833ef`. | Hosts |
 | IF-LFOCOUNT-171 | DONE | E | LFO count clamping exact at 1 and 32 boundaries, integer taper exactness. Done at pin `741833ef`. | Hosts |
-| IF-PAN-172 | READY | E | Oscillator pan readout exact in canonical bipolar range, center exactness, full-left/full-right endpoints. | Hosts |
-| IF-ENVLOOP-173 | READY | E | Envelope sustain level exactness across canonical range, zero-to-full endpoints exact. | Hosts |
-| IF-MACROMAP-174 | READY | E | Macro-to-parameter mapping visibility exact per canonical matrix rows, unmapped macro disclosure. | Plugin |
-| IF-VELOCITYCURVE-175 | READY | E | Velocity response curve presentation exact per canonical taper, disabling zero amount exact. | Hosts |
-| IF-GRIDSNAP-176 | READY | E | Envelope point grid snap presentation exact in milliseconds across canonical segment ranges. | Hosts |
-| IF-PRESETBANKNAV-177 | READY | E | Bank navigation exactness: bank boundaries, cross-bank movement, count per bank exact. | WI |
-| IF-SYNCORIGIN-178 | FALLBACK | E | LFO sync origin presentation exact per canonical choice, transport versus free disclosure. | Hosts |
-| IF-FILTERMIX-179 | FALLBACK | E | Filter mix/blend exactness where canonical parameters exist, absence honest where absent. | Hosts |
+| IF-PAN-172 | DONE | E | Oscillator pan readout exact in canonical bipolar range, center exactness, full-left/full-right endpoints. Done at pin `6cb1229c`. | Hosts |
+| IF-ENVLOOP-173 | DONE | E | Envelope sustain level exactness across canonical range, zero-to-full endpoints exact. Done at pin `6cb1229c`. | Hosts |
+| IF-MACROMAP-174 | DONE | E | Macro-to-parameter mapping visibility exact per canonical matrix rows, unmapped macro disclosure. Done at pin `6cb1229c`. | Plugin |
+| IF-VELOCITYCURVE-175 | DONE | E | Velocity response curve presentation exact per canonical taper, disabling zero amount exact. Done at pin `6cb1229c`. | Hosts |
+| IF-GRIDSNAP-176 | DONE | E | Envelope point grid snap presentation exact in milliseconds across canonical segment ranges. Done at pin `6cb1229c`. | Hosts |
+| IF-PRESETBANKNAV-177 | DONE | E | Bank navigation exactness: bank boundaries, cross-bank movement, count per bank exact. Done at pin `6cb1229c`. | WI |
+| IF-SYNCORIGIN-178 | DONE | E | LFO sync origin presentation exact per canonical choice, transport versus free disclosure. Done at pin `6cb1229c`. | Hosts |
+| IF-FILTERMIX-179 | DONE | E | Filter mix/blend exactness where canonical parameters exist, absence honest where absent. Done at pin `6cb1229c`. | Hosts |
+| IF-EDITORDEMO-180 | READY | E | Reference harness vertical slice audit: verify oscillator, filter, envelope and preset selection wired to real instrument state with no simulated controls; capture screenshots and interactive evidence. | WI |
+| IF-MIDICCBLANK-181 | READY | E | Host MIDI CC evidence absence honesty: no canonical CC mapping exists in patch format, consumers must not fabricate mappings. | Plugin |
+| IF-AFTERTOUCH-182 | READY | E | Pressure/aftertouch live-state presentation exact per MODWHEEL-158 pattern, per-note versus channel absence disclosure. | Hosts |
+| IF-PRESETMORPH-183 | READY | E | Preset-to-preset morphing honesty: no canonical crossfade exists, consumers must not fabricate interpolation. | Hosts |
+| IF-GLIDEPOLY-184 | READY | E | Glide behavior disclosure exact in poly mode versus mono/legato per canonical voice semantics. | Hosts |
+| IF-STEPVALUES-185 | READY | E | LFO step value exactness across canonical bipolar range, per-step independence, zero exactness. | WI |
+| IF-VOICESTEAL-186 | FALLBACK | E | Voice stealing disclosure exact for consumer display: stealing event visibility honesty, no fabrication of voice internals beyond canonical. | Hosts |
+| IF-TUNING-187 | FALLBACK | E | Master tuning/octave exactness per canonical oscillator octave/semitone parameters, absence of global tuning honest. | Hosts |
 
 ### Release Engineering · #9
 
