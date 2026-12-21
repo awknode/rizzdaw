@@ -346,6 +346,14 @@ fn knob_column(
                     false
                 }
             })
+            .on_focus_change(move |s: &mut Studio, focused, _| {
+                // Retire the shared draft on blur: a stale rejected entry
+                // must never outlive its field or shadow the deep editor's
+                // own exact entry.
+                if !focused {
+                    s.forge.controls.entry = None;
+                }
+            })
             .on_submit(move |s: &mut Studio, tx| {
                 let Some((_, edit)) = s.forge.controls.entry.take() else {
                     return;
@@ -359,9 +367,14 @@ fn knob_column(
                 if s.notice.is_empty() {
                     dock::focus(s, tx, format!("forge-play-{}", d.key));
                 } else {
+                    // Keep the rejected text open for correction AND keep
+                    // focus on it: without the explicit refocus the retry
+                    // renders unfocused, and the next keystrokes leak to the
+                    // surface - Space reaching transport.
                     let mut again = TextEdit::default();
                     again.replace_text(&retry);
                     s.forge.controls.entry = Some((d.key, again));
+                    tx.focus(format!("forge-entry-{key}"), false);
                     tx.instant();
                 }
             })

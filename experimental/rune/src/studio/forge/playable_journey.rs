@@ -1740,3 +1740,107 @@ fn keybed_plays_without_dirtying_and_retires_at_session_end() -> anyhow::Result<
     );
     Ok(())
 }
+
+/// WI-RETRYFOCUS-104: a rejected exact entry keeps keyboard focus on the
+/// playable surface - the correction types into the entry, never leaking
+/// Space to transport - and the shared draft retires on blur.
+#[test]
+fn playable_retry_keeps_focus_and_never_leaks_to_transport() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("retryfocus", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+    rt.state.switch(crate::Page::Devices);
+    for _ in 0..3 {
+        rt.frame(0.03);
+    }
+    let key = |rt: &mut Runtime<Studio>, k: rune::Key| {
+        let event = rune::KeyEvent::from(k);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    };
+    rt.click("forge-play-filter1.cutoff");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-entry-filter1.cutoff").is_some(),
+        "exact entry opens on the playable surface"
+    );
+    // The wrong-unit draft: refused, but focus must survive for the
+    // immediate correction.
+    key(&mut rt, rune::Key::Text("1.2 s".into()));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-entry-filter1.cutoff").is_some(),
+        "a rejected parse keeps the entry open"
+    );
+    assert!(!rt.state.notice.is_empty(), "the rejection is announced");
+    assert_eq!(
+        rt.presented_focus_key(),
+        Some("forge-entry-filter1.cutoff"),
+        "focus stays on the entry for the immediate correction"
+    );
+    // Correct without re-clicking: clear the rejected text with backspaces
+    // and type the right unit. Every keystroke must land in the entry -
+    // the transport must never see the spaces.
+    assert!(!rt.state.playing, "transport starts stopped");
+    for _ in 0..5 {
+        key(&mut rt, rune::Key::Backspace);
+    }
+    key(&mut rt, rune::Key::Text("1.5 kHz".into()));
+    rt.frame(0.016);
+    assert!(
+        !rt.state.playing,
+        "Space never leaked to transport during the correction"
+    );
+    let draft_text = rt
+        .state
+        .forge
+        .controls
+        .entry
+        .as_ref()
+        .map(|(_, edit)| edit.text.clone())
+        .unwrap_or_default();
+    assert_eq!(
+        draft_text, "1.5 kHz",
+        "the correction lands in the entry exactly"
+    );
+    key(&mut rt, rune::Key::Enter);
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-entry-filter1.cutoff").is_none(),
+        "the corrected entry commits and closes"
+    );
+    assert!(
+        rt.state
+            .forge
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.draft.dirty()),
+        "the accepted correction reaches the draft"
+    );
+    // Blur retires the shared draft: reopen, then click another knob -
+    // the entry is gone rather than orphaned.
+    rt.click("forge-play-filter1.cutoff");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("9".into()));
+    rt.frame(0.016);
+    assert!(rt.state.forge.controls.entry.is_some(), "the draft is open");
+    rt.click("forge-play-osc1.level");
+    rt.frame(0.016);
+    assert!(
+        rt.state.forge.controls.entry.is_none(),
+        "blur retires the shared draft"
+    );
+    assert!(
+        rt.find("forge-entry-filter1.cutoff").is_none(),
+        "the entry field unmounts with its draft"
+    );
+    Ok(())
+}
