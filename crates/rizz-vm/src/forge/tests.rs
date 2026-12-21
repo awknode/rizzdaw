@@ -3491,7 +3491,7 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
     assert!(report.frequency_inspection_pitch_tie_explicit);
     assert_eq!(report.canonical_cutoff_case_count, 2);
     assert!(report.canonical_cutoff_cases_exact);
-    assert_eq!(report.note_entry.parse_case_count, 27);
+    assert_eq!(report.note_entry.parse_case_count, 33);
     assert_eq!(report.note_entry.mutation_case_count, 7);
     assert!(report.note_entry.parse_cases_exact);
     assert!(report.note_entry.exact_frequencies_exact);

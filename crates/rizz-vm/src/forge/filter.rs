@@ -554,8 +554,8 @@ pub(crate) fn cutoff_note_key(key: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CutoffNoteParse {
     pub canonical_note: &'static str,
-    pub canonical_octave: i32,
-    pub semitone_midi: i32,
+    pub canonical_octave: i64,
+    pub semitone_midi: i64,
     pub cents: f64,
     pub midi_pitch: f64,
     pub exact_hz: f64,
@@ -624,7 +624,7 @@ fn parse_cutoff_note_ascii(text: &str) -> Result<CutoffNoteParse, String> {
             "Forge cutoff note entry requires an explicit octave; `{text}` is ambiguous without one"
         ));
     }
-    let octave: i32 = text[digit_start..pos]
+    let octave: i64 = text[digit_start..pos]
         .parse()
         .map_err(|_| cutoff_note_syntax_error())?;
     let mut cents = 0.;
@@ -637,6 +637,9 @@ fn parse_cutoff_note_ascii(text: &str) -> Result<CutoffNoteParse, String> {
         } else {
             return Err(cutoff_note_syntax_error());
         };
+        if rest.starts_with('+') || rest.starts_with('-') {
+            return Err(cutoff_note_syntax_error());
+        }
         let rest = rest
             .strip_suffix("ct")
             .or_else(|| rest.strip_suffix('c'))
@@ -652,8 +655,16 @@ fn parse_cutoff_note_ascii(text: &str) -> Result<CutoffNoteParse, String> {
             .ok_or_else(cutoff_note_syntax_error)?;
         cents = sign * magnitude;
     }
-    let semitone_midi = 12 * (octave + 1) + offset;
-    let midi_pitch = f64::from(semitone_midi) + cents / 100.;
+    // `octave` is an arbitrary user integer, so the semitone math uses
+    // checked i64 arithmetic: even an i32-sized octave overflows 32 bits
+    // here, and release-mode wrapping could otherwise land back inside the
+    // audible range instead of rejecting.
+    let semitone_midi = octave
+        .checked_add(1)
+        .and_then(|octave| 12_i64.checked_mul(octave))
+        .and_then(|octave| octave.checked_add(i64::from(offset)))
+        .ok_or_else(cutoff_note_syntax_error)?;
+    let midi_pitch = semitone_midi as f64 + cents / 100.;
     let exact_hz = 440. * 2_f64.powf((midi_pitch - 69.) / 12.);
     let canonical_note = NOTE_NAMES[semitone_midi.rem_euclid(12) as usize];
     let canonical_octave = semitone_midi.div_euclid(12) - 1;
@@ -681,10 +692,10 @@ pub struct CutoffNoteEntryView {
     pub input_text: String,
     pub canonical_entry_text: String,
     pub note_name: String,
-    pub octave: i32,
+    pub octave: i64,
     pub cents: f64,
     pub cents_text: String,
-    pub semitone_midi: i32,
+    pub semitone_midi: i64,
     pub midi_pitch: f64,
     pub exact_frequency_hz: f64,
     pub exact_frequency_text: String,

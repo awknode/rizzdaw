@@ -3199,6 +3199,7 @@ fn validate_cutoff_note_entry_vectors(
         cutoff_note_parse_case("high-in-range", "filter1.cutoff", "D#10"),
         cutoff_note_parse_case("low-in-range", "filter1.cutoff", "E0"),
         cutoff_note_parse_case("filter2-lane", "filter2.cutoff", "G5"),
+        cutoff_note_parse_case("compensated-high-octave", "filter1.cutoff", "A15-10000ct"),
         cutoff_note_parse_case("reject-high-range", "filter1.cutoff", "E10"),
         cutoff_note_parse_case("reject-low-range", "filter1.cutoff", "D#0"),
         cutoff_note_parse_case("reject-cents-pushed-low", "filter1.cutoff", "E0-60ct"),
@@ -3209,6 +3210,15 @@ fn validate_cutoff_note_entry_vectors(
         cutoff_note_parse_case("reject-trailing-garbage", "filter1.cutoff", "A4x"),
         cutoff_note_parse_case("reject-invalid-cents", "filter1.cutoff", "A4+xy"),
         cutoff_note_parse_case("reject-empty-cents", "filter1.cutoff", "A4+ct"),
+        cutoff_note_parse_case("reject-octave-overflow", "filter1.cutoff", "C357913945"),
+        cutoff_note_parse_case(
+            "reject-octave-math-overflow",
+            "filter1.cutoff",
+            "C9223372036854775807",
+        ),
+        cutoff_note_parse_case("reject-double-minus", "filter1.cutoff", "A4--25ct"),
+        cutoff_note_parse_case("reject-double-plus", "filter1.cutoff", "A4++25ct"),
+        cutoff_note_parse_case("reject-mixed-signs", "filter1.cutoff", "A4+-25ct"),
         cutoff_note_parse_case("reject-key-scope", "osc1.detune", "A4"),
     ];
     let mutation_cases = vec![
@@ -3286,6 +3296,7 @@ fn validate_cutoff_note_entry_vectors(
         "high-in-range",
         "low-in-range",
         "filter2-lane",
+        "compensated-high-octave",
         "reject-high-range",
         "reject-low-range",
         "reject-cents-pushed-low",
@@ -3296,6 +3307,11 @@ fn validate_cutoff_note_entry_vectors(
         "reject-trailing-garbage",
         "reject-invalid-cents",
         "reject-empty-cents",
+        "reject-octave-overflow",
+        "reject-octave-math-overflow",
+        "reject-double-minus",
+        "reject-double-plus",
+        "reject-mixed-signs",
         "reject-key-scope",
     ];
     let parse_cases_exact = parse_cases.len() == expected_parse_ids.len()
@@ -3303,8 +3319,8 @@ fn validate_cutoff_note_entry_vectors(
             .iter()
             .zip(expected_parse_ids)
             .all(|(case, id)| case.id == id)
-        && parse_cases[..16].iter().all(|case| case.accepted)
-        && parse_cases[16..].iter().all(|case| !case.accepted);
+        && parse_cases[..17].iter().all(|case| case.accepted)
+        && parse_cases[17..].iter().all(|case| !case.accepted);
     let a4 = cutoff_note_view_ref(&parse_cases, "a4-exact")?;
     let c4 = cutoff_note_view_ref(&parse_cases, "c4-middle")?;
     let positive = cutoff_note_view_ref(&parse_cases, "positive-cents")?;
@@ -3319,7 +3335,15 @@ fn validate_cutoff_note_entry_vectors(
         && (high.exact_frequency_hz / 440. - 2_f64.powf(5.5)).abs() < 1e-9
         && low.exact_frequency_hz > 20.
         && low.exact_frequency_hz < 21.
-        && (low.exact_frequency_hz / 440. - 2_f64.powf((16. - 69.) / 12.)).abs() < 1e-12;
+        && (low.exact_frequency_hz / 440. - 2_f64.powf((16. - 69.) / 12.)).abs() < 1e-12
+        && cutoff_note_parse_ref(&parse_cases, "compensated-high-octave").is_ok_and(|case| {
+            case.view.as_ref().is_some_and(|view| {
+                view.semitone_midi == 201
+                    && (view.cents + 10000.).abs() < 1e-12
+                    && (view.midi_pitch - 101.).abs() < 1e-9
+                    && (view.exact_frequency_hz / 440. - 2_f64.powf(32. / 12.)).abs() < 1e-9
+            })
+        });
     let flat = cutoff_note_view_ref(&parse_cases, "flat-canonical-sharp")?;
     let flat_cross = cutoff_note_view_ref(&parse_cases, "flat-crosses-octave")?;
     let sharp_cross = cutoff_note_view_ref(&parse_cases, "sharp-crosses-octave")?;
@@ -3351,6 +3375,7 @@ fn validate_cutoff_note_entry_vectors(
         "reject-low-range",
         "reject-cents-pushed-low",
         "reject-huge-octave",
+        "reject-octave-overflow",
     ]
     .into_iter()
     .map(|id| {
@@ -3386,6 +3411,10 @@ fn validate_cutoff_note_entry_vectors(
         "reject-trailing-garbage",
         "reject-invalid-cents",
         "reject-empty-cents",
+        "reject-octave-math-overflow",
+        "reject-double-minus",
+        "reject-double-plus",
+        "reject-mixed-signs",
     ]
     .into_iter()
     .map(|id| {
