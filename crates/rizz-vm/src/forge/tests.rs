@@ -3910,6 +3910,25 @@ fn measure_precision_vectors_cover_sub_ms_near_zero_and_integration() {
 }
 
 #[test]
+fn lfo_cycle_count_exact_and_distinct_states() {
+    use crate::forge::lfo::{LfoCycleCountState, lfo_cycle_count_view};
+    let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
+    let draft =
+        Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = lfo_cycle_count_view(&draft, 1, 0., 4., None, bounds).expect("view");
+    assert_eq!(view.state, LfoCycleCountState::Exact);
+    assert_eq!(view.complete_cycles.as_deref(), Some("4"));
+    assert_eq!(view.remainder_numerator.as_deref(), Some("0"));
+    assert!(lfo_cycle_count_view(&draft, 1, 4., 2., None, bounds).is_err());
+    let mut free =
+        Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    free.set("lfo1.sync", json!("free")).expect("sync");
+    let missing = lfo_cycle_count_view(&free, 1, 0., 4., None, bounds).expect("view");
+    assert_eq!(missing.state, LfoCycleCountState::UnavailableTempo);
+    assert!(missing.complete_cycles.is_none());
+}
+
+#[test]
 fn patch_origin_vectors_cover_factory_renamed_edited_missing_and_custom() {
     let report = crate::forge::vectors::validate_patch_origin_vectors().unwrap();
     assert_eq!(report.case_count, 9);

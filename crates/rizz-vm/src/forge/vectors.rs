@@ -13777,6 +13777,140 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for exact LFO cycle counting.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoCycleCountVectorReport {
+    pub case_count: usize,
+    pub exact_quarter_cycles: bool,
+    pub fractional_remainder_exact: bool,
+    pub fine_roundtrip_honest: bool,
+    pub free_rate_exact_with_tempo: bool,
+    pub unavailable_tempo_distinct: bool,
+    pub pattern_unsupported_distinct: bool,
+    pub empty_span_zero_honest: bool,
+    pub inverted_rejected: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+    pub remainder_sample: String,
+}
+
+/// Validate exact LFO cycle counting over host beat ranges: complete cycles
+/// and exact fractional remainders for synchronized divisions, honest
+/// canonical wire roundtrips in fine multipliers and free rates, unavailable
+/// tempo and rate patterns distinguished from zero cycles, honest zero for
+/// empty spans, inverted-range rejection and read-only inspection.
+pub fn validate_lfo_cycle_count_vectors(
+    target: Target,
+) -> Result<LfoCycleCountVectorReport, String> {
+    use super::lfo::{LfoCycleCountState, lfo_cycle_count_view};
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+    let opening = || json!({"version":1,"set":{}});
+
+    let mut views_nonmutating = true;
+    let mut track = |draft: &Draft, before: &serde_json::Value, revision: u64| {
+        views_nonmutating =
+            views_nonmutating && *draft.patch() == *before && draft.edit_revision() == revision;
+    };
+
+    // lfo1 defaults to sync 1/4 (960 ticks = 1 beat) with fine exactly 1.0:
+    // span 0..4 beats is exactly 4 cycles with zero remainder.
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let quarters = lfo_cycle_count_view(&draft, 1, 0., 4., None, bounds)?;
+    let exact_quarter_cycles = quarters.state == LfoCycleCountState::Exact
+        && quarters.complete_cycles.as_deref() == Some("4")
+        && quarters.remainder_numerator.as_deref() == Some("0");
+    track(&draft, &before, revision);
+
+    // sync 1/8 (480 ticks = half a beat): span 0..5.25 is exactly 10.5 cycles.
+    let mut eighth = Draft::new(target, opening())?;
+    eighth.set("lfo1.sync", json!("1/8"))?;
+    let view8 = lfo_cycle_count_view(&eighth, 1, 0., 5.25, None, bounds)?;
+    let fractional_remainder_exact = view8.complete_cycles.as_deref() == Some("10")
+        && view8.remainder_numerator.as_deref() == Some("1")
+        && view8.remainder_denominator.as_deref() == Some("2");
+
+    // fine 1.5 roundtrips through the canonical wire as 1.5000000000000002.
+    // Because fine multiplies the rate, the period divides by it, so 4.5
+    // beats is exactly span × fine = 6.750000000000001 cycles: complete 6
+    // with the exact binary remainder rather than an idealized clean value.
+    let mut fined = Draft::new(target, opening())?;
+    fined.set_plain("lfo1.fine", 1.5)?;
+    let viewf = lfo_cycle_count_view(&fined, 1, 0., 4.5, None, bounds)?;
+    let fine_roundtrip_honest = viewf.complete_cycles.as_deref() == Some("6")
+        && viewf.remainder_numerator.as_deref() == Some("6755399441055753")
+        && viewf.remainder_denominator.as_deref() == Some("9007199254740992");
+
+    // Free rate 2 Hz roundtrips as 2.000000000000001 Hz; at exactly 120 BPM
+    // span 0..4 beats is exactly 2 seconds, giving complete 4 with the honest
+    // tiny remainder rather than an idealized exact integer.
+    let mut free = Draft::new(target, opening())?;
+    free.set("lfo1.sync", json!("free"))?;
+    free.set_plain("lfo1.rate", 2.)?;
+    let viewfree = lfo_cycle_count_view(&free, 1, 0., 4., Some(120.), bounds)?;
+    let free_rate_exact_with_tempo = viewfree.state == LfoCycleCountState::Exact
+        && viewfree.complete_cycles.as_deref() == Some("4")
+        && viewfree.remainder_numerator.as_deref() == Some("1")
+        && viewfree.remainder_denominator.as_deref() == Some("562949953421312");
+
+    // The same free LFO without tempo is explicitly unavailable, never zero.
+    let no_tempo = lfo_cycle_count_view(&free, 1, 0., 4., None, bounds)?;
+    let unavailable_tempo_distinct = no_tempo.state == LfoCycleCountState::UnavailableTempo
+        && no_tempo.complete_cycles.is_none()
+        && no_tempo
+            .accessibility_text
+            .contains("this is not zero cycles");
+
+    // Rate patterns are unsupported, explicitly distinct from zero cycles.
+    let mut patterned = Draft::new(target, opening())?;
+    patterned.pattern(
+        "lfo1.pattern",
+        Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":"1/8"}]})),
+    )?;
+    let viewp = lfo_cycle_count_view(&patterned, 1, 0., 4., Some(120.), bounds)?;
+    let pattern_unsupported_distinct = viewp.state == LfoCycleCountState::UnsupportedRatePattern
+        && viewp.complete_cycles.is_none()
+        && viewp
+            .accessibility_text
+            .contains("unsupported rather than zero");
+
+    // An empty span is honestly zero cycles — the only true zero.
+    let empty = lfo_cycle_count_view(&draft, 1, 3., 3., None, bounds)?;
+    let empty_span_zero_honest =
+        empty.state == LfoCycleCountState::Exact && empty.complete_cycles.as_deref() == Some("0");
+
+    let inverted_rejected = lfo_cycle_count_view(&draft, 1, 4., 2., None, bounds).is_err()
+        && lfo_cycle_count_view(&draft, 1, 0., f64::NAN, None, bounds).is_err();
+
+    let accessibility_explicit = quarters
+        .accessibility_text
+        .contains("Zero would mean genuinely no cycles")
+        && view8
+            .accessibility_text
+            .contains("1/2 of a cycle remainder");
+    track(&draft, &before, revision);
+
+    Ok(LfoCycleCountVectorReport {
+        case_count: 11,
+        exact_quarter_cycles,
+        fractional_remainder_exact,
+        fine_roundtrip_honest,
+        free_rate_exact_with_tempo,
+        unavailable_tempo_distinct,
+        pattern_unsupported_distinct,
+        empty_span_zero_honest,
+        inverted_rejected,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "derive complete LFO cycles and exact fractional remainders over host beat ranges with exact rational arithmetic, keep synchronized divisions tempo-independent, require host tempo for free rates with unavailable tempo as an explicit non-zero state, treat rate patterns as explicitly unsupported rather than zero, report honest zero only for empty spans, pin canonical wire roundtrip noise honestly instead of idealizing it, and never mutate the patch",
+        sample_text: quarters.text.clone(),
+        remainder_sample: view8.remainder_text.clone().unwrap_or_default(),
+    })
+}
+
 /// Machine-readable evidence for pinned performance control layouts.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PinnedPerformanceVectorReport {

@@ -1113,6 +1113,70 @@ fn exact_binary_fraction(value: f64) -> Result<(u128, u32), String> {
     Ok((numerator, denominator_power))
 }
 
+impl ExactPositiveRatio {
+    fn checked_mul(self, other: Self) -> Result<Self, String> {
+        // Cross-reduce before multiplying to keep u128 headroom.
+        let left = gcd_u128(self.numerator, other.denominator);
+        let right = gcd_u128(other.numerator, self.denominator);
+        let a = self.numerator / left;
+        let b = other.denominator / left;
+        let c = other.numerator / right;
+        let d = self.denominator / right;
+        let numerator = a
+            .checked_mul(c)
+            .ok_or("Forge exact ratio numerator overflow")?;
+        let denominator = b
+            .checked_mul(d)
+            .ok_or("Forge exact ratio denominator overflow")?;
+        ExactPositiveRatio::reduced(numerator, denominator)
+    }
+
+    fn checked_div(self, other: Self) -> Result<Self, String> {
+        self.checked_mul(ExactPositiveRatio {
+            numerator: other.denominator,
+            denominator: other.numerator,
+        })
+    }
+
+    /// self − other, exact; `None` when the difference is not positive
+    /// (zero or negative spans are handled explicitly by callers).
+    fn checked_sub_positive(self, other: Self) -> Result<Option<Self>, String> {
+        let left = self
+            .numerator
+            .checked_mul(other.denominator)
+            .ok_or("Forge exact ratio subtraction overflow")?;
+        let right = other
+            .numerator
+            .checked_mul(self.denominator)
+            .ok_or("Forge exact ratio subtraction overflow")?;
+        if left <= right {
+            return Ok(None);
+        }
+        let denominator = self
+            .denominator
+            .checked_mul(other.denominator)
+            .ok_or("Forge exact ratio subtraction overflow")?;
+        ExactPositiveRatio::reduced(left - right, denominator).map(Some)
+    }
+}
+
+fn exact_nonnegative_fraction(value: f64) -> Result<Option<(u128, u32)>, String> {
+    if value == 0. {
+        return Ok(None);
+    }
+    exact_binary_fraction(value).map(Some)
+}
+
+fn exact_ratio_from_binary(parts: (u128, u32)) -> Result<ExactPositiveRatio, String> {
+    let (numerator, power) = parts;
+    ExactPositiveRatio::reduced(
+        numerator,
+        1_u128
+            .checked_shl(power)
+            .ok_or("Forge exact ratio shift overflow")?,
+    )
+}
+
 fn exact_synchronized_period(ticks: i64, fine: f64) -> Result<ExactPositiveRatio, String> {
     if ticks <= 0 {
         return Err("Forge synchronized LFO ratio division period must be positive".into());
@@ -5187,4 +5251,275 @@ pub fn lfo2_section_view(
     rate_context: LfoRateContext,
 ) -> Result<LfoSectionView, String> {
     lfo_section_view(draft, 2, width, height, rate_context)
+}
+
+/// State of a cycle-count derivation. Unavailable tempo and unsupported rate
+/// patterns are explicit states, never silently reported as zero cycles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LfoCycleCountState {
+    Exact,
+    UnavailableTempo,
+    UnsupportedRatePattern,
+}
+
+/// Exact derivation of complete LFO cycles and the fractional remainder over
+/// a host beat range. Counts are decimal strings because exact values can
+/// exceed machine integers; the remainder is an exact reduced fraction of
+/// one cycle. Synchronized divisions are tempo-independent; free rates are
+/// exact given the host tempo, and missing tempo is an explicit state rather
+/// than a zero-count answer.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoCycleCountView {
+    pub lfo: usize,
+    pub state: LfoCycleCountState,
+    pub span_beats_text: String,
+    pub complete_cycles: Option<String>,
+    pub remainder_numerator: Option<String>,
+    pub remainder_denominator: Option<String>,
+    pub remainder_text: Option<String>,
+    pub period_text: Option<String>,
+    pub state_reason: Option<String>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Derive complete cycles and fractional remainder over `[beat_start,
+/// beat_end)`. Inverted ranges reject; an empty range is honestly zero
+/// cycles (distinct from unavailable tempo). Rate patterns are unsupported
+/// because step timing is not a single period.
+pub fn lfo_cycle_count_view(
+    draft: &Draft,
+    lfo: usize,
+    beat_start: f64,
+    beat_end: f64,
+    tempo_bpm: Option<f64>,
+    bounds: super::control::LogicalRect,
+) -> Result<LfoCycleCountView, String> {
+    if !(1..=4).contains(&lfo) {
+        return Err("Forge LFO cycle count requires LFO index 1..=4".into());
+    }
+    if !beat_start.is_finite() || !beat_end.is_finite() {
+        return Err("Forge LFO cycle count beat range must be finite".into());
+    }
+    if beat_end < beat_start {
+        return Err("Forge LFO cycle count beat range is inverted".into());
+    }
+    let make = |state,
+                span_beats_text: String,
+                complete: Option<String>,
+                rem: Option<(u128, u128)>,
+                period_text: Option<String>,
+                reason: Option<String>| {
+        let remainder_text = rem.map(|(n, d)| {
+            if n == 0 {
+                "0".to_owned()
+            } else {
+                format!("{n}/{d} of a cycle")
+            }
+        });
+        let text = match state {
+            LfoCycleCountState::Exact => format!(
+                "lfo{lfo} · {} complete cycles · remainder {} · over {} beats",
+                complete.clone().unwrap_or_else(|| "0".into()),
+                remainder_text.clone().unwrap_or_else(|| "0".into()),
+                span_beats_text
+            ),
+            LfoCycleCountState::UnavailableTempo => {
+                format!("lfo{lfo} · cycle count unavailable · host tempo missing")
+            }
+            LfoCycleCountState::UnsupportedRatePattern => {
+                format!("lfo{lfo} · cycle count unsupported · rate pattern owns step timing")
+            }
+        };
+        let accessibility_text = match state {
+            LfoCycleCountState::Exact => format!(
+                "LFO {lfo} completes {} full cycles over the beat range with {} remainder. Zero would mean genuinely no cycles.",
+                complete.clone().unwrap_or_else(|| "0".into()),
+                remainder_text.clone().unwrap_or_else(|| "0".into())
+            ),
+            LfoCycleCountState::UnavailableTempo => format!(
+                "LFO {lfo} runs free in Hertz, so counting cycles over a beat range needs the host tempo. The tempo is unavailable; this is not zero cycles."
+            ),
+            LfoCycleCountState::UnsupportedRatePattern => format!(
+                "LFO {lfo} is driven by a rate pattern whose steps are not a single period, so cycle counting is unsupported rather than zero."
+            ),
+        };
+        LfoCycleCountView {
+            lfo,
+            state,
+            span_beats_text,
+            complete_cycles: complete,
+            remainder_numerator: rem.map(|(n, _)| n.to_string()),
+            remainder_denominator: rem.map(|(_, d)| d.to_string()),
+            remainder_text,
+            period_text,
+            state_reason: reason,
+            text,
+            accessibility_text,
+            bounds,
+        }
+    };
+
+    let span_text = {
+        let span = beat_end - beat_start;
+        format!("{span}")
+    };
+
+    // Empty span: honestly zero cycles regardless of mode.
+    if beat_end == beat_start {
+        return Ok(make(
+            LfoCycleCountState::Exact,
+            span_text,
+            Some("0".into()),
+            Some((0, 1)),
+            None,
+            None,
+        ));
+    }
+
+    // Rate patterns own step timing: unsupported, never zero.
+    let pattern_key = format!("lfo{lfo}.pattern");
+    if draft.patch()["set"]
+        .get(pattern_key.as_str())
+        .is_some_and(|value| value.is_object())
+    {
+        return Ok(make(
+            LfoCycleCountState::UnsupportedRatePattern,
+            span_text,
+            None,
+            None,
+            None,
+            Some("rate pattern owns step timing".into()),
+        ));
+    }
+
+    let sync_key = lfo_key(lfo, "sync").ok_or("Forge LFO cycle count requires an LFO index")?;
+    let division = draft
+        .value(sync_key)
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or("Forge LFO cycle count missing sync state")?;
+
+    // Exact span as a positive rational in beats.
+    let exact_span = {
+        let start_parts =
+            exact_nonnegative_fraction(beat_start).map_err(|e| format!("beat start: {e}"))?;
+        let end_parts =
+            exact_nonnegative_fraction(beat_end).map_err(|e| format!("beat end: {e}"))?;
+        let zero = ExactPositiveRatio {
+            numerator: 1,
+            denominator: 1,
+        };
+        let start_ratio = match start_parts {
+            None => None,
+            Some(parts) => Some(exact_ratio_from_binary(parts)?),
+        };
+        let end_ratio = match end_parts {
+            None => None,
+            Some(parts) => Some(exact_ratio_from_binary(parts)?),
+        };
+        let _ = zero;
+        match (end_ratio, start_ratio) {
+            (Some(end), Some(start)) => end
+                .checked_sub_positive(start)?
+                .ok_or("Forge LFO cycle count span is not positive")?,
+            (Some(end), None) => end,
+            (None, _) => return Err("Forge LFO cycle count span is not positive".into()),
+        }
+    };
+
+    if division == "free" {
+        let Some(bpm) = tempo_bpm else {
+            return Ok(make(
+                LfoCycleCountState::UnavailableTempo,
+                span_text,
+                None,
+                None,
+                None,
+                Some("host tempo unavailable for free-rate conversion".into()),
+            ));
+        };
+        if TempoBpm::new(bpm).is_err() {
+            return Err(
+                "Forge LFO cycle count tempo must be finite and within 20..=999 BPM".into(),
+            );
+        }
+        let rate_key = lfo_key(lfo, "rate").ok_or("Forge LFO cycle count requires an LFO index")?;
+        let fine_key = lfo_key(lfo, "fine").ok_or("Forge LFO cycle count requires an LFO index")?;
+        let control = super::control::ScalarControl::bind(draft, rate_key)
+            .ok_or("missing free-rate control")?;
+        let rate_hz = control.plain().ok_or("missing free-rate conversion")?;
+        let fine_control =
+            super::control::ScalarControl::bind(draft, fine_key).ok_or("missing fine control")?;
+        let fine = fine_control.plain().ok_or("missing fine conversion")?;
+        let effective_hz = rate_hz * fine;
+        if !(effective_hz.is_finite() && effective_hz > 0.) {
+            return Err("Forge LFO free rate must be positive and finite".into());
+        }
+        // cycles = span_beats × (60/bpm) × hz, all exact binary rationals.
+        let bpm_parts = exact_binary_fraction(bpm)?;
+        let hz_parts = exact_binary_fraction(effective_hz)?;
+        let bpm_ratio = exact_ratio_from_binary(bpm_parts)?;
+        let hz_ratio = exact_ratio_from_binary(hz_parts)?;
+        let sixty = ExactPositiveRatio::reduced(60, 1)?;
+        let seconds = exact_span.checked_mul(sixty)?.checked_div(bpm_ratio)?;
+        let cycles = seconds.checked_mul(hz_ratio)?;
+        let complete = cycles.numerator / cycles.denominator;
+        let rem_numerator = cycles.numerator % cycles.denominator;
+        let rem = ExactPositiveRatio::reduced(rem_numerator.max(1), cycles.denominator).unwrap_or(
+            ExactPositiveRatio {
+                numerator: 1,
+                denominator: 1,
+            },
+        );
+        let rem_pair = if rem_numerator == 0 {
+            (0, 1)
+        } else {
+            (rem.numerator, rem.denominator)
+        };
+        let period_text = Some(format!("free · {effective_hz} Hz"));
+        return Ok(make(
+            LfoCycleCountState::Exact,
+            span_text,
+            Some(complete.to_string()),
+            Some(rem_pair),
+            period_text,
+            None,
+        ));
+    }
+
+    // Synchronized division: tempo-independent, exact in beats.
+    let parsed = division
+        .parse::<Division>()
+        .map_err(|_| format!("Forge LFO division {division} is unavailable"))?;
+    let fine_key = lfo_key(lfo, "fine").ok_or("Forge LFO cycle count requires an LFO index")?;
+    let fine_control =
+        super::control::ScalarControl::bind(draft, fine_key).ok_or("missing fine control")?;
+    let fine = fine_control.plain().ok_or("missing fine conversion")?;
+    let period_ticks = exact_synchronized_period(parsed.ticks(), fine)?;
+    // period in beats = ticks/960; cycles = span_beats / period_beats
+    // = span × 960 / period_ticks.
+    let ppq = ExactPositiveRatio::reduced(960, 1)?;
+    let cycles = exact_span.checked_mul(ppq)?.checked_div(period_ticks)?;
+    let complete = cycles.numerator / cycles.denominator;
+    let rem_numerator = cycles.numerator % cycles.denominator;
+    let rem_pair = if rem_numerator == 0 {
+        (0, 1)
+    } else {
+        let rem = ExactPositiveRatio::reduced(rem_numerator, cycles.denominator)?;
+        (rem.numerator, rem.denominator)
+    };
+    let period_text = Some(format!(
+        "{division} · {} ticks",
+        exact_synchronized_period(parsed.ticks(), fine).map(|period| period.text())?
+    ));
+    Ok(make(
+        LfoCycleCountState::Exact,
+        span_text,
+        Some(complete.to_string()),
+        Some(rem_pair),
+        period_text,
+        None,
+    ))
 }

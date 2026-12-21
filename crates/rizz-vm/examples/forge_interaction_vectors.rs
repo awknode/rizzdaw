@@ -247,6 +247,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let lfo_cycle_count = match vectors::validate_lfo_cycle_count_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -373,6 +380,7 @@ fn main() {
             "patch_origin": patch_origin,
             "measure_precision": measure_precision,
             "pinned_performance": pinned_performance,
+            "lfo_cycle_count": lfo_cycle_count,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
