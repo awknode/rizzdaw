@@ -5786,3 +5786,69 @@ pub fn lfo_shape_readout_view(
         bounds,
     })
 }
+
+/// Host-neutral per-LFO phase origin presentation. Canonical origins:
+/// `transport` anchors phase to the host transport timeline shared across
+/// voices; `note` re-anchors phase at each note start, so every voice
+/// begins the cycle at the same phase relative to its own note; `free`
+/// lets the oscillator run continuously without re-anchoring. Presentation
+/// states the per-voice versus shared interaction exactly.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoOriginView {
+    pub lfo: usize,
+    pub origin: String,
+    /// Exact phase anchoring behavior of the canonical origin.
+    pub anchoring: String,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Exact phase anchoring per canonical origin.
+pub fn lfo_origin_anchoring(origin: &str) -> Option<&'static str> {
+    match origin {
+        "transport" => Some(
+            "phase is anchored to the host transport timeline, so all voices share the same absolute phase",
+        ),
+        "note" => Some(
+            "phase restarts at each note start, so every voice begins its cycle at the same phase relative to its own note",
+        ),
+        "free" => Some(
+            "phase runs continuously without re-anchoring, so voices do not realign at note starts",
+        ),
+        _ => None,
+    }
+}
+
+/// Read-only per-LFO phase origin presentation exact across anchors.
+pub fn lfo_origin_view(
+    draft: &Draft,
+    lfo: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<LfoOriginView, String> {
+    if !(1..=4).contains(&lfo) {
+        return Err("Forge LFO origin missing LFO".into());
+    }
+    let key = format!("lfo{lfo}.origin");
+    let control = super::control::ScalarControl::bind(draft, &key)
+        .ok_or("Forge LFO origin missing control")?;
+    let origin = control
+        .value()
+        .as_str()
+        .ok_or("Forge LFO origin missing value")?
+        .to_owned();
+    let anchoring = lfo_origin_anchoring(&origin).ok_or("Forge LFO origin missing anchoring")?;
+    let implicit = draft.patch()["set"].get(&key).is_none() || draft.patch()["set"][&key].is_null();
+    let text = format!("lfo{lfo} origin · {origin}");
+    let accessibility_text = format!("LFO {lfo} phase origin is {origin}: {anchoring}.");
+    Ok(LfoOriginView {
+        lfo,
+        origin,
+        anchoring: anchoring.to_owned(),
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

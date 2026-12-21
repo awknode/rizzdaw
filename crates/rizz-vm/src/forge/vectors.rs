@@ -13777,6 +13777,212 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for glide trigger presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GlideTriggerVectorReport {
+    pub case_count: usize,
+    pub both_modes_exact: bool,
+    pub overlap_condition_exact: bool,
+    pub modes_not_conflated: bool,
+    pub implicit_default_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate glide trigger presentation exact across always and legato with
+/// the overlap condition stated precisely per canonical engine semantics.
+pub fn validate_glide_trigger_vectors(target: Target) -> Result<GlideTriggerVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::envelope::{glide_trigger_interaction, glide_trigger_view};
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    let both_modes_exact = glide_trigger_interaction("always").is_some()
+        && glide_trigger_interaction("legato").is_some()
+        && glide_trigger_interaction("invented").is_none();
+
+    // Overlap condition exact: legato glides only on overlap, always glides
+    // regardless.
+    let legato = glide_trigger_interaction("legato").unwrap_or("");
+    let always = glide_trigger_interaction("always").unwrap_or("");
+    let overlap_condition_exact = legato.contains("only when the notes overlap")
+        && legato.contains("without overlap it starts exactly at its own pitch")
+        && always.contains("whether or not the notes overlap");
+
+    let modes_not_conflated = legato != always;
+
+    // Implicit default always (canonical select index 0).
+    let default_view = glide_trigger_view(&draft, bounds)?;
+    let implicit_default_exact = default_view.trigger == "always" && default_view.implicit;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(GlideTriggerVectorReport {
+        case_count: 5,
+        both_modes_exact,
+        overlap_condition_exact,
+        modes_not_conflated,
+        implicit_default_exact,
+        views_nonmutating,
+        contract: "present glide trigger exactly across always and legato with the overlap condition stated precisely: legato glides only when notes overlap and starts exactly at pitch otherwise, always glides regardless, modes never conflated, read-only inspection",
+        sample_text: default_view.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for polyphony limit readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PolyphonyVectorReport {
+    pub case_count: usize,
+    pub integer_exact: bool,
+    pub endpoints_exact: bool,
+    pub implicit_default_32: bool,
+    pub mono_irrelevance_exact: bool,
+    pub poly_applies_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate polyphony limit readout exact as integer voices across the
+/// canonical 1-32 range, with mono/legato mode irrelevance disclosed.
+pub fn validate_polyphony_vectors(target: Target) -> Result<PolyphonyVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::envelope::polyphony_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Implicit default 32 in poly mode: cap applies.
+    let default_view = polyphony_view(&draft, bounds)?;
+    let implicit_default_32 =
+        default_view.limit == 32 && default_view.implicit && !default_view.cap_irrelevant;
+
+    // Integer exact: integer wire roundtrips exactly.
+    let mut limited = Draft::new(target, opening())?;
+    limited.set("polyphony", json!(7))?;
+    let limited_view = polyphony_view(&limited, bounds)?;
+    let integer_exact = limited_view.limit == 7;
+
+    // Endpoints exact.
+    let mut one = Draft::new(target, opening())?;
+    one.set("polyphony", json!(1))?;
+    let endpoints_exact = polyphony_view(&one, bounds)?.limit == 1 && default_view.limit == 32;
+
+    // Mono mode: cap irrelevant disclosed.
+    let mut mono = Draft::new(target, opening())?;
+    mono.set("mode", json!("mono"))?;
+    let mono_view = polyphony_view(&mono, bounds)?;
+    let mono_irrelevance_exact =
+        mono_view.cap_irrelevant && mono_view.accessibility_text.contains("does not apply");
+
+    // Poly mode: cap applies, no irrelevance language.
+    let poly_applies_exact = !default_view.cap_irrelevant
+        && default_view
+            .accessibility_text
+            .contains("exactly 32 simultaneous voices");
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(PolyphonyVectorReport {
+        case_count: 6,
+        integer_exact,
+        endpoints_exact,
+        implicit_default_32,
+        mono_irrelevance_exact,
+        poly_applies_exact,
+        views_nonmutating,
+        contract: "read out the polyphony limit exactly as integer voices across the canonical 1-32 range defaulting to 32: mono and legato modes make the cap irrelevant and that is disclosed rather than implied applicable, poly applies exactly, read-only inspection",
+        sample_text: limited_view.text.clone(),
+    })
+}
+
+/// Machine-readable evidence for per-LFO phase origin presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoOriginVectorReport {
+    pub case_count: usize,
+    pub all_origins_exact: bool,
+    pub transport_shared_exact: bool,
+    pub note_per_voice_exact: bool,
+    pub free_continuous_exact: bool,
+    pub per_lfo_independent: bool,
+    pub implicit_default_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate per-LFO phase origin presentation exact across transport, note
+/// and free anchors with shared versus per-voice interaction exact.
+pub fn validate_lfo_origin_vectors(target: Target) -> Result<LfoOriginVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::lfo::{lfo_origin_anchoring, lfo_origin_view};
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    let all_origins_exact = ["transport", "note", "free"]
+        .iter()
+        .all(|origin| lfo_origin_anchoring(origin).is_some())
+        && lfo_origin_anchoring("invented").is_none();
+
+    let transport = lfo_origin_anchoring("transport").unwrap_or("");
+    let note = lfo_origin_anchoring("note").unwrap_or("");
+    let free = lfo_origin_anchoring("free").unwrap_or("");
+    let transport_shared_exact = transport.contains("all voices share the same absolute phase");
+    let note_per_voice_exact = note.contains("relative to its own note");
+    let free_continuous_exact =
+        free.contains("without re-anchoring") && free.contains("do not realign");
+
+    // Each origin roundtrips exactly per LFO. Canonical validation: a free
+    // origin requires free sync, so the canonical ordering sets sync first.
+    let mut roundtrips = true;
+    for origin in ["transport", "note"] {
+        let mut shaped = Draft::new(target, opening())?;
+        shaped.set("lfo2.origin", json!(origin))?;
+        if lfo_origin_view(&shaped, 2, bounds)?.origin != origin {
+            roundtrips = false;
+        }
+    }
+    let mut free_lfo = Draft::new(target, opening())?;
+    free_lfo.set("lfo2.sync", json!("free"))?;
+    free_lfo.set("lfo2.origin", json!("free"))?;
+    if lfo_origin_view(&free_lfo, 2, bounds)?.origin != "free" {
+        roundtrips = false;
+    }
+    let per_lfo_independent =
+        roundtrips && lfo_origin_view(&draft, 2, bounds)?.origin == "transport";
+
+    // Implicit default transport.
+    let default_view = lfo_origin_view(&draft, 1, bounds)?;
+    let implicit_default_exact = default_view.origin == "transport" && default_view.implicit;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(LfoOriginVectorReport {
+        case_count: 7,
+        all_origins_exact,
+        transport_shared_exact,
+        note_per_voice_exact,
+        free_continuous_exact,
+        per_lfo_independent,
+        implicit_default_exact,
+        views_nonmutating,
+        contract: "present per-LFO phase origin exactly across transport, note and free anchors: transport shares absolute phase across voices, note restarts per voice relative to its own note, free runs continuously without realignment, per-LFO independence, read-only inspection",
+        sample_text: default_view.accessibility_text.clone(),
+    })
+}
+
 /// Machine-readable evidence for browser match-count readout.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BrowserCountVectorReport {

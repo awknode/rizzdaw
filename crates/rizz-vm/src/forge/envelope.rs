@@ -1564,3 +1564,114 @@ pub fn voice_mode_view(
         bounds,
     })
 }
+
+/// Host-neutral glide trigger presentation. Canonical engine semantics:
+/// with `legato` triggering, a new note glides from the previous pitch only
+/// when the notes overlap; without overlap the new note starts exactly at
+/// its own pitch. With `always` triggering every new note glides from the
+/// previous pitch whether or not the notes overlap. Presentation must state
+/// the overlap condition exactly and never imply glide time changes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GlideTriggerView {
+    pub trigger: String,
+    /// Exact overlap interaction of the canonical trigger mode.
+    pub overlap_interaction: String,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Exact overlap interaction per canonical glide trigger mode.
+pub fn glide_trigger_interaction(mode: &str) -> Option<&'static str> {
+    match mode {
+        "always" => {
+            Some("every new note glides from the previous pitch whether or not the notes overlap")
+        }
+        "legato" => Some(
+            "a new note glides from the previous pitch only when the notes overlap; without overlap it starts exactly at its own pitch",
+        ),
+        _ => None,
+    }
+}
+
+/// Read-only glide trigger presentation exact across always and legato.
+pub fn glide_trigger_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<GlideTriggerView, String> {
+    let control = super::control::ScalarControl::bind(draft, "glide.trigger")
+        .ok_or("Forge glide trigger missing control")?;
+    let trigger = control
+        .value()
+        .as_str()
+        .ok_or("Forge glide trigger missing value")?
+        .to_owned();
+    let interaction =
+        glide_trigger_interaction(&trigger).ok_or("Forge glide trigger missing interaction")?;
+    let implicit = draft.patch()["set"].get("glide.trigger").is_none()
+        || draft.patch()["set"]["glide.trigger"].is_null();
+    let text = format!("glide trigger · {trigger}");
+    let accessibility_text = format!("Glide trigger is {trigger}: {interaction}.");
+    Ok(GlideTriggerView {
+        trigger,
+        overlap_interaction: interaction.to_owned(),
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
+
+/// Host-neutral polyphony limit readout. Canonical truth: `polyphony` is an
+/// integer voice cap 1..=32 defaulting to 32. In mono and legato voice
+/// modes the cap is irrelevant because the modes share a single voice; in
+/// poly mode it bounds simultaneous voices exactly. Presentation must state
+/// the mode interaction rather than implying the cap always applies.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PolyphonyView {
+    pub limit: u64,
+    pub mode: String,
+    /// True when the voice mode makes the cap irrelevant (mono/legato).
+    pub cap_irrelevant: bool,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only polyphony limit readout exact as integer voices.
+pub fn polyphony_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<PolyphonyView, String> {
+    let control = super::control::ScalarControl::bind(draft, "polyphony")
+        .ok_or("Forge polyphony missing control")?;
+    let limit = control
+        .value()
+        .as_u64()
+        .ok_or("Forge polyphony missing value")?;
+    let mode = super::control::ScalarControl::bind(draft, "mode")
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "poly".to_owned());
+    let cap_irrelevant = matches!(mode.as_str(), "mono" | "legato");
+    let implicit = draft.patch()["set"].get("polyphony").is_none()
+        || draft.patch()["set"]["polyphony"].is_null();
+    let text = format!("polyphony · {limit} voices");
+    let accessibility_text = if cap_irrelevant {
+        format!(
+            "Polyphony limit is {limit} voices, but the voice mode is {mode}, which shares a single voice, so the limit does not apply."
+        )
+    } else {
+        format!("Polyphony limit is exactly {limit} simultaneous voices in poly mode.")
+    };
+    Ok(PolyphonyView {
+        limit,
+        mode,
+        cap_irrelevant,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

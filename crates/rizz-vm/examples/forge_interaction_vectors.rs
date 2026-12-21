@@ -514,6 +514,27 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let glide_trigger = match vectors::validate_glide_trigger_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let polyphony = match vectors::validate_polyphony_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let lfo_origin = match vectors::validate_lfo_origin_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -679,6 +700,9 @@ fn main() {
             "env_velocity": env_velocity,
             "browser_count": browser_count,
             "gain_pair": gain_pair,
+            "glide_trigger": glide_trigger,
+            "polyphony": polyphony,
+            "lfo_origin": lfo_origin,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

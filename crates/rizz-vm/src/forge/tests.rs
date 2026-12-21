@@ -4455,6 +4455,47 @@ fn gain_pair_implicit_defaults_and_center() {
 }
 
 #[test]
+fn glide_trigger_legato_overlap_condition_exact() {
+    use crate::forge::envelope::glide_trigger_interaction;
+    assert!(
+        glide_trigger_interaction("legato")
+            .expect("mode")
+            .contains("only when the notes overlap")
+    );
+    assert!(
+        glide_trigger_interaction("always")
+            .expect("mode")
+            .contains("whether or not")
+    );
+    assert!(glide_trigger_interaction("invented").is_none());
+}
+
+#[test]
+fn polyphony_cap_irrelevant_in_mono() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::envelope::polyphony_view;
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = polyphony_view(&draft, LogicalRect::default()).expect("view");
+    assert_eq!(view.limit, 32);
+    assert!(!view.cap_irrelevant);
+    draft.set("mode", json!("legato")).expect("set");
+    let legato_view = polyphony_view(&draft, LogicalRect::default()).expect("view");
+    assert!(legato_view.cap_irrelevant);
+}
+
+#[test]
+fn lfo_origin_free_requires_free_sync() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::lfo::lfo_origin_view;
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    assert!(draft.set("lfo1.origin", json!("free")).is_err());
+    draft.set("lfo1.sync", json!("free")).expect("sync");
+    draft.set("lfo1.origin", json!("free")).expect("origin");
+    let view = lfo_origin_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert_eq!(view.origin, "free");
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
