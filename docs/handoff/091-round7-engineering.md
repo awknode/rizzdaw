@@ -14,6 +14,11 @@
 
 **Separate successors — outside this checkpoint**
 
+- [Media on `7a5880a7` passed 13/13](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7898246215), including the initial warp budget, marker edits and legacy clocks. [Successor checks](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7898362693) queued for `02a5d8a7` and `844dd86c`.
+- `02a5d8a7` adds structural split/join publication, inverse reuse across ordinal shifts, cancellation during converted and stretched PCM scans and a fractional pickup at song start. Independent model: 60,000 structural inverses matched, including 103,790 shifted print matches. `5100a88e` exercises two simultaneous compensated detectors with one key.
+- `844dd86c` moves the stored loop one whole pass via Ctrl+Shift+Left/Right in Notes. In 14,455 of 30,000 arithmetic cases adjacent musical passes had unequal frame counts. Device and Studio verification pending.
+- [Shared phase-pair inspection](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7898268539) completed at `c2266d0d`. [Carry BANKERR-29](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7898277178) for IF-BANKERR-41.
+
 - [Corrective key ramp passed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7897601957) at `806d3f0c` for pre 101, hard-left post 151 and centered post 176. [Editor `cb370ea5`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7898122266) passed Rune library 3/3 and Studio 13/13.
 - `014697f1` editor: Ctrl+Shift+D previews Notes one stored pass later. Enter applies, Escape cancels. Split choices consider audible fade lengths after clamping to playable media on each clock. Of 20,000 independent arithmetic cases, written lengths alone missed 1,730 fade truncations. Native verification pending.
 - `65780196` editor adds Ctrl+Shift+W for the previous pass. Independent signed translation checks: 8,112 legal, 22,005 trimmed, 19,607 collisions. Rust verification pending.
