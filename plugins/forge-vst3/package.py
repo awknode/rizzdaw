@@ -714,7 +714,8 @@ def main() -> int:
             "limitations": [
                 "package assembly is not host compatibility evidence",
                 "Windows MSVC/actual-host validation is authoritative for Windows release",
-                "macOS Developer ID signing and notarization are separate release steps",
+                ("macOS Developer ID signing and notarization are separate release steps"
+                 if macos else "macOS modules, signing and notarization are not included"),
             ],
         }
         copy_text(
@@ -727,7 +728,7 @@ def main() -> int:
             + ("\n" + MAC_INSTALL if macos else ""),
         )
         (staging / "manifest.json").write_text(
-            json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n" if macos else None
         )
         zip_path = build_root / "Forge-vst3.zip"
         tar_path = build_root / "Forge-vst3.tar.gz"
