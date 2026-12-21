@@ -64,6 +64,7 @@ use rizz_vm::forge::{
     matrix_inspection::{
         MatrixRemovalFocusTarget, MatrixSlotEnablement, matrix_destination_inspection_view,
         matrix_depth_pair_view, matrix_removal_focus_recovery, matrix_slot_occupancy_view,
+        velocity_routing_view,
     },
     modulation::{ModulationTravel, RouteField},
     oscillator::{
@@ -144,6 +145,9 @@ const MATRIX_INSPECTION_TITLE_HEIGHT: f32 = 14.;
 const MATRIX_OCCUPANCY_ROW_HEIGHT: f32 = 13.;
 const MATRIX_OCCUPANCY_ROW_PITCH: f32 = 15.;
 const MATRIX_OCCUPANCY_TITLE_HEIGHT: f32 = 14.;
+const MATRIX_VELOCITY_ROW_HEIGHT: f32 = 13.;
+const MATRIX_VELOCITY_ROW_PITCH: f32 = 15.;
+const MATRIX_VELOCITY_TITLE_HEIGHT: f32 = 14.;
 const VOICE_CONTROL_OFFSET: usize = MATRIX_ADD_CONTROL + 1;
 const VOICE_LOCAL_SURFACE_COUNT: usize = VOICE_LOCAL_KEYS.len();
 const VOICE_CHOICE_LANES: usize = 4;
@@ -8379,6 +8383,11 @@ impl EditorView {
             draft,
             LogicalRect::new(0., 0., geometry.width, geometry.height),
         );
+        let velocity_routing = velocity_routing_view(
+            draft,
+            LogicalRect::new(0., 0., geometry.width, geometry.height),
+        )
+        .ok()?;
         let occupancy_height = VM_MATRIX_SECTION_SPACING
             + MATRIX_OCCUPANCY_TITLE_HEIGHT
             + occupancy.slots.len() as f32 * MATRIX_OCCUPANCY_ROW_PITCH
@@ -8414,8 +8423,15 @@ impl EditorView {
                 MATRIX_SYNC_PHASE_HEIGHT,
             )
         });
-        let matrix_content_height =
-            view.frame.height + ratio_shift + occupancy_height + inspection_height;
+        let velocity_height = VM_MATRIX_SECTION_SPACING
+            + MATRIX_VELOCITY_TITLE_HEIGHT
+            + velocity_routing.routes.len() as f32 * MATRIX_VELOCITY_ROW_PITCH
+            + VM_MATRIX_SECTION_SPACING;
+        let matrix_content_height = view.frame.height
+            + ratio_shift
+            + occupancy_height
+            + inspection_height
+            + velocity_height;
         let visible_content_height = viewport.height.max(1.);
         let content_height = (matrix_content_height - content_top).max(0.);
         *content_height_out = matrix_content_height;
@@ -8758,6 +8774,45 @@ impl EditorView {
                 scale,
             );
             occupancy_y += MATRIX_OCCUPANCY_ROW_PITCH;
+        }
+
+        let mut velocity_y = occupancy_y + VM_MATRIX_SECTION_SPACING;
+        let velocity_title = scrolled(LogicalRect::new(
+            0.,
+            velocity_y,
+            geometry.width,
+            MATRIX_VELOCITY_TITLE_HEIGHT,
+        ));
+        push_left_text(
+            commands,
+            &clipped_text(&velocity_routing.text, geometry.width - 8., 7.5),
+            LogicalPoint::new(velocity_title.x + 4., velocity_title.y + 2.),
+            7.5,
+            0x0072_7f89,
+            scale,
+        );
+        velocity_y += MATRIX_VELOCITY_TITLE_HEIGHT;
+        for entry in &velocity_routing.routes {
+            let row = scrolled(LogicalRect::new(
+                0.,
+                velocity_y,
+                geometry.width,
+                MATRIX_VELOCITY_ROW_HEIGHT,
+            ));
+            push_logical_fill_rect(commands, row, 0x0013_191f, scale);
+            push_left_text(
+                commands,
+                &clipped_text(&entry.text, geometry.width - 8., 6.8),
+                LogicalPoint::new(row.x + 4., row.y + 2.),
+                6.8,
+                if entry.zero_depth {
+                    0x00d8_9f58
+                } else {
+                    0x0075_c7aa
+                },
+                scale,
+            );
+            velocity_y += MATRIX_VELOCITY_ROW_PITCH;
         }
 
         commands.push(PaintCommand::PopClip);

@@ -3873,6 +3873,27 @@ fn matrix_depth_pair_distinguishes_override_source() {
 }
 
 #[test]
+fn velocity_routing_exact_signs_and_zero_disclosure() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::matrix_inspection::velocity_routing_view;
+    let draft = Draft::new(
+        target(),
+        json!({"version":1,"set":{},"route":[
+            {"slot":1,"source":"velocity","dest":"filter1.cutoff","depth":-0.75},
+            {"slot":2,"source":"velocity","dest":"osc1.level","depth":0.0}
+        ]}),
+    )
+    .expect("draft");
+    let view = velocity_routing_view(&draft, LogicalRect::default()).expect("view");
+    assert_eq!(view.routes.len(), 2);
+    assert_eq!(view.routes[0].effective_depth, -0.75);
+    assert!(view.routes[0].audible);
+    assert!(view.routes[1].zero_depth);
+    assert!(!view.routes[1].audible);
+    assert!(view.routes[1].text.contains("inaudible at zero depth"));
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

@@ -647,6 +647,19 @@ never renumbered. This paired presentation inherits the same read-only host
 constraints: no hit target, focus stop, editor, patch write, undo path, host
 parameter gesture or automation event.
 
+Below slot occupancy, the adapter mounts the shared velocity-routing visibility
+view in the same host-owned scrolling viewport. The shared VM alone filters
+exactly the velocity-sourced matrix routes, sorts them by stable slot identity,
+resolves canonical `matrix.N.depth` overrides, preserves exact signed effective
+depths, discloses zero-depth routes as inaudible rather than hiding them,
+excludes non-velocity sources and computes canonical destination coverage.
+The host paints the shared summary and per-route text but owns pixels,
+clipping and scrolling. An empty patch must paint the honest shared
+no-velocity-routing state rather than fabricating coverage. These rows are
+read-only evidence only: no hit target, focus stop, editor, patch write, undo
+path, host parameter gesture or automation event, and no OS accessibility
+object is claimed.
+
 The matrix section also mounts the shared exact synchronized-LFO pair ratio as
 a fixed read-only status row between the matrix status and scrollable rows.
 Pair selection and pixels are host-owned: the adapter scans ordered distinct

@@ -993,6 +993,24 @@ Implemented and covered by the embedded host harness:
   `0.6000000000000001`, wire `0.5` as exact zero, empty slots, stable slot
   identity, read-only surfaces, byte-identical state, zero host events and the
   unchanged append-only 14-ID automation table;
+- velocity-routing visibility: the VST3 matrix scrolling viewport consumes the
+  selective byte-exact velocity-routing implementation/vector/test blocks from
+  IF-VELOBLOCK-83 (`5b28a2ef06ded37d1957b76939a6e38735ca74e7`, consumable VM
+  tree `cef70263615cd82292c5da10cb4fcfcc84411785`; implementation block
+  SHA-256 `b4474ee94650f88d6b535c67024b7ba04a9bd62dca1b6b406afd5d7445e52bc1`,
+  vector block SHA-256
+  `395704bf9b54967a38af58ce7dd9dae55dd4b44fe35c3179be8d1c7f2b6872e0`, test
+  block SHA-256
+  `eda273dc7d24550d95cb32272d0874bc26a455791fd47ce529c87c94a84ce598`).
+  Unrelated interface scope and the evidence-only reference UI tree remain
+  unconsumed. The mounted read-only list paints every velocity-sourced route
+  in stable slot order with exact signed six-decimal effective depth after
+  override resolution, discloses zero-depth routes as inaudible rather than
+  hiding them, excludes non-velocity routes and reports canonical coverage of
+  the seven modulation destinations. Machine evidence covers negative,
+  positive, overridden and zero depths, stable ordering despite shuffled patch
+  rows, the painted empty state, read-only surfaces, byte-identical state,
+  zero host events and the unchanged append-only 14-ID automation table;
 - channel-preserving native-host note input: channel-aware native instrument
   events retain PCKN channels, the native VST3 event conversion emits them, and
   an actual hosted staged bundle validates monitor-style IDs `0x2003c` and

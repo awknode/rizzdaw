@@ -15788,3 +15788,144 @@ pub fn validate_depth_pair_vectors(target: Target) -> Result<DepthPairVectorRepo
         sample_text: paired_view.text.clone(),
     })
 }
+
+/// Machine-readable evidence for velocity-sourced routing visibility.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VelocityRoutingVectorReport {
+    pub case_count: usize,
+    pub empty_honest: bool,
+    pub positive_exact: bool,
+    pub negative_exact: bool,
+    pub zero_depth_disclosed: bool,
+    pub override_depth_exact: bool,
+    pub coverage_exact: bool,
+    pub other_sources_excluded: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate velocity-sourced routing visibility: exact effective depth signs
+/// per canonical destination, zero-depth disclosure rather than hiding,
+/// override depth resolution, coverage accounting, exclusion of non-velocity
+/// sources and read-only inspection.
+pub fn validate_velocity_routing_vectors(
+    target: Target,
+) -> Result<VelocityRoutingVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::matrix_inspection::velocity_routing_view;
+    let bounds = LogicalRect::default();
+    let with_routes = |routes: serde_json::Value, set: serde_json::Value| json!({"version":1,"set":set,"route":routes});
+
+    // Empty patch: honest empty state, never fabricated coverage.
+    let empty_draft = Draft::new(target, with_routes(json!([]), json!({})))?;
+    let empty_before = empty_draft.patch().clone();
+    let empty_revision = empty_draft.edit_revision();
+    let empty_view = velocity_routing_view(&empty_draft, bounds)?;
+    let empty_honest = empty_view.empty
+        && empty_view.routes.is_empty()
+        && empty_view.text.contains("no velocity-sourced routing")
+        && empty_view.uncovered_destinations.len() == 7;
+
+    // Positive depth exact sign.
+    let pos = Draft::new(
+        target,
+        with_routes(
+            json!([{"slot":1,"source":"velocity","dest":"filter1.cutoff","depth":0.5}]),
+            json!({}),
+        ),
+    )?;
+    let pos_view = velocity_routing_view(&pos, bounds)?;
+    let positive_exact = pos_view.routes.len() == 1
+        && pos_view.routes[0].effective_depth == 0.5
+        && pos_view.routes[0].audible
+        && pos_view.routes[0].text.contains("+0.500000");
+
+    // Negative depth exact sign.
+    let neg = Draft::new(
+        target,
+        with_routes(
+            json!([{"slot":1,"source":"velocity","dest":"osc1.pos","depth":-0.75}]),
+            json!({}),
+        ),
+    )?;
+    let neg_view = velocity_routing_view(&neg, bounds)?;
+    let negative_exact = neg_view.routes[0].effective_depth == -0.75
+        && neg_view.routes[0].text.contains("-0.750000");
+
+    // Zero depth disclosed, never hidden.
+    let zero = Draft::new(
+        target,
+        with_routes(
+            json!([{"slot":2,"source":"velocity","dest":"osc1.level","depth":0.0}]),
+            json!({}),
+        ),
+    )?;
+    let zero_view = velocity_routing_view(&zero, bounds)?;
+    let zero_depth_disclosed = zero_view.routes.len() == 1
+        && zero_view.routes[0].zero_depth
+        && !zero_view.routes[0].audible
+        && zero_view.routes[0].text.contains("inaudible at zero depth");
+
+    // Override depth wire resolves the effective depth exactly:
+    // wire 0.66 over -1..=1 → physical 0.32.
+    let over = Draft::new(
+        target,
+        with_routes(
+            json!([{"slot":1,"source":"velocity","dest":"filter1.cutoff","depth":-0.9}]),
+            json!({"matrix.1.depth": 0.66}),
+        ),
+    )?;
+    let over_view = velocity_routing_view(&over, bounds)?;
+    let override_depth_exact = over_view.routes[0].effective_depth == 0.66 * 2. - 1.
+        && over_view.routes[0].depth_overridden;
+
+    // Coverage: three routes on distinct destinations cover exactly three.
+    let multi = Draft::new(
+        target,
+        with_routes(
+            json!([
+                {"slot":1,"source":"velocity","dest":"filter1.cutoff","depth":0.5},
+                {"slot":2,"source":"velocity","dest":"osc1.pos","depth":0.5},
+                {"slot":3,"source":"velocity","dest":"osc1.level","depth":0.5}
+            ]),
+            json!({}),
+        ),
+    )?;
+    let multi_view = velocity_routing_view(&multi, bounds)?;
+    let coverage_exact = multi_view.covered_destinations.len() == 3
+        && multi_view.uncovered_destinations.len() == 4
+        && multi_view.text.contains("3 of 7 destinations covered");
+
+    // Non-velocity sources are excluded.
+    let mixed = Draft::new(
+        target,
+        with_routes(
+            json!([
+                {"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.5},
+                {"slot":2,"source":"velocity","dest":"osc1.pos","depth":0.5}
+            ]),
+            json!({}),
+        ),
+    )?;
+    let mixed_view = velocity_routing_view(&mixed, bounds)?;
+    let other_sources_excluded =
+        mixed_view.routes.len() == 1 && mixed_view.routes[0].destination == "osc1.pos";
+
+    let views_nonmutating =
+        empty_draft.patch() == &empty_before && empty_draft.edit_revision() == empty_revision;
+
+    Ok(VelocityRoutingVectorReport {
+        case_count: 8,
+        empty_honest,
+        positive_exact,
+        negative_exact,
+        zero_depth_disclosed,
+        override_depth_exact,
+        coverage_exact,
+        other_sources_excluded,
+        views_nonmutating,
+        contract: "disclose every velocity-sourced matrix route in stable slot order with exact signed effective depth after override resolution, zero-depth routes visible and disclosed inaudible rather than hidden, exact canonical destination coverage, non-velocity sources excluded, and no mutation through inspection",
+        sample_text: pos_view.routes[0].text.clone(),
+    })
+}

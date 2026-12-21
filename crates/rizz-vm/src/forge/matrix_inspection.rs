@@ -7,6 +7,7 @@
 //! recovery after route deletion.
 
 use super::Draft;
+use super::control::LogicalRect;
 use super::matrix::MATRIX_SECTION_MAX_ROWS;
 use super::modulation::{
     RouteField, destinations, modulation_depth_accessibility_text, modulation_depth_display_text,
@@ -600,6 +601,147 @@ pub fn matrix_depth_pair_view(
         override_depth,
         effective_depth,
         override_active,
+        empty,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
+
+/// One velocity-sourced route in the visibility list.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VelocityRouteEntry {
+    pub slot: u64,
+    pub destination: String,
+    pub via: Option<String>,
+    /// Exact effective depth after override resolution, sign preserved.
+    pub effective_depth: f64,
+    pub depth_overridden: bool,
+    /// True when the route can actually modulate: depth nonzero and not
+    /// disabled. Zero-depth routes are disclosed, never hidden.
+    pub audible: bool,
+    pub zero_depth: bool,
+    pub text: String,
+}
+
+/// Host-neutral velocity-sourced routing visibility: every matrix route whose
+/// source is velocity, in stable slot order, plus per-canonical-destination
+/// coverage. Exact effective depth signs are preserved; zero-depth routes are
+/// disclosed as inaudible rather than hidden, because a hidden route would
+/// misrepresent the patch.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VelocityRoutingView {
+    pub routes: Vec<VelocityRouteEntry>,
+    /// Canonical destination keys that have at least one velocity route.
+    pub covered_destinations: Vec<String>,
+    /// Canonical destination keys with no velocity routing.
+    pub uncovered_destinations: Vec<String>,
+    pub empty: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+/// Read-only velocity routing visibility over the live draft.
+pub fn velocity_routing_view(
+    draft: &Draft,
+    bounds: LogicalRect,
+) -> Result<VelocityRoutingView, String> {
+    let mut rows: Vec<(u64, serde_json::Value)> = draft
+        .routes()
+        .iter()
+        .filter(|row| row["source"].as_str() == Some("velocity"))
+        .filter_map(|row| row["slot"].as_u64().map(|slot| (slot, row.clone())))
+        .collect();
+    rows.sort_by_key(|(slot, _)| *slot);
+
+    let mut entries = Vec::new();
+    let mut covered = Vec::new();
+    for (slot, row) in &rows {
+        let depth = super::compare::effective_route_depth(draft.patch(), row);
+        let destination = row["dest"].as_str().unwrap_or("").to_owned();
+        let via = row
+            .get("via")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        let zero_depth = depth == 0.;
+        let audible = !zero_depth;
+        if !covered.contains(&destination) {
+            covered.push(destination.clone());
+        }
+        let sign_text = format!("{depth:+.6}");
+        let state = if zero_depth {
+            " · inaudible at zero depth"
+        } else {
+            ""
+        };
+        let via_text = via
+            .as_deref()
+            .map(|via| format!(" via {via}"))
+            .unwrap_or_default();
+        entries.push(VelocityRouteEntry {
+            slot: *slot,
+            destination: destination.clone(),
+            via,
+            effective_depth: depth,
+            depth_overridden: draft.patch()["set"]
+                .get(format!("matrix.{slot}.depth"))
+                .is_some_and(|wire| wire.is_f64()),
+            audible,
+            zero_depth,
+            text: format!(
+                "slot {slot} · velocity{via_text} → {destination} · depth {sign_text}{state}"
+            ),
+        });
+    }
+
+    let canonical: Vec<String> = destinations().iter().map(|d| d.key.to_owned()).collect();
+    let uncovered: Vec<String> = canonical
+        .iter()
+        .filter(|key| !covered.contains(*key))
+        .cloned()
+        .collect();
+    let empty = entries.is_empty();
+    let text = if empty {
+        "velocity · no velocity-sourced routing".to_owned()
+    } else {
+        format!(
+            "velocity · {} route{} · {} of {} destinations covered",
+            entries.len(),
+            if entries.len() == 1 { "" } else { "s" },
+            covered.len(),
+            canonical.len()
+        )
+    };
+    let accessibility_text = if empty {
+        "No velocity-sourced modulation routing: note velocity does not affect any destination."
+            .to_owned()
+    } else {
+        let detail = entries
+            .iter()
+            .map(|entry| {
+                let inactive = if entry.zero_depth {
+                    ", inaudible at zero depth"
+                } else {
+                    ""
+                };
+                format!(
+                    "slot {} routes velocity to {} at depth {:+.6}{}",
+                    entry.slot, entry.destination, entry.effective_depth, inactive
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        format!(
+            "Velocity routing: {} of {} canonical destinations covered. {detail}.",
+            covered.len(),
+            canonical.len()
+        )
+    };
+    Ok(VelocityRoutingView {
+        routes: entries,
+        covered_destinations: covered,
+        uncovered_destinations: uncovered,
         empty,
         text,
         accessibility_text,

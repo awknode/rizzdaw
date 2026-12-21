@@ -22021,6 +22021,60 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "passed": depth_pair_passed,
             "max_abs_difference": 0.0
         }));
+
+        let velocity_routing = validate_velocity_routing_contract();
+        let velocity_routing_passed = velocity_routing.empty_honest
+            && velocity_routing.coverage_summary_exact
+            && velocity_routing.stable_slot_order_exact
+            && velocity_routing.positive_negative_exact
+            && velocity_routing.zero_depth_disclosed_exact
+            && velocity_routing.override_depth_exact
+            && velocity_routing.other_sources_excluded_exact
+            && velocity_routing.read_only_surface_exact
+            && velocity_routing.viewport_scrollable_exact
+            && velocity_routing.patch_unchanged
+            && velocity_routing.state_bytes_exact
+            && velocity_routing.host_parameter_events_absent
+            && velocity_routing.automation_ids_unchanged_exact;
+        assert!(
+            velocity_routing_passed,
+            "report velocity routing case failed: {velocity_routing:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "velocity_routing_readonly_exact_coverage",
+            "queue_item": "PL-VELOBLOCK-110",
+            "input_pin": "5b28a2ef06ded37d1957b76939a6e38735ca74e7",
+            "consumable_vm_tree": "cef70263615cd82292c5da10cb4fcfcc84411785",
+            "input_dependency": "IF-VELOBLOCK-83 velocity-sourced routing visibility",
+            "empty_honest": velocity_routing.empty_honest,
+            "coverage_summary_exact": velocity_routing.coverage_summary_exact,
+            "stable_slot_order_exact": velocity_routing.stable_slot_order_exact,
+            "positive_negative_exact": velocity_routing.positive_negative_exact,
+            "zero_depth_disclosed_exact": velocity_routing.zero_depth_disclosed_exact,
+            "override_depth_exact": velocity_routing.override_depth_exact,
+            "other_sources_excluded_exact": velocity_routing.other_sources_excluded_exact,
+            "read_only_surface_exact": velocity_routing.read_only_surface_exact,
+            "viewport_scrollable_exact": velocity_routing.viewport_scrollable_exact,
+            "patch_unchanged": velocity_routing.patch_unchanged,
+            "state_bytes_exact": velocity_routing.state_bytes_exact,
+            "host_parameter_events_absent": velocity_routing.host_parameter_events_absent,
+            "automation_ids_unchanged_exact": velocity_routing.automation_ids_unchanged_exact,
+            "host_parameter_event_count": velocity_routing.host_parameter_event_count,
+            "painted_velocity_slots": velocity_routing.painted_velocity_slots,
+            "summary_text": velocity_routing.summary_text,
+            "fixtures": {
+                "slot_1": "velocity → osc1.pos depth -0.750000",
+                "slot_2": "velocity → filter1.cutoff preset -0.9 with matrix.2.depth wire 0.66, exact effective +0.320000",
+                "slot_3": "velocity → osc1.level depth +0.000000 disclosed inaudible",
+                "slot_4": "lfo1 → filter2.cutoff excluded as non-velocity",
+                "slot_5": "velocity → osc2.level depth +0.500000",
+                "ordering": "fixture intentionally restores slot 5 first; painted velocity order remains 1,2,3,5"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "offline actual native VST3 editor comparison: the shared byte-exact velocity-routing view is mounted read-only in the matrix scrolling viewport, paints every velocity-sourced route in stable slot order with exact signed six-decimal effective depth after canonical override resolution, discloses zero-depth routes as inaudible rather than hiding them, excludes non-velocity routes, reports exact canonical 4-of-7 destination coverage plus the painted honest empty state, remains scrollable, adds no hit/focus/mutation surface, leaves patch/session bytes unchanged, emits zero host parameter events and preserves the append-only 14-ID automation table",
+            "passed": velocity_routing_passed,
+            "max_abs_difference": 0.0
+        }));
     }
 
     let duplicate_names = validate_duplicate_utf8_preset_file_identity();
@@ -29709,6 +29763,26 @@ struct MatrixDepthPairValidation {
     automation_ids_unchanged_exact: bool,
     host_parameter_event_count: usize,
     nonzero_override_text: String,
+}
+
+#[derive(Debug)]
+struct VelocityRoutingValidation {
+    empty_honest: bool,
+    coverage_summary_exact: bool,
+    stable_slot_order_exact: bool,
+    positive_negative_exact: bool,
+    zero_depth_disclosed_exact: bool,
+    override_depth_exact: bool,
+    other_sources_excluded_exact: bool,
+    read_only_surface_exact: bool,
+    viewport_scrollable_exact: bool,
+    patch_unchanged: bool,
+    state_bytes_exact: bool,
+    host_parameter_events_absent: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    painted_velocity_slots: Vec<u64>,
+    summary_text: String,
 }
 
 #[derive(Debug)]
@@ -39193,6 +39267,249 @@ fn editor_matrix_depth_pair_readonly_exact_override_source_contract() {
                 .nonzero_override_text
                 .contains("0.6000000000000001"),
         "matrix depth-pair validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_velocity_routing_contract() -> VelocityRoutingValidation {
+    unsafe {
+        let empty_draft = rizz_vm::forge::Draft::new(
+            rizz_vm::forge::Target {
+                track: TrackId::new(),
+                slot: DeviceId::new(),
+                revision: 1,
+            },
+            serde_json::json!({"version": 1, "set": {}, "route": []}),
+        )
+        .unwrap();
+        let empty_view = rizz_vm::forge::matrix_inspection::velocity_routing_view(
+            &empty_draft,
+            rizz_vm::forge::control::LogicalRect::default(),
+        )
+        .unwrap();
+        let shared_empty_honest = empty_view.empty
+            && empty_view.routes.is_empty()
+            && empty_view.text == "velocity · no velocity-sourced routing"
+            && empty_view.uncovered_destinations.len() == 7;
+
+        let _native_window_serial = native_window_test_guard();
+        let host_empty_honest = {
+            let rig = plugin_rig(512);
+            let session = decode_session_state(&save_state_bytes(&rig.component)).unwrap();
+            let empty_state = encode_session_state(
+                &serde_json::json!({"version": 1, "set": {}, "route": []}).to_string(),
+                session.params,
+                session.recipe_state,
+            )
+            .unwrap();
+            assert_eq!(
+                restore_state_bytes(&rig.component, empty_state.as_bytes()),
+                kResultOk
+            );
+            let view = recording_editor(&rig.plugin);
+            let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+            let parent = native_test_parent();
+            assert_eq!(
+                view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+                kResultOk
+            );
+            let mut size = ViewRect {
+                left: 0,
+                top: 0,
+                right: 960,
+                bottom: 532,
+            };
+            assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+            let page = view.test_matrix_geometry().page_button;
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: page.x.round() as i32,
+                y: page.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+            view.test_process_visual_timer();
+            let honest = view.test_paint_has_text("velocity · no velocity-sourced routing");
+            let _ = view_ptr.removed();
+            rig.shutdown();
+            honest
+        };
+        let empty_honest = shared_empty_honest && host_empty_honest;
+
+        let rig = plugin_rig(512);
+        let session = decode_session_state(&save_state_bytes(&rig.component)).unwrap();
+        let velocity_patch = serde_json::json!({
+            "version": 1,
+            "set": {
+                "matrix.2.depth": 0.66,
+            },
+            "route": [
+                {"slot": 5, "source": "velocity", "dest": "osc2.level", "depth": 0.5},
+                {"slot": 1, "source": "velocity", "dest": "osc1.pos", "depth": -0.75},
+                {"slot": 2, "source": "velocity", "dest": "filter1.cutoff", "depth": -0.9},
+                {"slot": 3, "source": "velocity", "dest": "osc1.level", "depth": 0.0},
+                {"slot": 4, "source": "lfo1", "dest": "filter2.cutoff", "depth": 0.5},
+            ]
+        });
+        let velocity_state = encode_session_state(
+            &velocity_patch.to_string(),
+            session.params,
+            session.recipe_state,
+        )
+        .unwrap();
+        assert_eq!(
+            restore_state_bytes(&rig.component, velocity_state.as_bytes()),
+            kResultOk
+        );
+        let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        click(view.test_matrix_geometry().page_button);
+        view.test_process_visual_timer();
+        rig.recorder.0.borrow_mut().clear();
+        let state_before = save_state_bytes(&rig.component);
+        let opening_geometry = view.test_matrix_geometry();
+        let velocity_texts = || {
+            view.last_paint_commands()
+                .iter()
+                .filter_map(|command| match command {
+                    native_view::PaintCommand::Text { text, .. }
+                        if text.starts_with("slot ") =>
+                    {
+                        Some(text.clone())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let entries = velocity_texts();
+        let has_entry = |expected: &str| entries.iter().any(|text| text == expected);
+        let summary_text = "velocity · 4 routes · 4 of 7 destinations covered";
+        let coverage_summary_exact = view.test_paint_has_text(summary_text);
+        let painted_velocity_slots = entries
+            .iter()
+            .filter_map(|text| {
+                text.strip_prefix("slot ")
+                    .and_then(|rest| rest.split(' ').next())
+                    .and_then(|slot| slot.parse::<u64>().ok())
+            })
+            .collect::<Vec<_>>();
+        let stable_slot_order_exact = painted_velocity_slots == vec![1, 2, 3, 5];
+        let positive_negative_exact = has_entry("slot 1 · velocity → osc1.pos · depth -0.750000")
+            && has_entry("slot 5 · velocity → osc2.level · depth +0.500000");
+        let zero_depth_disclosed_exact = has_entry(
+            "slot 3 · velocity → osc1.level · depth +0.000000 · inaudible at zero depth",
+        );
+        let override_depth_exact =
+            has_entry("slot 2 · velocity → filter1.cutoff · depth +0.320000");
+        let other_sources_excluded_exact = entries
+            .iter()
+            .all(|text| !text.contains("lfo1") && !text.contains("filter2.cutoff"));
+        let read_only_surface_exact = opening_geometry.choice_centers.len() == 15
+            && opening_geometry.scalar_centers.len() == 5
+            && opening_geometry.remove_centers.len() == 5
+            && opening_geometry.inspection_jump_centers.len() == 5
+            && opening_geometry.add_center.is_some();
+        let viewport_scrollable_before = opening_geometry.content_height
+            > opening_geometry.viewport_bounds.height;
+        let wheel_point = opening_geometry.viewport_bounds.center();
+        for _ in 0..12 {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: wheel_point.x.round() as i32,
+                y: wheel_point.y.round() as i32,
+                button: 5,
+                state: 0,
+            });
+        }
+        let scrolled_geometry = view.test_matrix_geometry();
+        let viewport_scrollable_exact =
+            viewport_scrollable_before && scrolled_geometry.scroll > 0.;
+        let state_bytes_exact = save_state_bytes(&rig.component) == state_before;
+        let patch_unchanged = rig.plugin.control.lock().unwrap().patch_json == patch_before;
+        let host_parameter_event_count = rig.recorder.0.borrow().len();
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let validation = VelocityRoutingValidation {
+            empty_honest,
+            coverage_summary_exact,
+            stable_slot_order_exact,
+            positive_negative_exact,
+            zero_depth_disclosed_exact,
+            override_depth_exact,
+            other_sources_excluded_exact,
+            read_only_surface_exact,
+            viewport_scrollable_exact,
+            patch_unchanged,
+            state_bytes_exact,
+            host_parameter_events_absent: host_parameter_event_count == 0,
+            automation_ids_unchanged_exact: PARAM_IDS == exact_automation_ids
+                && edit.getParameterCount() == PARAM_COUNT as i32,
+            host_parameter_event_count,
+            painted_velocity_slots,
+            summary_text: summary_text.into(),
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_velocity_routing_readonly_exact_coverage_contract() {
+    let validation = validate_velocity_routing_contract();
+    assert!(
+        validation.empty_honest
+            && validation.coverage_summary_exact
+            && validation.stable_slot_order_exact
+            && validation.positive_negative_exact
+            && validation.zero_depth_disclosed_exact
+            && validation.override_depth_exact
+            && validation.other_sources_excluded_exact
+            && validation.read_only_surface_exact
+            && validation.viewport_scrollable_exact
+            && validation.patch_unchanged
+            && validation.state_bytes_exact
+            && validation.host_parameter_events_absent
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0
+            && validation.painted_velocity_slots == [1, 2, 3, 5]
+            && validation.summary_text == "velocity · 4 routes · 4 of 7 destinations covered",
+        "velocity routing validation failed: {validation:?}"
     );
 }
 
