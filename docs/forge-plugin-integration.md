@@ -848,6 +848,17 @@ Implemented and covered by the embedded host harness:
   remain at their existing expanded/compact bounds. Painting and resizing the
   ruler write no patch, undo state, host parameter gesture or automation event
   and preserve the 14 append-only automation IDs;
+- bipolar modulation travel: continuous rotary destinations consume
+  `Draft::modulation_travel` directly and paint the shared low/base/high
+  normalized bounds as a thin outer travel ring. The low-to-base and
+  base-to-high spans use separate colors, a radial base landmark preserves the
+  unmodulated position, and endpoints at normalized zero or one use distinct
+  clipped-extent landmarks. Machine evidence covers the factory bipolar
+  low/base/high positions 0.18/0.50/0.82, an inverted constant-via-velocity
+  route clipped at zero with negative-only travel, the positive route clipped
+  at one with positive-only travel, and unchanged normalized positions after
+  expanded-to-compact resize. The overlay moves no rotary hit bounds, writes no
+  patch or host automation and preserves the 14 append-only automation IDs;
 - matrix destination inspection and deletion focus recovery: the VST3
   Modulation page consumes the byte-exact IF-MATRIX-12 shared VM contract
   (`c284c6bf10e59226d66a2072e2a32a941cca919e`, consumable VM tree

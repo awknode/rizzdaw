@@ -914,6 +914,15 @@ complete global focus traversal or accessibility surface.
   destination clamp; they are not live playback, host automation output or an
   audio-thread value stream. An embedding host may paint them as a travel arc
   and must rebuild them when the draft edit revision changes.
+- The VST3 rotary renderer paints that shared travel as a thin outer ring: the
+  low-to-base span and base-to-high span are separately colored, the base has
+  its own radial landmark, and endpoints that reach normalized zero or one use
+  a distinct clipped-extent landmark. Angular positions come only from the
+  shared normalized low/base/high triple mapped onto the existing rotary sweep;
+  the adapter does not infer route polarity, multiply via ranges or duplicate
+  matrix arithmetic. Inverted or bipolar via routes therefore keep the shared
+  conservative bounds exactly, while painting and host resize remain read-only
+  and must not move the rotary hit region or emit a host gesture.
 
 ## Headless adapter implementation status
 

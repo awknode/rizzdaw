@@ -62,7 +62,7 @@ use rizz_vm::forge::{
     matrix_inspection::{
         MatrixRemovalFocusTarget, matrix_destination_inspection_view, matrix_removal_focus_recovery,
     },
-    modulation::RouteField,
+    modulation::{ModulationTravel, RouteField},
     oscillator::{
         OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH, OscillatorScalarTaper,
         OscillatorSectionView, oscillator_section_required_height,
@@ -180,6 +180,12 @@ const PEAK_SECTION_SPACING: f32 = 8.;
 const ENV_SECTION_SPACING: f32 = 4.;
 const ENV_TIME_RULER_HEIGHT: f32 = 16.;
 const ENV_TIME_RULER_TICK_COLOR: u32 = 0x0088_96a0;
+const MOD_TRAVEL_NEGATIVE_COLOR: u32 = 0x00a9_63e6;
+const MOD_TRAVEL_POSITIVE_COLOR: u32 = 0x003f_c7a7;
+const MOD_TRAVEL_BASE_COLOR: u32 = 0x00f4_f8f6;
+const MOD_TRAVEL_UNCLIPPED_COLOR: u32 = 0x008f_9bb8;
+const MOD_TRAVEL_CLIPPED_COLOR: u32 = 0x00f0_a737;
+const MOD_TRAVEL_DIMMED_COLOR: u32 = 0x0050_5a64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EditorPage {
@@ -5250,6 +5256,133 @@ impl EditorView {
         }
     }
 
+    fn modulation_travel_arc(
+        track: &rizz_vm::forge::control::ArcGeometry,
+        from: f64,
+        to: f64,
+    ) -> rizz_vm::forge::control::ArcGeometry {
+        let sweep = track.end_angle - track.start_angle;
+        let start = track.start_angle + sweep * from.clamp(0., 1.) as f32;
+        let end = track.start_angle + sweep * to.clamp(0., 1.) as f32;
+        let radius = track.radius + 2.2;
+        let segments = ((end - start).abs() / 0.08).ceil().max(2.) as usize;
+        let points = (0..=segments)
+            .map(|index| {
+                let angle = start + (end - start) * index as f32 / segments as f32;
+                LogicalPoint::new(
+                    track.center.x + angle.cos() * radius,
+                    track.center.y + angle.sin() * radius,
+                )
+            })
+            .collect();
+        rizz_vm::forge::control::ArcGeometry {
+            center: track.center,
+            radius,
+            start_angle: start,
+            end_angle: end,
+            line_width: 1.4,
+            points,
+        }
+    }
+
+    fn push_modulation_travel_tick(
+        commands: &mut Vec<PaintCommand>,
+        track: &rizz_vm::forge::control::ArcGeometry,
+        normalized: f64,
+        color: u32,
+        scale: f32,
+    ) {
+        let sweep = track.end_angle - track.start_angle;
+        let angle = track.start_angle + sweep * normalized.clamp(0., 1.) as f32;
+        let radius = track.radius + 2.2;
+        let inner = LogicalPoint::new(
+            track.center.x + angle.cos() * (radius - 2.1),
+            track.center.y + angle.sin() * (radius - 2.1),
+        );
+        let outer = LogicalPoint::new(
+            track.center.x + angle.cos() * (radius + 1.7),
+            track.center.y + angle.sin() * (radius + 1.7),
+        );
+        let (x1, y1) = Self::scale_point(inner, scale);
+        let (x2, y2) = Self::scale_point(outer, scale);
+        commands.push(PaintCommand::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            width: 1,
+            color,
+        });
+    }
+
+    fn push_modulation_travel_overlay(
+        commands: &mut Vec<PaintCommand>,
+        travel: Option<ModulationTravel>,
+        paint: &RotaryControlPaint,
+        dimmed: bool,
+        scale: f32,
+    ) {
+        let Some(travel) = travel else {
+            return;
+        };
+        let track = &paint.track_arc;
+        let negative = if dimmed {
+            MOD_TRAVEL_DIMMED_COLOR
+        } else {
+            MOD_TRAVEL_NEGATIVE_COLOR
+        };
+        let positive = if dimmed {
+            MOD_TRAVEL_DIMMED_COLOR
+        } else {
+            MOD_TRAVEL_POSITIVE_COLOR
+        };
+        if travel.base - travel.low > 0.000_5 {
+            let arc = Self::modulation_travel_arc(track, travel.low, travel.base);
+            Self::push_arc_commands(commands, &arc, negative, scale);
+        }
+        if travel.high - travel.base > 0.000_5 {
+            let arc = Self::modulation_travel_arc(track, travel.base, travel.high);
+            Self::push_arc_commands(commands, &arc, positive, scale);
+        }
+        Self::push_modulation_travel_tick(
+            commands,
+            track,
+            travel.low,
+            if !dimmed && travel.low <= 0.000_5 {
+                MOD_TRAVEL_CLIPPED_COLOR
+            } else if dimmed {
+                MOD_TRAVEL_DIMMED_COLOR
+            } else {
+                MOD_TRAVEL_UNCLIPPED_COLOR
+            },
+            scale,
+        );
+        Self::push_modulation_travel_tick(
+            commands,
+            track,
+            travel.high,
+            if !dimmed && travel.high >= 0.999_5 {
+                MOD_TRAVEL_CLIPPED_COLOR
+            } else if dimmed {
+                MOD_TRAVEL_DIMMED_COLOR
+            } else {
+                MOD_TRAVEL_UNCLIPPED_COLOR
+            },
+            scale,
+        );
+        Self::push_modulation_travel_tick(
+            commands,
+            track,
+            travel.base,
+            if dimmed {
+                MOD_TRAVEL_DIMMED_COLOR
+            } else {
+                MOD_TRAVEL_BASE_COLOR
+            },
+            scale,
+        );
+    }
+
     fn push_circle(
         commands: &mut Vec<PaintCommand>,
         circle: rizz_vm::forge::control::CircleGeometry,
@@ -6215,6 +6348,13 @@ impl EditorView {
                 gesture,
                 scale,
             );
+            Self::push_modulation_travel_overlay(
+                commands,
+                draft.modulation_travel(&control.key),
+                &rotary.paint,
+                false,
+                scale,
+            );
             hit_regions[index] = Some(rotary.layout);
         }
 
@@ -6719,6 +6859,13 @@ impl EditorView {
                 gesture,
                 scale,
             );
+            Self::push_modulation_travel_overlay(
+                commands,
+                draft.modulation_travel(&scalar.key),
+                &rotary.paint,
+                false,
+                scale,
+            );
             if scalar_index == 0 {
                 host_hit_regions[filter_index] = Some(rotary.layout);
             } else {
@@ -6928,6 +7075,13 @@ impl EditorView {
                 gesture,
                 scale,
             );
+            Self::push_modulation_travel_overlay(
+                commands,
+                draft.modulation_travel(&scalar.key),
+                &rotary.paint,
+                false,
+                scale,
+            );
             if let Some(slot) = host_slot {
                 host_hit_regions[slot] = Some(rotary.layout.clone());
             }
@@ -7032,6 +7186,13 @@ impl EditorView {
                 &rotary.paint,
                 &rotary.text,
                 gesture,
+                scale,
+            );
+            Self::push_modulation_travel_overlay(
+                commands,
+                draft.modulation_travel(&scalar.key),
+                &rotary.paint,
+                false,
                 scale,
             );
             oscillator_hit_regions[hit_slot] = Some(rotary.layout);
@@ -7835,6 +7996,13 @@ impl EditorView {
                 !scalar.enabled,
                 scale,
             );
+            Self::push_modulation_travel_overlay(
+                commands,
+                draft.modulation_travel(&scalar.key),
+                &rotary.paint,
+                !scalar.enabled,
+                scale,
+            );
             if exact_entry.is_some_and(|entry| entry.control_index == control)
                 && let Some(entry) = exact_entry
             {
@@ -8030,6 +8198,13 @@ impl EditorView {
                 } else {
                     ScalarGestureVisualState::Idle
                 },
+                scale,
+            );
+            Self::push_modulation_travel_overlay(
+                commands,
+                draft.modulation_travel(&row.depth.key),
+                &rotary.paint,
+                false,
                 scale,
             );
             hit_regions[slot_index] = Some(rotary.layout);
@@ -8344,6 +8519,13 @@ impl EditorView {
                 &rotary.paint,
                 &rotary.text,
                 gesture,
+                scale,
+            );
+            Self::push_modulation_travel_overlay(
+                commands,
+                draft.modulation_travel(&item.key),
+                &rotary.paint,
+                false,
                 scale,
             );
             let readout_rect = rotary.layout.readout_rect;
@@ -8816,6 +8998,13 @@ impl EditorView {
             ScalarGestureVisualState::Idle
         };
         Self::push_rotary_control_commands(commands, &rotary.paint, &rotary.text, gesture, scale);
+        Self::push_modulation_travel_overlay(
+            commands,
+            draft.modulation_travel(&glide.key),
+            &rotary.paint,
+            false,
+            scale,
+        );
         let glide_readout = rotary.layout.readout_rect;
         hit_regions[glide_control] = Some(rotary.layout);
         if exact_entry.is_some_and(|entry| entry.control_index == glide_control)
@@ -9943,6 +10132,13 @@ impl EditorView {
                     &view.paint,
                     &view.text,
                     gesture,
+                    scale,
+                );
+                Self::push_modulation_travel_overlay(
+                    &mut commands,
+                    session_draft.modulation_travel(key),
+                    &view.paint,
+                    false,
                     scale,
                 );
                 if exact_entry
@@ -13508,6 +13704,11 @@ impl EditorView {
                     )
                 })
             })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_playable_rotary_layout(&self, control: usize) -> Option<RotaryControlLayout> {
+        self.state.lock().unwrap().hit_regions[control].clone()
     }
 
     #[cfg(test)]

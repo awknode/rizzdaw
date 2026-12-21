@@ -4856,6 +4856,326 @@ fn editor_envelope_time_ruler_scales_from_shared_geometry_and_preserves_drag_bou
     );
 }
 
+#[derive(Debug)]
+struct ModulationTravelValidation {
+    bipolar_unclipped_positions_exact: bool,
+    bipolar_base_position_exact: bool,
+    bipolar_span_colors_exact: bool,
+    inverted_low_clipped_exact: bool,
+    inverted_negative_only_exact: bool,
+    positive_high_clipped_exact: bool,
+    positive_only_exact: bool,
+    resize_positions_exact: bool,
+    drag_bounds_preserved_exact: bool,
+    nonmutating_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+}
+
+fn modulation_positions_exact(actual: &[f64], expected: &[f64]) -> bool {
+    actual.len() == expected.len()
+        && actual
+            .iter()
+            .zip(expected)
+            .all(|(actual, expected)| (actual - expected).abs() <= 0.025)
+}
+
+fn modulation_tick_positions(
+    view: &ComWrapper<editor::EditorView>,
+    color: u32,
+    layout: &rizz_vm::forge::control::RotaryControlLayout,
+) -> Vec<f64> {
+    let mut positions = view
+        .last_paint_commands()
+        .iter()
+        .filter_map(|command| match command {
+            native_view::PaintCommand::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width: 1,
+                color: line_color,
+                ..
+            } if *line_color == color => {
+                let x = (*x1 + *x2) as f32 * 0.5 - layout.center.x;
+                let y = (*y1 + *y2) as f32 * 0.5 - layout.center.y;
+                if x.hypot(y) < 1. {
+                    return None;
+                }
+                let mut angle = y.atan2(x);
+                let tau = std::f32::consts::PI * 2.;
+                while angle < layout.start_angle - 0.02 {
+                    angle += tau;
+                }
+                let normalized = f64::from((angle - layout.start_angle) / layout.sweep_angle);
+                (-0.02..=1.02).contains(&normalized).then_some(normalized)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    positions.sort_by(f64::total_cmp);
+    positions.dedup_by(|a, b| (*a - *b).abs() <= 0.01);
+    positions
+}
+
+fn modulation_normalized_angle(
+    x: i32,
+    y: i32,
+    layout: &rizz_vm::forge::control::RotaryControlLayout,
+) -> Option<f64> {
+    let x = x as f32 - layout.center.x;
+    let y = y as f32 - layout.center.y;
+    if x.hypot(y) < 1. {
+        return None;
+    }
+    let mut angle = y.atan2(x);
+    let tau = std::f32::consts::PI * 2.;
+    while angle < layout.start_angle - 0.02 {
+        angle += tau;
+    }
+    let normalized = f64::from((angle - layout.start_angle) / layout.sweep_angle);
+    (-0.02..=1.02).contains(&normalized).then_some(normalized)
+}
+
+fn modulation_span_range(
+    view: &ComWrapper<editor::EditorView>,
+    color: u32,
+    layout: &rizz_vm::forge::control::RotaryControlLayout,
+) -> Option<(f64, f64)> {
+    let mut positions = Vec::new();
+    for command in view.last_paint_commands() {
+        if let native_view::PaintCommand::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            color: line_color,
+            ..
+        } = command
+            && line_color == color
+        {
+            positions.extend(modulation_normalized_angle(x1, y1, layout));
+            positions.extend(modulation_normalized_angle(x2, y2, layout));
+        }
+    }
+    positions
+        .iter()
+        .copied()
+        .reduce(f64::min)
+        .zip(positions.iter().copied().reduce(f64::max))
+}
+
+fn modulation_line_count(view: &ComWrapper<editor::EditorView>, color: u32) -> usize {
+    view.last_paint_commands()
+        .iter()
+        .filter(|command| {
+            matches!(
+                command,
+                native_view::PaintCommand::Line {
+                    color: line_color,
+                    ..
+                } if *line_color == color
+            )
+        })
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+fn validate_modulation_travel_contract() -> ModulationTravelValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(64);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_count_before = edit.getParameterCount();
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        assert_eq!(edit.setParamNormalized(ID_FILTER1_CUTOFF, 0.5), kResultOk);
+        view.test_process_visual_timer();
+        let expanded_layout = view
+            .test_playable_rotary_layout(0)
+            .expect("expanded filter1 cutoff rotary layout");
+        let expanded_unclipped = modulation_tick_positions(&view, 0x008f_9bb8, &expanded_layout);
+        let expanded_base = modulation_tick_positions(&view, 0x00f4_f8f6, &expanded_layout);
+        let bipolar_unclipped_positions_exact =
+            modulation_positions_exact(&expanded_unclipped, &[0.18, 0.82]);
+        let bipolar_base_position_exact = modulation_positions_exact(&expanded_base, &[0.5]);
+        let negative_count = modulation_line_count(&view, 0x00a9_63e6);
+        let positive_count = modulation_line_count(&view, 0x003f_c7a7);
+        let negative_range = modulation_span_range(&view, 0x00a9_63e6, &expanded_layout);
+        let positive_range = modulation_span_range(&view, 0x003f_c7a7, &expanded_layout);
+        let range_exact = |range: Option<(f64, f64)>, low: f64, high: f64| {
+            range.is_some_and(|(actual_low, actual_high)| {
+                (actual_low - low).abs() <= 0.03 && (actual_high - high).abs() <= 0.03
+            })
+        };
+        let bipolar_span_colors_exact = negative_count >= 8
+            && positive_count >= 8
+            && range_exact(negative_range, 0.18, 0.5)
+            && range_exact(positive_range, 0.5, 0.82);
+
+        {
+            let adapter = rig.plugin.editor_scalar_adapter();
+            let mut scalar = adapter.lock().unwrap();
+            for (field, value) in [
+                (rizz_vm::forge::modulation::RouteField::Source, "constant"),
+                (rizz_vm::forge::modulation::RouteField::Via, "velocity"),
+                (
+                    rizz_vm::forge::modulation::RouteField::Destination,
+                    "filter1.cutoff",
+                ),
+            ] {
+                assert_eq!(
+                    scalar.set_matrix_route_field(1, field, &serde_json::json!(value)),
+                    kResultOk
+                );
+            }
+            assert_eq!(scalar.begin("matrix.1.depth"), kResultOk);
+            assert_eq!(scalar.type_text("-0.6"), kResultOk);
+            assert_eq!(scalar.commit(), kResultOk);
+        }
+        view.test_process_visual_timer();
+        let inverted_layout = view
+            .test_playable_rotary_layout(0)
+            .expect("inverted filter1 cutoff rotary layout");
+        let inverted_clipped = modulation_tick_positions(&view, 0x00f0_a737, &inverted_layout);
+        let inverted_unclipped = modulation_tick_positions(&view, 0x008f_9bb8, &inverted_layout);
+        let inverted_base = modulation_tick_positions(&view, 0x00f4_f8f6, &inverted_layout);
+        let inverted_negative_count = modulation_line_count(&view, 0x00a9_63e6);
+        let inverted_positive_count = modulation_line_count(&view, 0x003f_c7a7);
+        let inverted_negative_range = modulation_span_range(&view, 0x00a9_63e6, &inverted_layout);
+        let inverted_low_clipped_exact = modulation_positions_exact(&inverted_clipped, &[0.0])
+            && modulation_positions_exact(&inverted_unclipped, &[0.5])
+            && modulation_positions_exact(&inverted_base, &[0.5]);
+        let inverted_negative_only_exact = inverted_negative_count >= 8
+            && inverted_positive_count == 0
+            && range_exact(inverted_negative_range, 0.0, 0.5);
+
+        {
+            let adapter = rig.plugin.editor_scalar_adapter();
+            let mut scalar = adapter.lock().unwrap();
+            assert_eq!(scalar.begin("matrix.1.depth"), kResultOk);
+            assert_eq!(scalar.type_text("0.8"), kResultOk);
+            assert_eq!(scalar.commit(), kResultOk);
+        }
+        view.test_process_visual_timer();
+        let positive_layout = view
+            .test_playable_rotary_layout(0)
+            .expect("positive filter1 cutoff rotary layout");
+        let positive_clipped = modulation_tick_positions(&view, 0x00f0_a737, &positive_layout);
+        let positive_unclipped = modulation_tick_positions(&view, 0x008f_9bb8, &positive_layout);
+        let positive_base = modulation_tick_positions(&view, 0x00f4_f8f6, &positive_layout);
+        let positive_negative_count = modulation_line_count(&view, 0x00a9_63e6);
+        let positive_positive_count = modulation_line_count(&view, 0x003f_c7a7);
+        let positive_positive_range = modulation_span_range(&view, 0x003f_c7a7, &positive_layout);
+        let positive_high_clipped_exact = modulation_positions_exact(&positive_clipped, &[1.0])
+            && modulation_positions_exact(&positive_unclipped, &[0.5])
+            && modulation_positions_exact(&positive_base, &[0.5]);
+        let positive_only_exact = positive_negative_count == 0
+            && positive_positive_count >= 8
+            && range_exact(positive_positive_range, 0.5, 1.0);
+
+        rig.recorder.0.borrow_mut().clear();
+        let mut compact = ViewRect {
+            left: 0,
+            top: 0,
+            right: 720,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut compact), kResultOk);
+        let compact_layout = view
+            .test_playable_rotary_layout(0)
+            .expect("compact filter1 cutoff rotary layout");
+        let compact_clipped = modulation_tick_positions(&view, 0x00f0_a737, &compact_layout);
+        let compact_unclipped = modulation_tick_positions(&view, 0x008f_9bb8, &compact_layout);
+        let compact_base = modulation_tick_positions(&view, 0x00f4_f8f6, &compact_layout);
+        let resize_positions_exact = modulation_positions_exact(&compact_clipped, &[1.0])
+            && modulation_positions_exact(&compact_unclipped, &[0.5])
+            && modulation_positions_exact(&compact_base, &[0.5]);
+        let drag_bounds_preserved_exact = expanded_layout.hit_region.width == 76.
+            && compact_layout.hit_region.width == 60.
+            && expanded_layout.hit_region.width == expanded_layout.bounds.width
+            && compact_layout.hit_region.width == compact_layout.bounds.width;
+        let events = rig.recorder.0.borrow().clone();
+        let host_parameter_event_count = events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let nonmutating_exact = host_parameter_event_count == 0;
+        let automation_ids_unchanged_exact = PARAM_IDS == exact_automation_ids
+            && automation_count_before == exact_automation_ids.len() as i32
+            && edit.getParameterCount() == automation_count_before;
+        let validation = ModulationTravelValidation {
+            bipolar_unclipped_positions_exact,
+            bipolar_base_position_exact,
+            bipolar_span_colors_exact,
+            inverted_low_clipped_exact,
+            inverted_negative_only_exact,
+            positive_high_clipped_exact,
+            positive_only_exact,
+            resize_positions_exact,
+            drag_bounds_preserved_exact,
+            nonmutating_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_modulation_travel_contract() -> ModulationTravelValidation {
+    unreachable!("native modulation-travel validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_modulation_travel_paints_bipolar_inverted_and_clipped_extents() {
+    let validation = validate_modulation_travel_contract();
+    assert!(
+        validation.bipolar_unclipped_positions_exact
+            && validation.bipolar_base_position_exact
+            && validation.bipolar_span_colors_exact
+            && validation.inverted_low_clipped_exact
+            && validation.inverted_negative_only_exact
+            && validation.positive_high_clipped_exact
+            && validation.positive_only_exact
+            && validation.resize_positions_exact
+            && validation.drag_bounds_preserved_exact
+            && validation.nonmutating_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "modulation-travel validation failed: {validation:?}"
+    );
+}
+
 #[test]
 fn editor_env1_section_renders_canonical_curve_and_binds_native_lane_input() {
     unsafe {
@@ -22007,6 +22327,63 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && envelope_time_ruler.nonmutating_exact
                 && envelope_time_ruler.automation_ids_unchanged_exact
                 && envelope_time_ruler.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
+        let modulation_travel = validate_modulation_travel_contract();
+        assert!(
+            modulation_travel.bipolar_unclipped_positions_exact
+                && modulation_travel.bipolar_base_position_exact
+                && modulation_travel.bipolar_span_colors_exact
+                && modulation_travel.inverted_low_clipped_exact
+                && modulation_travel.inverted_negative_only_exact
+                && modulation_travel.positive_high_clipped_exact
+                && modulation_travel.positive_only_exact
+                && modulation_travel.resize_positions_exact
+                && modulation_travel.drag_bounds_preserved_exact
+                && modulation_travel.nonmutating_exact
+                && modulation_travel.automation_ids_unchanged_exact
+                && modulation_travel.host_parameter_event_count == 0,
+            "report modulation-travel case failed: {modulation_travel:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "modulation_travel_host_contract",
+            "queue_item": "PL-TRAVEL-74",
+            "bipolar_unclipped_positions_exact": modulation_travel.bipolar_unclipped_positions_exact,
+            "bipolar_base_position_exact": modulation_travel.bipolar_base_position_exact,
+            "bipolar_span_colors_exact": modulation_travel.bipolar_span_colors_exact,
+            "inverted_low_clipped_exact": modulation_travel.inverted_low_clipped_exact,
+            "inverted_negative_only_exact": modulation_travel.inverted_negative_only_exact,
+            "positive_high_clipped_exact": modulation_travel.positive_high_clipped_exact,
+            "positive_only_exact": modulation_travel.positive_only_exact,
+            "resize_positions_exact": modulation_travel.resize_positions_exact,
+            "drag_bounds_preserved_exact": modulation_travel.drag_bounds_preserved_exact,
+            "nonmutating_exact": modulation_travel.nonmutating_exact,
+            "automation_ids_unchanged_exact": modulation_travel.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": modulation_travel.host_parameter_event_count,
+            "fixtures": {
+                "factory_bipolar_low_base_high": [0.18, 0.5, 0.82],
+                "inverted_route": "constant via velocity at depth -0.6 with base 0.5 clips low to normalized 0 and paints no positive travel span",
+                "positive_route": "constant via velocity at depth +0.8 with base 0.5 clips high to normalized 1 and paints no negative travel span",
+                "expanded_size": "1280x720",
+                "compact_size": "720x532",
+                "expanded_hit_width": 76.0,
+                "compact_hit_width": 60.0
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the actual native VST3 rotary renderer consumes shared Draft::modulation_travel low/base/high positions without duplicating matrix arithmetic, paints separate low-to-base and base-to-high outer travel spans plus a base landmark, marks normalized zero/one endpoints as clipped extents, preserves exact positions for the factory bipolar route, an inverted via route and a positive clipped route, retains those normalized positions across expanded and compact resize, leaves existing 76-point and 60-point rotary hit bounds unchanged, emits no patch mutation, host gesture or automation event while painting/resizing, and preserves the 14 append-only host automation IDs",
+            "passed": modulation_travel.bipolar_unclipped_positions_exact
+                && modulation_travel.bipolar_base_position_exact
+                && modulation_travel.bipolar_span_colors_exact
+                && modulation_travel.inverted_low_clipped_exact
+                && modulation_travel.inverted_negative_only_exact
+                && modulation_travel.positive_high_clipped_exact
+                && modulation_travel.positive_only_exact
+                && modulation_travel.resize_positions_exact
+                && modulation_travel.drag_bounds_preserved_exact
+                && modulation_travel.nonmutating_exact
+                && modulation_travel.automation_ids_unchanged_exact
+                && modulation_travel.host_parameter_event_count == 0,
             "max_abs_difference": 0.0
         }));
 
