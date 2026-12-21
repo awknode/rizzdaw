@@ -156,6 +156,26 @@ impl<'a> Revision<'a> {
 }
 
 #[test]
+fn beatcut_cancel_late_invalid_sample_only_after_reaching_the_partial_block() {
+    let mut values = vec![0.5; 4097];
+    for invalid in [f32::NEG_INFINITY, f32::INFINITY, f32::NAN] {
+        values[4096] = invalid;
+        for stop in [4, 5, 6] {
+            let mut polls = 0;
+            let checked = check_samples(&values, Stage::CheckConversion, "bad plane", &mut |_| {
+                polls += 1;
+                polls != stop
+            });
+            assert_eq!(polls, stop.min(5));
+            assert_eq!(
+                checked,
+                Err(if stop <= 5 { CANCELLED } else { "bad plane" })
+            );
+        }
+    }
+}
+
+#[test]
 fn beatcut_cancel_preserves_old_prints_through_conversion_alignment_and_finish() {
     let left: Vec<_> = (0..12_000)
         .map(|i| (i * 43 % 257) as f32 / 256. - 0.5)
@@ -190,8 +210,15 @@ fn beatcut_cancel_preserves_old_prints_through_conversion_alignment_and_finish()
     for (at, occurrence) in [
         (Stage::Prepare, 1),
         (Stage::Convert, 3),
+        // 24,000 converted samples per plane: 24 chunks plus a boxing
+        // boundary. Cancel with one plane boxed and the other mid-scan.
+        (Stage::CheckConversion, 37),
         (Stage::Slice(1), 1),
         (Stage::Align(1), 3),
+        // 4,800 output samples per plane. Exercise both a second-plane
+        // cancellation and the last check before retaining the new print.
+        (Stage::CheckPrint(1), 8),
+        (Stage::CheckPrint(1), 11),
         (Stage::Finish, 1),
     ] {
         let mut visits = 0;

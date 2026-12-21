@@ -10,12 +10,34 @@ enum Stage {
     Prepare,
     Read,
     Convert,
+    CheckConversion,
+    CheckPrint(usize),
     Slice(usize),
     Align(usize),
     Finish,
 }
 
 const CANCELLED: &str = "Phrase cancelled";
+const SCAN_BLOCK: usize = 1024;
+
+// Long planes can outlive the request that triggered them. Poll even when
+// there is no remaining DSP work, before a completed plane can be retained.
+fn check_samples(
+    samples: &[f32],
+    stage: Stage,
+    invalid: &'static str,
+    proceed: &mut dyn FnMut(Stage) -> bool,
+) -> Result<(), &'static str> {
+    for block in samples.chunks(SCAN_BLOCK) {
+        if !proceed(stage) {
+            return Err(CANCELLED);
+        }
+        if block.iter().any(|x| !x.is_finite()) {
+            return Err(invalid);
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Anchor {
@@ -284,16 +306,26 @@ impl<'a> Phrase<'a> {
                 crate::MediaError::Cancelled => CANCELLED,
                 _ => "Could not convert the phrase pitch",
             })?;
-        if pcm
-            .iter()
-            .any(|ch| ch.len() != frames || ch.iter().any(|x| !x.is_finite()))
-        {
-            return Err("Invalid converted phrase");
+        let mut planes = Vec::with_capacity(channels);
+        for plane in pcm {
+            if plane.len() != frames {
+                return Err("Invalid converted phrase");
+            }
+            check_samples(
+                &plane,
+                Stage::CheckConversion,
+                "Invalid converted phrase",
+                proceed,
+            )?;
+            if !proceed(Stage::CheckConversion) {
+                return Err(CANCELLED);
+            }
+            planes.push(plane.into_boxed_slice());
         }
         self.pitched = Some(Arc::new(PitchClock {
             rate,
             cents,
-            pcm: pcm.into_iter().map(Vec::into_boxed_slice).collect(),
+            pcm: planes.into(),
             edges,
         }));
         Ok(self)
@@ -309,14 +341,14 @@ impl<'a> Phrase<'a> {
             let mut data = Vec::new();
             // Copy in playback order. Reverse the complete virtual extent,
             // including any past-EOF zeros, without a second full-plane pass.
-            for at in (0..file.len()).step_by(1024) {
+            for at in (0..file.len()).step_by(SCAN_BLOCK) {
                 if !proceed(Stage::Read) {
                     return Err(CANCELLED);
                 }
                 if at == 0 {
                     data.reserve_exact(file.len());
                 }
-                let len = (file.len() - at).min(1024);
+                let len = (file.len() - at).min(SCAN_BLOCK);
                 let start = if self.reverse {
                     file.end - at - len
                 } else {
@@ -373,8 +405,16 @@ impl<'a> Phrase<'a> {
         }) {
             return Err(CANCELLED);
         }
-        if output.iter().flatten().any(|x| !x.is_finite()) {
-            return Err("Invalid stretched output");
+        for plane in &output {
+            check_samples(
+                plane,
+                Stage::CheckPrint(index),
+                "Invalid stretched output",
+                proceed,
+            )?;
+        }
+        if !proceed(Stage::CheckPrint(index)) {
+            return Err(CANCELLED);
         }
         Ok(output)
     }

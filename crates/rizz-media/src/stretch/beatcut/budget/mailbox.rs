@@ -420,7 +420,7 @@ fn beatcut_mailbox_structure_reuses_shifted_prints_at_the_exact_budget() {
             let mut prints = Vec::new();
             let ready = owner.take().unwrap().run(|stage| match stage {
                 Stage::Slice(i) => prints.push(i),
-                Stage::Align(_) | Stage::Finish => {}
+                Stage::Align(_) | Stage::CheckPrint(_) | Stage::Finish => {}
                 _ => panic!("structural edit re-read or converted the source"),
             });
             owner.publish(ready).unwrap();
