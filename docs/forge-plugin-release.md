@@ -181,22 +181,21 @@ closed:
 - Commercial/full interactive DAW validation beyond pluginval, the Steinberg
   validator, Carla, the scripted REAPER harness, the embedded harness and
   RizzDAW's native host path is incomplete.
-- The complete professional shared Forge editor/preset browser is not
-  embedded yet. The first visible playable `osc1.pos` rotary control is
-  validated in REAPER 7.86 Linux: scripted XTEST pointer input reaches the real
-  native X11 editor during MIDI playback, the editor closes/reopens during
-  playback, host-originated movement is visually reflected, the value returns
-  to 0.62, save/reopen renders are byte-identical and the 0.62 render differs
-  materially from the default render. That evidence uses scripted synthetic
-  XTEST input plus REAPER's dummy Linux audio path, not manual or acoustic
-  validation. Wayland, macOS native-view evidence, full multi-control editing,
-  interactive keyboard traversal and non-X11 platform input remain incomplete.
-  Windows native painting/pointer capture is not implemented in this checkpoint.
-  The first Linux X11 text backend estimates text width because the minimal
-  core-X11 GC rasterizer has no exact font metrics. Real-host keyboard input
-  remains host-dependent: Carla/JUCE keyboard delivery has been inconsistent,
-  so adapter-level keyboard coverage must not be represented as complete
-  interactive keyboard validation.
+- The shared Forge editor and preset browser are embedded with Play, Filters,
+  Oscillators, Modulation, Voice, Perform, Audition and Output pages. REAPER
+  7.86 Linux evidence covers scripted XTEST input reaching the real native X11
+  editor during MIDI playback, factory-browser preset selection, rotary editing,
+  editor close/reopen, host-originated movement, save/reopen recall and
+  byte-identical repeat renders. That evidence uses scripted synthetic XTEST
+  input plus REAPER's dummy Linux audio path, not manual or acoustic validation.
+  Native Windows has bounded MSVC attach/size/remove probe evidence, not a
+  completed physical interactive host pass. Wayland-native, macOS native-view,
+  full manual multi-control editing, interactive keyboard traversal in every
+  host and non-X11 Linux platform input remain incomplete. The first Linux X11
+  text backend estimates text width because the minimal core-X11 GC rasterizer
+  has no exact font metrics. Real-host keyboard input remains host-dependent:
+  Carla/JUCE keyboard delivery has been inconsistent, so adapter-level keyboard
+  coverage must not be represented as complete interactive keyboard validation.
 - Factory-program automation exposure is withdrawn: direct/manual program
   selection, stable IDs, program-list exchange and state recall remain
   validated, but the factory-program parameter is not host-automatable. Old

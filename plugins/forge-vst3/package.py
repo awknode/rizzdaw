@@ -506,6 +506,74 @@ def copy_text(staging: Path, name: str, text: str) -> None:
     (staging / name).write_text(text, encoding="utf-8", newline="\n")
 
 
+def readme_text() -> str:
+    return f"""Forge VST3 {plugin_version()} alpha
+
+Forge is a 64-bit VST3 instrument. Copy the complete Forge.vst3 directory,
+not only the module inside it, into a location scanned by your host:
+
+Linux user install:       ~/.vst3/Forge.vst3
+Linux system install:     /usr/lib/vst3/Forge.vst3 or /usr/lib64/vst3/Forge.vst3
+Windows system install:   C:\\Program Files\\Common Files\\VST3\\Forge.vst3
+Windows user install:     %LOCALAPPDATA%\\Programs\\Common\\VST3\\Forge.vst3
+
+Restart or rescan plug-ins in the host after copying. To uninstall, close the
+host, delete the complete Forge.vst3 directory, then restart or rescan.
+
+Requirements and independence:
+- A 64-bit VST3 host. Forge is an instrument with stereo output and no audio
+  input; the host supplies audio, MIDI, transport and preset/project storage.
+- RizzDAW, this source repository, development build directories, project
+  files and private assets are not required. Factory presets and editor
+  resources are compiled into the module.
+- Linux x64 directly requires only the platform C/math/gcc runtime libraries.
+  The native editor uses X11 when available; there is no direct audio-device
+  or desktop toolkit dependency.
+- Windows x64 uses ordinary OS windowing libraries. If a host reports missing
+  VCRUNTIME140.dll, install the Microsoft Visual C++ 2015-2022 x64
+  Redistributable and rescan.
+
+Stable VST3 class ID: {CLASS_ID.upper()}
+See manifest.json for exact module hashes, source provenance and validation
+metadata. See RELEASE-NOTES.txt for alpha scope and known limitations.
+"""
+
+
+def release_notes_text() -> str:
+    return f"""Forge VST3 {plugin_version()} alpha notes
+
+Scope:
+- Canonical RizzDAW Forge synthesizer runtime in an independent VST3 adapter;
+  there is no duplicated oscillator/filter/envelope DSP implementation.
+- 128 immutable factory presets with exact session-state recall and fail-closed
+  malformed-state validation.
+- Native editor with Play, Filters, Oscillators, Modulation, Voice, Perform,
+  Audition and Output pages.
+- Host automation for filter1.cutoff, filter2.cutoff, osc1.pos, osc2.pos,
+  osc1.level, osc2.level and glide.time plus wheel, channel pressure and pitch
+  bend. Sustain, all-notes-off and panic are exposed as action controls.
+- Factory program selection is a stepped list/program-change parameter. It is
+  deliberately not host-automatable; old continuous host lanes are tolerated
+  only as queue-only eventual input without deterministic offline-render timing.
+
+Known alpha limitations:
+- macOS is not included or supported.
+- Windows x64 currently has native MSVC build and bounded editor/factory probe
+  evidence, not a completed interactive host matrix. Windows QA requires
+  separate owner authorization.
+- REAPER Linux is the primary real-host target. Other hosts may work, but the
+  commercial-host matrix is not complete.
+- No CLAP, AU, standalone application, installer, code signing or notarization.
+- X11 editor evidence is Linux X11 specific; Wayland-native behavior depends
+  on the host's X11 compatibility path.
+- Package assembly and validator success are evidence only for the exact module
+  hashes in manifest.json, not for modified or copied binaries.
+
+Distribution caution: this is a private alpha candidate, not a public release.
+Do not redistribute without owner authorization.
+"""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--linux", type=Path, help="Linux libforge_vst3.so to package")
@@ -648,14 +716,8 @@ def main() -> int:
                 "macOS modules, signing and notarization are not included",
             ],
         }
-        copy_text(
-            staging,
-            "README.txt",
-            "Forge VST3\n\n"
-            "Copy the Forge.vst3 directory into your platform's VST3 plug-in folder.\n"
-            "This package preserves the canonical RizzDAW Forge synthesizer runtime.\n"
-            "See manifest.json for module hashes and validation metadata.\n",
-        )
+        copy_text(staging, "README.txt", readme_text())
+        copy_text(staging, "RELEASE-NOTES.txt", release_notes_text())
         (staging / "manifest.json").write_text(
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
         )
