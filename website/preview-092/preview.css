@@ -40,6 +40,7 @@ body {
   overflow-wrap: anywhere;
 }
 .wrap { width: min(90%, 74rem); margin-inline: auto; }
+audio { display: block; width: 100%; max-width: 28rem; }
 h1, h2, h3, .brand {
   margin: 0;
   font: 800 1.35rem/1.14 Manrope, system-ui, sans-serif;

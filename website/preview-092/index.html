@@ -48,7 +48,7 @@
       </div>
       <div>
         <ol class="steps">
-          <li><h3>Hold a note</h3>Follow the <a href="tutorial.html#bass">bass lesson</a> in a scratch project. In <strong>View → MIDI notes</strong>, drag a C2 across four beats on the first empty bar.</li>
+          <li><h3>Hold a note</h3>Start a scratch project using the <a href="tutorial.html">first lesson</a>. Before writing chords, set the MIDI grid to 1/4. Scroll to C2 and drag from the first cell through the fourth cell of bar one.</li>
           <li><h3>Audition the patch</h3>Choose <strong>View → Browser → Forge</strong>. Search for <strong>Wobble 1/8T</strong>. Click once to preview it.</li>
           <li><h3>Play your part</h3>Double-click the preset to assign it to the selected MIDI track. Return to Arrange, press Home, then Space. Tap the beat and count “one-trip-let, two-trip-let.”</li>
           <li><h3>Hear what the patch changes</h3>Stop. Replace the instrument with <strong>Bowline</strong>. Play from the same point, then Undo and replay. Check that the written note stays in place while the tone changes.</li>
@@ -61,6 +61,21 @@
           <summary>Try the rhythm in a full arrangement</summary>
           <p>Use the <a href="tutorial.html">Paper Satellites tutorial</a> to write eight bars with bass, pad, flute and drums. Save a separate session before substituting the wobble bass. Compare it against the original bass and decide which leaves more room for the flute.</p>
         </details>
+      </div>
+    </section>
+
+    <section class="wrap split" aria-labelledby="demo-title">
+      <div>
+        <p class="label">Listening room · Archive recording</p>
+        <h2 id="demo-title">Gravity</h2>
+        <p>F♯ minor · 144 BPM · 68 bars</p>
+        <audio aria-label="Gravity, full song" controls preload="none" src="../media/audio/gravity.mp3">Your browser can’t play this example.</audio>
+        <p class="note">Original RizzDAW showcase, CC0 1.0. Recorded before 0.9.2.</p>
+      </div>
+      <div>
+        <h3>Listen for the change of scale</h3>
+        <p>At <strong>0:13</strong>, listen for the bass sliding up an octave under the bell. At <strong>0:33</strong>, the reed takes over the melody. What happens to the bell when it comes back?</p>
+        <p>At <strong>1:00</strong>, the drums and sub drop out. Count eight bars to the return. Try muting the drums for a bar in your own project before a new section.</p>
       </div>
     </section>
 
@@ -100,15 +115,16 @@
       </div>
       <div>
         <aside><strong>0.9.2 download pending</strong><p>The final package, filename, size, checksum, signing status and Windows validation are still to be confirmed. This preview has no download.</p></aside>
-        <h3>Portable ZIP setup · 0.9.0 reference</h3>
+        <h3>Portable ZIP setup · candidate instructions</h3>
         <ol>
           <li>Use the official release ZIP and its matching <code>SHA256SUMS.txt</code>. In PowerShell, replace the example filename with the actual ZIP name:
             <code class="command">certutil -hashfile "package.zip" SHA256</code>
             Compare the entire hash. If it differs, stop.</li>
-          <li>Extract the whole ZIP into a fresh writable folder. The 0.9.0 package needs no installer or administrator rights.</li>
-          <li>Run <code>rizzdaw.exe</code> from the extracted folder. Keep <code>rizzdaw-cli.exe</code> beside it for plugin scanning and WAV export. The unsigned 0.9.0 release may trigger SmartScreen.</li>
+          <li>Extract the entire ZIP into a new writable folder. Keep your previous version and back up projects together with their media.</li>
+          <li>Open <code>studio.exe</code> from the extracted folder. Keep the examples and other programs beside it. Start at low volume and check the output device in Settings.</li>
+          <li>For the tutorial choose <strong>Empty project</strong>. To try an older song, open a copy first, check playback and save to a new name.</li>
         </ol>
-        <p>The 0.9.0 app cannot edit Forge patches. Use a Forge-enabled build for the demo above.</p>
+        <p>The older <code>rizzdaw.exe</code> opens a different interface. The steps here are for Studio.</p>
       </div>
     </section>
 
