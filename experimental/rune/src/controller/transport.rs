@@ -145,9 +145,7 @@ impl DocumentController {
         self.apply_clip_tempo(bpm)
     }
 
-    /// Move by one complete musical pass. Reuse the adjoining tick boundary
-    /// rather than adding a rounded sample duration on a fractional clock.
-    pub fn shift_loop_pass(&mut self, forward: bool) -> Result<()> {
+    fn stored_pass(&self) -> Result<(i64, i64, bool)> {
         self.ensure_midi_batch_ready()?;
         let doc = self.project();
         let (a, b) = doc
@@ -155,6 +153,13 @@ impl DocumentController {
             .context("No stored loop · press L to set one")?;
         let (start, end) = (a.get(), b.get());
         ensure!(start >= 0 && end > start, "Invalid stored loop");
+        Ok((start, end, doc.loop_enabled()))
+    }
+
+    /// Move by one complete musical pass. Reuse the adjoining tick boundary
+    /// rather than adding a rounded sample duration on a fractional clock.
+    pub fn shift_loop_pass(&mut self, forward: bool) -> Result<()> {
+        let (start, end, enabled) = self.stored_pass()?;
         let span = end - start;
         let next = if forward {
             (end, end.checked_add(span).context("Loop end out of range")?)
@@ -162,8 +167,24 @@ impl DocumentController {
             ensure!(span <= start, "Previous pass starts before the song");
             (start - span, start)
         };
-        let enabled = doc.loop_enabled();
         self.set_loop(Some(next), enabled)
+    }
+
+    /// Scale from the first tick. Refuse a fractional midpoint so another
+    /// doubling always recovers exactly the previous exclusive endpoint.
+    pub fn scale_loop_pass(&mut self, double: bool) -> Result<()> {
+        let (start, end, enabled) = self.stored_pass()?;
+        let span = end - start;
+        let next = if double {
+            end.checked_add(span).context("Loop end out of range")?
+        } else {
+            ensure!(
+                span % 2 == 0,
+                "Cannot halve an odd loop of {span} ticks exactly"
+            );
+            start + span / 2
+        };
+        self.set_loop(Some((start, next)), enabled)
     }
 
     /// Replace the half-open tick range. Pass the existing range to disable
@@ -281,6 +302,7 @@ mod tests {
         ctl.set_loop(Some((0, 100_000_000_000_000_000)), false)?;
         let huge = ctl.project().clone();
         assert!(ctl.shift_loop_pass(true).is_err());
+        assert!(ctl.scale_loop_pass(true).is_err());
         assert!(Arc::ptr_eq(&huge, ctl.project()));
         Ok(())
     }

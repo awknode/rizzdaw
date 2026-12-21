@@ -1002,13 +1002,18 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
                 s.notice = reveal_loop_gap(s).unwrap_or_else(|e| e.to_string());
             }
             rune::Key::End => loop_selection(s, true),
-            rune::Key::Left | rune::Key::Right => {
+            rune::Key::Left | rune::Key::Right | rune::Key::Up | rune::Key::Down => {
                 if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
                     s.notice = "Finish the note gesture first".into();
                 } else if let Err(err) = s.song.ctl.ensure_midi_batch_ready() {
                     s.notice = err.to_string();
                 } else {
-                    s.run(|ctl| ctl.shift_loop_pass(event.key == rune::Key::Right));
+                    s.run(|ctl| match event.key {
+                        rune::Key::Up | rune::Key::Down => {
+                            ctl.scale_loop_pass(event.key == rune::Key::Up)
+                        }
+                        _ => ctl.shift_loop_pass(event.key == rune::Key::Right),
+                    });
                     if s.notice.is_empty()
                         && let Some((a, b)) = s.song.doc().loop_range()
                     {
@@ -2806,7 +2811,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
                 "Ctrl+Shift+H accents every nth selected attack, counting chords once. ",
-                "Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Ctrl+Shift+B splits selected sustains at the step cursor. ",
+                "Ctrl+Shift+Up doubles the loop from its start, Ctrl+Shift+Down halves an even tick span. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Ctrl+Shift+B splits selected sustains at the step cursor. ",
                 "Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+Shift+U selects all attacks at the primary note's onset. Ctrl+Shift+G selects attacks between two source ticks, excluding the end. ",
                 "Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection."
             ),

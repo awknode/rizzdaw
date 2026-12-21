@@ -244,6 +244,52 @@ fn notes_loop_uses_played_group_edges_and_preserves_step_recipe() -> anyhow::Res
 }
 
 #[test]
+fn notes_loop_scale_round_trips_exactly_and_keeps_redo_after_odd_refusal() -> anyhow::Result<()> {
+    use rizz_core::Ticks;
+    let mut rt = selected_pair()?;
+    rt.state.song.ctl.set_loop(Some((15601, 16275)), false)?;
+    let original = rt.state.song.doc().clone();
+    let position = rt.state.position;
+    let notes = published(&rt.state);
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    let scale = |rt: &mut Runtime<Studio>, key| {
+        let event = rune::KeyEvent {
+            key,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    };
+    scale(&mut rt, rune::Key::Down);
+    let half = rt.state.song.doc().clone();
+    assert_eq!(half.loop_range(), Some((Ticks(15601), Ticks(15938))));
+    assert!(!half.loop_enabled());
+    scale(&mut rt, rune::Key::Up);
+    let full = rt.state.song.doc().clone();
+    assert_eq!(full.loop_range(), original.loop_range());
+    assert!(!full.loop_enabled());
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 2);
+    assert_eq!(published(&rt.state), notes);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.position, position);
+    assert!(rt.state.song.ctl.undo()?);
+    scale(&mut rt, rune::Key::Down);
+    assert!(rt.state.notice.contains("337 ticks"));
+    assert!(Arc::ptr_eq(&half, rt.state.song.doc()));
+    assert!(rt.state.song.ctl.redo()?);
+    assert!(Arc::ptr_eq(&full, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn notes_loop_shift_moves_only_the_stored_pass_from_grid_and_toolbar() -> anyhow::Result<()> {
     use rizz_core::Ticks;
     let mut rt = selected_pair()?;
