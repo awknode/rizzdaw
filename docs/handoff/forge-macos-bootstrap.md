@@ -6,10 +6,10 @@
 
 | origin branch | commit | tree |
 |---|---|---|
-| `task/macos-forge` | `6447fa51cd10f7b7a49a770e9237ae4ada0ebeec` | `626944df60e50bd68c7b1de46151155c5779466d` |
+| `task/macos-forge` | `ee2d3c9e3728f274202edfd9842e9f3514547809` | `1cae657ba5dc361d5359b452426d65693c40fae3` |
 | `task/macos-studio` | `ff0e4bff0b1176b7a1caef199d50b4c1c7323a18` | `7cb5a44eb4f9d7c7c4be73f9a3fe0cd29e83282c` |
 
-This document is delivered after the implementation pin. Keep it open; a checkout of that pin contains the tools but not this file. Forge descends from PR #6 `12ec8f6be5f175dba7f296e6b31cb9ac3982c414`; Studio descends from `v0.9.2` `0baab77ecffe394c8d6ac7697ab7958d112ef2d9`. The tag does not contain the plugin workspace. Do not merge or substitute either history. The shared UI branch is not an additional dependency. For reasoning and official links see [architecture](macos-architecture.md), [audit](macos-compatibility.json), [signing](../../tools/macos/README.md).
+Keep this handoff open; the Forge implementation pin contains the preceding documentation revision. Forge descends from PR #6 `12ec8f6be5f175dba7f296e6b31cb9ac3982c414`; Studio descends from `v0.9.2` `0baab77ecffe394c8d6ac7697ab7958d112ef2d9`. The tag does not contain the plugin workspace. Do not merge or substitute either history. The shared UI branch is not an additional dependency. For reasoning and official links see [architecture](macos-architecture.md), [audit](macos-compatibility.json), [signing](../../tools/macos/README.md).
 
 ## Start here
 
@@ -21,11 +21,11 @@ export PATH="$HOME/.cargo/bin:$PATH"
 REPO=${REPO:-"$PWD/rizzdaw"}
 if [ ! -e "$REPO" ]; then git clone --no-checkout https://github.com/mojomast/rizzdaw.git "$REPO"; fi
 git -C "$REPO" fetch origin task/macos-forge task/macos-studio
-F=6447fa51cd10f7b7a49a770e9237ae4ada0ebeec
+F=ee2d3c9e3728f274202edfd9842e9f3514547809
 S=ff0e4bff0b1176b7a1caef199d50b4c1c7323a18
 if [ ! -e mac-forge ]; then git -C "$REPO" worktree add --detach "$PWD/mac-forge" "$F"; fi
 if [ ! -e mac-studio ]; then git -C "$REPO" worktree add --detach "$PWD/mac-studio" "$S"; fi
-test "$(git -C mac-forge show -s --format='%H %T')" = "$F 626944df60e50bd68c7b1de46151155c5779466d"
+test "$(git -C mac-forge show -s --format='%H %T')" = "$F 1cae657ba5dc361d5359b452426d65693c40fae3"
 test "$(git -C mac-studio show -s --format='%H %T')" = "$S 7cb5a44eb4f9d7c7c4be73f9a3fe0cd29e83282c"
 test -z "$(git -C mac-forge status --porcelain)"
 test -z "$(git -C mac-studio status --porcelain)"
@@ -116,4 +116,6 @@ TASK: macOS preparation · STATUS: partial pending native and regression evidenc
 
 CHECKS RUN: `python3 -B tools/macos/audit.py --studio ../mac-studio --offline` matched 12 closures; `python3 -B plugins/forge-vst3/scripts/macos-test.py -v` 4 passed; `python3 -B plugins/forge-vst3/tests/portable_verify.py` 4 passed; `python3 -B tools/macos/test_bootstrap.py` 3 passed; `python3 -B ../mac-studio/tools/studio_macos_test.py` 1 passed. Synthetic and mocked checks only. `git diff --check` clean. Targeted rustfmt passed new files and Studio changes. Existing `src/lib.rs` and `src/editor.rs` have formatting differences at baseline; whole-workspace formatting attempt timed out.
 
-NOT RUN / BLOCKED: Linux `build_slot.py --quick` denied admission below 6 GiB. [RE requested](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7930329297); compilation, Clippy, regression tests and actual renders need separate evidence. `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1` unavailable on this host. Windows QA suspended. All Apple execution outstanding. CONTRACT CHANGE REQUESTS: none; protected paths unchanged vs bases. DEPENDENCIES REQUESTED: none in the product graphs. OPEN FINDINGS / RISKS: see triage above. CLEAN-ROOM ATTESTATION: I did not access forbidden sources (§0.2). NEXT READY TASK SUGGESTION: native thin build and first UI smoke.
+Synthetic legacy packaging comparison on Linux: `python3 -B /tmp/opencode/mac-graphs/compare-packagers.py` (local harness) ran the baseline and final `package.py` with identical provenance and generated format-only ELF/PE inputs. After restoring the original non-Mac limitation and newline policy, 12 Windows, 12 Linux and 13 combined output files including archives matched byte-for-byte. This is packaging evidence only.
+
+NOT RUN / BLOCKED: Linux `build_slot.py --quick` denied admission below 6 GiB. [RE acknowledged](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7930352355) Studio and the identical Forge Rust sources at `6447fa51` (subsequent changes: only this handoff and non-Mac package metadata); compilation, Clippy, regression tests and actual renders need separate evidence. `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1` unavailable on this host. Windows QA suspended. All Apple execution outstanding. CONTRACT CHANGE REQUESTS: none; protected paths unchanged vs bases. DEPENDENCIES REQUESTED: none in the product graphs. OPEN FINDINGS / RISKS: see triage above. CLEAN-ROOM ATTESTATION: I did not access forbidden sources (§0.2). NEXT READY TASK SUGGESTION: native thin build and first UI smoke.
