@@ -650,17 +650,21 @@ Implemented and covered by the embedded host harness:
   first explicit activation only captures a fresh non-mutating preview using
   exact current host-tempo evidence and the division base rate; it never uses
   the 120 BPM display fallback as write evidence. A second explicit activation
-  commits only while the bitwise host tempo token and captured division,
-  free-rate and fine wires still match, writing `lfoN.sync=free` plus the
-  paired normalized `lfoN.rate` through the shared machine in one atomic patch
-  replacement with exactly one dirty restart and no host automation gesture.
-  The cancel control discards the preview without mutation. Missing/invalid
-  tempo, a changed bitwise tempo, stale division/fine/rate state, active rate
-  ownership and canonical free-rate range overflow reject before writing and
-  preserve the synchronized state. The adapter stores exact shared
-  label/value/help/error strings for inspection evidence but does not claim OS
-  screen-reader objects. LFO rate/sync remain structural patch state outside
-  the append-only 14-ID host automation table;
+  commits only while the bitwise host tempo token, captured division,
+  free-rate and fine wires and captured host full-replacement generation still
+  match, writing `lfoN.sync=free` plus the paired normalized `lfoN.rate`
+  through the shared machine in one atomic patch replacement with exactly one
+  dirty restart and no host automation gesture. Restoring session state is a
+  new replacement generation even when all displayed conversion controls match,
+  so the stale pending confirmation is discarded without writing and a fresh
+  capture may retry explicitly. The cancel control discards the preview
+  without mutation. Missing/invalid tempo, a changed bitwise tempo, stale
+  division/fine/rate state, active rate ownership and canonical free-rate
+  range overflow reject before writing and preserve the synchronized state.
+  The adapter stores exact shared label/value/help/error strings for
+  inspection evidence but does not claim OS screen-reader objects. LFO
+  rate/sync remain structural patch state outside the append-only 14-ID host
+  automation table;
 - synchronized-LFO ratio readout: the VST3 Modulation matrix consumes the
   selective exact ratio model and 15-case vector block from IF-SYNCRATIO-62
   input D (`8514a11e2c49e51e3e03314b9a17cacbc8dfa423`, consumable VM tree

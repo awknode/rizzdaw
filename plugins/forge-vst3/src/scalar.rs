@@ -366,6 +366,10 @@ impl HeadlessScalarAdapter {
         self.channel.structural_sequence()
     }
 
+    pub(crate) fn host_replacement_sequence(&self) -> u64 {
+        self.channel.host_replacement_sequence()
+    }
+
     pub(crate) fn matrix_route_membership(&mut self) -> Option<(Vec<u64>, Option<u64>)> {
         let (draft, _) = self.mirrored_session_draft()?;
         let slots = draft
@@ -663,8 +667,18 @@ impl HeadlessScalarAdapter {
         &mut self,
         conversion: &LfoSyncToFreeConversion,
         bpm: Option<f64>,
+        host_replacement_sequence: u64,
     ) -> tresult {
-        self.mutate_local_patch(|draft| conversion.commit(draft, bpm).map(|_| ()))
+        let channel = self.channel.clone();
+        self.mutate_local_patch(|draft| {
+            if channel.host_replacement_sequence() != host_replacement_sequence {
+                return Err(
+                    "host state was restored since capture; recapture the conversion preview before writing"
+                        .into(),
+                );
+            }
+            conversion.commit(draft, bpm).map(|_| ())
+        })
     }
 
     pub(crate) fn reset_envelope_controls(&mut self, envelope: usize) -> tresult {

@@ -247,6 +247,10 @@ impl HostGestureChannel {
         self.structural.local_edit_published.load(SeqCst)
     }
 
+    fn host_replacement_sequence(&self) -> u64 {
+        self.structural.host_replacement_published.load(SeqCst)
+    }
+
     fn replace_local_patch(&self, patch: &serde_json::Value) -> bool {
         self.structural
             .replace_local_patch_preserving_params(patch.to_string())
@@ -404,6 +408,7 @@ struct StructuralContext {
     structural_sequence: Arc<AtomicU64>,
     structural_published: Arc<AtomicU64>,
     local_edit_published: Arc<AtomicU64>,
+    host_replacement_published: Arc<AtomicU64>,
 }
 
 impl StructuralContext {
@@ -482,6 +487,7 @@ impl StructuralContext {
                 control.recipe_state = recipe_state;
                 self.begin_host_replacement_write(&values);
                 self.structural_published.store(sequence, SeqCst);
+                self.host_replacement_published.store(sequence, SeqCst);
                 self.exchange.publish(&mut control, prepared);
                 self.end_host_replacement_write();
                 Some(sequence)
@@ -860,6 +866,7 @@ impl Plugin {
             structural_sequence,
             structural_published,
             local_edit_published: Arc::new(AtomicU64::new(u64::MAX)),
+            host_replacement_published: Arc::new(AtomicU64::new(0)),
         };
         let host_tempo_bits = Arc::new(AtomicU64::new(0));
         let host_transport_state = Arc::new(AtomicU64::new(0));

@@ -762,6 +762,7 @@ struct EditorViewState {
     lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES],
     lfo_rate_display: Option<LfoRateDisplayView>,
     lfo_sync_free_previews: [Option<LfoSyncToFreeConversion>; 4],
+    lfo_sync_free_host_replacements: [u64; 4],
     lfo_sync_free_bounds: [LogicalRect; LFO_SYNC_FREE_LANES],
     lfo_sync_free_views: [Option<LfoSyncToFreeConversionView>; LFO_SYNC_FREE_LANES],
     lfo_sync_free_capture_text: String,
@@ -1897,6 +1898,7 @@ impl EditorView {
                 lfo_rate_increment_views: std::array::from_fn(|_| None),
                 lfo_rate_display: None,
                 lfo_sync_free_previews: std::array::from_fn(|_| None),
+                lfo_sync_free_host_replacements: [0; 4],
                 lfo_sync_free_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 lfo_sync_free_views: std::array::from_fn(|_| None),
                 lfo_sync_free_capture_text: String::new(),
@@ -4831,9 +4833,11 @@ impl EditorView {
             if state.page != EditorPage::Modulation || state.lfo_selection != lfo_index + 1 {
                 return kResultFalse;
             }
-            state.lfo_sync_free_previews[lfo_index].clone()
+            state.lfo_sync_free_previews[lfo_index]
+                .clone()
+                .map(|conversion| (conversion, state.lfo_sync_free_host_replacements[lfo_index]))
         };
-        if let Some(conversion) = captured {
+        if let Some((conversion, captured_host_replacement)) = captured {
             let enabled = {
                 let state = self.state.lock().unwrap();
                 state.lfo_sync_free_views[0]
@@ -4843,24 +4847,38 @@ impl EditorView {
             if !enabled {
                 return kResultFalse;
             }
-            let result = self
-                .scalar
-                .lock()
-                .unwrap()
-                .commit_lfo_sync_to_free(&conversion, bpm);
+            let mut scalar = self.scalar.lock().unwrap();
+            if scalar.host_replacement_sequence() != captured_host_replacement {
+                drop(scalar);
+                self.state.lock().unwrap().lfo_sync_free_previews[lfo_index] = None;
+                return kResultFalse;
+            }
+            let result = scalar.commit_lfo_sync_to_free(
+                &conversion,
+                bpm,
+                captured_host_replacement,
+            );
             if result == kResultOk {
                 self.state.lock().unwrap().lfo_sync_free_previews[lfo_index] = None;
             }
             result
         } else {
-            let capture = self
-                .scalar
-                .lock()
-                .unwrap()
-                .capture_lfo_sync_to_free(lfo_index + 1, bpm);
+            let (capture, captured_host_replacement) = {
+                let mut scalar = self.scalar.lock().unwrap();
+                // Read the replacement generation before mirroring the draft. A
+                // concurrent restore can only make this token too old, never
+                // authenticate a pre-restore capture as fresh.
+                let host_replacement = scalar.host_replacement_sequence();
+                (
+                    scalar.capture_lfo_sync_to_free(lfo_index + 1, bpm),
+                    host_replacement,
+                )
+            };
             match capture {
                 Ok(conversion) => {
-                    self.state.lock().unwrap().lfo_sync_free_previews[lfo_index] = Some(conversion);
+                    let mut state = self.state.lock().unwrap();
+                    state.lfo_sync_free_previews[lfo_index] = Some(conversion);
+                    state.lfo_sync_free_host_replacements[lfo_index] = captured_host_replacement;
                     kResultOk
                 }
                 Err(_) => kResultFalse,
@@ -10329,12 +10347,25 @@ impl EditorView {
         }
     }
 
+    fn discard_replaced_lfo_sync_free_previews(&self) {
+        let host_replacement = self.scalar.lock().unwrap().host_replacement_sequence();
+        let mut state = self.state.lock().unwrap();
+        for index in 0..state.lfo_sync_free_previews.len() {
+            if state.lfo_sync_free_previews[index].is_some()
+                && state.lfo_sync_free_host_replacements[index] != host_replacement
+            {
+                state.lfo_sync_free_previews[index] = None;
+            }
+        }
+    }
+
     fn refresh_visual(&self) {
         if self.ui_thread_error() {
             return;
         }
         self.close_structurally_stale_exact_entry();
         self.discard_stale_browser_replacement();
+        self.discard_replaced_lfo_sync_free_previews();
         let (native, width, height, scale, focused, focused_control, gesture_control) = {
             let state = self.state.lock().unwrap();
             let Some(native) = state.native.clone() else {
@@ -14090,6 +14121,7 @@ impl IPlugViewTrait for EditorView {
         state.lfo_rate_increment_views = std::array::from_fn(|_| None);
         state.lfo_increment_key_consumed = None;
         state.lfo_sync_free_previews = std::array::from_fn(|_| None);
+        state.lfo_sync_free_host_replacements = [0; 4];
         state.lfo_sync_free_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.lfo_sync_free_views = std::array::from_fn(|_| None);
         state.lfo_sync_free_capture_text.clear();

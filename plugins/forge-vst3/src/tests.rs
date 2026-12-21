@@ -21819,6 +21819,8 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && lfo_sync_free.changed_tempo_rejected_exact
                 && lfo_sync_free.stale_state_rejected_exact
                 && lfo_sync_free.missing_commit_tempo_rejected_exact
+                && lfo_sync_free.state_return_stale_confirmation_exact
+                && lfo_sync_free.state_return_fresh_retry_exact
                 && lfo_sync_free.already_free_capture_rejected_exact
                 && lfo_sync_free.successful_keyboard_commit_exact
                 && lfo_sync_free.atomic_restart_and_host_events_exact
@@ -21845,6 +21847,8 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "changed_tempo_rejected_exact": lfo_sync_free.changed_tempo_rejected_exact,
             "stale_state_rejected_exact": lfo_sync_free.stale_state_rejected_exact,
             "missing_commit_tempo_rejected_exact": lfo_sync_free.missing_commit_tempo_rejected_exact,
+            "state_return_stale_confirmation_exact": lfo_sync_free.state_return_stale_confirmation_exact,
+            "state_return_fresh_retry_exact": lfo_sync_free.state_return_fresh_retry_exact,
             "already_free_capture_rejected_exact": lfo_sync_free.already_free_capture_rejected_exact,
             "successful_keyboard_commit_exact": lfo_sync_free.successful_keyboard_commit_exact,
             "atomic_restart_and_host_events_exact": lfo_sync_free.atomic_restart_and_host_events_exact,
@@ -21859,10 +21863,11 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 "missing_tempo": "capture and commit expose explicit unavailable states without fabricating the 120 BPM display fallback",
                 "invalid_tempo": "a noncanonical host tempo is not published as tempo evidence, so the control remains explicitly unavailable",
                 "stale_state": "division/free-rate/fine mismatch rejects before writing",
+                "state_return": "restoring byte-identical session state still advances the host replacement generation; the stale commit is discarded without writing and a fresh capture commits",
                 "cancel": "discards the captured preview without a write"
             },
             "accessibility_surface": "the native editor stores exact shared label/value/help/error strings and paints the compact buttons; OS screen-reader plumbing is not claimed",
-            "comparison": "the VST3 editor mounts the shared captured conversion as a two-step explicit control beside the synchronized-preview row; the first activation captures a nonmutating preview from fresh mirrored canonical state only with exact current host tempo evidence, the second writes sync=free plus the paired normalized rate through the shared machine and one atomic patch replacement with exactly one dirty restart and no host automation gesture, cancel discards without mutation, missing/invalid/changed bitwise tempo, stale division/fine/rate and already-free ownership disable/reject before mutation, and all 14 append-only host automation IDs remain unchanged",
+            "comparison": "the VST3 editor mounts the shared captured conversion as a two-step explicit control beside the synchronized-preview row; the first activation captures a nonmutating preview from fresh mirrored canonical state only with exact current host tempo evidence, the second writes sync=free plus the paired normalized rate through the shared machine and one atomic patch replacement with exactly one dirty restart and no host automation gesture, cancel discards without mutation, missing/invalid/changed bitwise tempo, stale division/fine/rate and already-free ownership disable/reject before mutation, host state restoration invalidates the pending preview by replacement generation even when every displayed control value matches and a fresh recapture can commit, and all 14 append-only host automation IDs remain unchanged",
             "passed": lfo_sync_free.mounted_geometry_exact
                 && lfo_sync_free.missing_tempo_disabled_exact
                 && lfo_sync_free.invalid_tempo_disabled_exact
@@ -21872,6 +21877,8 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && lfo_sync_free.changed_tempo_rejected_exact
                 && lfo_sync_free.stale_state_rejected_exact
                 && lfo_sync_free.missing_commit_tempo_rejected_exact
+                && lfo_sync_free.state_return_stale_confirmation_exact
+                && lfo_sync_free.state_return_fresh_retry_exact
                 && lfo_sync_free.already_free_capture_rejected_exact
                 && lfo_sync_free.successful_keyboard_commit_exact
                 && lfo_sync_free.atomic_restart_and_host_events_exact
@@ -27789,6 +27796,8 @@ struct LfoSyncToFreeValidation {
     changed_tempo_rejected_exact: bool,
     stale_state_rejected_exact: bool,
     missing_commit_tempo_rejected_exact: bool,
+    state_return_stale_confirmation_exact: bool,
+    state_return_fresh_retry_exact: bool,
     already_free_capture_rejected_exact: bool,
     successful_keyboard_commit_exact: bool,
     atomic_restart_and_host_events_exact: bool,
@@ -29419,10 +29428,52 @@ fn validate_lfo_sync_to_free_contract() -> LfoSyncToFreeValidation {
         let mut tempo120_final = continuous_transport_context(24, 0.3, 120.);
         let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo120_final);
         view.test_process_visual_timer();
+        let state_return_patch = patch_json();
+        let matching_display_state = save_state_bytes(&rig.component);
         let commit_ready = view.test_lfo_geometry();
         click(commit_ready.sync_free_centers[0]);
         view.test_process_visual_timer();
-        assert!(view.test_lfo_geometry().sync_free_preview.is_some());
+        let state_return_captured = view.test_lfo_geometry();
+        assert!(state_return_captured.sync_free_preview.is_some());
+        assert_eq!(
+            restore_state_bytes(&rig.component, &matching_display_state),
+            kResultOk
+        );
+        assert_eq!(
+            patch_json(),
+            state_return_patch,
+            "the restored state must keep every displayed conversion control value unchanged"
+        );
+        rig.recorder.0.borrow_mut().clear();
+        click(state_return_captured.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        let state_returned = view.test_lfo_geometry();
+        let state_return_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&state_return_events);
+        let state_return_stale_confirmation_exact = state_returned.sync_free_preview.is_none()
+            && state_returned.sync_free_centers.len() == 1
+            && state_returned.sync_free_capture_enabled
+            && state_returned.sync_free_capture_text == "→ free 2.00 Hz"
+            && patch_json() == state_return_patch
+            && patch_set_value("lfo1.sync")
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .as_deref()
+                == Some("1/4")
+            && state_return_events.is_empty();
+        click(state_returned.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        let fresh_retry = view.test_lfo_geometry();
+        let state_return_fresh_retry_exact = fresh_retry.sync_free_preview.is_some()
+            && fresh_retry.sync_free_centers.len() == 2
+            && fresh_retry.sync_free_capture_enabled
+            && fresh_retry
+                .sync_free_views
+                .first()
+                .and_then(|conversion_view| conversion_view.as_ref())
+                .is_some_and(|conversion_view| {
+                    conversion_view.enabled && conversion_view.error.is_none()
+                })
+            && patch_json() == state_return_patch;
         rig.recorder.0.borrow_mut().clear();
         assert_eq!(
             view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
@@ -29498,6 +29549,8 @@ fn validate_lfo_sync_to_free_contract() -> LfoSyncToFreeValidation {
             changed_tempo_rejected_exact,
             stale_state_rejected_exact,
             missing_commit_tempo_rejected_exact,
+            state_return_stale_confirmation_exact,
+            state_return_fresh_retry_exact,
             already_free_capture_rejected_exact,
             successful_keyboard_commit_exact,
             atomic_restart_and_host_events_exact,
@@ -29530,6 +29583,8 @@ fn editor_lfo_sync_to_free_conversion_host_contract() {
             && validation.changed_tempo_rejected_exact
             && validation.stale_state_rejected_exact
             && validation.missing_commit_tempo_rejected_exact
+            && validation.state_return_stale_confirmation_exact
+            && validation.state_return_fresh_retry_exact
             && validation.already_free_capture_rejected_exact
             && validation.successful_keyboard_commit_exact
             && validation.atomic_restart_and_host_events_exact
