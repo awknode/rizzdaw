@@ -67,6 +67,8 @@ const BEAT: usize = 24_000;
 enum Trial {
     Controls,
     Pitch,
+    Carrier,
+    StaticCarrier,
     Swell,
     Census,
 }
@@ -143,6 +145,31 @@ impl Hooks for PitchMemo<'_> {
             );
         }
         entry.2
+    }
+}
+
+struct Carrier<'a> {
+    live: ControlHook<'a>,
+    hits: usize,
+    misses: usize,
+}
+
+impl Hooks for Carrier<'_> {
+    fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+        self.live.controls(inputs);
+    }
+
+    fn performance(&mut self) -> [f32; 3] {
+        self.live.performance()
+    }
+
+    fn carrier_trial(&self) -> bool {
+        true
+    }
+
+    fn carrier_lookup(&mut self, hit: bool) {
+        self.hits += usize::from(hit);
+        self.misses += usize::from(!hit);
     }
 }
 
@@ -277,6 +304,17 @@ impl Part {
             }
             return true;
         }
+        if matches!(trial, Some(Trial::Carrier | Trial::StaticCarrier)) {
+            let mut hook = Carrier {
+                live: ControlHook::new(&state.automation),
+                hits: 0,
+                misses: 0,
+            };
+            node.render_live(positions, &state.live_events, output.0, output.1, &mut hook);
+            self.hits += hook.hits;
+            self.misses += hook.misses;
+            return true;
+        }
         if trial == Some(Trial::Pitch) {
             let mut hook = PitchMemo {
                 live: ControlHook::new(&state.automation),
@@ -344,7 +382,9 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
                     base,
                     frames,
                     moving,
-                    !moving && trial == Trial::Pitch && (!irregular || block % 3 == 1),
+                    !moving
+                        && matches!(trial, Trial::Pitch | Trial::Carrier)
+                        && (!irregular || block % 3 == 1),
                 );
             }
             let (valid, elapsed) = alloc_guard::assert_no_alloc(|| {
@@ -404,7 +444,7 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
         }
         return;
     }
-    if trial == Trial::Pitch {
+    if matches!(trial, Trial::Pitch | Trial::Carrier) {
         let hits = pair[1].iter().map(|p| p.hits).sum::<usize>();
         let misses = pair[1].iter().map(|p| p.misses).sum::<usize>();
         assert!(hits > 0 && misses > 0, "unexercised pitch cache");
@@ -476,6 +516,23 @@ fn paired_control_service_time() {
             false,
             Trial::Controls,
         );
+    }
+}
+
+#[test]
+fn carrier_reuse_matches_irregular_bend_and_release_overlap() {
+    compare(2, 560, false, true, Trial::Carrier);
+}
+
+#[test]
+#[ignore = "serialized paired 48 kHz / 256 service and sample comparison"]
+fn carrier_reuse_paired_service() {
+    for (trial, dense) in [
+        (Trial::StaticCarrier, false),
+        (Trial::Carrier, false),
+        (Trial::Carrier, true),
+    ] {
+        compare(8, 48_000usize.div_ceil(N) + 1125, dense, false, trial);
     }
 }
 

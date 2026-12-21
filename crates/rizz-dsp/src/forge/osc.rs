@@ -231,6 +231,14 @@ impl Oscillator for Osc {
 }
 
 impl Osc {
+    /// Seed only the frequency lookup hints for a three-lane carrier. Each
+    /// read still checks its exact effective rate, including detune. Phase,
+    /// waveform, stereo normalization and history belong to the receiver.
+    #[inline]
+    pub fn seed_triplet_mips(&mut self, other: &Self) {
+        self.mips[..3].copy_from_slice(&other.mips[..3]);
+    }
+
     fn unison<const WARPED: bool>(
         &mut self,
         tables: &Tables,

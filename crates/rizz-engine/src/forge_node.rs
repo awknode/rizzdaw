@@ -819,6 +819,12 @@ impl ForgeNode {
 /// Keep one instance per node and transfer compatible extension state alongside it.
 pub trait Hooks {
     #[cfg(test)]
+    fn carrier_trial(&self) -> bool {
+        false
+    }
+    #[cfg(test)]
+    fn carrier_lookup(&mut self, _hit: bool) {}
+    #[cfg(test)]
     fn specialize_cutoff(&self) -> bool {
         false
     }
@@ -1322,16 +1328,42 @@ impl ForgeNode {
         // Hz inside each filter, with one scratch entry per stage this sample.
         let mut warp = [Prewarp::default(), Prewarp::default()];
         let mut low = self.dependencies.low.as_ref().map(PreparedLow::frame);
+        // One sample, one instrument. Adjacent chords often sustain the same
+        // keys into their next attacks. A moving bend invalidates the per-slot
+        // pitch and mip caches on every sample of both notes. A slot index
+        // is only a hint; never quantize the actual pitch or alias oscillators.
+        let reuse = self.patch.oscillators[0].unison == 3;
+        #[cfg(test)]
+        let reuse = reuse && hooks.carrier_trial();
+        let mut previous = [u8::MAX; 16];
         state.voices.advance(|id, pitch, gain| {
             let j = usize::from(id.slot);
-            let slot = &mut state.slots[j];
+            let (earlier, rest) = state.slots.split_at_mut(j);
+            let slot = &mut rest[0];
             if slot.pitch != pitch {
                 slot.pitch = pitch;
+                let peer = if reuse {
+                    let index = &mut previous[(pitch as i32 as usize) & 15];
+                    let other = earlier.get(usize::from(*index));
+                    *index = id.slot;
+                    other.filter(|s| s.pitch.to_bits() == pitch.to_bits())
+                } else {
+                    None
+                };
                 #[cfg(test)]
-                let cycles = hooks.pitch_cycles(pitch, frame.rate);
-                #[cfg(not(test))]
-                let cycles = canonical_cycles(pitch, frame.rate);
-                slot.cycles = cycles;
+                if reuse {
+                    hooks.carrier_lookup(peer.is_some());
+                }
+                if let Some(other) = peer {
+                    slot.cycles = other.cycles;
+                    slot.osc[0].seed_triplet_mips(&other.osc[0]);
+                } else {
+                    #[cfg(test)]
+                    let cycles = hooks.pitch_cycles(pitch, frame.rate);
+                    #[cfg(not(test))]
+                    let cycles = canonical_cycles(pitch, frame.rate);
+                    slot.cycles = cycles;
+                }
             }
             let raw = hooks.oscillators(VoiceFrame {
                 id,
