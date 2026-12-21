@@ -317,6 +317,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let velocity_routing = match vectors::validate_velocity_routing_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -453,6 +460,7 @@ fn main() {
             "glide_readout": glide_readout,
             "drive_pair": drive_pair,
             "unison": unison,
+            "velocity_routing": velocity_routing,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
