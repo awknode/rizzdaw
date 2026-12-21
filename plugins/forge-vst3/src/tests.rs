@@ -16299,6 +16299,15 @@ fn linux_module_source_preserves_default_and_explicit_override() {
 
 #[cfg(target_os = "linux")]
 fn stage_linux_bundle() -> std::path::PathBuf {
+    // The scanner binds its cache to size and mtime. Even an atomic rename
+    // of identical bytes invalidates an in-flight host's authorization.
+    // Publish once per test binary; all parallel readers share that snapshot.
+    static BINARY: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    BINARY.get_or_init(prepare_linux_bundle).clone()
+}
+
+#[cfg(target_os = "linux")]
+fn prepare_linux_bundle() -> std::path::PathBuf {
     let manifest = env!("CARGO_MANIFEST_DIR");
     let profile = build_profile();
     let override_module = std::env::var_os("FORGE_VST3_LINUX_MODULE");
@@ -16344,6 +16353,21 @@ fn stage_linux_bundle() -> std::path::PathBuf {
     std::fs::copy(&source, &temporary).unwrap();
     std::fs::rename(&temporary, &binary).unwrap();
     binary
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn restaging_keeps_an_in_flight_linux_scan_valid() {
+    use std::os::unix::fs::MetadataExt;
+
+    let path = stage_linux_bundle();
+    let file = std::fs::File::open(&path).unwrap();
+    let key = rizz_plugin::FileKey::from_file(&path).unwrap();
+    let other = std::thread::spawn(stage_linux_bundle).join().unwrap();
+    assert_eq!(other, path);
+    assert_eq!(rizz_plugin::FileKey::from_file(&other).unwrap(), key);
+    // A filesystem with coarse timestamps could otherwise mask a replacement.
+    assert_eq!(file.metadata().unwrap().ino(), other.metadata().unwrap().ino());
 }
 
 #[cfg(target_os = "linux")]
