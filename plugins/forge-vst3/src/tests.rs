@@ -23471,6 +23471,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && zero_flush.post_swap_audio_exact
                 && zero_flush.bend_sensitive_exact
                 && zero_flush.retirement_bounded_exact
+                && zero_flush.retirement_reclaim_exact
                 && zero_flush.automation_ids_unchanged_exact
                 && zero_flush.zero_flush_allocation_count == 0
                 && zero_flush.pre_swap_audio_allocation_count == 0
@@ -23494,6 +23495,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "post_swap_audio_exact": zero_flush.post_swap_audio_exact,
             "bend_sensitive_exact": zero_flush.bend_sensitive_exact,
             "retirement_bounded_exact": zero_flush.retirement_bounded_exact,
+            "retirement_reclaim_exact": zero_flush.retirement_reclaim_exact,
             "automation_ids_unchanged_exact": zero_flush.automation_ids_unchanged_exact,
             "zero_flush_allocator_calls": zero_flush.zero_flush_allocation_count,
             "pre_swap_audio_allocator_calls": zero_flush.pre_swap_audio_allocation_count,
@@ -23505,7 +23507,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 "sensitivity": "the unbent and bent target references are proven distinct so accidental writeback carry is observable"
             },
             "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
-            "comparison": "the VST3 audio callback accepts a zero-frame bufferless flush without allocation, bounds the dense bend queue at the shared 128-point automation capacity rather than reading the overflow suffix, applies the last accepted zero-flush point and the final point of a one-point-per-frame bend ramp in the outgoing generation, defers program preparation to the control worker, adopts exactly one prepared program generation at the next audio block boundary, resets bend to the replacement factory value rather than carrying stale writeback, retires exactly one outgoing generation off-callback and preserves the append-only automation IDs",
+            "comparison": "the VST3 audio callback accepts a zero-frame bufferless flush without allocation, bounds the dense bend queue at the shared 128-point automation capacity rather than reading the overflow suffix, applies the last accepted zero-flush point and the final point of a one-point-per-frame bend ramp in the outgoing generation, defers program preparation to the control worker, adopts exactly one prepared program generation at the next audio block boundary, resets bend to the replacement factory value rather than carrying stale writeback, queues exactly one outgoing generation for bounded retirement, reclaims it off-callback and preserves the append-only automation IDs",
             "passed": zero_flush.input_bend_points == MAX_POINTS + 32
                 && zero_flush.bounded_bend_points == MAX_POINTS
                 && zero_flush.bend_after_zero_flush.to_bits() == 0.75f64.to_bits()
@@ -23518,6 +23520,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && zero_flush.post_swap_audio_exact
                 && zero_flush.bend_sensitive_exact
                 && zero_flush.retirement_bounded_exact
+                && zero_flush.retirement_reclaim_exact
                 && zero_flush.automation_ids_unchanged_exact
                 && zero_flush.zero_flush_allocation_count == 0
                 && zero_flush.pre_swap_audio_allocation_count == 0
@@ -38837,6 +38840,7 @@ struct ZeroFlushDenseBendValidation {
     post_swap_audio_exact: bool,
     bend_sensitive_exact: bool,
     retirement_bounded_exact: bool,
+    retirement_reclaim_exact: bool,
     automation_ids_unchanged_exact: bool,
     zero_flush_allocation_count: u64,
     pre_swap_audio_allocation_count: u64,
@@ -38979,6 +38983,8 @@ fn validate_zero_flush_dense_bend_program_swap() -> ZeroFlushDenseBendValidation
             && active_program.to_bits() == target_normalized.to_bits();
         let bend_reset_exact = bend_reset_before_swap && active_bend.to_bits() == 0.5f64.to_bits();
         let retirement_bounded_exact = plugin.exchange.retired_count() == 1;
+        plugin.exchange.reclaim_retired();
+        let retirement_reclaim_exact = plugin.exchange.retired_count() == 0;
         let automation_ids_unchanged_exact =
             PARAM_IDS
                 == [
@@ -39015,6 +39021,7 @@ fn validate_zero_flush_dense_bend_program_swap() -> ZeroFlushDenseBendValidation
             post_swap_audio_exact,
             bend_sensitive_exact,
             retirement_bounded_exact,
+            retirement_reclaim_exact,
             automation_ids_unchanged_exact,
             zero_flush_allocation_count,
             pre_swap_audio_allocation_count,
@@ -39063,8 +39070,10 @@ fn zero_frame_dense_bend_then_program_generation_swap_is_bounded_and_exact() {
         "the post-swap render must match the target factory generation rather than a bent reference"
     );
     assert!(
-        validation.retirement_bounded_exact && validation.automation_ids_unchanged_exact,
-        "generation retirement and automation IDs must stay bounded and unchanged"
+        validation.retirement_bounded_exact
+            && validation.retirement_reclaim_exact
+            && validation.automation_ids_unchanged_exact,
+        "generation retirement must stay bounded, reclaim off-callback and preserve automation IDs"
     );
     assert_eq!(
         validation.zero_flush_allocation_count
