@@ -44,6 +44,106 @@ fn exchange(old: &mut Drain<'_>, next: &mut Drain<'_>) {
     });
 }
 
+// Two separate echo programs, one per plane. The same key reaches the
+// right compressor after one limiter, the left one after three. A late
+// key queues the right program and buffers the left detector concurrently.
+fn fan(following: bool, late: bool) -> Fixture {
+    let mut score = marked(following, Tap::PreFader, late, 0);
+    let mut tracks = score.doc.tracks().to_vec();
+    let extra = insert_key(false, Tap::PreFader, false);
+    let group = &extra.doc.tracks()[0];
+    let mut route = Patch::read(group).unwrap();
+    route.device_keys[0].source = tracks[3].id();
+    let mut chain = group.devices().to_vec();
+    for _ in 0..2 {
+        chain.insert(0, super::super::super::device(BuiltinKind::Limiter));
+    }
+    let media = tracks[2].clips()[0].media();
+    let clip = Clip::new(ClipId::new(), media, Ticks(0), Ticks(800))
+        .unwrap()
+        .with_source_offset(Samples(12_000))
+        .unwrap();
+    tracks.push(Arc::new(route.apply(group).unwrap().with_devices(chain)));
+    tracks.push(Arc::new(
+        extra.doc.tracks()[2]
+            .as_ref()
+            .clone()
+            .with_clips(vec![Arc::new(clip)]),
+    ));
+    score.doc = score.doc.with_tracks(tracks);
+    let mut left = vec![0.; 48_000];
+    let mut right = left.clone();
+    left[KEY..CUT].fill(0.25);
+    for i in 0..CUT {
+        left[12_000 + i] = -0.125 - ((i * 61) % 239) as f32 / 4096.;
+        right[24_000 + i] = 0.125 + ((i * 43) % 251) as f32 / 4096.;
+    }
+    if following {
+        left[CUT..CUT + 1200].fill(-0.25);
+        left[12_000 + CUT..12_000 + CUT + 1200].fill(0.375);
+        right[24_000 + CUT..24_000 + CUT + 1200].fill(-0.375);
+    }
+    score.pcm = Arc::new(VecMediaBuffer::new(vec![left, right]));
+    score
+}
+
+fn change_tap(score: &Fixture, group: usize) -> Fixture {
+    let mut tracks = score.doc.tracks().to_vec();
+    let mut route = Patch::read(&tracks[group]).unwrap();
+    route.device_keys[0].tap = Tap::PostFader;
+    tracks[group] = Arc::new(route.apply(&tracks[group]).unwrap());
+    Fixture {
+        doc: score.doc.clone().with_tracks(tracks),
+        pcm: score.pcm.clone(),
+    }
+}
+
+#[test]
+fn tailcut_key_fan_replaces_only_one_of_two_independently_delayed_detectors() {
+    assert!(alloc_guard::is_installed());
+    let latency = 640;
+    let frames = CUT + latency + TAIL;
+    for late in [false, true] {
+        let reference = fan(false, late);
+        let hot = reference.oracle(BLOCK).render(frames);
+        let score = fan(true, late);
+        let before = score.plan(BLOCK);
+        assert!(before.report().is_clean(), "{:?}", before.report());
+        assert_eq!(before.output_latency(), latency);
+        for (group, arrival) in [(4, 384), (0, if late { 256 } else { 128 })] {
+            let flat = change_tap(&reference, group).oracle(BLOCK).render(frames);
+            let switched = change_tap(&score, group);
+            assert!(Drain::new(&switched, &before, CUT as i64, TAIL).is_none());
+            let after = switched.plan(BLOCK);
+            assert!(after.report().is_clean(), "{:?}", after.report());
+            assert_eq!(after.output_latency(), latency);
+            if group == 4 {
+                assert_eq!(hot.1, flat.1);
+            } else {
+                assert_eq!(hot.0, flat.0);
+            }
+            for swap in [KEY + 384 + 64, KEY + 384 + 191] {
+                let heard = swap + latency - arrival;
+                let mut expected = hot.clone();
+                let (wet, dry) = if group == 4 {
+                    (&mut expected.0, &flat.0)
+                } else {
+                    (&mut expected.1, &flat.1)
+                };
+                assert!(dry[heard].abs() > 0.01 && wet[heard].abs() < 0.8 * dry[heard].abs());
+                wet[heard..].copy_from_slice(&dry[heard..]);
+                let mut a = Drain::new(&score, &before, CUT as i64, TAIL).unwrap();
+                let mut b = Drain::new(&switched, &after, CUT as i64, TAIL).unwrap();
+                let mut out = [vec![0.; frames], vec![0.; frames]];
+                append(&mut a, swap, &mut out, &[1, 193, 127]);
+                exchange(&mut a, &mut b);
+                append(&mut b, frames, &mut out, &[31, 255, 7]);
+                exact(&out[0], &out[1], &expected);
+            }
+        }
+    }
+}
+
 fn append(drain: &mut Drain<'_>, end: usize, out: &mut [Vec<f32>; 2], sizes: &[usize]) {
     let mut at = drain.graph.cursor as usize;
     for &size in sizes.iter().cycle() {
