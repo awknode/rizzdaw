@@ -1,8 +1,8 @@
 # RizzDAW website
 
-The site includes the RizzDAW 0.1.0 feature catalog and ten tutorials, a
-separate illustrated tour of the Inspire development preview, ten playable
-demos and six downloadable packs. The Windows download stays pinned to v0.1.0.
+The homepage introduces the upcoming Studio 0.9.2. The Paper Satellites lesson
+requires Studio. The available download is v0.9.0 Classic. `classic.html` keeps
+the current feature catalog, eleven lessons, ten demos and six project packs.
 Everything is served locally. No analytics, external scripts or runtime service.
 
 ## Preview
@@ -19,7 +19,9 @@ Use Python 3.10+ and open `http://127.0.0.1:4188/`. Publish **only** `dist/`.
 For the temporary subdirectory site, use `python3 build.py --base-url
 http://daw.rizz.click/rizzdaw/` for matching metadata and sitemap URLs.
 Rebuild without that option for the permanent HTTPS site.
-The header, FAQ, release dialog and page templates live in `build.py`.
+The Studio pages and four approved screenshots live in `preview-092/`.
+`build.py` publishes them at the root, externalizes tutorial styles for the
+production CSP, and builds the Classic pages. Use a fresh output directory.
 `content/features.json` and `content/guides.json` supply the catalog and tutorials.
 `content/preview.json` supplies the feature tour, screenshot captions, exercises
 and source guide links for `inspire.html`. `content/songs.json` comes from the
@@ -55,14 +57,15 @@ the current one is verified. The preliminary `/rizzdaw/` path on this domain
 redirects to `/` after activation. Remove the temporary web-root copy separately
 after verifying that no other project uses it.
 
-## Publishing 0.1.0
+## Updating downloads
 
-The site links directly to the official `v0.1.0` Windows x64 ZIP and
+The site links directly to the official `v0.9.0` Windows x64 ZIP and
 `SHA256SUMS.txt` on GitHub Releases. Linux users build from the tagged source.
 For a new version, verify the public ZIP against both the published checksum
 and the packaging evidence. Update `VERSION`, `PACKAGE_INFO`, platform links
-and release copy in `build.py`, then rebuild and verify the homepage and
-the Get RizzDAW dialog on both desktop and mobile.
+and release copy in `build.py` and `preview-092/`, then rebuild and verify the
+homepage, tutorial, upgrade guidance, README and Classic download dialog on
+desktop and mobile. Keep Classic instructions paired with their actual binary.
 
 ## Assets
 

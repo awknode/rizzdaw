@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Make music with RizzDAW, a free, open-source workstation. Download 0.9.0 for Windows, listen to Gravity and explore Forge in the upcoming Studio 0.9.2.">
+  <title>RizzDAW · Free, open-source music production</title>
+  <link rel="icon" href="../mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="preview.css">
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap bar">
+    <a class="brand" href="#top"><img src="../mark.svg" width="36" height="36" alt="">RizzDAW</a>
+    <nav aria-label="Main">
+      <a href="#listen">Listen</a>
+      <a href="#forge">Forge</a>
+      <a href="#features">Features</a>
+      <a href="#get">Download</a>
+      <a href="https://github.com/mojomast/rizzdaw">GitHub</a>
+      <a href="tutorial.html">Tutorial <span aria-hidden="true">→</span></a>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="hero">
+      <div class="wrap">
+        <p class="label">RizzDAW · Inside the upcoming Studio 0.9.2</p>
+        <h1>One note.<br><span>Three pulses.</span></h1>
+        <p class="intro">RizzDAW is a free, open-source music workstation. Draw a bass line, play it through a Forge synth and build a beat around it. Swap the sound without rewriting the notes, then export the mix and individual tracks as WAV files.</p>
+        <div class="actions">
+          <a class="button" href="#get">Get 0.9.0 for Windows <span aria-hidden="true">↓</span></a>
+          <a class="button secondary" href="#listen">Listen to Gravity</a>
+        </div>
+        <p class="note">Available now: <a href="classic.html">0.9.0 Classic</a>. The screenshots, Forge exercise and <a href="tutorial.html">Paper Satellites tutorial</a> show Studio 0.9.2, coming soon.</p>
+      </div>
+    </div>
+
+    <section class="wrap" aria-label="Studio in practice">
+      <figure class="shot">
+        <img src="shots/approved_night_market_arrangement_mix.png" width="1920" height="1080" alt="RizzDAW Studio arrange view of the built-in Night Market demo: nine instrument tracks with named clips across 28 bars, the Forge factory preset browser on the left, and the nine-channel mixer with master bus below.">
+        <figcaption>Night Market in the upcoming Studio · nine tracks, their clips and the mixer in one view</figcaption>
+      </figure>
+    </section>
+
+    <section id="forge" class="wrap split" aria-labelledby="forge-title">
+      <div>
+        <p class="label">01 / Coming in Studio 0.9.2</p>
+        <h2 id="forge-title">Make the filter sing in triplets</h2>
+        <p>Forge is Studio’s built-in wavetable synth. Start with a factory sound and shape its tone as you play. In this exercise the filter opens and closes three times per beat, all inside a single held note.</p>
+        <figure>
+          <svg viewBox="0 0 324 86" aria-hidden="true" fill="none" stroke="currentColor">
+            <path d="M3 3v80m106-80v80M215 3v80M321 3v80" stroke-dasharray="3 4" opacity=".6"/>
+            <path d="M3 77c26 0 27-68 53-68s27 68 53 68 27-68 53-68 27 68 53 68 27-68 53-68 27 68 53 68" stroke-width="4" stroke-linecap="round"/>
+          </svg>
+          <figcaption>Rhythm guide · 1 beat / 3 sweeps</figcaption>
+        </figure>
+      </div>
+      <div>
+        <ol class="steps">
+          <li><h3>Hold a note</h3>Start a scratch project using the <a href="tutorial.html">first lesson</a>. Before writing chords, set the MIDI grid to 1/4. Scroll to C2 and drag from the first cell through the fourth cell of bar one.</li>
+          <li><h3>Audition the patch</h3>Choose <strong>View → Browser → Forge</strong>. Search for <strong>Wobble 1/8T</strong>. Click once to preview it.</li>
+          <li><h3>Play your part</h3>Check the name of your MIDI track beside <strong>Apply to track</strong>, then click that button. Return to Arrange, press Home, then Space. Tap the beat and count “one-trip-let, two-trip-let.”</li>
+          <li><h3>Hear what the patch changes</h3>Stop. Replace the instrument with <strong>Bowline</strong>. Play from the same point, then Undo and replay. Check that the written note stays in place while the tone changes.</li>
+        </ol>
+        <details>
+          <summary>Why did the same note sound different?</summary>
+          <p>The oscillator supplies the raw tone. The filter changes how bright that tone sounds. A tempo-synced low-frequency oscillator moves the filter, producing a rhythm inside the held note. It adds no new notes to the score.</p>
+        </details>
+        <details>
+          <summary>Try the rhythm in a full arrangement</summary>
+          <p>Use the <a href="tutorial.html">Paper Satellites tutorial</a> to write eight bars with bass, pad, flute and drums. Save a separate session before substituting the wobble bass. Compare it against the original bass and decide which leaves more room for the flute.</p>
+        </details>
+      </div>
+    </section>
+
+    <section id="listen" class="wrap split" aria-labelledby="demo-title">
+      <div>
+        <p class="label">Listening room · Archive recording</p>
+        <h2 id="demo-title">Gravity</h2>
+        <p>F♯ minor · 144 BPM · 68 bars</p>
+        <audio aria-label="Gravity, full song" controls preload="none" src="../media/audio/gravity.mp3">Your browser can’t play this example.</audio>
+        <p class="note">Original RizzDAW showcase, CC0 1.0. Recorded before 0.9.2.</p>
+        <p><a href="showcase.html#gravity">Explore the session</a> · <a href="classic.html#listen">Hear all ten demos</a></p>
+      </div>
+      <div>
+        <h3>Listen for the change of scale</h3>
+        <p>At <strong>0:13</strong>, listen for the bass sliding up an octave under the bell. At <strong>0:33</strong>, the reed takes over the melody. What happens to the bell when it comes back?</p>
+        <p>At <strong>1:00</strong>, the drums and sub drop out. Count eight bars to the return. Try muting the drums for a bar in your own project before a new section.</p>
+      </div>
+    </section>
+
+    <section id="features" class="wrap" aria-labelledby="features-title">
+      <p class="label">02 / Feature matrix</p>
+      <h2 id="features-title">From first take to final mix</h2>
+      <table>
+        <caption>Coming in Studio 0.9.2. For the version you can download now, see the <a href="classic.html#features">0.9.0 feature catalog</a> and <a href="classic.html#tutorials">Classic tutorials</a>.</caption>
+        <thead><tr><th scope="col">Workflow</th><th scope="col">Try it</th><th scope="col">Keep in mind</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Forge synth</th><td>Preview sounds, edit oscillator position, envelopes and filter settings, then save a user preset.</td><td>Direct MIDI tracks retain their written notes when you replace the sound. Keep the project’s referenced media.</td></tr>
+          <tr><th scope="row">Piano Roll</th><td>Draw notes, stamp chords, invert a voicing, shape its velocity and rehearse a selection.</td><td>Check the playable edges before pasting across clips. A note shortened at a boundary still counts as one note.</td></tr>
+          <tr><th scope="row">Drum Rack</th><td>Write kick, clap and hat patterns on the step grid. Change the last bar to lead into the next section.</td><td>Keep earlier media generations with your backups.</td></tr>
+          <tr><th scope="row">Arrange</th><td>Combine MIDI phrases, drum patterns and audio clips. Duplicate a section or loop a phrase while you refine it.</td><td>Tempo changes move a fixed recording’s start with its bar. They don’t stretch the recording to fill a longer bar.</td></tr>
+          <tr><th scope="row">Audio recording</th><td>Select a track, open <strong>View → Record</strong>, scan inputs and choose a device. Arm the track, start recording, stop and review. Commit adds the take.</td><td>Arm reserves the track. Start opens the microphone. Wait for the writer to finish. Cancel leaves the WAV on disk.</td></tr>
+          <tr><th scope="row">MIDI input</th><td>Connect a keyboard in Record and select an enabled Forge instrument to monitor it. Stop and commit the take, then check its notes in the Piano Roll.</td><td>Monitoring includes track effects and mix. Live expression is not written into the take. You can also draw notes or use musical typing.</td></tr>
+          <tr><th scope="row">User presets</th><td>In the Forge browser, open User presets, enter a folder path and choose <strong>Import</strong>. Apply a sound to an editable MIDI track.</td><td>The sound is embedded with the MIDI. Keep a backup of your preset folder for future projects.</td></tr>
+          <tr><th scope="row">Automation</th><td>Draw points to open a filter over several bars or move a melody across the stereo field.</td><td>Check the start and end of copied ranges on playback.</td></tr>
+          <tr><th scope="row">Mixer</th><td>Balance faders, adjust pan, solo tracks and compare effects with bypass.</td><td>Check the master peak after every level change, including master volume.</td></tr>
+          <tr><th scope="row">Effects &amp; routing</th><td>Open <strong>Devices</strong> for effects. In <strong>Mix Map</strong> (<kbd>Ctrl+9</kbd>), route a track to a group, set a send or choose a ducking source.</td><td>A group collects signals. A send feeds another path. Ducking turns one part down when another plays.</td></tr>
+          <tr><th scope="row">Save &amp; recover</th><td>Save a native project, close it and reopen it. Review any recovery offer before making further changes.</td><td>Use a copy when moving projects between versions. Keep all original recordings and sounds.</td></tr>
+          <tr><th scope="row">Project portability</th><td>Collect the project and its referenced media into a new folder. Relink missing files and reopen the copy.</td><td>Move the entire collected folder. Keep the original until you’ve checked playback.</td></tr>
+          <tr><th scope="row">Export</th><td>Choose <strong>File → Export / output… → Mix + stems</strong> to write a master and aligned track WAVs.</td><td>Use native devices for this workflow. External plugin slots block stem delivery. Leave room for tails.</td></tr>
+          <tr><th scope="row">CLI and agents</th><td>Validate projects, render a WAV and measure a section with the CLI. Use the <a href="https://github.com/mojomast/rizzdaw/blob/main/docs/agent-guide.md">agent guide</a> to review proposed edits.</td><td>These tools are also available in 0.9.0. Live access is opt-in. Keep a saved copy before applying edits.</td></tr>
+        </tbody>
+      </table>
+      <h3 id="new">What’s coming in 0.9.2</h3>
+      <p>The preview adds rehearsal-loop editing and sample-aware split choices. Generated track names follow preset changes until you confirm a name. Ctrl+I offers an in-app path on Linux. Source diagnostics distinguish live MIDI from fixed audio.</p>
+      <p><a href="release.html">Compare with 0.9.0, plan your upgrade and review limitations →</a></p>
+      <h3 id="tutorials">Write your first song</h3>
+      <p>In <a href="tutorial.html">Paper Satellites</a>, build eight bars of chords, bass, flute and drums. Pan the melody, save the project and export five WAVs. You’ll need Studio 0.9.2. For a session you can try today, <a href="night-market.html">open Night Market in 0.9.0</a>.</p>
+    </section>
+
+    <section id="windows" class="wrap split" aria-labelledby="windows-title">
+      <div>
+        <p class="label" id="get">03 / Windows setup</p>
+        <h2 id="windows-title">Download 0.9.0</h2>
+        <p><a class="button" href="https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/rizzdaw-0.9.0-windows-x64.zip">Windows x64 · ZIP · 61.2 MB</a></p>
+        <p><a href="https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/SHA256SUMS.txt">SHA-256 checksum</a> · <a href="https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0">0.9.0 release notes</a></p>
+        <p>Check the ZIP in PowerShell:</p>
+        <code class="command">certutil -hashfile rizzdaw-0.9.0-windows-x64.zip SHA256</code>
+        <p>Compare the full checksum. If it matches, extract the entire ZIP to a new writable folder. Run <strong>rizzdaw.exe</strong> and keep <code>rizzdaw-cli.exe</code> beside it.</p>
+        <p>Desktop requirements from the verified 0.9.0 release:</p>
+        <ul>
+          <li>Windows 10 or 11, x64</li>
+          <li>A standard WASAPI audio device</li>
+          <li>A working GPU driver</li>
+        </ul>
+        <p><strong>1920×1080 recommended minimum</strong> for the Studio workspace. This is a display recommendation, not an enforced cutoff.</p>
+      </div>
+      <div>
+        <aside><strong>Studio 0.9.2 is coming soon</strong><p>The 0.9.0 download doesn’t include Studio or Forge. Windows validation is in progress.</p></aside>
+        <h3>When Studio becomes available</h3>
+        <ol>
+          <li>Use the official release ZIP and its matching <code>SHA256SUMS.txt</code>. In PowerShell, replace the example filename with the actual ZIP name:
+            <code class="command">certutil -hashfile "package.zip" SHA256</code>
+            Compare the entire hash. If it differs, stop.</li>
+          <li>Extract the entire ZIP into a new writable folder. Keep your previous version and back up projects together with their media.</li>
+          <li>Open <code>studio.exe</code> from the extracted folder. Keep the examples and other programs beside it. Start at low volume and check the output device in Settings.</li>
+          <li>For the tutorial choose <strong>Empty project</strong>. To try an older song, open a copy first, check playback and save to a new name.</li>
+        </ol>
+        <details open>
+          <summary>Can’t find Mix + stems?</summary>
+          <p>Open <strong>studio.exe</strong>. In the editor choose <strong>File → Export / output…</strong> (<kbd>Ctrl+8</kbd>). If the menu says <strong>Project → Export WAV…</strong>, you’re in the classic <code>rizzdaw.exe</code> app. Save any work before switching.</p>
+        </details>
+        <details>
+          <summary>The demo is silent</summary>
+          <p>On Welcome, choose <strong>Enter Studio →</strong> before pressing Space. Check the selected output in Settings. If the device went away, reconnect it and retry. Start at low volume.</p>
+        </details>
+        <details>
+          <summary>What should I back up?</summary>
+          <p>Keep the project and its audio together. To move a song, use <strong>File → Collect and save…</strong> and reopen the collected copy before moving the original. If Studio offers a recovery snapshot, save it under a fresh name before comparing versions.</p>
+        </details>
+      </div>
+    </section>
+
+    <section id="evidence" class="wrap split" aria-labelledby="evidence-title">
+      <div>
+        <p class="label">04 / Test history</p>
+        <h2 id="evidence-title">What’s been checked?</h2>
+      </div>
+      <div>
+        <h3>From an empty project to stems</h3>
+        <p>The <a href="tutorial.html">Paper Satellites lesson</a> was tested in Rune Studio. All four pan points survived reopening. The stereo mix and four stems each lasted exactly 16 seconds.</p>
+        <p>In a separate Linux production exercise, a musician made an 80-bar song with five Forge parts, a drum track and an audio clip. All 945 notes survived reopening. The mix and seven stems each covered the full 3:20. Both exercises used silent systems; these checks cover editing and rendered files, not live listening.</p>
+        <h3>Forge · Linux preset tests</h3>
+        <p>In test report T-282, all 128 presets produced audible, unclipped one-bar renders at C1, C3 and C5 at 140 BPM. On A3, Wobble 1/8T measured 7.00 Hz at 140 BPM and 7.50 Hz at 150 BPM. These are offline measurements, not a live CPU benchmark.</p>
+        <h3>Studio · Earlier Windows releases</h3>
+        <p>The 0.8.3 production test covered plugin state, freeze, bounce and stereo export. The 0.9.0 core checks ran on Windows 11 x64 with built-in WASAPI devices. Neither report certifies 0.9.2, every plugin or your interface.</p>
+        <a href="tutorial.html">Continue to the tutorial <span aria-hidden="true">→</span></a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap bar"><span>RizzDAW · MIT / Apache 2.0</span><a href="https://github.com/mojomast/rizzdaw">GitHub</a><a href="https://github.com/mojomast/rizzdaw#contribute">Contribute</a><a href="https://github.com/mojomast/rizzdaw/issues">Report an issue</a><a href="#top">Back to top ↑</a></footer>
+</body>
+</html>
