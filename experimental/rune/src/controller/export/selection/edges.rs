@@ -18,6 +18,19 @@ fn gain(distance: usize, span: usize) -> f32 {
 }
 
 pub(super) fn taper(samples: &mut [Vec<f32>; 2], rate: u32) {
+    let spans = spans(samples[0].len().min(samples[1].len()), rate, [0, 0]);
+    apply(samples, spans);
+}
+
+// Default to the usual private preview fade on an exposed edge. If an
+// audible margin exists, reach unity at the protected boundary, even for
+// sub-five-ms margins. Keep the baseline non-overlap cap for short cues.
+pub(super) fn spans(length: usize, rate: u32, margins: [usize; 2]) -> [usize; 2] {
+    let full = intervals(rate).min(length.saturating_sub(1) / 2);
+    margins.map(|n| if n == 0 { full } else { full.min(n) })
+}
+
+pub(super) fn apply(samples: &mut [Vec<f32>; 2], [attack, release]: [usize; 2]) {
     let [l, r] = samples;
     let n = l.len().min(r.len());
     if n < 3 {
@@ -26,12 +39,14 @@ pub(super) fn taper(samples: &mut [Vec<f32>; 2], rate: u32) {
         r[..n].fill(0.);
         return;
     }
-    let span = intervals(rate).min((n - 1) / 2);
-    for i in 0..span {
-        let scale = gain(i, span);
-        let j = n - 1 - i;
+    for i in 0..attack {
+        let scale = gain(i, attack);
         l[i] *= scale;
         r[i] *= scale;
+    }
+    for i in 0..release {
+        let scale = gain(i, release);
+        let j = n - 1 - i;
         l[j] *= scale;
         r[j] *= scale;
     }
@@ -60,6 +75,24 @@ impl Release {
             *r *= scale;
         }
     }
+}
+
+#[test]
+fn selected_mix_cue_context_tapers_protect_each_interior_transient() {
+    // 44.1 kHz / 120 BPM. The two sides of this short pass have
+    // independently rounded margins, one tick before and two ticks after.
+    let lengths = spans(115, 44_100, [23, 46]);
+    assert_eq!(lengths, [23, 46]);
+    let mut samples = [vec![1.; 115], vec![-0.5; 115]];
+    apply(&mut samples, lengths);
+    let [left, right] = samples;
+    assert_eq!((left[0], left[114]), (0., 0.));
+    assert!(left[22] < 1. && left[69] < 1.);
+    assert!(left[23..69].iter().all(|&v| v == 1.));
+    assert_eq!(left[91], 0.5);
+    assert!(left.iter().zip(right).all(|(l, r)| -0.5 * l == r));
+    assert_eq!(spans(4000, 48_000, [0, 25]), [240, 25]);
+    assert_eq!(spans(4000, 48_000, [25, 0]), [25, 240]);
 }
 
 #[test]

@@ -14,6 +14,7 @@ struct Source {
     media: Vec<(rizz_core::MediaId, BufferRef)>,
     first: usize,
     end: usize,
+    fades: [usize; 2],
 }
 
 impl Source {
@@ -39,6 +40,7 @@ impl Source {
             media,
             first: job.first,
             end: job.end,
+            fades: job.fades,
         })
     }
 
@@ -46,6 +48,7 @@ impl Source {
         let snap = &job.snapshot;
         self.first == job.first
             && self.end == job.end
+            && self.fades == job.fades
             && self.doc.ptr_eq(&Arc::downgrade(&snap.doc))
             && self.media.iter().all(|(id, old)| {
                 match (old, snap.media.cache().get(*id, snap.rate)) {
@@ -130,6 +133,43 @@ pub(super) fn render(
         });
     }
     Ok(cue)
+}
+
+#[test]
+fn selected_mix_cue_context_cache_separates_identical_outer_windows() -> Result<()> {
+    let folder = super::super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Protected edges.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = ctl.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip, 240, 60, 120, 96)?;
+    ctl.set_loop(Some((241, 358)), false)?;
+    let clip = ctl.project().track(id).unwrap().clips()[0].clone();
+    let plain = Job::capture(
+        &ctl,
+        &clip,
+        &[0],
+        ExportProgress::default(),
+        edges::Cut::Taper,
+    )?;
+    let context = Job::with_context(&ctl, edges::Cut::Taper, 1, 2)?;
+    assert_eq!((plain.first, plain.end), (6000, 9000));
+    assert_eq!((context.first, context.end), (6000, 9000));
+    assert_eq!(plain.fades, [240, 240]);
+    assert_eq!(context.fades, [25, 50]);
+    let entry = Source::capture(&plain).unwrap();
+    assert!(entry.matches(&plain));
+    assert!(!entry.matches(&context));
+    let reference = Job::with_context(&ctl, edges::Cut::Exact, 1, 2)?.render(|_| {})?;
+    let protected = context.render(|_| {})?;
+    let default = plain.render(|_| {})?;
+    for ch in 0..2 {
+        let core = &protected.samples[ch][25..2950];
+        assert_eq!(core, &reference.samples[ch][25..2950]);
+        assert_ne!(core, &default.samples[ch][25..2950]);
+    }
+    Ok(())
 }
 
 #[test]

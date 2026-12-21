@@ -54,6 +54,7 @@ fn prepare_with_edges(
 // device and document controller stay with the editor.
 struct Job {
     snapshot: Snapshot,
+    fades: [usize; 2],
     first: usize,
     end: usize,
     plan: u64,
@@ -106,7 +107,19 @@ impl Job {
         );
         let map = &ctl.audio.map;
         let frames = map.ticks_to_samples(start).get()..map.ticks_to_samples(end).get();
-        Self::window(ctl, frames, ExportProgress::default(), cut)
+        let mut job = Self::window(ctl, frames, ExportProgress::default(), cut)?;
+        let left = usize::try_from(map.ticks_to_samples(a).get())?;
+        let right = usize::try_from(map.ticks_to_samples(b).get())?;
+        ensure!(
+            job.first <= left && left < right && right <= job.end,
+            "Invalid rehearsal context"
+        );
+        job.fades = edges::spans(
+            job.end - job.first,
+            job.snapshot.rate,
+            [left - job.first, job.end - right],
+        );
+        Ok(job)
     }
 
     fn window(
@@ -132,6 +145,7 @@ impl Job {
         let plan = ctl.audio.plan.generation();
         let snapshot = ctl.wav_snapshot();
         Ok(Self {
+            fades: edges::spans(length, snapshot.rate, [0, 0]),
             snapshot,
             first,
             end,
@@ -145,6 +159,7 @@ impl Job {
     fn render(self, mut boundary: impl FnMut(usize)) -> Result<Cue> {
         let Self {
             snapshot,
+            fades,
             first,
             end,
             plan,
@@ -188,7 +203,7 @@ impl Job {
             "Incomplete audition"
         );
         if matches!(cut, edges::Cut::Taper) {
-            edges::taper(&mut samples, rate);
+            edges::apply(&mut samples, fades);
         }
         cancel.flush()?;
         Ok(Cue {
