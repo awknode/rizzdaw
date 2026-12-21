@@ -75,6 +75,7 @@ pub enum BrowserImportPoll {
 
 pub(super) struct BrowserImport {
     rx: mpsc::Receiver<Result<PreparedImport, String>>,
+    revision: u64,
     track: Option<TrackId>,
     new_track: TrackId,
     clip: ClipId,
@@ -217,6 +218,7 @@ impl DocumentController {
             .context("starting browser import worker")?;
         self.browser_import = Some(BrowserImport {
             rx,
+            revision: self.document_revision(),
             track,
             new_track,
             clip,
@@ -277,6 +279,13 @@ impl DocumentController {
         prepared: PreparedImport,
     ) -> Result<BrowserImportDone, String> {
         (|| -> Result<BrowserImportDone> {
+            // Drag/drop and browser rows do not own a Ctrl+I path entry.
+            // A late decode must not close a new gesture or erase Redo after
+            // Undo, even when the original track is still a valid target.
+            ensure!(
+                self.document_revision() == pending.revision && !self.undo_stack().in_gesture(),
+                "Project changed while importing · finish edits and retry the import"
+            );
             let created_track = pending.track.is_none();
             let track = pending.track.unwrap_or(pending.new_track);
             let mut staged = if created_track {
@@ -359,7 +368,6 @@ impl DocumentController {
             self.warnings
                 .extend(prepared.output.warnings.iter().map(ToString::to_string));
             self.import_remaining = remaining;
-            self.history.end_gesture();
             self.history.push("Import audio", next);
             Ok(BrowserImportDone {
                 clip: pending.clip,
@@ -431,6 +439,44 @@ mod tests {
         assert!(ctl.project().media().is_empty());
         drop(ctl);
         let _ = std::fs::remove_dir_all(base);
+        Ok(())
+    }
+
+    #[test]
+    fn late_browser_import_cannot_destroy_redo_on_a_surviving_track() -> Result<()> {
+        let base = std::env::temp_dir().join(format!("rune-import-undo-{}", TrackId::new()));
+        std::fs::create_dir(&base)?;
+        let path = DocumentController::create(&base.join("Session.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.project().tracks()[0].id();
+        ctl.set_pan(id, 0.5)?;
+        let panned = ctl.project().clone();
+        let wav = base.join("take.wav");
+        write_import_wav(&wav, 4_800);
+        ctl.start_browser_import(&wav, Some(id), 0, None)?;
+        // Only poll publishes. Undo therefore always precedes publication,
+        // regardless of whether decoding is already complete.
+        assert!(ctl.undo()?);
+        let before = ctl.project().clone();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match ctl.poll_browser_import() {
+                BrowserImportPoll::Finished(Err(e)) => {
+                    assert!(e.contains("Project changed"), "{e}");
+                    break;
+                }
+                BrowserImportPoll::Running => {
+                    ensure!(std::time::Instant::now() < deadline, "import timed out");
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                _ => anyhow::bail!("expected stale import refusal"),
+            }
+        }
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(ctl.project().media().is_empty());
+        assert!(ctl.redo()? && Arc::ptr_eq(&panned, ctl.project()));
+        drop(ctl);
+        std::fs::remove_dir_all(base)?;
         Ok(())
     }
 
