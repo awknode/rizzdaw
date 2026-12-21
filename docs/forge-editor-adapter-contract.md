@@ -695,6 +695,10 @@ Polyphony is a canonical integer lane. Upper/lower stepper zones step exactly
 one count, a center click focuses, a rapid center double-click resets, and
 transactional exact entry uses the shared integer parser with the same
 nonmutating-invalid/retry and cancellation semantics as other exact input.
+Starting from the same explicit nondefault state, rapid center double-click
+reset and exact entry of the canonical default must produce byte-identical
+session state and the same single `restartComponent(kParamValuesChanged)`
+host notification; neither structural path is a host parameter gesture.
 Glide time reuses the existing host-backed scalar and stable host parameter
 ID; the other five lanes are local structural patch edits with no new host
 parameter IDs or automation gestures. Compact widths wrap the section instead

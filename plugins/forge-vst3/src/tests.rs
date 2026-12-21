@@ -20555,6 +20555,162 @@ fn editor_long_patch_name_scale_resize_preserves_state_and_normalized_display() 
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct ResetTextTraceValidation {
+    reset_trace_exact: bool,
+    text_trace_exact: bool,
+    traces_identical: bool,
+    final_state_bytes_exact: bool,
+    restored_modified_state_exact: bool,
+    host_parameter_events_absent: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    reset_trace: Vec<(u8, ParamID, f64)>,
+    text_trace: Vec<(u8, ParamID, f64)>,
+}
+
+#[cfg(target_os = "linux")]
+fn validate_reset_text_entry_host_trace() -> ResetTextTraceValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let mut patch_value: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+        patch_value["set"]["polyphony"] = serde_json::json!(17);
+        let patch = patch_value.to_string();
+        let params = patch_parameters(&patch);
+        let modified_state = encode_session_state(&patch, params, RecipeStateClass::Exact)
+            .unwrap()
+            .into_bytes();
+
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        assert_eq!(restore_state_bytes(&rig.component, &modified_state), kResultOk);
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let click = |point: rizz_vm::forge::control::LogicalPoint, modifiers: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: modifiers,
+            });
+        };
+        click(view.test_voice_geometry().page_button, 0);
+        view.test_process_visual_timer();
+        let geometry = view.test_voice_geometry();
+        let integer = geometry.integer_bounds;
+        assert!(integer.width > 0. && integer.height > 0.);
+        let integer_center = rizz_vm::forge::control::LogicalPoint::new(
+            integer.x + integer.width / 2.,
+            integer.y + integer.height * 0.5,
+        );
+
+        rig.recorder.0.borrow_mut().clear();
+        click(integer_center, 0);
+        click(integer_center, 0);
+        let reset_trace = rig.recorder.0.borrow().clone();
+        let reset_saved = save_state_bytes(&rig.component);
+
+        assert_eq!(restore_state_bytes(&rig.component, &modified_state), kResultOk);
+        view.test_process_visual_timer();
+        let restored_modified_state_exact = save_state_bytes(&rig.component) == modified_state;
+        rig.recorder.0.borrow_mut().clear();
+        click(geometry.exact_readout_bounds.center(), 4);
+        assert_eq!(view.test_exact_entry_state().unwrap().0, 172);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+            kResultOk
+        );
+        for _ in 0..24 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+                kResultOk
+            );
+        }
+        for character in "32".chars() {
+            assert_eq!(
+                view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                kResultOk
+            );
+        }
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        let text_trace = rig.recorder.0.borrow().clone();
+        let text_saved = save_state_bytes(&rig.component);
+
+        let structural_restart_exact = |trace: &[(u8, ParamID, f64)]| {
+            trace.len() == 1 && trace[0].0 == 3 && trace[0].1 == 0 && trace[0].2 == 4.
+        };
+        let host_parameter_event_count = reset_trace
+            .iter()
+            .chain(text_trace.iter())
+            .filter(|(kind, _, _)| *kind != 3)
+            .count();
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let validation = ResetTextTraceValidation {
+            reset_trace_exact: structural_restart_exact(&reset_trace),
+            text_trace_exact: structural_restart_exact(&text_trace),
+            traces_identical: reset_trace == text_trace,
+            final_state_bytes_exact: reset_saved == text_saved,
+            restored_modified_state_exact,
+            host_parameter_events_absent: host_parameter_event_count == 0,
+            automation_ids_unchanged_exact: PARAM_IDS == exact_automation_ids
+                && edit.getParameterCount() == PARAM_COUNT as i32,
+            host_parameter_event_count,
+            reset_trace,
+            text_trace,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_double_click_reset_and_text_entry_host_traces_match() {
+    let validation = validate_reset_text_entry_host_trace();
+    assert!(
+        validation.reset_trace_exact
+            && validation.text_trace_exact
+            && validation.traces_identical
+            && validation.final_state_bytes_exact
+            && validation.restored_modified_state_exact
+            && validation.host_parameter_events_absent
+            && validation.automation_ids_unchanged_exact,
+        "double-click reset vs text-entry trace validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn editor_zero_width_resize_and_repeated_scale_changes_keep_last_valid_bounds_visible() {
     let validation = validate_zero_width_scale_resize_bounds();
@@ -21727,6 +21883,44 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && long_patch_name.state_bytes_exact_after_resize
                 && long_patch_name.automation_ids_unchanged_exact
                 && long_patch_name.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
+        let reset_text_trace = validate_reset_text_entry_host_trace();
+        let reset_text_trace_passed = reset_text_trace.reset_trace_exact
+            && reset_text_trace.text_trace_exact
+            && reset_text_trace.traces_identical
+            && reset_text_trace.final_state_bytes_exact
+            && reset_text_trace.restored_modified_state_exact
+            && reset_text_trace.host_parameter_events_absent
+            && reset_text_trace.automation_ids_unchanged_exact;
+        assert!(
+            reset_text_trace_passed,
+            "report reset/text-entry trace comparison failed: {reset_text_trace:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "double_click_reset_text_entry_host_trace",
+            "queue_item": "PL-TRACE-82",
+            "input_pin": "c4399b3f339c0f1afb3e3800f036c222e4f2f160",
+            "input_dependency": "Validate duplicate portable preset file identity",
+            "reset_trace_exact": reset_text_trace.reset_trace_exact,
+            "text_trace_exact": reset_text_trace.text_trace_exact,
+            "traces_identical": reset_text_trace.traces_identical,
+            "final_state_bytes_exact": reset_text_trace.final_state_bytes_exact,
+            "restored_modified_state_exact": reset_text_trace.restored_modified_state_exact,
+            "host_parameter_events_absent": reset_text_trace.host_parameter_events_absent,
+            "automation_ids_unchanged_exact": reset_text_trace.automation_ids_unchanged_exact,
+            "host_parameter_event_count": reset_text_trace.host_parameter_event_count,
+            "reset_trace": reset_text_trace.reset_trace,
+            "text_trace": reset_text_trace.text_trace,
+            "fixtures": {
+                "lane": "Voice polyphony structural integer lane",
+                "opening_state": "explicit polyphony 17 restored byte-exactly before each input path",
+                "target": "canonical default polyphony 32"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "offline actual native VST3 editor comparison: rapid center double-click reset and transactional exact text entry on the same structural integer lane both restore the canonical default, produce byte-identical final session state and emit exactly the same one-event restartComponent(kParamValuesChanged) host trace; because the lane has no host automation ID, begin/perform/end parameter gestures are exactly zero in both paths and the append-only 14-ID table is unchanged",
+            "passed": reset_text_trace_passed,
             "max_abs_difference": 0.0
         }));
     }

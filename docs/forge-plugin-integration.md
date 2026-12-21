@@ -602,6 +602,13 @@ Implemented and covered by the embedded host harness:
   oscillator detune has no host-backed automation ID. Sparse cancellation,
   byte-identical host state replacement staleness, state reload and the
   append-only 14-ID automation table are machine-validated;
+- structural reset/text-entry trace comparison: from byte-identical explicit
+  `polyphony=17` state, a rapid center double-click on the Voice polyphony
+  integer lane and transactional exact entry of `32` both restore the canonical
+  default, resave byte-identical session state and emit exactly the same
+  one-event `restartComponent(kParamValuesChanged)` host trace. Both paths are
+  structural, so measured host begin/perform/end parameter gestures remain zero
+  and the append-only 14-ID automation table is unchanged;
 - exact free-LFO period entry: the enabled continuous LFO rotaries expose the
   same adapter-owned exact-entry overlay as other canonical scalars through a
   host-reserved Control/Command readout click or unmodified Enter while
