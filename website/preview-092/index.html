@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>RizzDAW 0.9.2 preview · Make a beat with Forge</title>
+  <link rel="icon" href="../mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="preview.css">
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap bar">
+    <a class="brand" href="#top"><img src="../mark.svg" width="36" height="36" alt="">RizzDAW</a>
+    <nav aria-label="Main">
+      <a href="#forge">Forge demo</a>
+      <a href="#features">Features</a>
+      <a href="#windows">Windows setup</a>
+      <a href="tutorial.html">Tutorial <span aria-hidden="true">→</span></a>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="hero">
+      <div class="wrap">
+        <p class="label">0.9.2 preview · For review only</p>
+        <h1>One note.<br><span>Three pulses.</span></h1>
+        <p class="intro">RizzDAW is a free, open-source music workstation. Turn a held note into a bass rhythm with Forge, build a track around it and export a stereo WAV.</p>
+        <div class="actions">
+          <a class="button" href="#forge">Try the Forge demo <span aria-hidden="true">↓</span></a>
+          <a class="button secondary" href="tutorial.html">Open the tutorial</a>
+        </div>
+        <p class="note">Windows x64 · <a href="#windows">Package verification pending</a></p>
+      </div>
+    </div>
+
+    <section id="forge" class="wrap split" aria-labelledby="forge-title">
+      <div>
+        <p class="label">01 / In Studio</p>
+        <h2 id="forge-title">Make the filter sing in triplets</h2>
+        <p>Start at low volume. Listen for the filter opening and closing three times per quarter note, even though you only played one note.</p>
+        <figure>
+          <svg viewBox="0 0 324 86" aria-hidden="true" fill="none" stroke="currentColor">
+            <path d="M3 3v80m106-80v80M215 3v80M321 3v80" stroke-dasharray="3 4" opacity=".6"/>
+            <path d="M3 77c26 0 27-68 53-68s27 68 53 68 27-68 53-68 27 68 53 68 27-68 53-68 27 68 53 68" stroke-width="4" stroke-linecap="round"/>
+          </svg>
+          <figcaption>Rhythm guide · 1 beat / 3 sweeps</figcaption>
+        </figure>
+      </div>
+      <div>
+        <ol class="steps">
+          <li><h3>Hold a note</h3>Follow the <a href="tutorial.html#bass">bass lesson</a> in a scratch project. In <strong>View → MIDI notes</strong>, drag a C2 across four beats on the first empty bar.</li>
+          <li><h3>Audition the patch</h3>Choose <strong>View → Browser → Forge</strong>. Search for <strong>Wobble 1/8T</strong>. Click once to preview it.</li>
+          <li><h3>Play your part</h3>Double-click the preset to assign it to the selected MIDI track. Return to Arrange, press Home, then Space. Tap the beat and count “one-trip-let, two-trip-let.”</li>
+          <li><h3>Hear what the patch changes</h3>Stop. Replace the instrument with <strong>Bowline</strong>. Play from the same point, then Undo and replay. Check that the written note stays in place while the tone changes.</li>
+        </ol>
+        <details>
+          <summary>Why did the same note sound different?</summary>
+          <p>The oscillator supplies the raw tone. The filter changes how bright that tone sounds. A tempo-synced low-frequency oscillator moves the filter, producing a rhythm inside the held note. It adds no new notes to the score.</p>
+        </details>
+        <details>
+          <summary>Try the rhythm in a full arrangement</summary>
+          <p>Use the <a href="tutorial.html">Paper Satellites tutorial</a> to write eight bars with bass, pad, flute and drums. Save a separate session before substituting the wobble bass. Compare it against the original bass and decide which leaves more room for the flute.</p>
+        </details>
+      </div>
+    </section>
+
+    <section id="features" class="wrap" aria-labelledby="features-title">
+      <p class="label">02 / Feature matrix</p>
+      <h2 id="features-title">From first take to final mix</h2>
+      <table>
+        <caption>Studio workflows and limits. See the <a href="#evidence">test history</a> for version coverage.</caption>
+        <thead><tr><th scope="col">Workflow</th><th scope="col">Try it</th><th scope="col">Keep in mind</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Forge synth</th><td>Preview sounds, edit oscillator position, envelopes and filter settings, then save a user preset.</td><td>Direct MIDI tracks retain their written notes when you replace the sound. Keep the project’s referenced media.</td></tr>
+          <tr><th scope="row">Piano Roll</th><td>Draw notes, stamp chords, invert a voicing, shape its velocity and rehearse a selection.</td><td>Check the playable edges before pasting across clips. A note shortened at a boundary still counts as one note.</td></tr>
+          <tr><th scope="row">Drum Rack</th><td>Write kick, clap and hat patterns on the step grid. Change the last bar to lead into the next section.</td><td>Keep earlier media generations with your backups.</td></tr>
+          <tr><th scope="row">Arrange &amp; record</th><td>Combine MIDI phrases, drum patterns and audio clips. Record consecutive takes and compare passes.</td><td>Check input timing on your device before recording a whole song. Keep source recordings with the project.</td></tr>
+          <tr><th scope="row">Automation</th><td>Draw points to open a filter over several bars or move a melody across the stereo field.</td><td>Check the start and end of copied ranges on playback.</td></tr>
+          <tr><th scope="row">Mixer</th><td>Balance faders, adjust pan, solo tracks and compare effects with bypass.</td><td>Check the master peak after every level change, including master volume.</td></tr>
+          <tr><th scope="row">Save &amp; recover</th><td>Save a native project, close it and reopen it. Review any recovery offer before making further changes.</td><td>Use a copy when moving projects between versions. Keep all original recordings and sounds.</td></tr>
+          <tr><th scope="row">Export</th><td>Choose <strong>File → Export / output… → Mix + stems</strong> to write a master and aligned track WAVs.</td><td>Use native devices for this workflow. External plugin slots block stem delivery. Leave room for tails.</td></tr>
+        </tbody>
+      </table>
+      <h3>0.9.2 release notes · under review</h3>
+      <p>The preview adds rehearsal-loop editing and sample-aware split choices. Generated track names follow preset changes until you confirm a name. Ctrl+I offers an in-app path on Linux. Source diagnostics distinguish live MIDI from fixed audio.</p>
+      <p class="note">Pending: final Studio screenshots, full-length production results and device performance. Existing song demos are separate from this Forge exercise.</p>
+    </section>
+
+    <section id="windows" class="wrap split" aria-labelledby="windows-title">
+      <div>
+        <p class="label">03 / Windows setup</p>
+        <h2 id="windows-title">Before you launch</h2>
+        <p>Desktop requirements from the verified 0.9.0 release:</p>
+        <ul>
+          <li>Windows 10 or 11, x64</li>
+          <li>A standard WASAPI audio device</li>
+          <li>A working GPU driver</li>
+        </ul>
+        <p><strong>1920×1080 recommended minimum</strong> for the Studio workspace. This is a display recommendation, not an enforced cutoff.</p>
+      </div>
+      <div>
+        <aside><strong>0.9.2 download pending</strong><p>The final package, filename, size, checksum, signing status and Windows validation are still to be confirmed. This preview has no download.</p></aside>
+        <h3>Portable ZIP setup · 0.9.0 reference</h3>
+        <ol>
+          <li>Use the official release ZIP and its matching <code>SHA256SUMS.txt</code>. In PowerShell, replace the example filename with the actual ZIP name:
+            <code class="command">certutil -hashfile "package.zip" SHA256</code>
+            Compare the entire hash. If it differs, stop.</li>
+          <li>Extract the whole ZIP into a fresh writable folder. The 0.9.0 package needs no installer or administrator rights.</li>
+          <li>Run <code>rizzdaw.exe</code> from the extracted folder. Keep <code>rizzdaw-cli.exe</code> beside it for plugin scanning and WAV export. The unsigned 0.9.0 release may trigger SmartScreen.</li>
+        </ol>
+        <p>The 0.9.0 app cannot edit Forge patches. Use a Forge-enabled build for the demo above.</p>
+      </div>
+    </section>
+
+    <section id="evidence" class="wrap split" aria-labelledby="evidence-title">
+      <div>
+        <p class="label">04 / Test history</p>
+        <h2 id="evidence-title">What’s been checked?</h2>
+      </div>
+      <div>
+        <h3>Forge · Linux preset tests</h3>
+        <p>In test report T-282, all 128 presets produced audible, unclipped one-bar renders at C1, C3 and C5 at 140 BPM. On A3, Wobble 1/8T measured 7.00 Hz at 140 BPM and 7.50 Hz at 150 BPM. These are offline measurements, not a live CPU benchmark.</p>
+        <h3>Studio · Earlier Windows releases</h3>
+        <p>The 0.8.3 production test covered plugin state, freeze, bounce and stereo export. The 0.9.0 core checks ran on Windows 11 x64 with built-in WASAPI devices. Neither report certifies 0.9.2, every plugin or your interface.</p>
+        <a href="tutorial.html">Continue to the tutorial <span aria-hidden="true">→</span></a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap bar"><span>RizzDAW · 0.9.2 review preview</span><a href="#top">Back to top ↑</a></footer>
+</body>
+</html>
