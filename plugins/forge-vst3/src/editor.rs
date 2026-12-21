@@ -15,7 +15,7 @@ use rizz_vm::forge::{
         FACTORY_BROWSER_SPACING, FactoryBrowserFrame, FactoryBrowserItem, PresetBrowser,
         factory_browser_frame, factory_browser_view, scoped_factory_metadata_query,
     },
-    compare::{DRAFT_COMPARE_LABEL, DraftCompare, DraftComparePhase, PatchDiffState},
+    compare::{DRAFT_COMPARE_LABEL, DraftCompare, DraftComparePhase},
     control::{
         LogicalPoint, LogicalRect, ROTARY_HOST_BACKED_KEYS, RotaryControlLayout,
         RotaryControlPaint, RotaryControlText, RotaryPlayableFlowLayout, ScalarGestureVisualState,
@@ -14147,7 +14147,7 @@ impl EditorView {
             LogicalRect::new(0., 0., 800., 16.),
         )?;
         Some((
-            view.state == PatchDiffState::Clean,
+            view.state == rizz_vm::forge::compare::PatchDiffState::Clean,
             view.total_edits,
             view.matched_edits,
             view.groups.len(),
