@@ -717,6 +717,41 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let preset_genre = match vectors::validate_preset_genre_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let output_level = match vectors::validate_output_level_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let key_follow = match vectors::validate_key_follow_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let matrix_clear = match vectors::validate_matrix_clear_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let env_velocity2 = match vectors::validate_env_velocity2_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -911,6 +946,11 @@ fn main() {
             "glide_mode": glide_mode,
             "unison_detune": unison_detune,
             "step_edit": step_edit,
+            "preset_genre": preset_genre,
+            "output_level": output_level,
+            "key_follow": key_follow,
+            "matrix_clear": matrix_clear,
+            "env_velocity2": env_velocity2,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

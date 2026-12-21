@@ -882,3 +882,53 @@ pub fn preset_color_view(preset: &Preset, bounds: super::control::LogicalRect) -
         bounds,
     }
 }
+
+/// Host-neutral factory genre and character metadata presentation.
+/// Canonical factory metadata carries genre and character strings for all
+/// 128 factory presets; custom presets have neither and presentation must
+/// disclose that rather than inventing classification.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PresetGenreView {
+    pub preset: String,
+    pub genre: Option<String>,
+    pub character: Option<String>,
+    /// True for custom presets: no canonical metadata exists.
+    pub metadata_absent: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only genre/character presentation exact per canonical metadata.
+pub fn preset_genre_view(preset: &Preset, bounds: super::control::LogicalRect) -> PresetGenreView {
+    let factory = rizz_dsp::forge::presets::find(&preset.name);
+    let genre = factory.map(|factory| factory.genre.to_owned());
+    let character = factory.map(|factory| factory.character.to_owned());
+    let metadata_absent = factory.is_none();
+    let text = match (&genre, &character) {
+        (Some(genre), Some(character)) => format!("{} · {genre} · {character}", preset.name),
+        _ => format!("{} · no genre metadata", preset.name),
+    };
+    let accessibility_text = if metadata_absent {
+        format!(
+            "{} is a custom preset: no canonical genre or character metadata exists, and none should be invented.",
+            preset.name
+        )
+    } else {
+        format!(
+            "{} is a {} preset with {} character, exactly as the canonical factory metadata states.",
+            preset.name,
+            genre.clone().unwrap_or_default(),
+            character.clone().unwrap_or_default()
+        )
+    };
+    PresetGenreView {
+        preset: preset.name.clone(),
+        genre,
+        character,
+        metadata_absent,
+        text,
+        accessibility_text,
+        bounds,
+    }
+}

@@ -1380,3 +1380,63 @@ pub fn unison_spread_view(
         bounds,
     })
 }
+
+/// Host-neutral level readout exact in percent and dB. Canonical levels
+/// are linear amplitudes in 0..1; percent is exact and dB is
+/// `20·log10(level)` with silence at exactly zero disclosed rather than
+/// negative infinity.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LevelReadoutView {
+    pub key: String,
+    pub level: f64,
+    pub percent_text: String,
+    /// Exact dB when nonzero; None at exactly zero (silence).
+    pub db: Option<f64>,
+    pub db_text: String,
+    /// True at exactly zero: the source is silent.
+    pub silent: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only level readout exact per canonical amplitude.
+pub fn level_readout_view(
+    draft: &Draft,
+    key: &str,
+    bounds: super::control::LogicalRect,
+) -> Result<LevelReadoutView, String> {
+    let control = super::control::ScalarControl::bind(draft, key)
+        .ok_or_else(|| format!("unknown level key {key}"))?;
+    let level = control.plain().ok_or("missing canonical conversion")?;
+    let silent = level == 0.;
+    let percent_text = format!("{:.1}%", level * 100.);
+    let db = if silent {
+        None
+    } else {
+        Some(20. * level.log10())
+    };
+    let db_text = match db {
+        Some(db) => super::control::precision_label(db, 1),
+        None => "silent".to_owned(),
+    };
+    let text = format!("{key} · {percent_text}");
+    let accessibility_text = if silent {
+        format!("{key} is exactly zero: complete silence, no finite dB value exists.")
+    } else {
+        format!(
+            "{key} reads exactly {percent_text}, {db_text} dB relative to full scale; unity is exactly 0 dB."
+        )
+    };
+    Ok(LevelReadoutView {
+        key: key.to_owned(),
+        level,
+        percent_text,
+        db,
+        db_text,
+        silent,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

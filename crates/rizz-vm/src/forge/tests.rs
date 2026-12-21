@@ -4734,6 +4734,25 @@ fn glide_mode_zero_time_off() {
 }
 
 #[test]
+fn level_readout_zero_is_silent() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::oscillator::level_readout_view;
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    draft.set_plain("osc1.level", 0.).expect("set");
+    let view = level_readout_view(&draft, "osc1.level", LogicalRect::default()).expect("view");
+    assert!(view.silent);
+    assert_eq!(view.db, None);
+}
+
+#[test]
+fn key_track_anchor_exact() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::matrix_inspection::key_track_view;
+    assert_eq!(key_track_view(48, LogicalRect::default()).normalized, 0.);
+    assert_eq!(key_track_view(127, LogicalRect::default()).normalized, 1.);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

@@ -1094,3 +1094,42 @@ pub fn matrix_source_visibility_view(
         bounds,
     })
 }
+
+/// Host-neutral key-track readout. Canonical DSP normalizes the key
+/// source as `(key - 48) / 79`: exactly zero at key 48, exactly 1.0 at
+/// key 127, negative below 48. The per-octave slope is exactly 12/79 of
+/// the normalized range; depth multiplies this before reaching the
+/// destination in its own units. Presentation states the normalization
+/// exactly rather than claiming a semitone-per-semitone response the
+/// normalization does not provide.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KeyTrackView {
+    /// MIDI key number.
+    pub key: u8,
+    /// Exact normalized key source value `(key - 48) / 79`.
+    pub normalized: f64,
+    /// Exact per-octave slope in normalized units: 12/79.
+    pub per_octave_slope: f64,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only key-track normalization exact per canonical DSP.
+pub fn key_track_view(key: u8, bounds: super::control::LogicalRect) -> KeyTrackView {
+    let normalized = (f64::from(key) - 48.) / 79.;
+    let per_octave_slope = 12. / 79.;
+    let normalized_text = super::control::precision_label(normalized, 4);
+    let text = format!("key {key} track · {normalized_text}");
+    let accessibility_text = format!(
+        "Key {key} normalizes to exactly {normalized_text}: zero at key 48, unity at key 127, a slope of exactly 12/79 per octave. Matrix depth scales this before the destination, so the audible response depends on the destination's own units."
+    );
+    KeyTrackView {
+        key,
+        normalized,
+        per_octave_slope,
+        text,
+        accessibility_text,
+        bounds,
+    }
+}
