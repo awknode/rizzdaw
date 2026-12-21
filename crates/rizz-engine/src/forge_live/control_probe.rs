@@ -72,6 +72,8 @@ enum Trial {
     Triplet,
     StaticTriplet,
     Ensemble,
+    Expression,
+    ExpressiveBand,
     Swell,
     Census,
 }
@@ -192,7 +194,8 @@ struct Part {
 }
 
 impl Part {
-    fn new(control: &mut ControlState, i: usize, ensemble: bool) -> Self {
+    fn new(control: &mut ControlState, i: usize, trial: Trial, side: usize) -> Self {
+        let ensemble = matches!(trial, Trial::Ensemble | Trial::ExpressiveBand);
         let name = if ensemble {
             [
                 "Pine Resin",
@@ -209,13 +212,40 @@ impl Part {
         } else {
             "Soft Focus"
         };
-        let patch = presets::find(name).unwrap().patch_json();
+        let mut patch = presets::find(name).unwrap().patch_json();
+        let expression =
+            matches!(trial, Trial::Expression | Trial::ExpressiveBand) && (!ensemble || i < 2);
+        if expression {
+            let mut value: serde_json::Value = serde_json::from_str(&patch).unwrap();
+            // Stock pads have no expression routes. Include both direct and
+            // via expression; every other pad keeps a local velocity via.
+            value["route"] = serde_json::json!([
+                {"slot":1,"source":"wheel","via":"pressure","dest":"filter1.cutoff","depth":0.27},
+                {"slot":2,"source":"bend","dest":"filter1.cutoff","depth":-0.12},
+                {"slot":3,"source":"pressure","dest":"osc1.pos","depth":0.19},
+                {"slot":4,"source":"wheel","via":if i.is_multiple_of(2) { "bend" } else { "velocity" },"dest":"osc1.level","depth":-0.21}
+            ]);
+            patch = value.to_string();
+        }
+        let mut generation = control
+            .prepare_generation(&patch, patch_parameters(&patch))
+            .unwrap();
+        if expression {
+            let local = generation
+                .render
+                .node
+                .as_mut()
+                .unwrap()
+                .probe_expression(side == 1);
+            assert_eq!(
+                [local[0], local[2], local[4]],
+                [side == 0, side == 0, side == 0 || !i.is_multiple_of(2)]
+            );
+        }
         Self {
             instrument: ensemble.then_some(i),
             work: Default::default(),
-            generation: control
-                .prepare_generation(&patch, patch_parameters(&patch))
-                .unwrap(),
+            generation,
             root: if ensemble {
                 [48, 60, 36, 60, 72, 48, 67, 60][i]
             } else {
@@ -403,14 +433,25 @@ impl Part {
 }
 
 fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Trial) {
+    compare_ordered(parts, blocks, dense, irregular, trial, false);
+}
+
+fn compare_ordered(
+    parts: usize,
+    blocks: usize,
+    dense: bool,
+    irregular: bool,
+    trial: Trial,
+    reverse: bool,
+) {
     let mut control = ControlState::new(Arc::new(ParameterBank::new(array::from_fn(
         default_normalized,
     ))));
     control.sample_rate = 48_000;
     control.maxblock = N;
-    let mut pair = array::from_fn::<_, 2, _>(|_| {
+    let mut pair = array::from_fn::<_, 2, _>(|side| {
         (0..parts)
-            .map(|i| Part::new(&mut control, i, trial == Trial::Ensemble))
+            .map(|i| Part::new(&mut control, i, trial, side))
             .collect::<Vec<_>>()
     });
     let mut times = [Vec::with_capacity(blocks), Vec::with_capacity(blocks)];
@@ -423,13 +464,14 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
         } else {
             N
         };
-        for side in [block % 2, 1 - block % 2] {
+        let first = (block % 2) ^ usize::from(reverse);
+        for side in [first, 1 - first] {
             for (i, part) in pair[side].iter_mut().enumerate() {
                 // A host edit without a queue must refresh on the first frame.
                 if irregular && block == 7 {
                     part.generation.params.values[2].store(0.125f64.to_bits(), Relaxed);
                 }
-                let moving = if trial == Trial::Ensemble {
+                let moving = if matches!(trial, Trial::Ensemble | Trial::ExpressiveBand) {
                     i == 4 || i == 1
                 } else if irregular {
                     block.is_multiple_of(3)
@@ -447,7 +489,15 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
             }
             // Timed comparisons isolate only the new delta. Irregular runs
             // additionally check the combined path against unmodified PCM.
-            let mode = if side == 1 {
+            let mode = if matches!(trial, Trial::Expression | Trial::ExpressiveBand) {
+                // Both sides use the very same rendering code, including
+                // carrier and triplet. Change only the prepared route mask.
+                if irregular && side == 0 {
+                    None
+                } else {
+                    Some(Trial::Triplet)
+                }
+            } else if side == 1 {
                 Some(trial)
             } else if !irregular
                 && matches!(
@@ -528,7 +578,11 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
     if !irregular {
         if matches!(
             trial,
-            Trial::Triplet | Trial::StaticTriplet | Trial::Ensemble
+            Trial::Triplet
+                | Trial::StaticTriplet
+                | Trial::Ensemble
+                | Trial::Expression
+                | Trial::ExpressiveBand
         ) {
             assert_eq!(times[0].len(), 1125);
             for (a, b) in pair[0].iter().zip(&pair[1]) {
@@ -539,9 +593,21 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
                 .zip(&times[1])
                 .map(|(&a, &b)| a as i128 - b as i128)
                 .collect();
+            for first in [0, 1] {
+                // The first timed block follows ceil(48000/256) warmups.
+                let parity = first ^ usize::from(reverse) ^ (48_000usize.div_ceil(N) % 2);
+                let mut group: Vec<_> = deltas.iter().skip(parity).step_by(2).copied().collect();
+                group.sort_unstable();
+                println!(
+                    "{trial:?} reverse={reverse} first={first} n={} median_saved_us={:.2} faster={}",
+                    group.len(),
+                    group[group.len() / 2] as f64 / 1e3,
+                    group.iter().filter(|&&d| d > 0).count()
+                );
+            }
             deltas.sort_unstable();
             println!(
-                "{trial:?} dense={dense} baseline=carrier trial=carrier+triplet paired_median_saved_us={:.2} faster={}",
+                "{trial:?} dense={dense} reverse={reverse} paired_median_saved_us={:.2} faster={}",
                 deltas[deltas.len() / 2] as f64 / 1e3,
                 deltas.iter().filter(|&&d| d > 0).count()
             );
@@ -611,6 +677,26 @@ fn paired_control_service_time() {
             false,
             Trial::Controls,
         );
+    }
+}
+
+#[test]
+fn expression_pair_irregular_stereo_and_local_via() {
+    compare(2, 560, true, true, Trial::Expression);
+    compare(8, 560, true, true, Trial::ExpressiveBand);
+}
+
+#[test]
+#[ignore = "serialized paired expression and reversed-order triplet comparison"]
+fn expression_pair_service() {
+    let blocks = 48_000usize.div_ceil(N) + 1125;
+    // Same unmodified bend score as 8d148995, opposite first arm. Do not
+    // subtract timings from independent runs to infer code savings.
+    compare_ordered(8, blocks, false, false, Trial::Triplet, true);
+    for reverse in [false, true] {
+        for trial in [Trial::Expression, Trial::ExpressiveBand] {
+            compare_ordered(8, blocks, true, false, trial, reverse);
+        }
     }
 }
 

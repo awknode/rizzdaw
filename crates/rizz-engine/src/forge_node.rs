@@ -519,7 +519,7 @@ struct Dependencies {
 impl Dependencies {
     // Called only after source and destination validation. A local via
     // makes the entire sum local: never regroup routes across a clamp.
-    fn compile(patch: &Patch) -> Self {
+    fn compile<const SHARE_EXPRESSION: bool>(patch: &Patch) -> Self {
         let mut used = Self::default();
         if patch.filter_enabled == [true, false] {
             used.low = PreparedLow::prepare(patch.filters[0]);
@@ -556,6 +556,7 @@ impl Dependencies {
                         true
                     }
                     Source::Macro(_) | Source::Constant => false,
+                    Source::Wheel | Source::Pressure | Source::Bend => !SHARE_EXPRESSION,
                     _ => true,
                 };
             }
@@ -589,6 +590,17 @@ pub struct ForgeNode {
 }
 
 impl ForgeNode {
+    /// Probe only: expression comes from the same ControlFrame for every
+    /// voice. The complete ordered sum stays local if any route or via is
+    /// voice-dependent. Each voice still advances its own smoothing ramp.
+    #[cfg(test)]
+    pub(crate) fn probe_expression(&mut self, enable: bool) -> [bool; CONTROLS] {
+        if enable {
+            self.dependencies = Dependencies::compile::<true>(&self.patch);
+        }
+        self.dependencies.local
+    }
+
     /// Compile once off the audio thread. On error use the whole-track backing.
     pub fn prepare(
         map: ConstantTempoMap,
@@ -706,7 +718,7 @@ impl ForgeNode {
             invalid: 0,
         });
         Ok(Self {
-            dependencies: Dependencies::compile(&patch),
+            dependencies: Dependencies::compile::<false>(&patch),
             patch,
             automation,
             map,
@@ -1264,6 +1276,12 @@ impl ForgeNode {
             let read = |s| match s {
                 Source::Lfo(n) => frame.shared[usize::from(n - 1)],
                 Source::Macro(n) => self.patch.macros[usize::from(n - 1)],
+                #[cfg(test)]
+                Source::Wheel => frame.performance[0],
+                #[cfg(test)]
+                Source::Bend => frame.performance[1],
+                #[cfg(test)]
+                Source::Pressure => frame.performance[2],
                 _ => 1.,
             };
             // Low bits first preserves slot order, including cancellation.
