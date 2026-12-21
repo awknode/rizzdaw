@@ -282,6 +282,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let matrix_slot = match vectors::validate_matrix_slot_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -413,6 +420,7 @@ fn main() {
             "empty_browser": empty_browser,
             "envelope_endpoint": envelope_endpoint,
             "oscillator_position": oscillator_position,
+            "matrix_slot": matrix_slot,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

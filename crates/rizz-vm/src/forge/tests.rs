@@ -3910,6 +3910,29 @@ fn measure_precision_vectors_cover_sub_ms_near_zero_and_integration() {
 }
 
 #[test]
+fn matrix_slot_occupancy_distinct_states() {
+    use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
+    let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
+    let patch = json!({"version":1,"set":{"matrix.2.depth":0.5},"route":[
+        {"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.7},
+        {"slot":2,"source":"lfo2","dest":"osc1.pos","depth":0.6}
+    ]});
+    let draft = Draft::new(target(), patch).expect("draft");
+    let view = matrix_slot_occupancy_view(&draft, bounds);
+    assert_eq!(view.slots.len(), 16);
+    assert_eq!(
+        view.slots[0].enablement,
+        Some(MatrixSlotEnablement::Enabled)
+    );
+    assert_eq!(
+        view.slots[1].enablement,
+        Some(MatrixSlotEnablement::OverrideDisabled)
+    );
+    assert!(!view.slots[2].occupied);
+    assert_eq!(view.occupied_count, 2);
+}
+
+#[test]
 fn oscillator_position_exact_frames() {
     use crate::forge::oscillator::oscillator_position_view;
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

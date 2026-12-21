@@ -530,3 +530,140 @@ pub fn matrix_search_selection_return(view: &MatrixSearchView, slot: u64) -> Opt
         .find(|row| row.slot == slot)
         .map(|row| row.selection_identity.clone())
 }
+
+/// Enablement classification of one occupied matrix slot, distinct by cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatrixSlotEnablement {
+    /// Effective depth is nonzero: the route modulates.
+    Enabled,
+    /// The preset route depth itself is zero and no override exists.
+    DepthZero,
+    /// A `matrix.N.depth` override drives the effective depth to zero even
+    /// though the preset depth is nonzero.
+    OverrideDisabled,
+}
+
+/// Occupancy of one matrix slot in stable slot order. Free slots are
+/// explicit; occupied slots carry source/via/destination identity and exact
+/// enablement. Slots are never renumbered: slot identity is the patch slot.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixSlotOccupancy {
+    pub slot: u64,
+    pub occupied: bool,
+    pub source: Option<String>,
+    pub via: Option<String>,
+    pub destination: Option<String>,
+    pub preset_depth: Option<f64>,
+    pub effective_depth: Option<f64>,
+    pub enablement: Option<MatrixSlotEnablement>,
+    pub accessibility_text: String,
+}
+
+/// Slot-order occupancy summary across all 16 canonical matrix slots.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixSlotOccupancyView {
+    pub slots: Vec<MatrixSlotOccupancy>,
+    pub occupied_count: usize,
+    pub free_count: usize,
+    pub enabled_count: usize,
+    pub depth_zero_count: usize,
+    pub override_disabled_count: usize,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Build the occupancy summary. Read-only; never mutates the patch.
+pub fn matrix_slot_occupancy_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> MatrixSlotOccupancyView {
+    let mut slots = Vec::with_capacity(16);
+    for slot in 1..=16_u64 {
+        let row = draft
+            .routes()
+            .iter()
+            .find(|row| row["slot"].as_u64() == Some(slot));
+        if let Some(row) = row {
+            let preset_depth = row["depth"].as_f64().unwrap_or(0.);
+            let effective = super::compare::effective_route_depth(draft.patch(), row);
+            let enablement = if effective != 0. {
+                MatrixSlotEnablement::Enabled
+            } else if preset_depth != 0. {
+                MatrixSlotEnablement::OverrideDisabled
+            } else {
+                MatrixSlotEnablement::DepthZero
+            };
+            let source = row["source"].as_str().map(str::to_owned);
+            let via = row
+                .get("via")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned);
+            let destination = row["dest"].as_str().map(str::to_owned);
+            let state_text = match enablement {
+                MatrixSlotEnablement::Enabled => "enabled",
+                MatrixSlotEnablement::DepthZero => "depth zero",
+                MatrixSlotEnablement::OverrideDisabled => "override-disabled",
+            };
+            let accessibility_text = format!(
+                "Slot {slot}: occupied, {} to {}, {state_text}, effective depth {effective}.",
+                source.clone().unwrap_or_default(),
+                destination.clone().unwrap_or_default()
+            );
+            slots.push(MatrixSlotOccupancy {
+                slot,
+                occupied: true,
+                source,
+                via,
+                destination,
+                preset_depth: Some(preset_depth),
+                effective_depth: Some(effective),
+                enablement: Some(enablement),
+                accessibility_text,
+            });
+        } else {
+            slots.push(MatrixSlotOccupancy {
+                slot,
+                occupied: false,
+                source: None,
+                via: None,
+                destination: None,
+                preset_depth: None,
+                effective_depth: None,
+                enablement: None,
+                accessibility_text: format!("Slot {slot}: free."),
+            });
+        }
+    }
+    let occupied_count = slots.iter().filter(|slot| slot.occupied).count();
+    let enabled_count = slots
+        .iter()
+        .filter(|slot| slot.enablement == Some(MatrixSlotEnablement::Enabled))
+        .count();
+    let depth_zero_count = slots
+        .iter()
+        .filter(|slot| slot.enablement == Some(MatrixSlotEnablement::DepthZero))
+        .count();
+    let override_disabled_count = slots
+        .iter()
+        .filter(|slot| slot.enablement == Some(MatrixSlotEnablement::OverrideDisabled))
+        .count();
+    let text = format!(
+        "{occupied_count} occupied · {enabled_count} enabled · {depth_zero_count} depth-zero · {override_disabled_count} override-disabled · {} free",
+        16 - occupied_count
+    );
+    MatrixSlotOccupancyView {
+        slots,
+        occupied_count,
+        free_count: 16 - occupied_count,
+        enabled_count,
+        depth_zero_count,
+        override_disabled_count,
+        accessibility_text: format!(
+            "Matrix occupancy: {occupied_count} of 16 slots occupied, {enabled_count} enabled, {depth_zero_count} at zero depth, {override_disabled_count} disabled by override."
+        ),
+        text,
+        bounds,
+    }
+}

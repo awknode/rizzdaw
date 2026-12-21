@@ -570,7 +570,7 @@ fn route_row_for(draft: &Draft, slot: u64) -> Option<serde_json::Value> {
         .cloned()
 }
 
-fn effective_route_depth(patch: &serde_json::Value, row: &serde_json::Value) -> f64 {
+pub(crate) fn effective_route_depth(patch: &serde_json::Value, row: &serde_json::Value) -> f64 {
     let slot = row["slot"].as_u64().unwrap_or(0);
     let override_key = format!("matrix.{slot}.depth");
     if let Some(wire) = patch["set"].get(&override_key)

@@ -13777,6 +13777,106 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for matrix slot occupancy.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixSlotVectorReport {
+    pub case_count: usize,
+    pub free_slots_explicit: bool,
+    pub enabled_exact: bool,
+    pub depth_zero_distinct: bool,
+    pub override_disabled_distinct: bool,
+    pub stable_slot_order: bool,
+    pub counts_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate per-slot matrix occupancy: free slots explicit in stable order,
+/// enabled versus depth-zero versus override-disabled distinct by cause,
+/// exact counts, read-only inspection.
+pub fn validate_matrix_slot_vectors(target: Target) -> Result<MatrixSlotVectorReport, String> {
+    use super::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+
+    let patch = || {
+        json!({"version":1,"set":{"matrix.2.depth":0.5},"route":[
+            {"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.7},
+            {"slot":2,"source":"lfo2","dest":"osc1.pos","depth":0.6},
+            {"slot":5,"source":"key","dest":"filter2.cutoff","depth":0.},
+            {"slot":9,"source":"lfo3","via":"velocity","dest":"osc2.level","depth":-0.4}
+        ]})
+    };
+    let draft = Draft::new(target, patch())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let view = matrix_slot_occupancy_view(&draft, bounds);
+
+    // Slots are in stable order 1..=16 and never renumbered by occupancy.
+    let stable_slot_order = view.slots.len() == 16
+        && view
+            .slots
+            .iter()
+            .enumerate()
+            .all(|(index, slot)| slot.slot == index as u64 + 1);
+
+    // Free slots explicit.
+    let free_slots_explicit = view.slots[2].slot == 3
+        && !view.slots[2].occupied
+        && view.slots[2].enablement.is_none()
+        && view.slots[2].accessibility_text == "Slot 3: free.";
+
+    // Slot 1: enabled, effective = preset depth 0.7 exactly.
+    let slot1 = &view.slots[0];
+    let enabled_exact = slot1.occupied
+        && slot1.enablement == Some(MatrixSlotEnablement::Enabled)
+        && slot1.effective_depth == Some(0.7)
+        && slot1.destination.as_deref() == Some("filter1.cutoff");
+
+    // Slot 5: preset depth exactly zero with no override — depth-zero,
+    // distinct from override-disabled.
+    let slot5 = &view.slots[4];
+    let depth_zero_distinct = slot5.enablement == Some(MatrixSlotEnablement::DepthZero)
+        && slot5.effective_depth == Some(0.)
+        && slot5.preset_depth == Some(0.);
+
+    // Slot 2: preset depth 0.6 but override wire 0.5 → effective
+    // 0.5 × 2 − 1 = 0.0 exactly — override-disabled, distinct by cause.
+    let slot2 = &view.slots[1];
+    let override_disabled_distinct = slot2.enablement
+        == Some(MatrixSlotEnablement::OverrideDisabled)
+        && slot2.effective_depth == Some(0.)
+        && slot2.preset_depth == Some(0.6);
+
+    // Slot 9: negative depth −0.4 enabled with via.
+    let slot9 = &view.slots[8];
+    let negative_enabled = slot9.enablement == Some(MatrixSlotEnablement::Enabled)
+        && slot9.effective_depth == Some(-0.4)
+        && slot9.via.as_deref() == Some("velocity");
+
+    let counts_exact = view.occupied_count == 4
+        && view.free_count == 12
+        && view.enabled_count == 2
+        && view.depth_zero_count == 1
+        && view.override_disabled_count == 1;
+
+    let views_nonmutating =
+        negative_enabled && draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(MatrixSlotVectorReport {
+        case_count: 8,
+        free_slots_explicit,
+        enabled_exact,
+        depth_zero_distinct,
+        override_disabled_distinct,
+        stable_slot_order,
+        counts_exact,
+        views_nonmutating,
+        contract: "summarize all 16 matrix slots in stable slot order with free slots explicit, distinguish enabled, depth-zero and override-disabled occupied slots by exact cause using canonical effective-depth override semantics, carry exact preset and effective depths with source, via and destination identity, never renumber slots, and never mutate the patch",
+        sample_text: view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for exact oscillator position presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct OscillatorPositionVectorReport {
