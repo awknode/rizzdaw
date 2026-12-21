@@ -4104,6 +4104,23 @@ fn warp_amount_inert_in_none_mode_and_active_otherwise() {
 }
 
 #[test]
+fn spread_blend_center_detent_and_endpoints_exact() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::oscillator::oscillator_spread_blend_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = oscillator_spread_blend_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert_eq!(view.spread, 0.5);
+    assert!(view.spread_centered);
+    assert!(view.blend_centered);
+    let mut edited = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    edited.set_plain("osc1.spread", 0.).expect("set");
+    let edited_view =
+        oscillator_spread_blend_view(&edited, 1, LogicalRect::default()).expect("view");
+    assert_eq!(edited_view.spread, 0.);
+    assert!(!edited_view.spread_centered);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

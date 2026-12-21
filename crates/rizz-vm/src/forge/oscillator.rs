@@ -1011,3 +1011,74 @@ pub fn oscillator_warp_view(
         bounds,
     })
 }
+
+/// Host-neutral unison spread and blend readout for one oscillator. Both are
+/// canonical ratio wires 0..=1 defaulting to 0.5 — the exact center of the
+/// range. The center is disclosed as a detent position because it is the
+/// canonical default a double-click reset returns to; endpoints are exact.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscillatorSpreadBlendView {
+    pub oscillator: usize,
+    pub spread: f64,
+    pub blend: f64,
+    pub spread_centered: bool,
+    pub blend_centered: bool,
+    pub spread_implicit: bool,
+    pub blend_implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+/// Read-only spread/blend presentation exact across the canonical range.
+pub fn oscillator_spread_blend_view(
+    draft: &Draft,
+    oscillator: usize,
+    bounds: LogicalRect,
+) -> Result<OscillatorSpreadBlendView, String> {
+    let spread_key = oscillator_key(oscillator, "spread").ok_or("Forge spread missing key")?;
+    let blend_key = oscillator_key(oscillator, "blend").ok_or("Forge spread missing key")?;
+    let spread = ScalarControl::bind(draft, spread_key)
+        .and_then(|control| control.plain())
+        .ok_or("Forge spread missing conversion")?;
+    let blend = ScalarControl::bind(draft, blend_key)
+        .and_then(|control| control.plain())
+        .ok_or("Forge spread missing conversion")?;
+    let spread_implicit = draft.patch()["set"].get(spread_key).is_none()
+        || draft.patch()["set"][spread_key].is_null();
+    let blend_implicit =
+        draft.patch()["set"].get(blend_key).is_none() || draft.patch()["set"][blend_key].is_null();
+    let spread_centered = spread == 0.5;
+    let blend_centered = blend == 0.5;
+    let center = |centered: bool| if centered { " · center" } else { "" };
+    let text = format!(
+        "osc{oscillator} stereo · spread {spread}{} · blend {blend}{}",
+        center(spread_centered),
+        center(blend_centered)
+    );
+    let accessibility_text = format!(
+        "Oscillator {oscillator} unison spread is exactly {spread}{} and blend is exactly {blend}{}.",
+        if spread_centered {
+            ", the center detent"
+        } else {
+            ""
+        },
+        if blend_centered {
+            ", the center detent"
+        } else {
+            ""
+        },
+    );
+    Ok(OscillatorSpreadBlendView {
+        oscillator,
+        spread,
+        blend,
+        spread_centered,
+        blend_centered,
+        spread_implicit,
+        blend_implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

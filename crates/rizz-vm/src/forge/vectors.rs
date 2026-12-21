@@ -13777,6 +13777,76 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for unison spread and blend readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SpreadPairVectorReport {
+    pub case_count: usize,
+    pub center_detent_exact: bool,
+    pub endpoints_exact: bool,
+    pub oscillator_independence: bool,
+    pub implicit_defaults_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate unison spread and blend readout exact across the canonical
+/// ratio range: the 0.5 center detent is disclosed exactly, endpoints read
+/// exactly, the two oscillators are independent and implicit defaults hold.
+pub fn validate_spread_pair_vectors(target: Target) -> Result<SpreadPairVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::oscillator::oscillator_spread_blend_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Implicit defaults: exactly 0.5, disclosed centered.
+    let implicit_view = oscillator_spread_blend_view(&draft, 1, bounds)?;
+    let implicit_defaults_exact = implicit_view.spread == 0.5
+        && implicit_view.blend == 0.5
+        && implicit_view.spread_centered
+        && implicit_view.blend_centered
+        && implicit_view.spread_implicit
+        && implicit_view.blend_implicit;
+
+    // Center detent: text and accessibility disclose it.
+    let center_detent_exact = implicit_view.text.contains("center")
+        && implicit_view.accessibility_text.contains("center detent");
+
+    // Endpoints exact: 0 and 1 read exactly, never centered.
+    let mut zero = Draft::new(target, opening())?;
+    zero.set_plain("osc1.spread", 0.)?;
+    zero.set_plain("osc1.blend", 1.)?;
+    let zero_view = oscillator_spread_blend_view(&zero, 1, bounds)?;
+    let endpoints_exact = zero_view.spread == 0.
+        && zero_view.blend == 1.
+        && !zero_view.spread_centered
+        && !zero_view.blend_centered;
+
+    // Oscillator independence.
+    let mut both = Draft::new(target, opening())?;
+    both.set_plain("osc1.spread", 0.25)?;
+    both.set_plain("osc2.spread", 0.75)?;
+    let oscillator_independence = oscillator_spread_blend_view(&both, 1, bounds)?.spread == 0.25
+        && oscillator_spread_blend_view(&both, 2, bounds)?.spread == 0.75;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(SpreadPairVectorReport {
+        case_count: 5,
+        center_detent_exact,
+        endpoints_exact,
+        oscillator_independence,
+        implicit_defaults_exact,
+        views_nonmutating,
+        contract: "read out unison spread and blend exactly across the canonical ratio range, disclose the 0.5 center detent, keep endpoints exact and oscillators independent, and never mutate through inspection",
+        sample_text: implicit_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for warp mode and amount presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct WarpPairVectorReport {
