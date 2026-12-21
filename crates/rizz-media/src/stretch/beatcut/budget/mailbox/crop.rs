@@ -131,17 +131,40 @@ impl Crop<'_> {
         left: &mut [f32],
         right: &mut [f32],
     ) -> Result<usize, &'static str> {
-        let n = self.read(at, left, right)?;
-        if self.taper == 0 {
+        self.audition_range(0..self.frames, at, left, right)
+    }
+
+    // `at` is relative to the selection. Cap the actual print read before
+    // copying, so even the partial last block cannot fetch adjacent audio.
+    fn audition_range(
+        &self,
+        selection: Range<usize>,
+        at: usize,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> Result<usize, &'static str> {
+        if selection.is_empty() || selection.end > self.frames {
+            return Err("Select frames inside the crop");
+        }
+        let frames = selection.len();
+        if at > frames || left.len() != right.len() || left.len() > 4096 {
+            return Err("Invalid audition block");
+        }
+        let n = left.len().min(frames - at);
+        self.read(selection.start + at, &mut left[..n], &mut right[..n])?;
+        left[n..].fill(0.);
+        right[n..].fill(0.);
+        let taper = self.taper.min((frames - 1) / 2);
+        if taper == 0 {
             left[..n].fill(0.);
             right[..n].fill(0.);
             return Ok(n);
         }
         for i in 0..n {
             let pos = at + i;
-            let d = pos.min(self.frames - 1 - pos);
-            if d < self.taper {
-                let t = d as f32 / self.taper as f32;
+            let d = pos.min(frames - 1 - pos);
+            if d < taper {
+                let t = d as f32 / taper as f32;
                 let gain = t * t * (3. - 2. * t);
                 left[i] *= gain;
                 right[i] *= gain;
@@ -224,6 +247,30 @@ fn beatcut_mailbox_crop_audition_links_outer_edges_across_random_block_reads() {
     );
     assert!(left[78] < 0.75 && left[81] < 0.75);
     assert!(left[160..].iter().all(|&x| x == 0.));
+
+    // A three-frame window straddles the interior marker. Only its center
+    // can sound, and invalid requests must leave both destinations alone.
+    let mut a = [1.; 5];
+    let mut b = [2.; 5];
+    for (range, offset) in [
+        (640..640, 0),
+        (0..1281, 0),
+        (639..642, 4),
+        (1..2, usize::MAX),
+    ] {
+        assert!(crop.audition_range(range, offset, &mut a, &mut b).is_err());
+        assert_eq!((a, b), ([1.; 5], [2.; 5]));
+    }
+    assert_eq!(crop.audition_range(639..642, 0, &mut a, &mut b), Ok(3));
+    assert_eq!(a, [0., 0.75, 0., 0., 0.]);
+    assert_eq!(b, [0., -0.375, 0., 0., 0.]);
+    for frames in 1..=2 {
+        assert_eq!(
+            crop.audition_range(639..639 + frames, 0, &mut a, &mut b),
+            Ok(frames)
+        );
+        assert_eq!((a, b), ([0.; 5], [0.; 5]));
+    }
 }
 
 #[test]
@@ -319,5 +366,31 @@ fn beatcut_mailbox_crop_uses_original_fractional_clock_and_zero_fills_only_the_s
         assert_eq!(parts[2].print, 0..1);
         assert_eq!(parts[2].fractions, [Some(500), Some(800)]);
         assert_eq!(parts[2].converted, 5001..8002);
+
+        // The two exposed edges cut through pitched prints. Marker 973 is
+        // inside the attack, marker 1800 is at full gain. Random access and
+        // block subdivision must use the very same printed samples.
+        let mut original = [[0.; 3600]; 2];
+        let [l, r] = &mut original;
+        split.read(0, l, r).unwrap();
+        let range = 901..2177;
+        for at in [0, 71, 72, 73, 220, 631, 899, 1181, 1275, 1276] {
+            let mut l = [f32::NAN; 281];
+            let mut r = l;
+            let n = split
+                .audition_range(range.clone(), at, &mut l, &mut r)
+                .unwrap();
+            assert_eq!(n, 281.min(1276 - at));
+            for (actual, raw) in [l, r].iter().zip(&original) {
+                for (j, &sample) in actual[..n].iter().enumerate() {
+                    let k = at + j;
+                    let t = k.min(1275 - k).min(221) as f64 / 221.;
+                    let gain = 3. * t * t - 2. * t * t * t;
+                    let expected = f64::from(raw[901 + k]) * gain;
+                    assert!((f64::from(sample) - expected).abs() < 2e-7);
+                }
+                assert!(actual[n..].iter().all(|&x| x == 0.));
+            }
+        }
     }
 }
