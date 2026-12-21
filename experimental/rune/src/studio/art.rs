@@ -143,6 +143,7 @@ pub(crate) struct SplitRead {
     windows: Option<[rizzdaw_rune::controller::AudioWindow; 2]>,
     aligned: [Option<AlignedCut>; 2],
     common: Option<AlignedCut>,
+    opposite: Option<AlignedCut>,
     common_here: bool,
     conflict: Option<rizzdaw_rune::controller::SplitConflict>,
     release_loss: Option<(u32, i64)>,
@@ -223,43 +224,52 @@ impl SplitRead {
                     || fade_out < original_out,
             })
         };
-        let (aligned, common, common_here, conflict, release_loss, shortens) = match windows {
-            Some([left, right]) => {
-                let options = ctl.split_options(source, s.position);
-                let [before, after, shared, intact] = options.candidates;
-                let mut aligned = if left.splice_delta(right).is_some_and(|d| d != 0) {
-                    [before, after].map(|at| at.and_then(check))
-                } else {
-                    [None; 2]
-                };
-                let mut common = intact.or(shared).and_then(|tick| {
-                    aligned
-                        .iter()
-                        .flatten()
-                        .find(|c| c.tick == tick)
-                        .copied()
-                        .or_else(|| check(tick))
-                });
-                // A cut that only truncates at another render rate is still
-                // unsafe to recommend as preserving both fades.
-                if let Some(cut) = &mut common {
-                    cut.shortens |= intact.is_none();
-                    for side in aligned.iter_mut().flatten().filter(|c| c.tick == cut.tick) {
-                        *side = *cut;
+        let (aligned, common, opposite, common_here, conflict, release_loss, shortens) =
+            match windows {
+                Some([left, right]) => {
+                    let options = ctl.split_options(source, s.position);
+                    let [before, after, shared, intact] = options.candidates;
+                    let mut aligned = if left.splice_delta(right).is_some_and(|d| d != 0) {
+                        [before, after].map(|at| at.and_then(check))
+                    } else {
+                        [None; 2]
+                    };
+                    let mut common = intact.or(shared).and_then(|tick| {
+                        aligned
+                            .iter()
+                            .flatten()
+                            .find(|c| c.tick == tick)
+                            .copied()
+                            .or_else(|| check(tick))
+                    });
+                    // A cut that only truncates at another render rate is still
+                    // unsafe to recommend as preserving both fades.
+                    if let Some(cut) = &mut common {
+                        cut.shortens |= intact.is_none();
+                        for side in aligned.iter_mut().flatten().filter(|c| c.tick == cut.tick) {
+                            *side = *cut;
+                        }
                     }
+                    let here = shared == Some(s.position);
+                    // If the playhead itself is safe there is nothing to fix.
+                    // Otherwise the nearest safe tick won the earlier tie; also
+                    // offer the other direction when both sides are available.
+                    let opposite = intact.filter(|&tick| tick != s.position).and_then(|tick| {
+                        let side = usize::from(tick < s.position);
+                        options.safe_sides[side].and_then(check)
+                    });
+                    (
+                        aligned,
+                        common,
+                        opposite,
+                        here,
+                        options.conflict,
+                        options.release_loss,
+                        shortens || (here && intact != shared),
+                    )
                 }
-                let here = shared == Some(s.position);
-                (
-                    aligned,
-                    common,
-                    here,
-                    options.conflict,
-                    options.release_loss,
-                    shortens || (here && intact != shared),
-                )
-            }
-            None => ([None; 2], None, false, None, None, shortens),
-        };
+                None => ([None; 2], None, None, false, None, None, shortens),
+            };
         Some(std::sync::Arc::new(Self {
             clip,
             revision: ctl.document_revision(),
@@ -271,11 +281,22 @@ impl SplitRead {
             windows,
             aligned,
             common,
+            opposite,
             common_here,
             conflict,
             release_loss,
             shortens,
         }))
+    }
+
+    fn choices(&self) -> [(&'static str, Option<AlignedCut>); 4] {
+        let extra = |cut: &AlignedCut| cut.tick != self.at && !self.aligned.contains(&Some(*cut));
+        [
+            ("ctx-clip-split-before", self.aligned[0]),
+            ("ctx-clip-split-after", self.aligned[1]),
+            ("ctx-clip-split-common", self.common.filter(extra)),
+            ("ctx-clip-split-opposite", self.opposite.filter(extra)),
+        ]
     }
 
     fn label(&self) -> String {
@@ -380,16 +401,10 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                 split,
             ];
             if let Some(p) = preview {
-                let extra = p
-                    .common
-                    .filter(|cut| cut.tick != p.at && !p.aligned.contains(&Some(*cut)));
-                for (key, cut) in [
-                    ("ctx-clip-split-before", p.aligned[0]),
-                    ("ctx-clip-split-after", p.aligned[1]),
-                    ("ctx-clip-split-common", extra),
-                ] {
+                for (key, cut) in p.choices() {
                     if let Some(cut) = cut {
-                        let rates = if Some(cut) == p.common {
+                        let shared = Some(cut) == p.common || Some(cut) == p.opposite;
+                        let rates = if shared {
                             "\n44.1 / 48 / 96 kHz aligned"
                         } else {
                             ""
@@ -401,7 +416,7 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                             cut.fade_out,
                             if cut.shortens {
                                 "\nShortens a fade"
-                            } else if p.shortens && Some(cut) == p.common {
+                            } else if p.shortens && shared {
                                 "\nKeeps both fades"
                             } else {
                                 ""
@@ -571,17 +586,19 @@ fn arrangement_execute(s: &mut Studio, _tx: &mut rune::Tx, key: &str, target: &c
         "ctx-clip-split"
         | "ctx-clip-split-before"
         | "ctx-clip-split-after"
+        | "ctx-clip-split-opposite"
         | "ctx-clip-split-common" => match target {
             ctxmenu::Target::Clip(Some(p))
                 if p.current(s) && SplitRead::capture(s).as_ref() == Some(p) =>
             {
-                let cut = match key {
-                    "ctx-clip-split" => return s.apply_action("split"),
-                    "ctx-clip-split-common" => p
-                        .common
-                        .filter(|cut| cut.tick != p.at && !p.aligned.contains(&Some(*cut))),
-                    _ => p.aligned[usize::from(key == "ctx-clip-split-after")],
-                };
+                if key == "ctx-clip-split" {
+                    return s.apply_action("split");
+                }
+                let cut = p
+                    .choices()
+                    .into_iter()
+                    .find(|(name, _)| *name == key)
+                    .and_then(|(_, cut)| cut);
                 if let Some(cut) = cut {
                     s.split_at(cut.tick)
                 } else {
@@ -4250,6 +4267,59 @@ mod tests {
         assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
         assert!(rt.state.song.ctl.undo()?);
         assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn split_read_offers_both_safe_sides_and_commits_the_later_tie() -> anyhow::Result<()> {
+        use rizz_core::edit::TrimEdge;
+        let mut rt = inspector_runtime()?;
+        rt.state.select_clip(0, 0);
+        let source = rt.state.selected().unwrap().clone();
+        let id = source.id();
+        rt.state.song.ctl.trim_clip(id, TrimEdge::End, -7640)?;
+        rt.state.song.ctl.move_clip(id, 3)?;
+        rt.state
+            .song
+            .ctl
+            .set_fade(id, 13, 23, source.fade_shape())?;
+        rt.state.position = 18;
+        // At 44.1 kHz the cut at 18 and its two neighbors skip one
+        // frame. The only two intact shared cuts are exactly at the two
+        // written fade boundaries; at the active 48 kHz any cut aligns.
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let p = SplitRead::capture(&rt.state).unwrap();
+        assert_eq!(p.common.unwrap().tick, 16);
+        assert_eq!(p.opposite.unwrap().tick, 20);
+        assert_eq!(
+            p.choices().iter().filter(|(_, cut)| cut.is_some()).count(),
+            2
+        );
+        rt.update(|s, tx| {
+            arrangement_execute(
+                s,
+                tx,
+                "ctx-clip-split-opposite",
+                &ctxmenu::Target::Clip(Some(p.clone())),
+            )
+        });
+        let clips = rt.state.song.doc().tracks()[0].clips();
+        assert_eq!(clips[0].end().get(), 20);
+        assert_eq!(clips[1].start().get(), 20);
+        assert_eq!(clips[1].fade_out().get(), 23);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.state.select_clip(0, 0);
+        rt.state.position = 18;
+        rt.state
+            .song
+            .ctl
+            .set_fade(id, 13, 24, source.fade_shape())?;
+        let single = SplitRead::capture(&rt.state).unwrap();
+        assert_eq!(single.common.unwrap().tick, 16);
+        assert_eq!(single.opposite, None);
         Ok(())
     }
 

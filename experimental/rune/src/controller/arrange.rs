@@ -43,6 +43,8 @@ pub struct SplitConflict {
 #[derive(Default)]
 pub struct SplitOptions {
     pub candidates: [Option<i64>; 4],
+    /// Nearest strictly earlier and later shared cuts retaining both fades.
+    pub safe_sides: [Option<i64>; 2],
     pub conflict: Option<SplitConflict>,
     /// First rate and lost fade-out frames at a shared, aligned playhead.
     pub release_loss: Option<(u32, i64)>,
@@ -519,7 +521,7 @@ impl DocumentController {
         let span = (at - clip.start().get()).max(clip.end().get() - at);
         for distance in 0..=rizz_core::PPQ.min(span - 1) {
             for (side, delta) in [-distance, distance].into_iter().enumerate() {
-                if (distance == 0 && side == 1) || (found[side].is_some() && found[3].is_some()) {
+                if (distance == 0 && side == 1) || options.safe_sides[side].is_some() {
                     continue;
                 }
                 let Some(tick) = at.checked_add(delta) else {
@@ -554,7 +556,7 @@ impl DocumentController {
                 }
                 let intact = tick - clip.start().get() >= clip.fade_in().get()
                     && clip.end().get() - tick >= clip.fade_out().get();
-                if (found[2].is_none() || (intact && found[3].is_none()))
+                if (found[2].is_none() || intact)
                     && clocks[1..].iter().all(|clock| gap(clock) == Some(0))
                 {
                     found[2].get_or_insert(tick);
@@ -569,10 +571,13 @@ impl DocumentController {
                     }
                     if intact && loss.is_none() {
                         found[3].get_or_insert(tick);
+                        if distance != 0 {
+                            options.safe_sides[side] = Some(tick);
+                        }
                     }
                 }
             }
-            if found.iter().all(Option::is_some) {
+            if options.safe_sides.iter().all(Option::is_some) {
                 break;
             }
         }
