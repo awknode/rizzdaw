@@ -1,6 +1,7 @@
 //! Borrow a run of published prints for worker-side audition. Holding this
 //! view prevents publication or rebind, without adding a second PCM owner.
 use super::*;
+mod meter;
 
 struct Crop<'a> {
     slices: &'a [Slice],
