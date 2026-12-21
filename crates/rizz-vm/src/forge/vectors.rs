@@ -13777,6 +13777,109 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for the shared pitch-bend display.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BendVectorReport {
+    pub case_count: usize,
+    pub center_detent_exact: bool,
+    pub negative_zero_centered: bool,
+    pub full_range_exact: bool,
+    pub cents_preserved: bool,
+    pub direction_distinct: bool,
+    pub range_scaling_exact: bool,
+    pub boundaries_inclusive: bool,
+    pub out_of_range_rejected_unclamped: bool,
+    pub invalid_inputs_rejected: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub center_text: String,
+    pub bent_text: String,
+}
+
+/// Validate the shared pitch-bend display: exact center detent (including
+/// negative zero), exact full-range semitone offsets, cents preserved through
+/// the canonical pitch decomposition, distinct up/down direction, host range
+/// scaling, inclusive ±1 boundaries and rejection of out-of-range input
+/// without clamping.
+pub fn validate_bend_vectors() -> Result<BendVectorReport, String> {
+    use super::bend::bend_view;
+    let bounds = super::control::LogicalRect::new(0., 0., 120., 18.);
+
+    let center = bend_view(0., 2., bounds).map_err(|rejection| rejection.reason)?;
+    let center_detent_exact = center.at_center_detent
+        && !center.bending_up
+        && !center.bending_down
+        && center.semitone_offset == 0.
+        && center.offset_text == "+0st0.00ct"
+        && center.text == "bend · center detent · ±2 st range";
+    let neg_zero = bend_view(-0., 2., bounds).map_err(|rejection| rejection.reason)?;
+    let negative_zero_centered = neg_zero.at_center_detent && neg_zero.semitone_offset == 0.;
+
+    let full_up = bend_view(1., 2., bounds).map_err(|rejection| rejection.reason)?;
+    let full_down = bend_view(-1., 2., bounds).map_err(|rejection| rejection.reason)?;
+    let full_range_exact = full_up.semitone_offset == 2.
+        && full_up.cents_offset == 200.
+        && full_up.offset_text == "+2st0.00ct"
+        && full_down.semitone_offset == -2.
+        && full_down.offset_text == "-2st0.00ct";
+
+    let fractional = bend_view(0.017, 2., bounds).map_err(|rejection| rejection.reason)?;
+    let cents_preserved =
+        fractional.offset_text == "+0st3.40ct" && (fractional.cents_offset - 3.4).abs() < 1e-9;
+
+    let direction_distinct = full_up.bending_up
+        && !full_up.bending_down
+        && full_down.bending_down
+        && !full_down.bending_up
+        && full_up.state_text == "bent up +2st0.00ct"
+        && full_down.state_text == "bent down -2st0.00ct";
+
+    let wide = bend_view(0.5, 12., bounds).map_err(|rejection| rejection.reason)?;
+    let range_scaling_exact = wide.semitone_offset == 6. && wide.offset_text == "+6st0.00ct";
+
+    let boundaries_inclusive =
+        bend_view(1., 2., bounds).is_ok() && bend_view(-1., 2., bounds).is_ok();
+
+    let over = bend_view(1.000_000_000_1, 2., bounds);
+    let under = bend_view(-1.000_000_000_1, 2., bounds);
+    let out_of_range_rejected_unclamped = over.is_err()
+        && under.is_err()
+        && over
+            .err()
+            .is_some_and(|rejection| rejection.reason.contains("never clamps"));
+
+    let invalid_inputs_rejected = bend_view(f64::NAN, 2., bounds).is_err()
+        && bend_view(0.5, 0., bounds).is_err()
+        && bend_view(0.5, -2., bounds).is_err()
+        && bend_view(0.5, f64::INFINITY, bounds).is_err();
+
+    let accessibility_explicit = center
+        .accessibility_text
+        .contains("center detent with no pitch offset")
+        && full_up.accessibility_text.contains("Pitch bent up")
+        && full_down.accessibility_text.contains("Pitch bent down")
+        && full_up
+            .accessibility_text
+            .contains("plus or minus 2 semitone host range");
+
+    Ok(BendVectorReport {
+        case_count: 10,
+        center_detent_exact,
+        negative_zero_centered,
+        full_range_exact,
+        cents_preserved,
+        direction_distinct,
+        range_scaling_exact,
+        boundaries_inclusive,
+        out_of_range_rejected_unclamped,
+        invalid_inputs_rejected,
+        accessibility_explicit,
+        contract: "derive the shared bend display from a normalized host input and the host bend range in semitones, treat exact zero (including negative zero) as the center detent, decompose offsets through the canonical semitone/cent pitch readout preserving fractional cents, distinguish bending up from down, scale by the host range exactly, accept the inclusive ±1 boundaries, reject out-of-range input without clamping, and perform no synthesis or patch mutation",
+        center_text: center.text.clone(),
+        bent_text: full_up.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for target second-cutoff derivation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FilterMatchVectorReport {

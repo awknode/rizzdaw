@@ -3872,6 +3872,23 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn bend_vectors_cover_detent_direction_range_and_rejection() {
+    let report = crate::forge::vectors::validate_bend_vectors().unwrap();
+    assert_eq!(report.case_count, 10);
+    assert!(report.center_detent_exact);
+    assert!(report.negative_zero_centered);
+    assert!(report.full_range_exact);
+    assert!(report.cents_preserved);
+    assert!(report.direction_distinct);
+    assert!(report.range_scaling_exact);
+    assert!(report.boundaries_inclusive);
+    assert!(report.out_of_range_rejected_unclamped);
+    assert!(report.invalid_inputs_rejected);
+    assert!(report.accessibility_explicit);
+    assert!(report.contract.contains("never clamps"));
+}
+
+#[test]
 fn filter_match_vectors_cover_interval_bounds_rejection_and_nonmutation() {
     let report = crate::forge::vectors::validate_filter_match_vectors(target()).unwrap();
     assert_eq!(report.case_count, 10);

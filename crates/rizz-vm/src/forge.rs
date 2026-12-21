@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 pub mod analysis;
 pub mod automation;
 pub mod bank;
+pub mod bend;
 pub mod browser;
 pub mod compare;
 pub mod control;
