@@ -5984,3 +5984,61 @@ pub fn lfo_width_view(
         bounds,
     })
 }
+
+/// Host-neutral free LFO frequency readout. Canonical free rate is exact
+/// in Hz across the descriptor range 0.01..20 Hz; presentation never
+/// displays a nonzero rate as zero and synchronized rates are out of
+/// scope (they are grid-derived, not free).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoFrequencyView {
+    pub key: String,
+    /// Canonical free rate in Hz.
+    pub hz: f64,
+    /// Hz readout never displaying nonzero as zero.
+    pub hz_text: String,
+    /// True when the LFO is synchronized: the free rate does not govern
+    /// playback.
+    pub sync_inactive: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only free LFO frequency readout exact per canonical state.
+pub fn lfo_frequency_view(
+    draft: &Draft,
+    lfo: u8,
+    bounds: super::control::LogicalRect,
+) -> Result<LfoFrequencyView, String> {
+    if !(1..=4).contains(&lfo) {
+        return Err(format!("unknown LFO {lfo}"));
+    }
+    let key = format!("lfo{lfo}.rate");
+    let hz = super::control::ScalarControl::bind(draft, &key)
+        .and_then(|control| control.plain())
+        .unwrap_or(1.);
+    let sync = super::control::ScalarControl::bind(draft, &format!("lfo{lfo}.sync"))
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "free".to_owned());
+    let sync_inactive = sync != "free";
+    let hz_text = super::control::precision_label(hz, 2);
+    let text = format!("free rate · {hz_text} Hz");
+    let accessibility_text = if sync_inactive {
+        format!(
+            "Free rate reads {hz_text} Hz, but LFO {lfo} is synchronized to the transport grid, so the free rate does not govern playback until sync is free."
+        )
+    } else {
+        format!(
+            "Free rate reads exactly {hz_text} Hz across the canonical 0.01 to 40 Hz range; sub-hertz precision is never displayed as zero."
+        )
+    };
+    Ok(LfoFrequencyView {
+        key,
+        hz,
+        hz_text,
+        sync_inactive,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

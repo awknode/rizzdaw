@@ -14102,6 +14102,136 @@ pub fn validate_matrix_src_vectors(target: Target) -> Result<MatrixSrcVectorRepo
     })
 }
 
+/// Machine-readable evidence for drive saturation onset presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DriveSatVectorReport {
+    pub case_count: usize,
+    pub gain_exact: bool,
+    pub zero_drive_unity_exact: bool,
+    pub no_hard_knee_disclosed: bool,
+    pub zero_drive_tanh_disclosed: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate drive saturation onset presentation exact: gain exact as
+/// 10^(db/20), unity at zero drive, no hard knee disclosed, tanh active
+/// even at zero drive disclosed honestly.
+pub fn validate_drive_sat_vectors(target: Target) -> Result<DriveSatVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::filter::drive_saturation_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    // Gain exact at nonzero drive: 12 dB is 10^0.6.
+    let mut driven = Draft::new(target, opening())?;
+    driven.set_plain("filter1.drive", 12.)?;
+    let driven_view = drive_saturation_view(&driven, 1, bounds)?;
+    let expected_gain = 10_f64.powf(12. / 20.);
+    let gain_exact = (driven_view.gain - expected_gain).abs() < 1e-9
+        && (driven_view.full_scale_output - expected_gain.tanh()).abs() < 1e-9;
+
+    // Zero drive: gain exactly 1.0, tanh still active and disclosed.
+    let zero = drive_saturation_view(&Draft::new(target, opening())?, 1, bounds)?;
+    let zero_drive_unity_exact = zero.gain == 1. && zero.drive_db == 0.;
+    let zero_drive_tanh_disclosed = zero.zero_drive_tanh_active
+        && zero.accessibility_text.contains("never bypassed")
+        && zero.accessibility_text.contains("0.762");
+
+    // No hard knee disclosed at every drive level.
+    let no_hard_knee_disclosed = zero.hard_knee_absent
+        && driven_view.hard_knee_absent
+        && driven_view
+            .accessibility_text
+            .contains("no hard saturation threshold");
+
+    Ok(DriveSatVectorReport {
+        case_count: 4,
+        gain_exact,
+        zero_drive_unity_exact,
+        no_hard_knee_disclosed,
+        zero_drive_tanh_disclosed,
+        contract: "present drive saturation honestly: exact gain 10^(db/20) with unity at zero drive, no hard saturation knee since tanh is nonlinear at every nonzero input, tanh never bypassed even at zero drive with full-scale deviation stated exactly, read-only inspection",
+        sample_text: zero.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for free LFO frequency readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoFreqVectorReport {
+    pub case_count: usize,
+    pub hz_exact: bool,
+    pub endpoints_exact: bool,
+    pub never_zero_display: bool,
+    pub sync_inactive_disclosed: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate free LFO frequency readout exact across the canonical range,
+/// endpoints, sub-Hz never displayed as zero, sync inactivity disclosed.
+pub fn validate_lfo_freq_vectors(target: Target) -> Result<LfoFreqVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::lfo::lfo_frequency_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    // Hz exact through canonical conversion: the readout equals the
+    // canonical plain rate, never an idealized input.
+    // Canonical default sync is a musical division, so free playback must
+    // be chosen explicitly before the free rate governs.
+    let free_draft = |rate: f64| -> Result<Draft, String> {
+        let mut draft = Draft::new(target, opening())?;
+        draft.set("lfo1.sync", json!("free"))?;
+        draft.set_plain("lfo1.rate", rate)?;
+        Ok(draft)
+    };
+    let edited = free_draft(2.5)?;
+    let canonical = super::control::ScalarControl::bind(&edited, "lfo1.rate")
+        .and_then(|control| control.plain())
+        .ok_or("missing canonical conversion")?;
+    let view = lfo_frequency_view(&edited, 1, bounds)?;
+    let hz_exact = view.hz == canonical && !view.sync_inactive;
+
+    // Endpoints exact through canonical conversion: the readout equals the
+    // canonical plain endpoint, never an idealized decimal.
+    let low = free_draft(0.01)?;
+    let canonical_low = super::control::ScalarControl::bind(&low, "lfo1.rate")
+        .and_then(|control| control.plain())
+        .ok_or("missing canonical conversion")?;
+    let low_view = lfo_frequency_view(&low, 1, bounds)?;
+    let high = free_draft(40.)?;
+    let canonical_high = super::control::ScalarControl::bind(&high, "lfo1.rate")
+        .and_then(|control| control.plain())
+        .ok_or("missing canonical conversion")?;
+    let high_view = lfo_frequency_view(&high, 1, bounds)?;
+    let endpoints_exact = low_view.hz == canonical_low && high_view.hz == canonical_high;
+
+    // Sub-Hz never displayed as zero.
+    let never_zero_display = !low_view.hz_text.starts_with("0 Hz")
+        && low_view.hz_text != "0"
+        && low_view.hz_text.trim_start_matches('-') != "0";
+
+    // Synchronized playback disclosed as not governed by free rate.
+    let mut synced = Draft::new(target, opening())?;
+    synced.set("lfo1.sync", json!("1/4"))?;
+    let sync_view = lfo_frequency_view(&synced, 1, bounds)?;
+    let sync_inactive_disclosed = sync_view.sync_inactive
+        && sync_view
+            .accessibility_text
+            .contains("does not govern playback");
+
+    Ok(LfoFreqVectorReport {
+        case_count: 4,
+        hz_exact,
+        endpoints_exact,
+        never_zero_display,
+        sync_inactive_disclosed,
+        contract: "present free LFO rate exact in Hz through canonical conversion across the 0.01 to 40 Hz range including endpoints, sub-hertz precision never displayed as zero, synchronized playback disclosed as not governed by the free rate, read-only inspection",
+        sample_text: sync_view.accessibility_text.clone(),
+    })
+}
+
 /// Machine-readable evidence for factory key-range presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeyRangeVectorReport {

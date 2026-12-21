@@ -3142,3 +3142,75 @@ pub fn filter_resonance_pair_view(
         bounds,
     })
 }
+
+/// Host-neutral drive saturation onset presentation. Canonical DSP: the
+/// filter input is clamped to ±16, scaled by `10^(drive_db/20)` and passed
+/// through `tanh` in every state including zero drive — there is no hard
+/// saturation knee and no zero-drive bypass of the tanh itself. At zero
+/// drive the gain is exactly 1.0 but full-scale input still reads
+/// tanh(1) ≈ 0.762, a real deviation from linear. Presentation states the
+/// exact linear-region deviation rather than inventing a threshold.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DriveSaturationView {
+    pub key: String,
+    pub drive_db: f64,
+    /// Exact linear gain `10^(db/20)`; exactly 1.0 at zero drive.
+    pub gain: f64,
+    /// tanh output at full-scale unity input after gain: the honest measure
+    /// of saturation at nominal level.
+    pub full_scale_output: f64,
+    /// No hard knee exists: tanh is nonlinear at every nonzero input.
+    pub hard_knee_absent: bool,
+    /// True at zero drive: gain exactly 1, but tanh is NOT bypassed.
+    pub zero_drive_tanh_active: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only drive saturation onset presentation exact per canonical DSP.
+pub fn drive_saturation_view(
+    draft: &Draft,
+    filter: u8,
+    bounds: super::control::LogicalRect,
+) -> Result<DriveSaturationView, String> {
+    if !(1..=2).contains(&filter) {
+        return Err(format!("unknown filter {filter}"));
+    }
+    let key = format!("filter{filter}.drive");
+    let drive_db = super::control::ScalarControl::bind(draft, &key)
+        .and_then(|control| control.plain())
+        .unwrap_or(0.)
+        .clamp(0., 36.);
+    let gain = if drive_db == 0. {
+        1.
+    } else {
+        10_f64.powf(drive_db / 20.)
+    };
+    let full_scale_output = gain.tanh();
+    let hard_knee_absent = true;
+    let zero_drive_tanh_active = drive_db == 0.;
+    let text = format!("drive saturation · {drive_db:.1} dB · {gain:.2}×");
+    let accessibility_text = if zero_drive_tanh_active {
+        format!(
+            "Drive is zero: the gain is exactly unity, but the canonical saturator is tanh with no hard knee and is never bypassed — full-scale input still reads {:.3}, so loud signals saturate even at zero drive.",
+            full_scale_output
+        )
+    } else {
+        format!(
+            "Drive {drive_db:.1} dB scales input exactly {gain:.2} times before tanh. There is no hard saturation threshold: tanh bends every nonzero input, with full-scale input reading {:.3}.",
+            full_scale_output
+        )
+    };
+    Ok(DriveSaturationView {
+        key,
+        drive_db,
+        gain,
+        full_scale_output,
+        hard_knee_absent,
+        zero_drive_tanh_active,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

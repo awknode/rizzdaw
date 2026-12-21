@@ -619,6 +619,20 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let drive_sat = match vectors::validate_drive_sat_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let lfo_freq = match vectors::validate_lfo_freq_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -799,6 +813,8 @@ fn main() {
             "pwm": pwm,
             "env_display": env_display,
             "matrix_src": matrix_src,
+            "drive_sat": drive_sat,
+            "lfo_freq": lfo_freq,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

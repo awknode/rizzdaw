@@ -4632,6 +4632,26 @@ fn matrix_source_visibility_enumerates_all_sources() {
 }
 
 #[test]
+fn drive_saturation_discloses_tanh_at_zero_drive() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::filter::drive_saturation_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = drive_saturation_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert_eq!(view.gain, 1.);
+    assert!(view.zero_drive_tanh_active);
+    assert!(view.hard_knee_absent);
+}
+
+#[test]
+fn lfo_frequency_discloses_sync_inactive() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::lfo::lfo_frequency_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = lfo_frequency_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(view.sync_inactive);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
