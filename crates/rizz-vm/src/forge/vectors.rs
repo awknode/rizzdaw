@@ -13816,7 +13816,7 @@ pub fn validate_drive_path_vectors(target: Target) -> Result<DrivePathVectorRepo
     let mut twenty = Draft::new(target, opening())?;
     twenty.set_plain("filter1.drive", 20.)?;
     let twenty_view = filter_drive_staging_view(&twenty, 1, bounds)?;
-    let linear_gain_exact = twenty_view.linear_gain == 10_f64.powf(20. / 20.)
+    let linear_gain_exact = twenty_view.linear_gain == 10_f64.powf(1.)
         && (twenty_view.linear_gain - 10.).abs() < 1e-12;
 
     // Endpoints exact: 0 and 36 dB, zero headroom at maximum.
