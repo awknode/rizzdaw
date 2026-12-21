@@ -2,6 +2,7 @@
 //! published revision. The pending slot owns no source, conversion or print.
 //! No part of this protocol runs in the audio callback.
 use super::*;
+mod crop;
 use std::sync::{
     Weak,
     atomic::{AtomicBool, Ordering},
