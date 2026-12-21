@@ -35,6 +35,7 @@ impl Stream {
 
 pub(super) struct Ticket {
     epoch: u64,
+    focus: u64,
     owner: Arc<AtomicU64>,
     stream: Stream,
 }
@@ -87,6 +88,7 @@ struct Packet {
 
 pub(super) struct Port {
     epoch: Arc<AtomicU64>,
+    focus: Arc<AtomicU64>,
     release_epoch: Arc<AtomicU64>,
     send: Producer<Packet>,
     returned: Consumer<Packet>,
@@ -95,6 +97,7 @@ pub(super) struct Port {
 
 pub(super) struct Output {
     epoch: Arc<AtomicU64>,
+    focus: Arc<AtomicU64>,
     release_epoch: Arc<AtomicU64>,
     pending: Consumer<Packet>,
     retired: Producer<Packet>,
@@ -105,10 +108,12 @@ pub(super) fn pair() -> (Port, Output) {
     let (send, pending) = RingBuffer::new(1);
     let (retired, returned) = RingBuffer::new(1);
     let epoch = Arc::new(AtomicU64::new(0));
+    let focus = Arc::new(AtomicU64::new(0));
     let release_epoch = Arc::new(AtomicU64::new(0));
     (
         Port {
             epoch: epoch.clone(),
+            focus: focus.clone(),
             release_epoch: release_epoch.clone(),
             send,
             returned,
@@ -116,6 +121,7 @@ pub(super) fn pair() -> (Port, Output) {
         },
         Output {
             epoch,
+            focus,
             release_epoch,
             pending,
             retired,
@@ -128,7 +134,7 @@ impl Port {
     fn session(&self) -> Session {
         Session {
             epoch: self.epoch.clone(),
-            release_epoch: self.release_epoch.clone(),
+            focus: self.focus.clone(),
         }
     }
 
@@ -142,6 +148,7 @@ impl Port {
 
     pub(super) fn request(&self, stream: Stream) -> Ticket {
         Ticket {
+            focus: self.focus.load(Ordering::Acquire),
             epoch: self.epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
             owner: self.epoch.clone(),
             stream,
@@ -155,6 +162,7 @@ impl Port {
         if self.outstanding
             || !Arc::ptr_eq(&ticket.owner, &self.epoch)
             || ticket.epoch != self.epoch.load(Ordering::Acquire)
+            || ticket.focus != self.focus.load(Ordering::Acquire)
             || ticket.epoch == self.release_epoch.load(Ordering::Acquire)
             || ticket.stream != now
             || cue.revision != now.revision
@@ -229,11 +237,12 @@ impl Output {
         let [a, b] = &packet.cue.samples;
         // A new request cannot publish until this packet retires. Let an
         // already audible explicit key-up finish at its original zero rather
-        // than truncating it at a callback edge. Load the request first:
-        // observing a hard revocation must also observe its release reset.
+        // than truncating it at a callback edge. A hard focus change wins
+        // even if it arrives between reading the request and the key-up.
         let superseded = packet.ticket.epoch != self.epoch.load(Ordering::Acquire);
         let released = packet.ticket.epoch == self.release_epoch.load(Ordering::Acquire);
         if !parked
+            || packet.ticket.focus != self.focus.load(Ordering::Acquire)
             || (superseded && !released)
             || packet.ticket.stream != stream
             || packet.at >= a.len()
@@ -304,7 +313,7 @@ pub(in crate::controller) fn bridge() -> (Sender, Bridge) {
 // document, device, publication port or any retired PCM.
 pub(super) struct Session {
     epoch: Arc<AtomicU64>,
-    release_epoch: Arc<AtomicU64>,
+    focus: Arc<AtomicU64>,
 }
 
 impl Session {
@@ -313,7 +322,10 @@ impl Session {
     }
 
     pub(super) fn revoke(&self) {
-        self.release_epoch.store(0, Ordering::Release);
+        // Invalidate audio first. Never erase an observed key-up: otherwise
+        // a callback racing these two operations can play a full held block.
+        // The request increment also invalidates workers and cache adjacency.
+        self.focus.fetch_add(1, Ordering::AcqRel);
         self.epoch.fetch_add(1, Ordering::AcqRel);
     }
 }
@@ -599,6 +611,25 @@ fn selected_mix_cue_release_is_bounded_across_callbacks_and_yields_to_transport(
     port.release(&stale);
     assert_eq!(render(17, true).0, 0);
     assert!(port.collect().is_some());
+    // The press was audible, but no callback has consumed its key-up yet.
+    // A blur must silence the next block even before a waiting worker can
+    // publish. Refocusing the same stream must not resurrect either ticket.
+    for replace in [false, true] {
+        let ticket = port.request(stream);
+        let key = ticket.release_key();
+        assert!(port.publish(ticket, cue(), stream));
+        assert_eq!(render(31, true).0, 31);
+        port.release(&key);
+        let waiting = replace.then(|| port.request(stream));
+        port.session().revoke();
+        assert_eq!(render(257, true).0, 0);
+        assert!(port.collect().is_some());
+        assert!(port.collect().is_none());
+        if let Some(ticket) = waiting {
+            assert!(!port.publish(ticket, cue(), stream));
+        }
+        port.release(&key);
+    }
     for interrupt in [false, true] {
         let ticket = port.request(stream);
         let playing = ticket.release_key();
