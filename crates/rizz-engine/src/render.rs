@@ -661,24 +661,26 @@ pub(crate) fn carry_devices(
         let reset_detector = match (&mut nd.key, &mut od.key) {
             (None, None) => false,
             (Some(key), Some(prev))
-                if new_plan.tracks[key.input.source].id
-                    == old_plan.tracks[prev.input.source].id
-                    && loc.track.map(|i| new_plan.tracks[i].id)
-                        == oloc.track.map(|i| old_plan.tracks[i].id)
-                    && key.main_delay.same_len(&prev.main_delay)
-                    && key.input.delay.same_len(&prev.input.delay) =>
+                if loc.track.map(|i| new_plan.tracks[i].id)
+                    == oloc.track.map(|i| old_plan.tracks[i].id)
+                    && new_plan.device_info(loc).arrival == old_plan.device_info(oloc).arrival
+                    && key.main_delay.same_len(&prev.main_delay) =>
             {
-                // A tap change invalidates the detector's history and any
-                // waiting key samples. The unchanged program path still
-                // owns its in-flight audio, including during bypass.
-                let tap_changed = key.tap != prev.tap;
+                // The owner and program clock identify pending main samples.
+                // Only the detector depends on which source, tap and delay
+                // delivered the key. A source change must not punch a hole
+                // in the program, including during bypass.
+                let same_key = key.tap == prev.tap
+                    && new_plan.tracks[key.input.source].id
+                        == old_plan.tracks[prev.input.source].id
+                    && key.input.delay.same_len(&prev.input.delay);
                 if audible {
                     key.main_delay.swap_if_same_len(&mut prev.main_delay);
-                    if !tap_changed {
+                    if same_key {
                         key.input.delay.swap_if_same_len(&mut prev.input.delay);
                     }
                 }
-                tap_changed
+                !same_key
                     || (new_plan.device_info(loc).enabled && !old_plan.device_info(oloc).enabled)
             }
             _ => true,

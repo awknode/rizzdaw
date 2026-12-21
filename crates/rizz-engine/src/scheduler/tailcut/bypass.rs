@@ -172,6 +172,72 @@ fn tailcut_key_delay_moves_between_source_and_insert_at_fixed_latency() {
     }
 }
 
+#[test]
+fn tailcut_key_source_preserves_program_while_replacing_late_detector() {
+    assert!(alloc_guard::is_installed());
+    let latency = 512;
+    let frames = CUT + latency + TAIL;
+    let control = |start| {
+        marked(false, Tap::PreFader, true, start)
+            .oracle(BLOCK)
+            .render(frames)
+    };
+    let hot = control(0);
+    let dry = control(300);
+    // The source has already stopped. The first 128 program frames at
+    // this switch exist only in the keyed insert's compensation buffer.
+    let switch = KEY + 256 + DISABLE;
+    let heard = switch + 256;
+    assert!(switch > CUT);
+    assert!(dry.1[heard..heard + 128].iter().all(|&v| v > 0.01));
+    for running in [false, true] {
+        let mut old = marked(true, Tap::PreFader, true, 0);
+        let mut tracks = old.doc.tracks().to_vec();
+        let media = tracks[3].clips()[0].media();
+        let limiter = || super::super::super::device(BuiltinKind::Limiter);
+        let source = Track::new(TrackId::new(), "Next key", Rgb::new(1, 2, 3))
+            .with_clips(vec![Arc::new(
+                Clip::new(ClipId::new(), media, Ticks(0), Ticks(800)).unwrap(),
+            )])
+            .with_volume_db(rizz_core::Db::new(crate::plan::VOLUME_FLOOR_DB).unwrap())
+            .unwrap()
+            .with_devices(vec![limiter(), limiter()]);
+        let mut route = Patch::read(&tracks[0]).unwrap();
+        route.device_keys[0].source = source.id();
+        tracks.push(Arc::new(source));
+        if running {
+            old.doc = old.doc.with_tracks(tracks.clone());
+        }
+        tracks[0] = Arc::new(route.apply(&tracks[0]).unwrap());
+        let next = Fixture {
+            doc: old.doc.clone().with_tracks(tracks),
+            pcm: old.pcm.clone(),
+        };
+        let before = old.plan(BLOCK);
+        let after = next.plan(BLOCK);
+        for plan in [&before, &after] {
+            assert!(plan.report().is_clean(), "{:?}", plan.report());
+            assert_eq!(plan.output_latency(), latency);
+        }
+        // A running replacement owns an independent 256-frame history.
+        // A newly added one cannot recover keys before the source cutoff.
+        let cold = control(if running { DISABLE } else { 300 });
+        assert!(hot.1[heard] < cold.1[heard] * 0.6);
+        assert_eq!(cold.1[heard] < dry.1[heard], running);
+        let mut expected = hot.clone();
+        expected.1[heard..].copy_from_slice(&cold.1[heard..]);
+        for sizes in [&[BLOCK][..], &[7, 193, 1, 127][..]] {
+            let mut a = Drain::new(&old, &before, CUT as i64, TAIL).unwrap();
+            let mut b = Drain::new(&next, &after, CUT as i64, TAIL).unwrap();
+            let mut out = [vec![0.; frames], vec![0.; frames]];
+            append(&mut a, switch, &mut out, sizes);
+            exchange(&mut a, &mut b);
+            append(&mut b, frames, &mut out, sizes);
+            exact(&out[0], &out[1], &expected);
+        }
+    }
+}
+
 // At 120 BPM the key starts exactly on tick 245. The channel envelope
 // reaches unity on 253, then the track fader applies a separate -6 dB.
 // Bake the expected *detector* signal in f64 for a second, unautomated
