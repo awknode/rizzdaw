@@ -143,6 +143,8 @@ pub(crate) struct SplitRead {
     windows: Option<[rizzdaw_rune::controller::AudioWindow; 2]>,
     aligned: [Option<AlignedCut>; 2],
     common: Option<AlignedCut>,
+    common_here: bool,
+    shortens: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,12 +152,14 @@ struct AlignedCut {
     tick: i64,
     fade_in: i64,
     fade_out: i64,
+    shortens: bool,
 }
 
 impl SplitRead {
     fn capture(s: &Studio) -> Option<Self> {
         use crate::edit::FadeEdge;
-        let clip = s.selected()?.id();
+        let source = s.selected()?;
+        let clip = source.id();
         if s.edit.group.len() > 1 && s.edit.group.contains(&clip) {
             return None;
         }
@@ -182,12 +186,14 @@ impl SplitRead {
         };
         let left_in = span(&l, FadeEdge::In, l.fade_in().get());
         let right_out = span(&r, FadeEdge::Out, r.fade_out().get());
+        let shortens = l.fade_in() != source.fade_in() || r.fade_out() != source.fade_out();
         let check = |tick| {
             if tick == s.position {
                 return Some(AlignedCut {
                     tick,
                     fade_in: left_in,
                     fade_out: right_out,
+                    shortens,
                 });
             }
             let (a, b) = ctl.preview_split(clip, tick).ok()?;
@@ -200,17 +206,18 @@ impl SplitRead {
                 tick,
                 fade_in: span(&a, FadeEdge::In, a.fade_in().get()),
                 fade_out: span(&b, FadeEdge::Out, b.fade_out().get()),
+                shortens: a.fade_in() != source.fade_in() || b.fade_out() != source.fade_out(),
             })
         };
-        let (aligned, common) = match windows.and_then(|[a, b]| a.splice_delta(b)) {
+        let (aligned, common, common_here) = match windows.and_then(|[a, b]| a.splice_delta(b)) {
             Some(delta) => {
-                let [before, after, shared] = ctl.split_candidates(s.selected()?, s.position);
+                let [before, after, shared, intact] = ctl.split_candidates(source, s.position);
                 let aligned = if delta == 0 {
                     [None; 2]
                 } else {
                     [before, after].map(|at| at.and_then(check))
                 };
-                let common = shared.and_then(|tick| {
+                let common = intact.or(shared).and_then(|tick| {
                     aligned
                         .iter()
                         .flatten()
@@ -218,9 +225,9 @@ impl SplitRead {
                         .copied()
                         .or_else(|| check(tick))
                 });
-                (aligned, common)
+                (aligned, common, shared == Some(s.position))
             }
-            None => ([None; 2], None),
+            None => ([None; 2], None, false),
         };
         Some(Self {
             clip,
@@ -233,6 +240,8 @@ impl SplitRead {
             windows,
             aligned,
             common,
+            common_here,
+            shortens,
         })
     }
 
@@ -247,12 +256,21 @@ impl SplitRead {
             None => "silence at cut".to_owned(),
         };
         let rates = match self.common {
-            Some(cut) if cut.tick == self.at => "\n44.1 / 48 / 96 kHz aligned",
+            _ if self.common_here => "\n44.1 / 48 / 96 kHz aligned",
             None if left.splice_delta(right).is_some() => "\nNo common cut within one beat",
             _ => "",
         };
+        let warning = if self.shortens {
+            if self.common.is_some_and(|cut| !cut.shortens) {
+                "\nShortens a fade"
+            } else {
+                "\nShortens fade · no shared fix"
+            }
+        } else {
+            ""
+        };
         format!(
-            "Split · {seam} · {} Hz\nLeft {}f + {} silent · in {}f\nRight {}f + {} silent · out {}f{rates}",
+            "Split · {seam} · {} Hz\nLeft {}f + {} silent · in {}f\nRight {}f + {} silent · out {}f{rates}{warning}",
             self.rate,
             left.played,
             left.silent,
@@ -335,10 +353,17 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                             ""
                         };
                         let label = format!(
-                            "Aligned split · {:+} ticks\nIn {}f · out {}f{rates}",
+                            "Aligned split · {:+} ticks\nIn {}f · out {}f{rates}{}",
                             cut.tick - p.at,
                             cut.fade_in,
-                            cut.fade_out
+                            cut.fade_out,
+                            if cut.shortens {
+                                "\nShortens a fade"
+                            } else if p.shortens {
+                                "\nKeeps both fades"
+                            } else {
+                                ""
+                            }
                         );
                         entries.push(Menu::item(
                             key,
@@ -4074,6 +4099,55 @@ mod tests {
         assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
         assert!(rt.state.song.ctl.undo()?);
         assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn split_read_preserves_written_fades_on_explicit_common_cut() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.state.select_clip(0, 0);
+        rt.frame(0.);
+        let source = rt.state.selected().unwrap().clone();
+        let id = source.id();
+        rt.state
+            .song
+            .ctl
+            .set_fade(id, 960, 240, source.fade_shape())?;
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        for (at, expected) in [(480, 960), (7560, 7440)] {
+            rt.state.select_clip(0, 0);
+            rt.state.position = at;
+            let p = SplitRead::capture(&rt.state).unwrap();
+            assert!(p.common_here && p.label().contains("Shortens a fade"));
+            let safe = p.common.unwrap();
+            assert_eq!(
+                (safe.tick, safe.fade_in, safe.fade_out),
+                (expected, 24000, 6000)
+            );
+            assert!(!safe.shortens);
+            rt.update(|s, tx| {
+                arrangement_execute(
+                    s,
+                    tx,
+                    "ctx-clip-split-common",
+                    &ctxmenu::Target::Clip(Some(p.clone())),
+                )
+            });
+            let right = rt.state.selected().unwrap();
+            let left = rt.state.song.doc().tracks()[0].clip(id).unwrap();
+            assert_eq!(
+                (
+                    right.start().get(),
+                    left.fade_in().get(),
+                    right.fade_out().get()
+                ),
+                (expected, 960, 240)
+            );
+            assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+            assert!(rt.state.song.ctl.undo()?);
+            assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        }
         Ok(())
     }
 

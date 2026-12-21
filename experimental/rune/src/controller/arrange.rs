@@ -463,11 +463,11 @@ impl DocumentController {
         ))
     }
 
-    /// Nearest earlier/later device cuts and the closest cut shared by the
-    /// device and 44.1/48/96 kHz. Prefer earlier on a tie. The third result
-    /// may be the playhead itself; absence means no match within one beat.
-    pub fn split_candidates(&self, clip: &Clip, at: i64) -> [Option<i64>; 3] {
-        let mut found = [None; 3];
+    /// Earlier/later device cuts, nearest shared cut, and nearest shared
+    /// cut retaining both written fades. Shared cuts include 44.1/48/96 kHz
+    /// and may be the playhead itself. Prefer earlier on a tie.
+    pub fn split_candidates(&self, clip: &Clip, at: i64) -> [Option<i64>; 4] {
+        let mut found = [None; 4];
         if at <= clip.start().get() || at >= clip.end().get() {
             return found;
         }
@@ -477,7 +477,7 @@ impl DocumentController {
         let span = (at - clip.start().get()).max(clip.end().get() - at);
         for distance in 0..=rizz_core::PPQ.min(span - 1) {
             for (side, delta) in [-distance, distance].into_iter().enumerate() {
-                if (distance == 0 && side == 1) || (found[side].is_some() && found[2].is_some()) {
+                if (distance == 0 && side == 1) || (found[side].is_some() && found[3].is_some()) {
                     continue;
                 }
                 let Some(tick) = at.checked_add(delta) else {
@@ -500,8 +500,15 @@ impl DocumentController {
                 if distance != 0 {
                     found[side].get_or_insert(tick);
                 }
-                if found[2].is_none() && clocks[1..].iter().all(matches) {
-                    found[2] = Some(tick);
+                let intact = tick - clip.start().get() >= clip.fade_in().get()
+                    && clip.end().get() - tick >= clip.fade_out().get();
+                if (found[2].is_none() || (intact && found[3].is_none()))
+                    && clocks[1..].iter().all(matches)
+                {
+                    found[2].get_or_insert(tick);
+                    if intact {
+                        found[3].get_or_insert(tick);
+                    }
                 }
             }
             if found.iter().all(Option::is_some) {
@@ -784,12 +791,18 @@ mod tests {
         assert_eq!(window(&l).splice_delta(window(&r)), Some(-1));
         // Only tick 18 is aligned. Later cuts would repeat a frame;
         // an aligned offset beyond the file cannot be offered either.
-        assert_eq!(ctl.split_candidates(clip, 19), [Some(18), None, Some(18)]);
-        assert_eq!(ctl.split_candidates(clip, 33), [Some(18), None, Some(18)]);
-        assert_eq!(ctl.split_candidates(&shifted(192000)?, 19), [None; 3]);
+        let only = [Some(18), None, Some(18), Some(18)];
+        assert_eq!(ctl.split_candidates(clip, 19), only);
+        assert_eq!(ctl.split_candidates(clip, 33), only);
+        assert_eq!(ctl.split_candidates(&shifted(192000)?, 19), [None; 4]);
+        let protected = shifted(191575)?.with_fades(Ticks(2), Ticks(1), FadeShape::Linear)?;
+        assert_eq!(
+            ctl.split_candidates(&protected, 19),
+            [Some(18), None, Some(18), None]
+        );
         assert_eq!(
             ctl.split_candidates(&shifted(0)?, 19),
-            [Some(18), Some(20), Some(19)]
+            [Some(18), Some(20), Some(19), Some(19)]
         );
         let (l, r) = ctl.preview_split(clip.id(), 18)?;
         assert_eq!(window(&l).splice_delta(window(&r)), Some(0));
