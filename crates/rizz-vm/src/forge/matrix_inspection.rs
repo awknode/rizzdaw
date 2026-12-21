@@ -998,3 +998,99 @@ pub fn matrix_via_depth_view(
         bounds,
     })
 }
+
+/// Canonical modulation sources in stable order: lfo1-4, env1-3, velocity,
+/// key, random, wheel, bend, pressure, macro1-8, constant — matching the
+/// DSP `Source` enum families and canonical wire names.
+pub const MATRIX_SOURCES: &[&str] = &[
+    "lfo1", "lfo2", "lfo3", "lfo4", "env1", "env2", "env3", "velocity", "key", "random", "wheel",
+    "bend", "pressure", "macro1", "macro2", "macro3", "macro4", "macro5", "macro6", "macro7",
+    "macro8", "constant",
+];
+
+/// Per-source modulation visibility state.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SourceVisibility {
+    pub source: String,
+    /// Number of matrix rows routing this source to any destination.
+    pub route_count: usize,
+    /// True when routed but every row has zero effective depth.
+    pub depth_zero_only: bool,
+    pub state_text: String,
+}
+
+/// Host-neutral per-source modulation visibility across all canonical
+/// sources in stable order: routed sources count their rows, routed but
+/// zero-depth sources are distinguished from active ones, absent sources
+/// are stated rather than hidden.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixSourceVisibilityView {
+    pub sources: Vec<SourceVisibility>,
+    pub total_sources: usize,
+    pub routed_sources: usize,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only per-source visibility exact from patch matrix rows.
+pub fn matrix_source_visibility_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<MatrixSourceVisibilityView, String> {
+    let rows = draft
+        .patch()
+        .get("route")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut sources = Vec::new();
+    let mut routed_sources = 0usize;
+    for source in MATRIX_SOURCES {
+        let mut route_count = 0usize;
+        let mut any_nonzero = false;
+        for row in &rows {
+            let row_source = row
+                .get("source")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if row_source == *source {
+                route_count += 1;
+                let effective = super::compare::effective_route_depth(draft.patch(), row);
+                if effective != 0. {
+                    any_nonzero = true;
+                }
+            }
+        }
+        if route_count > 0 {
+            routed_sources += 1;
+        }
+        let depth_zero_only = route_count > 0 && !any_nonzero;
+        let state_text = if route_count == 0 {
+            "absent".to_owned()
+        } else if depth_zero_only {
+            format!("routed {route_count} rows, all zero depth")
+        } else {
+            format!("routed {route_count} rows")
+        };
+        sources.push(SourceVisibility {
+            source: (*source).to_owned(),
+            route_count,
+            depth_zero_only,
+            state_text,
+        });
+    }
+    let total_sources = MATRIX_SOURCES.len();
+    let text = format!("modulation sources · {routed_sources} of {total_sources} routed");
+    let accessibility_text = format!(
+        "{routed_sources} of {total_sources} canonical modulation sources route to destinations. Routed rows with zero depth are distinguished from active routes; absent sources are stated, not hidden."
+    );
+    Ok(MatrixSourceVisibilityView {
+        sources,
+        total_sources,
+        routed_sources,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

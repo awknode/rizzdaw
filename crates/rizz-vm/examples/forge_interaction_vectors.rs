@@ -612,6 +612,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let matrix_src = match vectors::validate_matrix_src_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -791,6 +798,7 @@ fn main() {
             "cursor_stable": cursor_stable,
             "pwm": pwm,
             "env_display": env_display,
+            "matrix_src": matrix_src,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

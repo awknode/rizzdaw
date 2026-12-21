@@ -14029,6 +14029,79 @@ pub fn validate_env_display_vectors(target: Target) -> Result<EnvDisplayVectorRe
     })
 }
 
+/// Machine-readable evidence for per-source modulation visibility.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixSrcVectorReport {
+    pub case_count: usize,
+    pub stable_order_exact: bool,
+    pub routed_counted: bool,
+    pub zero_depth_distinguished: bool,
+    pub absent_stated: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate per-source modulation visibility exact: all canonical sources
+/// enumerated in stable order, routed sources counted, zero-depth routes
+/// distinguished from active, absent sources stated.
+pub fn validate_matrix_src_vectors(target: Target) -> Result<MatrixSrcVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::matrix_inspection::{MATRIX_SOURCES, matrix_source_visibility_view};
+    let bounds = LogicalRect::default();
+
+    // Empty patch: every canonical source absent, never hidden.
+    let empty = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let empty_view = matrix_source_visibility_view(&empty, bounds)?;
+    let stable_order_exact = empty_view.total_sources == 22
+        && empty_view.sources.len() == 22
+        && empty_view
+            .sources
+            .iter()
+            .zip(MATRIX_SOURCES.iter())
+            .all(|(visibility, expected)| visibility.source == *expected)
+        && empty_view.routed_sources == 0;
+    let absent_stated = empty_view
+        .sources
+        .iter()
+        .all(|visibility| visibility.state_text == "absent");
+
+    // Routed patch: lfo1 routed nonzero, env1 routed zero-depth.
+    let mut routed = Draft::new(
+        target,
+        json!({"version":1,"set":{},"route":[
+            {"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.5},
+            {"slot":2,"source":"lfo1","dest":"filter2.cutoff","depth":0.25},
+            {"slot":3,"source":"env1","dest":"osc1.level","depth":0.0}
+        ]}),
+    )?;
+    let routed_view = matrix_source_visibility_view(&routed, bounds)?;
+    let lfo1 = routed_view
+        .sources
+        .iter()
+        .find(|visibility| visibility.source == "lfo1")
+        .ok_or("missing lfo1")?;
+    let env1 = routed_view
+        .sources
+        .iter()
+        .find(|visibility| visibility.source == "env1")
+        .ok_or("missing env1")?;
+    let routed_counted = lfo1.route_count == 2 && !lfo1.depth_zero_only;
+    let zero_depth_distinguished =
+        env1.route_count == 1 && env1.depth_zero_only && env1.state_text.contains("zero depth");
+    routed.set("noop", json!(0)).err();
+    let _ = &mut routed;
+
+    Ok(MatrixSrcVectorReport {
+        case_count: 4,
+        stable_order_exact,
+        routed_counted,
+        zero_depth_distinguished,
+        absent_stated,
+        contract: "enumerate all canonical modulation sources in stable order lfo1-4 env1-3 velocity key random wheel bend pressure macro1-8 constant, count routed rows per source exactly, distinguish zero-depth routes from active routes, state absent sources rather than hiding them, read-only inspection",
+        sample_text: routed_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for factory key-range presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeyRangeVectorReport {

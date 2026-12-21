@@ -4618,6 +4618,20 @@ fn envelope_dominance_excludes_sustain() {
 }
 
 #[test]
+fn matrix_source_visibility_enumerates_all_sources() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::matrix_inspection::matrix_source_visibility_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = matrix_source_visibility_view(&draft, LogicalRect::default()).expect("view");
+    assert_eq!(view.total_sources, 22);
+    assert!(
+        view.sources
+            .iter()
+            .all(|source| source.state_text == "absent")
+    );
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
