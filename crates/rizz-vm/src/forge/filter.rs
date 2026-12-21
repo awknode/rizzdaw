@@ -3296,3 +3296,78 @@ pub fn filter_cascade_slope_view(
         bounds,
     })
 }
+
+/// Host-neutral filter cutoff coupling visibility: both filter
+/// frequencies exact in Hz with their ratio and octave separation.
+/// Bypassed filters are disclosed as not participating.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CutoffCoupleView {
+    pub filter1_hz: f64,
+    pub filter2_hz: f64,
+    /// Exact ratio filter2/filter1 when both active.
+    pub ratio: Option<f64>,
+    /// Exact octave separation, signed filter2 relative to filter1.
+    pub octave_separation: Option<f64>,
+    pub filter1_bypassed: bool,
+    pub filter2_bypassed: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only cutoff coupling exact per canonical frequencies.
+pub fn cutoff_couple_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<CutoffCoupleView, String> {
+    let read_hz = |key: &str| -> f64 {
+        super::control::ScalarControl::bind(draft, key)
+            .and_then(|control| control.plain())
+            .unwrap_or(0.)
+    };
+    let filter1_hz = read_hz("filter1.cutoff");
+    let filter2_hz = read_hz("filter2.cutoff");
+    let mode1 = super::control::ScalarControl::bind(draft, "filter1.mode")
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "low".to_owned());
+    let mode2 = super::control::ScalarControl::bind(draft, "filter2.mode")
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "off".to_owned());
+    let filter1_bypassed = mode1 == "off";
+    let filter2_bypassed = mode2 == "off";
+    let both_active = !filter1_bypassed && !filter2_bypassed && filter1_hz > 0. && filter2_hz > 0.;
+    let ratio = both_active.then_some(filter2_hz / filter1_hz);
+    let octave_separation = both_active.then_some((filter2_hz / filter1_hz).log2());
+    let text = match octave_separation {
+        Some(octaves) => format!("cutoff coupling · {:.2} octaves apart", octaves.abs()),
+        None => "cutoff coupling · single filter".to_owned(),
+    };
+    let accessibility_text = if filter1_bypassed && filter2_bypassed {
+        "Both filters are off: no cutoff coupling exists.".to_owned()
+    } else if !both_active {
+        format!(
+            "Only one filter is active (filter1 {}, filter2 {}): no coupling relationship exists.",
+            if filter1_bypassed { "off" } else { "on" },
+            if filter2_bypassed { "off" } else { "on" }
+        )
+    } else {
+        format!(
+            "Filter 1 at {} Hz and filter 2 at {} Hz sit exactly {:.2} octaves apart, ratio {:.4}.",
+            super::control::precision_label(filter1_hz, 1),
+            super::control::precision_label(filter2_hz, 1),
+            octave_separation.unwrap_or(0.).abs(),
+            ratio.unwrap_or(1.)
+        )
+    };
+    Ok(CutoffCoupleView {
+        filter1_hz,
+        filter2_hz,
+        ratio,
+        octave_separation,
+        filter1_bypassed,
+        filter2_bypassed,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

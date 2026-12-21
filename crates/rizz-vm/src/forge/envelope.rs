@@ -2067,3 +2067,62 @@ pub fn glide_mode_view(
         bounds,
     })
 }
+
+/// Host-neutral envelope retrigger choice presentation across the three
+/// canonical modes: restart begins attack from the current level rising
+/// the remaining distance over the full attack time, legato re-gating
+/// changes nothing while running, reset-to-zero snaps exactly to zero.
+/// Interaction with voice mode is disclosed: mono always retriggers.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RetriggerChoiceView {
+    pub envelope: u8,
+    pub choice: String,
+    pub behavior_text: String,
+    /// True in mono voice mode: retrigger is forced regardless of choice.
+    pub mono_forces_retrigger: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only retrigger choice presentation exact per canonical semantics.
+pub fn retrigger_choice_view(
+    draft: &Draft,
+    envelope: u8,
+    bounds: super::control::LogicalRect,
+) -> Result<RetriggerChoiceView, String> {
+    if !(1..=3).contains(&envelope) {
+        return Err(format!("unknown envelope {envelope}"));
+    }
+    let choice = super::control::ScalarControl::bind(draft, &format!("env{envelope}.retrigger"))
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "legato".to_owned());
+    let mode = super::control::ScalarControl::bind(draft, "mode")
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "poly".to_owned());
+    let mono_forces_retrigger = mode == "mono";
+    let behavior_text = match choice.as_str() {
+        "restart" => "attack restarts from the current level, rising the remaining distance over the full attack time",
+        "legato" => "re-gating changes nothing while the envelope is running",
+        "reset-to-zero" => "the level snaps exactly to zero before attacking",
+        other => return Err(format!("unknown retrigger choice {other}")),
+    }
+    .to_owned();
+    let text = format!("env{envelope} retrigger · {choice}");
+    let accessibility_text = if mono_forces_retrigger {
+        format!(
+            "Retrigger choice is {choice}: {behavior_text}. In mono voice mode notes always retrigger the envelope regardless of this choice."
+        )
+    } else {
+        format!("Retrigger choice is {choice}: {behavior_text}.")
+    };
+    Ok(RetriggerChoiceView {
+        envelope,
+        choice,
+        behavior_text,
+        mono_forces_retrigger,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

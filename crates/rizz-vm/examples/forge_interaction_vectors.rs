@@ -752,6 +752,27 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let retrig_choice = match vectors::validate_retrig_choice_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let cutoff_couple = match vectors::validate_cutoff_couple_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let preset_morph = match vectors::validate_preset_morph_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -951,6 +972,9 @@ fn main() {
             "key_follow": key_follow,
             "matrix_clear": matrix_clear,
             "env_velocity2": env_velocity2,
+            "retrig_choice": retrig_choice,
+            "cutoff_couple": cutoff_couple,
+            "preset_morph": preset_morph,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

@@ -4753,6 +4753,25 @@ fn key_track_anchor_exact() {
 }
 
 #[test]
+fn retrigger_choice_mono_forcing_disclosed() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::envelope::retrigger_choice_view;
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    draft.set("mode", json!("mono")).expect("set");
+    let view = retrigger_choice_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(view.mono_forces_retrigger);
+}
+
+#[test]
+fn cutoff_couple_absent_when_filter_off() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::filter::cutoff_couple_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = cutoff_couple_view(&draft, LogicalRect::default()).expect("view");
+    assert_eq!(view.octave_separation, None);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

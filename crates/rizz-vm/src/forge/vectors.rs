@@ -15166,6 +15166,174 @@ pub fn validate_env_velocity2_vectors() -> Result<EnvVelocityVector2Report, Stri
     })
 }
 
+/// Machine-readable evidence for envelope retrigger choice presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RetrigChoiceVectorReport {
+    pub case_count: usize,
+    pub choices_exact: bool,
+    pub restart_semantics_exact: bool,
+    pub mono_forcing_disclosed: bool,
+    pub unknown_rejected: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate retrigger choice presentation exact across restart/legato/
+/// reset-to-zero, mono forcing disclosed, unknown choices rejected.
+pub fn validate_retrig_choice_vectors(target: Target) -> Result<RetrigChoiceVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::envelope::retrigger_choice_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let view_for =
+        |choice: &str, mode: &str| -> Result<super::envelope::RetriggerChoiceView, String> {
+            let mut draft = Draft::new(target, opening())?;
+            draft.set("env1.retrigger", json!(choice))?;
+            draft.set("mode", json!(mode))?;
+            retrigger_choice_view(&draft, 1, bounds)
+        };
+
+    let choices_exact = ["restart", "legato", "reset-to-zero"]
+        .iter()
+        .all(|choice| view_for(choice, "poly").is_ok());
+    let restart = view_for("restart", "poly")?;
+    let restart_semantics_exact = restart.behavior_text.contains("current level")
+        && restart.behavior_text.contains("full attack time");
+    let legato = view_for("legato", "poly")?;
+    let mono = view_for("legato", "mono")?;
+    let mono_forcing_disclosed = mono.mono_forces_retrigger
+        && mono.accessibility_text.contains("always retrigger")
+        && !legato.mono_forces_retrigger;
+    let unknown_rejected = view_for("bounce", "poly").is_err();
+
+    Ok(RetrigChoiceVectorReport {
+        case_count: 4,
+        choices_exact,
+        restart_semantics_exact,
+        mono_forcing_disclosed,
+        unknown_rejected,
+        contract: "present envelope retrigger choices exactly per canonical semantics — restart attacks from current level over full attack time, legato re-gating changes nothing while running, reset-to-zero snaps exactly to zero — with mono voice mode forcing retrigger disclosed, unknown choices rejected, read-only inspection",
+        sample_text: mono.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for cutoff coupling visibility.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CutoffCoupleVectorReport {
+    pub case_count: usize,
+    pub ratio_exact: bool,
+    pub octave_exact: bool,
+    pub bypass_disclosed: bool,
+    pub both_off_handled: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate cutoff coupling exact: frequencies in Hz, ratio and octave
+/// separation exact, bypassed filters disclosed.
+pub fn validate_cutoff_couple_vectors(target: Target) -> Result<CutoffCoupleVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::filter::cutoff_couple_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let mut coupled = Draft::new(target, opening())?;
+    coupled.set_plain("filter1.cutoff", 200.)?;
+    coupled.set_plain("filter2.cutoff", 800.)?;
+    coupled.set("filter2.mode", json!("high"))?;
+    let canonical1 = super::control::ScalarControl::bind(&coupled, "filter1.cutoff")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let canonical2 = super::control::ScalarControl::bind(&coupled, "filter2.cutoff")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let view = cutoff_couple_view(&coupled, bounds)?;
+    let ratio_exact = view.ratio == Some(canonical2 / canonical1);
+    let octave_exact = view.octave_separation == Some((canonical2 / canonical1).log2())
+        && view.filter1_hz == canonical1
+        && view.filter2_hz == canonical2;
+
+    // Default filter2 off: coupling disclosed as absent.
+    let single = cutoff_couple_view(&Draft::new(target, opening())?, bounds)?;
+    let bypass_disclosed =
+        single.octave_separation.is_none() && single.accessibility_text.contains("no coupling");
+
+    let mut both_off = Draft::new(target, opening())?;
+    both_off.set("filter1.mode", json!("off"))?;
+    let both_off_view = cutoff_couple_view(&both_off, bounds)?;
+    let both_off_handled = both_off_view.filter1_bypassed
+        && both_off_view
+            .accessibility_text
+            .contains("Both filters are off");
+
+    Ok(CutoffCoupleVectorReport {
+        case_count: 4,
+        ratio_exact,
+        octave_exact,
+        bypass_disclosed,
+        both_off_handled,
+        contract: "present filter cutoff coupling exactly in Hz with exact ratio and octave separation through canonical conversions, bypassed and off filters disclosed as having no coupling relationship, read-only inspection",
+        sample_text: view.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for factory performance macro mapping.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PresetMorphVectorReport {
+    pub case_count: usize,
+    pub wobble_mapped_exact: bool,
+    pub targets_canonical: bool,
+    pub unmapped_disclosed: bool,
+    pub never_fabricated: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate factory performance macro mapping exact: Wobble/Bass presets
+/// carry the four canonical macros in order with canonical targets;
+/// unmapped presets disclosed.
+pub fn validate_preset_morph_vectors() -> Result<PresetMorphVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::macro_base::preset_morph_view;
+    let bounds = LogicalRect::default();
+
+    let wobble_factory = rizz_dsp::forge::presets::ALL
+        .iter()
+        .find(|factory| factory.bank == "Wobble")
+        .ok_or("missing Wobble factory")?;
+    let wobble = crate::forge::Preset::from_factory(wobble_factory)?;
+    let view = preset_morph_view(&wobble, bounds);
+    let wobble_mapped_exact = !view.unmapped && view.labels.len() == 4;
+    let targets_canonical = view.targets
+        == vec![
+            "lfo1.sync".to_owned(),
+            "matrix.1.depth".to_owned(),
+            "filter1.drive".to_owned(),
+            "osc1.pos".to_owned(),
+        ];
+
+    let plain_factory = rizz_dsp::forge::presets::ALL
+        .iter()
+        .find(|factory| factory.bank != "Wobble" && factory.bank != "Bass")
+        .ok_or("missing plain factory")?;
+    let plain = crate::forge::Preset::from_factory(plain_factory)?;
+    let plain_view = preset_morph_view(&plain, bounds);
+    let unmapped_disclosed =
+        plain_view.unmapped && plain_view.accessibility_text.contains("unassigned");
+    let never_fabricated = plain_view.labels.is_empty();
+
+    Ok(PresetMorphVectorReport {
+        case_count: 4,
+        wobble_mapped_exact,
+        targets_canonical,
+        unmapped_disclosed,
+        never_fabricated,
+        contract: "present factory performance macro mapping exactly for Wobble and Bass presets — four canonical macros in order targeting lfo1.sync matrix.1.depth filter1.drive osc1.pos — with unmapped presets disclosed rather than fabricated, read-only inspection",
+        sample_text: view.accessibility_text.clone(),
+    })
+}
+
 /// Machine-readable evidence for factory key-range presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeyRangeVectorReport {

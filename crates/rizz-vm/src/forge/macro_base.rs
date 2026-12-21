@@ -8,6 +8,7 @@
 //! automation state, interpolate target values, or duplicate lane compilation,
 //! modulation or DSP.
 
+use crate::forge::Preset;
 use rizz_dsp::forge::params::{Taper, V1};
 use serde::Serialize;
 
@@ -742,4 +743,70 @@ pub fn macro_current_view(
         accessibility_text,
         bounds,
     })
+}
+
+/// Host-neutral factory performance-macro mapping presentation. Wobble
+/// and Bass factory presets carry the four canonical performance macros
+/// (Wobble Rate, Wobble Depth, Grit, Vowel/Table) mapping to lfo1.sync,
+/// matrix.1.depth, filter1.drive and osc1.pos. Custom patches carry no
+/// such mapping and are disclosed rather than given fabricated labels.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PresetMorphView {
+    pub preset: String,
+    /// Canonical macro labels in order when factory-mapped.
+    pub labels: Vec<String>,
+    /// Canonical target keys in matching order.
+    pub targets: Vec<String>,
+    /// True when the preset is not a macro-enabled factory preset.
+    pub unmapped: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only factory macro mapping exact per canonical expansion.
+pub fn preset_morph_view(preset: &Preset, bounds: super::control::LogicalRect) -> PresetMorphView {
+    let mapped = !preset.mappings.is_empty();
+    let labels: Vec<String> = preset
+        .mappings
+        .iter()
+        .map(|mapping| mapping.label.clone())
+        .collect();
+    let targets: Vec<String> = preset
+        .mappings
+        .iter()
+        .map(|mapping| mapping.key.clone())
+        .collect();
+    let unmapped = !mapped;
+    let text = if unmapped {
+        format!("{} · no performance macros", preset.name)
+    } else {
+        format!("{} · {} performance macros", preset.name, labels.len())
+    };
+    let accessibility_text = if unmapped {
+        format!(
+            "{} carries no factory performance macro mapping; macros are unassigned rather than given fabricated labels.",
+            preset.name
+        )
+    } else {
+        format!(
+            "{} maps its performance macros exactly: {}.",
+            preset.name,
+            labels
+                .iter()
+                .zip(targets.iter())
+                .map(|(label, target)| format!("{label} to {target}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    PresetMorphView {
+        preset: preset.name.clone(),
+        labels,
+        targets,
+        unmapped,
+        text,
+        accessibility_text,
+        bounds,
+    }
 }
