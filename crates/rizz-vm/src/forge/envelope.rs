@@ -1933,3 +1933,137 @@ pub fn voice_budget_view(
         bounds,
     })
 }
+
+/// Host-neutral envelope assignment visibility: which matrix destinations
+/// each of the three envelopes routes to. Unassigned envelopes are
+/// disclosed rather than hidden.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeAssignmentView {
+    pub envelope: u8,
+    /// Canonical matrix destinations this envelope routes to, in slot
+    /// order.
+    pub destinations: Vec<String>,
+    pub assigned: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only envelope assignment visibility exact from patch matrix rows.
+pub fn envelope_assignment_view(
+    draft: &Draft,
+    envelope: u8,
+    bounds: super::control::LogicalRect,
+) -> Result<EnvelopeAssignmentView, String> {
+    if !(1..=3).contains(&envelope) {
+        return Err(format!("unknown envelope {envelope}"));
+    }
+    let source = format!("env{envelope}");
+    let rows = draft
+        .patch()
+        .get("route")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut rows_sorted: Vec<_> = rows
+        .iter()
+        .filter(|row| row.get("source").and_then(|value| value.as_str()) == Some(source.as_str()))
+        .collect();
+    rows_sorted.sort_by_key(|row| {
+        row.get("slot")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0)
+    });
+    let destinations: Vec<String> = rows_sorted
+        .iter()
+        .filter_map(|row| {
+            row.get("dest")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned)
+        })
+        .collect();
+    let assigned = !destinations.is_empty();
+    let text = if assigned {
+        format!("env{envelope} → {}", destinations.join(", "))
+    } else {
+        format!("env{envelope} · unassigned")
+    };
+    let accessibility_text = if assigned {
+        format!(
+            "Envelope {envelope} routes to {} in slot order.",
+            destinations.join(", ")
+        )
+    } else {
+        format!(
+            "Envelope {envelope} is unassigned: it modulates nothing, though its time and level controls still shape any future routing."
+        )
+    };
+    Ok(EnvelopeAssignmentView {
+        envelope,
+        destinations,
+        assigned,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
+
+/// Host-neutral glide behavior readout combining mode and glide time.
+/// Canonical semantics: zero time disables glide entirely; legato glides
+/// only across note overlap; mono glides with envelope retrigger; poly
+/// portamento behavior follows the shared voice allocator.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GlideModeView {
+    pub mode: String,
+    pub glide_seconds: f64,
+    /// True at exactly zero glide time: no glide regardless of mode.
+    pub glide_off: bool,
+    pub behavior_text: String,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only glide behavior exact per canonical mode and time.
+pub fn glide_mode_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<GlideModeView, String> {
+    let mode = super::control::ScalarControl::bind(draft, "mode")
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "poly".to_owned());
+    let glide_seconds = super::control::ScalarControl::bind(draft, "glide.time")
+        .and_then(|control| control.plain())
+        .unwrap_or(0.);
+    let glide_off = glide_seconds == 0.;
+    let behavior_text = if glide_off {
+        "glide off: notes start exactly at pitch".to_owned()
+    } else {
+        match mode.as_str() {
+            "legato" => {
+                "glides only across overlapping notes; isolated notes start exactly at pitch"
+                    .to_owned()
+            }
+            "mono" => "glides on every note with envelope retrigger".to_owned(),
+            _ => "glides across voice allocation in poly playback".to_owned(),
+        }
+    };
+    let text = format!("glide · {mode} · {:.0} ms", glide_seconds * 1000.);
+    let accessibility_text = if glide_off {
+        "Glide time is zero: every note starts exactly at pitch regardless of mode.".to_owned()
+    } else {
+        format!(
+            "Glide time {} ms in {mode} mode: {behavior_text}.",
+            super::control::precision_label(glide_seconds * 1000., 0)
+        )
+    };
+    Ok(GlideModeView {
+        mode,
+        glide_seconds,
+        glide_off,
+        behavior_text,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

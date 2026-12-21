@@ -1225,3 +1225,158 @@ pub fn oscillator_random_view(
         bounds,
     })
 }
+
+/// Canonical oscillator warp modes in stable order per the descriptor.
+pub const WARP_MODES: &[&str] = &[
+    "none",
+    "bend",
+    "sync",
+    "mirror",
+    "pulse-width",
+    "sync-aa",
+    "mirror-aa",
+];
+
+/// Host-neutral oscillator warp mode presentation. Canonical DSP warp
+/// families: none passes phase through; bend compresses phase toward the
+/// cycle start; sync multiplies phase rate up to 8× at full amount;
+/// mirror folds the phase triangle-wise; pulse-width remaps the duty
+/// cycle; sync-aa and mirror-aa are the anti-aliased variants that soften
+/// seams and return to the base wave at extreme pitches. Amount is inert
+/// in none mode and presentation must say so.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WarpModeView {
+    pub osc: u8,
+    pub mode: String,
+    /// Canonical warp amount.
+    pub amount: f64,
+    /// True in none mode: amount has no audible effect.
+    pub amount_inert: bool,
+    /// True for the anti-aliased variants.
+    pub anti_aliased: bool,
+    pub family_text: String,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only warp mode presentation exact per canonical DSP.
+pub fn warp_mode_view(
+    draft: &Draft,
+    osc: u8,
+    bounds: super::control::LogicalRect,
+) -> Result<WarpModeView, String> {
+    if !(1..=2).contains(&osc) {
+        return Err(format!("unknown oscillator {osc}"));
+    }
+    let mode = super::control::ScalarControl::bind(draft, &format!("osc{osc}.warp.mode"))
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "none".to_owned());
+    let amount = super::control::ScalarControl::bind(draft, &format!("osc{osc}.warp.amount"))
+        .and_then(|control| control.plain())
+        .unwrap_or(0.);
+    let amount_inert = mode == "none";
+    let anti_aliased = mode.ends_with("-aa");
+    let family_text = match mode.as_str() {
+        "none" => "no phase distortion",
+        "bend" => "compresses phase toward the cycle start",
+        "sync" => "multiplies phase rate up to 8 times at full amount",
+        "mirror" => "folds phase triangle-wise",
+        "pulse-width" => "remaps the duty cycle",
+        "sync-aa" => "hard sync with anti-aliasing that softens seams",
+        "mirror-aa" => "mirror warp with anti-aliasing that softens seams",
+        other => return Err(format!("unknown warp mode {other}")),
+    }
+    .to_owned();
+    let text = format!(
+        "warp · {mode} · amount {}",
+        super::control::precision_label(amount, 2)
+    );
+    let accessibility_text = if amount_inert {
+        "Warp mode is none: the amount control has no audible effect until a warp family is chosen."
+            .to_owned()
+    } else if anti_aliased {
+        format!(
+            "Warp mode {mode}: {family_text}, returning to the base wave at extreme pitches. Amount reads {}.",
+            super::control::precision_label(amount, 2)
+        )
+    } else {
+        format!(
+            "Warp mode {mode}: {family_text}. Amount reads {}.",
+            super::control::precision_label(amount, 2)
+        )
+    };
+    Ok(WarpModeView {
+        osc,
+        mode,
+        amount,
+        amount_inert,
+        anti_aliased,
+        family_text,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
+
+/// Host-neutral unison outer-spread readout filling the gap beyond voice
+/// counting: the outermost lanes sit exactly ±detune cents from center and
+/// intermediate lanes are distributed by the canonical detune curve
+/// `signum(x)·|x|^curve` over normalized lane positions.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct UnisonSpreadView {
+    pub osc: u8,
+    /// Exact outer-lane spread in cents: ±detune.
+    pub outer_spread_cents: f64,
+    pub voices: u64,
+    /// True at one voice: spread is inaudible.
+    pub inert_single_voice: bool,
+    pub curve_text: String,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only unison outer-spread exact per canonical DSP.
+pub fn unison_spread_view(
+    draft: &Draft,
+    osc: u8,
+    bounds: super::control::LogicalRect,
+) -> Result<UnisonSpreadView, String> {
+    if !(1..=2).contains(&osc) {
+        return Err(format!("unknown oscillator {osc}"));
+    }
+    let detune_cents = super::control::ScalarControl::bind(draft, &format!("osc{osc}.detune"))
+        .and_then(|control| control.plain())
+        .unwrap_or(10.);
+    let voices = super::control::ScalarControl::bind(draft, &format!("osc{osc}.unison"))
+        .and_then(|control| control.value().as_u64())
+        .unwrap_or(1);
+    let inert_single_voice = voices <= 1;
+    let curve_text = "intermediate lanes distributed by signum(x)·|x|^curve".to_owned();
+    let text = format!(
+        "detune spread · ±{} cents",
+        super::control::precision_label(detune_cents, 1)
+    );
+    let accessibility_text = if inert_single_voice {
+        format!(
+            "Detune spread reads ±{} cents, but unison is a single voice, so the spread has no audible effect until more voices are added.",
+            super::control::precision_label(detune_cents, 1)
+        )
+    } else {
+        format!(
+            "The outermost of {voices} unison voices sit exactly ±{} cents from center; {curve_text}.",
+            super::control::precision_label(detune_cents, 1)
+        )
+    };
+    Ok(UnisonSpreadView {
+        osc,
+        outer_spread_cents: detune_cents,
+        voices,
+        inert_single_voice,
+        curve_text,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

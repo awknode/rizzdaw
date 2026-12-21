@@ -14622,6 +14622,278 @@ pub fn validate_pitch_bend_vectors() -> Result<PitchBendVectorReport, String> {
     })
 }
 
+/// Machine-readable evidence for oscillator warp mode presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WarpModeVectorReport {
+    pub case_count: usize,
+    pub families_exact: bool,
+    pub amount_inert_none: bool,
+    pub aa_variants_exact: bool,
+    pub unknown_rejected: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate warp mode presentation exact across the canonical families,
+/// amount inertness in none, AA variant disclosure.
+pub fn validate_warp_mode_vectors(target: Target) -> Result<WarpModeVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::oscillator::{WARP_MODES, warp_mode_view};
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let view_for = |mode: &str| -> Result<super::oscillator::WarpModeView, String> {
+        let mut draft = Draft::new(target, opening())?;
+        draft.set("osc1.warp.mode", json!(mode))?;
+        warp_mode_view(&draft, 1, bounds)
+    };
+
+    // Every canonical family accepted with exact family text.
+    let families_exact = WARP_MODES.iter().all(|mode| {
+        view_for(mode)
+            .map(|view| !view.family_text.is_empty())
+            .unwrap_or(false)
+    });
+
+    // Amount inert in none mode only.
+    let none = view_for("none")?;
+    let bend = view_for("bend")?;
+    let amount_inert_none = none.amount_inert
+        && none.accessibility_text.contains("no audible effect")
+        && !bend.amount_inert;
+
+    // AA variants disclosed with seam-softening text.
+    let sync_aa = view_for("sync-aa")?;
+    let aa_variants_exact = sync_aa.anti_aliased
+        && sync_aa.accessibility_text.contains("softens seams")
+        && view_for("mirror-aa")?.anti_aliased
+        && !view_for("sync")?.anti_aliased;
+
+    // Unknown warp modes rejected rather than presented.
+    let unknown_rejected = view_for("smear").is_err();
+
+    Ok(WarpModeVectorReport {
+        case_count: 4,
+        families_exact,
+        amount_inert_none,
+        aa_variants_exact,
+        unknown_rejected,
+        contract: "present oscillator warp modes exactly per canonical families none bend sync mirror pulse-width sync-aa mirror-aa, amount inert in none mode disclosed, anti-aliased variants disclosed with seam-softening and base-wave return, unknown modes rejected, read-only inspection",
+        sample_text: none.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for envelope assignment visibility.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvAssignVectorReport {
+    pub case_count: usize,
+    pub routed_destinations_exact: bool,
+    pub slot_order_exact: bool,
+    pub unassigned_disclosed: bool,
+    pub independent_envelopes: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate envelope assignment visibility exact: routed destinations per
+/// envelope in slot order, unassigned envelopes disclosed.
+pub fn validate_env_assign_vectors(target: Target) -> Result<EnvAssignVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::envelope::envelope_assignment_view;
+    let bounds = LogicalRect::default();
+
+    let draft = Draft::new(
+        target,
+        json!({"version":1,"set":{},"route":[
+            {"slot":1,"source":"env1","dest":"filter1.cutoff","depth":0.5},
+            {"slot":3,"source":"env1","dest":"osc1.pos","depth":0.3},
+            {"slot":2,"source":"env2","dest":"osc1.level","depth":0.4}
+        ]}),
+    )?;
+    let env1 = envelope_assignment_view(&draft, 1, bounds)?;
+    let routed_destinations_exact = env1.destinations.len() == 2 && env1.assigned;
+    let slot_order_exact = env1.destinations == vec!["filter1.cutoff", "osc1.pos"];
+
+    let env2 = envelope_assignment_view(&draft, 2, bounds)?;
+    let env3 = envelope_assignment_view(&draft, 3, bounds)?;
+    let unassigned_disclosed = !env3.assigned
+        && env3.destinations.is_empty()
+        && env3.accessibility_text.contains("unassigned");
+    let independent_envelopes = env2.destinations == vec!["osc1.level"];
+
+    Ok(EnvAssignVectorReport {
+        case_count: 4,
+        routed_destinations_exact,
+        slot_order_exact,
+        unassigned_disclosed,
+        independent_envelopes,
+        contract: "present envelope assignment visibility exactly: canonical matrix destinations per envelope in slot order, unassigned envelopes disclosed rather than hidden, envelopes independent of each other, read-only inspection",
+        sample_text: env3.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for glide behavior readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GlideModeVectorReport {
+    pub case_count: usize,
+    pub zero_time_off_exact: bool,
+    pub legato_overlap_exact: bool,
+    pub mono_retrigger_exact: bool,
+    pub mode_combinations_exact: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate glide behavior readout exact across mode and time
+/// combinations: zero time disables, legato overlap-only, mono retrigger.
+pub fn validate_glide_mode_vectors(target: Target) -> Result<GlideModeVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::envelope::glide_mode_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let view_for = |mode: &str, seconds: f64| -> Result<super::envelope::GlideModeView, String> {
+        let mut draft = Draft::new(target, opening())?;
+        draft.set("mode", json!(mode))?;
+        draft.set_plain("glide.time", seconds)?;
+        glide_mode_view(&draft, bounds)
+    };
+
+    // Zero time: glide off in every mode.
+    let zero_time_off_exact = ["poly", "mono", "legato"].iter().all(|mode| {
+        view_for(mode, 0.)
+            .map(|view| view.glide_off && view.accessibility_text.contains("exactly at pitch"))
+            .unwrap_or(false)
+    });
+
+    let legato = view_for("legato", 0.3)?;
+    let legato_overlap_exact = !legato.glide_off
+        && legato.behavior_text.contains("overlapping notes")
+        && legato
+            .behavior_text
+            .contains("isolated notes start exactly at pitch");
+
+    let mono = view_for("mono", 0.3)?;
+    let mono_retrigger_exact = mono.behavior_text.contains("envelope retrigger");
+    let poly = view_for("poly", 0.3)?;
+    let mode_combinations_exact = !poly.glide_off && poly.mode == "poly";
+
+    Ok(GlideModeVectorReport {
+        case_count: 4,
+        zero_time_off_exact,
+        legato_overlap_exact,
+        mono_retrigger_exact,
+        mode_combinations_exact,
+        contract: "present glide behavior exactly combining mode and time: zero time disables glide in every mode with exact pitch starts, legato glides only across overlapping notes, mono glides with envelope retrigger, read-only inspection",
+        sample_text: legato.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for unison detune spread readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct UnisonDetuneVectorReport {
+    pub case_count: usize,
+    pub outer_spread_exact: bool,
+    pub range_exact: bool,
+    pub single_voice_inert: bool,
+    pub multi_voice_active: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate unison detune spread exact: outer lanes exactly ±detune
+/// cents, canonical range, single-voice inertness.
+pub fn validate_unison_detune_vectors(target: Target) -> Result<UnisonDetuneVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::oscillator::unison_spread_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let mut wide = Draft::new(target, opening())?;
+    wide.set_plain("osc1.detune", 100.)?;
+    wide.set("osc1.unison", json!(7u64))?;
+    let canonical = super::control::ScalarControl::bind(&wide, "osc1.detune")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let wide_view = unison_spread_view(&wide, 1, bounds)?;
+    let outer_spread_exact = wide_view.outer_spread_cents == canonical && wide_view.voices == 7;
+
+    let mut narrow = Draft::new(target, opening())?;
+    narrow.set_plain("osc1.detune", 0.)?;
+    let narrow_view = unison_spread_view(&narrow, 1, bounds)?;
+    let range_exact = narrow_view.outer_spread_cents == 0.;
+
+    let single = unison_spread_view(&Draft::new(target, opening())?, 1, bounds)?;
+    let single_voice_inert =
+        single.inert_single_voice && single.accessibility_text.contains("no audible effect");
+    let multi_voice_active = !wide_view.inert_single_voice;
+
+    Ok(UnisonDetuneVectorReport {
+        case_count: 4,
+        outer_spread_exact,
+        range_exact,
+        single_voice_inert,
+        multi_voice_active,
+        contract: "present unison detune spread exactly: outermost lanes exactly plus-minus detune cents through canonical conversion across the 0-100 cent range, single-voice inertness disclosed, intermediate lane curve distribution stated, read-only inspection",
+        sample_text: single.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for LFO step editing visibility.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StepEditVectorReport {
+    pub case_count: usize,
+    pub active_count_exact: bool,
+    pub values_exact: bool,
+    pub inactive_slots_disclosed: bool,
+    pub non_steps_shape_inert: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate LFO step editing visibility exact: active count versus 32
+/// slots, values exact in canonical range, inactive slots disclosed,
+/// non-steps shape inertness.
+pub fn validate_step_edit_vectors(target: Target) -> Result<StepEditVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::lfo::lfo_step_edit_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let mut draft = Draft::new(target, opening())?;
+    draft.set("lfo1.shape", json!("steps"))?;
+    draft.set("lfo1.count", json!(4u64))?;
+    draft.set_plain("lfo1.step.1.value", 0.25)?;
+    draft.set_plain("lfo1.step.2.value", -0.5)?;
+    let view = lfo_step_edit_view(&draft, 1, bounds)?;
+    let canonical1 = super::control::ScalarControl::bind(&draft, "lfo1.step.1.value")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let canonical2 = super::control::ScalarControl::bind(&draft, "lfo1.step.2.value")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let active_count_exact = view.active_count == 4 && view.total_slots == 32;
+    let values_exact =
+        view.values.len() == 4 && view.values[0] == canonical1 && view.values[1] == canonical2;
+    let inactive_slots_disclosed = view.accessibility_text.contains("inactive");
+
+    let mut sine = Draft::new(target, opening())?;
+    sine.set("lfo1.shape", json!("sine"))?;
+    let sine_view = lfo_step_edit_view(&sine, 1, bounds)?;
+    let non_steps_shape_inert =
+        sine_view.steps_inactive && sine_view.accessibility_text.contains("no audible effect");
+
+    Ok(StepEditVectorReport {
+        case_count: 4,
+        active_count_exact,
+        values_exact,
+        inactive_slots_disclosed,
+        non_steps_shape_inert,
+        contract: "present LFO step editing exactly: active count versus the canonical 32 slots, step values exact through canonical conversion in the -1 to 1 range, inactive slots disclosed, non-steps shapes disclosed as making steps inaudible, read-only inspection",
+        sample_text: sine_view.accessibility_text.clone(),
+    })
+}
+
 /// Machine-readable evidence for factory key-range presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeyRangeVectorReport {

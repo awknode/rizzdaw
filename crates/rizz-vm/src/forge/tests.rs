@@ -4707,6 +4707,33 @@ fn browser_reset_restores_full_library() {
 }
 
 #[test]
+fn warp_mode_amount_inert_in_none() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::oscillator::warp_mode_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = warp_mode_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(view.amount_inert);
+}
+
+#[test]
+fn envelope_assignment_unassigned_disclosed() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::envelope::envelope_assignment_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = envelope_assignment_view(&draft, 3, LogicalRect::default()).expect("view");
+    assert!(!view.assigned);
+}
+
+#[test]
+fn glide_mode_zero_time_off() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::envelope::glide_mode_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = glide_mode_view(&draft, LogicalRect::default()).expect("view");
+    assert!(view.glide_off);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

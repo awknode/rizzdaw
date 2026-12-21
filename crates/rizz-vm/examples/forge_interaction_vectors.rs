@@ -682,6 +682,41 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let warp_mode = match vectors::validate_warp_mode_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let env_assign = match vectors::validate_env_assign_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let glide_mode = match vectors::validate_glide_mode_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let unison_detune = match vectors::validate_unison_detune_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let step_edit = match vectors::validate_step_edit_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -871,6 +906,11 @@ fn main() {
             "browser_reset": browser_reset,
             "tag_search": tag_search,
             "pitch_bend": pitch_bend,
+            "warp_mode": warp_mode,
+            "env_assign": env_assign,
+            "glide_mode": glide_mode,
+            "unison_detune": unison_detune,
+            "step_edit": step_edit,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

@@ -6042,3 +6042,69 @@ pub fn lfo_frequency_view(
         bounds,
     })
 }
+
+/// Host-neutral LFO step editing visibility: active step count versus the
+/// canonical 32 slots, step values exact in their -1..1 range, inactive
+/// slots disclosed rather than hidden.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoStepEditView {
+    pub lfo: u8,
+    /// Active step count 1..=32.
+    pub active_count: u64,
+    /// Canonical maximum slots.
+    pub total_slots: u64,
+    /// Active step values exact in canonical order.
+    pub values: Vec<f64>,
+    /// True when shape is not steps/pattern-driven: steps are inactive.
+    pub steps_inactive: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only LFO step editing visibility exact per canonical state.
+pub fn lfo_step_edit_view(
+    draft: &Draft,
+    lfo: u8,
+    bounds: super::control::LogicalRect,
+) -> Result<LfoStepEditView, String> {
+    if !(1..=4).contains(&lfo) {
+        return Err(format!("unknown LFO {lfo}"));
+    }
+    let active_count = super::control::ScalarControl::bind(draft, &format!("lfo{lfo}.count"))
+        .and_then(|control| control.value().as_u64())
+        .unwrap_or(8)
+        .clamp(1, 32);
+    let shape = super::control::ScalarControl::bind(draft, &format!("lfo{lfo}.shape"))
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "sine".to_owned());
+    let steps_inactive = shape != "steps";
+    let mut values = Vec::new();
+    for step in 1..=active_count {
+        let key = format!("lfo{lfo}.step.{step}.value");
+        let value = super::control::ScalarControl::bind(draft, &key)
+            .and_then(|control| control.plain())
+            .unwrap_or(0.);
+        values.push(value);
+    }
+    let text = format!("steps · {active_count} of 32 active");
+    let accessibility_text = if steps_inactive {
+        format!(
+            "LFO {lfo} has {active_count} active steps of 32 slots, but shape is {shape}, so step values have no audible effect until the steps shape is chosen."
+        )
+    } else {
+        format!(
+            "LFO {lfo} plays {active_count} of 32 step slots in order, each exact in the -1 to 1 range; slots beyond {active_count} are inactive."
+        )
+    };
+    Ok(LfoStepEditView {
+        lfo,
+        active_count,
+        total_slots: 32,
+        values,
+        steps_inactive,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
