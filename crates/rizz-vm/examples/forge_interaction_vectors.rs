@@ -773,6 +773,48 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let bipolar_depth = match vectors::validate_bipolar_depth_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let lfo_step_shape = match vectors::validate_lfo_step_shape_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let curve_amount = match vectors::validate_curve_amount_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let delay_fade = match vectors::validate_delay_fade_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let legato_phase = match vectors::validate_legato_phase_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let choice_label = match vectors::validate_choice_label_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -975,6 +1017,12 @@ fn main() {
             "retrig_choice": retrig_choice,
             "cutoff_couple": cutoff_couple,
             "preset_morph": preset_morph,
+            "bipolar_depth": bipolar_depth,
+            "lfo_step_shape": lfo_step_shape,
+            "curve_amount": curve_amount,
+            "delay_fade": delay_fade,
+            "legato_phase": legato_phase,
+            "choice_label": choice_label,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
