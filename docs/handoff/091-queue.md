@@ -186,16 +186,25 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 | IF-BROWSERRESET-133 | DONE | E | Browser reset-to-full-library vectors retaining active patch identity after failed submission, cursor restoration exact. Done at pin `4390cefd`. | WI |
 | IF-TAGSEARCH-134 | DONE | E | Tag-scaled factory search vectors: tag tokens match factory metadata exactly without substring leakage across banks. Done at pin `4390cefd`. | Hosts |
 | IF-PITCHBEND-135 | DONE | E | Bend display interaction with host bend range exact in semitones and cents across extreme ranges, no clamping of host input. Done at pin `4390cefd`. | Hosts |
-| IF-WARPMODE-136 | READY | E | Oscillator warp mode presentation exact per canonical warp families including AA variants, bend/sync/mirror/pulse-width amount interaction exact. | Hosts |
-| IF-ENVASSIGN-137 | READY | E | Envelope assignment visibility exact: which destinations each of the three envelopes routes to, unassigned envelopes disclosed rather than hidden. | Plugin |
-| IF-GLIDEMODE-138 | READY | E | Glide behavior readout exact combining mode and time: off at zero time, legato-only overlap behavior in mono modes, poly portamento disclosure. | Hosts |
-| IF-UNISONDETUNE-139 | READY | E | Unison detune spread readout exact in cents across the canonical range, single-voice inertness already covered—fill gaps only. | Hosts |
-| IF-STEPEDIT-140 | READY | E | LFO step editing visibility exact: active step count versus total slots, step values exact in their canonical range, inactive slots disclosed. | Hosts |
-| IF-PRESETGENRE-141 | READY | E | Factory genre and character metadata presentation exact across all presets, custom presets honestly absent. | Hosts |
-| IF-OUTPUTLEVEL-142 | READY | E | Output and oscillator level readouts exact in percent and dB, zero disclosed as silence, unity exactness. | Hosts |
-| IF-KEYFOLLOW-143 | READY | E | Key-track destination readout exact: semitone-per-semitone response at full depth, scaled responses exact in cents per octave. | WI |
-| IF-MATRIXCLEAR-144 | FALLBACK | E | Matrix row clearing exact: clearing one row retains all other rows byte-identically and reindexes nothing. | Hosts |
-| IF-ENVVELOCITY-145 | FALLBACK | E | Velocity sensitivity absence disclosure per envelope already covered—extend to exact velocity response curves where canonical velocity routing exists. | Hosts |
+| IF-WARPMODE-136 | DONE | E | Oscillator warp mode presentation exact per canonical warp families including AA variants, bend/sync/mirror/pulse-width amount interaction exact. Done at pin `2ec7ce5c`. | Hosts |
+| IF-ENVASSIGN-137 | DONE | E | Envelope assignment visibility exact: which destinations each of the three envelopes routes to, unassigned envelopes disclosed rather than hidden. Done at pin `2ec7ce5c`. | Plugin |
+| IF-GLIDEMODE-138 | DONE | E | Glide behavior readout exact combining mode and time: off at zero time, legato-only overlap behavior in mono modes, poly portamento disclosure. Done at pin `2ec7ce5c`. | Hosts |
+| IF-UNISONDETUNE-139 | DONE | E | Unison detune spread readout exact in cents across the canonical range, single-voice inertness already covered—fill gaps only. Done at pin `2ec7ce5c`. | Hosts |
+| IF-STEPEDIT-140 | DONE | E | LFO step editing visibility exact: active step count versus total slots, step values exact in their canonical range, inactive slots disclosed. Done at pin `2ec7ce5c`. | Hosts |
+| IF-PRESETGENRE-141 | DONE | E | Factory genre and character metadata presentation exact across all presets, custom presets honestly absent. Done at pin `3afa41f2`. | Hosts |
+| IF-OUTPUTLEVEL-142 | DONE | E | Output and oscillator level readouts exact in percent and dB, zero disclosed as silence, unity exactness. Done at pin `3afa41f2`. | Hosts |
+| IF-KEYFOLLOW-143 | DONE | E | Key-track destination readout exact: semitone-per-semitone response at full depth, scaled responses exact in cents per octave. Done at pin `3afa41f2`. | WI |
+| IF-MATRIXCLEAR-144 | DONE | E | Matrix row clearing exact: clearing one row retains all other rows byte-identically and reindexes nothing. Done at pin `3afa41f2`. | Hosts |
+| IF-ENVVELOCITY-145 | DONE | E | Velocity sensitivity absence disclosure per envelope already covered—extend to exact velocity response curves where canonical velocity routing exists. Done at pin `3afa41f2`. | Hosts |
+| IF-RETRIGCHOICE-146 | READY | E | Envelope retrigger choice presentation exact across restart/legato/reset-to-zero with per-mode voice interaction disclosure. | Hosts |
+| IF-CUTOFFCOUPLE-147 | READY | E | Filter cutoff coupling visibility exact: independent filter frequencies in Hz with ratio and octave separation, bypass interaction. | Plugin |
+| IF-PRESETMORPH-148 | READY | E | Macro-to-wobble-mapping presentation exact for factory performance macros, custom patches disclosed as unmapped. | Hosts |
+| IF-BIPOLARDEPTH-149 | READY | E | Bipolar depth extreme presentation exact: full positive and negative depths in destination units, zero crossing exactness. | Hosts |
+| IF-LFOSTEPSHAPE-150 | READY | E | Steps shape randomization readout exact: seeded per-step values deterministic per note, global versus per-voice ownership. | Hosts |
+| IF-CURVEAMOUNT-151 | READY | E | Unison curve distribution readout exact across the canonical curve range, endpoint behaviors disclosed. | WI |
+| IF-DELAYFADE-152 | READY | E | LFO delay and fade interaction readout exact in bars, simultaneous delay-plus-fade ordering exact. | WI |
+| IF-LEGATOPHASE-153 | FALLBACK | E | Legato phase continuity disclosure exact: oscillator phase behavior across retargeted notes in mono/legato. | Hosts |
+| IF-CHOICELABEL-154 | FALLBACK | E | Choice parameter label integrity vectors: every canonical choice value renders its exact registered label across all selects. | Hosts |
 
 ### Release Engineering · #9
 
