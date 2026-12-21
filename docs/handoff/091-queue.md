@@ -138,6 +138,18 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 | IF-VOWEL-85 | READY | E | Vowel parameter presentation exact across the canonical range, including endpoints, fine adjustment and cancellation vectors. | Hosts |
 | IF-KEYBEDSPAN-86 | FALLBACK | E | Keyboard span presentation for a held chord with exact semitone distances from the reference note. | Hosts |
 | IF-QUERYWRAP-87 | FALLBACK | E | Browser cursor wraparound vectors at both filtered-list ends retaining query and active patch identity. | WI |
+| IF-WARPPAIR-88 | READY | E | Oscillator warp mode and amount presentation exact across both oscillators, distinguishing inert warp amounts when the mode bypasses warping, with endpoints and cancellation vectors. | Hosts |
+| IF-SPREADPAIR-89 | READY | E | Unison spread and blend readout exact across the canonical ratio range, including center detent, endpoints and independence between oscillators. | Hosts |
+| IF-ENVCurve-90 | READY | E | Envelope attack/decay/release curve presentation exact in signed percent, distinguishing linear center from bent segments without quantization. | Hosts |
+| IF-LFOGLOBAL-91 | READY | E | Per-LFO global/local timing visibility exact across all four LFOs, distinguishing shared timing ownership from independent rates without renumbering. | Plugin |
+| IF-MACROPAIR-92 | READY | E | Macro performance-range presentation exact for paired minimum and maximum wires, including inverted ranges and exact endpoint readout. | Hosts |
+| IF-BENDRANGE-93 | READY | E | Bend range presentation exact in semitones across the canonical range, including signed range interaction with bend display zero. | Hosts |
+| IF-KEYFOLLOW-94 | READY | E | Key-sourced routing visibility per canonical matrix destination mirroring velocity coverage, with exact effective depth signs. | Plugin |
+| IF-RANDOMSCAN-95 | READY | E | Random-sourced routing visibility exact across slots, distinguishing per-note random reseed semantics in accessibility text. | Hosts |
+| IF-PATTERNCOUNT-96 | READY | E | Rate-pattern step count and division summary exact across all four LFOs, including mixed straight/dotted/triplet steps without approximation. | Hosts |
+| IF-DRIVEPATH-97 | READY | E | Filter drive gain staging readout exact in dB relative to the canonical 36 dB maximum, including zero-drive bypass disclosure. | Hosts |
+| IF-METASEARCH-98 | FALLBACK | E | Scoped factory metadata query vectors for bank, genre and character fields with exact quoting and no full-text leakage. | WI |
+| IF-RETRIGTEXT-99 | FALLBACK | E | Envelope retrigger-mode presentation exact across restart, legato and reset-to-zero, including gate interaction accessibility text. | Hosts |
 
 ### Release Engineering · #9
 
