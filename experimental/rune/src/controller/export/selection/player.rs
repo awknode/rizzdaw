@@ -125,21 +125,24 @@ pub(super) fn pair() -> (Port, Output) {
 }
 
 impl Port {
-    // Only an explicit preview release may fade. A transport command,
-    // replaced device, changed document or new key always preempts it.
+    fn session(&self) -> Session {
+        Session {
+            epoch: self.epoch.clone(),
+            release_epoch: self.release_epoch.clone(),
+        }
+    }
+
+    // Only an explicit preview release may fade. Another press can wait
+    // for that bounded fade, but a revoked session always preempts it.
     fn release(&mut self, key: &ReleaseKey) {
         if Arc::ptr_eq(&key.owner, &self.epoch) && key.epoch == self.epoch.load(Ordering::Acquire) {
             self.release_epoch.store(key.epoch, Ordering::Release);
         }
     }
 
-    fn cancel(&self) -> u64 {
-        self.epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
-    }
-
     pub(super) fn request(&self, stream: Stream) -> Ticket {
         Ticket {
-            epoch: self.cancel(),
+            epoch: self.epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
             owner: self.epoch.clone(),
             stream,
         }
@@ -224,8 +227,14 @@ impl Output {
             return 0;
         };
         let [a, b] = &packet.cue.samples;
+        // A new request cannot publish until this packet retires. Let an
+        // already audible explicit key-up finish at its original zero rather
+        // than truncating it at a callback edge. Load the request first:
+        // observing a hard revocation must also observe its release reset.
+        let superseded = packet.ticket.epoch != self.epoch.load(Ordering::Acquire);
+        let released = packet.ticket.epoch == self.release_epoch.load(Ordering::Acquire);
         if !parked
-            || packet.ticket.epoch != self.epoch.load(Ordering::Acquire)
+            || (superseded && !released)
             || packet.ticket.stream != stream
             || packet.at >= a.len()
             || left.len() != right.len()
@@ -233,9 +242,7 @@ impl Output {
             self.retire();
             return 0;
         }
-        if packet.release.is_none()
-            && packet.ticket.epoch == self.release_epoch.load(Ordering::Acquire)
-        {
+        if packet.release.is_none() && released {
             // A cancelled queued cue must never start with a lone attack.
             if packet.at == 0 {
                 self.retire();
@@ -293,23 +300,27 @@ pub(in crate::controller) fn bridge() -> (Sender, Bridge) {
     )
 }
 
-// Editor-only revocation authority. Retain just the counter, not the
+// Editor-only revocation authority. Retain just the counters, not the
 // document, device, publication port or any retired PCM.
-pub(super) struct Session(Arc<AtomicU64>);
+pub(super) struct Session {
+    epoch: Arc<AtomicU64>,
+    release_epoch: Arc<AtomicU64>,
+}
 
 impl Session {
     pub(super) fn owns(&self, sender: &Sender) -> bool {
-        Arc::ptr_eq(&self.0, &sender.port.epoch)
+        Arc::ptr_eq(&self.epoch, &sender.port.epoch)
     }
 
     pub(super) fn revoke(&self) {
-        self.0.fetch_add(1, Ordering::AcqRel);
+        self.release_epoch.store(0, Ordering::Release);
+        self.epoch.fetch_add(1, Ordering::AcqRel);
     }
 }
 
 impl Sender {
     pub(super) fn session(&self) -> Session {
-        Session(self.port.epoch.clone())
+        self.port.session()
     }
 
     pub(super) fn release(&mut self, key: &ReleaseKey) {
@@ -456,6 +467,88 @@ fn selected_mix_cue_queue_identical_streams_cannot_exchange_authority() {
     assert_eq!(left, [0.25; 16]);
     assert_eq!(right, [-0.5; 16]);
     assert!(current.collect().is_some());
+}
+
+#[test]
+fn selected_mix_cue_swap_finishes_only_the_original_release_before_publication()
+-> anyhow::Result<()> {
+    use super::{Job, queue::Queue};
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Release swap.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let source = ctl.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&source, 0, 64, 960, 112)?;
+    ctl.set_loop(Some((241, 265)), false)?;
+    let (mut sender, mut bridge) = bridge();
+    sender.observe(&mut ctl);
+    let (mut queue, worker) = Queue::start(&sender, |_| {})?;
+    let ticket = sender.request(&ctl);
+    let stream = ticket.stream;
+    assert_eq!(stream.rate, 48_000);
+    let old_key = ticket.release_key();
+    let old = Cue {
+        progress: None,
+        revision: stream.revision,
+        plan: stream.plan,
+        rate: stream.rate,
+        samples: [vec![1.; 4096], vec![-0.5; 4096]],
+    };
+    assert!(sender.publish(&ctl, ticket, old));
+    let mut render = |n| {
+        let mut left = [0.75; 193];
+        let mut right = [-0.25; 193];
+        let count = alloc_guard::assert_no_alloc(|| {
+            bridge
+                .output
+                .render(stream, true, &mut left[..n], &mut right[..n])
+        });
+        (count, left, right)
+    };
+    assert_eq!(render(37).0, 37);
+    sender.release(&old_key);
+    let (n, l, _) = render(61);
+    assert_eq!((n, l[0], l[60]), (61, 1., 0.84375));
+
+    let _new_key = queue.press_context(&sender, &ctl, 1, 2)?;
+    queue.wait_ready();
+    assert_eq!(queue.poll(&mut sender, &ctl)?, None);
+    let (n, l, r) = render(127);
+    assert_eq!((n, l[59], r[59], l[119]), (127, 0.5, -0.25, 0.15625));
+    assert_eq!(queue.poll(&mut sender, &ctl)?, None);
+    let (n, l, r) = render(79);
+    assert_eq!(n, 53);
+    assert!(l[51] > 0. && r[51] < 0.);
+    assert_eq!(l[52..79], [0.; 27]);
+    assert_eq!(r[52..79], [0.; 27]);
+    assert_eq!(queue.poll(&mut sender, &ctl)?, Some(true));
+    sender.release(&old_key);
+    // Context covers [240,267), including the held note's history. Render
+    // an unshaped reference and use the known absolute 25/50-frame margins.
+    let mut raw = Job::with_context(&ctl, edges::Cut::Exact, 1, 2)?
+        .render(|_| {})?
+        .samples;
+    assert_eq!(raw[0].len(), 675);
+    assert!(raw[0].iter().any(|x| x.abs() > 1e-4));
+    edges::apply(&mut raw, [25, 50]);
+    for block in 0..4 {
+        assert!(!sender.returned());
+        let (n, l, r) = render(193);
+        let at = block * 193;
+        assert_eq!(n, 193.min(675 - at));
+        for (plane, expected) in [l, r].iter().zip(&raw) {
+            assert_eq!(plane[..n], expected[at..at + n]);
+            assert!(plane[n..].iter().all(|&x| x == 0.));
+        }
+    }
+    assert!(sender.returned());
+    assert!(!sender.returned());
+    assert_eq!(render(9).0, 0);
+    drop(queue);
+    worker.join().unwrap();
+    Ok(())
 }
 
 #[test]
@@ -614,7 +707,7 @@ fn selected_mix_cue_rejects_late_workers_and_never_overwrites_transport() {
         );
         assert_eq!((l, r), ([0.25; 4], [-0.5; 4]));
         if cancel {
-            port.cancel();
+            port.session().revoke();
         }
         untouched(&mut output, stream, cancel);
         let queued = port.request(stream);
