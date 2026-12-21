@@ -172,6 +172,30 @@ fn tailcut_key_delay_moves_between_source_and_insert_at_fixed_latency() {
     }
 }
 
+fn replace_late_key(old: &mut Fixture, running: bool) -> Fixture {
+    let mut tracks = old.doc.tracks().to_vec();
+    let media = tracks[3].clips()[0].media();
+    let limiter = || super::super::super::device(BuiltinKind::Limiter);
+    let source = Track::new(TrackId::new(), "Next key", Rgb::new(1, 2, 3))
+        .with_clips(vec![Arc::new(
+            Clip::new(ClipId::new(), media, Ticks(0), Ticks(800)).unwrap(),
+        )])
+        .with_volume_db(rizz_core::Db::new(crate::plan::VOLUME_FLOOR_DB).unwrap())
+        .unwrap()
+        .with_devices(vec![limiter(), limiter()]);
+    let mut route = Patch::read(&tracks[0]).unwrap();
+    route.device_keys[0].source = source.id();
+    tracks.push(Arc::new(source));
+    if running {
+        old.doc = old.doc.clone().with_tracks(tracks.clone());
+    }
+    tracks[0] = Arc::new(route.apply(&tracks[0]).unwrap());
+    Fixture {
+        doc: old.doc.clone().with_tracks(tracks),
+        pcm: old.pcm.clone(),
+    }
+}
+
 #[test]
 fn tailcut_key_source_preserves_program_while_replacing_late_detector() {
     assert!(alloc_guard::is_installed());
@@ -192,27 +216,7 @@ fn tailcut_key_source_preserves_program_while_replacing_late_detector() {
     assert!(dry.1[heard..heard + 128].iter().all(|&v| v > 0.01));
     for running in [false, true] {
         let mut old = marked(true, Tap::PreFader, true, 0);
-        let mut tracks = old.doc.tracks().to_vec();
-        let media = tracks[3].clips()[0].media();
-        let limiter = || super::super::super::device(BuiltinKind::Limiter);
-        let source = Track::new(TrackId::new(), "Next key", Rgb::new(1, 2, 3))
-            .with_clips(vec![Arc::new(
-                Clip::new(ClipId::new(), media, Ticks(0), Ticks(800)).unwrap(),
-            )])
-            .with_volume_db(rizz_core::Db::new(crate::plan::VOLUME_FLOOR_DB).unwrap())
-            .unwrap()
-            .with_devices(vec![limiter(), limiter()]);
-        let mut route = Patch::read(&tracks[0]).unwrap();
-        route.device_keys[0].source = source.id();
-        tracks.push(Arc::new(source));
-        if running {
-            old.doc = old.doc.with_tracks(tracks.clone());
-        }
-        tracks[0] = Arc::new(route.apply(&tracks[0]).unwrap());
-        let next = Fixture {
-            doc: old.doc.clone().with_tracks(tracks),
-            pcm: old.pcm.clone(),
-        };
+        let next = replace_late_key(&mut old, running);
         let before = old.plan(BLOCK);
         let after = next.plan(BLOCK);
         for plan in [&before, &after] {
@@ -233,6 +237,76 @@ fn tailcut_key_source_preserves_program_while_replacing_late_detector() {
             append(&mut a, switch, &mut out, sizes);
             exchange(&mut a, &mut b);
             append(&mut b, frames, &mut out, sizes);
+            exact(&out[0], &out[1], &expected);
+        }
+    }
+}
+
+#[test]
+fn tailcut_key_source_exchange_during_bypass_preserves_both_program_planes() {
+    assert!(alloc_guard::is_installed());
+    let stereo = |following, attack| {
+        let mut score = insert_key(following, Tap::PreFader, true);
+        let mut left = vec![0.; 48_000];
+        let mut right = left.clone();
+        left[KEY + attack..CUT].fill(0.25);
+        for i in 0..CUT {
+            left[24_000 + i] = -0.125 - ((i * 61) % 239) as f32 / 4096.;
+            right[24_000 + i] = 0.125 + ((i * 43) % 251) as f32 / 4096.;
+        }
+        if following {
+            left[CUT..CUT + 1200].fill(-0.35);
+            right[24_000 + CUT..24_000 + CUT + 1200].fill(-0.25);
+        }
+        score.pcm = Arc::new(VecMediaBuffer::new(vec![left, right]));
+        score
+    };
+    let frames = CUT + 512 + TAIL;
+    let control = |start| stereo(false, start).oracle(BLOCK).render(frames);
+    let hot = control(0);
+    let dry = control(300);
+    let attack = KEY + 256;
+    let a = attack + DISABLE + 256;
+    let b = attack + RESUME + 256;
+    for running in [false, true] {
+        let mut first = stereo(true, 0);
+        let last = replace_late_key(&mut first, running);
+        let off = bypassed(&first);
+        let switched = bypassed(&last);
+        let plans = [&first, &off, &switched, &last].map(|score| score.plan(BLOCK));
+        for plan in &plans {
+            assert!(plan.report().is_clean(), "{:?}", plan.report());
+            assert_eq!(plan.output_latency(), 512);
+        }
+        let cold = control(if running { RESUME } else { 300 });
+        let mut expected = hot.clone();
+        for (plane, flat, reset) in [
+            (&mut expected.0, &dry.0, &cold.0),
+            (&mut expected.1, &dry.1, &cold.1),
+        ] {
+            assert!(flat[a..b + 128].iter().all(|v| v.abs() > 0.01));
+            assert!(plane[b].abs() < reset[b].abs() * 0.6);
+            assert_eq!(reset[b].abs() < flat[b].abs(), running);
+            plane[a..b].copy_from_slice(&flat[a..b]);
+            plane[b..].copy_from_slice(&reset[b..]);
+        }
+        // Exchange one frame into bypass, then one frame before re-enable.
+        // In both cases the entire 128-frame program FIFO crosses the swap.
+        for change in [DISABLE + 1, RESUME - 1] {
+            let mut out = [vec![0.; frames], vec![0.; frames]];
+            let sizes = &[1, 193, 7, 127];
+            let mut prev = Drain::new(&first, &plans[0], CUT as i64, TAIL).unwrap();
+            for (score, plan, stop) in [
+                (&off, &plans[1], DISABLE),
+                (&switched, &plans[2], change),
+                (&last, &plans[3], RESUME),
+            ] {
+                append(&mut prev, attack + stop, &mut out, sizes);
+                let mut next = Drain::new(score, plan, CUT as i64, TAIL).unwrap();
+                exchange(&mut prev, &mut next);
+                prev = next;
+            }
+            append(&mut prev, frames, &mut out, sizes);
             exact(&out[0], &out[1], &expected);
         }
     }
