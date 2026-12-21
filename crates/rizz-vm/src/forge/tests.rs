@@ -3872,6 +3872,27 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn voice_count_vectors_cover_known_unknown_saturation_and_nonmutation() {
+    let report = crate::forge::vectors::validate_voice_count_vectors(target()).unwrap();
+    assert_eq!(report.case_count, 10);
+    assert!(report.fully_known_exact);
+    assert!(report.active_sum_exact);
+    assert!(report.saturation_explicit);
+    assert!(report.unknown_not_zero);
+    assert!(report.partial_total_withheld);
+    assert!(report.unknown_states_explicit);
+    assert!(report.polyphony_canonical);
+    assert!(report.zero_is_not_unknown);
+    assert!(report.views_nonmutating);
+    assert!(report.accessibility_explicit);
+    assert!(
+        report
+            .contract
+            .contains("never present an unknown count as zero")
+    );
+}
+
+#[test]
 fn bend_vectors_cover_detent_direction_range_and_rejection() {
     let report = crate::forge::vectors::validate_bend_vectors().unwrap();
     assert_eq!(report.case_count, 10);

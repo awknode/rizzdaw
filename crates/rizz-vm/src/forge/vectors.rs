@@ -13777,6 +13777,135 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for voice-count presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceCountVectorReport {
+    pub case_count: usize,
+    pub fully_known_exact: bool,
+    pub active_sum_exact: bool,
+    pub saturation_explicit: bool,
+    pub unknown_not_zero: bool,
+    pub partial_total_withheld: bool,
+    pub unknown_states_explicit: bool,
+    pub polyphony_canonical: bool,
+    pub zero_is_not_unknown: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub known_text: String,
+    pub unknown_text: String,
+}
+
+/// Validate the voice-count presentation: exact held/releasing/stolen counts
+/// against the canonical polyphony limit, active total only when both phases
+/// are known, saturation explicit at the limit, unknown counts never shown as
+/// zero, zero never shown as unknown, and read-only inspection.
+pub fn validate_voice_count_vectors(target: Target) -> Result<VoiceCountVectorReport, String> {
+    use super::voice::{VoiceCountSnapshot, voice_count_view};
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+    // Polyphony 8 is a non-default canonical value; integer wires are raw.
+    let draft = Draft::new(target, json!({"version":1,"set":{"polyphony":8}}))?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let mut views_nonmutating = true;
+    let mut track = |patch: &serde_json::Value, rev: u64| {
+        views_nonmutating =
+            views_nonmutating && *draft.patch() == *patch && draft.edit_revision() == rev;
+    };
+
+    let known = voice_count_view(
+        &draft,
+        VoiceCountSnapshot {
+            held: Some(5),
+            releasing: Some(2),
+            stolen: Some(1),
+        },
+        bounds,
+    )?;
+    let fully_known_exact = known.fully_known
+        && known.held == Some(5)
+        && known.releasing == Some(2)
+        && known.stolen == Some(1);
+    let active_sum_exact = known.active == Some(7) && !known.at_polyphony_limit;
+    track(&before.clone(), revision);
+
+    let saturated = voice_count_view(
+        &draft,
+        VoiceCountSnapshot {
+            held: Some(6),
+            releasing: Some(2),
+            stolen: Some(3),
+        },
+        bounds,
+    )?;
+    let saturation_explicit = saturated.at_polyphony_limit
+        && saturated.active == Some(8)
+        && saturated.text.contains("at limit")
+        && saturated
+            .accessibility_text
+            .contains("at the polyphony limit");
+
+    let partial = voice_count_view(
+        &draft,
+        VoiceCountSnapshot {
+            held: Some(4),
+            releasing: None,
+            stolen: Some(0),
+        },
+        bounds,
+    )?;
+    let unknown_not_zero = partial.releasing.is_none()
+        && partial.text.contains("releasing unknown")
+        && !partial.text.contains("releasing 0");
+    let partial_total_withheld =
+        partial.active.is_none() && partial.text.contains("active unknown");
+    let unknown_states_explicit = !partial.fully_known
+        && partial
+            .accessibility_text
+            .contains("unknown and is not presented as zero");
+    track(&before.clone(), revision);
+
+    let zeroes = voice_count_view(
+        &draft,
+        VoiceCountSnapshot {
+            held: Some(0),
+            releasing: Some(0),
+            stolen: Some(0),
+        },
+        bounds,
+    )?;
+    let zero_is_not_unknown = zeroes.active == Some(0)
+        && zeroes.fully_known
+        && zeroes.text.contains("active 0 of 8")
+        && !zeroes.at_polyphony_limit;
+
+    let polyphony_canonical = known.polyphony_limit == 8 && zeroes.polyphony_limit == 8;
+
+    let accessibility_explicit = known
+        .accessibility_text
+        .contains("5 voices held, 2 releasing and 1 stolen")
+        && partial
+            .accessibility_text
+            .contains("The releasing count is unknown");
+
+    Ok(VoiceCountVectorReport {
+        case_count: 10,
+        fully_known_exact,
+        active_sum_exact,
+        saturation_explicit,
+        unknown_not_zero,
+        partial_total_withheld,
+        unknown_states_explicit,
+        polyphony_canonical,
+        zero_is_not_unknown,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "present held, releasing and stolen voice counts from host snapshots against the canonical polyphony limit, derive the active total only when both lifecycle phases are known, make saturation at the limit explicit, never present an unknown count as zero or zero as unknown, and never mutate the patch",
+        known_text: known.text.clone(),
+        unknown_text: partial.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for the shared pitch-bend display.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BendVectorReport {

@@ -639,3 +639,121 @@ pub fn voice_section_view(
         inactive_summary,
     })
 }
+
+/// Host-supplied runtime voice snapshot. Every count is optional because a
+/// host may be unable to distinguish lifecycle phases (or may not meter voice
+/// state at all): `None` is an honest unknown and must never be presented as
+/// zero active voices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct VoiceCountSnapshot {
+    pub held: Option<u32>,
+    pub releasing: Option<u32>,
+    pub stolen: Option<u32>,
+}
+
+/// Shared presentation of held, releasing and stolen voice counts against the
+/// canonical polyphony limit. `active` is `held + releasing` only when both
+/// phases are known; a partially known snapshot presents the unknown phase
+/// explicitly and never derives a total. Saturation against the canonical
+/// polyphony limit is only asserted when the active total is fully known.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceCountView {
+    pub held: Option<u32>,
+    pub releasing: Option<u32>,
+    pub stolen: Option<u32>,
+    pub active: Option<u32>,
+    pub polyphony_limit: u32,
+    pub at_polyphony_limit: bool,
+    pub fully_known: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+fn count_text(count: Option<u32>) -> String {
+    count.map_or_else(|| "unknown".into(), |count| count.to_string())
+}
+
+/// Read-only voice-count presentation for a host snapshot. The canonical
+/// polyphony limit comes from the patch's `polyphony` scalar; voice lifecycle
+/// counts come only from the host snapshot — they are runtime playback state,
+/// never patch data.
+pub fn voice_count_view(
+    draft: &Draft,
+    snapshot: VoiceCountSnapshot,
+    bounds: LogicalRect,
+) -> Result<VoiceCountView, String> {
+    let control =
+        ScalarControl::bind(draft, "polyphony").ok_or("Missing Forge control polyphony")?;
+    // Integer taper wires are the raw physical value.
+    let polyphony_limit = control
+        .value()
+        .as_u64()
+        .ok_or("Missing Forge integer conversion for polyphony")? as u32;
+    let active = match (snapshot.held, snapshot.releasing) {
+        (Some(held), Some(releasing)) => Some(held + releasing),
+        _ => None,
+    };
+    let fully_known =
+        snapshot.held.is_some() && snapshot.releasing.is_some() && snapshot.stolen.is_some();
+    let at_polyphony_limit = active.is_some_and(|active| active >= polyphony_limit);
+    let text = format!(
+        "voices held {} · releasing {} · stolen {} · active {} of {polyphony_limit}{}",
+        count_text(snapshot.held),
+        count_text(snapshot.releasing),
+        count_text(snapshot.stolen),
+        count_text(active),
+        if at_polyphony_limit {
+            " · at limit"
+        } else {
+            ""
+        }
+    );
+    let accessibility_text = if fully_known {
+        format!(
+            "{} voices held, {} releasing and {} stolen: {} active of a {} voice polyphony limit{}.",
+            snapshot.held.unwrap_or(0),
+            snapshot.releasing.unwrap_or(0),
+            snapshot.stolen.unwrap_or(0),
+            active.unwrap_or(0),
+            polyphony_limit,
+            if at_polyphony_limit {
+                ", at the polyphony limit"
+            } else {
+                ""
+            }
+        )
+    } else {
+        let mut unknown = Vec::new();
+        if snapshot.held.is_none() {
+            unknown.push("held");
+        }
+        if snapshot.releasing.is_none() {
+            unknown.push("releasing");
+        }
+        if snapshot.stolen.is_none() {
+            unknown.push("stolen");
+        }
+        format!(
+            "Voice counts: held {}, releasing {}, stolen {} of a {} voice polyphony limit. The {} count{} unknown and is not presented as zero.",
+            count_text(snapshot.held),
+            count_text(snapshot.releasing),
+            count_text(snapshot.stolen),
+            polyphony_limit,
+            unknown.join(" and "),
+            if unknown.len() == 1 { " is" } else { "s are" }
+        )
+    };
+    Ok(VoiceCountView {
+        held: snapshot.held,
+        releasing: snapshot.releasing,
+        stolen: snapshot.stolen,
+        active,
+        polyphony_limit,
+        at_polyphony_limit,
+        fully_known,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
