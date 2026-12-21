@@ -3885,7 +3885,7 @@ fn bend_vectors_cover_detent_direction_range_and_rejection() {
     assert!(report.out_of_range_rejected_unclamped);
     assert!(report.invalid_inputs_rejected);
     assert!(report.accessibility_explicit);
-    assert!(report.contract.contains("never clamps"));
+    assert!(report.contract.contains("without clamping"));
 }
 
 #[test]
