@@ -23257,6 +23257,91 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && filter_cutoff_traversal.host_parameter_event_count == 0,
             "max_abs_difference": 0.0
         }));
+
+        let collapsed_focus = validate_collapsed_focus_contract();
+        assert!(
+            collapsed_focus.shared_focus_vector_exact
+                && collapsed_focus.oscillator_narrow_geometry_exact
+                && collapsed_focus.oscillator_reverse_to_collapsed_exact
+                && collapsed_focus.oscillator_forward_wrap_exact
+                && collapsed_focus.oscillator_reverse_wrap_exact
+                && collapsed_focus.oscillator_step_counts_exact
+                && collapsed_focus.lfo_narrow_geometry_exact
+                && collapsed_focus.lfo_wide_collapsed_wrap_exact
+                && collapsed_focus.lfo_reverse_to_collapsed_exact
+                && collapsed_focus.lfo_forward_to_collapsed_exact
+                && collapsed_focus.lfo_forward_wrap_exact
+                && collapsed_focus.lfo_forward_to_matrix_exact
+                && collapsed_focus.matrix_reverse_to_lfo_exact
+                && collapsed_focus.lfo_step_counts_exact
+                && collapsed_focus.replacement_modal_focus_exact
+                && collapsed_focus.compare_modal_focus_exact
+                && collapsed_focus.traversal_nonmutating_exact
+                && collapsed_focus.automation_ids_unchanged_exact
+                && collapsed_focus.host_parameter_event_count == 0,
+            "report collapsed focus case failed: {collapsed_focus:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "collapsed_control_modal_focus_host_contract",
+            "queue_item": "PL-FOCUS-75",
+            "input_f_pin": "c4399b3f339c0f1afb3e3800f036c222e4f2f160",
+            "input_e_pin": "c284c6bf10e59226d66a2072e2a32a941cca919e",
+            "shared_consumption": "existing byte-exact shared accessibility focus-order and replacement focus-target vectors; no new Interface pin or reference UI tree was consumed",
+            "shared_focus_vector_exact": collapsed_focus.shared_focus_vector_exact,
+            "oscillator_narrow_geometry_exact": collapsed_focus.oscillator_narrow_geometry_exact,
+            "oscillator_reverse_to_collapsed_exact": collapsed_focus.oscillator_reverse_to_collapsed_exact,
+            "oscillator_forward_wrap_exact": collapsed_focus.oscillator_forward_wrap_exact,
+            "oscillator_reverse_wrap_exact": collapsed_focus.oscillator_reverse_wrap_exact,
+            "oscillator_step_counts_exact": collapsed_focus.oscillator_step_counts_exact,
+            "lfo_narrow_geometry_exact": collapsed_focus.lfo_narrow_geometry_exact,
+            "lfo_wide_collapsed_wrap_exact": collapsed_focus.lfo_wide_collapsed_wrap_exact,
+            "lfo_reverse_to_collapsed_exact": collapsed_focus.lfo_reverse_to_collapsed_exact,
+            "lfo_forward_to_collapsed_exact": collapsed_focus.lfo_forward_to_collapsed_exact,
+            "lfo_forward_wrap_exact": collapsed_focus.lfo_forward_wrap_exact,
+            "lfo_forward_to_matrix_exact": collapsed_focus.lfo_forward_to_matrix_exact,
+            "matrix_reverse_to_lfo_exact": collapsed_focus.matrix_reverse_to_lfo_exact,
+            "lfo_step_counts_exact": collapsed_focus.lfo_step_counts_exact,
+            "replacement_modal_focus_exact": collapsed_focus.replacement_modal_focus_exact,
+            "compare_modal_focus_exact": collapsed_focus.compare_modal_focus_exact,
+            "traversal_nonmutating_exact": collapsed_focus.traversal_nonmutating_exact,
+            "automation_ids_unchanged_exact": collapsed_focus.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": collapsed_focus.host_parameter_event_count,
+            "step_counts": {
+                "oscillator_reverse_to_collapsed": collapsed_focus.oscillator_reverse_steps,
+                "oscillator_forward_wrap": collapsed_focus.oscillator_forward_steps,
+                "lfo3_forward_to_lfo4": collapsed_focus.lfo_adjacent_forward_steps,
+                "lfo4_forward_to_matrix": collapsed_focus.lfo_forward_steps,
+                "matrix_forward_to_lfo1": collapsed_focus.matrix_entry_steps
+            },
+            "fixtures": {
+                "oscillator": "500×720 single-column oscillator page with O1/O2 selector",
+                "modulation": "520×600 narrow LFO/Matrix page with LFO1-LFO4 selector and one default matrix route",
+                "replacement_modal": "dirty-draft Rain Chain replacement confirmation cancelled back to the originating row/search state",
+                "compare_modal": "loaded-patch comparison opens on Restore and closes back to the compare entry"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the VST3 keyboard traversal now treats selector-collapsed oscillator and LFO sections as adapter-local peer pages: reverse/forward boundaries reveal the collapsed oscillator or next LFO in shared focus order, the narrow modulation cycle continues from LFO4 into the matrix and back to LFO1, matrix entry lands on the first canonical row control, the browser replacement modal owns pointer input ahead of the underlying page and cancellation restores the shared row/search focus identity, compare cancellation restores its entry focus, and every navigation/cancel path is nonmutating with zero host parameter gestures and unchanged append-only automation IDs",
+            "passed": collapsed_focus.shared_focus_vector_exact
+                && collapsed_focus.oscillator_narrow_geometry_exact
+                && collapsed_focus.oscillator_reverse_to_collapsed_exact
+                && collapsed_focus.oscillator_forward_wrap_exact
+                && collapsed_focus.oscillator_reverse_wrap_exact
+                && collapsed_focus.oscillator_step_counts_exact
+                && collapsed_focus.lfo_narrow_geometry_exact
+                && collapsed_focus.lfo_wide_collapsed_wrap_exact
+                && collapsed_focus.lfo_reverse_to_collapsed_exact
+                && collapsed_focus.lfo_forward_to_collapsed_exact
+                && collapsed_focus.lfo_forward_wrap_exact
+                && collapsed_focus.lfo_forward_to_matrix_exact
+                && collapsed_focus.matrix_reverse_to_lfo_exact
+                && collapsed_focus.lfo_step_counts_exact
+                && collapsed_focus.replacement_modal_focus_exact
+                && collapsed_focus.compare_modal_focus_exact
+                && collapsed_focus.traversal_nonmutating_exact
+                && collapsed_focus.automation_ids_unchanged_exact
+                && collapsed_focus.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
     }
 
     let host_undo = validate_host_undo_cancellation_traces();
@@ -28897,6 +28982,34 @@ struct FilterCutoffTraversalValidation {
 }
 
 #[derive(Debug)]
+struct CollapsedFocusValidation {
+    shared_focus_vector_exact: bool,
+    oscillator_narrow_geometry_exact: bool,
+    oscillator_reverse_to_collapsed_exact: bool,
+    oscillator_forward_wrap_exact: bool,
+    oscillator_reverse_wrap_exact: bool,
+    oscillator_step_counts_exact: bool,
+    lfo_narrow_geometry_exact: bool,
+    lfo_wide_collapsed_wrap_exact: bool,
+    lfo_reverse_to_collapsed_exact: bool,
+    lfo_forward_to_collapsed_exact: bool,
+    lfo_forward_wrap_exact: bool,
+    lfo_forward_to_matrix_exact: bool,
+    matrix_reverse_to_lfo_exact: bool,
+    lfo_step_counts_exact: bool,
+    replacement_modal_focus_exact: bool,
+    compare_modal_focus_exact: bool,
+    traversal_nonmutating_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    oscillator_reverse_steps: usize,
+    oscillator_forward_steps: usize,
+    lfo_adjacent_forward_steps: usize,
+    lfo_forward_steps: usize,
+    matrix_entry_steps: usize,
+}
+
+#[derive(Debug)]
 struct FrequencyRulerValidation {
     mounted_geometry_exact: bool,
     fixed_landmarks_exact: bool,
@@ -34362,6 +34475,338 @@ fn validate_filter_cutoff_traversal_contract() -> FilterCutoffTraversalValidatio
 }
 
 #[cfg(target_os = "linux")]
+fn validate_collapsed_focus_contract() -> CollapsedFocusValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let target = rizz_vm::forge::Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        };
+        let accessibility = rizz_vm::forge::vectors::validate_accessibility_vectors(target)
+            .unwrap_or_else(|error| panic!("accessibility vectors: {error}"));
+        let replacement = rizz_vm::forge::vectors::validate_replacement_confirmation_vectors(target)
+            .unwrap_or_else(|error| panic!("replacement vectors: {error}"));
+        let shared_focus_vector_exact = accessibility.rotary_surface.ordered_keys
+            == [
+                "filter1.cutoff",
+                "filter2.cutoff",
+                "osc1.pos",
+                "osc2.pos",
+                "osc1.level",
+                "osc2.level",
+                "glide.time",
+            ]
+            && accessibility.focus_contract.section_order == "ControlSection::ALL ascending"
+            && replacement.missing_cancel_focus
+                == rizz_vm::forge::replacement::ReplacementFocusTarget::PresetRow {
+                    match_index: Some(0),
+                    preset_name: "Wobble 1/8T".into(),
+                }
+            && replacement.dirty_cancel_preserves_patch
+            && replacement.missing_cancel_consumed_once;
+
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let tab = |reverse: bool| {
+            assert_eq!(
+                view_ptr.onKeyDown(
+                    0,
+                    VirtualKeyCodes_::KEY_TAB as int16,
+                    if reverse {
+                        KeyModifier_::kShiftKey as int16
+                    } else {
+                        0
+                    },
+                ),
+                kResultOk
+            );
+            view.test_process_visual_timer();
+        };
+
+        let mut narrow_osc = ViewRect {
+            left: 0,
+            top: 0,
+            right: 500,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut narrow_osc), kResultOk);
+        click(view.test_oscillator_geometry().page_button);
+        view.test_process_visual_timer();
+        let osc_opening = view.test_oscillator_geometry();
+        let oscillator_narrow_geometry_exact = osc_opening.selection == 1
+            && osc_opening.selector_centers.len() == 2
+            && osc_opening.choice_centers.len() == 2
+            && osc_opening.position_centers.len() == 1
+            && view.test_focused_control() == 2
+            && view.test_paint_has_text("OSC 1 / SOURCE");
+        let opening_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+
+        let mut oscillator_reverse_steps = 0usize;
+        for _ in 0..3 {
+            tab(true);
+            oscillator_reverse_steps += 1;
+        }
+        let osc_reverse = view.test_oscillator_geometry();
+        let oscillator_reverse_to_collapsed_exact = osc_reverse.selection == 2
+            && view.test_focused_control() == editor::oscillator_choice_control_index(1, 0)
+            && osc_reverse.choice_centers.len() == 2
+            && view.test_paint_has_text("OSC 2 / SOURCE");
+
+        let mut oscillator_forward_steps = 0usize;
+        let mut osc_forward = view.test_oscillator_geometry();
+        while oscillator_forward_steps < 14 {
+            tab(false);
+            oscillator_forward_steps += 1;
+            osc_forward = view.test_oscillator_geometry();
+            if osc_forward.selection == 1 {
+                break;
+            }
+        }
+        let oscillator_forward_wrap_exact = osc_forward.selection == 1
+            && view.test_focused_control() == editor::oscillator_choice_control_index(0, 0)
+            && view.test_paint_has_text("OSC 1 / SOURCE");
+        tab(true);
+        let osc_reverse_wrap = view.test_oscillator_geometry();
+        let oscillator_reverse_wrap_exact = osc_reverse_wrap.selection == 2
+            && view.test_focused_control() == editor::oscillator_choice_control_index(1, 0)
+            && view.test_paint_has_text("OSC 2 / SOURCE");
+        let oscillator_step_counts_exact = oscillator_reverse_steps == 3
+            && oscillator_forward_steps == 11;
+
+        let mut wide_mod = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide_mod), kResultOk);
+        click(view.test_matrix_geometry().page_button);
+        view.test_process_visual_timer();
+        let wide_opening = view.test_lfo_geometry();
+        tab(true);
+        let wide_wrapped = view.test_lfo_geometry();
+        let lfo_wide_collapsed_wrap_exact = wide_opening.selection == 1
+            && wide_opening.selector_centers.len() == 4
+            && view.test_matrix_geometry().section_selector_centers.is_empty()
+            && wide_wrapped.selection == 4
+            && view.test_focused_control() == editor::lfo_choice_control_index(3, 0)
+            && view.test_paint_has_text("LFO 4 / RATE + PHASE")
+            && view.test_paint_has_text("Modulation matrix");
+        click(wide_wrapped.selector_centers[0]);
+        view.test_process_visual_timer();
+
+        let mut narrow_mod = ViewRect {
+            left: 0,
+            top: 0,
+            right: 520,
+            bottom: 600,
+        };
+        assert_eq!(view_ptr.onSize(&mut narrow_mod), kResultOk);
+        view.test_process_visual_timer();
+        let lfo_opening = view.test_lfo_geometry();
+        let matrix_opening = view.test_matrix_geometry();
+        let lfo_narrow_geometry_exact = lfo_opening.selection == 1
+            && lfo_opening.selector_centers.len() == 4
+            && matrix_opening.section_selector_centers.len() == 2
+            && matrix_opening.modulation_section_lfo
+            && view.test_focused_control() == editor::lfo_choice_control_index(0, 0)
+            && view.test_paint_has_text("LFO 1 / RATE + PHASE")
+            && !view.test_paint_has_text("Modulation matrix");
+
+        tab(true);
+        let matrix_after_reverse = view.test_matrix_geometry();
+        let matrix_reverse_boundary_exact = !matrix_after_reverse.modulation_section_lfo
+            && view.test_focused_control() == editor::matrix_choice_control_index(1, 0)
+            && view.test_paint_has_text("Modulation matrix");
+        tab(true);
+        let lfo_reverse = view.test_lfo_geometry();
+        let matrix_reverse_to_lfo_exact = matrix_reverse_boundary_exact
+            && view.test_matrix_geometry().modulation_section_lfo
+            && lfo_reverse.selection == 4
+            && view.test_focused_control() == editor::lfo_choice_control_index(3, 0)
+            && view.test_paint_has_text("LFO 4 / RATE + PHASE");
+        tab(true);
+        let lfo3_reverse = view.test_lfo_geometry();
+        let lfo_reverse_to_collapsed_exact = lfo_reverse.selection == 4
+            && view.test_matrix_geometry().modulation_section_lfo
+            && lfo3_reverse.selection == 3
+            && view.test_focused_control() == editor::lfo_choice_control_index(2, 0)
+            && view.test_paint_has_text("LFO 3 / RATE + PHASE");
+
+        let mut lfo_adjacent_forward_steps = 0usize;
+        let mut lfo4_forward = view.test_lfo_geometry();
+        while lfo_adjacent_forward_steps < 18 {
+            tab(false);
+            lfo_adjacent_forward_steps += 1;
+            lfo4_forward = view.test_lfo_geometry();
+            if lfo4_forward.selection == 4 {
+                break;
+            }
+        }
+        let lfo_forward_to_collapsed_exact = lfo4_forward.selection == 4
+            && view.test_focused_control() == editor::lfo_choice_control_index(3, 0)
+            && view.test_paint_has_text("LFO 4 / RATE + PHASE");
+
+        let mut lfo_forward_steps = 0usize;
+        let mut matrix_entry = view.test_matrix_geometry();
+        while lfo_forward_steps < 18 {
+            tab(false);
+            lfo_forward_steps += 1;
+            matrix_entry = view.test_matrix_geometry();
+            if !matrix_entry.modulation_section_lfo {
+                break;
+            }
+        }
+        let lfo_forward_to_matrix_exact = !matrix_entry.modulation_section_lfo
+            && view.test_focused_control() == editor::matrix_choice_control_index(1, 0)
+            && view.test_paint_has_text("Modulation matrix");
+
+        let mut matrix_entry_steps = 0usize;
+        let mut lfo_return = view.test_lfo_geometry();
+        while matrix_entry_steps < 12 {
+            tab(false);
+            matrix_entry_steps += 1;
+            lfo_return = view.test_lfo_geometry();
+            if view.test_matrix_geometry().modulation_section_lfo {
+                break;
+            }
+        }
+        let lfo_forward_wrap_exact = view.test_matrix_geometry().modulation_section_lfo
+            && lfo_return.selection == 1
+            && view.test_focused_control() == editor::lfo_choice_control_index(0, 0)
+            && view.test_paint_has_text("LFO 1 / RATE + PHASE");
+        let lfo_step_counts_exact = lfo_adjacent_forward_steps == 13
+            && lfo_forward_steps == 13
+            && matrix_entry_steps == 7;
+
+        let traversal_patch_preserved =
+            rig.plugin.control.lock().unwrap().patch_json == opening_patch;
+        let osc_index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(rig.plugin.host_perform_edit(osc_index, 0.73), kResultOk);
+        view.test_process_visual_timer();
+        let edited_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+        let (entry, _, _, _, _) = view.test_compare_geometry();
+        let entry = entry.expect("compare entry must appear for the dirty draft");
+        click(entry);
+        let compare_open_focus = view.test_compare_geometry().3;
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        let compare_closed_focus = view.test_compare_geometry().3;
+        let compare_modal_focus_exact = compare_open_focus == editor::COMPARE_RESTORE_CONTROL
+            && compare_closed_focus == editor::COMPARE_ENTRY_CONTROL
+            && !view.test_compare_geometry().2;
+
+        let (button, _, _) = view.test_browser_geometry();
+        click(button);
+        let (_, search, _) = view.test_browser_geometry();
+        click(search);
+        for character in "rain chain".chars() {
+            view.handle_native_event(native_view::NativeInputEvent::KeyPress {
+                keysym: character as u32,
+                text: character as u8,
+                state: 0,
+            });
+        }
+        let row = view
+            .test_browser_first_row_center()
+            .expect("rain chain query must expose a row");
+        click(row);
+        assert_eq!(
+            view.test_browser_replace_guard().as_deref(),
+            Some("Rain Chain")
+        );
+        let (_, cancel) = view.test_browser_replace_control_centers();
+        click(cancel);
+        let (_, query, matches, _) = view.test_browser_state();
+        let replacement_modal_focus_exact = view.test_browser_replace_guard().is_none()
+            && view.test_browser_search_focused()
+            && view.test_browser_cursor() == Some(0)
+            && query == "rain chain"
+            && matches == 1
+            && rig.plugin.control.lock().unwrap().patch_json == edited_patch;
+
+        let events = rig.recorder.0.borrow().clone();
+        let host_parameter_event_count = events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let traversal_nonmutating_exact = events.is_empty()
+            && traversal_patch_preserved
+            && rig.plugin.control.lock().unwrap().patch_json == edited_patch;
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_unchanged_exact =
+            PARAM_IDS == exact_automation_ids && edit.getParameterCount() == PARAM_COUNT as i32;
+
+        let validation = CollapsedFocusValidation {
+            shared_focus_vector_exact,
+            oscillator_narrow_geometry_exact,
+            oscillator_reverse_to_collapsed_exact,
+            oscillator_forward_wrap_exact,
+            oscillator_reverse_wrap_exact,
+            oscillator_step_counts_exact,
+            lfo_narrow_geometry_exact,
+            lfo_wide_collapsed_wrap_exact,
+            lfo_reverse_to_collapsed_exact,
+            lfo_forward_to_collapsed_exact,
+            lfo_forward_wrap_exact,
+            lfo_forward_to_matrix_exact,
+            matrix_reverse_to_lfo_exact,
+            lfo_step_counts_exact,
+            replacement_modal_focus_exact,
+            compare_modal_focus_exact,
+            traversal_nonmutating_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            oscillator_reverse_steps,
+            oscillator_forward_steps,
+            lfo_adjacent_forward_steps,
+            lfo_forward_steps,
+            matrix_entry_steps,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_collapsed_focus_contract() -> CollapsedFocusValidation {
+    unreachable!("native collapsed-focus validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn editor_filter_cutoff_traversal_host_contract() {
     let validation = validate_filter_cutoff_traversal_contract();
@@ -34378,6 +34823,34 @@ fn editor_filter_cutoff_traversal_host_contract() {
             && validation.automation_ids_unchanged_exact
             && validation.host_parameter_event_count == 0,
         "filter cutoff traversal validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_collapsed_focus_host_contract() {
+    let validation = validate_collapsed_focus_contract();
+    assert!(
+        validation.shared_focus_vector_exact
+            && validation.oscillator_narrow_geometry_exact
+            && validation.oscillator_reverse_to_collapsed_exact
+            && validation.oscillator_forward_wrap_exact
+            && validation.oscillator_reverse_wrap_exact
+            && validation.oscillator_step_counts_exact
+            && validation.lfo_narrow_geometry_exact
+            && validation.lfo_wide_collapsed_wrap_exact
+            && validation.lfo_reverse_to_collapsed_exact
+            && validation.lfo_forward_to_collapsed_exact
+            && validation.lfo_forward_wrap_exact
+            && validation.lfo_forward_to_matrix_exact
+            && validation.matrix_reverse_to_lfo_exact
+            && validation.lfo_step_counts_exact
+            && validation.replacement_modal_focus_exact
+            && validation.compare_modal_focus_exact
+            && validation.traversal_nonmutating_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "collapsed focus validation failed: {validation:?}"
     );
 }
 

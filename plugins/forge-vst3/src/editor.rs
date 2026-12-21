@@ -318,11 +318,11 @@ fn filter_frequency_ruler_control_parts(control: usize) -> Option<usize> {
     Some(control - FILTER_RULER_CONTROL_OFFSET)
 }
 
-fn oscillator_control_index(oscillator_index: usize, lane: usize) -> usize {
+pub(crate) fn oscillator_control_index(oscillator_index: usize, lane: usize) -> usize {
     OSC_CONTROL_OFFSET + oscillator_index * 9 + lane
 }
 
-fn oscillator_choice_control_index(oscillator_index: usize, lane: usize) -> usize {
+pub(crate) fn oscillator_choice_control_index(oscillator_index: usize, lane: usize) -> usize {
     oscillator_control_index(oscillator_index, lane)
 }
 
@@ -330,11 +330,11 @@ fn oscillator_scalar_control_index(oscillator_index: usize, scalar_lane: usize) 
     oscillator_control_index(oscillator_index, 2 + scalar_lane)
 }
 
-fn lfo_control_index(lfo_index: usize, lane: usize) -> usize {
+pub(crate) fn lfo_control_index(lfo_index: usize, lane: usize) -> usize {
     LFO_CONTROL_OFFSET + lfo_index * LFO_LANES_PER_SECTION + lane
 }
 
-fn lfo_choice_control_index(lfo_index: usize, lane: usize) -> usize {
+pub(crate) fn lfo_choice_control_index(lfo_index: usize, lane: usize) -> usize {
     lfo_control_index(lfo_index, lane)
 }
 
@@ -466,11 +466,11 @@ fn full_span_host_performance_key(view: &PerformanceMappingView) -> Option<&'sta
         .map(|descriptor| descriptor.key)
 }
 
-fn matrix_control_index(slot: u64, lane: usize) -> usize {
+pub(crate) fn matrix_control_index(slot: u64, lane: usize) -> usize {
     MATRIX_CONTROL_OFFSET + (slot as usize - 1) * MATRIX_SLOT_STRIDE + lane
 }
 
-fn matrix_choice_control_index(slot: u64, lane: usize) -> usize {
+pub(crate) fn matrix_choice_control_index(slot: u64, lane: usize) -> usize {
     matrix_control_index(slot, lane)
 }
 
@@ -1737,6 +1737,7 @@ pub(crate) struct FilterTestGeometry {
 #[cfg(test)]
 pub(crate) struct OscillatorTestGeometry {
     pub(crate) page_button: LogicalPoint,
+    pub(crate) selection: usize,
     pub(crate) position_centers: Vec<LogicalPoint>,
     pub(crate) level_centers: Vec<LogicalPoint>,
     pub(crate) local_centers: Vec<LogicalPoint>,
@@ -1751,6 +1752,7 @@ pub(crate) struct OscillatorTestGeometry {
 #[cfg(test)]
 pub(crate) struct LfoTestGeometry {
     pub(crate) page_button: LogicalPoint,
+    pub(crate) selection: usize,
     pub(crate) panel_bounds: LogicalRect,
     pub(crate) content_height: f32,
     pub(crate) scroll: f32,
@@ -1775,6 +1777,7 @@ pub(crate) struct LfoTestGeometry {
 #[cfg(test)]
 pub(crate) struct MatrixTestGeometry {
     pub(crate) page_button: LogicalPoint,
+    pub(crate) modulation_section_lfo: bool,
     pub(crate) section_selector_centers: Vec<LogicalPoint>,
     pub(crate) choice_centers: Vec<LogicalPoint>,
     pub(crate) scalar_centers: Vec<LogicalPoint>,
@@ -4542,6 +4545,22 @@ impl EditorView {
             return false;
         }
         let current = state.focused_control;
+        let single_column = state
+            .oscillator_selector_bounds
+            .iter()
+            .any(|bounds| bounds.width > 0.);
+        if single_column
+            && let Some(position) = visible.iter().position(|(_, control)| *control == current)
+        {
+            let forward_boundary = !reverse && position + 1 == visible.len();
+            let reverse_boundary = reverse && position == 0;
+            if forward_boundary || reverse_boundary {
+                let target = 1 - state.oscillator_selection.saturating_sub(1).min(1);
+                state.oscillator_selection = target + 1;
+                state.focused_control = oscillator_choice_control_index(target, 0);
+                return true;
+            }
+        }
         let next =
             if let Some(position) = visible.iter().position(|(_, control)| *control == current) {
                 if reverse {
@@ -4632,7 +4651,8 @@ impl EditorView {
             .filter(|control| *control != usize::MAX)
             .collect::<Vec<_>>();
         let current = state.focused_control;
-        let visible = if matrix_visible.contains(&current) {
+        let current_is_matrix = matrix_visible.contains(&current);
+        let visible = if current_is_matrix {
             matrix_visible
         } else if lfo_visible.contains(&current)
             || state.modulation_section == ModulationSection::Lfo
@@ -4643,6 +4663,74 @@ impl EditorView {
         };
         if visible.is_empty() {
             return false;
+        }
+        let modulation_narrow = state
+            .mod_section_selector_bounds
+            .iter()
+            .any(|bounds| bounds.width > 0.);
+        // The adapter presents one LFO section at a time. While the narrow matrix
+        // subsection is active its selector bounds are hidden, so narrow geometry
+        // itself is also evidence that the LFO instances are collapsed peers.
+        let lfo_collapsed = modulation_narrow
+            || state
+                .lfo_selector_bounds
+                .iter()
+                .any(|bounds| bounds.width > 0.);
+        if let Some(position) = visible.iter().position(|control| *control == current) {
+            let forward_boundary = !reverse && position + 1 == visible.len();
+            let reverse_boundary = reverse && position == 0;
+            if forward_boundary || reverse_boundary {
+                if current_is_matrix {
+                    if modulation_narrow {
+                        if lfo_collapsed {
+                            state.lfo_selection = if reverse { 4 } else { 1 };
+                        }
+                        state.modulation_section = ModulationSection::Lfo;
+                        state.lfo_scroll = 0.;
+                        state.focused_control =
+                            lfo_choice_control_index(state.lfo_selection - 1, 0);
+                        return true;
+                    }
+                } else {
+                    let current_lfo = state.lfo_selection.saturating_sub(1).min(3);
+                    let adjacent = if reverse {
+                        current_lfo.checked_sub(1)
+                    } else {
+                        (current_lfo + 1 < 4).then_some(current_lfo + 1)
+                    };
+                    if lfo_collapsed && let Some(target) = adjacent {
+                        state.lfo_selection = target + 1;
+                        state.lfo_scroll = 0.;
+                        state.focused_control = lfo_choice_control_index(target, 0);
+                        return true;
+                    }
+                    if modulation_narrow {
+                        let first_matrix_control = {
+                            let mut scalar = self.scalar.lock().unwrap();
+                            scalar
+                                .matrix_route_membership()
+                                .and_then(|(slots, _)| {
+                                    slots
+                                        .iter()
+                                        .min()
+                                        .map(|slot| matrix_choice_control_index(*slot, 0))
+                                })
+                                .unwrap_or(MATRIX_ADD_CONTROL)
+                        };
+                        state.modulation_section = ModulationSection::Matrix;
+                        state.matrix_scroll = 0.;
+                        state.focused_control = first_matrix_control;
+                        return true;
+                    }
+                    if lfo_collapsed {
+                        let target = if reverse { 3 } else { 0 };
+                        state.lfo_selection = target + 1;
+                        state.lfo_scroll = 0.;
+                        state.focused_control = lfo_choice_control_index(target, 0);
+                        return true;
+                    }
+                }
+            }
         }
         let next = if let Some(position) = visible.iter().position(|control| *control == current) {
             if reverse {
@@ -12486,13 +12574,13 @@ impl EditorView {
                     }
                     return;
                 }
+                if self.browser_pointer_press(point) {
+                    return;
+                }
                 if self.compare_pointer_press(point) {
                     return;
                 }
                 if self.page_pointer_press(point) {
-                    return;
-                }
-                if self.browser_pointer_press(point) {
                     return;
                 }
                 if self.keybed_pointer_press(point, modifiers & SHIFT_MASK != 0) {
@@ -13871,6 +13959,7 @@ impl EditorView {
         };
         OscillatorTestGeometry {
             page_button: state.oscillator_page_bounds.center(),
+            selection: state.oscillator_selection,
             position_centers: state.hit_regions[2..4].iter().filter_map(center).collect(),
             level_centers: state.hit_regions[4..6].iter().filter_map(center).collect(),
             local_centers: state
@@ -13988,6 +14077,7 @@ impl EditorView {
         let state = self.state.lock().unwrap();
         LfoTestGeometry {
             page_button: state.lfo_page_bounds.center(),
+            selection: state.lfo_selection,
             panel_bounds: state.lfo_panel_bounds,
             content_height: state.lfo_content_height,
             scroll: state.lfo_scroll,
@@ -14052,6 +14142,7 @@ impl EditorView {
         let state = self.state.lock().unwrap();
         MatrixTestGeometry {
             page_button: state.lfo_page_bounds.center(),
+            modulation_section_lfo: state.modulation_section == ModulationSection::Lfo,
             section_selector_centers: state
                 .mod_section_selector_bounds
                 .iter()

@@ -818,6 +818,15 @@ Implemented and covered by the embedded host harness:
   This is navigation only: it writes no patch state, host automation, undo or
   parameter gesture, preserves the 14 append-only automation IDs, and keeps
   the read-only two-filter interval mounted in the revealed status row;
+- collapsed oscillator/LFO traversal and modal focus restoration: narrow O1/O2
+  and collapsed LFO1-LFO4 presentations are keyboard-traversable peer pages in
+  shared focus order. Narrow modulation traversal continues from LFO4 into the
+  matrix and back to LFO1, landing on the first canonical row control. The
+  factory browser owns pointer input ahead of underlying page chrome while
+  open; dirty-replacement cancellation restores the shared originating row
+  cursor plus search focus, and compare close restores the compare entry.
+  These paths are navigation/cancellation only and preserve patch state,
+  automation IDs and zero host parameter gestures;
 - two-filter interval readout: the VST3 Filters page consumes IF-BANDPAIR-58
   at input J (`7e512fd4e2f97c3a1984f9b4fe2db8034e59b3a3`, consumable VM tree
   `b7a1fc8d08dc388afd27095cc533f45cf1baa751`; reference UI tree

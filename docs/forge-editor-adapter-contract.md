@@ -430,6 +430,18 @@ cutoff focused, and forward Tab wrapping after the final visible control does
 the same. The traversal emits no host automation or patch mutation, and the
 read-only pair interval must remain mounted in the revealed status row.
 
+The same peer-page rule applies to the single-column O1/O2 oscillator
+presentation. Crossing either end of the visible oscillator focus cycle
+reveals the counterpart oscillator and lands on its first shared focus lane
+(the wavetable choice), without writing patch or host automation state. The
+Modulation page likewise treats the four single-LFO presentations as
+traversable peers: crossing an LFO boundary moves to the adjacent collapsed
+LFO and lands on Shape. In narrow LFO/Matrix geometry the forward cycle
+continues LFO1 through LFO4 into the matrix and then back to LFO1, with the
+reverse cycle inverted; matrix entry lands on the first canonical row control
+(or Add route when no row exists). Selector state remains host-local
+navigation rather than document state.
+
 ## Cohesive LFO sections
 
 The adapter-owned Modulation page keeps one independent cohesive section per
@@ -1021,8 +1033,11 @@ episode according to the existing browser ownership rules. Closing the chooser
 without row activation remains navigation cancellation and must not change the
 program.
 
-Factory-row activation uses the shared `ReplacementConfirmation` assessment
-rather than an adapter-owned dirty heuristic. The adapter has no
+While the factory chooser is open it is modal adapter chrome: browser rows,
+search and confirmation controls receive pointer input before the underlying
+page/header hit targets, while the browser button remains the explicit close
+control. Factory-row activation uses the shared `ReplacementConfirmation`
+assessment rather than an adapter-owned dirty heuristic. The adapter has no
 draft-mutating browser audition, so activation-time `request` is the canonical
 snapshot boundary. Activation of the same live working sound is a nonmutating
 no-op, including a clean same-name factory row.
