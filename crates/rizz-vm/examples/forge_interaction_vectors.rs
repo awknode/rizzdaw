@@ -444,6 +444,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let filter_route = match vectors::validate_filter_route_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -599,6 +606,7 @@ fn main() {
             "retrig_text": retrig_text,
             "osc_mix": osc_mix,
             "env_time_sum": env_time_sum,
+            "filter_route": filter_route,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

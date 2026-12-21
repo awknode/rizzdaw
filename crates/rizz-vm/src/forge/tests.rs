@@ -4330,6 +4330,17 @@ fn envelope_time_sum_excludes_sustain_and_sums_exactly() {
 }
 
 #[test]
+fn filter_routing_discloses_engine_inertness() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::filter::filter_routing_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = filter_routing_view(&draft, LogicalRect::default()).expect("view");
+    assert_eq!(view.routing, "serial");
+    assert!(view.inert);
+    assert!(view.accessibility_text.contains("no audible effect"));
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

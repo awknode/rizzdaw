@@ -2971,3 +2971,51 @@ pub fn filter_drive_staging_view(
         bounds,
     })
 }
+
+/// Host-neutral filter routing presentation. Critical honesty constraint:
+/// the canonical registry defines `routing` with choices serial/parallel,
+/// but the canonical DSP never reads it — no code path in `rizz-dsp`
+/// consumes the routing value, so the selection is inert and changing it
+/// does not alter the sound. Presentation must say exactly that rather than
+/// describing serial or parallel topology consequences that do not exist.
+/// If the engine later implements routing this contract must be revised;
+/// until then, implying an audible topology change is a simulated control.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterRoutingView {
+    pub routing: String,
+    /// Always true in the canonical engine: the routing selection is
+    /// registered but never consumed by the DSP, so it is inert.
+    pub inert: bool,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only filter routing presentation honest about engine inertness.
+pub fn filter_routing_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<FilterRoutingView, String> {
+    let control = super::control::ScalarControl::bind(draft, "routing")
+        .ok_or("Forge routing missing control")?;
+    let routing = control
+        .value()
+        .as_str()
+        .ok_or("Forge routing missing value")?
+        .to_owned();
+    let implicit =
+        draft.patch()["set"].get("routing").is_none() || draft.patch()["set"]["routing"].is_null();
+    let text = format!("filter routing · {routing} · inert · no audible effect");
+    let accessibility_text = format!(
+        "Filter routing is set to {routing}, but this control currently has no audible effect: the canonical Forge engine does not implement routing-dependent filter topology, so serial and parallel sound identical."
+    );
+    Ok(FilterRoutingView {
+        routing,
+        inert: true,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

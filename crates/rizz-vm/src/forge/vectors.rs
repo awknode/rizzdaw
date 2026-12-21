@@ -13777,6 +13777,67 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for filter routing presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterRouteVectorReport {
+    pub case_count: usize,
+    pub inert_disclosed: bool,
+    pub both_states_exact: bool,
+    pub implicit_default_serial: bool,
+    pub no_topology_claims: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate filter routing presentation: the selection is exact, and the
+/// canonical engine's inertness is disclosed rather than described with
+/// invented serial/parallel audible consequences.
+pub fn validate_filter_route_vectors(target: Target) -> Result<FilterRouteVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::filter::filter_routing_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Implicit default serial, inert disclosed in both text lanes.
+    let default_view = filter_routing_view(&draft, bounds)?;
+    let implicit_default_serial =
+        default_view.routing == "serial" && default_view.implicit && default_view.inert;
+    let inert_disclosed = default_view.text.contains("inert")
+        && default_view
+            .accessibility_text
+            .contains("no audible effect");
+
+    // Parallel selection exact, still inert.
+    let mut parallel = Draft::new(target, opening())?;
+    parallel.set("routing", json!("parallel"))?;
+    let parallel_view = filter_routing_view(&parallel, bounds)?;
+    let both_states_exact =
+        parallel_view.routing == "parallel" && parallel_view.inert && !parallel_view.implicit;
+
+    // Presentation never claims audible topology consequences.
+    let no_topology_claims = !default_view.accessibility_text.contains("sounds like")
+        && !parallel_view.accessibility_text.contains("series before")
+        && parallel_view.accessibility_text.contains("sound identical");
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(FilterRouteVectorReport {
+        case_count: 5,
+        inert_disclosed,
+        both_states_exact,
+        implicit_default_serial,
+        no_topology_claims,
+        views_nonmutating,
+        contract: "present filter routing exactly while disclosing that the canonical engine never consumes the routing selection: serial and parallel sound identical, no invented topology consequences, read-only inspection",
+        sample_text: parallel_view.accessibility_text.clone(),
+    })
+}
+
 /// Machine-readable evidence for total envelope duration readout.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EnvTimeSumVectorReport {
