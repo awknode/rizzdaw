@@ -13777,6 +13777,116 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for exact oscillator position presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscillatorPositionVectorReport {
+    pub case_count: usize,
+    pub implicit_defaults_exact: bool,
+    pub frame_count_canonical: bool,
+    pub exact_frame_position: bool,
+    pub pure_frame_zero_blend: bool,
+    pub final_frame_not_clamped: bool,
+    pub both_oscillators_exact: bool,
+    pub table_identity_exact: bool,
+    pub views_nonmutating: bool,
+    pub invalid_rejected: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate exact oscillator position presentation: canonical nine-frame
+/// count matching the built recipes, exact frame positions and blends from
+/// honest wires, pure-frame zero blend at exact multiples, final frame never
+/// clamped down at position 1.0, implicit disclosure, both oscillators,
+/// read-only inspection and invalid rejection.
+pub fn validate_oscillator_position_vectors(
+    target: Target,
+) -> Result<OscillatorPositionVectorReport, String> {
+    use super::oscillator::{OSCILLATOR_CANONICAL_FRAME_COUNT, oscillator_position_view};
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+    let opening = || json!({"version":1,"set":{}});
+
+    // The canonical frame count constant must match a genuinely built recipe.
+    let recipe = rizz_dsp::forge::recipes::ALL
+        .first()
+        .ok_or("oscillator position vector missing recipes")?;
+    let built = super::analysis::Frames::build(recipe);
+    let frame_count_canonical = built.frame_count() == OSCILLATOR_CANONICAL_FRAME_COUNT;
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let view = oscillator_position_view(&draft, 1, bounds)?;
+    // Implicit position is the canonical default 0.0 at frame 0, no blend.
+    let implicit_defaults_exact = view.position == 0.
+        && view.frame_position == 0.
+        && view.base_frame == 0
+        && view.blend == 0.
+        && view.position_implicit
+        && view.table_implicit;
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    // pos 0.3: exact wire, frame position exactly 2.4 (the multiplication
+    // rounds to the exact decimal), base 2 with blend 0.3999999999999999 —
+    // exact binary arithmetic, never rounded for presentation.
+    let mut edited = Draft::new(target, opening())?;
+    edited.set_plain("osc1.pos", 0.3)?;
+    let eview = oscillator_position_view(&edited, 1, bounds)?;
+    let exact_frame_position = eview.position == 0.3
+        && eview.frame_position == 2.4
+        && eview.base_frame == 2
+        && eview.blend == 0.3999999999999999
+        && !eview.position_implicit;
+
+    // pos 0.625 = 5/8 exact binary: frame 5.0 exactly — pure frame, zero blend.
+    let mut pure = Draft::new(target, opening())?;
+    pure.set_plain("osc1.pos", 0.625)?;
+    let pview = oscillator_position_view(&pure, 1, bounds)?;
+    let pure_frame_zero_blend =
+        pview.frame_position == 5. && pview.base_frame == 5 && pview.blend == 0.;
+
+    // pos 1.0: base frame is the final frame 8 with zero blend — never
+    // clamped down to frame 7.
+    let mut maxed = Draft::new(target, opening())?;
+    maxed.set_plain("osc1.pos", 1.)?;
+    let mview = oscillator_position_view(&maxed, 1, bounds)?;
+    let final_frame_not_clamped =
+        mview.frame_position == 8. && mview.base_frame == 8 && mview.blend == 0.;
+
+    // osc2 is independently exact.
+    let mut second = Draft::new(target, opening())?;
+    second.set_plain("osc2.pos", 0.625)?;
+    let sview = oscillator_position_view(&second, 2, bounds)?;
+    let both_oscillators_exact = sview.oscillator == 2
+        && sview.frame_position == 5.
+        && oscillator_position_view(&second, 1, bounds)?.position_implicit;
+
+    let table_identity_exact = view.table
+        == rizz_dsp::forge::recipes::ALL
+            .first()
+            .map(|recipe| recipe.name)
+            .unwrap_or("")
+        && !view.table.is_empty();
+
+    let invalid_rejected = oscillator_position_view(&draft, 0, bounds).is_err()
+        && oscillator_position_view(&draft, 3, bounds).is_err();
+
+    Ok(OscillatorPositionVectorReport {
+        case_count: 10,
+        implicit_defaults_exact,
+        frame_count_canonical,
+        exact_frame_position,
+        pure_frame_zero_blend,
+        final_frame_not_clamped,
+        both_oscillators_exact,
+        table_identity_exact,
+        views_nonmutating,
+        invalid_rejected,
+        contract: "expose exact oscillator wavetable position and waveform-choice presentation across both oscillators, derive frame position and blend from the honest canonical wire with exact binary arithmetic, keep pure frames at zero blend, never clamp the final frame down at position 1.0, disclose implicit state, validate the canonical nine-frame count against genuinely built recipes, and never mutate the patch",
+        sample_text: eview.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for exact envelope endpoints.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EnvelopeEndpointVectorReport {

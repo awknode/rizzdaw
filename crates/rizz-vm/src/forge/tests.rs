@@ -3910,6 +3910,19 @@ fn measure_precision_vectors_cover_sub_ms_near_zero_and_integration() {
 }
 
 #[test]
+fn oscillator_position_exact_frames() {
+    use crate::forge::oscillator::oscillator_position_view;
+    let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    draft.set_plain("osc1.pos", 0.625).expect("set");
+    let view = oscillator_position_view(&draft, 1, bounds).expect("view");
+    assert_eq!(view.frame_position, 5.);
+    assert_eq!(view.base_frame, 5);
+    assert_eq!(view.blend, 0.);
+    assert!(oscillator_position_view(&draft, 3, bounds).is_err());
+}
+
+#[test]
 fn envelope_endpoints_exact_and_nonmutating() {
     use crate::forge::envelope::envelope_endpoint_view;
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

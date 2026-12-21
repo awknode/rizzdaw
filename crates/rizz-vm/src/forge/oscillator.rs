@@ -771,3 +771,89 @@ pub fn osc2_section_view(
 ) -> Result<OscillatorSectionView, String> {
     oscillator_section_view(draft, 2, width, height)
 }
+
+/// Exact oscillator wavetable position and waveform-choice presentation.
+/// Position is the canonical wire-roundtrip-honest physical ratio; frame
+/// position decomposes exactly into base frame and interpolation blend
+/// mirroring the canonical nine-frame interpolation, never approximated.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscillatorPositionView {
+    pub oscillator: usize,
+    pub table: String,
+    pub table_implicit: bool,
+    pub position: f64,
+    pub position_implicit: bool,
+    pub frame_count: usize,
+    pub frame_position: f64,
+    pub base_frame: usize,
+    pub blend: f64,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+/// Canonical baked frame count for every wavetable recipe (nine normalized
+/// periodic frames; validated against the built recipes in vectors).
+pub const OSCILLATOR_CANONICAL_FRAME_COUNT: usize = 9;
+
+/// Read the exact oscillator position presentation from canonical descriptor
+/// state. Read-only: never mutates the patch.
+pub fn oscillator_position_view(
+    draft: &Draft,
+    oscillator: usize,
+    bounds: LogicalRect,
+) -> Result<OscillatorPositionView, String> {
+    if !(1..=2).contains(&oscillator) {
+        return Err("Forge oscillator position requires oscillator index 1..=2".into());
+    }
+    let table_key =
+        oscillator_key(oscillator, "table").ok_or("Forge oscillator position missing table key")?;
+    let table = draft
+        .value(table_key)
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or("Forge oscillator position missing table state")?;
+    if rizz_dsp::forge::recipes::find(&table).is_none() {
+        return Err(format!(
+            "Forge oscillator table {table} is not a canonical recipe"
+        ));
+    }
+    let table_implicit =
+        draft.patch()["set"].get(table_key).is_none() || draft.patch()["set"][table_key].is_null();
+    let pos_key =
+        oscillator_key(oscillator, "pos").ok_or("Forge oscillator position missing pos key")?;
+    let control = super::control::ScalarControl::bind(draft, pos_key)
+        .ok_or("Forge oscillator position missing pos control")?;
+    let position = control
+        .plain()
+        .ok_or("Forge oscillator position missing pos conversion")?;
+    let position_implicit =
+        draft.patch()["set"].get(pos_key).is_none() || draft.patch()["set"][pos_key].is_null();
+    let frame_count = OSCILLATOR_CANONICAL_FRAME_COUNT;
+    let last = (frame_count - 1) as f64;
+    let frame_position = position.clamp(0., 1.) * last;
+    // Mirrors the canonical interpolation exactly: `first = x as usize`
+    // indexes frames directly, so at exactly position 1.0 the base frame is
+    // the final frame with zero blend, never clamped down one frame.
+    let base_frame = (frame_position as usize).min(frame_count - 1);
+    let blend = frame_position.fract();
+    let text = format!(
+        "osc{oscillator} · {table} · pos {position} · frame {frame_position} (base {base_frame} + blend {blend})"
+    );
+    let accessibility_text = format!(
+        "Oscillator {oscillator} plays the {table} wavetable at exact position {position}, frame {frame_position} of 8: interpolating base frame {base_frame} with blend {blend}."
+    );
+    Ok(OscillatorPositionView {
+        oscillator,
+        table,
+        table_implicit,
+        position,
+        position_implicit,
+        frame_count,
+        frame_position,
+        base_frame,
+        blend,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

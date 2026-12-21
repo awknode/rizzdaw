@@ -275,6 +275,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let oscillator_position = match vectors::validate_oscillator_position_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -405,6 +412,7 @@ fn main() {
             "label_elision": label_elision,
             "empty_browser": empty_browser,
             "envelope_endpoint": envelope_endpoint,
+            "oscillator_position": oscillator_position,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
