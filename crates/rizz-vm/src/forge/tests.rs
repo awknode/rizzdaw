@@ -4153,6 +4153,17 @@ fn lfo_timing_mixed_exact_and_never_renumbered() {
 }
 
 #[test]
+fn macro_range_inverted_flagged_without_swapping() {
+    use crate::forge::macro_base::{MacroTargetValueView, forge_macro_target_mapping_with_value};
+    let mapping = forge_macro_target_mapping_with_value("filter1.cutoff", 2000., 200., 1000.)
+        .expect("mapping");
+    let view = MacroTargetValueView::new(&mapping);
+    assert!(view.inverted);
+    assert_eq!(view.start, 2000.);
+    assert_eq!(view.end, 200.);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

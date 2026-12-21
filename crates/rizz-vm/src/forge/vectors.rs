@@ -13777,6 +13777,78 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for macro performance-range presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MacroPairVectorReport {
+    pub case_count: usize,
+    pub forward_exact: bool,
+    pub inverted_exact: bool,
+    pub endpoints_exact: bool,
+    pub unavailable_honest: bool,
+    pub current_exact: bool,
+    pub distinct_endpoints_enforced: bool,
+    pub contract: &'static str,
+    pub sample_forward: String,
+    pub sample_inverted: String,
+}
+
+/// Validate macro performance-range presentation for paired minimum and
+/// maximum wires: forward and inverted ranges exact with exact endpoint
+/// readout in canonical units, unavailable current values honest, identical
+/// endpoints rejected.
+pub fn validate_macro_pair_vectors() -> Result<MacroPairVectorReport, String> {
+    use super::macro_base::{
+        MacroTargetValueView, forge_macro_target_mapping, forge_macro_target_mapping_with_value,
+    };
+
+    // Forward range exact: endpoints in order with canonical unit text.
+    let forward = forge_macro_target_mapping_with_value("filter1.cutoff", 200., 2000., 1000.)?;
+    let forward_view = MacroTargetValueView::new(&forward);
+    let forward_exact = !forward_view.inverted
+        && forward_view.start == 200.
+        && forward_view.end == 2000.
+        && forward_view.summary.contains("200.00 Hz")
+        && forward_view.summary.contains("2.000 kHz")
+        && forward_view.summary.contains('→');
+
+    // Inverted range exact: direction flagged, endpoints never swapped
+    // silently.
+    let inverted = forge_macro_target_mapping_with_value("filter1.cutoff", 2000., 200., 1000.)?;
+    let inverted_view = MacroTargetValueView::new(&inverted);
+    let inverted_exact =
+        inverted_view.inverted && inverted_view.start == 2000. && inverted_view.end == 200.;
+
+    // Exact endpoint readout: values survive bit-exactly including
+    // fractional endpoints.
+    let fine = forge_macro_target_mapping("osc1.level", 0.125, 0.875)?;
+    let fine_view = MacroTargetValueView::new(&fine);
+    let endpoints_exact = fine_view.start == 0.125 && fine_view.end == 0.875;
+
+    // Unavailable current honest: never interpolated.
+    let unavailable_honest = fine_view.current.is_none()
+        && !fine_view.available
+        && fine_view.current_text == "unavailable";
+
+    // Supplied current exact and within span.
+    let current_exact = forward_view.current == Some(1000.) && forward_view.available;
+
+    // Identical endpoints rejected, never silently collapsed.
+    let distinct_endpoints_enforced = forge_macro_target_mapping("osc1.level", 0.5, 0.5).is_err();
+
+    Ok(MacroPairVectorReport {
+        case_count: 6,
+        forward_exact,
+        inverted_exact,
+        endpoints_exact,
+        unavailable_honest,
+        current_exact,
+        distinct_endpoints_enforced,
+        contract: "present macro performance ranges exactly for paired minimum and maximum wires: inverted ranges flagged without silently swapping endpoints, exact endpoint readout in canonical units, unavailable current values never interpolated, identical endpoints rejected",
+        sample_forward: forward_view.summary.clone(),
+        sample_inverted: inverted_view.summary.clone(),
+    })
+}
+
 /// Machine-readable evidence for per-LFO timing ownership visibility.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LfoTimingVectorReport {
