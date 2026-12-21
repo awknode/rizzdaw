@@ -4341,6 +4341,18 @@ fn filter_routing_discloses_engine_inertness() {
 }
 
 #[test]
+fn voice_mode_mono_only_retriggers_envelopes() {
+    use crate::forge::envelope::voice_mode_interaction;
+    assert_eq!(voice_mode_interaction("mono").map(|(_, r)| r), Some(true));
+    assert_eq!(voice_mode_interaction("poly").map(|(_, r)| r), Some(false));
+    assert_eq!(
+        voice_mode_interaction("legato").map(|(_, r)| r),
+        Some(false)
+    );
+    assert!(voice_mode_interaction("invented").is_none());
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

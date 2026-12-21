@@ -13777,6 +13777,83 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for voice-mode presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceModeVectorReport {
+    pub case_count: usize,
+    pub all_modes_exact: bool,
+    pub mono_retrigger_disclosed: bool,
+    pub modes_not_conflated: bool,
+    pub implicit_default_poly: bool,
+    pub matches_voice_allocator: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate voice-mode presentation exact across poly, mono and legato with
+/// mono retrigger interaction disclosure consistent with the canonical
+/// voice allocator (`retrigger: matches!(mode, Mode::Mono)`).
+pub fn validate_voice_mode_vectors(target: Target) -> Result<VoiceModeVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::envelope::{voice_mode_interaction, voice_mode_view};
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // All three modes present exactly, unknown mode rejected.
+    let all_modes_exact = ["poly", "mono", "legato"]
+        .iter()
+        .all(|mode| voice_mode_interaction(mode).is_some())
+        && voice_mode_interaction("invented").is_none();
+
+    // Mono — and only mono — retriggers envelopes, exactly matching the
+    // canonical allocator.
+    let matches_voice_allocator = voice_mode_interaction("mono").is_some_and(|(_, r)| r)
+        && !voice_mode_interaction("poly").is_some_and(|(_, r)| r)
+        && !voice_mode_interaction("legato").is_some_and(|(_, r)| r);
+
+    // Mono retrigger interaction disclosed in accessibility text.
+    let mut mono = Draft::new(target, opening())?;
+    mono.set("mode", json!("mono"))?;
+    let mono_view = voice_mode_view(&mono, bounds)?;
+    let mono_retrigger_disclosed = mono_view.retriggers_envelopes
+        && mono_view
+            .accessibility_text
+            .contains("re-gates the envelopes");
+
+    // Modes never conflated: distinct interactions pairwise.
+    let interactions: Vec<_> = ["poly", "mono", "legato"]
+        .iter()
+        .filter_map(|mode| voice_mode_interaction(mode).map(|(text, _)| text))
+        .collect();
+    let modes_not_conflated = interactions.len() == 3
+        && interactions[0] != interactions[1]
+        && interactions[1] != interactions[2]
+        && interactions[0] != interactions[2];
+
+    // Implicit default poly.
+    let default_view = voice_mode_view(&draft, bounds)?;
+    let implicit_default_poly = default_view.mode == "poly" && default_view.implicit;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(VoiceModeVectorReport {
+        case_count: 6,
+        all_modes_exact,
+        mono_retrigger_disclosed,
+        modes_not_conflated,
+        implicit_default_poly,
+        matches_voice_allocator,
+        views_nonmutating,
+        contract: "present voice mode exactly across poly, mono and legato with mono-only envelope retrigger disclosure matching the canonical voice allocator, never conflating mono with legato, read-only inspection",
+        sample_text: mono_view.accessibility_text.clone(),
+    })
+}
+
 /// Machine-readable evidence for filter routing presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FilterRouteVectorReport {

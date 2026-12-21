@@ -1496,3 +1496,71 @@ pub fn envelope_time_sum_view(
         bounds,
     })
 }
+
+/// Host-neutral voice-mode presentation. Canonical DSP semantics: `poly`
+/// gives each note an independent voice up to the polyphony limit; `mono`
+/// shares one voice and re-gates the envelopes on every new note
+/// (`retrigger: matches!(mode, Mode::Mono)` in the canonical voice
+/// allocator); `legato` shares one voice without retriggering, so envelope
+/// state carries across notes. Presentation must state the envelope
+/// interaction exactly and never conflate mono with legato.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceModeView {
+    pub mode: String,
+    /// Exact envelope gate interaction of the canonical mode.
+    pub envelope_interaction: String,
+    /// True when the mode retriggers envelopes on every new note (mono).
+    pub retriggers_envelopes: bool,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Exact envelope interaction per canonical voice mode.
+pub fn voice_mode_interaction(mode: &str) -> Option<(&'static str, bool)> {
+    match mode {
+        "poly" => Some((
+            "each note gets an independent voice and independent envelopes up to the polyphony limit",
+            false,
+        )),
+        "mono" => Some((
+            "all notes share one voice and every new note re-gates the envelopes",
+            true,
+        )),
+        "legato" => Some((
+            "all notes share one voice and envelopes carry across notes without retriggering",
+            false,
+        )),
+        _ => None,
+    }
+}
+
+/// Read-only voice-mode presentation exact across poly, mono and legato.
+pub fn voice_mode_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<VoiceModeView, String> {
+    let control = super::control::ScalarControl::bind(draft, "mode")
+        .ok_or("Forge voice mode missing control")?;
+    let mode = control
+        .value()
+        .as_str()
+        .ok_or("Forge voice mode missing value")?
+        .to_owned();
+    let (interaction, retriggers) =
+        voice_mode_interaction(&mode).ok_or("Forge voice mode missing interaction")?;
+    let implicit =
+        draft.patch()["set"].get("mode").is_none() || draft.patch()["set"]["mode"].is_null();
+    let text = format!("voice mode · {mode}");
+    let accessibility_text = format!("Voice mode is {mode}: {interaction}.");
+    Ok(VoiceModeView {
+        mode,
+        envelope_interaction: interaction.to_owned(),
+        retriggers_envelopes: retriggers,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
