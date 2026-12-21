@@ -528,8 +528,15 @@ impl Studio {
         }
     }
     pub(super) fn apply_action(&mut self, cmd: &str) {
+        self.apply_at(cmd, self.position);
+    }
+
+    pub(super) fn split_at(&mut self, tick: i64) {
+        self.apply_at("split", tick);
+    }
+
+    fn apply_at(&mut self, cmd: &str, pos: i64) {
         let step = STEPS[self.edit.grid].1;
-        let pos = self.position;
         let bpm = self.song.doc().tempo().get();
         let count = self.song.doc().tracks().len();
         match cmd {

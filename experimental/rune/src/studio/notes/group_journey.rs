@@ -107,6 +107,108 @@ fn notes_gather_keeps_primary_and_doubles_through_group_velocity_and_undo() -> a
 }
 
 #[test]
+fn notes_rehearsal_gap_scrolls_without_changing_primary_cursor_or_transport() -> anyhow::Result<()>
+{
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let cursor = Some((source.id(), 4320));
+    let position = rt.state.position;
+    for (a, b, expected) in [
+        (15601, 16274, "attack · project frame 390000"),
+        (15600, 15960, "attack · project frame 402000"),
+        (15600, 16273, "release · project frame 406850"),
+        (15600, 16274, "covers every played note"),
+    ] {
+        rt.state.song.ctl.set_loop(Some((a, b)), false)?;
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.update(|s, tx| {
+            s.notes.window = Some(super::Viewport {
+                clip: source.id(),
+                bar: 3,
+                low: 0,
+                zoom: 1,
+            });
+            s.notes.step_cursor = cursor;
+            tx.focus("notes-grid", true);
+        });
+        rt.frame(0.016);
+        let event = rune::KeyEvent {
+            key: rune::Key::Home,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(rt.state.notice.contains(expected), "{}", rt.state.notice);
+        let view = rt.state.notes.window.unwrap();
+        if expected.starts_with("covers") {
+            assert_eq!((view.bar, view.low), (3, 0));
+        } else {
+            assert_eq!(view.bar, 0);
+            let pitch = if a == 15601 { 64 } else { 66 };
+            assert!((view.low..view.low + visible_rows(&rt.state)).contains(&pitch));
+        }
+        assert_pair_selected(&rt.state);
+        assert_eq!(selected_note_index(&rt.state, &source), Some(1));
+        assert_eq!(rt.state.position, position);
+        assert_eq!(rt.state.notes.step_cursor, cursor);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    }
+    Ok(())
+}
+
+#[test]
+fn notes_rehearsal_compares_both_edges_again_after_undo() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let initial = rt.state.position;
+    rt.state.song.ctl.set_loop(Some((15601, 16276)), false)?;
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    let inspect = |rt: &mut Runtime<Studio>| {
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('p'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert_pair_selected(&rt.state);
+        assert_eq!(rt.state.position, initial);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        rt.state.notice.clone()
+    };
+    let disabled = inspect(&mut rt);
+    assert!(
+        disabled.starts_with("Loop off · head miss 25 · tail spare 50 frames"),
+        "{disabled}"
+    );
+    key(&mut rt, rune::Key::Text("l".into()));
+    assert_eq!(
+        inspect(&mut rt),
+        "Loop exact · 2 play · 0 hidden · 0 shortened"
+    );
+    assert!(rt.state.song.ctl.undo()?);
+    rt.frame(0.016);
+    assert_eq!(inspect(&mut rt), disabled);
+    Ok(())
+}
+
+#[test]
 fn notes_loop_uses_played_group_edges_and_preserves_step_recipe() -> anyhow::Result<()> {
     use rizz_core::Ticks;
     let mut rt = selected_pair()?;
@@ -142,6 +244,251 @@ fn notes_loop_uses_played_group_edges_and_preserves_step_recipe() -> anyhow::Res
 }
 
 #[test]
+fn notes_loop_end_anchor_keeps_pickup_selection_and_cursor() -> anyhow::Result<()> {
+    use rizz_core::Ticks;
+    let mut rt = selected_pair()?;
+    let cursor = Some((current(&rt.state).unwrap().id(), 4800));
+    let notes = published(&rt.state);
+    let position = rt.state.position;
+    for (focus, enabled) in [("notes-toolbar", true), ("notes-grid", false)] {
+        rt.state.song.ctl.set_loop(Some((15601, 16275)), enabled)?;
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.update(|s, tx| {
+            s.notes.step_cursor = cursor;
+            tx.focus(focus, true);
+        });
+        rt.frame(0.016);
+        for (key, start) in [(rune::Key::PageDown, 15938), (rune::Key::PageUp, 15601)] {
+            let event = rune::KeyEvent {
+                key,
+                mods: Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+            };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+            assert_eq!(
+                rt.state.song.doc().loop_range(),
+                Some((Ticks(start), Ticks(16275)))
+            );
+            assert_eq!(rt.state.song.doc().loop_enabled(), enabled);
+            assert_eq!(rt.state.position, position);
+            assert_eq!(rt.state.notes.step_cursor, cursor);
+            assert_eq!(published(&rt.state), notes);
+            assert_pair_selected(&rt.state);
+        }
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 2);
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(
+            rt.state.song.doc().loop_range(),
+            Some((Ticks(15938), Ticks(16275)))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn notes_loop_scale_round_trips_exactly_and_keeps_redo_after_odd_refusal() -> anyhow::Result<()> {
+    use rizz_core::Ticks;
+    let mut rt = selected_pair()?;
+    rt.state.song.ctl.set_loop(Some((15601, 16275)), false)?;
+    let original = rt.state.song.doc().clone();
+    let position = rt.state.position;
+    let notes = published(&rt.state);
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    let scale = |rt: &mut Runtime<Studio>, key| {
+        let event = rune::KeyEvent {
+            key,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    };
+    scale(&mut rt, rune::Key::Down);
+    let half = rt.state.song.doc().clone();
+    assert_eq!(half.loop_range(), Some((Ticks(15601), Ticks(15938))));
+    assert!(!half.loop_enabled());
+    scale(&mut rt, rune::Key::Up);
+    let full = rt.state.song.doc().clone();
+    assert_eq!(full.loop_range(), original.loop_range());
+    assert!(!full.loop_enabled());
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 2);
+    assert_eq!(published(&rt.state), notes);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.position, position);
+    assert!(rt.state.song.ctl.undo()?);
+    scale(&mut rt, rune::Key::Down);
+    assert!(rt.state.notice.contains("337 ticks"));
+    assert!(Arc::ptr_eq(&half, rt.state.song.doc()));
+    assert!(rt.state.song.ctl.redo()?);
+    assert!(Arc::ptr_eq(&full, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn notes_loop_shift_moves_only_the_stored_pass_from_grid_and_toolbar() -> anyhow::Result<()> {
+    use rizz_core::Ticks;
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let position = rt.state.position;
+    let cursor = Some((source.id(), 4800));
+    for (focus, direction, enabled, start, end) in [
+        ("notes-grid", rune::Key::Right, false, 16274, 16948),
+        ("notes-toolbar", rune::Key::Left, true, 14926, 15600),
+    ] {
+        rt.state.song.ctl.set_loop(Some((15600, 16274)), enabled)?;
+        let doc = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.update(|s, tx| {
+            s.notes.step_cursor = cursor;
+            tx.focus(focus, true);
+        });
+        rt.frame(0.016);
+        let event = rune::KeyEvent {
+            key: direction,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().loop_range(),
+            Some((Ticks(start), Ticks(end))),
+            "{}",
+            rt.state.notice
+        );
+        assert_eq!(rt.state.song.doc().loop_enabled(), enabled);
+        assert!(rt.state.notice.contains("674 ticks"));
+        assert_eq!(rt.state.position, position);
+        assert_eq!(rt.state.notes.step_cursor, cursor);
+        assert!(Arc::ptr_eq(current(&rt.state).unwrap(), &source));
+        assert_pair_selected(&rt.state);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+    }
+    Ok(())
+}
+
+#[test]
+fn notes_loop_extend_keeps_outer_margins_and_enablement_in_one_edit() -> anyhow::Result<()> {
+    use rizz_core::Ticks;
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let position = rt.state.position;
+    let cursor = Some((source.id(), 4800));
+    let extend = |rt: &mut Runtime<Studio>| {
+        let event = rune::KeyEvent {
+            key: rune::Key::End,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    };
+    rt.state.song.ctl.set_loop(None, false)?;
+    rt.update(|s, tx| {
+        s.notes.step_cursor = cursor;
+        tx.focus("notes-grid", true);
+    });
+    rt.frame(0.016);
+    let empty = rt.state.song.doc().clone();
+    extend(&mut rt);
+    assert!(rt.state.notice.contains("No stored loop"));
+    assert!(Arc::ptr_eq(&empty, rt.state.song.doc()));
+    for (a, b, enabled, start, end) in [
+        (15601, 17000, false, 15600, 17000),
+        (15000, 16273, true, 15000, 16274),
+        (15800, 15900, false, 15600, 16274),
+        (17000, 18000, true, 15600, 18000),
+    ] {
+        rt.state.song.ctl.set_loop(Some((a, b)), enabled)?;
+        rt.frame(0.016);
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        extend(&mut rt);
+        assert_eq!(
+            rt.state.song.doc().loop_range(),
+            Some((Ticks(start), Ticks(end)))
+        );
+        assert_eq!(rt.state.song.doc().loop_enabled(), enabled);
+        let expanded = rt.state.song.doc().clone();
+        extend(&mut rt);
+        assert!(rt.state.notice.contains("already covers"));
+        assert!(Arc::ptr_eq(&expanded, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert_eq!(rt.state.position, position);
+        assert_eq!(rt.state.notes.step_cursor, cursor);
+        assert_eq!(selected_note_index(&rt.state, &source), Some(1));
+        assert_pair_selected(&rt.state);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    }
+    Ok(())
+}
+
+#[test]
+fn notes_rehearsal_window_distinguishes_attacks_sustains_and_absent_bounds() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let position = rt.state.position;
+    rt.state.song.ctl.set_loop(None, false)?;
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    let choose = |rt: &mut Runtime<Studio>, key| {
+        let doc = rt.state.song.doc().clone();
+        let event = rune::KeyEvent {
+            key,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        assert_eq!(rt.state.position, position);
+        batch::indices(&rt.state, &source)
+    };
+    assert_eq!(choose(&mut rt, rune::Key::PageUp), [0, 1]);
+    assert!(rt.state.notice.contains("Set a rehearsal loop"));
+    rt.state.song.ctl.set_loop(Some((15600, 16274)), false)?;
+    assert_eq!(choose(&mut rt, rune::Key::PageUp), [0, 1]);
+    assert_eq!(selected_note_index(&rt.state, &source), Some(1));
+    // First note releases at 15960. Second attacks at 16080.
+    rt.state.song.ctl.set_loop(Some((15959, 16080)), false)?;
+    assert!(choose(&mut rt, rune::Key::PageUp).is_empty());
+    assert_eq!(choose(&mut rt, rune::Key::PageDown), [0]);
+    rt.state.song.ctl.set_loop(Some((15960, 16081)), true)?;
+    assert_eq!(choose(&mut rt, rune::Key::PageDown), [1]);
+    assert_eq!(choose(&mut rt, rune::Key::PageUp), [1]);
+    Ok(())
+}
+
+#[test]
 fn notes_loop_slipped_selection_reports_partial_and_refuses_hidden_only() -> anyhow::Result<()> {
     use rizz_core::{Ticks, edit::TrimEdge};
     let mut rt = studio_runtime()?;
@@ -162,6 +509,8 @@ fn notes_loop_slipped_selection_reports_partial_and_refuses_hidden_only() -> any
     let depth = rt.state.song.ctl.undo_stack().undo_len();
     key(&mut rt, rune::Key::Text("l".into()));
     assert!(rt.state.notice.contains("outside the played clip"));
+    super::loop_selection(&mut rt.state, true);
+    assert!(rt.state.notice.contains("outside the played clip"));
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
     rt.update(|s, _| {
@@ -169,15 +518,30 @@ fn notes_loop_slipped_selection_reports_partial_and_refuses_hidden_only() -> any
         batch::toggle(s, &source, 0);
     });
     rt.frame(0.016);
+    super::loop_selection(&mut rt.state, true);
+    assert_eq!(
+        rt.state.song.doc().loop_range(),
+        Some((Ticks(120), Ticks(15600)))
+    );
+    assert!(!rt.state.song.doc().loop_enabled());
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     key(&mut rt, rune::Key::Text("l".into()));
     // Source [360,660) intersects [240,600) only. The attack at 720
     // must not stretch the loop to the full placement.
     assert!(rt.state.notice.contains("1/2 notes played · 1 shortened"));
     assert_eq!(
+        super::compare_rehearsal(&rt.state)?,
+        "Loop exact · 1 play · 1 hidden · 1 shortened"
+    );
+    assert_eq!(
         rt.state.song.doc().loop_range(),
         Some((Ticks(15360), Ticks(15600)))
     );
     assert!(rt.state.song.doc().loop_enabled());
+    assert!(batch::select_loop(&mut rt.state, true)?.starts_with("0 attacks"));
+    assert!(batch::select_loop(&mut rt.state, false)?.starts_with("1 sounding"));
+    assert_eq!(batch::indices(&rt.state, current(&rt.state).unwrap()), [0]);
     assert!(rt.state.song.ctl.undo()?);
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     Ok(())
@@ -874,6 +1238,116 @@ fn phrase_end_uses_longest_hold_and_accepts_exclusive_right_edge() -> anyhow::Re
     assert!(grid.phrase_end_plan(group, 501..1300, 1300).is_err());
     assert!(grid.phrase_end_plan(group, 400..899, 850).is_err());
     assert!(grid.phrase_end_plan(&[1, 1], 400..1300, 1300).is_err());
+    Ok(())
+}
+
+#[test]
+fn notes_loop_copy_earlier_previews_and_preserves_original_selection() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    batch::edit_selection(&mut rt.state, &source, |ctl, indices| {
+        ctl.move_phrase_to(&source, indices, 914)
+    });
+    assert_pair_selected(&rt.state);
+    rt.state.song.ctl.set_loop(Some((16274, 16948)), false)?;
+    let position = rt.state.position;
+    let original = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    expected.extend([(64, 240, 360, 87), (66, 720, 194, 96)]);
+    for confirm in [false, true] {
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('W'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(
+            rt.find("notes-apply-loop-copy").is_some(),
+            "{}",
+            rt.state.notice
+        );
+        assert!(rt.find("roll-repeat-ghost-1").is_some());
+        assert!(rt.state.notice.contains("-674 ticks"));
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+        key(
+            &mut rt,
+            if confirm {
+                rune::Key::Enter
+            } else {
+                rune::Key::Escape
+            },
+        );
+        assert_pair_selected(&rt.state);
+    }
+    assert_eq!(published(&rt.state), expected);
+    assert_eq!(rt.state.position, position);
+    assert!(!rt.state.song.doc().loop_enabled());
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn notes_loop_copy_previews_irregular_pass_and_expires_on_undo() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    rt.state.song.ctl.set_loop(Some((15600, 16274)), false)?;
+    let original = rt.state.song.doc().clone();
+    let position = rt.state.position;
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    expected.extend([(64, 914, 360, 87), (66, 1394, 194, 96)]);
+    let preview = |rt: &mut Runtime<Studio>| {
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('d'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(
+            rt.find("notes-apply-loop-copy").is_some(),
+            "{}",
+            rt.state.notice
+        );
+        assert!(rt.find("roll-repeat-ghost-1").is_some());
+        assert!(rt.state.notice.contains("+674 ticks"));
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    };
+    preview(&mut rt);
+    key(&mut rt, rune::Key::Escape);
+    assert_pair_selected(&rt.state);
+    preview(&mut rt);
+    rt.state.song.ctl.shift_loop_pass(true)?;
+    assert!(rt.state.song.ctl.undo()?);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("notes-apply-loop-copy").is_none());
+    preview(&mut rt);
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(published(&rt.state), expected);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.position, position);
+    assert!(!rt.state.song.doc().loop_enabled());
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
     Ok(())
 }
 

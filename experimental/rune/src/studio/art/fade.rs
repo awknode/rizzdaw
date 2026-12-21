@@ -41,7 +41,7 @@ fn edge_ticks(c: &Clip, edge: FadeEdge) -> i64 {
     }
 }
 
-fn frames(
+pub(super) fn frames(
     map: &ConstantTempoMap,
     edge: FadeEdge,
     start: Ticks,

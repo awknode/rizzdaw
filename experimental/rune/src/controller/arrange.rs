@@ -10,6 +10,83 @@ use serde_json::{Map, Value};
 
 use super::DocumentController;
 
+/// All quantities in render-rate frames. `offset` is in the converted
+/// source. `silent` counts only the portion past the decoded file end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioWindow {
+    pub offset: i64,
+    pub played: i64,
+    pub silent: i64,
+}
+
+impl AudioWindow {
+    /// Positive skips source frames, negative repeats them. A silent side
+    /// has no adjacent audio at the cut and therefore no audible splice.
+    pub fn splice_delta(self, right: Self) -> Option<i64> {
+        if self.played == 0 || self.silent != 0 || right.played == 0 {
+            return None;
+        }
+        right
+            .offset
+            .checked_sub(self.offset.checked_add(self.played)?)
+    }
+}
+
+/// The first incompatible clock at the requested cut, device first. A
+/// missing delta means one side has no adjacent PCM at this rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SplitConflict {
+    pub rate: u32,
+    pub delta: Option<i64>,
+}
+
+#[derive(Default)]
+pub struct SplitOptions {
+    pub candidates: [Option<i64>; 4],
+    /// Nearest strictly earlier and later shared cuts retaining both fades.
+    pub safe_sides: [Option<i64>; 2],
+    pub conflict: Option<SplitConflict>,
+    /// First rate and lost fade-out frames at a shared, aligned playhead.
+    pub release_loss: Option<(u32, i64)>,
+}
+
+// A split advances the native offset by a rounded *duration*, while the
+// arrangement rounds two absolute positions. The two clocks need not agree.
+struct SplitClock {
+    map: ConstantTempoMap,
+    origin: i64,
+    end: i64,
+    last_intact: i64,
+    offset: i128,
+    frames: i128,
+}
+
+fn converted_offset(native_frame: i64, native_rate: u32, rate: u32) -> i128 {
+    let denominator = i128::from(native_rate);
+    (i128::from(native_frame) * i128::from(rate) + denominator / 2) / denominator
+}
+
+impl SplitClock {
+    // On an aligned cut every frame before the cut is real. last_intact
+    // already excludes any fade frames unavailable before splitting.
+    fn release_loss(&self, at: Ticks) -> i64 {
+        (self.map.ticks_to_samples(at).get() - self.last_intact).max(0)
+    }
+
+    fn delta(&self, at: Ticks, right: i64, native_rate: u32) -> Option<i64> {
+        let boundary = self.map.ticks_to_samples(at).get();
+        if boundary <= self.origin || boundary >= self.end {
+            return None;
+        }
+        let expected = self.offset + i128::from(boundary - self.origin);
+        let next = converted_offset(right, native_rate, self.map.sample_rate());
+        if next >= self.frames || expected > self.frames {
+            return None;
+        }
+        i64::try_from(next - expected).ok()
+    }
+}
+
 enum Change {
     Fades,
     Rename,
@@ -361,24 +438,150 @@ impl DocumentController {
     /// Scheduled PCM frames for the audio inspector. Use the same resident
     /// buffer as MediaCacheProvider; an unavailable clip isn't scheduled.
     pub fn audio_clip_frames(&self, clip: &Clip) -> i64 {
+        self.audio_window(clip).map_or(0, |w| w.played)
+    }
+
+    pub fn audio_window(&self, clip: &Clip) -> Option<AudioWindow> {
         let map = self.audio.plan.time_map();
         let rate = map.sample_rate();
-        let Some(media) = self.project().media().get(&clip.media()) else {
-            return 0;
-        };
-        let Some(pcm) = self.audio.cache.get(clip.media(), rate) else {
-            return 0;
-        };
+        let media = self.project().media().get(&clip.media())?;
+        let pcm = self.audio.cache.get(clip.media(), rate)?;
         // schedule_clip rescales the native offset (half away), not the
         // remaining duration. The two differ at half-frame boundaries.
-        let native = i128::from(media.native_rate());
-        let offset =
-            (i128::from(clip.source_offset().get()) * i128::from(rate) + native / 2) / native;
+        let offset = converted_offset(clip.source_offset().get(), media.native_rate(), rate);
         let src = i64::try_from(offset).unwrap_or(i64::MAX);
         let frames = i64::try_from(pcm.frames()).unwrap_or(i64::MAX);
         let span =
             map.ticks_to_samples(clip.end()).get() - map.ticks_to_samples(clip.start()).get();
-        span.min((frames - src).max(0))
+        let played = span.min((frames - src).max(0));
+        Some(AudioWindow {
+            offset: src,
+            played,
+            silent: span - played,
+        })
+    }
+
+    // Use the actual resident extent on the device. For the other clocks
+    // predict the converter's exact ceiled length without decoding audio.
+    fn split_clocks(&self, clip: &Clip) -> Option<(ConstantTempoMap, [SplitClock; 4])> {
+        let doc = self.project();
+        let media = doc.media().get(&clip.media())?;
+        let native = ConstantTempoMap::new(doc.tempo(), media.native_rate()).ok()?;
+        let rate = self.render_rate();
+        let pcm = self.audio.cache.get(clip.media(), rate)?;
+        let clock = |hz| {
+            let map = ConstantTempoMap::new(doc.tempo(), hz).ok()?;
+            let frames = if hz == rate {
+                i128::try_from(pcm.frames()).ok()?
+            } else {
+                let n = u128::from(media.length_frames()) * u128::from(hz);
+                i128::try_from(n.div_ceil(u128::from(media.native_rate()))).ok()?
+            };
+            let origin = map.ticks_to_samples(clip.start()).get();
+            let end = map.ticks_to_samples(clip.end()).get();
+            let offset = converted_offset(clip.source_offset().get(), media.native_rate(), hz);
+            // The engine applies the fade at the end of *playable* PCM,
+            // including when the written clip extends into silence. An
+            // aligned cut must leave that entire envelope on the right.
+            let played = (frames - offset).clamp(0, i128::from(end - origin)) as i64;
+            let fade = end - map.ticks_to_samples(clip.end() - clip.fade_out()).get();
+            Some(SplitClock {
+                map,
+                origin,
+                end,
+                last_intact: origin + (played - fade).max(0),
+                offset,
+                frames,
+            })
+        };
+        Some((
+            native,
+            [clock(rate)?, clock(44_100)?, clock(48_000)?, clock(96_000)?],
+        ))
+    }
+
+    /// Earlier/later device cuts, nearest shared cut, and nearest shared
+    /// cut retaining both written and audible fades. Shared cuts include 44.1/48/96 kHz
+    /// and may be the playhead itself. Prefer earlier on a tie.
+    pub fn split_candidates(&self, clip: &Clip, at: i64) -> [Option<i64>; 4] {
+        self.split_options(clip, at).candidates
+    }
+
+    /// Explain the playhead conflict using the same clocks and rounding as
+    /// the candidate search. A nearby repair must not hide the original gap.
+    pub fn split_options(&self, clip: &Clip, at: i64) -> SplitOptions {
+        let mut options = SplitOptions::default();
+        if at <= clip.start().get() || at >= clip.end().get() {
+            return options;
+        }
+        let Some((native, clocks)) = self.split_clocks(clip) else {
+            return options;
+        };
+        let found = &mut options.candidates;
+        let span = (at - clip.start().get()).max(clip.end().get() - at);
+        for distance in 0..=rizz_core::PPQ.min(span - 1) {
+            for (side, delta) in [-distance, distance].into_iter().enumerate() {
+                if (distance == 0 && side == 1) || options.safe_sides[side].is_some() {
+                    continue;
+                }
+                let Some(tick) = at.checked_add(delta) else {
+                    continue;
+                };
+                if tick <= clip.start().get() || tick >= clip.end().get() {
+                    continue;
+                }
+                let shift = native
+                    .ticks_to_samples(Ticks(tick - clip.start().get()))
+                    .get();
+                let Some(right) = clip.source_offset().get().checked_add(shift) else {
+                    continue;
+                };
+                let gap =
+                    |clock: &SplitClock| clock.delta(Ticks(tick), right, native.sample_rate());
+                let device = gap(&clocks[0]);
+                if distance == 0 {
+                    options.conflict = clocks.iter().find_map(|clock| {
+                        let delta = gap(clock);
+                        (delta != Some(0)).then_some(SplitConflict {
+                            rate: clock.map.sample_rate(),
+                            delta,
+                        })
+                    });
+                }
+                if device != Some(0) {
+                    continue;
+                }
+                if distance != 0 {
+                    found[side].get_or_insert(tick);
+                }
+                let intact = tick - clip.start().get() >= clip.fade_in().get()
+                    && clip.end().get() - tick >= clip.fade_out().get();
+                if (found[2].is_none() || intact)
+                    && clocks[1..].iter().all(|clock| gap(clock) == Some(0))
+                {
+                    found[2].get_or_insert(tick);
+                    // At an aligned cut all left-hand frames play, so the
+                    // written fade-in test already guarantees its PCM span.
+                    let loss = clocks.iter().find_map(|c| {
+                        let lost = c.release_loss(Ticks(tick));
+                        (lost != 0).then_some((c.map.sample_rate(), lost))
+                    });
+                    if distance == 0 {
+                        options.release_loss = loss;
+                    }
+                    if intact && loss.is_none() {
+                        found[3].get_or_insert(tick);
+                        if distance != 0 {
+                            options.safe_sides[side] = Some(tick);
+                        }
+                    }
+                }
+            }
+            if options.safe_sides.iter().all(Option::is_some) {
+                break;
+            }
+        }
+        options
     }
 
     /// Set both fade lengths in ticks and their shared shape.
@@ -404,15 +607,42 @@ impl DocumentController {
         })
     }
 
-    /// Split at an absolute project tick, returning the right-hand clip ID.
-    pub fn split_clip(&mut self, clip: ClipId, at: i64) -> Result<ClipId> {
+    fn check_split(&self, clip: ClipId, at: i64) -> Result<()> {
         let current = self.arrange_clip(clip, Change::Membership)?;
         self.check_end(current, 0)?;
         ensure!(
             current.start() < Ticks(at) && Ticks(at) < current.end(),
             "split must be inside the clip"
         );
-        self.check_offset(current, at - current.start().get())?;
+        self.check_offset(current, at - current.start().get())
+    }
+
+    /// Run the canonical split against a disposable document once when the
+    /// menu opens. The preview never enters history or the live plan.
+    pub fn preview_split(&self, clip: ClipId, at: i64) -> Result<(Clip, Clip)> {
+        self.check_split(clip, at)?;
+        let new_id = ClipId::new();
+        let preview = rizz_core::edit::apply(
+            self.project(),
+            &EditCommand::SplitClip {
+                clip,
+                at: Ticks(at),
+                new_id,
+            },
+        )?;
+        let track = preview
+            .tracks()
+            .iter()
+            .find(|t| t.clip(clip).is_some())
+            .context("missing split track")?;
+        let left = track.clip(clip).context("missing left clip")?;
+        let right = track.clip(new_id).context("missing right clip")?;
+        Ok((left.as_ref().clone(), right.as_ref().clone()))
+    }
+
+    /// Split at an absolute project tick, returning the right-hand clip ID.
+    pub fn split_clip(&mut self, clip: ClipId, at: i64) -> Result<ClipId> {
+        self.check_split(clip, at)?;
         let new_id = ClipId::new();
         self.edit(EditCommand::SplitClip {
             clip,
@@ -598,6 +828,71 @@ mod tests {
         assert_eq!(ctl.audio_clip_frames(&shifted(0)?), 391);
         // 191600 × 44100 / 48000 = 176032.5, rounded up to 176033.
         assert_eq!(ctl.audio_clip_frames(&shifted(191600)?), 367);
+        let window = |clip: &Clip| ctl.audio_window(clip).unwrap();
+        assert_eq!(
+            window(clip),
+            AudioWindow {
+                offset: 176010,
+                played: 390,
+                silent: 1
+            }
+        );
+        let (l, r) = ctl.preview_split(clip.id(), 19)?;
+        assert_eq!(
+            window(&l),
+            AudioWindow {
+                offset: 176010,
+                played: 46,
+                silent: 0
+            }
+        );
+        assert_eq!(
+            window(&r),
+            AudioWindow {
+                offset: 176055,
+                played: 345,
+                silent: 0
+            }
+        );
+        assert_eq!(window(&l).splice_delta(window(&r)), Some(-1));
+        // Only tick 18 is aligned. Later cuts would repeat a frame;
+        // an aligned offset beyond the file cannot be offered either.
+        let only = [Some(18), None, Some(18), Some(18)];
+        assert_eq!(ctl.split_options(clip, 18).conflict, None);
+        assert_eq!(
+            ctl.split_options(clip, 19).conflict,
+            Some(SplitConflict {
+                rate: 44_100,
+                delta: Some(-1)
+            })
+        );
+        assert_eq!(
+            ctl.split_options(&shifted(192000)?, 19).conflict,
+            Some(SplitConflict {
+                rate: 44_100,
+                delta: None
+            })
+        );
+        assert_eq!(ctl.split_candidates(clip, 19), only);
+        assert_eq!(ctl.split_candidates(clip, 33), only);
+        assert_eq!(ctl.split_candidates(&shifted(192000)?, 19), [None; 4]);
+        let protected = shifted(191575)?.with_fades(Ticks(2), Ticks(1), FadeShape::Linear)?;
+        assert_eq!(
+            ctl.split_candidates(&protected, 19),
+            [Some(18), None, Some(18), None]
+        );
+        assert_eq!(
+            ctl.split_candidates(&shifted(0)?, 19),
+            [Some(18), Some(20), Some(19), Some(19)]
+        );
+        let (l, r) = ctl.preview_split(clip.id(), 18)?;
+        assert_eq!(window(&l).splice_delta(window(&r)), Some(0));
+        assert_eq!(window(&r).silent, 1);
+        assert_eq!(window(&l).splice_delta(window(&shifted(192000)?)), None);
+        // At tick 17 the left half ends at 390. A 16-tick native
+        // offset is 400 frames, which converts to 368 instead of 367.
+        let left = shifted(0)?.with_start(Ticks(1))?.with_length(Ticks(16))?;
+        assert_eq!(window(&left).splice_delta(window(&shifted(400)?)), Some(1));
         Ok(())
     }
 

@@ -855,6 +855,241 @@ mod tests {
         right: TrackId,
     }
 
+    fn split_fixture(
+        dir: &Folder,
+        sample_rate: u32,
+        frames: i32,
+    ) -> Result<(DocumentController, PathBuf)> {
+        let path = DocumentController::create(&dir.0.join("Cut clock.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        ctl.set_tempo(120.)?;
+        let wav = dir.0.join("Phase.wav");
+        let mut writer = hound::WavWriter::create(
+            &wav,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )?;
+        // Distinct slopes and signs expose a repeated frame even near EOF.
+        for i in 0..frames {
+            writer.write_sample((4000 + i % 997 * 9) as i16)?;
+            writer.write_sample((-3000 - i % 571 * 13) as i16)?;
+        }
+        writer.finalize()?;
+        Ok((ctl, wav))
+    }
+
+    fn split_device(ctl: &mut DocumentController, rate: u32) -> Result<()> {
+        use crate::controller::Audio;
+        use rizz_audio_io::fake::{FakeBackend, FakeDevice};
+
+        let backend = FakeBackend::new();
+        let mut device = FakeDevice::new("split", "Split");
+        device.rates = vec![rate];
+        device.current_rate = rate;
+        backend.add_device(device);
+        backend.set_default(Some("split"));
+        ctl.audio = Audio::with_backend(
+            ctl.project(),
+            ctl.source(),
+            false,
+            &mut vec![],
+            Box::new(backend),
+        )?;
+        assert_eq!(ctl.render_rate(), rate);
+        Ok(())
+    }
+
+    #[test]
+    fn split_print_one_frame_release_loss_is_specific_to_44100() -> Result<()> {
+        use rizz_core::{FadeShape, edit::TrimEdge};
+        let dir = Folder::new()?;
+        let (mut ctl, wav) = split_fixture(&dir, 48_000, 1600)?;
+        let clip = ctl.import_audio(&wav, ctl.project().tracks()[0].id(), 0)?;
+        ctl.trim_clip(clip, TrimEdge::End, 1)?;
+        ctl.set_fade(clip, 0, 48, FadeShape::Linear)?;
+        // 64 ticks of PCM, 65 written. At 44.1 kHz the absolute outer
+        // endpoints [17,65) span 1493 - 390 = 1103 frames. Only 1470 -
+        // 368 = 1102 playable frames remain after an aligned tick-16 cut.
+        for rate in [48_000, 44_100, 96_000] {
+            if ctl.render_rate() != rate {
+                split_device(&mut ctl, rate)?;
+            }
+            let source = ctl.project().tracks()[0].clip(clip).unwrap();
+            let options = ctl.split_options(source, 16);
+            assert_eq!(options.conflict, None);
+            assert_eq!(options.release_loss, Some((44_100, 1)));
+            assert_eq!(options.candidates[3], Some(15));
+            let print = |ctl: &DocumentController| -> Result<_> {
+                let file = ctl.export_wav_with(WavRange::Ticks(0, 70), WavDepth::Float32)?;
+                Ok(decode_file(&file)?.buffer)
+            };
+            let original = print(&ctl)?;
+            for at in [16, 15] {
+                ctl.split_clip(clip, at)?;
+                let split = print(&ctl)?;
+                for ch in 0..2 {
+                    assert_eq!(
+                        original.channel(ch) != split.channel(ch),
+                        rate == 44_100 && at == 16,
+                        "rate {rate}, cut {at}, channel {ch}"
+                    );
+                }
+                assert!(ctl.undo()?);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn split_print_keeps_the_playable_release_before_virtual_silence() -> Result<()> {
+        use rizz_core::{FadeShape, edit::TrimEdge};
+        let dir = Folder::new()?;
+        let (mut ctl, wav) = split_fixture(&dir, 48_000, 1600)?;
+        let track = ctl.project().tracks()[0].id();
+        let clip = ctl.import_audio(&wav, track, 0)?;
+        ctl.trim_clip(clip, TrimEdge::End, 16)?;
+        ctl.set_fade(clip, 8, 32, FadeShape::EqualPower)?;
+        // 64 ticks of PCM, then 16 ticks of silence. Tick 48 retains the
+        // written fade, but only half the original audible release fits.
+        for rate in [48_000, 44_100, 96_000] {
+            if ctl.render_rate() != rate {
+                split_device(&mut ctl, rate)?;
+            }
+            let source = ctl.project().tracks()[0].clip(clip).unwrap();
+            assert_eq!(source.end().get(), 80);
+            let [_, _, nearest, intact] = ctl.split_candidates(source, 48);
+            assert_eq!((nearest, intact), (Some(48), Some(32)));
+            assert_eq!(ctl.split_candidates(source, 70)[3], Some(32));
+            let original = decode_file(&ctl.export_wav()?)?.buffer;
+            ctl.split_clip(clip, 48)?;
+            let shortened = decode_file(&ctl.export_wav()?)?.buffer;
+            for ch in 0..2 {
+                assert_ne!(original.channel(ch), shortened.channel(ch));
+            }
+            assert!(ctl.undo()?);
+            ctl.split_clip(clip, intact.unwrap())?;
+            let preserved = decode_file(&ctl.export_wav()?)?.buffer;
+            assert_eq!(original.channels(), preserved.channels(), "rate {rate}");
+            assert!(ctl.undo()?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn split_print_needs_96k_to_reject_a_device_aligned_cut() -> Result<()> {
+        let dir = Folder::new()?;
+        let (mut ctl, wav) = split_fixture(&dir, 44_100, 1470)?; // 64 ticks at 120 BPM
+        let track = ctl.project().tracks()[0].id();
+        let clip = ctl.import_audio(&wav, track, 0)?;
+        assert_eq!(ctl.render_rate(), 48_000);
+        // At 1920 ticks/s, tick 7 rounds to 161 native frames, converting
+        // to 175 and 350. Tick 8 rounds to 184, converting to 200 and 401.
+        let source = ctl.project().tracks()[0].clip(clip).unwrap();
+        assert_eq!(source.source_offset().get(), 0);
+        assert_eq!(ctl.split_candidates(source, 8)[2], Some(7));
+        assert_eq!(ctl.split_options(source, 7).conflict, None);
+        let conflict = ctl.split_options(source, 8).conflict.unwrap();
+        assert_eq!((conflict.rate, conflict.delta), (96_000, Some(1)));
+        for (rate, seam, offset) in [
+            (48_000, 200_usize, 200),
+            (44_100, 184, 184),
+            (96_000, 400, 401),
+        ] {
+            if ctl.render_rate() != rate {
+                split_device(&mut ctl, rate)?;
+            }
+            let before = decode_file(&ctl.export_wav()?)?.buffer;
+            assert_eq!(before.sample_rate(), rate);
+            assert!(before.channel(0)[seam].abs() > 0.01);
+            ctl.split_clip(clip, 7)?;
+            let aligned = decode_file(&ctl.export_wav()?)?.buffer;
+            assert_eq!(aligned.channels(), before.channels(), "tick 7 at {rate}");
+            assert!(ctl.undo()?);
+
+            let right = ctl.split_clip(clip, 8)?;
+            let right = ctl.project().tracks()[0].clip(right).unwrap();
+            assert_eq!(right.source_offset().get(), 184);
+            assert_eq!(ctl.audio_window(right).unwrap().offset, offset);
+            let cut = decode_file(&ctl.export_wav()?)?.buffer;
+            assert_eq!(cut.frames(), before.frames());
+            for ch in 0..2 {
+                let x = before.channel(ch);
+                let y = cut.channel(ch);
+                let first_diff = x.iter().zip(y).position(|(a, b)| a != b);
+                assert_eq!(
+                    first_diff,
+                    (rate == 96_000).then_some(seam),
+                    "tick 8 at {rate}, channel {ch}"
+                );
+            }
+            assert!(ctl.undo()?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn split_print_tracks_stereo_phase_through_repeat_skip_and_aligned_undo() -> Result<()> {
+        use rizz_core::edit::TrimEdge;
+
+        let dir = Folder::new()?;
+        let (mut ctl, wav) = split_fixture(&dir, 48_000, 192_000)?;
+        let track = ctl.project().tracks()[0].id();
+        let original = fs::read(&wav)?;
+        let clip = ctl.import_audio(&wav, track, 17)?;
+        ctl.trim_clip(clip, TrimEdge::End, -7663)?;
+        ctl.slip_clip(clip, 7663)?;
+        split_device(&mut ctl, 44_100)?;
+        let print = |ctl: &DocumentController| -> Result<_> {
+            let file = ctl.export_wav_with(WavRange::Ticks(0, 36), WavDepth::Float32)?;
+            Ok(decode_file(&file)?.buffer)
+        };
+        // 425 native frames remain. Both placements play 390 frames. At
+        // tick 17 the extra scheduled frame was silent before the split.
+        for (start, cut, seam, delta) in [(17, 18, 413, 0_i64), (17, 19, 436, -1), (16, 17, 390, 1)]
+        {
+            if start == 16 {
+                ctl.move_clip(clip, -1)?;
+            }
+            let doc = ctl.project().clone();
+            let depth = ctl.undo_stack().undo_len();
+            let before = print(&ctl)?;
+            let (left, right) = ctl.preview_split(clip, cut)?;
+            let a = ctl.audio_window(&left).unwrap();
+            let b = ctl.audio_window(&right).unwrap();
+            assert_eq!(a.splice_delta(b), Some(delta));
+            ctl.split_clip(clip, cut)?;
+            let after = print(&ctl)?;
+            assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+            assert_eq!(before.frames(), 827);
+            assert_eq!(after.frames(), before.frames());
+            for ch in 0..2 {
+                let x = before.channel(ch);
+                let y = after.channel(ch);
+                assert_eq!(&x[..seam], &y[..seam]);
+                assert!(x[seam].abs() > 0.01);
+                if delta != 0 {
+                    assert_ne!(x[seam], y[seam]);
+                }
+                for (i, &sample) in y.iter().enumerate().skip(seam) {
+                    let expected = x
+                        .get(i.checked_add_signed(delta as isize).unwrap())
+                        .copied()
+                        .unwrap_or(0.);
+                    assert_eq!(sample, expected, "tick {cut}, channel {ch}, frame {i}");
+                }
+            }
+            assert!(ctl.undo()?);
+            assert!(Arc::ptr_eq(&doc, ctl.project()));
+            assert_eq!(print(&ctl)?.channels(), before.channels());
+        }
+        assert_eq!(fs::read(&wav)?, original);
+        Ok(())
+    }
+
     fn fanout(pulses: &[usize]) -> Result<Fanout> {
         use crate::mixer::{Action, ReturnKind, SendSlot};
         use rizz_core::edit::DeviceTarget;

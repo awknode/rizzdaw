@@ -70,6 +70,13 @@ impl<'a> MidiPlacement<'a> {
         Some(first..end)
     }
 
+    /// The written attack survives the placement. A sustain that starts
+    /// before the source trim can sound without contributing an attack.
+    pub fn scheduled_attack(&self, tick: i64, duration: i64) -> Option<Samples> {
+        let (first, _, _) = self.span(tick, duration)?;
+        (self.clock.frame(tick)? >= self.src).then_some(Samples(first))
+    }
+
     /// Source ticks for drawing the part of a viewport reached by playback.
     /// Interpolate only inside the two edge ticks, using the actual rounded
     /// sample clock. Never use the display coordinates for scheduling.
