@@ -145,6 +145,7 @@ pub(crate) struct SplitRead {
     common: Option<AlignedCut>,
     common_here: bool,
     conflict: Option<rizzdaw_rune::controller::SplitConflict>,
+    release_loss: Option<(u32, i64)>,
     shortens: bool,
 }
 
@@ -157,7 +158,9 @@ struct AlignedCut {
 }
 
 impl SplitRead {
-    fn capture(s: &Studio) -> Option<Self> {
+    // Menu actions share this immutable snapshot; a fresh capture still
+    // compares by value before a split can reach the controller.
+    fn capture(s: &Studio) -> Option<std::sync::Arc<Self>> {
         use crate::edit::FadeEdge;
         let source = s.selected()?;
         let clip = source.id();
@@ -220,7 +223,7 @@ impl SplitRead {
                     || fade_out < original_out,
             })
         };
-        let (aligned, common, common_here, conflict, shortens) = match windows {
+        let (aligned, common, common_here, conflict, release_loss, shortens) = match windows {
             Some([left, right]) => {
                 let options = ctl.split_options(source, s.position);
                 let [before, after, shared, intact] = options.candidates;
@@ -251,12 +254,13 @@ impl SplitRead {
                     common,
                     here,
                     options.conflict,
+                    options.release_loss,
                     shortens || (here && intact != shared),
                 )
             }
-            None => ([None; 2], None, false, None, shortens),
+            None => ([None; 2], None, false, None, None, shortens),
         };
-        Some(Self {
+        Some(std::sync::Arc::new(Self {
             clip,
             revision: ctl.document_revision(),
             at: s.position,
@@ -269,8 +273,9 @@ impl SplitRead {
             common,
             common_here,
             conflict,
+            release_loss,
             shortens,
-        })
+        }))
     }
 
     fn label(&self) -> String {
@@ -293,6 +298,10 @@ impl SplitRead {
             None if left.splice_delta(right).is_some() => "\nNo common cut within one beat",
             _ => "",
         };
+        let loss = match self.release_loss {
+            Some((hz, frames)) => format!("\n{hz} Hz · fade-out loses {frames}f"),
+            None => String::new(),
+        };
         let warning = if self.shortens {
             if self.common.is_some_and(|cut| !cut.shortens) {
                 "\nShortens a fade"
@@ -303,7 +312,7 @@ impl SplitRead {
             ""
         };
         format!(
-            "Split · {seam} · {} Hz{conflict}\nLeft {}f + {} silent · in {}f\nRight {}f + {} silent · out {}f{rates}{warning}",
+            "Split · {seam} · {} Hz{conflict}\nLeft {}f + {} silent · in {}f\nRight {}f + {} silent · out {}f{rates}{warning}{loss}",
             self.rate,
             left.played,
             left.silent,
@@ -4241,6 +4250,31 @@ mod tests {
         assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
         assert!(rt.state.song.ctl.undo()?);
         assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn split_read_names_one_lost_release_frame_only_at_44100() -> anyhow::Result<()> {
+        use rizz_core::edit::TrimEdge;
+        let mut rt = inspector_runtime()?;
+        rt.state.select_clip(0, 0);
+        let source = rt.state.selected().unwrap().clone();
+        let id = source.id();
+        rt.state.song.ctl.trim_clip(id, TrimEdge::End, -7616)?;
+        rt.state.song.ctl.slip_clip(id, 7616)?;
+        rt.state.song.ctl.trim_clip(id, TrimEdge::End, 1)?;
+        rt.state.song.ctl.set_fade(id, 0, 48, source.fade_shape())?;
+        rt.state.position = 16;
+        let preview = SplitRead::capture(&rt.state).unwrap();
+        assert!(preview.common_here && preview.shortens);
+        assert_eq!(preview.right_out, 1200);
+        assert_eq!(preview.conflict, None);
+        assert!(preview.label().contains("44100 Hz · fade-out loses 1f"));
+        assert_eq!(preview.common.unwrap().tick, 15);
+        rt.state.position = 15;
+        let repaired = SplitRead::capture(&rt.state).unwrap();
+        assert_eq!(repaired.release_loss, None);
+        assert!(repaired.common_here && !repaired.shortens);
         Ok(())
     }
 

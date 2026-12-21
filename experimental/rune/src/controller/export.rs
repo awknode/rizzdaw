@@ -904,6 +904,47 @@ mod tests {
     }
 
     #[test]
+    fn split_print_one_frame_release_loss_is_specific_to_44100() -> Result<()> {
+        use rizz_core::{FadeShape, edit::TrimEdge};
+        let dir = Folder::new()?;
+        let (mut ctl, wav) = split_fixture(&dir, 48_000, 1600)?;
+        let clip = ctl.import_audio(&wav, ctl.project().tracks()[0].id(), 0)?;
+        ctl.trim_clip(clip, TrimEdge::End, 1)?;
+        ctl.set_fade(clip, 0, 48, FadeShape::Linear)?;
+        // 64 ticks of PCM, 65 written. At 44.1 kHz the absolute outer
+        // endpoints [17,65) span 1493 - 390 = 1103 frames. Only 1470 -
+        // 368 = 1102 playable frames remain after an aligned tick-16 cut.
+        for rate in [48_000, 44_100, 96_000] {
+            if ctl.render_rate() != rate {
+                split_device(&mut ctl, rate)?;
+            }
+            let source = ctl.project().tracks()[0].clip(clip).unwrap();
+            let options = ctl.split_options(source, 16);
+            assert_eq!(options.conflict, None);
+            assert_eq!(options.release_loss, Some((44_100, 1)));
+            assert_eq!(options.candidates[3], Some(15));
+            let print = |ctl: &DocumentController| -> Result<_> {
+                let file = ctl.export_wav_with(WavRange::Ticks(0, 70), WavDepth::Float32)?;
+                Ok(decode_file(&file)?.buffer)
+            };
+            let original = print(&ctl)?;
+            for at in [16, 15] {
+                ctl.split_clip(clip, at)?;
+                let split = print(&ctl)?;
+                for ch in 0..2 {
+                    assert_eq!(
+                        original.channel(ch) != split.channel(ch),
+                        rate == 44_100 && at == 16,
+                        "rate {rate}, cut {at}, channel {ch}"
+                    );
+                }
+                assert!(ctl.undo()?);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn split_print_keeps_the_playable_release_before_virtual_silence() -> Result<()> {
         use rizz_core::{FadeShape, edit::TrimEdge};
         let dir = Folder::new()?;

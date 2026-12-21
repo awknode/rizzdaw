@@ -27,7 +27,7 @@ pub enum Surface {
 /// their own path because opening a folder row can navigate the listing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    Clip(Option<crate::art::SplitRead>),
+    Clip(Option<std::sync::Arc<crate::art::SplitRead>>),
     Track,
     Empty {
         lane: Option<usize>,

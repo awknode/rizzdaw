@@ -44,6 +44,8 @@ pub struct SplitConflict {
 pub struct SplitOptions {
     pub candidates: [Option<i64>; 4],
     pub conflict: Option<SplitConflict>,
+    /// First rate and lost fade-out frames at a shared, aligned playhead.
+    pub release_loss: Option<(u32, i64)>,
 }
 
 // A split advances the native offset by a rounded *duration*, while the
@@ -63,6 +65,12 @@ fn converted_offset(native_frame: i64, native_rate: u32, rate: u32) -> i128 {
 }
 
 impl SplitClock {
+    // On an aligned cut every frame before the cut is real. last_intact
+    // already excludes any fade frames unavailable before splitting.
+    fn release_loss(&self, at: Ticks) -> i64 {
+        (self.map.ticks_to_samples(at).get() - self.last_intact).max(0)
+    }
+
     fn delta(&self, at: Ticks, right: i64, native_rate: u32) -> Option<i64> {
         let boundary = self.map.ticks_to_samples(at).get();
         if boundary <= self.origin || boundary >= self.end {
@@ -552,12 +560,14 @@ impl DocumentController {
                     found[2].get_or_insert(tick);
                     // At an aligned cut all left-hand frames play, so the
                     // written fade-in test already guarantees its PCM span.
-                    if intact
-                        && found[3].is_none()
-                        && clocks
-                            .iter()
-                            .all(|c| c.map.ticks_to_samples(Ticks(tick)).get() <= c.last_intact)
-                    {
+                    let loss = clocks.iter().find_map(|c| {
+                        let lost = c.release_loss(Ticks(tick));
+                        (lost != 0).then_some((c.map.sample_rate(), lost))
+                    });
+                    if distance == 0 {
+                        options.release_loss = loss;
+                    }
+                    if intact && loss.is_none() {
                         found[3].get_or_insert(tick);
                     }
                 }
