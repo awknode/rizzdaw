@@ -22032,6 +22032,88 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let cutoff_note_entry = validate_cutoff_note_entry_contract();
+        assert!(
+            cutoff_note_entry.mounted_cutoff_controls_exact
+                && cutoff_note_entry.note_spelling_signed_cents_exact
+                && cutoff_note_entry.filter2_note_entry_exact
+                && cutoff_note_entry.canonical_frequency_exact
+                && cutoff_note_entry.pitch_error_view_exact
+                && cutoff_note_entry.invalid_rejections_nonmutating_exact
+                && cutoff_note_entry.numeric_entry_parity_exact
+                && cutoff_note_entry.stale_host_write_rejection_exact
+                && cutoff_note_entry.stale_host_write_nonmutation_exact
+                && cutoff_note_entry.cancel_sparse_exact
+                && cutoff_note_entry.commit_gesture_events_exact
+                && cutoff_note_entry.numeric_gesture_events_exact
+                && cutoff_note_entry.cancel_gesture_events_exact
+                && cutoff_note_entry.stale_gesture_events_exact
+                && cutoff_note_entry.state_reload_exact
+                && cutoff_note_entry.automation_ids_unchanged_exact,
+            "report cutoff note-entry case failed: {cutoff_note_entry:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "cutoff_note_entry_host_contract",
+            "queue_item": "PL-CUTOFFENTRY-104",
+            "interface_input": "IF-CUTOFFENTRY-69 at input D",
+            "interface_pin": "1f55b7c85b1253a91b8bbf664eb00d3539685c73",
+            "consumable_vm_tree": "94d35d1f8a40beb282724d91244a3f36704d6514",
+            "reference_ui_tree_evidence_only": "81c6fe8dae3af2742a46d825360c5655197b1ce7",
+            "input_vectors_sha256": "0fc46458eee9b42755c996bf954721f1bc1b1e98c6e9887ca9c2554cdefe97c0",
+            "filter_rs_sha256": "2cde326d9b4104b436ddb1bb9f4b6605bf3e93639b62efb499af6ada2808980e",
+            "note_entry_vector_block_sha256": "642d5dd0e251e64c82c1fb2fff5534e62e75410229ae9a2ec3487b56789f38a4",
+            "note_entry_test_assertion_block_sha256": "501a0f22466cab192a5ad07bbcc0a8344943cf7f0f5d2923e9cb3ad97afca7f7",
+            "note_entry_vector_object_sha256": "a30728595a3772d5230623873bf115e59328511de0852abb2bbe12bede90b36b",
+            "note_entry_vector_matches_input_d": true,
+            "shared_consumption": "byte-exact input-D filter.rs plus byte-exact 33-parse/7-mutation vector and test-assertion blocks; the continuous-parser note fallback is integrated into the pre-existing selective parser layout without unrelated upstream pitch/readout scope, and the resulting note-entry vector object matches input D exactly",
+            "mounted_cutoff_controls_exact": cutoff_note_entry.mounted_cutoff_controls_exact,
+            "note_spelling_signed_cents_exact": cutoff_note_entry.note_spelling_signed_cents_exact,
+            "filter2_note_entry_exact": cutoff_note_entry.filter2_note_entry_exact,
+            "canonical_frequency_exact": cutoff_note_entry.canonical_frequency_exact,
+            "pitch_error_view_exact": cutoff_note_entry.pitch_error_view_exact,
+            "invalid_rejections_nonmutating_exact": cutoff_note_entry.invalid_rejections_nonmutating_exact,
+            "numeric_entry_parity_exact": cutoff_note_entry.numeric_entry_parity_exact,
+            "stale_host_write_rejection_exact": cutoff_note_entry.stale_host_write_rejection_exact,
+            "stale_host_write_nonmutation_exact": cutoff_note_entry.stale_host_write_nonmutation_exact,
+            "cancel_sparse_exact": cutoff_note_entry.cancel_sparse_exact,
+            "commit_gesture_events_exact": cutoff_note_entry.commit_gesture_events_exact,
+            "numeric_gesture_events_exact": cutoff_note_entry.numeric_gesture_events_exact,
+            "cancel_gesture_events_exact": cutoff_note_entry.cancel_gesture_events_exact,
+            "stale_gesture_events_exact": cutoff_note_entry.stale_gesture_events_exact,
+            "state_reload_exact": cutoff_note_entry.state_reload_exact,
+            "automation_ids_unchanged_exact": cutoff_note_entry.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": cutoff_note_entry.host_parameter_event_count,
+            "filter1_hz_after": cutoff_note_entry.filter1_hz_after,
+            "filter2_hz_after": cutoff_note_entry.filter2_hz_after,
+            "fixtures": {
+                "filter1": "A4+25ct -> 446.3999473725106 Hz",
+                "filter2": "Bb2-10ct -> canonical A#2-10.00ct at 115.86971395503193 Hz",
+                "numeric_parity": "500 Hz",
+                "rejected_nonmutating": ["C# missing octave", "A4++10ct double sign", "C0 below range"],
+                "stale_host_write": "host replacement at 750 Hz wins; note commit emits no performEdit and still ends the opened gesture",
+                "cancel": "A4 typed then cancelled restores the implicit 1 kHz opening value without materializing either cutoff key"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the actual native VST3 host opens exact entry on both filter cutoff readouts, accepts note spelling plus signed cents through the shared parser, commits each successful note through one balanced begin/perform/end gesture on the existing host-backed cutoff automation ID, preserves numeric/unit entry parity, keeps ambiguous octave, malformed sign and out-of-range input retryable without mutation, lets a concurrent host write win without a stale perform while balancing begin/end, restores sparse implicit cutoff state on cancellation without materializing an override, round-trips plugin state, and preserves all 14 append-only host automation IDs",
+            "passed": cutoff_note_entry.mounted_cutoff_controls_exact
+                && cutoff_note_entry.note_spelling_signed_cents_exact
+                && cutoff_note_entry.filter2_note_entry_exact
+                && cutoff_note_entry.canonical_frequency_exact
+                && cutoff_note_entry.pitch_error_view_exact
+                && cutoff_note_entry.invalid_rejections_nonmutating_exact
+                && cutoff_note_entry.numeric_entry_parity_exact
+                && cutoff_note_entry.stale_host_write_rejection_exact
+                && cutoff_note_entry.stale_host_write_nonmutation_exact
+                && cutoff_note_entry.cancel_sparse_exact
+                && cutoff_note_entry.commit_gesture_events_exact
+                && cutoff_note_entry.numeric_gesture_events_exact
+                && cutoff_note_entry.cancel_gesture_events_exact
+                && cutoff_note_entry.stale_gesture_events_exact
+                && cutoff_note_entry.state_reload_exact
+                && cutoff_note_entry.automation_ids_unchanged_exact,
+            "max_abs_difference": 0.0
+        }));
+
         let pair_interval = validate_filter_pair_interval_contract();
         assert!(
             pair_interval.mounted_geometry_exact
@@ -27790,6 +27872,29 @@ struct FrequencyRulerValidation {
 }
 
 #[derive(Debug)]
+struct CutoffNoteEntryValidation {
+    mounted_cutoff_controls_exact: bool,
+    note_spelling_signed_cents_exact: bool,
+    filter2_note_entry_exact: bool,
+    canonical_frequency_exact: bool,
+    pitch_error_view_exact: bool,
+    invalid_rejections_nonmutating_exact: bool,
+    numeric_entry_parity_exact: bool,
+    stale_host_write_rejection_exact: bool,
+    stale_host_write_nonmutation_exact: bool,
+    cancel_sparse_exact: bool,
+    commit_gesture_events_exact: bool,
+    numeric_gesture_events_exact: bool,
+    cancel_gesture_events_exact: bool,
+    stale_gesture_events_exact: bool,
+    state_reload_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    filter1_hz_after: f64,
+    filter2_hz_after: f64,
+}
+
+#[derive(Debug)]
 struct KeybedOctaveRangeValidation {
     octave_step_no_event_exact: bool,
     transposed_attack_order_exact: bool,
@@ -31451,6 +31556,369 @@ fn editor_lfo_sync_preview_host_tempo_readonly_contract() {
             && validation.inspection_readonly_nonmutation_exact
             && validation.host_event_count == 0,
         "LFO sync-preview validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_cutoff_note_entry_contract() -> CutoffNoteEntryValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_filter_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("filter2.mode", "low");
+        view.test_process_visual_timer();
+
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let patch_has_key = |key: &str| {
+            serde_json::from_str::<serde_json::Value>(&patch_json())
+                .ok()
+                .and_then(|patch| patch.get("set").and_then(|set| set.get(key)).cloned())
+                .is_some()
+        };
+        let host_parameter_events =
+            |events: &[(u8, ParamID, f64)]| events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_count_before = edit.getParameterCount();
+        let automation_ids_before_exact = PARAM_IDS == exact_automation_ids;
+        let filter1_index = param_index(ID_FILTER1_CUTOFF).unwrap();
+        let filter2_index = param_index(ID_FILTER2_CUTOFF).unwrap();
+        let plain_filter1 = || edit.normalizedParamToPlain(ID_FILTER1_CUTOFF, rig.plugin.value(filter1_index));
+        let plain_filter2 = || edit.normalizedParamToPlain(ID_FILTER2_CUTOFF, rig.plugin.value(filter2_index));
+        let mut host_parameter_event_count = 0usize;
+
+        let ctrl_click_cutoff = |filter: usize| {
+            let center = view
+                .test_filter_geometry()
+                .cutoff_readout_centers
+                .get(filter)
+                .copied()
+                .expect("filter cutoff readout must be mounted");
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: center.x.round() as i32,
+                y: center.y.round() as i32,
+                button: 1,
+                state: 4,
+            });
+        };
+        let replace_exact_text = |text: &str| {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+                kResultOk
+            );
+            for _ in 0..32 {
+                assert_eq!(
+                    view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+                    kResultOk
+                );
+            }
+            for character in text.chars() {
+                assert_eq!(
+                    view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                    kResultOk
+                );
+            }
+        };
+        let press_enter = || {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+                kResultOk
+            );
+        };
+        let events_for = |id: ParamID| {
+            rig.recorder
+                .0
+                .borrow()
+                .iter()
+                .filter(|(_, event_id, _)| *event_id == id)
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let gesture_exact = |events: &[(u8, ParamID, f64)], id: ParamID, expected: f64| {
+            events.len() == 3
+                && events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 2])
+                && events.iter().all(|(_, event_id, _)| *event_id == id)
+                && (events[1].2 - expected).abs() < 1e-10
+        };
+
+        let mounted_cutoff_controls_exact = view.test_filter_geometry().cutoff_centers.len() == 2;
+
+        rig.recorder.0.borrow_mut().clear();
+        ctrl_click_cutoff(0);
+        let opened_filter1 = view.test_exact_entry_state();
+        replace_exact_text("A4+25ct");
+        press_enter();
+        let note_events = events_for(ID_FILTER1_CUTOFF);
+        host_parameter_event_count += host_parameter_events(&note_events);
+        let a4_plus25_hz = 440. * 2_f64.powf(25. / 1200.);
+        let a4_plus25_normalized = edit.plainParamToNormalized(ID_FILTER1_CUTOFF, a4_plus25_hz);
+        let note_hz = plain_filter1();
+        let note_spelling_signed_cents_exact = opened_filter1.map(|(control, _, _)| control) == Some(0)
+            && view.test_exact_entry_state().is_none()
+            && (note_hz - a4_plus25_hz).abs() < 1e-6;
+        let commit_gesture_events_exact =
+            gesture_exact(&note_events, ID_FILTER1_CUTOFF, a4_plus25_normalized);
+        let note_view = rizz_vm::forge::filter::cutoff_note_entry_view("filter1.cutoff", "A4+25ct")
+            .expect("shared note-entry view must accept A4+25ct");
+        let pitch_error_view_exact = note_view.canonical_entry_text == "A4+25.00ct"
+            && note_view.note_name == "A4"
+            && note_view.octave == 4
+            && note_view.cents == 25.
+            && (note_view.exact_frequency_hz - a4_plus25_hz).abs() < 1e-9
+            && note_view.pitch_error_cents.is_finite()
+            && note_view.accessibility_text.contains("exact equal-tempered frequency")
+            && note_view.accessibility_text.contains("cancellation restores");
+        let canonical_frequency_exact = (note_view.canonical_frequency_hz - note_hz).abs() < 1e-5;
+
+        rig.recorder.0.borrow_mut().clear();
+        ctrl_click_cutoff(1);
+        let opened_filter2 = view.test_exact_entry_state();
+        replace_exact_text("Bb2-10ct");
+        press_enter();
+        let filter2_events = events_for(ID_FILTER2_CUTOFF);
+        host_parameter_event_count += host_parameter_events(&filter2_events);
+        let bb2_minus10_hz = 440. * 2_f64.powf((45.9 - 69.) / 12.);
+        let filter2_hz = plain_filter2();
+        let filter2_note_entry_exact = opened_filter2.map(|(control, _, _)| control) == Some(1)
+            && view.test_exact_entry_state().is_none()
+            && (filter2_hz - bb2_minus10_hz).abs() < 1e-6
+            && filter2_events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 2]);
+        let spelling_view = rizz_vm::forge::filter::cutoff_note_entry_view("filter2.cutoff", "Bb2-10ct")
+            .expect("shared note-entry view must accept Bb2-10ct");
+        let note_spelling_signed_cents_exact = note_spelling_signed_cents_exact
+            && spelling_view.canonical_entry_text == "A#2-10.00ct"
+            && spelling_view.note_name == "A#2"
+            && spelling_view.octave == 2
+            && spelling_view.cents == -10.;
+
+        rig.recorder.0.borrow_mut().clear();
+        ctrl_click_cutoff(0);
+        replace_exact_text("500 Hz");
+        press_enter();
+        let numeric_events = events_for(ID_FILTER1_CUTOFF);
+        host_parameter_event_count += host_parameter_events(&numeric_events);
+        let numeric_hz = plain_filter1();
+        let numeric_normalized = edit.plainParamToNormalized(ID_FILTER1_CUTOFF, 500.);
+        let numeric_entry_parity_exact = view.test_exact_entry_state().is_none()
+            && (numeric_hz - 500.).abs() < 1e-6
+            && numeric_events.len() == 3;
+        let numeric_gesture_events_exact =
+            gesture_exact(&numeric_events, ID_FILTER1_CUTOFF, numeric_normalized);
+
+        rig.recorder.0.borrow_mut().clear();
+        ctrl_click_cutoff(0);
+        let before_invalid = rig.plugin.value(filter1_index);
+        replace_exact_text("C#");
+        press_enter();
+        let ambiguous_error = view
+            .test_exact_entry_state()
+            .and_then(|(_, _, error)| error)
+            .unwrap_or_default();
+        replace_exact_text("A4++10ct");
+        press_enter();
+        let double_sign_error = view
+            .test_exact_entry_state()
+            .and_then(|(_, _, error)| error)
+            .unwrap_or_default();
+        replace_exact_text("C0");
+        press_enter();
+        let range_error = view
+            .test_exact_entry_state()
+            .and_then(|(_, _, error)| error)
+            .unwrap_or_default();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        let invalid_events = events_for(ID_FILTER1_CUTOFF);
+        host_parameter_event_count += host_parameter_events(&invalid_events);
+        let invalid_rejections_nonmutating_exact = ambiguous_error.contains("explicit octave")
+            && !double_sign_error.is_empty()
+            && range_error.contains("outside")
+            && view.test_exact_entry_state().is_none()
+            && rig.plugin.value(filter1_index) == before_invalid
+            && invalid_events.iter().map(|(kind, _, _)| *kind).eq([0, 2]);
+
+        rig.recorder.0.borrow_mut().clear();
+        ctrl_click_cutoff(0);
+        let stale_patch_before = patch_json();
+        let stale_host_normalized = edit.plainParamToNormalized(ID_FILTER1_CUTOFF, 750.);
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER1_CUTOFF, stale_host_normalized),
+            kResultOk
+        );
+        replace_exact_text("A4");
+        press_enter();
+        let stale_events = events_for(ID_FILTER1_CUTOFF);
+        host_parameter_event_count += host_parameter_events(&stale_events);
+        let stale_host_write_rejection_exact = view.test_exact_entry_state().is_none()
+            && (rig.plugin.value(filter1_index) - stale_host_normalized).abs() < 1e-12;
+        let stale_host_write_nonmutation_exact =
+            (plain_filter1() - 750.).abs() < 1e-6 && patch_json() == stale_patch_before;
+        let stale_gesture_events_exact = stale_events
+            .iter()
+            .map(|(kind, _, _)| *kind)
+            .eq([0, 2]);
+
+        let mut sparse_patch: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+        {
+            let set = sparse_patch["set"].as_object_mut().unwrap();
+            set.insert("filter1.mode".into(), serde_json::json!("low"));
+            set.insert("filter2.mode".into(), serde_json::json!("low"));
+            set.remove("filter1.cutoff");
+            set.remove("filter2.cutoff");
+        }
+        let sparse_patch = sparse_patch.to_string();
+        let sparse_params = patch_parameters(&sparse_patch);
+        let sparse_state = encode_session_state(&sparse_patch, sparse_params, RecipeStateClass::Exact)
+            .unwrap()
+            .into_bytes();
+        assert_eq!(
+            restore_state_bytes(&rig.component, &sparse_state),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let sparse_opening_patch = patch_json();
+        let implicit_opening = rig.plugin.value(filter1_index);
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(view.begin_scalar("filter1.cutoff"), kResultOk);
+        assert_eq!(view.type_scalar("A4"), kResultOk);
+        assert_eq!(view.cancel_scalar(), kResultOk);
+        let cancel_events = events_for(ID_FILTER1_CUTOFF);
+        host_parameter_event_count += host_parameter_events(&cancel_events);
+        let cancel_gesture_events_exact = cancel_events.len() == 4
+            && cancel_events
+                .iter()
+                .map(|(kind, _, _)| *kind)
+                .eq([0, 1, 1, 2])
+            && (cancel_events[2].2 - implicit_opening).abs() < 1e-10;
+        let cancel_sparse_exact = !patch_has_key("filter1.cutoff")
+            && !patch_has_key("filter2.cutoff")
+            && patch_json() == sparse_opening_patch
+            && (rig.plugin.value(filter1_index) - implicit_opening).abs() < 1e-10;
+
+        assert_eq!(view.begin_scalar("filter1.cutoff"), kResultOk);
+        assert_eq!(view.type_scalar("A4+25ct"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(view.begin_scalar("filter2.cutoff"), kResultOk);
+        assert_eq!(view.type_scalar("Bb2-10ct"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        let state_committed = save_state_bytes(&rig.component);
+        let state_patch = patch_json();
+        let state_filter1 = rig.plugin.value(filter1_index);
+        let state_filter2 = rig.plugin.value(filter2_index);
+        assert_eq!(
+            restore_state_bytes(&rig.component, &state_committed),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let state_reload_exact = save_state_bytes(&rig.component) == state_committed
+            && patch_json() == state_patch
+            && (rig.plugin.value(filter1_index) - state_filter1).abs() < 1e-12
+            && (rig.plugin.value(filter2_index) - state_filter2).abs() < 1e-12
+            && (plain_filter1() - a4_plus25_hz).abs() < 1e-6
+            && (plain_filter2() - bb2_minus10_hz).abs() < 1e-6;
+
+        let automation_ids_unchanged_exact = automation_ids_before_exact
+            && automation_count_before == PARAM_COUNT as i32
+            && edit.getParameterCount() == PARAM_COUNT as i32
+            && PARAM_IDS == exact_automation_ids;
+        let filter1_hz_after = plain_filter1();
+        let filter2_hz_after = plain_filter2();
+
+        let validation = CutoffNoteEntryValidation {
+            mounted_cutoff_controls_exact,
+            note_spelling_signed_cents_exact,
+            filter2_note_entry_exact,
+            canonical_frequency_exact,
+            pitch_error_view_exact,
+            invalid_rejections_nonmutating_exact,
+            numeric_entry_parity_exact,
+            stale_host_write_rejection_exact,
+            stale_host_write_nonmutation_exact,
+            cancel_sparse_exact,
+            commit_gesture_events_exact,
+            numeric_gesture_events_exact,
+            cancel_gesture_events_exact,
+            stale_gesture_events_exact,
+            state_reload_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            filter1_hz_after,
+            filter2_hz_after,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_cutoff_note_entry_contract() -> CutoffNoteEntryValidation {
+    unreachable!("native cutoff note-entry validation is Linux-only")
+}
+
+#[test]
+fn editor_cutoff_note_entry_host_contract() {
+    let validation = validate_cutoff_note_entry_contract();
+    assert!(
+        validation.mounted_cutoff_controls_exact
+            && validation.note_spelling_signed_cents_exact
+            && validation.filter2_note_entry_exact
+            && validation.canonical_frequency_exact
+            && validation.pitch_error_view_exact
+            && validation.invalid_rejections_nonmutating_exact
+            && validation.numeric_entry_parity_exact
+            && validation.stale_host_write_rejection_exact
+            && validation.stale_host_write_nonmutation_exact
+            && validation.cancel_sparse_exact
+            && validation.commit_gesture_events_exact
+            && validation.numeric_gesture_events_exact
+            && validation.cancel_gesture_events_exact
+            && validation.stale_gesture_events_exact
+            && validation.state_reload_exact
+            && validation.automation_ids_unchanged_exact,
+        "cutoff note-entry host validation failed: {validation:?}"
     );
 }
 

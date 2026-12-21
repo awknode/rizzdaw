@@ -137,6 +137,20 @@ opening text is a cancellation so rounded display text never quantizes the
 stored value. Transient parse feedback is clipped inside the readout rectangle
 rather than drawn over the caption or section text beneath it.
 
+For `filter1.cutoff` and `filter2.cutoff`, canonical typed input additionally
+accepts the shared note-name-plus-signed-cents grammar consumed from
+IF-CUTOFFENTRY-69: an explicit nonnegative octave is required, ASCII/Unicode
+sharps and flats normalize to canonical sharp spelling, cross-octave spellings
+are normalized rather than reinterpreted, and signed decimal cents may use a
+point or comma with or without the `ct`/`c` suffix. Ambiguous octave-less
+notes, malformed signs and out-of-range pitches reject before mutation without
+clamping. Numeric and unit-suffixed frequency input remains unchanged. A valid
+note commit uses the same single host-backed cutoff transaction as numeric
+input: no new automation ID, structural patch replacement or extra gesture.
+Cancellation and stale-host replacement therefore keep the ordinary scalar
+semantics, including exact sparse representation restoration and a balanced
+`endEdit` without stale writeback.
+
 Escape cancels an active edit. Focus loss, clicking outside the edit or Tab
 focus movement before confirmation also cancel without committing; Tab then
 continues the canonical cyclic rotary traversal. While editing, character

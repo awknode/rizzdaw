@@ -752,6 +752,22 @@ Implemented and covered by the embedded host harness:
   disabled inspection state, does not capture or mutate, and keeps its shared
   focus slot/accessibility metadata in host inspection state. Native
   platform accessibility objects remain unclaimed;
+- cutoff note entry: PL-CUTOFFENTRY-104 consumes IF-CUTOFFENTRY-69
+  (`1f55b7c85b1253a91b8bbf664eb00d3539685c73`, consumable VM tree
+  `94d35d1f8a40beb282724d91244a3f36704d6514`; reference UI tree evidence-only)
+  for the two existing host-backed cutoff exact-entry fields. The shared
+  parser accepts note spellings such as `A4+25ct` and `Bb2-10ct`, normalizes
+  flats/cross-octave spellings, exposes exact/canonical frequency and signed
+  wire-roundtrip pitch error in machine evidence, rejects ambiguous
+  octave-less notes, malformed signs and out-of-range pitches without
+  mutation, and leaves numeric/unit frequency entry unchanged. In the actual
+  VST3 editor each successful commit is one balanced
+  `beginEdit`/`performEdit`/`endEdit` gesture on the existing cutoff
+  automation ID, with no new parameter identity. A host write during the open
+  entry wins without stale perform/writeback while the gesture still ends;
+  cancellation restores the exact opening representation and sparse implicit
+  cutoff state remains implicit. Unrelated upstream pitch/readout scope is not
+  consumed;
 - narrow filter cutoff traversal: on a single-column Filters page, keyboard
   traversal can move between the two adapter-local filter presentations.
   Shift+Tab at the visible cutoff reveals the other filter with its cutoff

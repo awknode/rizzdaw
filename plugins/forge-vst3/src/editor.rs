@@ -1673,6 +1673,7 @@ pub(crate) struct FilterTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) selection: usize,
     pub(crate) cutoff_centers: Vec<LogicalPoint>,
+    pub(crate) cutoff_readout_centers: Vec<LogicalPoint>,
     pub(crate) resonance_centers: Vec<LogicalPoint>,
     pub(crate) preview_bounds: Vec<LogicalRect>,
     pub(crate) choice_centers: Vec<LogicalPoint>,
@@ -13334,6 +13335,12 @@ impl EditorView {
                 .iter()
                 .take(2)
                 .filter_map(|layout| layout.as_ref().map(|layout| layout.hit_region.center()))
+                .collect(),
+            cutoff_readout_centers: state
+                .hit_regions
+                .iter()
+                .take(2)
+                .filter_map(|layout| layout.as_ref().map(|layout| layout.readout_rect.center()))
                 .collect(),
             resonance_centers: state
                 .filter_hit_regions
