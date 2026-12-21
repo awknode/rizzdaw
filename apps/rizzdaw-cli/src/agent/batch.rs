@@ -305,12 +305,20 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
             prints = Some(bundle);
         }
     }
+    // The actions may have changed the tempo, recipe or source offset.
+    // Resolve against the resulting document, not the original load.
+    let mut fallback_range = rizz_engine::freeze::fallback_range_warning(&doc);
     let warnings: Vec<_> = loaded
         .warnings
         .iter()
         .filter(|w| !matches!(w, LoadWarning::Validation(_)))
         .map(crate::project::describe_load_warning)
-        .chain(validate(&doc).iter().map(ToString::to_string))
+        .chain(
+            validate(&doc)
+                .iter()
+                .filter(move |issue| !fallback_range(issue))
+                .map(ToString::to_string),
+        )
         .collect();
     let changed = forge.changed()
         || doc != original

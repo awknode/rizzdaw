@@ -98,13 +98,18 @@ pub(crate) fn describe_load_warning(warning: &LoadWarning) -> String {
     }
 }
 
-fn print_load_warnings(loaded: &LoadedProject) {
+/// Classify after native slot lifting, using the same generated-source budget
+/// and playable span as Studio. A shared WAV can still back a fixed clip.
+pub(crate) fn load_warnings(loaded: &LoadedProject) -> impl Iterator<Item = String> + '_ {
     let mut fallback_range = rizz_engine::freeze::fallback_range_warning(&loaded.document);
-    for warning in &loaded.warnings {
-        if matches!(warning, LoadWarning::Validation(issue) if fallback_range(issue)) {
-            continue;
-        }
-        eprintln!("warning: {}", describe_load_warning(warning));
+    loaded.warnings.iter().filter(move |warning| {
+        !matches!(warning, LoadWarning::Validation(issue) if fallback_range(issue))
+    }).map(describe_load_warning)
+}
+
+fn print_load_warnings(loaded: &LoadedProject) {
+    for warning in load_warnings(loaded) {
+        eprintln!("warning: {warning}");
     }
 }
 

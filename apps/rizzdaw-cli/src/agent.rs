@@ -31,7 +31,7 @@ use rizz_engine::mix::{Patch, v2, validate_graph};
 use rizz_persist::{Extensions, LoadedProject, container};
 use serde_json::{Value, json};
 
-use crate::project::{BuiltinParamCodec, describe_load_warning, summary};
+use crate::project::{BuiltinParamCodec, load_warnings, summary};
 use crate::{EXIT_INVALID_PROJECT, EXIT_IO_ERROR, EXIT_OK, EXIT_USAGE};
 
 const PROJECT_LIMIT: u64 = 32 << 20;
@@ -198,13 +198,7 @@ fn inspect(path: &Path) -> Result<Value> {
     let mut view = state(&loaded.document, &loaded.extensions)?;
     view["revision"] = json!(revision);
     view["read_only"] = json!(loaded.read_only);
-    view["warnings"] = json!(
-        loaded
-            .warnings
-            .iter()
-            .map(describe_load_warning)
-            .collect::<Vec<_>>()
-    );
+    view["warnings"] = json!(load_warnings(&loaded).collect::<Vec<_>>());
     Ok(view)
 }
 

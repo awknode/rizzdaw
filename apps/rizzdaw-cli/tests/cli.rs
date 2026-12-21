@@ -695,6 +695,80 @@ fn check_direct_rejection(temp: &TempDir, data: &serde_json::Value, reason: &str
 }
 
 #[test]
+fn direct_midi_slowdown_classifies_each_clip_even_with_shared_backing() {
+    use rizz_engine::forge_score::LIVE_MIDI_KEY;
+    use serde_json::{Value, json};
+
+    let temp = TempDir::new("direct-slowdown");
+    let path = temp.path.join("slow.rizz.json");
+    let mut data = direct_midi_fixture(&temp);
+    let project = &mut data["project"];
+    assert_eq!(project["tempo_bpm"].as_f64(), Some(120.));
+    project["tempo_bpm"] = json!(96.);
+    let mut fixed = project["tracks"][0].clone();
+    fixed["id"] = json!(TrackId::new());
+    let id = ClipId::new();
+    fixed["clips"][0]["id"] = json!(id);
+    for key in [LIVE_MIDI_KEY, "org.rizzdaw.forge"] {
+        assert!(fixed.as_object_mut().unwrap().remove(key).is_some());
+    }
+    assert!(
+        fixed["clips"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("org.rizzdaw.pattern")
+            .is_some()
+    );
+    let run = |verb: &str| {
+        let output = cli(&[OsStr::new(verb), path.as_os_str()]);
+        assert_success(&output);
+        output
+    };
+    for expected in [0, 1] {
+        if expected == 1 {
+            data["project"]["tracks"]
+                .as_array_mut()
+                .unwrap()
+                .push(fixed.clone());
+        }
+        let bytes = serde_json::to_vec(&data).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        for verb in ["validate", "info", "inspect", "overview"] {
+            let output = run(verb);
+            let messages = if matches!(verb, "inspect" | "overview") {
+                let view: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(view["overview"]["note_count"], 1);
+                assert_eq!(view["overview"]["end_ticks"], 3840);
+                assert_eq!(view["tracks"][0]["forge"]["enabled"], true);
+                view["warnings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(Value::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                stderr(&output)
+            };
+            assert_eq!(
+                messages.matches("will be clamped").count(),
+                expected,
+                "{verb}: {messages}"
+            );
+            if expected == 1 {
+                assert!(
+                    messages.contains("120000")
+                        && messages.contains("96000")
+                        && messages.contains(&id.to_string()),
+                    "{verb}: {messages}"
+                );
+            }
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn direct_midi_requires_embedded_settings_for_an_unknown_preset() {
     use serde_json::{Value, json};
 
