@@ -186,7 +186,12 @@ impl SplitRead {
         };
         let left_in = span(&l, FadeEdge::In, l.fade_in().get());
         let right_out = span(&r, FadeEdge::Out, r.fade_out().get());
-        let shortens = l.fade_in() != source.fade_in() || r.fade_out() != source.fade_out();
+        let original_in = span(source, FadeEdge::In, source.fade_in().get());
+        let original_out = span(source, FadeEdge::Out, source.fade_out().get());
+        let shortens = l.fade_in() != source.fade_in()
+            || r.fade_out() != source.fade_out()
+            || left_in < original_in
+            || right_out < original_out;
         let check = |tick| {
             if tick == s.position {
                 return Some(AlignedCut {
@@ -202,22 +207,27 @@ impl SplitRead {
             if first.splice_delta(second) != Some(0) {
                 return None;
             }
+            let fade_in = span(&a, FadeEdge::In, a.fade_in().get());
+            let fade_out = span(&b, FadeEdge::Out, b.fade_out().get());
             Some(AlignedCut {
                 tick,
-                fade_in: span(&a, FadeEdge::In, a.fade_in().get()),
-                fade_out: span(&b, FadeEdge::Out, b.fade_out().get()),
-                shortens: a.fade_in() != source.fade_in() || b.fade_out() != source.fade_out(),
+                fade_in,
+                fade_out,
+                shortens: a.fade_in() != source.fade_in()
+                    || b.fade_out() != source.fade_out()
+                    || fade_in < original_in
+                    || fade_out < original_out,
             })
         };
-        let (aligned, common, common_here) = match windows.and_then(|[a, b]| a.splice_delta(b)) {
-            Some(delta) => {
+        let (aligned, common, common_here, shortens) = match windows {
+            Some([left, right]) => {
                 let [before, after, shared, intact] = ctl.split_candidates(source, s.position);
-                let aligned = if delta == 0 {
-                    [None; 2]
-                } else {
+                let mut aligned = if left.splice_delta(right).is_some_and(|d| d != 0) {
                     [before, after].map(|at| at.and_then(check))
+                } else {
+                    [None; 2]
                 };
-                let common = intact.or(shared).and_then(|tick| {
+                let mut common = intact.or(shared).and_then(|tick| {
                     aligned
                         .iter()
                         .flatten()
@@ -225,9 +235,23 @@ impl SplitRead {
                         .copied()
                         .or_else(|| check(tick))
                 });
-                (aligned, common, shared == Some(s.position))
+                // A cut that only truncates at another render rate is still
+                // unsafe to recommend as preserving both fades.
+                if let Some(cut) = &mut common {
+                    cut.shortens |= intact.is_none();
+                    for side in aligned.iter_mut().flatten().filter(|c| c.tick == cut.tick) {
+                        *side = *cut;
+                    }
+                }
+                let here = shared == Some(s.position);
+                (
+                    aligned,
+                    common,
+                    here,
+                    shortens || (here && intact != shared),
+                )
             }
-            None => ([None; 2], None, false),
+            None => ([None; 2], None, false, shortens),
         };
         Some(Self {
             clip,
@@ -359,7 +383,7 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                             cut.fade_out,
                             if cut.shortens {
                                 "\nShortens a fade"
-                            } else if p.shortens {
+                            } else if p.shortens && Some(cut) == p.common {
                                 "\nKeeps both fades"
                             } else {
                                 ""
@@ -4099,6 +4123,40 @@ mod tests {
         assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
         assert!(rt.state.song.ctl.undo()?);
         assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn split_read_finds_the_last_full_fade_even_from_silence() -> anyhow::Result<()> {
+        use rizz_core::edit::TrimEdge;
+        let mut rt = inspector_runtime()?;
+        rt.state.select_clip(0, 0);
+        let source = rt.state.selected().unwrap().clone();
+        let id = source.id();
+        // Leave 7552 ticks of media under a 7680-tick clip without
+        // overlapping the next clip. The slip is exactly 2940 frames at
+        // 44.1 kHz too, so tick 7312 preserves the fade at every rate.
+        rt.state.song.ctl.trim_clip(id, TrimEdge::End, -128)?;
+        rt.state.song.ctl.slip_clip(id, 128)?;
+        rt.state.song.ctl.trim_clip(id, TrimEdge::End, 128)?;
+        rt.state
+            .song
+            .ctl
+            .set_fade(id, 0, 240, source.fade_shape())?;
+        let doc = rt.state.song.doc().clone();
+        for (at, retained) in [(7440, 2800), (7600, 0)] {
+            rt.state.position = at;
+            let p = SplitRead::capture(&rt.state).unwrap();
+            assert_eq!(p.right_out, retained);
+            assert!(p.shortens && p.label().contains("Shortens a fade"));
+            assert_eq!(p.label().contains("silence at cut"), retained == 0);
+            let safe = p.common.unwrap();
+            assert_eq!(
+                (safe.tick, safe.fade_out, safe.shortens),
+                (7312, 6000, false)
+            );
+            assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+        }
         Ok(())
     }
 

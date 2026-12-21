@@ -904,6 +904,41 @@ mod tests {
     }
 
     #[test]
+    fn split_print_keeps_the_playable_release_before_virtual_silence() -> Result<()> {
+        use rizz_core::{FadeShape, edit::TrimEdge};
+        let dir = Folder::new()?;
+        let (mut ctl, wav) = split_fixture(&dir, 48_000, 1600)?;
+        let track = ctl.project().tracks()[0].id();
+        let clip = ctl.import_audio(&wav, track, 0)?;
+        ctl.trim_clip(clip, TrimEdge::End, 16)?;
+        ctl.set_fade(clip, 8, 32, FadeShape::EqualPower)?;
+        // 64 ticks of PCM, then 16 ticks of silence. Tick 48 retains the
+        // written fade, but only half the original audible release fits.
+        for rate in [48_000, 44_100, 96_000] {
+            if ctl.render_rate() != rate {
+                split_device(&mut ctl, rate)?;
+            }
+            let source = ctl.project().tracks()[0].clip(clip).unwrap();
+            assert_eq!(source.end().get(), 80);
+            let [_, _, nearest, intact] = ctl.split_candidates(source, 48);
+            assert_eq!((nearest, intact), (Some(48), Some(32)));
+            assert_eq!(ctl.split_candidates(source, 70)[3], Some(32));
+            let original = decode_file(&ctl.export_wav()?)?.buffer;
+            ctl.split_clip(clip, 48)?;
+            let shortened = decode_file(&ctl.export_wav()?)?.buffer;
+            for ch in 0..2 {
+                assert_ne!(original.channel(ch), shortened.channel(ch));
+            }
+            assert!(ctl.undo()?);
+            ctl.split_clip(clip, intact.unwrap())?;
+            let preserved = decode_file(&ctl.export_wav()?)?.buffer;
+            assert_eq!(original.channels(), preserved.channels(), "rate {rate}");
+            assert!(ctl.undo()?);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn split_print_needs_96k_to_reject_a_device_aligned_cut() -> Result<()> {
         let dir = Folder::new()?;
         let (mut ctl, wav) = split_fixture(&dir, 44_100, 1470)?; // 64 ticks at 120 BPM

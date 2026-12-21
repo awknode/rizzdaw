@@ -38,6 +38,7 @@ struct SplitClock {
     map: ConstantTempoMap,
     origin: i64,
     end: i64,
+    last_intact: i64,
     offset: i128,
     frames: i128,
 }
@@ -449,11 +450,20 @@ impl DocumentController {
                 let n = u128::from(media.length_frames()) * u128::from(hz);
                 i128::try_from(n.div_ceil(u128::from(media.native_rate()))).ok()?
             };
+            let origin = map.ticks_to_samples(clip.start()).get();
+            let end = map.ticks_to_samples(clip.end()).get();
+            let offset = converted_offset(clip.source_offset().get(), media.native_rate(), hz);
+            // The engine applies the fade at the end of *playable* PCM,
+            // including when the written clip extends into silence. An
+            // aligned cut must leave that entire envelope on the right.
+            let played = (frames - offset).clamp(0, i128::from(end - origin)) as i64;
+            let fade = end - map.ticks_to_samples(clip.end() - clip.fade_out()).get();
             Some(SplitClock {
                 map,
-                origin: map.ticks_to_samples(clip.start()).get(),
-                end: map.ticks_to_samples(clip.end()).get(),
-                offset: converted_offset(clip.source_offset().get(), media.native_rate(), hz),
+                origin,
+                end,
+                last_intact: origin + (played - fade).max(0),
+                offset,
                 frames,
             })
         };
@@ -464,7 +474,7 @@ impl DocumentController {
     }
 
     /// Earlier/later device cuts, nearest shared cut, and nearest shared
-    /// cut retaining both written fades. Shared cuts include 44.1/48/96 kHz
+    /// cut retaining both written and audible fades. Shared cuts include 44.1/48/96 kHz
     /// and may be the playhead itself. Prefer earlier on a tie.
     pub fn split_candidates(&self, clip: &Clip, at: i64) -> [Option<i64>; 4] {
         let mut found = [None; 4];
@@ -506,7 +516,14 @@ impl DocumentController {
                     && clocks[1..].iter().all(matches)
                 {
                     found[2].get_or_insert(tick);
-                    if intact {
+                    // At an aligned cut all left-hand frames play, so the
+                    // written fade-in test already guarantees its PCM span.
+                    if intact
+                        && found[3].is_none()
+                        && clocks
+                            .iter()
+                            .all(|c| c.map.ticks_to_samples(Ticks(tick)).get() <= c.last_intact)
+                    {
                         found[3].get_or_insert(tick);
                     }
                 }
