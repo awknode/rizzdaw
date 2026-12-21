@@ -145,6 +145,27 @@ impl DocumentController {
         self.apply_clip_tempo(bpm)
     }
 
+    /// Move by one complete musical pass. Reuse the adjoining tick boundary
+    /// rather than adding a rounded sample duration on a fractional clock.
+    pub fn shift_loop_pass(&mut self, forward: bool) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        let doc = self.project();
+        let (a, b) = doc
+            .loop_range()
+            .context("No stored loop · press L to set one")?;
+        let (start, end) = (a.get(), b.get());
+        ensure!(start >= 0 && end > start, "Invalid stored loop");
+        let span = end - start;
+        let next = if forward {
+            (end, end.checked_add(span).context("Loop end out of range")?)
+        } else {
+            ensure!(span <= start, "Previous pass starts before the song");
+            (start - span, start)
+        };
+        let enabled = doc.loop_enabled();
+        self.set_loop(Some(next), enabled)
+    }
+
     /// Replace the half-open tick range. Pass the existing range to disable
     /// without clearing it, or `(None, false)` to clear it.
     pub fn set_loop(&mut self, range: Option<(i64, i64)>, enabled: bool) -> Result<()> {
@@ -235,6 +256,32 @@ mod tests {
         assert_eq!(ctl.telemetry().status.position_samples, 96_000);
         assert_eq!(ctl.telemetry().position_ticks, 1920);
         assert_eq!(ctl.audio.map.ticks_to_samples(Ticks(960)), Samples(48_000));
+        Ok(())
+    }
+
+    #[test]
+    fn notes_loop_shift_preserves_the_installed_clock_and_refuses_invalid_edges() -> Result<()> {
+        let (mut ctl, backend) = controller()?;
+        assert!(ctl.shift_loop_pass(true).is_err());
+        ctl.set_loop(Some((0, 674)), true)?;
+        let before = ctl.project().clone();
+        let depth = ctl.undo_stack().undo_len();
+        assert!(ctl.shift_loop_pass(false).is_err());
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        ctl.shift_loop_pass(true)?;
+        assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+        assert_eq!(ctl.project().loop_range(), Some((Ticks(674), Ticks(1348))));
+        ctl.seek(1338)?;
+        ctl.play()?;
+        backend.render(500).unwrap();
+        assert_eq!(ctl.telemetry().position_ticks, 684);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        // At 25 frames/tick only the first pass fits the seek limit.
+        ctl.set_loop(Some((0, 100_000_000_000_000_000)), false)?;
+        let huge = ctl.project().clone();
+        assert!(ctl.shift_loop_pass(true).is_err());
+        assert!(Arc::ptr_eq(&huge, ctl.project()));
         Ok(())
     }
 

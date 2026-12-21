@@ -244,6 +244,56 @@ fn notes_loop_uses_played_group_edges_and_preserves_step_recipe() -> anyhow::Res
 }
 
 #[test]
+fn notes_loop_shift_moves_only_the_stored_pass_from_grid_and_toolbar() -> anyhow::Result<()> {
+    use rizz_core::Ticks;
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let position = rt.state.position;
+    let cursor = Some((source.id(), 4800));
+    for (focus, direction, enabled, start, end) in [
+        ("notes-grid", rune::Key::Right, false, 16274, 16948),
+        ("notes-toolbar", rune::Key::Left, true, 14926, 15600),
+    ] {
+        rt.state.song.ctl.set_loop(Some((15600, 16274)), enabled)?;
+        let doc = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.update(|s, tx| {
+            s.notes.step_cursor = cursor;
+            tx.focus(focus, true);
+        });
+        rt.frame(0.016);
+        let event = rune::KeyEvent {
+            key: direction,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().loop_range(),
+            Some((Ticks(start), Ticks(end))),
+            "{}",
+            rt.state.notice
+        );
+        assert_eq!(rt.state.song.doc().loop_enabled(), enabled);
+        assert!(rt.state.notice.contains("674 ticks"));
+        assert_eq!(rt.state.position, position);
+        assert_eq!(rt.state.notes.step_cursor, cursor);
+        assert!(Arc::ptr_eq(current(&rt.state).unwrap(), &source));
+        assert_pair_selected(&rt.state);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+    }
+    Ok(())
+}
+
+#[test]
 fn notes_loop_extend_keeps_outer_margins_and_enablement_in_one_edit() -> anyhow::Result<()> {
     use rizz_core::Ticks;
     let mut rt = selected_pair()?;
@@ -1192,7 +1242,7 @@ fn notes_loop_copy_previews_irregular_pass_and_expires_on_undo() -> anyhow::Resu
     key(&mut rt, rune::Key::Escape);
     assert_pair_selected(&rt.state);
     preview(&mut rt);
-    rt.state.song.ctl.set_loop(Some((15600, 16275)), false)?;
+    rt.state.song.ctl.shift_loop_pass(true)?;
     assert!(rt.state.song.ctl.undo()?);
     rt.settle_all();
     rt.frame(0.016);

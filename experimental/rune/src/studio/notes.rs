@@ -1002,6 +1002,30 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
                 s.notice = reveal_loop_gap(s).unwrap_or_else(|e| e.to_string());
             }
             rune::Key::End => loop_selection(s, true),
+            rune::Key::Left | rune::Key::Right => {
+                if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+                    s.notice = "Finish the note gesture first".into();
+                } else if let Err(err) = s.song.ctl.ensure_midi_batch_ready() {
+                    s.notice = err.to_string();
+                } else {
+                    s.run(|ctl| ctl.shift_loop_pass(event.key == rune::Key::Right));
+                    if s.notice.is_empty()
+                        && let Some((a, b)) = s.song.doc().loop_range()
+                    {
+                        let state = if s.song.doc().loop_enabled() {
+                            "Loop"
+                        } else {
+                            "Loop off"
+                        };
+                        s.notice = format!(
+                            "{state} ticks {}–{} · {} ticks",
+                            a.get(),
+                            b.get(),
+                            b.get() - a.get()
+                        );
+                    }
+                }
+            }
             rune::Key::PageUp | rune::Key::PageDown => {
                 s.notice = batch::select_loop(s, event.key == rune::Key::PageUp)
                     .unwrap_or_else(|e| e.to_string());
@@ -2777,7 +2801,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .role("grid")
         .label(format!(
             concat!(
-                "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+W previews a copy one stored loop earlier in this clip, Ctrl+Shift+D one loop later. Enter applies, Escape cancels. Ctrl+Shift+P compares with the stored loop. Ctrl+Shift+Home reveals its first missed edge without seeking. Ctrl+Shift+End extends the loop to cover the selection without toggling playback. Ctrl+Shift+Page Up selects attacks in the loop, Page Down with the same modifiers includes held notes. ",
+                "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+Left or Right moves the loop one pass earlier or later. Ctrl+Shift+W previews a copy one stored loop earlier in this clip, Ctrl+Shift+D one loop later. Enter applies, Escape cancels. Ctrl+Shift+P compares with the stored loop. Ctrl+Shift+Home reveals its first missed edge without seeking. Ctrl+Shift+End extends the loop to cover the selection without toggling playback. Ctrl+Shift+Page Up selects attacks in the loop, Page Down with the same modifiers includes held notes. ",
                 "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. Q picks up its written duration as an exact advance and gate. N rests one step. B or C finds the previous or next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
