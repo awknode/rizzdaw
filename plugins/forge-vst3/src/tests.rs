@@ -9211,6 +9211,18 @@ fn editor_matrix_narrow_selector_and_full_matrix_hide_add() {
             kResultOk
         );
         assert_eq!(view.test_focused_control(), 90);
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        view.test_process_visual_timer();
+        assert!(
+            view.test_matrix_geometry().section_selector_centers.is_empty(),
+            "wide matrix geometry keeps LFO and matrix visible without the narrow subsection selector"
+        );
         assert_eq!(
             view_ptr.onKeyDown(
                 0,
@@ -9234,7 +9246,7 @@ fn editor_matrix_narrow_selector_and_full_matrix_hide_add() {
             0.,
             "cycling back to the first matrix row must restore the top of the host viewport"
         );
-        let wheel_point = geometry.viewport_bounds.center();
+        let wheel_point = view.test_matrix_geometry().viewport_bounds.center();
         view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
             x: wheel_point.x.round() as i32,
             y: wheel_point.y.round() as i32,
@@ -9255,10 +9267,12 @@ fn editor_matrix_narrow_selector_and_full_matrix_hide_add() {
         );
         assert_eq!(
             (clips, unclips),
-            (1, 1),
-            "scrolled matrix rows must use balanced native clipping instead of shrinking logical hit targets"
+            (2, 2),
+            "wide scrolled LFO and matrix rows must use balanced native clipping instead of shrinking logical hit targets"
         );
 
+        assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
+        view.test_process_visual_timer();
         click(view.test_matrix_geometry().section_selector_centers[0]);
         assert!(view.test_paint_has_text("LFO 1 / RATE + PHASE"));
     }
