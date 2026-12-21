@@ -1,8 +1,9 @@
 use super::*;
 use rizz_core::{
-    ConstantTempoMap, DeviceId, NativeInstrumentSlot, Passthrough, Rgb, TempoBpm, Ticks, TimeMap,
-    Track, TrackId,
+    ConstantTempoMap, DeviceId, NativeInstrumentSlot, Passthrough, Rgb, TempoBpm, Track, TrackId,
 };
+#[cfg(target_os = "linux")]
+use rizz_core::{Ticks, TimeMap};
 use rizz_dsp::forge::{matrix::Source, recipes};
 use rizz_engine::{
     forge_live::ControlHook,
@@ -17804,6 +17805,7 @@ fn studio_monitor_prepare_render(patch: &str, frames: usize) -> RenderState {
     render
 }
 
+#[cfg(target_os = "linux")]
 fn studio_monitor_process(
     render: &mut RenderState,
     steps: &[StudioMonitorStep],
@@ -17863,6 +17865,7 @@ fn studio_monitor_process(
     (left, right)
 }
 
+#[cfg(target_os = "linux")]
 fn studio_monitor_reference_render(
     patch: &str,
     steps: &[StudioMonitorStep],
