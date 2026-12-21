@@ -3872,6 +3872,24 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn matrix_route_diff_vectors_cover_slot_grouping_kinds_and_stable_targets() {
+    let report = crate::forge::vectors::validate_matrix_route_diff_vectors(target()).unwrap();
+    assert_eq!(report.case_count, 12);
+    assert!(report.clean_state_exact);
+    assert!(report.add_remove_exact);
+    assert!(report.reassignment_distinct);
+    assert!(report.depth_via_enablement_distinct);
+    assert!(report.effective_override_exact);
+    assert!(report.slot_order_stable);
+    assert!(report.filter_stable_jump_targets);
+    assert!(report.filter_zero_match_explicit);
+    assert!(report.overlong_query_rejected);
+    assert!(report.views_nonmutating);
+    assert!(report.accessibility_explicit);
+    assert!(report.contract.contains("never mutate the patch"));
+}
+
+#[test]
 fn filter_key_track_vectors_cover_slope_interval_reference_and_nonmutation() {
     let report = crate::forge::vectors::validate_filter_key_track_vectors(target()).unwrap();
     assert_eq!(report.case_count, 10);

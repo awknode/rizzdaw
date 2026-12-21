@@ -13777,6 +13777,213 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for slot-grouped effective matrix route diffs.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixRouteDiffVectorReport {
+    pub case_count: usize,
+    pub clean_state_exact: bool,
+    pub add_remove_exact: bool,
+    pub reassignment_distinct: bool,
+    pub depth_via_enablement_distinct: bool,
+    pub effective_override_exact: bool,
+    pub slot_order_stable: bool,
+    pub filter_stable_jump_targets: bool,
+    pub filter_zero_match_explicit: bool,
+    pub overlong_query_rejected: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub edited_text: String,
+    pub row_texts: Vec<String>,
+}
+
+/// Validate the slot-grouped effective matrix difference list: add/remove,
+/// reassignment distinguished from depth/via/enablement changes, canonical
+/// effective depth overrides, stable ascending slot order, stable jump
+/// targets through filtering and read-only inspection.
+pub fn validate_matrix_route_diff_vectors(
+    target: Target,
+) -> Result<MatrixRouteDiffVectorReport, String> {
+    use super::compare::{PatchDiffState, matrix_route_diff_view};
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+    let mut views_nonmutating = true;
+    let mut track = |draft: &Draft, before: &serde_json::Value, revision: u64| {
+        views_nonmutating =
+            views_nonmutating && *draft.patch() == *before && draft.edit_revision() == revision;
+    };
+
+    let clean_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{},"route":[
+            {"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.5}
+        ]}),
+    )?;
+    let clean_before = clean_draft.patch().clone();
+    let clean_revision = clean_draft.edit_revision();
+    let clean = matrix_route_diff_view(&clean_draft, "", bounds)?;
+    let clean_state_exact = clean.state == PatchDiffState::Clean
+        && clean.total_changes == 0
+        && clean.rows.is_empty()
+        && clean.text == "matrix clean · no route changes";
+    track(&clean_draft, &clean_before, clean_revision);
+
+    // One draft exercising every change category across slots.
+    let mut draft = Draft::new(
+        target,
+        json!({"version":1,"set":{},"route":[
+            {"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.5},
+            {"slot":2,"source":"env1","dest":"filter2.cutoff","depth":0.3},
+            {"slot":3,"source":"key","dest":"osc1.pos","depth":0.5},
+            {"slot":4,"source":"wheel","dest":"glide.time","depth":0.4},
+            {"slot":5,"source":"velocity","dest":"osc1.level","depth":0.0},
+            {"slot":6,"source":"lfo2","dest":"osc2.level","depth":0.6},
+            {"slot":8,"source":"macro1","dest":"osc2.pos","depth":0.2}
+        ]}),
+    )?;
+    // slot 1: depth edit only (no enablement change, stays nonzero).
+    draft.route(
+        1,
+        Some(json!({"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.7})),
+    )?;
+    // slot 2: reassignment by source.
+    draft.route(
+        2,
+        Some(json!({"slot":2,"source":"env2","dest":"filter2.cutoff","depth":0.3})),
+    )?;
+    // slot 3: reassignment by destination plus via addition.
+    draft.route(
+        3,
+        Some(json!({"slot":3,"source":"key","dest":"osc2.pos","depth":0.5,"via":"velocity"})),
+    )?;
+    // slot 4: removed.
+    draft.route(4, None)?;
+    // slot 5: enablement on (0 → nonzero).
+    draft.route(
+        5,
+        Some(json!({"slot":5,"source":"velocity","dest":"osc1.level","depth":0.5})),
+    )?;
+    // slot 6: enablement off (nonzero → 0).
+    draft.route(
+        6,
+        Some(json!({"slot":6,"source":"lfo2","dest":"osc2.level","depth":0.0})),
+    )?;
+    // slot 7: added.
+    draft.route(
+        7,
+        Some(json!({"slot":7,"source":"bend","dest":"filter1.cutoff","depth":0.25})),
+    )?;
+    // slot 8: unchanged (control).
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let full = matrix_route_diff_view(&draft, "", bounds)?;
+    let row = |slot: u64| full.rows.iter().find(|row| row.slot == slot);
+    let edited_text = full.text.clone();
+    let row_texts = full
+        .rows
+        .iter()
+        .map(|row| row.text.clone())
+        .collect::<Vec<_>>();
+
+    let add_remove_exact = full.state == PatchDiffState::Edited
+        && row(7).is_some_and(|row| row.added && !row.removed)
+        && row(4).is_some_and(|row| row.removed && !row.added)
+        && row(7).is_some_and(|row| row.text.contains("added bend→filter1.cutoff"))
+        && row(4).is_some_and(|row| row.text.contains("removed wheel→glide.time"));
+
+    let reassignment_distinct = row(2).is_some_and(|row| {
+        row.reassigned
+            && !row.depth_changed
+            && row
+                .text
+                .contains("reassigned env1→filter2.cutoff to env2→filter2.cutoff")
+    }) && row(3).is_some_and(|row| {
+        row.reassigned && row.via_changed && row.text.contains("via none→velocity")
+    });
+
+    let depth_via_enablement_distinct = row(1).is_some_and(|row| {
+        row.depth_changed
+            && !row.reassigned
+            && !row.enablement_changed
+            && row.text.contains("depth +0.50→+0.70")
+    }) && row(5).is_some_and(|row| {
+        row.enablement_changed && row.new_enabled && row.text.contains("route enabled")
+    }) && row(6).is_some_and(|row| {
+        row.enablement_changed && !row.new_enabled && row.text.contains("route disabled")
+    }) && row(8).is_none();
+
+    let slot_order_stable =
+        full.rows.iter().map(|row| row.slot).collect::<Vec<_>>() == [1, 2, 3, 4, 5, 6, 7];
+    track(&draft, &before, revision);
+
+    // Canonical effective depth: an added matrix.N.depth override replaces
+    // the preset depth even when the route row itself is untouched.
+    let mut override_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{},"route":[
+            {"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.5}
+        ]}),
+    )?;
+    override_draft.set_plain("matrix.1.depth", 0.9)?;
+    let overridden = matrix_route_diff_view(&override_draft, "", bounds)?;
+    let effective_override_exact = overridden.total_changes == 1
+        && overridden.rows.first().is_some_and(|row| {
+            row.depth_changed
+                && row.old_effective_depth == Some(0.5)
+                && row
+                    .new_effective_depth
+                    .is_some_and(|depth| (depth - 0.9).abs() < 1e-12)
+                && !row.reassigned
+        });
+
+    // Filtering narrows rows but never renumbers jump targets.
+    let filtered = matrix_route_diff_view(&draft, "bend", bounds)?;
+    let filter_stable_jump_targets = filtered.total_changes == 7
+        && filtered.matched_changes == 1
+        && filtered
+            .rows
+            .first()
+            .is_some_and(|row| row.slot == 7 && row.jump_target == "matrix-slot-7")
+        && filtered.text == "1 of 7 changed route slots match `bend`";
+    let filtered_slot = matrix_route_diff_view(&draft, "slot 2", bounds)?;
+    let zero = matrix_route_diff_view(&draft, "zzz", bounds)?;
+    let filter_zero_match_explicit = filtered_slot.matched_changes == 1
+        && filtered_slot.rows.first().is_some_and(|row| row.slot == 2)
+        && zero.matched_changes == 0
+        && zero.total_changes == 7
+        && zero.state == PatchDiffState::Edited
+        && zero
+            .accessibility_text
+            .contains("7 changed slots exist unfiltered");
+
+    let overlong_query_rejected = matrix_route_diff_view(&draft, &"x".repeat(257), bounds).is_err();
+
+    let accessibility_explicit = full
+        .accessibility_text
+        .contains("Reassignments are identified separately from depth, via and enablement changes")
+        && full
+            .rows
+            .iter()
+            .all(|row| row.accessibility_text.contains("stable while filtering"));
+
+    Ok(MatrixRouteDiffVectorReport {
+        case_count: 12,
+        clean_state_exact,
+        add_remove_exact,
+        reassignment_distinct,
+        depth_via_enablement_distinct,
+        effective_override_exact,
+        slot_order_stable,
+        filter_stable_jump_targets,
+        filter_zero_match_explicit,
+        overlong_query_rejected,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "effective matrix changes are grouped by routing slot in stable ascending order with reassignment identified separately from depth, via and enablement changes, use canonical effective depth (a matrix.N.depth override replacing the preset depth), treat effective-depth-zero transitions as enablement changes, retain stable slot jump targets through filtering, match filters case-insensitively across slot, source, via and destination identities, keep zero-match outcomes explicit, and never mutate the patch",
+        edited_text,
+        row_texts,
+    })
+}
+
 /// Validate the filterable grouped loaded-vs-edited control difference list.
 /// Every view construction must leave the draft patch and edit revision
 /// untouched; matrix routes and rate patterns are deliberately out of scope

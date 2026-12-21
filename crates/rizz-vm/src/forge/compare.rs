@@ -518,6 +518,287 @@ fn physical_diff_value(
     }
 }
 
+/// One effective matrix change group keyed by routing slot. Reassignment
+/// (source or destination) is identified separately from depth, via and
+/// enablement changes; enablement is the canonical effective-depth-nonzero
+/// state, because an effective-depth-zero route is inert in playback. Depths
+/// are canonical effective depths: a `matrix.N.depth` override replaces the
+/// preset depth on whichever side carries it. The slot is the stable jump
+/// target and never renumbers or reorders when the view is filtered.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixRouteDiffRowView {
+    pub slot: u64,
+    pub added: bool,
+    pub removed: bool,
+    pub reassigned: bool,
+    pub depth_changed: bool,
+    pub via_changed: bool,
+    pub enablement_changed: bool,
+    pub old_source: Option<String>,
+    pub new_source: Option<String>,
+    pub old_dest: Option<String>,
+    pub new_dest: Option<String>,
+    pub old_via: Option<String>,
+    pub new_via: Option<String>,
+    pub old_effective_depth: Option<f64>,
+    pub new_effective_depth: Option<f64>,
+    pub old_enabled: bool,
+    pub new_enabled: bool,
+    pub jump_target: String,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
+/// Filterable, slot-grouped effective matrix difference list.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixRouteDiffView {
+    pub state: PatchDiffState,
+    pub total_changes: usize,
+    pub matched_changes: usize,
+    pub rows: Vec<MatrixRouteDiffRowView>,
+    pub query: String,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+fn route_row_for(draft: &Draft, slot: u64) -> Option<serde_json::Value> {
+    draft
+        .routes()
+        .iter()
+        .find(|row| row["slot"].as_u64() == Some(slot))
+        .cloned()
+}
+
+fn effective_route_depth(patch: &serde_json::Value, row: &serde_json::Value) -> f64 {
+    let slot = row["slot"].as_u64().unwrap_or(0);
+    let override_key = format!("matrix.{slot}.depth");
+    if let Some(wire) = patch["set"].get(&override_key)
+        && let Some(wire) = wire.as_f64()
+    {
+        // matrix.N.depth wires are normalized over -1..=1, so the physical
+        // effective depth is wire × 2 − 1.
+        return wire * 2. - 1.;
+    }
+    row["depth"].as_f64().unwrap_or(0.)
+}
+
+fn via_of(row: &serde_json::Value) -> Option<String> {
+    row.get("via")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+}
+
+fn route_diff_depth_text(depth: Option<f64>) -> String {
+    match depth {
+        Some(depth) => format!("{depth:+.2}"),
+        None => "·".into(),
+    }
+}
+
+/// Read-only slot-grouped effective matrix difference list between the
+/// loaded patch and the current draft. Filtering matches case-insensitively
+/// across the slot, source, via and destination identities; it never
+/// renumbers or reorders rows, so `jump_target` stays a stable host focus
+/// identity. Matrix routes are topology, not scalar controls; companion
+/// control-level edits appear in `patch_diff_view` instead.
+pub fn matrix_route_diff_view(
+    draft: &Draft,
+    query: &str,
+    bounds: super::control::LogicalRect,
+) -> Result<MatrixRouteDiffView, String> {
+    let query = query.trim();
+    if query.len() > PATCH_DIFF_QUERY_LIMIT {
+        return Err(format!(
+            "Forge matrix route diff query must be at most {PATCH_DIFF_QUERY_LIMIT} characters"
+        ));
+    }
+    let needle = query.to_lowercase();
+    let original = Draft::new(draft.target(), draft.original().clone())?;
+
+    let mut slots = BTreeSet::new();
+    for row in original.routes().iter().chain(draft.routes()) {
+        if let Some(slot) = row["slot"].as_u64() {
+            slots.insert(slot);
+        }
+    }
+
+    let mut rows = Vec::new();
+    for slot in slots {
+        let old_row = route_row_for(&original, slot);
+        let new_row = route_row_for(draft, slot);
+        let override_key = format!("matrix.{slot}.depth");
+        let override_changed =
+            original.patch()["set"].get(&override_key) != draft.patch()["set"].get(&override_key);
+        if old_row == new_row && !override_changed {
+            continue;
+        }
+        let added = old_row.is_none() && new_row.is_some();
+        let removed = old_row.is_some() && new_row.is_none();
+        let field = |row: &Option<serde_json::Value>, key: &str| {
+            row.as_ref()
+                .and_then(|row| row[key].as_str().map(str::to_owned))
+        };
+        let old_source = field(&old_row, "source");
+        let new_source = field(&new_row, "source");
+        let old_dest = field(&old_row, "dest");
+        let new_dest = field(&new_row, "dest");
+        let old_via = old_row.as_ref().and_then(via_of);
+        let new_via = new_row.as_ref().and_then(via_of);
+        let old_depth = old_row
+            .as_ref()
+            .map(|row| effective_route_depth(original.patch(), row));
+        let new_depth = new_row
+            .as_ref()
+            .map(|row| effective_route_depth(draft.patch(), row));
+        let reassigned = !added && !removed && (old_source != new_source || old_dest != new_dest);
+        let depth_changed = !added && !removed && old_depth != new_depth;
+        let via_changed = !added && !removed && old_via != new_via;
+        let old_enabled = old_depth.is_some_and(|depth| depth != 0.);
+        let new_enabled = new_depth.is_some_and(|depth| depth != 0.);
+        let enablement_changed =
+            old_row.is_some() && new_row.is_some() && old_enabled != new_enabled;
+
+        if !(added || removed || reassigned || depth_changed || via_changed || enablement_changed) {
+            continue;
+        }
+
+        let route_label = |source: &Option<String>, dest: &Option<String>| {
+            format!(
+                "{}→{}",
+                source.clone().unwrap_or_else(|| "·".into()),
+                dest.clone().unwrap_or_else(|| "·".into())
+            )
+        };
+        let mut detail = Vec::new();
+        if added {
+            detail.push(format!("added {}", route_label(&new_source, &new_dest)));
+        }
+        if removed {
+            detail.push(format!("removed {}", route_label(&old_source, &old_dest)));
+        }
+        if reassigned {
+            detail.push(format!(
+                "reassigned {} to {}",
+                route_label(&old_source, &old_dest),
+                route_label(&new_source, &new_dest)
+            ));
+        }
+        if depth_changed {
+            detail.push(format!(
+                "depth {}→{}",
+                route_diff_depth_text(old_depth),
+                route_diff_depth_text(new_depth)
+            ));
+        }
+        if via_changed {
+            detail.push(format!(
+                "via {}→{}",
+                old_via.clone().unwrap_or_else(|| "none".into()),
+                new_via.clone().unwrap_or_else(|| "none".into())
+            ));
+        }
+        if enablement_changed {
+            detail.push(
+                if new_enabled {
+                    "route enabled"
+                } else {
+                    "route disabled"
+                }
+                .to_owned(),
+            );
+        }
+        let jump_target = format!("matrix-slot-{slot}");
+        let text = format!("slot {slot} · {}", detail.join(" · "));
+        let accessibility_text = format!(
+            "Matrix slot {slot}: {}. The jump target {jump_target} is stable while filtering.",
+            detail.join("; ")
+        );
+        rows.push(MatrixRouteDiffRowView {
+            slot,
+            added,
+            removed,
+            reassigned,
+            depth_changed,
+            via_changed,
+            enablement_changed,
+            old_source,
+            new_source,
+            old_dest,
+            new_dest,
+            old_via,
+            new_via,
+            old_effective_depth: old_depth,
+            new_effective_depth: new_depth,
+            old_enabled,
+            new_enabled,
+            jump_target,
+            text,
+            accessibility_text,
+        });
+    }
+
+    let total_changes = rows.len();
+    if needle.is_empty() {
+        // no filtering
+    } else {
+        rows.retain(|row| {
+            let haystack = format!(
+                "slot {} {} {} {} {} {} {}",
+                row.slot,
+                row.old_source.clone().unwrap_or_default(),
+                row.new_source.clone().unwrap_or_default(),
+                row.old_dest.clone().unwrap_or_default(),
+                row.new_dest.clone().unwrap_or_default(),
+                row.old_via.clone().unwrap_or_default(),
+                row.new_via.clone().unwrap_or_default(),
+            )
+            .to_lowercase();
+            haystack.contains(&needle)
+        });
+    }
+    let matched_changes = rows.len();
+    let state = if total_changes == 0 {
+        PatchDiffState::Clean
+    } else {
+        PatchDiffState::Edited
+    };
+    let text = match state {
+        PatchDiffState::Clean => "matrix clean · no route changes".to_owned(),
+        PatchDiffState::Edited if needle.is_empty() => {
+            format!("{total_changes} changed route slots")
+        }
+        PatchDiffState::Edited => {
+            format!("{matched_changes} of {total_changes} changed route slots match `{query}`")
+        }
+    };
+    let accessibility_text = match state {
+        PatchDiffState::Clean => {
+            "The modulation matrix is clean: no routing slot differs from the loaded patch."
+                .to_owned()
+        }
+        PatchDiffState::Edited if matched_changes == 0 && !needle.is_empty() => format!(
+            "No changed route slots match the filter `{query}`; {total_changes} changed slots exist unfiltered."
+        ),
+        PatchDiffState::Edited if needle.is_empty() => format!(
+            "{total_changes} routing slots differ from the loaded patch, grouped by stable slot in ascending order. Reassignments are identified separately from depth, via and enablement changes."
+        ),
+        PatchDiffState::Edited => format!(
+            "{matched_changes} of {total_changes} changed routing slots match the filter `{query}`. Slot jump targets are stable while filtering."
+        ),
+    };
+    Ok(MatrixRouteDiffView {
+        state,
+        total_changes,
+        matched_changes,
+        rows,
+        query: query.to_owned(),
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
+
 fn rate_patterns_semantically_equal(
     loaded: Option<&serde_json::Value>,
     draft: Option<&serde_json::Value>,
