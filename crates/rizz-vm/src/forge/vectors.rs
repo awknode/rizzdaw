@@ -13777,6 +13777,104 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for vowel parameter presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VowelVectorReport {
+    pub case_count: usize,
+    pub endpoints_exact: bool,
+    pub interior_vowels_exact: bool,
+    pub blend_exact: bool,
+    pub fine_adjustment_exact: bool,
+    pub cancellation_restores: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_exact: String,
+    pub sample_blend: String,
+}
+
+/// Validate vowel parameter presentation exact across the canonical range:
+/// both endpoints land exactly on the first and last table vowels, interior
+/// quarter positions land exactly on interior vowels, blends are exact,
+/// fine adjustment preserves exactness and cancellation restores.
+pub fn validate_vowel_vectors(target: Target) -> Result<VowelVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::filter::filter_vowel_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    let at = |value: f64| -> Result<super::filter::FilterVowelView, String> {
+        let mut case = Draft::new(target, opening())?;
+        case.set_plain("filter1.vowel", value)?;
+        filter_vowel_view(&case, 1, bounds)
+    };
+
+    // Endpoints: 0.0 exactly hod, 1.0 exactly who'd with zero blend.
+    let first = at(0.)?;
+    let last = at(1.)?;
+    let endpoints_exact = first.exact_vowel
+        && first.base_name == "hod"
+        && first.vowel == 0.
+        && last.exact_vowel
+        && last.base_name == "who'd"
+        && last.blend == 0.
+        && last.position == 4.
+        && last.vowel == 1.;
+
+    // Interior quarter positions: 0.25/0.5/0.75 land exactly on
+    // head/heed/hawed.
+    let quarter = at(0.25)?;
+    let half = at(0.5)?;
+    let three_quarter = at(0.75)?;
+    let interior_vowels_exact = quarter.exact_vowel
+        && quarter.base_name == "head"
+        && half.exact_vowel
+        && half.base_name == "heed"
+        && three_quarter.exact_vowel
+        && three_quarter.base_name == "hawed";
+
+    // Exact blend between vowels: 0.125 → position 0.5, blend exactly 0.5
+    // from hod toward head.
+    let blend_case = at(0.125)?;
+    let blend_exact = !blend_case.exact_vowel
+        && blend_case.base_name == "hod"
+        && blend_case.next_name == "head"
+        && blend_case.blend == 0.5;
+
+    // Fine adjustment exactness: the finest representable step above a
+    // quarter position still reports its exact blend, never rounded onto
+    // the vowel.
+    let fine = at(0.25 + f64::EPSILON)?;
+    let fine_adjustment_exact = !fine.exact_vowel && fine.blend > 0. && fine.base_name == "head";
+
+    // Cancellation: editing then cancelling restores the exact implicit
+    // presentation and patch.
+    let mut cancel = Draft::new(target, opening())?;
+    cancel.set_plain("filter1.vowel", 0.4)?;
+    cancel.cancel();
+    let implicit = filter_vowel_view(&draft, 1, bounds)?;
+    let cancellation_restores =
+        filter_vowel_view(&cancel, 1, bounds)? == implicit && cancel.patch() == draft.patch();
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(VowelVectorReport {
+        case_count: 9,
+        endpoints_exact,
+        interior_vowels_exact,
+        blend_exact,
+        fine_adjustment_exact,
+        cancellation_restores,
+        views_nonmutating,
+        contract: "present the vowel morph exactly across the canonical range: endpoints land exactly on the first and last table vowels, quarter positions land exactly on interior vowels, blends and fine adjustment are exact, cancellation restores the baseline, and inspection never mutates",
+        sample_exact: half.text.clone(),
+        sample_blend: blend_case.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for cascade and negative-feedback readout.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CascadeVectorReport {

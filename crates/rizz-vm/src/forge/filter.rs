@@ -2813,3 +2813,91 @@ pub fn filter_cascade_view(
         bounds,
     })
 }
+
+/// Host-neutral vowel formant presentation for one filter.
+///
+/// Canonical engine semantics: the vowel wire sweeps the Peterson & Barney
+/// five-vowel table exactly — position 4 × vowel indexes the table with
+/// linear interpolation, so 0.0 is exactly the first vowel, 1.0 exactly the
+/// last, and 0.25/0.5/0.75 exactly the interior vowels. The interpolation
+/// order is hod, head, heed, hawed, who'd (canonical fixed table order); the
+/// presentation names the active pair and exact blend without approximation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterVowelView {
+    pub filter: usize,
+    /// Exact physical vowel value 0..=1.
+    pub vowel: f64,
+    /// Table position 4 × vowel, exact f64.
+    pub position: f64,
+    /// Base vowel index as the engine computes it: `min(3)` clamp applied.
+    pub base_index: usize,
+    pub base_name: &'static str,
+    pub next_name: &'static str,
+    /// Exact blend toward the next vowel; zero at exact vowel positions.
+    pub blend: f64,
+    /// True when the value lands exactly on a table vowel.
+    pub exact_vowel: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Canonical fixed vowel table order (Peterson & Barney men).
+pub const VOWEL_NAMES: [&str; 5] = ["hod", "head", "heed", "hawed", "who'd"];
+
+/// Read-only vowel presentation exact across the canonical range.
+pub fn filter_vowel_view(
+    draft: &Draft,
+    filter: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<FilterVowelView, String> {
+    if !(1..=2).contains(&filter) {
+        return Err("Forge vowel view missing filter".into());
+    }
+    let key = format!("filter{filter}.vowel");
+    let control = super::control::ScalarControl::bind(draft, &key)
+        .ok_or("Forge vowel view missing control")?;
+    let vowel = control.plain().ok_or("Forge vowel missing conversion")?;
+    // Canonical engine interpolation, f64-exact mirror of the f32 DSP table
+    // lookup: position 4 × vowel, base index min(3), blend = position − base.
+    let position = 4. * vowel;
+    let raw_base = (position as usize).min(3);
+    let raw_blend = position - raw_base as f64;
+    // Blend exactly 1.0 interpolates fully onto the next vowel — linear
+    // interpolation at 1.0 is bit-exact the next vowel's formants — so the
+    // presentation normalizes it onto that vowel with zero blend (this is
+    // how the endpoint 1.0 lands exactly on who'd).
+    let (base_index, blend) = if raw_blend == 1.0 {
+        (raw_base + 1, 0.)
+    } else {
+        (raw_base, raw_blend)
+    };
+    let exact_vowel = blend == 0.;
+    let base_name = VOWEL_NAMES[base_index];
+    let next_name = VOWEL_NAMES[(base_index + 1).min(4)];
+    let text = if exact_vowel {
+        format!("filter{filter} vowel · {vowel} · exactly {base_name}")
+    } else {
+        format!("filter{filter} vowel · {vowel} · {base_name} → {next_name} blend {blend}")
+    };
+    let accessibility_text = if exact_vowel {
+        format!("Filter {filter} vowel is exactly {base_name} at canonical value {vowel}.")
+    } else {
+        format!(
+            "Filter {filter} vowel morphs from {base_name} toward {next_name} with exact blend {blend} at canonical value {vowel}."
+        )
+    };
+    Ok(FilterVowelView {
+        filter,
+        vowel,
+        position,
+        base_index,
+        base_name,
+        next_name,
+        blend,
+        exact_vowel,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

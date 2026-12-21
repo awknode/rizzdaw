@@ -4005,6 +4005,30 @@ fn cascade_active_only_in_svf_modes_and_negative_only_in_comb() {
 }
 
 #[test]
+fn vowel_endpoints_and_quarters_land_exactly() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::filter::filter_vowel_view;
+    let at = |value: f64| {
+        let mut case = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+        case.set_plain("filter1.vowel", value).expect("set");
+        filter_vowel_view(&case, 1, LogicalRect::default()).expect("view")
+    };
+    let first = at(0.);
+    assert!(first.exact_vowel);
+    assert_eq!(first.base_name, "hod");
+    let last = at(1.);
+    assert!(last.exact_vowel);
+    assert_eq!(last.base_name, "who'd");
+    assert_eq!(last.blend, 0.);
+    let half = at(0.5);
+    assert!(half.exact_vowel);
+    assert_eq!(half.base_name, "heed");
+    let blend = at(0.125);
+    assert!(!blend.exact_vowel);
+    assert_eq!(blend.blend, 0.5);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

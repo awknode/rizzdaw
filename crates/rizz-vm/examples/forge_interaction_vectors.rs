@@ -331,6 +331,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let vowel = match vectors::validate_vowel_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -469,6 +476,7 @@ fn main() {
             "unison": unison,
             "velocity_routing": velocity_routing,
             "cascade": cascade,
+            "vowel": vowel,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
