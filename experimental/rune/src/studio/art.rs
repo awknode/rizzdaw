@@ -1116,12 +1116,14 @@ impl Palette {
                     tx.instant();
                     return true;
                 }
-                // Rune can report cmd together with physical Ctrl. Intercept
-                // before Edit's nudge handling, including a blocked seek.
-                if matches!(ev.key, rune::Key::Left | rune::Key::Right)
+                // Rune can report cmd together with physical Ctrl. Never
+                // let a shortcut intended for Notes move an arrangement
+                // clip after focus changes, even on a repeated key-down.
+                if matches!(ev.key, rune::Key::Left | rune::Key::Right | rune::Key::Up | rune::Key::Down)
                     && (ev.mods.ctrl || ev.mods.cmd || ev.mods.logo)
                 {
-                    if ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && !ev.mods.logo {
+                    if matches!(ev.key, rune::Key::Left | rune::Key::Right)
+                        && ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && !ev.mods.logo {
                         seek_edge(s, ev.key == rune::Key::Right, tx);
                         return true;
                     }
@@ -3119,6 +3121,78 @@ mod tests {
             (1100., 620.),
             Env::new(true, 1.),
         ))
+    }
+
+    #[test]
+    fn arrangement_clip_edges_modified_vertical_arrows_never_select_or_move() -> anyhow::Result<()>
+    {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let send = |rt: &mut Runtime<Studio>, key, mods| {
+            let event = KeyEvent { key, mods };
+            rt.key(event.clone());
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+        };
+        for page in [super::super::Page::Arrange, super::super::Page::Edit] {
+            rt.update(|s, tx| {
+                s.switch(page);
+                s.select_clip(0, 0);
+                tx.focus("arrangement", true);
+            });
+            rt.frame(0.016);
+            let doc = rt.state.song.doc().clone();
+            let revision = rt.state.song.ctl.document_revision();
+            let depth = rt.state.song.ctl.undo_stack().undo_len();
+            let position = rt.state.position;
+            for (ctrl, cmd, logo) in [
+                (true, true, false),
+                (true, false, false),
+                (false, true, true),
+                (false, true, false),
+            ] {
+                for shift in [true, false] {
+                    for key in [Key::Down, Key::Up] {
+                        send(
+                            &mut rt,
+                            key,
+                            rune::Mods {
+                                ctrl,
+                                cmd,
+                                logo,
+                                shift,
+                                ..Default::default()
+                            },
+                        );
+                        assert_eq!((rt.state.track, rt.state.clip), (0, 0));
+                        assert_eq!(rt.state.position, position);
+                        assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+                        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+                        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+                    }
+                }
+            }
+            // Prove the same focused surface actually receives the arrow.
+            let plain = KeyEvent {
+                key: Key::Down,
+                mods: Default::default(),
+            };
+            rt.key(plain.clone());
+            rt.key_up(plain);
+            rt.frame(0.016);
+            assert_eq!(rt.state.track, 1, "{}", rt.state.notice);
+            if rt.state.page == super::super::Page::Edit {
+                assert_eq!(
+                    rt.state.selected().unwrap().id(),
+                    doc.tracks()[0].clips()[0].id()
+                );
+                assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+                assert!(rt.state.song.ctl.undo()?);
+            }
+            assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+        }
+        Ok(())
     }
 
     #[test]
