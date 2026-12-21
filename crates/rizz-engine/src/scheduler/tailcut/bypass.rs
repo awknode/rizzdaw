@@ -172,7 +172,7 @@ fn tailcut_key_delay_moves_between_source_and_insert_at_fixed_latency() {
     }
 }
 
-fn replace_late_key(old: &mut Fixture, running: bool) -> Fixture {
+fn replace_key(old: &mut Fixture, running: bool, late: bool) -> Fixture {
     let mut tracks = old.doc.tracks().to_vec();
     let media = tracks[3].clips()[0].media();
     let limiter = || super::super::super::device(BuiltinKind::Limiter);
@@ -182,7 +182,11 @@ fn replace_late_key(old: &mut Fixture, running: bool) -> Fixture {
         )])
         .with_volume_db(rizz_core::Db::new(crate::plan::VOLUME_FLOOR_DB).unwrap())
         .unwrap()
-        .with_devices(vec![limiter(), limiter()]);
+        .with_devices(if late {
+            vec![limiter(), limiter()]
+        } else {
+            vec![]
+        });
     let mut route = Patch::read(&tracks[0]).unwrap();
     route.device_keys[0].source = source.id();
     tracks.push(Arc::new(source));
@@ -193,6 +197,65 @@ fn replace_late_key(old: &mut Fixture, running: bool) -> Fixture {
     Fixture {
         doc: old.doc.clone().with_tracks(tracks),
         pcm: old.pcm.clone(),
+    }
+}
+
+#[test]
+fn tailcut_key_reorder_tracks_identity_across_equal_and_changed_render_ranks() {
+    assert!(alloc_guard::is_installed());
+    for (late, arrival) in [(false, 128), (true, 256)] {
+        let mut original = marked(true, Tap::PreFader, late, 0);
+        let replacement = replace_key(&mut original, true, late);
+        let old_key = original.doc.tracks()[3].id();
+        let twin = original.doc.tracks()[4].id();
+        let before = original.plan(BLOCK);
+        assert!(before.report().is_clean(), "{:?}", before.report());
+        let old_rank = before.find_track(old_key).unwrap();
+        let frames = CUT + arrival + 256 + TAIL;
+        let swap = KEY + arrival + DISABLE;
+        let heard = swap + 256;
+        let oracle = |start| {
+            marked(false, Tap::PreFader, late, start)
+                .oracle(BLOCK)
+                .render(frames)
+        };
+        let hot = oracle(0);
+        let dry = oracle(300);
+        // The early key has 128 queued frames owned by the insert; they
+        // cannot follow a different ID. The late twin already owns the
+        // complete history in its two independent upstream limiters.
+        let wait = if late { 0 } else { 128 };
+        let cold = oracle(DISABLE + wait);
+        assert_eq!(cold.1[heard..heard + wait], dry.1[heard..heard + wait]);
+        assert!(cold.1[heard + wait] < dry.1[heard + wait]);
+        assert!(hot.1[heard] < cold.1[heard] * 0.6);
+        for (score, key) in [(&original, old_key), (&replacement, twin)] {
+            let mut tracks = score.doc.tracks().to_vec();
+            tracks.swap(3, 4);
+            let reordered = Fixture {
+                doc: score.doc.clone().with_tracks(tracks),
+                pcm: score.pcm.clone(),
+            };
+            let after = reordered.plan(BLOCK);
+            assert!(after.report().is_clean(), "{:?}", after.report());
+            assert_eq!(after.output_latency(), arrival + 256);
+            // Prove the two adversaries really exist in compiled order:
+            // the same ID moved, or a new ID inherited the old index.
+            assert_eq!(after.find_track(key).unwrap() == old_rank, key == twin);
+            let mut expected = hot.clone();
+            if key == twin {
+                expected.1[heard..].copy_from_slice(&cold.1[heard..]);
+            }
+            for sizes in [&[BLOCK][..], &[1, 193, 7, 127][..]] {
+                let mut a = Drain::new(&original, &before, CUT as i64, TAIL).unwrap();
+                let mut b = Drain::new(&reordered, &after, CUT as i64, TAIL).unwrap();
+                let mut out = [vec![0.; frames], vec![0.; frames]];
+                append(&mut a, swap, &mut out, sizes);
+                exchange(&mut a, &mut b);
+                append(&mut b, frames, &mut out, sizes);
+                exact(&out[0], &out[1], &expected);
+            }
+        }
     }
 }
 
@@ -216,7 +279,7 @@ fn tailcut_key_source_preserves_program_while_replacing_late_detector() {
     assert!(dry.1[heard..heard + 128].iter().all(|&v| v > 0.01));
     for running in [false, true] {
         let mut old = marked(true, Tap::PreFader, true, 0);
-        let next = replace_late_key(&mut old, running);
+        let next = replace_key(&mut old, running, true);
         let before = old.plan(BLOCK);
         let after = next.plan(BLOCK);
         for plan in [&before, &after] {
@@ -270,7 +333,7 @@ fn tailcut_key_source_exchange_during_bypass_preserves_both_program_planes() {
     let b = attack + RESUME + 256;
     for running in [false, true] {
         let mut first = stereo(true, 0);
-        let last = replace_late_key(&mut first, running);
+        let last = replace_key(&mut first, running, true);
         let off = bypassed(&first);
         let switched = bypassed(&last);
         let plans = [&first, &off, &switched, &last].map(|score| score.plan(BLOCK));
