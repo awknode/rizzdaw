@@ -317,6 +317,15 @@ traffic exceeds bounded adapter capacity, the conservative end-of-block panic
 path prevents stuck voices while host-only in-range event semantics remain
 unchanged.
 
+The Output page also paints cumulative dropped-event diagnostics polled
+outside the audio callback: unread host-input overflow, bounded adapter-queue
+overflow, live-conversion overflow and their total. The audio lane records
+only atomic increments; editor polling uses a lock-free revision and never
+takes the render lock. These counters are diagnostic instance telemetry rather
+than patch, undo, preset or host automation state, survive render-generation
+replacement, and do not change the fixed event, control, live or automation
+queue capacities.
+
 Compare is one bounded atomic sequence at the canonical selected key: soft
 velocity 48, exact note-off, a short silence gap, hard velocity 104 and exact
 note-off. The adapter owns that sample-rate-scaled bounded timing inside

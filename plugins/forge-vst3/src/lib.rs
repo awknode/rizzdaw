@@ -130,6 +130,64 @@ fn wide(s: &str) -> String128 {
     wide_array(s)
 }
 
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EventDropSnapshot {
+    pub total: u64,
+    pub host_input: u64,
+    pub adapter_queue: u64,
+    pub live_queue: u64,
+}
+
+/// Cumulative bounded-event diagnostic counters. The audio lane performs only
+/// atomic increments; editor polling reads snapshots off the audio callback.
+pub(crate) struct EventDropTelemetry {
+    total: AtomicU64,
+    host_input: AtomicU64,
+    adapter_queue: AtomicU64,
+    live_queue: AtomicU64,
+    revision: AtomicU64,
+}
+
+impl EventDropTelemetry {
+    fn new() -> Self {
+        Self {
+            total: AtomicU64::new(0),
+            host_input: AtomicU64::new(0),
+            adapter_queue: AtomicU64::new(0),
+            live_queue: AtomicU64::new(0),
+            revision: AtomicU64::new(0),
+        }
+    }
+
+    fn record(&self, host_input: u64, adapter_queue: u64, live_queue: u64) {
+        let dropped = host_input
+            .saturating_add(adapter_queue)
+            .saturating_add(live_queue);
+        if dropped == 0 {
+            return;
+        }
+        self.host_input.fetch_add(host_input, SeqCst);
+        self.adapter_queue.fetch_add(adapter_queue, SeqCst);
+        self.live_queue.fetch_add(live_queue, SeqCst);
+        self.total.fetch_add(dropped, SeqCst);
+        self.revision.fetch_add(1, SeqCst);
+    }
+
+    pub(crate) fn snapshot(&self) -> EventDropSnapshot {
+        EventDropSnapshot {
+            total: self.total.load(SeqCst),
+            host_input: self.host_input.load(SeqCst),
+            adapter_queue: self.adapter_queue.load(SeqCst),
+            live_queue: self.live_queue.load(SeqCst),
+        }
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.load(SeqCst)
+    }
+}
+
 struct Plugin {
     // Control data is mutable only off the audio callback. The mutex is never
     // taken by `process`. It serializes patch preparation with host-visible
@@ -189,6 +247,9 @@ struct Plugin {
     host_project_tick: Arc<AtomicI64>,
     host_project_tick_state: Arc<AtomicU64>,
     host_tempo_revision: Arc<AtomicU64>,
+    // Lock-free cumulative bounded-event diagnostic counters. Audio records
+    // only atomic increments; the editor polls and paints them off-callback.
+    event_drop_telemetry: Arc<EventDropTelemetry>,
     // Lock-free measured-output channel. Audio publishes block peaks only;
     // the control-side program worker owns the single per-instance meter.
     output_peak_feed: OutputPeakFeed,
@@ -887,6 +948,7 @@ impl Plugin {
         let host_project_tick = Arc::new(AtomicI64::new(0));
         let host_project_tick_state = Arc::new(AtomicU64::new(HOST_PROJECT_TICK_UNAVAILABLE));
         let host_tempo_revision = Arc::new(AtomicU64::new(0));
+        let event_drop_telemetry = Arc::new(EventDropTelemetry::new());
         let output_peak_feed = OutputPeakFeed::new();
         let output_peak_meter = Arc::new(Mutex::new(OutputPeakMeter::default()));
         let output_peak_revision = Arc::new(AtomicU64::new(0));
@@ -945,6 +1007,7 @@ impl Plugin {
             host_project_tick,
             host_project_tick_state,
             host_tempo_revision,
+            event_drop_telemetry,
             output_peak_feed,
             output_peak_meter,
             output_peak_revision,

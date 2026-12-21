@@ -888,6 +888,7 @@ struct EditorViewState {
     output_peak_reset_bounds: LogicalRect,
     output_peak_revision: u64,
     state_diagnostic_revision: u64,
+    event_drop_revision: u64,
     peak_reset_key_consumed: Option<ConsumedKey>,
     audition_page_bounds: LogicalRect,
     audition_touch: AuditionTouch,
@@ -1062,6 +1063,7 @@ pub(crate) struct EditorView {
     host_project_tick: Arc<AtomicI64>,
     host_project_tick_state: Arc<AtomicU64>,
     host_tempo_revision: Arc<AtomicU64>,
+    event_drop_telemetry: Arc<EventDropTelemetry>,
     output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
     output_peak_revision: Arc<AtomicU64>,
     state_diagnostic: Arc<Mutex<Option<String>>>,
@@ -1100,6 +1102,7 @@ struct PaintedVisualScene {
     output_peak_reset_bounds: LogicalRect,
     output_peak_revision: u64,
     state_diagnostic_revision: u64,
+    event_drop_revision: u64,
     host_tempo_revision: u64,
     audition_page_bounds: LogicalRect,
     audition_bounds: [LogicalRect; AUDITION_SURFACE_COUNT],
@@ -1827,6 +1830,13 @@ fn output_peak_host_status_text(status: PeakIndicatorStatus, shared_status_text:
     }
 }
 
+fn event_drop_status_text(snapshot: EventDropSnapshot) -> String {
+    format!(
+        "host input {} · adapter queue {} · live queue {} · total {}",
+        snapshot.host_input, snapshot.adapter_queue, snapshot.live_queue, snapshot.total
+    )
+}
+
 fn clipping_hold_color(state: ClippingHoldState) -> u32 {
     match state {
         ClippingHoldState::Unavailable => 0x0072_7f89,
@@ -1998,6 +2008,7 @@ impl EditorView {
         host_project_tick: Arc<AtomicI64>,
         host_project_tick_state: Arc<AtomicU64>,
         host_tempo_revision: Arc<AtomicU64>,
+        event_drop_telemetry: Arc<EventDropTelemetry>,
         output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
         output_peak_revision: Arc<AtomicU64>,
         state_diagnostic: Arc<Mutex<Option<String>>>,
@@ -2011,6 +2022,7 @@ impl EditorView {
             host_project_tick,
             host_project_tick_state,
             host_tempo_revision,
+            event_drop_telemetry,
             output_peak_meter,
             output_peak_revision,
             state_diagnostic,
@@ -2067,6 +2079,7 @@ impl EditorView {
                 output_peak_reset_bounds: LogicalRect::new(0., 0., 0., 0.),
                 output_peak_revision: 0,
                 state_diagnostic_revision: 0,
+                event_drop_revision: 0,
                 peak_reset_key_consumed: None,
                 audition_page_bounds: LogicalRect::new(0., 0., 0., 0.),
                 audition_touch: AuditionTouch::default(),
@@ -9392,7 +9405,9 @@ impl EditorView {
         // the opposite order could acknowledge a newer revision with older pixels.
         let output_peak_revision = self.output_peak_revision.load(SeqCst);
         let state_diagnostic_revision = self.state_diagnostic_revision.load(SeqCst);
+        let event_drop_revision = self.event_drop_telemetry.revision();
         let host_tempo_revision = self.host_tempo_revision.load(SeqCst);
+        let event_drops = self.event_drop_telemetry.snapshot();
         let output_peak_meter = *self.output_peak_meter.lock().unwrap();
         let state_diagnostic = self.state_diagnostic.lock().unwrap().clone();
         let (
@@ -10756,6 +10771,41 @@ impl EditorView {
                 },
                 &mut output_peak_reset_bounds,
             );
+            let drop_panel_height = 54.;
+            let drop_y = origin.y + peak_height + PEAK_SECTION_SPACING;
+            if drop_y + drop_panel_height <= FACTORY_CHROME_HEIGHT + surface_height {
+                let panel = LogicalRect::new(origin.x, drop_y, peak_width, drop_panel_height);
+                push_logical_fill_rect(&mut commands, panel, 0x0017_2027, scale);
+                Self::push_rect_outline(&mut commands, panel, 0x0039_434e, scale);
+                push_left_text(
+                    &mut commands,
+                    "EVENT DROP COUNTERS",
+                    LogicalPoint::new(panel.x + 10., panel.y + 5.),
+                    8.5,
+                    0x0089_d7c4,
+                    scale,
+                );
+                push_left_text(
+                    &mut commands,
+                    &clipped_text(&event_drop_status_text(event_drops), panel.width - 20., 8.5),
+                    LogicalPoint::new(panel.x + 10., panel.y + 22.),
+                    8.5,
+                    if event_drops.total == 0 {
+                        0x0072_7f89
+                    } else {
+                        0x00d7_a24a
+                    },
+                    scale,
+                );
+                push_left_text(
+                    &mut commands,
+                    "cumulative instance diagnostics · bounded queue capacities unchanged",
+                    LogicalPoint::new(panel.x + 10., panel.y + 38.),
+                    7.5,
+                    0x0072_7f89,
+                    scale,
+                );
+            }
         }
         if compare_entry_enabled && compare_x >= 4. {
             compare_entry_bounds = LogicalRect::new(compare_x, 4., compare_width, 22.);
@@ -11035,6 +11085,7 @@ impl EditorView {
             output_peak_reset_bounds,
             output_peak_revision,
             state_diagnostic_revision,
+            event_drop_revision,
             host_tempo_revision,
             audition_page_bounds,
             audition_bounds,
@@ -11259,6 +11310,7 @@ impl EditorView {
         state.output_peak_reset_bounds = scene.output_peak_reset_bounds;
         state.output_peak_revision = scene.output_peak_revision;
         state.state_diagnostic_revision = scene.state_diagnostic_revision;
+        state.event_drop_revision = scene.event_drop_revision;
         state.audition_page_bounds = scene.audition_page_bounds;
         state.audition_bounds = scene.audition_bounds;
         state.keybed_control_bounds = scene.keybed_control_bounds;
@@ -11481,11 +11533,13 @@ impl EditorView {
         };
         let output_peak_revision = self.output_peak_revision.load(SeqCst);
         let state_diagnostic_revision = self.state_diagnostic_revision.load(SeqCst);
+        let event_drop_revision = self.event_drop_telemetry.revision();
         let host_tempo_revision = self.host_tempo_revision.load(SeqCst);
         let refresh = {
             let state = self.state.lock().unwrap();
             state.output_peak_revision != output_peak_revision
                 || state.state_diagnostic_revision != state_diagnostic_revision
+                || state.event_drop_revision != event_drop_revision
                 || state.last_visual_host_tempo_revision != host_tempo_revision
                 || state.last_visual_structural_sequence != structural_sequence
                 || visual_states

@@ -483,6 +483,7 @@ impl IEditControllerTrait for Plugin {
             self.host_project_tick.clone(),
             self.host_project_tick_state.clone(),
             self.host_tempo_revision.clone(),
+            self.event_drop_telemetry.clone(),
             self.output_peak_meter.clone(),
             self.output_peak_revision.clone(),
             self.state_diagnostic.clone(),

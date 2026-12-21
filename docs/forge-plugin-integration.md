@@ -202,6 +202,14 @@ Current implementation rules:
   panic triggers at the final frame without callback allocation, verifies
   replacement adoption plus next-attack recovery, and leaves a simultaneous
   peer bit-identical to the shared runtime;
+- dropped-event diagnostics are cumulative instance telemetry, not render or
+  patch state. The audio lane records only atomic increments for unread
+  host-input overflow, bounded adapter-queue overflow and live-conversion
+  overflow; the editor polls that lock-free revision outside the audio
+  callback and paints the per-category plus total counters on the Output
+  page. The counters survive generation replacement and the fixed queue
+  capacities remain 256 adapter events, 387 control events, 673 live events
+  and 128 automation points per lane;
 - event-to-lane conversion uses fixed arrays and bounded scans;
 - `ForgeNode` resources are constructed in `setupProcessing`, state restore,
   controller preset selection or the bounded queue-only program worker, never

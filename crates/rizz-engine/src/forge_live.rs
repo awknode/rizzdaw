@@ -454,6 +454,8 @@ pub struct RenderState {
     pub panic_level: bool,
     pub frame: i64,
     pub dropped_events: u64,
+    pub dropped_adapter_events: u64,
+    pub dropped_live_events: u64,
     pub reset_generation: u64,
 }
 
@@ -503,6 +505,8 @@ impl RenderState {
             panic_level: false,
             frame: 0,
             dropped_events: 0,
+            dropped_adapter_events: 0,
+            dropped_live_events: 0,
             reset_generation: 0,
         }
     }
@@ -883,6 +887,7 @@ pub fn push_adapter(render: &mut RenderState, event: AdapterEvent) {
         render.adapter_events.push(event);
     } else {
         render.dropped_events += 1;
+        render.dropped_adapter_events += 1;
     }
 }
 
@@ -891,6 +896,7 @@ fn push_live(render: &mut RenderState, sample: u32, gate: LiveGate) {
         render.live_events.push(LiveEvent { sample, gate });
     } else {
         render.dropped_events += 1;
+        render.dropped_live_events += 1;
     }
 }
 
@@ -1349,7 +1355,35 @@ impl GenerationExchange {
 
 #[cfg(test)]
 mod tests {
-    use super::fill_live_positions;
+    use super::{
+        AdapterEvent, LiveGate, MAX_HOST_EVENTS, MAX_LIVE_EVENTS, RenderState, fill_live_positions,
+        push_adapter, push_live,
+    };
+
+    #[test]
+    fn drop_counters_split_adapter_and_live_overflow() {
+        let mut render = RenderState::new();
+        for index in 0..MAX_HOST_EVENTS {
+            push_adapter(
+                &mut render,
+                AdapterEvent::Panic {
+                    sample: index as u32,
+                },
+            );
+        }
+        push_adapter(&mut render, AdapterEvent::Panic { sample: 999 });
+        assert_eq!(render.dropped_adapter_events, 1);
+        assert_eq!(render.dropped_live_events, 0);
+        assert_eq!(render.dropped_events, 1);
+
+        for index in 0..MAX_LIVE_EVENTS {
+            push_live(&mut render, index as u32, LiveGate::Panic);
+        }
+        push_live(&mut render, 999, LiveGate::Panic);
+        assert_eq!(render.dropped_adapter_events, 1);
+        assert_eq!(render.dropped_live_events, 1);
+        assert_eq!(render.dropped_events, 2);
+    }
 
     #[test]
     fn live_positions_wrap_inside_one_block_without_a_gate_event() {

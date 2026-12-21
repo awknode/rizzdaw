@@ -45,9 +45,9 @@ unsafe fn parse_automation(
 }
 
 #[allow(clippy::unnecessary_cast)]
-unsafe fn collect_events(render: &mut RenderState, list: *mut IEventList, frames: i32) {
+unsafe fn collect_events(render: &mut RenderState, list: *mut IEventList, frames: i32) -> u64 {
     let Some(list) = (unsafe { ComRef::from_raw(list) }) else {
-        return;
+        return 0;
     };
     unsafe {
         // Editor audition playback is inserted before host collection so an
@@ -121,8 +121,9 @@ unsafe fn collect_events(render: &mut RenderState, list: *mut IEventList, frames
                 _ => {}
             }
         }
+        let input_dropped = if overflow { (count - limit) as u64 } else { 0 };
         if overflow {
-            render.dropped_events = render.dropped_events.saturating_add((count - limit) as u64);
+            render.dropped_events = render.dropped_events.saturating_add(input_dropped);
             push_adapter(
                 render,
                 AdapterEvent::Panic {
@@ -130,6 +131,7 @@ unsafe fn collect_events(render: &mut RenderState, list: *mut IEventList, frames
                 },
             );
         }
+        input_dropped
     }
 }
 
@@ -439,7 +441,16 @@ impl IAudioProcessorTrait for Plugin {
             // notional one-sample control block and retire them immediately;
             // there is no audio frame on which they could otherwise be redelivered.
             render.adapter_events.clear();
+            let adapter_dropped_before = render.dropped_adapter_events;
+            let live_dropped_before = render.dropped_live_events;
             render.merge_and_convert(1);
+            self.event_drop_telemetry.record(
+                0,
+                render
+                    .dropped_adapter_events
+                    .saturating_sub(adapter_dropped_before),
+                render.dropped_live_events.saturating_sub(live_dropped_before),
+            );
             render.apply_merged_live_events();
             render.finish_control_levels(0);
             return kResultOk;
@@ -480,18 +491,29 @@ impl IAudioProcessorTrait for Plugin {
             return kResultOk;
         }
         render.adapter_events.clear();
+        let adapter_dropped_before = render.dropped_adapter_events;
+        let live_dropped_before = render.dropped_live_events;
         let audition_pressure = self
             .audition_router
             .process_audio(render, frames, reset_generation);
         render.automation.pressure_override = audition_pressure.map(f64::from);
-        if self.events_in.load(Relaxed) {
-            unsafe { collect_events(render, data.inputEvents, frames) };
-        }
+        let host_input_dropped = if self.events_in.load(Relaxed) {
+            unsafe { collect_events(render, data.inputEvents, frames) }
+        } else {
+            0
+        };
         // Host event lists are expected to be ordered, but do not trust that
         // contract in the render path. The shared bounded ordering preserves
         // same-sample input order without allocation.
         render.sort_adapter_events();
         render.merge_and_convert(frames);
+        self.event_drop_telemetry.record(
+            host_input_dropped,
+            render
+                .dropped_adapter_events
+                .saturating_sub(adapter_dropped_before),
+            render.dropped_live_events.saturating_sub(live_dropped_before),
+        );
 
         let context = unsafe { data.processContext.as_ref() };
         let playing = context

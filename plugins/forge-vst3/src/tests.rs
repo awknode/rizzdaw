@@ -292,6 +292,7 @@ fn recording_editor(plugin: &ComWrapper<Plugin>) -> ComWrapper<editor::EditorVie
         plugin.host_project_tick.clone(),
         plugin.host_project_tick_state.clone(),
         plugin.host_tempo_revision.clone(),
+        plugin.event_drop_telemetry.clone(),
         plugin.output_peak_meter.clone(),
         plugin.output_peak_revision.clone(),
         plugin.state_diagnostic.clone(),
@@ -23528,6 +23529,85 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let event_drop = validate_event_drop_budget_contract();
+        assert!(
+            event_drop.initial_zero_visible_exact
+                && event_drop.polling_revision_exact
+                && event_drop.isolated_repaint_exact
+                && event_drop.host_input_counter_exact
+                && event_drop.adapter_queue_counter_exact
+                && event_drop.live_queue_counter_exact
+                && event_drop.painted_counter_exact
+                && event_drop.render_drop_counter_exact
+                && event_drop.overflow_audio_finite_exact
+                && event_drop.generation_swapped_exact
+                && event_drop.generation_persistent_exact
+                && event_drop.queue_capacities_unchanged_exact
+                && event_drop.reporting_nonmutating_exact
+                && event_drop.automation_ids_unchanged_exact
+                && event_drop.host_parameter_event_count == 0
+                && event_drop.overflow_allocation_count == 0,
+            "report event-drop budget case failed: {event_drop:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "dropped_event_counters_non_audio_editor_polling_host_contract",
+            "queue_item": "PL-BUDGET-80",
+            "input_f_pin": "c4399b3f339c0f1afb3e3800f036c222e4f2f160",
+            "shared_consumption": "adapter-local telemetry over existing shared bounded event queues; no Interface pin, reference UI tree, DSP implementation or queue-capacity change was consumed",
+            "initial_zero_visible_exact": event_drop.initial_zero_visible_exact,
+            "polling_revision_exact": event_drop.polling_revision_exact,
+            "isolated_repaint_exact": event_drop.isolated_repaint_exact,
+            "host_input_counter_exact": event_drop.host_input_counter_exact,
+            "adapter_queue_counter_exact": event_drop.adapter_queue_counter_exact,
+            "live_queue_counter_exact": event_drop.live_queue_counter_exact,
+            "painted_counter_exact": event_drop.painted_counter_exact,
+            "render_drop_counter_exact": event_drop.render_drop_counter_exact,
+            "overflow_audio_finite_exact": event_drop.overflow_audio_finite_exact,
+            "generation_swapped_exact": event_drop.generation_swapped_exact,
+            "generation_persistent_exact": event_drop.generation_persistent_exact,
+            "queue_capacities_unchanged_exact": event_drop.queue_capacities_unchanged_exact,
+            "reporting_nonmutating_exact": event_drop.reporting_nonmutating_exact,
+            "automation_ids_unchanged_exact": event_drop.automation_ids_unchanged_exact,
+            "input_event_count": event_drop.input_event_count,
+            "host_input_dropped": event_drop.host_input_dropped,
+            "adapter_queue_dropped": event_drop.adapter_queue_dropped,
+            "live_queue_dropped": event_drop.live_queue_dropped,
+            "total_dropped": event_drop.total_dropped,
+            "overflow_allocator_calls": event_drop.overflow_allocation_count,
+            "measured_host_parameter_event_count": event_drop.host_parameter_event_count,
+            "queue_capacities": {
+                "host_adapter_events": 256,
+                "control_events": 387,
+                "live_events": 673,
+                "automation_points_per_lane": 128
+            },
+            "fixtures": {
+                "initial": "a silent 64-frame block establishes an unchanged zero output measurement before opening the 1280×720 Output page, so peak polling cannot mask the event-drop repaint path",
+                "overflow": "257 same-sample unmatched note-off events arrive in one 512-frame host list; 255 fit beside the reserved end-of-block panic slot and exactly two unread host inputs are dropped",
+                "polling": "the last painted zero-counter frame is verified stale before one explicit non-audio visual-timer poll repaints host input 2, adapter queue 0, live queue 0 and total 2",
+                "generation": "a deliberate direct Rain Chain replacement is adopted at the next block boundary and cumulative instance counters remain unchanged"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the VST3 audio callback records cumulative atomic counters for unread host-input overflow, bounded adapter-queue overflow and live-conversion overflow without allocation, locks or changing any queue capacity; the editor polls the lock-free revision outside the audio callback, paints exact per-category and total counters on the Output page, preserves those counters across a generation replacement, emits no host automation gesture and preserves the append-only automation IDs",
+            "passed": event_drop.initial_zero_visible_exact
+                && event_drop.polling_revision_exact
+                && event_drop.isolated_repaint_exact
+                && event_drop.host_input_counter_exact
+                && event_drop.adapter_queue_counter_exact
+                && event_drop.live_queue_counter_exact
+                && event_drop.painted_counter_exact
+                && event_drop.render_drop_counter_exact
+                && event_drop.overflow_audio_finite_exact
+                && event_drop.generation_swapped_exact
+                && event_drop.generation_persistent_exact
+                && event_drop.queue_capacities_unchanged_exact
+                && event_drop.reporting_nonmutating_exact
+                && event_drop.automation_ids_unchanged_exact
+                && event_drop.host_parameter_event_count == 0
+                && event_drop.overflow_allocation_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let collapsed_focus = validate_collapsed_focus_contract();
         assert!(
             collapsed_focus.shared_focus_vector_exact
@@ -29330,6 +29410,31 @@ struct OutputPeakValidation {
     host_parameter_event_count: usize,
     measured_left_peak: f32,
     measured_right_peak: f32,
+}
+
+#[derive(Debug)]
+struct EventDropBudgetValidation {
+    initial_zero_visible_exact: bool,
+    polling_revision_exact: bool,
+    isolated_repaint_exact: bool,
+    host_input_counter_exact: bool,
+    adapter_queue_counter_exact: bool,
+    live_queue_counter_exact: bool,
+    painted_counter_exact: bool,
+    render_drop_counter_exact: bool,
+    overflow_audio_finite_exact: bool,
+    generation_swapped_exact: bool,
+    generation_persistent_exact: bool,
+    queue_capacities_unchanged_exact: bool,
+    reporting_nonmutating_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    input_event_count: usize,
+    host_input_dropped: u64,
+    adapter_queue_dropped: u64,
+    live_queue_dropped: u64,
+    total_dropped: u64,
+    overflow_allocation_count: u64,
 }
 
 #[derive(Debug)]
@@ -35419,6 +35524,160 @@ fn validate_output_peak_contract() -> OutputPeakValidation {
 #[cfg(not(target_os = "linux"))]
 fn validate_output_peak_contract() -> OutputPeakValidation {
     unreachable!("native output peak validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+fn validate_event_drop_budget_contract() -> EventDropBudgetValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        rig.recorder.0.borrow_mut().clear();
+        let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+
+        // Establish an unchanged zero peak measurement first. The overflow
+        // fixture below is also silent, so output-peak repainting cannot mask
+        // whether the event-drop revision itself is polled by the editor timer.
+        let _ = process(&rig.processor, null_mut(), 64);
+        wait_for_peak_meter(&rig.plugin, "initial silent measurement", |meter| {
+            meter
+                .current()
+                .is_some_and(|current| current.left_peak == 0. && current.right_peak == 0.)
+        });
+
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+        let page = view.test_output_peak_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page.x.round() as i32,
+            y: page.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let initial_zero_visible_exact = view.test_paint_has_text("EVENT DROP COUNTERS")
+            && view.test_paint_has_text(
+                "host input 0 · adapter queue 0 · live queue 0 · total 0",
+            );
+        let initial_drop_revision = rig.plugin.event_drop_telemetry.revision();
+        let output_peak_revision_before = rig.plugin.output_peak_revision.load(SeqCst);
+        let host_tempo_revision_before = rig.plugin.host_tempo_revision.load(SeqCst);
+
+        let input_event_count = MAX_HOST_EVENTS + 1;
+        let input: Vec<_> = (0..input_event_count)
+            .map(|index| note_off_id_channel(0, 62, index as i32, 1))
+            .collect();
+        let events = ComWrapper::new(Events(input)).to_com_ptr::<IEventList>().unwrap();
+        let mut left = [0.; 512];
+        let mut right = [0.; 512];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: 512,
+            numOutputs: 1,
+            outputs: &mut output,
+            inputEvents: events.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        let ((), overflow_allocation_count) = rizz_engine::alloc_guard::count_allocations(|| {
+            assert_eq!(rig.processor.process(&mut data), kResultOk);
+        });
+        let overflow_audio_finite_exact = left.iter().chain(right.iter()).all(|sample| {
+            sample.is_finite() && *sample == 0.
+        });
+        let expected_host_dropped = 2;
+        let snapshot = rig.plugin.event_drop_telemetry.snapshot();
+        let host_input_counter_exact = snapshot.host_input == expected_host_dropped;
+        let adapter_queue_counter_exact = snapshot.adapter_queue == 0;
+        let live_queue_counter_exact = snapshot.live_queue == 0;
+        let total_counter_exact = snapshot.total == expected_host_dropped;
+        let polling_revision_exact =
+            rig.plugin.event_drop_telemetry.revision() == initial_drop_revision + 1;
+        let render_drop_counter_exact = render_drop_count(&rig.plugin) == expected_host_dropped;
+        let isolated_repaint_exact = !view.test_paint_has_text("host input 2")
+            && rig.plugin.output_peak_revision.load(SeqCst) == output_peak_revision_before
+            && rig.plugin.host_tempo_revision.load(SeqCst) == host_tempo_revision_before;
+        view.test_process_visual_timer();
+        let painted_counter_exact = view.test_paint_has_text(
+            "host input 2 · adapter queue 0 · live queue 0 · total 2",
+        );
+        let reporting_nonmutating_exact =
+            rig.plugin.control.lock().unwrap().patch_json == patch_before;
+
+        let pre_swap_snapshot = snapshot;
+        let preset_selected = rig.plugin.select_factory_preset("Rain Chain");
+        let _ = process(&rig.processor, null_mut(), 64);
+        let post_swap_snapshot = rig.plugin.event_drop_telemetry.snapshot();
+        let generation_swapped_exact = preset_selected && rig.plugin.exchange.retired_count() == 1;
+        let generation_persistent_exact = post_swap_snapshot == pre_swap_snapshot;
+
+        let queue_capacities_unchanged_exact = MAX_HOST_EVENTS == 256
+            && rizz_engine::forge_live::MAX_CONTROL_EVENTS == 387
+            && rizz_engine::forge_live::MAX_LIVE_EVENTS == 673
+            && MAX_POINTS == 128;
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_unchanged_exact = PARAM_IDS == exact_automation_ids
+            && edit.getParameterCount() == PARAM_COUNT as i32;
+        let host_parameter_event_count = rig.recorder.0.borrow().len();
+        let validation = EventDropBudgetValidation {
+            initial_zero_visible_exact,
+            polling_revision_exact,
+            isolated_repaint_exact,
+            host_input_counter_exact,
+            adapter_queue_counter_exact,
+            live_queue_counter_exact,
+            painted_counter_exact: painted_counter_exact && total_counter_exact,
+            render_drop_counter_exact,
+            overflow_audio_finite_exact,
+            generation_swapped_exact,
+            generation_persistent_exact,
+            queue_capacities_unchanged_exact,
+            reporting_nonmutating_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            input_event_count,
+            host_input_dropped: snapshot.host_input,
+            adapter_queue_dropped: snapshot.adapter_queue,
+            live_queue_dropped: snapshot.live_queue,
+            total_dropped: snapshot.total,
+            overflow_allocation_count,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_event_drop_budget_contract() -> EventDropBudgetValidation {
+    unreachable!("native event-drop editor validation is Linux-only")
 }
 
 #[cfg(target_os = "linux")]
