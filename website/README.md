@@ -1,7 +1,7 @@
 # RizzDAW website
 
-The homepage introduces the upcoming Studio 0.9.2. The Paper Satellites lesson
-requires Studio. The available download is v0.9.0 Classic. `classic.html` keeps
+The homepage introduces Studio 0.9.2. The Paper Satellites lesson uses
+`studio.exe`. The download includes Classic as `rizzdaw.exe`. `classic.html` keeps
 the current feature catalog, eleven lessons, ten demos and six project packs.
 Everything is served locally. No analytics, external scripts or runtime service.
 
@@ -59,7 +59,7 @@ after verifying that no other project uses it.
 
 ## Updating downloads
 
-The site links directly to the official `v0.9.0` Windows x64 ZIP and
+The site links directly to the official `v0.9.2` Windows x64 ZIP and
 `SHA256SUMS.txt` on GitHub Releases. Linux users build from the tagged source.
 For a new version, verify the public ZIP against both the published checksum
 and the packaging evidence. Update `VERSION`, `PACKAGE_INFO`, platform links

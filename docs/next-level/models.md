@@ -98,7 +98,7 @@ when the goal is vague. Every Flash prompt contains, in this order:
    - aim for a diff under about 400 lines;
    - no new dependencies;
    - no edits to root files, `scripts/` or `rizz-core` contracts.
-   
+
    If the card can't be done within these limits, **stop and report**.
    Don't widen the scope.
 9. **The handoff format** from SPEC §10.5, including "CHECKS RUN" with

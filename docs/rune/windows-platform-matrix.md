@@ -1,6 +1,6 @@
 # Windows 11 platform verification matrix
 
-Verification checkout: `C:\Users\kyle\projects\rizzdaw-wt\rune-platform`,
+Verification checkout: `rune-platform`,
 branch `task/rune-platform`. Runtime verification covered the Studio source at
 `e4c5577` and the release/packaging scripts at `0658f85`; commit `555557e` is
 a test-only Windows path canonicalization fix. Evidence images are under
@@ -49,7 +49,7 @@ a test-only Windows path canonicalization fix. Evidence images are under
 
 ## Verification commands run
 
-From `C:\Users\kyle\projects\rizzdaw-wt\rune-platform` on 2026-12-14:
+From the verification checkout on 2026-12-14:
 
 ```bash
 cargo fmt --manifest-path experimental/rune/Cargo.toml -- --check

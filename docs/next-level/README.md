@@ -120,7 +120,7 @@ has had a human listening session.
    Forge is a new instrument, not a rewrite of Inspire. Every existing render
    oracle (Afterglow hash, the showcase PCM, the 0.8.3 parity fixtures) must
    still pass at the end of each milestone.
-   
+
    **The single exception is Q8** (portable math). It deliberately
    re-baselines Linux hashes once, so that Windows and Linux finally agree.
    It runs only after the owner approves the Q4 policy note, and the new

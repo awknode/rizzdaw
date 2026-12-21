@@ -1,17 +1,20 @@
-# RizzDAW
+# RizzDAW Studio 0.9.2
 
 **A free, open-source music workstation for Windows and Linux, written in Rust.** Record a take, draw a melody, build a rhythm and mix a song. The editor and command-line renderer share the same project model and audio engine.
 
-[Website](https://daw.rizz.click/) · [Download 0.9.0 for Windows](https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0) · [Listen to Gravity](https://daw.rizz.click/#listen) · [First song in Studio](https://daw.rizz.click/tutorial.html) · [Contribute](#contribute)
+**[Download RizzDAW 0.9.2 for Windows x64](https://github.com/mojomast/rizzdaw/releases/download/v0.9.2/rizzdaw-0.9.2-windows-x64.zip)** · [SHA-256](https://github.com/mojomast/rizzdaw/releases/download/v0.9.2/SHA256SUMS.txt) · [Release notes](https://github.com/mojomast/rizzdaw/releases/tag/v0.9.2)
 
-![Night Market in the upcoming RizzDAW Studio: nine tracks arranged over 28 bars, the Forge browser on the left and a mixer below the timeline](website/preview-092/shots/approved_night_market_arrangement_mix.png)
+[Website](https://daw.rizz.click/) · [Listen to Gravity](https://daw.rizz.click/#listen) · [First song in Studio](https://daw.rizz.click/tutorial.html) · [Build from source](#build-and-run) · [Contribute](#contribute)
 
-*Night Market · Studio 0.9.2 preview. Select any screenshot to see it at full size.*
+![Night Market in RizzDAW Studio: nine tracks arranged over 28 bars, the Forge browser on the left and a mixer below the timeline](website/preview-092/shots/approved_night_market_arrangement_mix.png)
+
+*Night Market · Rune Studio 0.9.2. Select any screenshot to see it at full size.*
 
 | Choose your starting point | What to open |
 | --- | --- |
-| **Available now · 0.9.0 Classic** | [Install the Windows ZIP](#install-090-classic) and run `rizzdaw.exe`. Try the [Night Market session](https://daw.rizz.click/night-market.html) or [make a beat](https://daw.rizz.click/make-a-beat.html). |
-| **Coming soon · Studio 0.9.2** | The screenshots and [Paper Satellites tutorial](https://daw.rizz.click/tutorial.html) use `studio.exe`. Studio and Forge aren't in the 0.9.0 download. [See release notes and upgrade guidance](https://daw.rizz.click/release.html). |
+| **Play a finished session** | [Install Studio](#install-studio-on-windows), launch `studio.exe` and choose **Enter Studio →** for Night Market. |
+| **Write your first track** | Select **Empty project** and follow [Paper Satellites](https://daw.rizz.click/tutorial.html). |
+| **Upgrade from 0.9.0** | [Move a project safely](https://daw.rizz.click/release.html#upgrade). The Classic editor is still available as `rizzdaw.exe`. |
 
 ## Make a song in Studio 0.9.2
 
@@ -40,14 +43,14 @@ Balance the channels with faders, pan, mute and solo. Add effects in **Devices**
 
 **Keep a restorable copy.** Use **Collect and save…** to put the project and its media together. Reopen the collection before moving it. If Studio offers a recovery snapshot, save it under a new name and compare it with your last manual save. When upgrading, keep the previous application and untouched projects, including earlier drum WAVs.
 
-## Install 0.9.0 Classic
+## Install Studio on Windows
 
-1. On Windows 10 or 11 x64, download the [portable ZIP](https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/rizzdaw-0.9.0-windows-x64.zip) and [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/SHA256SUMS.txt).
-2. Run `certutil -hashfile rizzdaw-0.9.0-windows-x64.zip SHA256` in PowerShell. Compare the entire hash and stop if it differs.
-3. Extract the **whole ZIP** to a writable folder. Launch `rizzdaw.exe` and keep `rizzdaw-cli.exe` beside it for export and plugin scanning. Start at low volume.
-4. Open `examples/night-market/Night Market.rizz.json`, press **Space** and save your own copy before editing.
+1. On Windows 10 or 11 x64, download [rizzdaw-0.9.2-windows-x64.zip](https://github.com/mojomast/rizzdaw/releases/download/v0.9.2/rizzdaw-0.9.2-windows-x64.zip) and [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.9.2/SHA256SUMS.txt).
+2. Run `Get-FileHash .\rizzdaw-0.9.2-windows-x64.zip -Algorithm SHA256` in PowerShell. Compare the full digest with the downloaded checksum and stop if it differs.
+3. Extract the **whole ZIP** to a new writable folder. Launch **`studio.exe`**. Keep the examples, `rizzdaw.exe` and `rizzdaw-cli.exe` beside it.
+4. Start at low volume. Check the output in Settings. On Welcome choose **Enter Studio →** and press **Space** to play. To open the demo manually, choose `examples/night-market/Night Market.rizz.json`. Save a copy before editing.
 
-Explore the [Classic production guide](docs/flow.md), [plugin workflow](docs/flow-plugins.md), [recording tools](docs/compose.md) and [0.9.0 release notes](https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0).
+Prefer the Classic editor? See the [Classic production guide](docs/flow.md), [plugin workflow](docs/flow-plugins.md) and [recording tools](docs/compose.md).
 
 ## Work from the command line
 
@@ -65,21 +68,13 @@ cargo run --locked -p rizzdaw-cli -- render examples/afterglow/Afterglow.rizz.js
 
 Install [Git](https://git-scm.com/) and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1. On Windows, install Visual Studio 2022 Build Tools with **Desktop development with C++** and the Windows SDK. Use x64 Developer PowerShell. On Linux, see the [ALSA, display and GPU prerequisites](docs/linux-development.md).
 
-**Classic 0.9.0** is available today:
+Check out the [0.9.2 release source](https://github.com/mojomast/rizzdaw/tree/v0.9.2). Studio uses a separate Cargo workspace:
 
 ```sh
 git clone https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
-git switch --detach v0.9.0
-cargo build --locked --release -p rizzdaw -p rizzdaw-cli
-cargo run --locked --release -p rizzdaw
-```
-
-**Studio 0.9.2** uses a separate Cargo workspace. Once `v0.9.2` is published, run these commands from a clean checkout at the repository root:
-
-```sh
-git fetch origin tag v0.9.2
 git switch --detach v0.9.2
+cargo build --locked --release -p rizzdaw-cli
 cargo build --locked --release --manifest-path experimental/rune/Cargo.toml --bin studio
 cargo run --locked --release --manifest-path experimental/rune/Cargo.toml --bin studio
 ```

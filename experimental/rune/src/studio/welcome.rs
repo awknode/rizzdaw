@@ -2388,7 +2388,7 @@ mod tests {
         // elided off the end of a single line.
         let long = concat!(
             "New project: cannot create the project home ",
-            "C:\\Users\\kyle\\Documents\\RizzDAW Projects: ",
+            "C:\\Users\\user\\Documents\\RizzDAW Projects: ",
             "Cannot create a file when that file already exists. (os error 183) ",
             "- free the path or fix its permissions, then try again"
         );

@@ -39,7 +39,7 @@ synthesizer built for bass music, and good for everything else too.
      on the audio thread. Decide between precomputing chase state off-thread
      at plan install, starting chased voices at a documented
      reduced-fidelity state, or both.
-   
+
    State the audible difference, if any, and test it.
 3. **The parameter registry.** Every Forge parameter gets a stable key
    (`osc1.pos`, `filter1.cutoff`, `lfo2.rate`, `lfo2.sync`, `matrix.3.depth`, …),

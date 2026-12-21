@@ -36,7 +36,7 @@ builders read the whole file. Paths are relative to the repository root, at
   - patch model: `crates/rizz-engine/src/inspire.rs`;
   - voice: `crates/rizz-engine/src/inspire/voice.rs`;
   - banks: `crates/rizz-engine/src/inspire/banks.rs`.
-  
+
   It's stateless (output is a pure function of note age). Wavetables have
   1,024 samples and 7 mip bands built once with `OnceLock`. The "filter" is
   a spectral interpolation between mip bands. There's one sine LFO in tenths

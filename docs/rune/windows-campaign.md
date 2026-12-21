@@ -1,7 +1,7 @@
 # Windows Rune campaign ledger
 
 Owner: Windows integrator (Devin). Started 2026-12-14 after v0.9.0 release.
-Worktree: `C:/Users/kyle/projects/rizzdaw-windows-rune` on `task/windows-rune`.
+Worktree: `rizzdaw-windows-rune` on `task/windows-rune`.
 Integration target: `preview/rune` (never main).
 
 ## Baseline at 19d5e92

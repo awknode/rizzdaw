@@ -12,14 +12,14 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / 'dist'
 HOST = 'https://daw.rizz.click'
 GIT = 'https://github.com/mojomast/rizzdaw'
-VERSION = '0.9.0'
+VERSION = '0.9.2'
 TAG = f'v{VERSION}'
 SRC = f'{GIT}/blob/{TAG}'
 RELEASE = f'{GIT}/releases/tag/{TAG}'
 ASSETS = f'{GIT}/releases/download/{TAG}'
 WINDOWS_ZIP = f'{ASSETS}/rizzdaw-{VERSION}-windows-x64.zip'
 CHECKSUMS = f'{ASSETS}/SHA256SUMS.txt'
-PACKAGE_INFO = 'Windows 10/11 x64 · Portable ZIP · 61.2 MB'
+PACKAGE_INFO = 'Windows 10/11 x64 · Portable ZIP · Studio and Classic'
 SOURCE_ZIP = f'{GIT}/archive/refs/tags/{TAG}.zip'
 BUILD = f'{GIT}/blob/{TAG}/README.md#build-and-run'
 SESSION = json.loads((ROOT/'content/night-market.json').read_text(encoding='utf8'))
@@ -43,9 +43,9 @@ TRACKS = [
     ('moonrise', 'Moonrise', 8, 'A minor', 120),
 ]
 FAQ = [
-    ('What’s new in this release?', f'Version {VERSION} adds range review and revision-checked clip gain recipes to the CLI. Read the <a href="{RELEASE}">release notes</a>. The new <a href="release.html">Studio interface and Forge synth</a> are coming in 0.9.2.'),
+    ('What’s new in this release?', f'Version {VERSION} brings Rune Studio, the Forge synth and aligned stem export. Read the <a href="{RELEASE}">release notes</a> or <a href="release.html">upgrade a Classic session</a>.'),
     ('Is RizzDAW free?', f'Yes. RizzDAW is open source under your choice of the MIT or Apache 2.0 license. You can read, build and modify the <a href="{BRANCH}">source code</a>.'),
-    (f'How do I install RizzDAW {VERSION}?', f'<a href="{WINDOWS_ZIP}">Download the Windows x64 ZIP</a>, extract the entire folder and run <strong>rizzdaw.exe</strong>. Keep rizzdaw-cli.exe beside it for export and plugin scanning. No installer or administrator access is needed. The app is unsigned, so Windows may show a warning. See the <a href="{RELEASE}">release notes</a> for instructions on verifying the <a href="{CHECKSUMS}">SHA-256 checksum</a>.'),
+    (f'How do I install RizzDAW {VERSION}?', f'<a href="{WINDOWS_ZIP}">Download the Windows x64 ZIP</a>, verify the <a href="{CHECKSUMS}">SHA-256 checksum</a> and extract the entire folder. Run <strong>studio.exe</strong> for Studio, or <strong>rizzdaw.exe</strong> for these Classic lessons.'),
     ('Can I use RizzDAW on Linux?', f'Yes. Linux x86-64 users can <a href="{SOURCE_ZIP}">download the source</a> and follow the <a href="{BUILD}">build instructions</a>. The prebuilt ZIP is for Windows only.'),
     ('Which systems are supported?', f'RizzDAW targets Windows 10 and 11 x64 and Linux x86-64. You’ll need a working GPU driver. Version {VERSION} passed the native Windows 11 checks. See the <a href="{SRC}/docs/evidence/windows-signal-integration.md">Windows test report</a> and <a href="{SRC}/docs/linux-development.md">Linux setup guide</a>.'),
     ('Can I use my own samples and plugins?', 'Import WAV, FLAC, MP3 or Ogg audio and play slices with the sampler. Scan trusted VST3 or CLAP effects and instruments — including commercial plugins with sidechain inputs or multiple outputs, which play through their stereo main buses. Automate effect parameters with lanes, freeze chains to save CPU, and print MIDI notes through an instrument to a new audio track.'),
@@ -107,10 +107,10 @@ def publish(file, title, description, body):
 <footer><div class="wrap foot">{logo}<div class="footlinks"><a href="{SRC}/docs/agent-guide.md">Agent guide {icon('up')}</a><a href="{GIT}/issues">Report an issue {icon('up')}</a><a href="{GIT}">GitHub {icon('up')}</a></div><small>MIT / Apache 2.0</small></div></footer>
 <dialog id="zoom" aria-label="Screenshot viewer"><div class="zoom-bar"><button class="close-dialog" aria-label="Close screenshot">{icon('close')}</button><button id="size" aria-pressed="false">Actual size</button><span id="image-count"></span><button id="earlier" aria-label="Previous screenshot">{icon('arrow')}</button><button id="later" aria-label="Next screenshot">{icon('arrow')}</button></div><div class="viewport" tabindex="0" role="region" aria-label="Screenshot"><img alt=""></div><p id="image-caption" aria-live="polite"></p></dialog>
 <dialog id="release" aria-labelledby="release-title"><button class="close-dialog" aria-label="Close">{icon('close')}</button><div class="eyebrow">Windows release</div><h2 id="release-title">RizzDAW {VERSION}</h2>
-<p>{PACKAGE_INFO}. This is the Classic app. <a href="release.html">Studio 0.9.2</a> is coming soon.</p>
+<p>{PACKAGE_INFO}. Launch <strong>studio.exe</strong> for <a href="tutorial.html">Paper Satellites</a>.</p>
 {download_links()}
-<hr><h3>Play your first song</h3><p>Extract the whole folder and run <strong>rizzdaw.exe</strong>. Choose File → Open Project, open <strong>Night Market.rizz.json</strong> in examples/night-market and press Space.</p>
-<p>The app is unsigned. Windows may show a warning. The <a href="{RELEASE}">release notes</a> explain how to verify your download.</p>
+<hr><h3>Play your first song</h3><p>Extract the whole folder and run <strong>studio.exe</strong>. Select Enter Studio → and press Space for Night Market. For Classic lessons, run <strong>rizzdaw.exe</strong> instead.</p>
+<p>The <a href="{RELEASE}">release notes</a> explain how to verify your download.</p>
 <a class="text-link" href="{BUILD}">Build from source on Linux {icon('up')}</a></dialog>
 </body></html>'''
     (OUT/file).write_text(html,encoding='utf8')
@@ -288,7 +288,7 @@ def preview_section():
     <div class="eyebrow">From the archives · 0.7</div><h2>Meet Inspire</h2>
     <p class="intro">Play 104 new synth presets, build a beat from your own samples and piece together a vocal from multiple takes. Explore three new songs you can edit track by track.</p>
     <div class="ctas"><a class="btn" href="inspire.html">Tour the preview {icon('arrow')}</a><a class="text-link" href="showcase.html">Hear the songs {icon('play')}</a></div>
-    <p class="status">This earlier tour predates v{VERSION}. <a href="release.html">See what’s coming in Studio 0.9.2.</a></p></div>
+    <p class="status">This earlier tour predates v{VERSION}. <a href="release.html">See what’s new in Studio 0.9.2.</a></p></div>
     {picture(PREVIEW[0])}</div><div class="topics">{preview_links()}</div></section>'''
 
 
@@ -383,19 +383,19 @@ def build():
     preview_page()
     showcase_page()
     faq=''.join(f'<details><summary>{q}<span></span></summary><p>{a}</p></details>' for q,a in FAQ)
-    publish('classic.html','RizzDAW Classic 0.9.0 — Features and tutorials','Compose, record and mix in RizzDAW, a free, open-source digital audio workstation for Windows and Linux. Hear the demos and learn with editable projects.',f'''
+    publish('classic.html','RizzDAW Classic — Features and tutorials','Compose, record and mix in the Classic editor included with RizzDAW Studio 0.9.2. Hear the demos and learn with editable projects.',f'''
     <div id="overview"><div class="wrap"><div class="hero"><div class="art" aria-hidden="true"><img src="media/signal.webp" alt="" fetchpriority="high"></div>
-    <div class="copy"><div class="versions"><a href="{RELEASE}" class="release-note"><span></span>{TAG} · Release notes {icon('up')}</a><a href="./">Upcoming Studio 0.9.2 {icon('arrow')}</a></div>
-    <h1>RizzDAW</h1><p>Classic 0.9.0 · Features, demos and guided sessions for the current release.</p>
+    <div class="copy"><div class="versions"><a href="{RELEASE}" class="release-note"><span></span>{TAG} · Release notes {icon('up')}</a><a href="./">Studio 0.9.2 {icon('arrow')}</a></div>
+    <h1>RizzDAW</h1><p>Classic lessons · Open rizzdaw.exe for these earlier sessions or studio.exe for Rune Studio.</p>
     <div class="ctas">{windows_button()}<a class="btn secondary" href="#features">Explore features {icon('down')}</a></div>
     <div class="platforms">{PACKAGE_INFO} <a href="{BUILD}">Linux build guide {icon('up')}</a></div></div></div>
     <div class="listen-caption"><span><img src="mark.svg" width="19" height="19" alt=""> Made with RizzDAW</span><a href="showcase.html">Studio sessions {icon('arrow')}</a></div>
     {player()}</div></div>
     {preview_section()}
     <section id="features" class="block wrap"><div class="eyebrow">Features · Windows release {TAG}</div><h2>Inside RizzDAW</h2>{features()}</section>
-    <section id="tutorials" class="block wrap"><div class="eyebrow">Tutorials · {TAG}</div><h2>Learn by making music</h2><p class="intro">Start with a guided tour of Night Market, or pick a skill below. Each lesson includes a project you can open and screenshots you can enlarge.</p><div class="lessons">{tutorials()}</div></section>
+    <section id="tutorials" class="block wrap"><div class="eyebrow">Classic tutorials</div><h2>Learn by making music</h2><p class="intro">Start with a guided tour of Night Market, or pick a skill below. Each lesson includes a project you can open and screenshots you can enlarge.</p><div class="lessons">{tutorials()}</div></section>
     <section id="faq" class="block wrap"><div><div class="eyebrow">FAQ</div><h2>Questions?</h2></div><div>{faq}</div></section>
-    <section id="get" class="wrap end"><div class="eyebrow">{PACKAGE_INFO}</div><h2>Get RizzDAW {VERSION}</h2><p>Includes the app, command-line tools, illustrated guides and two editable projects.<br>Extract the entire folder and run <strong>rizzdaw.exe</strong>.</p>{download_links()}<div class="release-links"><a href="{RELEASE}">Release notes</a><a href="{SOURCE_ZIP}">Source ZIP</a><a href="{BUILD}">Linux build guide</a></div></section>''')
+    <section id="get" class="wrap end"><div class="eyebrow">{PACKAGE_INFO}</div><h2>Get RizzDAW {VERSION}</h2><p>Extract the entire folder. Run <strong>studio.exe</strong> for Studio or <strong>rizzdaw.exe</strong> for Classic.</p>{download_links()}<div class="release-links"><a href="{RELEASE}">Release notes</a><a href="{SOURCE_ZIP}">Source ZIP</a><a href="{BUILD}">Linux build guide</a></div></section>''')
     studio_pages()
     urls=['','tutorial.html','release.html','classic.html','inspire.html','showcase.html']+[x['slug']+'.html' for x in GUIDES]
     (OUT/'sitemap.xml').write_text('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join(f'<url><loc>{HOST}/{u}</loc></url>' for u in urls)+'</urlset>')
