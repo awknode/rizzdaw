@@ -174,18 +174,28 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 | IF-BANKPARTITION-121 | DONE | E | Factory bank partition summary exact with per-bank preset counts across the canonical library, never approximated. Done at pin `7b641d2d`. | Hosts |
 | IF-STEALING-122 | DONE | E | Voice stealing presentation exact for mono, legato and poly modes at the polyphony limit, distinguishing oldest-voice reuse semantics. Done at pin `1794ac74`. | Hosts |
 | IF-CURSORSTABLE-123 | DONE | E | Browser cursor stability vectors across library reordering and query refinement, retaining row identity rather than position when possible. Done at pin `1794ac74`. | WI |
-| IF-PWM-124 | READY | E | Pulse-width presentation exact across the canonical range when the waveform is pulse, including inert disclosure for non-pulse shapes. | Hosts |
-| IF-ENVDISPLAY-125 | READY | E | Envelope stage contribution readout exact: which segment dominates total duration in percent, deterministic ties, excluding sustain hold. | Hosts |
-| IF-MATRIXSRC-126 | READY | E | Per-source modulation visibility across all canonical sources in stable order, distinguishing routed, depth-zero and absent sources. | Plugin |
-| IF-DRIVESAT-127 | READY | E | Drive saturation onset readout exact: input level at which the canonical saturator begins nonlinearity, zero-drive bypass interaction. | Hosts |
-| IF-LFOFREQ-128 | READY | E | Free LFO frequency readout exact in Hz across the canonical range, including endpoints and sub-Hz precision never displayed as zero. | Hosts |
-| IF-PRESETCOLOR-129 | READY | E | Factory preset color metadata presentation exact in canonical hex, honestly absent for custom presets. | Hosts |
-| IF-MACROCUR-130 | READY | E | Macro current-value presentation exact through host-evaluated evidence, distinguishing unavailable host evaluation from zero. | Hosts |
-| IF-FILTERCASCADE-131 | READY | E | Cascade slope consequence readout exact in dB/oct per mode family, inert disclosure for comb/ladder/formant already covered—fill gaps only. | Hosts |
-| IF-VOICETOTAL-132 | READY | E | Effective voice budget readout exact combining mode and polyphony cap with mono/legato forcing, mirroring allocator clamp. | Hosts |
-| IF-BROWSERRESET-133 | READY | E | Browser reset-to-full-library vectors retaining active patch identity after failed submission, cursor restoration exact. | WI |
-| IF-TAGSEARCH-134 | FALLBACK | E | Tag-scaled factory search vectors: tag tokens match factory metadata exactly without substring leakage across banks. | Hosts |
-| IF-PITCHBEND-135 | FALLBACK | E | Bend display interaction with host bend range exact in semitones and cents across extreme ranges, no clamping of host input. | Hosts |
+| IF-PWM-124 | DONE | E | Pulse-width presentation exact across the canonical range when the waveform is pulse, including inert disclosure for non-pulse shapes. Done at pin `6040b2f7`. | Hosts |
+| IF-ENVDISPLAY-125 | DONE | E | Envelope stage contribution readout exact: which segment dominates total duration in percent, deterministic ties, excluding sustain hold. Done at pin `6040b2f7`. | Hosts |
+| IF-MATRIXSRC-126 | DONE | E | Per-source modulation visibility across all canonical sources in stable order, distinguishing routed, depth-zero and absent sources. Done at pin `82581b56`. | Plugin |
+| IF-DRIVESAT-127 | DONE | E | Drive saturation onset readout exact: input level at which the canonical saturator begins nonlinearity, zero-drive bypass interaction. Done at pin `3458a54b`. | Hosts |
+| IF-LFOFREQ-128 | DONE | E | Free LFO frequency readout exact in Hz across the canonical range, including endpoints and sub-Hz precision never displayed as zero. Done at pin `3458a54b`. | Hosts |
+| IF-PRESETCOLOR-129 | DONE | E | Factory preset color metadata presentation exact in canonical hex, honestly absent for custom presets. Done at pin `54fdf0dc`. | Hosts |
+| IF-MACROCUR-130 | DONE | E | Macro current-value presentation exact through host-evaluated evidence, distinguishing unavailable host evaluation from zero. Done at pin `54fdf0dc`. | Hosts |
+| IF-FILTERCASCADE-131 | DONE | E | Cascade slope consequence readout exact in dB/oct per mode family, inert disclosure for comb/ladder/formant already covered—fill gaps only. Done at pin `54fdf0dc`. | Hosts |
+| IF-VOICETOTAL-132 | DONE | E | Effective voice budget readout exact combining mode and polyphony cap with mono/legato forcing, mirroring allocator clamp. Done at pin `54fdf0dc`. | Hosts |
+| IF-BROWSERRESET-133 | DONE | E | Browser reset-to-full-library vectors retaining active patch identity after failed submission, cursor restoration exact. Done at pin `4390cefd`. | WI |
+| IF-TAGSEARCH-134 | DONE | E | Tag-scaled factory search vectors: tag tokens match factory metadata exactly without substring leakage across banks. Done at pin `4390cefd`. | Hosts |
+| IF-PITCHBEND-135 | DONE | E | Bend display interaction with host bend range exact in semitones and cents across extreme ranges, no clamping of host input. Done at pin `4390cefd`. | Hosts |
+| IF-WARPMODE-136 | READY | E | Oscillator warp mode presentation exact per canonical warp families including AA variants, bend/sync/mirror/pulse-width amount interaction exact. | Hosts |
+| IF-ENVASSIGN-137 | READY | E | Envelope assignment visibility exact: which destinations each of the three envelopes routes to, unassigned envelopes disclosed rather than hidden. | Plugin |
+| IF-GLIDEMODE-138 | READY | E | Glide behavior readout exact combining mode and time: off at zero time, legato-only overlap behavior in mono modes, poly portamento disclosure. | Hosts |
+| IF-UNISONDETUNE-139 | READY | E | Unison detune spread readout exact in cents across the canonical range, single-voice inertness already covered—fill gaps only. | Hosts |
+| IF-STEPEDIT-140 | READY | E | LFO step editing visibility exact: active step count versus total slots, step values exact in their canonical range, inactive slots disclosed. | Hosts |
+| IF-PRESETGENRE-141 | READY | E | Factory genre and character metadata presentation exact across all presets, custom presets honestly absent. | Hosts |
+| IF-OUTPUTLEVEL-142 | READY | E | Output and oscillator level readouts exact in percent and dB, zero disclosed as silence, unity exactness. | Hosts |
+| IF-KEYFOLLOW-143 | READY | E | Key-track destination readout exact: semitone-per-semitone response at full depth, scaled responses exact in cents per octave. | WI |
+| IF-MATRIXCLEAR-144 | FALLBACK | E | Matrix row clearing exact: clearing one row retains all other rows byte-identically and reindexes nothing. | Hosts |
+| IF-ENVVELOCITY-145 | FALLBACK | E | Velocity sensitivity absence disclosure per envelope already covered—extend to exact velocity response curves where canonical velocity routing exists. | Hosts |
 
 ### Release Engineering · #9
 
