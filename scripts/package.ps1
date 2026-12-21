@@ -75,7 +75,7 @@ try {
             Pop-Location
         }
         $runeText = [IO.File]::ReadAllText($runeNotice, $utf8)
-        foreach ($crate in 'clipboard-win', 'error-code') {
+        foreach ($crate in 'clipboard-win', 'error-code', 'midir') {
             if ($runeText -notmatch "\b$crate [0-9]") {
                 throw "Missing dependency in Rune third-party notices: $crate"
             }
@@ -105,12 +105,12 @@ try {
         # package layout (pin 3610ffc5): root licenses, BSL-1.0 rows and full
         # text, and the Anomaly MIT attribution for every Rune workspace crate.
         # Packaging fails rather than shipping notices QA cannot certify.
-        & python (Join-Path $root 'docs/handoff/check_rune_notices.py') $tmp
+        & python (Join-Path $root 'docs/handoff/check_rune_notices.py') $tmp --desktop-092
         if ($LASTEXITCODE -ne 0) { throw 'Rune notices failed the independent verification checks' }
         if (!$NoticesOnly) {
             & cargo build @flags --target-dir $targetDir --release -p rizzdaw -p rizzdaw-cli
             if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
-            # The Rune desktop is the 0.9.1 shipping frontend. It lives in its
+            # The Rune desktop is the 0.9.2 shipping frontend. It lives in its
             # own workspace under experimental/rune. Build it locked into a
             # dedicated target dir and copy from exactly that output, so a
             # caller's CARGO_TARGET_DIR or stale default target cannot leak in.
@@ -132,7 +132,7 @@ try {
             Copy-Item -LiteralPath 'docs/signal.md','docs/studio.md','docs/flow.md','docs/workspace.md' -Destination $guideDir.FullName
             Copy-Item -LiteralPath 'docs/compose.md','docs/performance.md','docs/sound.md','docs/inspire.md','docs/vst3.md' -Destination $guideDir.FullName
             Copy-Item -Path 'docs/sound-*.md','docs/inspire-*.md','docs/mastering.md' -Destination $guideDir.FullName
-            # 0.9.1 offline guides (CR-091-package): the guides linked from the
+            # 0.9.2 offline guides (carried CR-091-package structure): the guides linked from the
             # shipped documentation must resolve inside the package.
             Copy-Item -LiteralPath 'docs/agent-modulation.md','docs/agent-sound-design.md','docs/first-run.md','docs/flow-automation.md' -Destination $guideDir.FullName
             Copy-Item -LiteralPath 'docs/forge.md','docs/forge-design.md','docs/forge-playback.md','docs/forge-warp-quality.md' -Destination $guideDir.FullName
@@ -177,7 +177,7 @@ try {
             Copy-Item -Path (Join-Path 'examples/night-market' '*.wav') -Destination $nightDir.FullName
             $nightWavs = (Get-ChildItem -LiteralPath $nightDir.FullName -Filter '*.wav').Count
             if ($nightWavs -ne 38) { throw "Night Market package incomplete: $nightWavs of 38 WAVs" }
-            # 0.9.1 examples (CR-091-package): the Forge recipe and the two
+            # 0.9.2 examples (carried CR-091-package structure): the Forge recipe and the two
             # directory style packs the CLI documentation exercises.
             $forgeDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'examples/forge') -Force
             Copy-Item -LiteralPath 'examples/forge/prism-relay.recipe.json' -Destination $forgeDir.FullName
@@ -199,7 +199,7 @@ try {
         # License-notice compliance gate (Release Engineering's verifier, pin
         # 3610ffc5): the staged package must carry the full BSL-1.0 text and the
         # Anomaly-copyright Rune MIT crate rows before it may ship at all.
-        & python (Join-Path $root 'docs/handoff/check_rune_notices.py') $tmp
+        & python (Join-Path $root 'docs/handoff/check_rune_notices.py') $tmp --desktop-092
         if ($LASTEXITCODE -ne 0) { throw 'Rune license notices failed verification — see check output above' }
         [IO.Directory]::Move($tmp, $dest)
         Write-Host "Output: $dest ($triple)"
