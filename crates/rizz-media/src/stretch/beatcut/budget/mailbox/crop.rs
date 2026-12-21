@@ -271,15 +271,17 @@ fn beatcut_mailbox_crop_loop_rotates_once_then_repeats_to_the_partial_last_pass(
             assert_ne!(a, b);
         }
         let mut phase = period - 1;
-        let mut expected = a.iter().zip(&b).cycle().skip(phase);
         let mut elapsed = phase;
         for n in [0, 4096, 1, 127, 521, 17] {
             phase = crop
                 .loop_block(range.clone(), phase, &mut l[..n], &mut r[..n])
                 .unwrap();
+            for i in 0..n {
+                let j = (elapsed + i) % period;
+                assert_eq!((l[i], r[i]), (a[j], b[j]));
+            }
             elapsed += n;
             assert_eq!(phase, elapsed % period);
-            assert!(l[..n].iter().zip(&r[..n]).eq(expected.by_ref().take(n)));
         }
     }
     let mut a = [1.; 3];

@@ -464,7 +464,7 @@ fn selected_mix_cue_blur_refocus_cannot_resume_a_displaced_release() -> Result<(
     let attack = callback(&trial);
     assert!(attack.iter().any(|v| v.abs() > 1e-5));
     first.release(&mut sender);
-    let mut prefix = [0.; 122];
+    let mut prefix = [0.0_f32; 122];
     let cb = trial.callbacks().unwrap();
     alloc_guard::assert_no_alloc(|| cb.render(&mut prefix, 2));
     assert!(prefix.iter().any(|v| v.abs() > 1e-5));

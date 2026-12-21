@@ -43,7 +43,7 @@ impl Clock {
         let mut source = Patch::read(&tracks[2]).unwrap();
         source.sends[pre].tap = Tap::PreFader;
         // Both taps follow channel automation. Only post follows the
-        // additional track volume. Each return has its own opposite ramp.
+        // additional track volume and pan. Each return has its own opposite ramp.
         let ramp = |tick, from, to| {
             vec![
                 Point { tick, value: from },
@@ -154,7 +154,10 @@ fn tailcut_send_pdc_switches_only_audio_still_upstream_of_the_tap() {
             assert_eq!(old.1, new.1);
             assert!(old.1[cut - 1 + 256 + clock.frame(480)].abs() > 1e-4);
             let db = 20. * f64::from(new.0[echo] / old.0[echo]).log10();
-            let expected_db = if pre == 0 { -6. } else { 6. };
+            // Post reads the channel after both -6 dB trim and equal-power
+            // centre pan. Pre reads the unpanned plane before either gain.
+            let post_db = -6. + 20. * std::f64::consts::FRAC_1_SQRT_2.log10();
+            let expected_db = if pre == 0 { post_db } else { -post_db };
             assert!((db - expected_db).abs() < 0.001);
             // The final sample exits the source at cut+127. A switch at
             // that exact frame affects it; one frame later the delay owns
