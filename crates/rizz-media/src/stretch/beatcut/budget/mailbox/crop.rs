@@ -11,6 +11,7 @@ struct Crop<'a> {
     reverse: bool,
     start: usize,
     frames: usize,
+    taper: usize,
 }
 
 impl Mailbox<'_> {
@@ -29,6 +30,10 @@ impl Mailbox<'_> {
             return Err("Selection is not printed");
         }
         let start = slices[0].out.start;
+        let frames = slices[slices.len() - 1].out.end - start;
+        // Five milliseconds on the native output clock, even when the
+        // conversion clock was detuned. Leave at least one unity sample.
+        let intervals = (p.source.sample_rate().min(192_000) + 100) / 200;
         Ok(Crop {
             slices,
             prints,
@@ -42,7 +47,8 @@ impl Mailbox<'_> {
                 .map(|clock| &clock.edges[range.start..=range.end]),
             reverse: p.reverse,
             start,
-            frames: slices[slices.len() - 1].out.end - start,
+            frames,
+            taper: (intervals.max(1) as usize).min(frames.saturating_sub(1) / 2),
         })
     }
 }
@@ -51,6 +57,34 @@ impl Crop<'_> {
     fn span(&self, index: usize) -> Option<Range<usize>> {
         let out = &self.slices.get(index)?.out;
         Some(out.start - self.start..out.end - self.start)
+    }
+
+    // Apply a linked envelope to the returned block only. Distances are
+    // measured from the two exposed edges of the whole audition; neither
+    // a seek nor an interior warp marker restarts the gain curve.
+    fn audition(
+        &self,
+        at: usize,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> Result<usize, &'static str> {
+        let n = self.read(at, left, right)?;
+        if self.taper == 0 {
+            left[..n].fill(0.);
+            right[..n].fill(0.);
+            return Ok(n);
+        }
+        for i in 0..n {
+            let pos = at + i;
+            let d = pos.min(self.frames - 1 - pos);
+            if d < self.taper {
+                let t = d as f32 / self.taper as f32;
+                let gain = t * t * (3. - 2. * t);
+                left[i] *= gain;
+                right[i] *= gain;
+            }
+        }
+        Ok(n)
     }
 
     // Output may straddle several boundaries or the exclusive end. Never
@@ -77,6 +111,61 @@ impl Crop<'_> {
         right[n..].fill(0.);
         Ok(n)
     }
+}
+
+#[test]
+fn beatcut_mailbox_crop_audition_links_outer_edges_across_random_block_reads() {
+    let source = DecodedBuffer::new(vec![vec![0.75; 1600], vec![-0.375; 1600]], 48_000).unwrap();
+    let settings = Transform {
+        markers: [100, 500, 900]
+            .map(|source| Marker {
+                source,
+                destination: source,
+            })
+            .into(),
+        ..Default::default()
+    };
+    let owner =
+        Mailbox::prepare_while(&source, 0..1600, 1600, &settings, 80_000, &mut |_| true).unwrap();
+    let crop = owner.crop(&owner.cursor, 1..3).unwrap();
+    assert_eq!(crop.frames, 1280);
+    let mut left = [0.; 1280];
+    let mut right = [0.; 1280];
+    assert_eq!(crop.audition(0, &mut left, &mut right), Ok(1280));
+    for (i, gain) in [
+        (0, 0.),
+        (60, 0.15625),
+        (120, 0.5),
+        (180, 0.84375),
+        (240, 1.),
+    ] {
+        assert_eq!(left[i], 0.75 * gain);
+        assert_eq!(left[1279 - i], left[i]);
+    }
+    assert!(left[240..1040].iter().all(|&x| x == 0.75));
+    assert!(left.iter().zip(right).all(|(&a, b)| b == -0.5 * a));
+    for at in [1200, 0, 639, 1279, 1, 1072, 1280, 600] {
+        let mut a = [f32::NAN; 193];
+        let mut b = a;
+        let n = crop.audition(at, &mut a, &mut b).unwrap();
+        assert_eq!(n, 193.min(1280 - at));
+        assert_eq!(a[..n], left[at..at + n]);
+        assert_eq!(b[..n], right[at..at + n]);
+        assert!(a[n..].iter().chain(&b[n..]).all(|&x| x == 0.));
+    }
+    crop.read(0, &mut left, &mut right).unwrap();
+    assert_eq!(left, [0.75; 1280]);
+    assert_eq!(right, [-0.375; 1280]);
+    // A 160-frame selection has two central unity frames, never two
+    // overlapping tapers. The neighboring 1,440 frames stay excluded.
+    let short = owner.crop(&owner.cursor, 0..1).unwrap();
+    assert_eq!(short.audition(0, &mut left, &mut right), Ok(160));
+    assert_eq!(
+        (left[0], left[79], left[80], left[159]),
+        (0., 0.75, 0.75, 0.)
+    );
+    assert!(left[78] < 0.75 && left[81] < 0.75);
+    assert!(left[160..].iter().all(|&x| x == 0.));
 }
 
 #[test]
