@@ -13388,6 +13388,186 @@ pub fn validate_filter_span_vectors(target: Target) -> Result<FilterSpanVectorRe
     })
 }
 
+/// Machine-readable evidence for exact simultaneous synchronized-LFO
+/// boundary enumeration inside half-open song selections.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoBoundaryRangeVectorReport {
+    pub case_count: usize,
+    pub plain_enumeration_exact: bool,
+    pub half_open_edges_exact: bool,
+    pub negative_pickup_exact: bool,
+    pub empty_and_boundary_free_valid: bool,
+    pub inverted_selection_rejected: bool,
+    pub fine_grid_shift_exact: bool,
+    pub fractional_positions_exact: bool,
+    pub large_count_exact: bool,
+    pub not_applicable_explicit: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub plain_text: String,
+    pub empty_text: String,
+}
+
+/// Validate exact simultaneous base-rate LFO boundary enumeration: half-open
+/// inclusion edges, negative pickup positions, empty and boundary-free
+/// selections, canonical-fine grid shifts, exact fractional positions, exact
+/// large counts, explicit not-applicable states and read-only inspection.
+pub fn validate_lfo_boundary_range_vectors(
+    target: Target,
+) -> Result<LfoBoundaryRangeVectorReport, String> {
+    use super::lfo::{LfoSyncBoundaryRangeState, lfo_sync_boundary_range_view};
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+    let mut views_nonmutating = true;
+    let mut track = |draft: &Draft, before: &serde_json::Value, revision: u64| {
+        views_nonmutating =
+            views_nonmutating && *draft.patch() == *before && draft.edit_revision() == revision;
+    };
+
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    draft.set("lfo1.sync", json!("1/4"))?;
+    draft.set("lfo2.sync", json!("1/8"))?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Plain integer grid: common cycle exactly 960 ticks.
+    let plain = lfo_sync_boundary_range_view(&draft, 1, 2, 0, 3840, bounds)?;
+    let plain_enumeration_exact = plain.state == LfoSyncBoundaryRangeState::Available
+        && plain.common_cycle_ticks.as_deref() == Some("960")
+        && plain.boundary_count.as_deref() == Some("4")
+        && plain.first_tick.as_deref() == Some("0")
+        && plain.last_tick.as_deref() == Some("2880");
+    let plain_text = plain.text.clone();
+
+    // Half-open edges: end position excluded, start position included.
+    let end_edge = lfo_sync_boundary_range_view(&draft, 1, 2, 0, 960, bounds)?;
+    let start_edge = lfo_sync_boundary_range_view(&draft, 1, 2, 960, 1920, bounds)?;
+    let half_open_edges_exact = end_edge.boundary_count.as_deref() == Some("1")
+        && end_edge.first_tick.as_deref() == Some("0")
+        && end_edge.last_tick.as_deref() == Some("0")
+        && start_edge.boundary_count.as_deref() == Some("1")
+        && start_edge.first_tick.as_deref() == Some("960")
+        && start_edge.last_tick.as_deref() == Some("960");
+
+    // Negative pickup positions enumerate with the same grid arithmetic.
+    let negative = lfo_sync_boundary_range_view(&draft, 1, 2, -1920, 960, bounds)?;
+    let negative_fractional = lfo_sync_boundary_range_view(&draft, 1, 2, -1000, 500, bounds)?;
+    let negative_pickup_exact = negative.negative_pickup
+        && negative.boundary_count.as_deref() == Some("3")
+        && negative.first_tick.as_deref() == Some("-1920")
+        && negative.last_tick.as_deref() == Some("0")
+        && negative_fractional.boundary_count.as_deref() == Some("2")
+        && negative_fractional.first_tick.as_deref() == Some("-960")
+        && negative_fractional.last_tick.as_deref() == Some("0");
+
+    // Empty and boundary-free selections are valid zero-count results.
+    let empty = lfo_sync_boundary_range_view(&draft, 1, 2, 480, 480, bounds)?;
+    let free = lfo_sync_boundary_range_view(&draft, 1, 2, 100, 200, bounds)?;
+    let empty_and_boundary_free_valid = empty.state == LfoSyncBoundaryRangeState::Available
+        && empty.selection_empty
+        && empty.boundary_count.as_deref() == Some("0")
+        && empty.first_tick.is_none()
+        && empty.last_tick.is_none()
+        && free.boundary_count.as_deref() == Some("0")
+        && free.first_tick.is_none()
+        && !free.selection_empty;
+    let empty_text = empty.text.clone();
+
+    // Inverted selections reject before any enumeration.
+    let inverted_selection_rejected =
+        lfo_sync_boundary_range_view(&draft, 1, 2, 960, 0, bounds).is_err();
+
+    track(&draft, &before, revision);
+
+    // Canonical fine shifts the exact grid: fine 2.0 doubles each rate.
+    let mut fine_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    fine_draft.set("lfo1.sync", json!("1/4"))?;
+    fine_draft.set("lfo2.sync", json!("1/8"))?;
+    fine_draft.set_plain("lfo1.fine", 2.)?;
+    let fine_before = fine_draft.patch().clone();
+    let fine_revision = fine_draft.edit_revision();
+    let shifted = lfo_sync_boundary_range_view(&fine_draft, 1, 2, 0, 1920, bounds)?;
+    let fine_grid_shift_exact = shifted.common_cycle_ticks.as_deref() == Some("480")
+        && shifted.boundary_count.as_deref() == Some("4")
+        && shifted.last_tick.as_deref() == Some("1440")
+        && shifted.fine_disclosed;
+    track(&fine_draft, &fine_before, fine_revision);
+
+    // Both LFOs at the canonical 1.5 fine wire roundtrip share one exact
+    // fractional common cycle 864691128455135232/1351079888211149 ticks;
+    // boundaries land at exact fractional positions, independently derived.
+    let mut fractional_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    fractional_draft.set("lfo1.sync", json!("1/4"))?;
+    fractional_draft.set("lfo2.sync", json!("1/8"))?;
+    fractional_draft.set_plain("lfo1.fine", 1.5)?;
+    fractional_draft.set_plain("lfo2.fine", 1.5)?;
+    let fractional_before = fractional_draft.patch().clone();
+    let fractional_revision = fractional_draft.edit_revision();
+    let fractional = lfo_sync_boundary_range_view(&fractional_draft, 1, 2, 0, 1000, bounds)?;
+    let fractional_positions_exact = fractional.common_cycle_ticks.as_deref()
+        == Some("864691128455135232/1351079888211149")
+        && fractional.boundary_count.as_deref() == Some("2")
+        && fractional.first_tick.as_deref() == Some("0")
+        && fractional.last_tick.as_deref() == Some("864691128455135232/1351079888211149")
+        && fractional.last_beats.as_deref() == Some("4503599627370496/6755399441055745");
+
+    // Large selections enumerate exactly without truncation.
+    let large =
+        lfo_sync_boundary_range_view(&fractional_draft, 1, 2, 0, 1_000_000_000_000_000, bounds)?;
+    let large_count_exact = large.boundary_count.as_deref() == Some("1562500000001")
+        && large.first_tick.as_deref() == Some("0")
+        && large.last_tick.as_deref() == Some("1351079888211148800000000000000/1351079888211149");
+    track(&fractional_draft, &fractional_before, fractional_revision);
+
+    // Free-running and rate-pattern-owned LFOs are explicitly not applicable.
+    let mut free_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    free_draft.set("lfo1.sync", json!("free"))?;
+    free_draft.set("lfo2.sync", json!("1/8"))?;
+    let free_running = lfo_sync_boundary_range_view(&free_draft, 1, 2, 0, 960, bounds)?;
+    let mut pattern_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    pattern_draft.set("lfo2.sync", json!("1/8"))?;
+    pattern_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":"1/8"}]})),
+    )?;
+    let pattern_owned = lfo_sync_boundary_range_view(&pattern_draft, 1, 2, 0, 960, bounds)?;
+    let not_applicable_explicit = free_running.state == LfoSyncBoundaryRangeState::NotApplicable
+        && free_running
+            .state_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("free-running"))
+        && free_running.boundary_count.is_none()
+        && pattern_owned.state == LfoSyncBoundaryRangeState::NotApplicable
+        && pattern_owned
+            .state_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("rate pattern"));
+
+    let accessibility_explicit = plain
+        .accessibility_text
+        .contains("including a boundary exactly at the start and excluding one exactly at the end")
+        && empty.accessibility_text.contains("empty")
+        && plain.accessibility_text.contains("read-only");
+
+    Ok(LfoBoundaryRangeVectorReport {
+        case_count: 13,
+        plain_enumeration_exact,
+        half_open_edges_exact,
+        negative_pickup_exact,
+        empty_and_boundary_free_valid,
+        inverted_selection_rejected,
+        fine_grid_shift_exact,
+        fractional_positions_exact,
+        large_count_exact,
+        not_applicable_explicit,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "simultaneous synchronized base-rate LFO boundaries inside a half-open song selection are enumerated exactly on the canonical 960-PPQ transport grid as rational multiples of the common effective cycle measured from the grid origin, include a boundary exactly at the selection start and exclude one exactly at the end, enumerate negative pickup positions with the same Euclidean arithmetic, treat empty and boundary-free selections as valid zero-count results, reject inverted selections before enumerating, include canonical fine exactly even when positions become fractional, report exact large counts as decimal strings, make free-running and rate-pattern-owned LFOs explicitly not applicable, exclude per-note phase performance parameters, and never mutate the patch",
+        plain_text,
+        empty_text,
+    })
+}
+
 /// Validate the filterable grouped loaded-vs-edited control difference list.
 /// Every view construction must leave the draft patch and edit revision
 /// untouched; matrix routes and rate patterns are deliberately out of scope

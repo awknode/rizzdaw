@@ -3872,6 +3872,24 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn lfo_boundary_range_vectors_cover_exact_enumeration_edges_and_nonmutation() {
+    let report = crate::forge::vectors::validate_lfo_boundary_range_vectors(target()).unwrap();
+    assert_eq!(report.case_count, 13);
+    assert!(report.plain_enumeration_exact);
+    assert!(report.half_open_edges_exact);
+    assert!(report.negative_pickup_exact);
+    assert!(report.empty_and_boundary_free_valid);
+    assert!(report.inverted_selection_rejected);
+    assert!(report.fine_grid_shift_exact);
+    assert!(report.fractional_positions_exact);
+    assert!(report.large_count_exact);
+    assert!(report.not_applicable_explicit);
+    assert!(report.views_nonmutating);
+    assert!(report.accessibility_explicit);
+    assert!(report.contract.contains("never mutate the patch"));
+}
+
+#[test]
 fn filter_span_vectors_cover_bounds_detune_atomic_rejection_and_nonmutation() {
     let report = crate::forge::vectors::validate_filter_span_vectors(target()).unwrap();
     assert_eq!(report.case_count, 11);

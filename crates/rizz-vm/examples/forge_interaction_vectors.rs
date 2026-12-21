@@ -163,6 +163,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let lfo_boundary_range = match vectors::validate_lfo_boundary_range_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -277,6 +284,7 @@ fn main() {
             "draft_compare": draft_compare,
             "patch_diff": patch_diff,
             "filter_span": filter_span,
+            "lfo_boundary_range": lfo_boundary_range,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

@@ -2683,6 +2683,286 @@ pub fn lfo_sync_ratio_view(
     )
 }
 
+/// Whether exact simultaneous synchronized-LFO boundary enumeration is
+/// available for a half-open song selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfoSyncBoundaryRangeState {
+    Available,
+    NotApplicable,
+    Unavailable,
+}
+
+/// Read-only exact enumeration of simultaneous cycle boundaries of two
+/// synchronized base-rate LFOs inside a half-open song selection
+/// `[start_tick, end_tick)` on the canonical 960-PPQ transport grid.
+/// Simultaneous boundary positions are exact rational multiples of the common
+/// effective cycle measured from the grid origin at tick zero; a boundary
+/// exactly at `start_tick` is included and one exactly at `end_tick` is
+/// excluded. Negative pickup positions enumerate with the same Euclidean
+/// arithmetic, and an empty or boundary-free selection is a valid zero-count
+/// result rather than an error. The per-note `phase` performance parameter is
+/// not transport state and is intentionally excluded. Counts are decimal
+/// strings so exact large enumerations survive host-neutral serialization.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncBoundaryRangeView {
+    pub state: LfoSyncBoundaryRangeState,
+    pub lfo_a: usize,
+    pub lfo_b: usize,
+    pub selection_start_tick: i64,
+    pub selection_end_tick: i64,
+    pub selection_empty: bool,
+    pub negative_pickup: bool,
+    pub division_a: Option<String>,
+    pub division_b: Option<String>,
+    pub fine_a: Option<f64>,
+    pub fine_b: Option<f64>,
+    pub fine_disclosed: bool,
+    pub effective_period_ticks_a: Option<String>,
+    pub effective_period_ticks_b: Option<String>,
+    pub common_cycle_ticks: Option<String>,
+    pub boundary_count: Option<String>,
+    pub first_tick: Option<String>,
+    pub last_tick: Option<String>,
+    pub first_beats: Option<String>,
+    pub last_beats: Option<String>,
+    pub state_reason: Option<String>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+impl LfoSyncBoundaryRangeView {
+    fn unavailable(
+        state: LfoSyncBoundaryRangeState,
+        lfo_a: usize,
+        lfo_b: usize,
+        selection_start_tick: i64,
+        selection_end_tick: i64,
+        reason: String,
+        bounds: LogicalRect,
+    ) -> Self {
+        let concise = if reason.contains("free-running") {
+            "free-running"
+        } else if reason.contains("rate pattern") {
+            "rate pattern"
+        } else {
+            "unavailable"
+        };
+        let text = format!("LFO{lfo_a}/LFO{lfo_b} boundaries n/a · {concise}");
+        Self {
+            state,
+            lfo_a,
+            lfo_b,
+            selection_start_tick,
+            selection_end_tick,
+            selection_empty: selection_start_tick == selection_end_tick,
+            negative_pickup: selection_start_tick < 0,
+            division_a: None,
+            division_b: None,
+            fine_a: None,
+            fine_b: None,
+            fine_disclosed: false,
+            effective_period_ticks_a: None,
+            effective_period_ticks_b: None,
+            common_cycle_ticks: None,
+            boundary_count: None,
+            first_tick: None,
+            last_tick: None,
+            first_beats: None,
+            last_beats: None,
+            state_reason: Some(reason.clone()),
+            text,
+            accessibility_text: format!(
+                "No exact simultaneous boundary enumeration is available for LFO {lfo_a} and LFO {lfo_b} in the selection from tick {selection_start_tick} to {selection_end_tick}: {reason}. The inspection is read-only and does not modify the patch."
+            ),
+            bounds,
+        }
+    }
+}
+
+/// Exact rational tick position `units / denominator` formatted as an integer
+/// or reduced fraction.
+fn exact_tick_position_text(units: i128, denominator: u128) -> String {
+    let negative = units < 0;
+    let magnitude = units.unsigned_abs();
+    let divisor = gcd_u128(magnitude, denominator);
+    let numerator = magnitude / divisor;
+    let denominator = denominator / divisor;
+    let sign = if negative { "-" } else { "" };
+    if denominator == 1 {
+        format!("{sign}{numerator}")
+    } else {
+        format!("{sign}{numerator}/{denominator}")
+    }
+}
+
+/// Exact read-only enumeration of simultaneous base-rate cycle boundaries of
+/// two synchronized LFOs inside a half-open song selection. Positions are
+/// exact rational ticks on the transport grid; enumeration is tempo
+/// independent, so no host tempo is required.
+pub fn lfo_sync_boundary_range_view(
+    draft: &Draft,
+    lfo_a: usize,
+    lfo_b: usize,
+    selection_start_tick: i64,
+    selection_end_tick: i64,
+    bounds: LogicalRect,
+) -> Result<LfoSyncBoundaryRangeView, String> {
+    validate_sync_ratio_pair_indices(lfo_a, lfo_b)?;
+    if selection_start_tick > selection_end_tick {
+        return Err(format!(
+            "Forge synchronized LFO boundary range requires the selection start {selection_start_tick} to be at or before the end {selection_end_tick}"
+        ));
+    }
+    let first = draft_sync_ratio_period(draft, lfo_a)?;
+    let second = draft_sync_ratio_period(draft, lfo_b)?;
+    let ((division_a, fine_a), (division_b, fine_b)) = match (first, second) {
+        (
+            SyncRatioDraftPeriod::Ready {
+                division: division_a,
+                fine: fine_a,
+            },
+            SyncRatioDraftPeriod::Ready {
+                division: division_b,
+                fine: fine_b,
+            },
+        ) => ((division_a, fine_a), (division_b, fine_b)),
+        (a, b) => {
+            let mut reasons = Vec::new();
+            if let SyncRatioDraftPeriod::NotApplicable(reason) = a {
+                reasons.push(reason);
+            }
+            if let SyncRatioDraftPeriod::NotApplicable(reason) = b {
+                reasons.push(reason);
+            }
+            let reason = if reasons.is_empty() {
+                "synchronized division state is unavailable".to_owned()
+            } else {
+                reasons.join("; ")
+            };
+            return Ok(LfoSyncBoundaryRangeView::unavailable(
+                LfoSyncBoundaryRangeState::NotApplicable,
+                lfo_a,
+                lfo_b,
+                selection_start_tick,
+                selection_end_tick,
+                reason,
+                bounds,
+            ));
+        }
+    };
+    let ticks_a = sync_ratio_division_ticks(&division_a)?;
+    let ticks_b = sync_ratio_division_ticks(&division_b)?;
+    let period_a = exact_synchronized_period(ticks_a, fine_a)?;
+    let period_b = exact_synchronized_period(ticks_b, fine_b)?;
+    let common_numerator = lcm_u128(period_a.numerator, period_b.numerator)
+        .ok_or("Forge synchronized LFO boundary range exact common-cycle overflow")?;
+    let common_denominator = gcd_u128(period_a.denominator, period_b.denominator);
+    let cn = i128::try_from(common_numerator)
+        .map_err(|_| "Forge synchronized LFO boundary range exact arithmetic overflow")?;
+    let cd = i128::try_from(common_denominator)
+        .map_err(|_| "Forge synchronized LFO boundary range exact arithmetic overflow")?;
+
+    // A simultaneous boundary is at position k·cn/cd ticks for integer k.
+    // Half-open inclusion [s, e) becomes s·cd <= k·cn < e·cd in exact integer
+    // units of 1/cd ticks.
+    let lo = (selection_start_tick as i128)
+        .checked_mul(cd)
+        .ok_or("Forge synchronized LFO boundary range exact arithmetic overflow")?;
+    let hi = (selection_end_tick as i128)
+        .checked_mul(cd)
+        .ok_or("Forge synchronized LFO boundary range exact arithmetic overflow")?;
+    let k_min = lo.div_euclid(cn) + i128::from(lo.rem_euclid(cn) != 0);
+    let count;
+    let (first_units, last_units) = if hi <= lo {
+        count = 0_i128;
+        (0, 0)
+    } else {
+        let k_max = (hi - 1).div_euclid(cn);
+        count = (k_max - k_min + 1).max(0);
+        (k_min * cn, k_max * cn)
+    };
+    let common_ticks = ExactPositiveRatio::reduced(common_numerator, common_denominator)?;
+    let common_text = common_ticks.text();
+    let selection_empty = selection_start_tick == selection_end_tick;
+    let has_positions = count > 0;
+    let first_tick =
+        has_positions.then(|| exact_tick_position_text(first_units, common_denominator));
+    let last_tick = has_positions.then(|| exact_tick_position_text(last_units, common_denominator));
+    let beat_denominator = common_denominator
+        .checked_mul(960)
+        .ok_or("Forge synchronized LFO boundary range exact arithmetic overflow")?;
+    let first_beats =
+        has_positions.then(|| exact_tick_position_text(first_units, beat_denominator));
+    let last_beats = has_positions.then(|| exact_tick_position_text(last_units, beat_denominator));
+
+    let half_open_note = if selection_empty {
+        "empty selection".to_owned()
+    } else {
+        format!("[{selection_start_tick}, {selection_end_tick})")
+    };
+    let text = if has_positions {
+        format!(
+            "LFO{lfo_a}/LFO{lfo_b} boundaries {count} · first {first_tick} · last {last_tick}",
+            first_tick = first_tick.clone().unwrap_or_default(),
+            last_tick = last_tick.clone().unwrap_or_default(),
+        )
+    } else {
+        format!("LFO{lfo_a}/LFO{lfo_b} boundaries 0 · {half_open_note}")
+    };
+    let position_sentence = if has_positions {
+        format!(
+            "The first simultaneous boundary inside the selection is at tick {} ({} beats) and the last at tick {} ({} beats).",
+            first_tick.clone().unwrap_or_default(),
+            first_beats.clone().unwrap_or_default(),
+            last_tick.clone().unwrap_or_default(),
+            last_beats.clone().unwrap_or_default(),
+        )
+    } else if selection_empty {
+        "The selection is empty, so no boundary can belong to it.".to_owned()
+    } else {
+        "No simultaneous boundary falls inside the half-open selection.".to_owned()
+    };
+    let fine_sentence = if fine_a == 1.0 && fine_b == 1.0 {
+        String::new()
+    } else {
+        format!(
+            " Canonical fine multipliers ×{} and ×{} are included exactly in these positions.",
+            exact_fine_text(fine_a),
+            exact_fine_text(fine_b),
+        )
+    };
+    Ok(LfoSyncBoundaryRangeView {
+        state: LfoSyncBoundaryRangeState::Available,
+        lfo_a,
+        lfo_b,
+        selection_start_tick,
+        selection_end_tick,
+        selection_empty,
+        negative_pickup: selection_start_tick < 0,
+        division_a: Some(division_a),
+        division_b: Some(division_b),
+        fine_a: Some(fine_a),
+        fine_b: Some(fine_b),
+        fine_disclosed: fine_a != 1.0 || fine_b != 1.0,
+        effective_period_ticks_a: Some(period_a.text()),
+        effective_period_ticks_b: Some(period_b.text()),
+        common_cycle_ticks: Some(common_text.clone()),
+        boundary_count: Some(count.to_string()),
+        first_tick,
+        last_tick,
+        first_beats,
+        last_beats,
+        state_reason: None,
+        text,
+        accessibility_text: format!(
+            "Exactly {count} simultaneous LFO {lfo_a} and LFO {lfo_b} base cycle boundaries fall inside the half-open selection from tick {selection_start_tick} to tick {selection_end_tick}, including a boundary exactly at the start and excluding one exactly at the end. The common effective cycle is {common_text} ticks measured from the transport grid origin.{fine_sentence} {position_sentence} Negative pickup positions enumerate with the same grid arithmetic. This inspection is read-only and does not modify the patch."
+        ),
+        bounds,
+    })
+}
+
 /// Whether exact synchronized phase presentation is available for a pair.
 /// `NotApplicable` means at least one LFO is free-running or owned by a rate
 /// pattern, so no fixed musical grid cycle exists; `Unavailable` means exact
