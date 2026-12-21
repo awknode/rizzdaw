@@ -829,8 +829,13 @@ pub fn oscillator_position_view(
     let position_implicit =
         draft.patch()["set"].get(pos_key).is_none() || draft.patch()["set"][pos_key].is_null();
     let frame_count = OSCILLATOR_CANONICAL_FRAME_COUNT;
-    let last = (frame_count - 1) as f64;
-    let frame_position = position.clamp(0., 1.) * last;
+    // The canonical interpolation narrows the ratio to f32 before scaling
+    // (shared preview and engine agree), so the exact playback frame
+    // decomposition derives from the f32-narrowed position, never the f64
+    // wire value directly.
+    let narrowed = position.clamp(0., 1.) as f32;
+    let last = (frame_count - 1) as f32;
+    let frame_position = f64::from(narrowed * last);
     // Mirrors the canonical interpolation exactly: `first = x as usize`
     // indexes frames directly, so at exactly position 1.0 the base frame is
     // the final frame with zero blend, never clamped down one frame.

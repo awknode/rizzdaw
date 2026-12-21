@@ -289,6 +289,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let preset_dirty = match vectors::validate_preset_dirty_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -421,6 +428,7 @@ fn main() {
             "envelope_endpoint": envelope_endpoint,
             "oscillator_position": oscillator_position,
             "matrix_slot": matrix_slot,
+            "preset_dirty": preset_dirty,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

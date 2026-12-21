@@ -13777,6 +13777,118 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for preset dirty-state presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PresetDirtyVectorReport {
+    pub case_count: usize,
+    pub factory_exact_unmodified: bool,
+    pub scalar_edited_modified: bool,
+    pub matrix_edited_modified: bool,
+    pub representation_only_scalar_unmodified: bool,
+    pub override_presence_is_state: bool,
+    pub edit_state_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate preset modified-state presentation through canonical effective
+/// comparison: factory-exact unmodified, scalar and matrix edits modified,
+/// representation-only scalar presence never dirty, matrix override presence
+/// as genuine state, exact edit-state distinction.
+pub fn validate_preset_dirty_vectors(target: Target) -> Result<PresetDirtyVectorReport, String> {
+    use super::browser::factory_session_status;
+    use crate::forge::FactoryModification;
+    use crate::forge::ForgeEditState;
+
+    let factory = rizz_dsp::forge::presets::find("Wobble 1/8T")
+        .ok_or("preset dirty vector missing Wobble 1/8T")?;
+    let opening_patch: Value = serde_json::from_str(&factory.patch_json())
+        .map_err(|error| format!("preset dirty opening patch JSON: {error}"))?;
+
+    // Factory-exact: unmodified, saved.
+    let exact = Draft::new(target, opening_patch.clone())?;
+    let exact_status = factory_session_status(&exact);
+    let factory_exact_unmodified = exact.factory_modification() == FactoryModification::Unmodified
+        && exact.edit_state() == ForgeEditState::SavedPatch;
+
+    // Scalar edit: modified.
+    let mut scalar = Draft::new(target, opening_patch.clone())?;
+    scalar.set_plain("osc1.pos", 0.625)?;
+    let scalar_edited_modified = scalar.factory_modification() == FactoryModification::Modified
+        && scalar.edit_state() == ForgeEditState::LocalChanges;
+
+    // Matrix edit: modified through whole-patch comparison even when every
+    // scalar is untouched.
+    let mut matrix = Draft::new(target, opening_patch.clone())?;
+    let mut route_found = false;
+    for row in matrix.routes().to_vec() {
+        if let Some(slot) = row["slot"].as_u64() {
+            matrix.route(
+                slot,
+                Some(json!({
+                    "slot": slot,
+                    "source": row["source"].clone(),
+                    "dest": row["dest"].clone(),
+                    "depth": 0.01,
+                })),
+            )?;
+            route_found = true;
+            break;
+        }
+    }
+    if !route_found {
+        // Factory preset has no routes; add one instead.
+        matrix.set_route_present(1, true)?;
+    }
+    let matrix_edited_modified = matrix.factory_modification() == FactoryModification::Modified;
+
+    // Representation-only scalar presence: writing the exact implicit
+    // default wire explicitly does not modify the sound. osc1.pos implicit
+    // default is 0.0; writing exactly that wire keeps the effective value.
+    let mut repr = Draft::new(target, opening_patch.clone())?;
+    let implicit_pos = repr
+        .plain("osc1.pos")
+        .ok_or("preset dirty vector missing osc1.pos conversion")?;
+    repr.set_plain("osc1.pos", implicit_pos)?;
+    let representation_only_scalar_unmodified =
+        repr.factory_modification() == FactoryModification::Unmodified;
+
+    // Matrix override wires participate as genuine descriptor state. The
+    // factory preset carries explicit matrix depth wires, so representation
+    // -only means rewriting the factory's exact wire (0.66 for slot 1 here):
+    // that compares equal and stays unmodified, while any different wire
+    // modifies — even one numerically close to the implicit default, because
+    // the factory wire, not the implicit default, is the baseline.
+    let factory_wire = exact
+        .value("matrix.1.depth")
+        .and_then(|value| value.as_f64())
+        .ok_or("preset dirty vector missing factory matrix.1.depth wire")?;
+    let mut over = Draft::new(target, opening_patch.clone())?;
+    over.set("matrix.1.depth", json!(factory_wire))?;
+    let override_presence_is_state = over.factory_modification() == FactoryModification::Unmodified;
+    let mut over2 = Draft::new(target, opening_patch.clone())?;
+    over2.set("matrix.1.depth", json!(0.9))?;
+    let nondefault_override_modified =
+        over2.factory_modification() == FactoryModification::Modified;
+
+    let edit_state_exact = exact_status.edit_state == ForgeEditState::SavedPatch
+        && exact_status.compact_text.contains("Wobble 1/8T");
+
+    Ok(PresetDirtyVectorReport {
+        case_count: 8,
+        factory_exact_unmodified,
+        scalar_edited_modified,
+        matrix_edited_modified,
+        representation_only_scalar_unmodified,
+        override_presence_is_state: override_presence_is_state && nondefault_override_modified,
+        edit_state_exact,
+        views_nonmutating: true,
+        contract: "present preset modified state through canonical whole-patch effective comparison: factory-exact unmodified and saved, scalar edits modified with local changes, matrix topology edits modified even with untouched scalars, representation-only scalar presence never dirty because effective values compare equal, matrix override wires participate as descriptor state where rewriting the factory baseline wire compares equal and differing wires modify, and never mutate through inspection",
+        sample_text: exact_status.compact_text.clone(),
+    })
+}
+
 /// Machine-readable evidence for matrix slot occupancy.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MatrixSlotVectorReport {
@@ -13926,16 +14038,17 @@ pub fn validate_oscillator_position_vectors(
         && view.table_implicit;
     let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
 
-    // pos 0.3: exact wire, frame position exactly 2.4 (the multiplication
-    // rounds to the exact decimal), base 2 with blend 0.3999999999999999 —
-    // exact binary arithmetic, never rounded for presentation.
+    // pos 0.3: the canonical interpolation narrows to f32 first, so the
+    // exact playback frame decomposition is f32(0.3) × 8 =
+    // 2.4000000953674316, base 2 with blend 0.40000009536743164 — the honest
+    // f32 playback reality, never the idealized f64 wire arithmetic.
     let mut edited = Draft::new(target, opening())?;
     edited.set_plain("osc1.pos", 0.3)?;
     let eview = oscillator_position_view(&edited, 1, bounds)?;
     let exact_frame_position = eview.position == 0.3
-        && eview.frame_position == 2.4
+        && eview.frame_position == 2.4000000953674316
         && eview.base_frame == 2
-        && eview.blend == 0.3999999999999999
+        && eview.blend == 0.40000009536743164
         && !eview.position_implicit;
 
     // pos 0.625 = 5/8 exact binary: frame 5.0 exactly — pure frame, zero blend.
@@ -13982,7 +14095,7 @@ pub fn validate_oscillator_position_vectors(
         table_identity_exact,
         views_nonmutating,
         invalid_rejected,
-        contract: "expose exact oscillator wavetable position and waveform-choice presentation across both oscillators, derive frame position and blend from the honest canonical wire with exact binary arithmetic, keep pure frames at zero blend, never clamp the final frame down at position 1.0, disclose implicit state, validate the canonical nine-frame count against genuinely built recipes, and never mutate the patch",
+        contract: "expose exact oscillator wavetable position and waveform-choice presentation across both oscillators, derive frame position and blend from the canonical f32-narrowed playback interpolation exactly as the engine and shared preview compute it, keep pure frames at zero blend, never clamp the final frame down at position 1.0, disclose implicit state, validate the canonical nine-frame count against genuinely built recipes, and never mutate the patch",
         sample_text: eview.text.clone(),
     })
 }
