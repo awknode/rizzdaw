@@ -610,18 +610,30 @@ impl DocumentController {
                         &json!({"preset":preset}),
                     )
                     .map_err(anyhow::Error::msg)?;
-                    let patch: Value =
-                        serde_json::from_str(&patch_json).context("Invalid Forge factory patch")?;
-                    let mut macros = initial_macro_values(&patch);
-                    if live
-                        && fields(source_track)
+                    // A custom live rack can route any knob to the oscillator
+                    // level. Stock knob positions could silence the new patch.
+                    let mappings = if live {
+                        fields(source_track)
                             .map_err(anyhow::Error::msg)?
-                            .get(RACK_KEY)
-                            == Some(&default_mappings(FULL_GLIDE_END))
+                            .remove(RACK_KEY)
+                    } else {
+                        None
+                    };
+                    let full = mappings.as_ref() == Some(&default_mappings(FULL_GLIDE_END));
+                    edited = if mappings.is_some()
+                        && !full
+                        && mappings.as_ref() != Some(&default_mappings(DEFAULT_GLIDE_END))
                     {
-                        macros[6] = macro_value(&patch, "glide.time", 0., FULL_GLIDE_END);
-                    }
-                    edited = set_macro_values(&edited, track, macros)?;
+                        user_bank::prepare_rack(&edited, track, &patch_json)?
+                    } else {
+                        let patch: Value = serde_json::from_str(&patch_json)
+                            .context("Invalid Forge factory patch")?;
+                        let mut macros = initial_macro_values(&patch);
+                        if full {
+                            macros[6] = macro_value(&patch, "glide.time", 0., FULL_GLIDE_END);
+                        }
+                        set_macro_values(&edited, track, macros)?
+                    };
                     let mut new_slot = slot.slot();
                     new_slot.patch_json = patch_json;
                     (
@@ -1143,6 +1155,30 @@ mod tests {
                 .is_err()
         );
         assert!(!ctl.forge_edit_active());
+        Ok(())
+    }
+
+    #[test]
+    fn live_factory_replacement_follows_custom_oscillator_mapping() -> Result<()> {
+        let dir = folder("custom-mapping")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.add_forge_track("Ballast")?;
+        let track = ctl.project().track(id).unwrap();
+        let slot = track.native_instrument().unwrap().clone();
+        let mut data = fields(track).map_err(anyhow::Error::msg)?;
+        data.get_mut(MusicRack::KEY).unwrap()["macros"][5] = json!(0.75);
+        data.get_mut(RACK_KEY).unwrap()["mappings"] = json!([
+            {"macro":6,"target":"forge.osc1.level","start":0,"end":1}
+        ]);
+        let custom = replace_track(ctl.project(), id, pack(track, data))?;
+        ctl.commit_live_edit(custom, id, slot, "Custom mapping".into())?;
+        let before = ctl.project().clone();
+        ctl.assign_live_preset(id, "Wobble 1/8T")?;
+        let after = ctl.project().clone();
+        assert_eq!(ctl.music_rack(id)?.unwrap().macros[5], 0.45);
+        assert!(ctl.undo()? && Arc::ptr_eq(&before, ctl.project()));
+        assert!(ctl.redo()? && Arc::ptr_eq(&after, ctl.project()));
         Ok(())
     }
 

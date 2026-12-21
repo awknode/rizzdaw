@@ -213,7 +213,7 @@ fn read_preset(path: &Path, tables: &mut RecipeBanks) -> Result<UserPreset> {
 /// Map the portable bases into the destination's actual manual controls.
 /// Keep existing routing, labels, automation and unmapped controls intact.
 /// An incompatible custom sweep must not silently clamp the imported sound.
-fn prepare_rack(doc: &Document, owner: TrackId, patch: &str) -> Result<Document> {
+pub(super) fn prepare_rack(doc: &Document, owner: TrackId, patch: &str) -> Result<Document> {
     let track = doc.track(owner).context("Missing Forge track")?;
     RackInputs::read(track).map_err(anyhow::Error::msg)?;
     let Some(mut rack) = MusicRack::read(track).map_err(anyhow::Error::msg)? else {
