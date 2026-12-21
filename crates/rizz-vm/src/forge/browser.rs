@@ -674,3 +674,49 @@ impl PresetBrowser {
         self.choose(draft, preset)
     }
 }
+
+/// Host-neutral factory preset tag presentation. Factory tags are immutable
+/// metadata in canonical order; custom presets carry no factory metadata
+/// and presentation must report their absence rather than inventing tags.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PresetTagView {
+    pub name: String,
+    /// Canonical factory tags in library order; empty for custom presets.
+    pub tags: Vec<String>,
+    /// True only for presets present in the canonical factory library.
+    pub factory: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only factory preset tag presentation exact in canonical order.
+pub fn preset_tag_view(name: &str, bounds: super::control::LogicalRect) -> PresetTagView {
+    let factory = rizz_dsp::forge::presets::find(name);
+    let tags: Vec<String> = factory
+        .map(|factory| factory.tags.iter().map(|tag| (*tag).to_owned()).collect())
+        .unwrap_or_default();
+    let factory = factory.is_some();
+    let text = if factory {
+        format!("{name} · tags: {}", tags.join(", "))
+    } else {
+        format!("{name} · custom preset · no factory tags")
+    };
+    let accessibility_text = if factory {
+        format!(
+            "{name} is a factory preset with {} immutable tags in canonical order: {}.",
+            tags.len(),
+            tags.join(", ")
+        )
+    } else {
+        format!("{name} is not a factory preset, so it carries no factory tags; none are invented.")
+    };
+    PresetTagView {
+        name: name.to_owned(),
+        tags,
+        factory,
+        text,
+        accessibility_text,
+        bounds,
+    }
+}

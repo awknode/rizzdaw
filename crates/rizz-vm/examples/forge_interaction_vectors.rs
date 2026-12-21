@@ -472,6 +472,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let preset_tag = match vectors::validate_preset_tag_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -631,6 +638,7 @@ fn main() {
             "voice_mode": voice_mode,
             "lfo_shape": lfo_shape,
             "depth_pair": depth_pair,
+            "preset_tag": preset_tag,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

@@ -4383,6 +4383,20 @@ fn matrix_depth_pair_distinguishes_override_source() {
 }
 
 #[test]
+fn preset_tags_factory_ordered_custom_absent() {
+    use crate::forge::browser::preset_tag_view;
+    use crate::forge::control::LogicalRect;
+    let factory = rizz_dsp::forge::presets::ALL[0];
+    let view = preset_tag_view(factory.name, LogicalRect::default());
+    let expected: Vec<String> = factory.tags.iter().map(|tag| (*tag).to_owned()).collect();
+    assert_eq!(view.tags, expected);
+    assert!(view.factory);
+    let custom = preset_tag_view("No Such Factory", LogicalRect::default());
+    assert!(!custom.factory);
+    assert!(custom.tags.is_empty());
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

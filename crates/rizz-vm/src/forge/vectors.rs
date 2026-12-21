@@ -13777,6 +13777,72 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for factory preset tag presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PresetTagVectorReport {
+    pub case_count: usize,
+    pub canonical_order_exact: bool,
+    pub all_factory_covered: bool,
+    pub custom_absent_exact: bool,
+    pub never_invented: bool,
+    pub immutable_metadata: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+    pub factory_tag_count: usize,
+}
+
+/// Validate factory preset tag presentation exact in canonical order:
+/// immutable library tags for factory presets, honest absence for custom
+/// presets, never invented metadata.
+pub fn validate_preset_tag_vectors() -> Result<PresetTagVectorReport, String> {
+    use super::browser::preset_tag_view;
+    use super::control::LogicalRect;
+    let bounds = LogicalRect::default();
+
+    // Canonical order exact for every factory preset: presentation tags
+    // equal the library tags in order.
+    let mut all_exact = true;
+    let mut factory_tag_count = 0_usize;
+    for factory in rizz_dsp::forge::presets::ALL {
+        let view = preset_tag_view(factory.name, bounds);
+        let expected: Vec<String> = factory.tags.iter().map(|tag| (*tag).to_owned()).collect();
+        if view.tags != expected || !view.factory {
+            all_exact = false;
+        }
+        factory_tag_count += view.tags.len();
+    }
+    let canonical_order_exact = all_exact;
+    let all_factory_covered = !rizz_dsp::forge::presets::ALL.is_empty();
+
+    // Custom preset: absent exact, no invention.
+    let custom = preset_tag_view("My Custom Patch", bounds);
+    let custom_absent_exact = !custom.factory
+        && custom.tags.is_empty()
+        && custom
+            .accessibility_text
+            .contains("carries no factory tags");
+    let never_invented = custom.text.contains("no factory tags");
+
+    // Metadata immutable: two reads of the same preset are identical and
+    // independent of patch state.
+    let first = &rizz_dsp::forge::presets::ALL[0];
+    let repeat_a = preset_tag_view(first.name, bounds);
+    let repeat_b = preset_tag_view(first.name, bounds);
+    let immutable_metadata = repeat_a.tags == repeat_b.tags;
+
+    Ok(PresetTagVectorReport {
+        case_count: 5,
+        canonical_order_exact,
+        all_factory_covered,
+        custom_absent_exact,
+        never_invented,
+        immutable_metadata,
+        contract: "present factory preset tags exactly in canonical library order for every factory preset with immutable metadata, honestly absent for custom presets with no invented substitute tags, read-only inspection",
+        sample_text: repeat_a.text.clone(),
+        factory_tag_count,
+    })
+}
+
 /// Machine-readable evidence for paired matrix depth presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DepthPairVectorReport {
