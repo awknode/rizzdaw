@@ -881,6 +881,54 @@ impl DocumentController {
         })
     }
 
+    /// One additional pass inside the selected pattern. An integer source
+    /// translation preserves musical phase even when successive passes round
+    /// to different sample lengths. Never round a fractional slip to fit.
+    pub fn loop_copy_plan(&self, source: &Arc<Clip>, indices: &[usize]) -> Result<Vec<Note>> {
+        self.ensure_midi_batch_ready()?;
+        let doc = self.project();
+        let (a, b) = doc.loop_range().context("Set a rehearsal loop first")?;
+        let track = doc
+            .tracks()
+            .iter()
+            .find(|t| t.clip(source.id()).is_some_and(|c| Arc::ptr_eq(c, source)))
+            .context("MIDI clip changed · preview again")?;
+        let grid = Self::editable_midi_grid(track, source)?;
+        let placement = self
+            .midi_placement(source)
+            .context("Missing playback clock")?;
+        let offset = placement
+            .aligned_offset()
+            .context("Loop copy needs a tick-aligned source offset")?;
+        let copies = grid.repeat_plan(indices, self.midi_window(source), 1, b.get() - a.get())?;
+        let origin = source.start().get() - offset;
+        for &i in indices {
+            let note = grid.notes[i];
+            let attack = origin
+                .checked_add(note.start)
+                .context("Loop copy overflow")?;
+            let release = attack
+                .checked_add(note.duration)
+                .context("Loop copy overflow")?;
+            ensure!(
+                a.get() <= attack && release <= b.get(),
+                "Select whole notes inside the rehearsal loop"
+            );
+        }
+        // Originals remain stationary. Reject a hold crossing either edge
+        // of a copy, but preserve doubles within the selected phrase.
+        grid.check_stationary(vec![false; grid.notes.len()], &copies)?;
+        Ok(copies)
+    }
+
+    pub fn copy_next_pass(&mut self, source: &Arc<Clip>, indices: &[usize]) -> Result<()> {
+        let copies = self.loop_copy_plan(source, indices)?;
+        self.change_midi(source, "Copy notes one loop later", |grid| {
+            grid.notes.extend(copies);
+            Ok(true)
+        })
+    }
+
     pub fn repeat_notes(
         &mut self,
         source: &Arc<Clip>,

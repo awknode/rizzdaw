@@ -18,6 +18,11 @@ enum Command {
     Strum,
     Accent,
     Onsets,
+    LoopCopy {
+        rate: u32,
+        primary: usize,
+        interval: i64,
+    },
     Move(Placement),
 }
 
@@ -149,6 +154,11 @@ fn repeat_notes_requires_exact_whole_tick_intervals() {
 impl Target {
     fn resolve(&self, s: &Studio) -> Option<Arc<Clip>> {
         let clip = current(s)?;
+        if let Command::LoopCopy { rate, primary, .. } = self.command
+            && (rate != s.song.ctl.render_rate() || selected_note_index(s, clip) != Some(primary))
+        {
+            return None;
+        }
         if let Command::Move(place) = self.command
             && (s.notes.step_cursor != Some((clip.id(), place.cursor))
                 || step_tick(s, clip) != place.cursor
@@ -193,6 +203,7 @@ pub(super) fn dismiss(s: &mut Studio, tx: &mut Tx) -> bool {
         Command::Strum => ("notes-strum-entry", "notes-grid"),
         Command::Accent => ("notes-accent-entry", "notes-grid"),
         Command::Onsets => ("notes-onsets-entry", "notes-grid"),
+        Command::LoopCopy { .. } => ("notes-apply-loop-copy", "notes-grid"),
         Command::Move(_) => ("notes-apply-move", "notes-grid"),
     };
     if !tx.focus_within(field) {
@@ -245,6 +256,56 @@ pub(super) fn open(s: &mut Studio, tx: &mut Tx) {
     };
     tx.focus("notes-length-entry", false);
     tx.select_all_text("notes-length-entry");
+}
+
+pub(super) fn loop_copy_entry(s: &mut Studio, tx: &mut Tx) -> anyhow::Result<()> {
+    use anyhow::{Context, ensure};
+    ensure!(
+        s.notes.drag.is_none() && s.notes.create.is_none() && s.notes.stroke.is_none(),
+        "Finish the note gesture first"
+    );
+    let clip = current(s).context("Select a MIDI clip first")?;
+    let primary = selected_note_index(s, clip).context("Select notes first")?;
+    let group = batch::indices(s, clip);
+    let moved = s.song.ctl.loop_copy_plan(clip, &group)?;
+    let (a, b) = s
+        .song
+        .doc()
+        .loop_range()
+        .context("Set a rehearsal loop first")?;
+    let interval = b.get() - a.get();
+    let target = Target {
+        clip: Arc::downgrade(clip),
+        revision: s.song.ctl.document_revision(),
+        group,
+        command: Command::LoopCopy {
+            rate: s.song.ctl.render_rate(),
+            primary,
+            interval,
+        },
+    };
+    let first = moved
+        .iter()
+        .map(|n| n.start)
+        .min()
+        .context("Select notes first")?;
+    let last = moved
+        .iter()
+        .map(|n| n.start + n.duration)
+        .max()
+        .context("Select notes first")?;
+    s.notice = format!(
+        "Copy {} notes +{interval} ticks · source {first}–{last} · Enter applies · Escape cancels",
+        moved.len()
+    );
+    s.notes.length = Entry {
+        target: Some(target),
+        moved,
+        message: s.notice.clone(),
+        ..Default::default()
+    };
+    tx.focus("notes-apply-loop-copy", true);
+    Ok(())
 }
 
 pub(super) fn move_entry(s: &mut Studio, tx: &mut Tx, align_end: bool) {
@@ -516,6 +577,9 @@ pub(super) fn preview_caption(s: &Studio, notes: &[MidiNote]) -> Option<(String,
             ))
         }
         Command::Move(place) => Some((place.caption(), s.notes.length.message.clone())),
+        Command::LoopCopy { interval, .. } => {
+            Some((format!("Copy +{interval}t"), s.notes.length.message.clone()))
+        }
         _ => None,
     }
 }
@@ -531,7 +595,7 @@ pub(super) fn preview<'a>(
     }
     let source = target.resolve(s)?;
     s.song.ctl.ensure_midi_batch_ready().ok()?;
-    if matches!(target.command, Command::Move(_)) {
+    if matches!(target.command, Command::Move(_) | Command::LoopCopy { .. }) {
         return Some(std::borrow::Cow::Borrowed(&entry.moved));
     }
     if matches!(target.command, Command::Accent) {
@@ -577,13 +641,11 @@ pub(super) fn preview<'a>(
     .map(std::borrow::Cow::Owned)
 }
 
-fn apply_move(s: &mut Studio, tx: &mut Tx) {
+fn apply_placement(s: &mut Studio, tx: &mut Tx) {
     let Some(target) = s.notes.length.target.as_ref() else {
         return;
     };
-    let Command::Move(place) = target.command else {
-        return;
-    };
+    let command = target.command;
     let source = target.resolve(s);
     cancel(s);
     tx.focus("notes-grid", false);
@@ -595,6 +657,18 @@ fn apply_move(s: &mut Studio, tx: &mut Tx) {
         s.notice = "Finish the note gesture first".into();
         return;
     }
+    if let Command::LoopCopy { interval, .. } = command {
+        batch::edit_selection(s, &source, |ctl, indices| {
+            ctl.copy_next_pass(&source, indices)
+        });
+        if s.notice.is_empty() {
+            s.notice = format!("Copied one pass later · +{interval} ticks");
+        }
+        return;
+    }
+    let Command::Move(place) = command else {
+        return;
+    };
     batch::edit_selection(s, &source, |ctl, indices| {
         ctl.move_phrase_to(&source, indices, place.first)
     });
@@ -611,7 +685,7 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
     let Some(target) = s.notes.length.target.as_ref() else {
         return;
     };
-    if matches!(target.command, Command::Move(_)) {
+    if matches!(target.command, Command::Move(_) | Command::LoopCopy { .. }) {
         return;
     }
     let Some(source) = target.resolve(s) else {
@@ -749,21 +823,26 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
     let entry = &s.notes.length;
     let target = entry.target.as_ref()?;
     let count = target.group.len();
-    if let Command::Move(_) = target.command {
+    if matches!(target.command, Command::Move(_) | Command::LoopCopy { .. }) {
         if !repeat {
             return None;
         }
         target.resolve(s)?;
+        let (id, caption) = if matches!(target.command, Command::LoopCopy { .. }) {
+            ("notes-apply-loop-copy", "Copy")
+        } else {
+            ("notes-apply-move", "Move")
+        };
         return Some(
-            p.control("notes-apply-move", "Move", 62., true, |_| {})
+            p.control(id, caption, 62., true, |_| {})
                 .label(entry.message.clone())
                 .help(entry.message.clone())
-                .on_press(apply_move)
+                .on_press(apply_placement)
                 .on_focus_change(|s: &mut Studio, focused, _| {
                     if !focused
                         && matches!(
                             s.notes.length.target.as_ref().map(|t| t.command),
-                            Some(Command::Move(_))
+                            Some(Command::Move(_) | Command::LoopCopy { .. })
                         )
                     {
                         cancel(s);
@@ -775,7 +854,7 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
                             cancel(s);
                             tx.focus("notes-grid", false);
                         }
-                        rune::Key::Enter => apply_move(s, tx),
+                        rune::Key::Enter => apply_placement(s, tx),
                         _ => return false,
                     }
                     true

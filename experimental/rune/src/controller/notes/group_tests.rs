@@ -42,6 +42,48 @@ fn rolled_chord() -> Result<(Folder, DocumentController, ClipId)> {
 }
 
 #[test]
+fn notes_loop_copy_respects_slip_stationary_holds_and_exact_releases() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    ctl.set_tempo(120.)?;
+    ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 1500 - BAR)?;
+    ctl.slip_clip(id, 100)?;
+    let source = clip(&ctl, id);
+    // The selected C is [240,600) at source, [140,500) at playback.
+    // The other C occupies [720,1200). A 959-tick interval misses by one.
+    for bounds in [(141, 1101), (0, 499), (140, 1099), (140, 1141)] {
+        ctl.set_loop(Some(bounds), false)?;
+        let before = ctl.project().clone();
+        let depth = ctl.undo_stack().undo_len();
+        assert!(ctl.loop_copy_plan(&source, CHORD).is_err());
+        assert!(ctl.copy_next_pass(&source, CHORD).is_err());
+        assert_eq!(ctl.undo_stack().undo_len(), depth);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+    }
+    ctl.set_loop(Some((140, 1100)), false)?;
+    let before = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    let expected = [
+        note(1223, 240, 64, 90),
+        note(1247, 180, 67, 122),
+        note(1200, 360, 60, 4),
+    ];
+    assert_eq!(ctl.loop_copy_plan(&source, CHORD)?, expected);
+    ctl.copy_next_pass(&source, CHORD)?;
+    let after = clip(&ctl, id);
+    assert_eq!(
+        &DocumentController::midi_grid(&after)?.notes[4..],
+        &expected
+    );
+    assert!(!ctl.project().loop_enabled());
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+    assert!(ctl.copy_next_pass(&source, CHORD).is_err());
+    assert!(ctl.copy_next_pass(&after, CHORD).is_err());
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    Ok(())
+}
+
+#[test]
 fn scale_key_preserves_trimmed_archives_and_reopens_without_retiming() -> Result<()> {
     let (_folder, mut ctl, id) = rolled_chord()?;
     ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 550 - BAR)?;
