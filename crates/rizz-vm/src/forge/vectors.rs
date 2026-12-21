@@ -7786,6 +7786,7 @@ pub struct LfoSyncPhasePairVectorEvidence {
     pub cases: Vec<LfoSyncPhasePairVectorCase>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lfo_sync_phase_pair_case(
     target: Target,
     id: &'static str,
