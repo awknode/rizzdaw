@@ -389,6 +389,10 @@ fn tonal_chord_cost_and_image() {
         let baseline = measure(&input, &render(false), &notes);
         let trial = measure(&input, &render(true), &notes);
         let mut times = [[0.; 9]; 2];
+        // Paired measurement order is deliberate: each repetition times both
+        // variants in alternating sequence and indexes `times[j][i]`; the loop
+        // is over repetitions, not over the data being indexed.
+        #[allow(clippy::needless_range_loop)]
         for i in 0..9 {
             for j in [i % 2, 1 - i % 2] {
                 let start = Instant::now();

@@ -259,6 +259,10 @@ fn resident_paced_rejects_delayed_credit_then_recovers() {
 
 #[test]
 #[ignore = "release only; run alone, independently clocked passes at 48 kHz/256"]
+// The oracle renders through interchangeable `chunks_exact_mut` channels; the
+// const-generic `as_chunks_mut` rewrite would not change behaviour here, and
+// this ignored timing measurement must keep its exact established shape.
+#[allow(clippy::chunks_exact_to_as_chunks)]
 fn resident_paced_service_cost() {
     assert!(alloc_guard::is_installed());
     for width in [8, 16, 32] {

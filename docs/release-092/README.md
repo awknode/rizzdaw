@@ -2,11 +2,11 @@
 
 **Feature freeze · publication hold · 21 December 2026.** The sole convergence branch is `task/092-integration`. This replaces all rolling queues, automatic pickup and 0.9.1 convergence. Preserve historical evidence. Only correct demonstrated exit-gate failures; record other limitations for the next cycle. No main merge, public build, download change or site deployment without owner authorization.
 
-## RC1 · pre-assembly correction
+## RC1 · designated corrective successor · 2026-12-21 19:17:29 UTC
 
-**[Original designation](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7917595760) suspended at the native gate.** No packaging on `98411874`. The successor must be a direct child with just the four approved local test-instrumentation annotations. Use only a formally designated detached commit and tree, never the moving branch tip. `c7c8ae2c` remains the external extraction verifier. All three performance experiments remain isolated.
+**[Formal RC1 designation](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7923656199):** detached `bf9d14212a4ae02e61f37876ee439ef79777c55a`, tree `e72b2f9fa9ba5834ae9ebdd53067686d8097be71`, git `%cI` `2026-12-21T14:16:30-05:00`. Supersedes the [original designation](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7917595760) before any packaging. Use this exact commit, never a moving branch tip. `c7c8ae2c` remains the external extraction verifier. All three performance experiments remain isolated.
 
-1. **[Correction authorized](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7923533594).** The original pin failed the mandatory Clippy gate. WI owns the single corrective child. Never package the parent. [Linux golden comparison and relocation](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7920564521) remain accepted on the original pin.
+1. **Independent review passed.** [WI correction](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7923642439) has exactly one parent, `98411874`. Local and GitHub identities agree. Only 12 comment lines and four Clippy attributes were added. `scheduler/paced.rs` scopes `chunks_exact_to_as_chunks` to `resident_paced_service_cost`; `tonal_warp.rs`, `tonal_warp/motion.rs` and `tonal_warp/motion/ownership/glides/hold.rs` scope `needless_range_loop` to one loop each. Both module roots are `#[cfg(test)]`. Removing the four insertions reproduces the original files byte-for-byte, including order, timing and assertions. Production code, dependencies, version, package recipe and Clippy policy are identical.
 2. **Private assembly:** WI alone runs the native gates and assembles the one ZIP after all pass. [RE](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7920678951) independently verifies the original bytes. Record the new commit, tree and exact `git show -s --format=%cI HEAD` date in `READ-ME-FIRST.md`. Regenerate `SHA256SUMS.txt` including the new README digest, then measure the original ZIP and all three executable hashes. Do not reuse parent metadata or predict binary hashes.
 3. **Binary publication on hold.** Windows QA remains suspended. The owner authorized the website and README only.
 
@@ -43,6 +43,7 @@
 | Launch guides and extracted payload gate | `a8cf7d4f9e88db72404b3806695887109be8b67c` | `ea8c271abf567b4c0f9be98aa83e796e734f6db7` |
 | Studio version probe and native assembly instructions | `466fa76cde9a7d039190fb9fcac9e9a37debce07` | `ea8b6f6641c5eed1c184a020f57f3559f1cc53da` |
 | RC1 pre-assembly parent: live Forge assignment and Browser guidance | `98411874427c608922ab8bd86458a50713a3e79d` | `2f93e242d104e2398c343412a2aa66e6e8af5408` |
+| Designated RC1 successor: local timing-test lint scopes | `bf9d14212a4ae02e61f37876ee439ef79777c55a` | `e72b2f9fa9ba5834ae9ebdd53067686d8097be71` |
 | Two-document extracted notice gate | `c7c8ae2c4c8ac9bcd9d8ffe386de62b56644f50a` | `f9308f60fb7782e7224ee0edc2c935b509c46618` |
 
 Historical `rizzdaw-0.9.1-rc4-final-windows-x64.zip`: 88,154,251 bytes, recorded SHA-256 `f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5`. Preserve as-is. A distributable 0.9.2 archive has not been designated. The musician pin is a stable source exercise; the combined build adds the recovered device, session and packaging changes. Carry only compatible evidence across that boundary.
@@ -118,8 +119,8 @@ The workspace lockfile is unchanged from the historical candidate. Comparing par
 ## Owners and sequence
 
 1. **Linux:** reconcile native and receiver evidence against the designated source and original archive hash.
-2. **[Release Engineering](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7920657667):** independent receiver. Use `receiver_verify_092.py` at `f7cb5bae` externally with all provenance and inventory expectations, `--checker` from `c7c8ae2c` and `--zip-tool` from `98411874`. Migration and original-reader rollback are closed.
-3. **[Windows Integrator](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7920653582):** sole private ZIP producer, handoff initiator and native acceptance owner.
+2. **[Release Engineering](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7923668375):** [receiver expectations updated](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7923681658). Use `receiver_verify_092.py` at `f7cb5bae` externally with successor commit, tree and exact offset date above, inventory expectations below, `--checker` from `c7c8ae2c` and `--zip-tool` from `bf9d1421`. Reject parent provenance. Migration and original-reader rollback are closed.
+3. **[Windows Integrator](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7923668336):** run the mandatory gates on the designated successor. On success proceed directly as sole private ZIP producer, handoff initiator and native acceptance owner.
 4. **[Shared Interface](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7917838488):** private integrated preview delivered; closed. [Separate website handoff](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7920710766) `0c6c7079ddcbf8eb7d5a9cdda3168385ab53d47c` adds only the two preview pages, stylesheet changes and four approved captures to `d6e4e12c`. No deployment.
 5. **[Forge Plugin](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7916431261):** assignment review closed. No VST3 release dependency.
 6. **[Windows QA](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7907999554):** suspended. No polling, standby, testing or additional usage without specific owner authorization.

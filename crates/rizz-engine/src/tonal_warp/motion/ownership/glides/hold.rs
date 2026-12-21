@@ -57,6 +57,10 @@ fn observe(input: &Pair, carrier: f64, target: usize, hop: usize, hold: bool) ->
 // the order for each pair and compare both timed paths with their traces.
 fn service(input: &Pair, target: usize, hop: usize, expected: [&Pair; 2]) -> [u128; 2] {
     let mut times = [[0; 4]; 2];
+    // The alternating side order inside the pair loop is the paired measurement
+    // itself: indexed writes into `times[side][pair]` are the point, so the
+    // iterate-and-tuple rewrite the lint suggests would obscure the design.
+    #[allow(clippy::needless_range_loop)]
     for pair in 0..4 {
         for side in [pair % 2, 1 - pair % 2] {
             let start = Instant::now();
