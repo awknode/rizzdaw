@@ -19,8 +19,17 @@
 | MIDI queue fence and cold expression ownership | `8131f4e213b95f4244a187a07ea673404c3af590` | `7e94be817d1b91a6b9e486d89eb4be794c61220e` |
 | Launch guides and extracted payload gate | `a8cf7d4f9e88db72404b3806695887109be8b67c` | `ea8c271abf567b4c0f9be98aa83e796e734f6db7` |
 | Studio version probe and native assembly instructions | `466fa76cde9a7d039190fb9fcac9e9a37debce07` | `ea8b6f6641c5eed1c184a020f57f3559f1cc53da` |
+| RC1 source admission: live Forge assignment and Browser guidance | `98411874427c608922ab8bd86458a50713a3e79d` | `2f93e242d104e2398c343412a2aa66e6e8af5408` |
+| Two-document extracted notice gate | `c7c8ae2c4c8ac9bcd9d8ffe386de62b56644f50a` | `f9308f60fb7782e7224ee0edc2c935b509c46618` |
 
 Historical `rizzdaw-0.9.1-rc4-final-windows-x64.zip`: 88,154,251 bytes, recorded SHA-256 `f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5`. Preserve as-is. A distributable 0.9.2 archive has not been designated. The musician pin is a stable source exercise; the combined build adds the recovered device, session and packaging changes. Carry only compatible evidence across that boundary.
+
+### Accepted workflows and RC1 deltas
+
+- [Independent Round 8](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7913404410) accepted by owner at `05c1b29b`: **87.5/100**, up 15 points, daily-driver **YES**, six pass, two partial, zero exercise blockers. The actual song supersedes the planning estimates in [ROUND8.md](ROUND8.md). This was silent Linux, not physical playback or combined-source certification. Do not repeat production.
+- [Paper Satellites](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7914069667) passed in Rune at `5662eda3` (dev profile, 0.9.1 label, running SHA-256 `732da9ba7cb3e0c72ea4111c73caa1b195a0a5c69922269bf4ce0ab1df3eeb18`). GUI alone from Empty, eight bars ending at tick 30720; pan points at 15360/19200/23040/26880, approximate pointer values. Save/reopen retained the mix. Five aligned stereo PCM24 WAVs at 48 kHz × 768,000 frames; master peak −12.17 dB, no clipping. No listening claim. Correct control: select preset then Apply to track. The earlier classic run does not count.
+- [Forge review](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7913236458): applying an external sound to a mapped track converts normalized host bases to native f32 macro knobs. That can change PCM bits; do not advertise bit-exact arbitrary host exchange. Ordinary native open, save, Save As and history restore saved knobs without repeating the inverse. No VST3 host changes. The Browser discloses precision; out-of-sweep input is checked before narrowing. A separate material factory assignment defect clipped 13 cutoffs and Long Chute’s glide. New explicit live assignments can widen the corresponding stock manual sweep, never rescale existing automation or custom ranges. [Focused runtime batch](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7915937872) and [independent mapping review](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7915937890) required.
+- The representative full-song fixture is held privately. [Custody request](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7915795163): only an authorized local copy may be used. Compare the saved arrangement, live instrument identities, reopened render, master and seven stems against the R8 reference. Report duration, sample errors, audio differences and hardware timing in text only; retain private media and provenance privately. [RE has no copy](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7915865269).
 
 ### Linux standing objectives and independent follow-ups
 
@@ -49,7 +58,7 @@ Historical `rizzdaw-0.9.1-rc4-final-windows-x64.zip`: 88,154,251 bytes, recorded
 | Dense | 4.917→4.585 | 4.836→4.513 | 5.758→5.426 | 6.147→5.880 | 12.203→6.464 | 313/26→102/7 | 325.89 µs / 1094 |
 | Staggered ensemble | 1.576→1.499 | 1.481→1.440 | 1.890→1.785 | 2.985→2.188 | 15.494→13.891 | 9/2→4/1 | 42.84 µs / 894 |
 
-Within-run bend reduction is 6.18%. The same carrier arm changed by 2.873 ms between runs, well above the 0.299 ms paired difference. Wall timing cannot isolate scheduling, clocks or code layout. `task/092-expression-pair` `c158d2ab20dd3cc64398b1d4b8a7c208d39ae033` tree `72d28f5fc57c311bc1cb5033fed6c28e915157d8` [adds reversed order and shared expression trials](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7912657082). All three branches remain outside Desktop. Do not cut audible tails or change voice limits. Test mixed arrangements at 48 kHz on the actual default device period, including 256 frames where available; try 512 where supported if needed. Recommend only a measured stable configuration after full-song playback, not a fixed track count.
+Within-run bend reduction is 6.18%. The same carrier arm changed by 2.574 ms between runs, well above the 0.299 ms paired difference. Wall timing cannot isolate scheduling, clocks or code layout. `task/092-expression-pair` `c158d2ab20dd3cc64398b1d4b8a7c208d39ae033` tree `72d28f5fc57c311bc1cb5033fed6c28e915157d8` [passed 2/2](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7913668973) including exact stereo, local via and allocator guard. Dense forward/reverse mean 5.514→4.666 / 5.532→4.686 ms, 1119/1125 wins each, misses 736→213 / 764→222. Mixed forward/reverse mean 1.642→1.458 / [1.633→1.435 ms](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7915873940), misses 0→2 / 0→0. These isolate an expression mask on top of the experimental triplet path. **Defer all three trials for RC1**: no shipping full-song bottleneck shown; mixed baseline already within budget. Test 48 kHz on the actual default period, including 256 frames where available; try 512 where supported if needed. Recommend only a measured stable configuration after full-song playback.
 
 **Rollback update.** [Original-version Linux CLIs](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7912864976) built locked at `745e4ab7` and `251cba2f` each validated all three untouched backups. This closes the historical reader check; native Windows GUI rollback and media playback remain part of installation acceptance. Do not open the 0.9.2 saves in place of the backups.
 
@@ -66,12 +75,10 @@ R8 lacked 30 historical commits. Merge parent `fadfa7ee` restores those plus two
 | Implementation and source | Class | Retained evidence or required action |
 |---|---|---|
 | Round 7 native song, graphical automation, pattern drums, custom instruments, note groups, local/cross-clip paste, rehearsal, fixed-duration PCM and native export | V | [Independent GUI exercise](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7907176746): 17/17 reopened; 192,000 audible samples, 250/500 ms fades; sample-exact tempo Undo; four aligned 600,000-frame WAVs. Silent, short exercise only. |
-| R8 full-song save, recovery, expressiveness and delivery | B | [Baba confirmed Stage 1](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7912428097). Independent production, executable provenance and private delivery remain on the original pin. |
-| MIDI monitor ownership | I | [Regression batch](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7912583583): pre-Stop/blur packets cannot become fresh attacks, capture retains both notes, a later CC121 neutralizes a cold bend. Include hardware focus and reset checks. |
-| Generated MIDI versus fixed WAV diagnostics `5ca18403` | I | Check four read paths, edited state and a real clamp sharing the same WAV. Never suppress by media ID alone. |
-| Generated instrument titles `6db4f9e3` | I | Verify factory and user replacement, equal-text pin, historical labels, Undo and reopen. |
-| Portal-free Ctrl+I `2e9884d2`, `05c1b29b` | I | Check path import, failed chooser, retry, library/session handover, Escape during decode and one Undo. |
-| Historical 18 intended / 17 stored | D | Unresolved intention, no reproduced event loss. The shortened F4 removes duration only. Collect independent census as part of R8; any reproduced loss blocks gate 4. Uncommitted census UI excluded. |
+| R8 full-length production, save, reopen and native delivery export | V | 945/945 notes, 1,088 drum hits, 80 bars at 96 BPM; 200 s master + seven stems. See Round 8 report above for limits. |
+| MIDI monitor ownership | V | [5/5 on 8131f4e2](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7913550674): queued input, take preservation, Stop/refocus and cold CC121. Physical check remains. |
+| Generated MIDI warnings, instrument titles and portal-free Ctrl+I | V | R8 D1–3: no stale warnings after tempo changes and Undo, Gold Finch → Balsa Hammer header and stem name followed, inline import opened without a portal. |
+| Historical 18 intended / 17 stored | D | No reproduced event loss. D4 retained 945/945 through reopen; it does not reconstruct the historical gesture. Any actual loss reopens gate 4. |
 | `rune-r7-editor` `09a3bdf5`, checks `abddc07b`, integrated via `d392e87d` | I | Rehearsal copying, shifting, anchored scaling, sounding selection and shared split clocks. Check stale choices, changed labels, edge fades and partial windows. |
 | `rune-musician-flow` `a3169869` and `forge-studio-playable` `d505935b` selected changes | I | Keep grouped editing, chooser ownership, draft controls, step/chord timing, exact fade units and guarded rename. Verify Ctrl-arrow on combined build; reject wholesale replacement by earlier Windows lineage. |
 | Welcome modal, device default/fallback, picker, UI density, project home, session rebuild and guarded Save As `fadfa7ee` | I | Retest keyboard isolation, dismissal without writes, actual recovery, Cancel/New/Open races, remembered hardware vs deliberate silence, missing device and Retry. Test reordering by identity. |
@@ -83,37 +90,37 @@ R8 lacked 30 historical commits. Merge parent `fadfa7ee` restores those plus two
 | `forge-dsp-warp` `50250b8e`, `rune-r7-research` `620765c0` unmerged experiments | D | Warp/crop, changed sinc workspace, unison optimization, PWM refinements, selected audition, freeze and stopped-tail experiments remain separate. [Research receipt](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7908363415) does not qualify Desktop. |
 | Prior notices, packaging provenance and readme recovered from `fadfa7ee` | I | Compare locked dependency closures and archive contents. [Historical verifier](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860198305) is baseline evidence only. |
 | Release version, compliance and reproducible artifacts | B | [Source accepted](../changes/CR-draft-092-release.md). Artifact verification below is still required. |
-| [Offline website and beginner song](https://github.com/mojomast/rizzdaw/tree/eea88b76a47cbc45ed834fa4eacaffeb0ebba955/website/preview-092) | R | Review branch only. `eea88b76` adds explicit launch, menu identification and troubleshooting. All 18 browser layouts passed. Verify the eight steps and Forge example in Studio, add approved current captures and confirm package details. |
+| [Offline website and beginner song](https://github.com/mojomast/rizzdaw/tree/d6e4e12cbdbc7d4e6c8eb3e1ca67f71a281fe615/website/preview-092) | R | Review only. Apply buttons, menu fallback, zoom-out, pan and timing guidance corrected. 18 layouts passed. Await reviewed captures, device and artifact details. |
 
 ### Dependency delta at `5662eda3`
 
 The workspace lockfile is unchanged from the historical candidate. Comparing parsed `experimental/rune/Cargo.lock` files by name and version gave 476 → 489 packages, zero removals and no source or checksum changes for the 476 common records. The sole new direct dependency in the Rune manifest is `midir = "=0.11.2"` (MIT). All 13 added cached registry archives matched their SHA-256 lockfile checksums. The additional records are `android-build`, `core-foundation` 0.10.1, `coremidi`, `coremidi-sys`, `dlopen2`, `glob`, `java-locator`, `jni-min-helper`, `process_path`, `winapi` and the two Windows GNU architecture packages. These are multi-platform lock records; the notice policy targets `x86_64-pc-windows-msvc`.
 
-`midir`'s archived license begins “Copyright (c) 2015 Patrick Reisert and the RtMidi contributors”. Verify the crate row, actual attribution and MIT permission text in extracted Studio notices. Keep the existing BSL and Rune attribution checks. The full dependency policy, advisory scan, generated notices and packaged artifacts remain open under gate 7.
+`midir`'s archived license begins “Copyright (c) 2015 Patrick Reisert and the RtMidi contributors”. [Both locked graphs passed license, bans and advisory scans](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7915827627) at `c793077c`. The actual extraction must contain the classic notice rows and a separate Rune notice with BSL, Anomaly and the full midir grant.
 
 ## Owners and sequence
 
 1. **Linux:** retain the above composition, compare actual corrections, adjudicate cross-component rendering, performance and compatibility. Hold new scope. Source release is distinct from approval to distribute.
 2. **[Release Engineering](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7911887402):** historical migration/rollback, reproducibility, integrity and [extracted 0.9.2 notices](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7912054164). Coordinate one native package with Windows.
 3. **[Windows Integrator](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7911887389):** verify installation, physical recording/playback, MIDI, output memory, reconnect, full-song performance and extracted Studio workflows.
-4. **[Shared Interface](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7911887390):** prove executable identity, walk Paper Satellites from Empty, verify native export and keyboard focus. Use 1920×1080 suggested minimum and one compact sanity pass. Hold screenshots privately for review.
-5. **[Forge Plugin](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7911887392):** reconcile supported portable states, historical banks and saved sound; review expression and oscillator costs independently.
+4. **[Shared Interface](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7915795149):** private capture review only; walkthrough and compact checks accepted.
+5. **[Forge Plugin](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7915937890):** bounded review of the new assignment delta. No VST3 release dependency.
 6. **[Windows QA](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7907999554):** suspended. No polling, standby, testing or additional usage without specific owner authorization.
 
-## Fixed exit criteria — all open
+## Fixed exit criteria
 
-1. Independent Round 8 assessment on the named exercise, with comparable scoring and explicit listening conditions.
-2. Full-length native production and private delivery; verify all promised formats and disclose native gaps. Assisted outcomes do not count as native completion.
+1. **Accepted:** independent Round 8 assessment on the named exercise, with comparable scoring and explicit listening conditions.
+2. **Native production and export accepted.** Confirm private receipt and format inventory separately; no new MIDI exporter required.
 3. Save, reopen, crash recovery, migration and rollback preserve originals and media. Test 0.9.0 and historical candidate projects via copies.
 4. No unresolved release-blocking data loss or incorrect audio. Check new repros against a saved control and compare actual audio.
 5. Document CPU, OS, interface, backend, sample rate, buffer, track load, callback timing and underruns during dense full-song playback. Require stable playback without audible dropouts at the supported configuration.
 6. Windows native build, physical acceptance and consolidated independent package verification.
 7. Both package roots locked; versions, dependencies, advisories, notices, integrity, reproducibility and install/rollback verified.
-8. Reviewed current website, supported claims, screenshots and validated beginner export ready for owner approval.
+8. **Beginner export accepted.** Review current website, supported claims, screenshots and final package metadata before owner approval.
 
 ## Single private Windows assembly — only after pin designation
 
-Use a clean full native x64 MSVC checkout, Rust 1.100.1, Python 3.12+ and cargo-about 0.9.3. Set `RC_COMMIT` and `RC_TREE` externally to the designated full hashes; never infer approval from a branch tip. Set `RC_DIR` to a **new**, absolute, private folder outside the checkout on the same volume. No existing ZIP path. Record the tool versions. Run from repository root in PowerShell. Retain passing gate results for the identical pin; `check.ps1` already includes debug fault injection. The separate Rune workspace needs its own coverage.
+Use a clean full native x64 MSVC checkout, Rust 1.100.1, Python 3.12+, cargo-deny and cargo-about 0.9.3. Set `RC_COMMIT` and `RC_TREE` externally to the designated full hashes; never infer approval from a branch tip. Set `RC_DIR` to a **new**, absolute, private folder outside the checkout on the same volume. No existing ZIP path. Record the tool versions. Run from repository root in PowerShell. Retain passing gate results for the identical pin; `check.ps1` already includes debug fault injection. The separate Rune workspace needs its own coverage.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -161,7 +168,7 @@ foreach ($name in 'studio.exe','rizzdaw.exe','rizzdaw-cli.exe') {
 }
 $doc = Get-Content -Raw -LiteralPath (Join-Path $clean 'READ-ME-FIRST.md')
 $date = git show -s --format='%cI' HEAD; Checked
-foreach ($value in $env:RC_COMMIT,$env:RC_TREE,$date) {
+foreach ($value in $env:RC_COMMIT,$env:RC_TREE,$date,'RizzDAW 0.9.2','Variant: rc1','Not a public release.') {
     if (!$doc.Contains($value)) { throw 'Wrong package provenance' }
 }
 python -B docs/handoff/check_rune_notices.py $clean --desktop-092; Checked
@@ -171,7 +178,7 @@ Get-FileHash $zip
 Start-Process -FilePath (Join-Path $clean 'studio.exe') -WorkingDirectory $clean -PassThru
 ```
 
-Before launch check `READ-ME-FIRST.md` against the pin, tree and commit date. Record process path, Welcome version, **File → Export / output… → Mix + stems**, and actual native acceptance. Hash the original bytes, never normalized PE bytes. Two ZIPs of the same payload test the container only; report independent build differences separately. Keep verification copies private. Stop on any failure; no publication step.
+Record process path, Welcome version, **File → Export / output… → Mix + stems**, then save a working copy, close, relaunch the same extracted program and check reopen, output preference and playback. Hash the original bytes, never normalized PE bytes. Two ZIPs of the same payload test the container only. For independent reproduction run `scripts/package.ps1 -Variant rc1 -Destination <new-private-verification-directory>` in an isolated clean build of the same pin. Compare SHA256SUMS rows and raw executable hashes and explain any differences. Only one ZIP is the candidate. Check rejection of missing midir credit and row on disposable notice copies. Stop on failure; no publication step.
 
 ## Verification constraints
 
