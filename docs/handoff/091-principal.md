@@ -9,11 +9,12 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
 | LX-PDC-127 | Measure nested sends and changing latency against isolated impulse plus musical phase witnesses → correct shared compensation → compare offline trim and live transitions. |
 | LX-RESIDENT-128 | Trace cache pins through collection, history and recovery → bound session growth → cold restore of older saves and unchanged imports. |
-| LX-KEYDUAL-300 | Simultaneous opposing detector tap changes → isolate the two independent compensation histories. |
-| LX-CUEBLUR-298 | Revoke and refocus a cue mid-release → verify immediate retirement without reviving the waiting render. |
-| LX-SPLITFADEHZ-299 | Attribute audible fade loss to a specific rate at an otherwise aligned split. |
+| LX-KEYCHAIN-305 | Switch back during drain → verify detector history cannot return from the detached route. |
+| LX-CUEDEVICE-307 | Reconnect at equal rate with pending playback → prove fresh session ownership and retirement under cancellation. |
+| LX-SPLITPAIR-306 | Find both fade-safe neighboring cuts across delivery clocks → prove directional choices and bounded search. |
 | LX-MIPEDGE-229 | Separate harmonic loss at moving PWM mip thresholds from seam error using a time-varying filtered reference and reversed sweeps. |
-| LX-WARPFADE-297 | Block-independent stereo audition envelopes → preserve internal marker boundaries and immutable source. |
+| LX-WARPRANGE-304 | Select within printed slices → rebase private audition edges without altering prints or changing source provenance. |
+| LX-LOOPTRIM-308 | Contract a pass to the sounding intersection → reject empty results and preserve history and transport. |
 | LX-COLLECTREF-231 | Validate shared freeze backing across collected relocation, historical snapshots and stale aliases. Exercise partial missing generations and rollback. |
 | LX-WARPVIEW-302 | Locate selected crop intervals on both clocks → exact boundary ownership on reversal and virtual silence. |
 | LX-SPLICE-129 | Trace split, slip, reverse and gain through waveform projection → repair discontinuities → compare sample joins and source hashes. |

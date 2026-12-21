@@ -13,10 +13,10 @@ Use each input independently on a compatible branch successor; report actual sou
 | P | `8864237d66a924f948fcc498f79eac3837fdd65f` VST3 cutoff entry and state restoration guards |
 | S | `a64d64eacaea4c056b1edaf845c94537e6e3b270` Windows chord inversion, degrees and release times |
 | O | `2edcd609a86d2470c89b654dca127537bee5b971` editor: earlier/later copies, exact shift and anchored scale |
-| J | `c2266d0da25cebc5f6d29ab7051458e5769f15b9` shared synchronized phase pairs, VM `ccd9b2586331fb9b7d1dc68ac0d133ec2c245db6` |
+| J | `5ed1d8384d8a2c89640ac37fe377ee5f8a9d7102` shared linked filter bounds, patch differences and synchronized phase pairs, VM `4c23def9bff21623f0de380efc415c49ac5dde33` |
 | B | `426c83a433a9cf4f63c2d8bc30e2ac74b354076b` stopped return isolation, slipped note reveal, Snap guard and linked search norms |
 | K | `b9018ffccf2aa89d55b383c15dc20957fa082c8f` combined route rank correction, worker cue tickets, gates and parallel drain |
-| U | `ee8beed850b4c3be7901bf8cbec23a426d12211d` shared division stepper, VM `eb8865a905db8e6aa48a0e46f451d011c45d8708` |
+| U | `08350083d366b30a0b204ffe4b34730cf6b088a4` research: hard focus revocation, crop fades and simultaneous key exchanges |
 | I | `17c773fce5b82a2a2e27f03a931a8f2dbffd8cf9` Windows Lantern comparison harness |
 | Y | `9b2a79dda332e9d83fac32ee109ff902d78b5a5d` combined octave shifts, repeat dynamics, phrase move, PWM and room trial |
 | X | `02a5d8a72390d79ac23a53f54f80537b78c87844` research: reordered tracks, reversible warp splits, cancellable PCM validation and origin pickup |
@@ -26,12 +26,12 @@ Use each input independently on a compatible branch successor; report actual sou
 | M | `ea32c845b385184a2134f97090076a4961b28053` combined loop copy, cue bridge, stricter tail admission and margin release |
 | H | `53f6c80468bc91329f729e8683e13506cbdeddc0` research: isolated shared-key controls, send latency, warp crop and audition handover |
 | R | `9f0cb60068ab834f9fd9c180870c127e485bda24` combined Linux units and timing |
-| D | `d422b3614211ad67db3fc32f04ec63cc90767c39` shared patch differences, VM `62f81098f9d0b1aeb800da3ec983f990738b8586` |
+| D | `65780196d31c2c0cf03ad7025f962871950052b0` editor: Windows QA signed pass copy input |
 | N | `e85da7cdb026e8ed6738bc06b184fabbae2db972` [engineering inventory](091-round7-engineering.md), includes restored Studio control API and session benchmark |
 | F | `c4399b3f339c0f1afb3e3800f036c222e4f2f160` VST3 |
 | E | `c284c6bf10e59226d66a2072e2a32a941cca919e` shared VM through matrix |
 | A | `790a4be3f1523a3abbb592c3f2eba4d774eb5b34` Lantern generator |
-| L | `aff7b38a92fb000382ea1b408e7a4b1fe8f45ff7` editor: cross-rate split conflict readout |
+| L | `39bc4d2cfe31c32dae62cbe3717aa4f3870eb076` editor: cross-rate splice and release loss, modified vertical arrow guard |
 | T | `74a13c755a6e95f081a236416aa33fc260d8164b` pre-single-pass comparator |
 | C | `251cba2fcef174b59c52d2cba01e2ea59245409e` frozen read only |
 
@@ -65,8 +65,8 @@ Independent native input → recovery → adversarial output. Separate physical 
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-EDGEZ-111 | ACTIVE | Z | [Started](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7898723531). Reuse Z binaries and the seven-edge fixture. Native Ctrl arrows on Arrange/Edit, held repeats, clamps, blocked focus, selection and edit history only. V failure separately owned by WI. | Linux |
-| QA-LOOPPASS-110 | READY | O | Native Notes on a disabled loop: preview one pass earlier and later, escape, apply and undo. Confirm held-note rejection and stale selection, compare stored notes on reopen. | Linux |
+| QA-LOOPPASS-110 | ACTIVE | D | [Started](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7898897449). Native Notes on a disabled loop: preview one pass earlier and later, escape, apply and undo. Confirm held-note rejection and stale selection, compare stored notes on reopen. | Linux |
+| QA-ARROWFOCUS-112 | READY | L | Transfer focus from Notes to the arrangement. Check modified vertical arrows no longer change selection or move clips on Edit, plain arrows still work, and a held shortcut does not add history. Carry Z horizontal walk. | Linux |
 | QA-CLIPNAME-102 | READY | W | Native rename in inspector with live typing armed. Verify text input, invalid name correction, OS blur and Undo. Reopen a renamed overlapping pair with automatic crossfades on and compare its PCM. | Linux |
 | QA-LOOPCOPY-97 | READY | M | Native volume and cutoff Copy to loop with disabled rehearsal playback. Verify preview and exclusive-end guard, occupied-loop refusal, one Undo and reopen. | Linux |
 | QA-GATE-98 | READY | K | Native Notes: combine O onset pickup, P pitch/velocity, half and three-quarter gates with chords. Check final-cell Back, same-key destination refusal, one Undo and reopen. | Linux |
@@ -97,10 +97,11 @@ VST3 playable controls → host-state integrity → native expression. Own task/
 | PL-FOCUS-75 | READY | F+E | Implement host traversal of collapsed controls and modal focus restoration from VM vectors. | QA |
 | PL-LEVEL-76 | READY | F+E | Expose measured sample peak and unavailable true peak in editor status with independent hold reset. | QA |
 | PL-DIAG-77 | READY | F | Surface rejected state or missing recipe in host editor while preserving last valid sound. | Linux |
-| PL-COMPARE-78 | READY | P+D | Mount shared patch_diff_view with section filters, accessibility text and jump to control. No host parameter write on navigation. | WI |
+| PL-COMPARE-78 | READY | P+J | Mount shared patch_diff_view with section filters, accessibility text and jump to control. No host parameter write on navigation. | WI |
 | PL-ZERO-79 | READY | F | Add bounded regression harness for zero-frame flush then dense bend and program generation swap. | Linux |
 | PL-BUDGET-80 | READY | F | Report dropped event counters from non-audio editor polling without changing queue sizes. | Linux |
-| PL-DIVSTEP-93 | READY | P+U | Mount the exact shared division stepper for both synced LFOs. Disable endpoints, issue one host gesture per step and preserve automation identity. | IF |
+| PL-DIVSTEP-93 | READY | P+J | Mount the exact shared division stepper for both synced LFOs. Disable endpoints, issue one host gesture per step and preserve automation identity. | IF |
+| PL-FILTERSPAN-107 | READY | P+J | Mount linked filter transpose bounds. Revalidate both cutoff wires on commit, reject stale automation before either write and bracket both host gestures on success. | IF |
 | PL-UTF-81 | FALLBACK | F | Preserve normalized display of very long patch names under scale and resize without truncating state. | QA |
 | PL-TRACE-82 | FALLBACK | F | Add offline host gesture trace comparison for double-click reset vs text entry. | QA |
 | PL-TAB-18 | BLOCKED | F | Retain earlier section restoration claim pending receiver disposition. | QA |
@@ -112,8 +113,9 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| IF-FILTERSPAN-71 | ACTIVE | D | [Started](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7898679569). Carry signed interval display. Derive admissible linked cutoff transpose bounds. Preserve detuning and reject out-of-range pairs before returning either edit. | Hosts |
-| IF-PHASERANGE-72 | READY | J | Enumerate simultaneous base LFO boundaries in a half-open song selection with exact count and bounded first/last positions. Include negative pickups and empty ranges. | Hosts |
+| IF-PHASERANGE-72 | ACTIVE | J | [Started](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7898918201). Enumerate simultaneous base LFO boundaries in a half-open song selection with exact count and bounded first/last positions. Include negative pickups and empty ranges. | Hosts |
+| IF-DIFFROUTE-74 | READY | J | Group effective matrix changes by routing slot. Identify reassignments separately from depth, via and enablement changes; retain stable jump targets through filter changes. | Plugin |
+| IF-FILTERMATCH-75 | READY | J | Compute a target second cutoff from the first and a signed pitch interval. Preserve cents, bound both directions and reject unrepresentable requested intervals without silently clamping. | Hosts |
 | IF-KEYTRACK-73 | READY | J | Show the signed tracking slope and effective filter frequency across a selected keyboard interval. Compare zero and negative tracking against the shared reference note. | Hosts |
 | IF-BEND-43 | READY | E | Shared bend display from normalized input, center detent, semitones, cents and accessibility descriptions. | Hosts |
 | IF-VOICECOUNT-44 | READY | E | Held, releasing and stolen voice count presentation from host snapshots; unknown states must be explicit. | Hosts |
@@ -123,7 +125,7 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 | IF-ORIGIN-48 | READY | E | Distinguish known factory, renamed embedded, edited and missing patch origins without deriving fallback sounds. | Linux |
 | IF-MEASURE-49 | READY | E | Shared numerical precision labels for near-zero and sub-ms values; avoid displaying nonzero times as zero. | Hosts |
 | IF-PIN-50 | READY | E | Pinned performance controls layout model keyed by descriptors, invalidation after bank changes. | Hosts |
-| IF-CYCLECOUNT-63 | READY | U | Derive complete LFO cycles and fractional remainder over a host beat range. Distinguish unavailable tempo and unsupported ramps from zero cycles. | Hosts |
+| IF-CYCLECOUNT-63 | READY | J | Derive complete LFO cycles and fractional remainder over a host beat range. Distinguish unavailable tempo and unsupported ramps from zero cycles. | Hosts |
 | IF-LABEL-38 | FALLBACK | E | Unicode-safe custom-label elision with accessible full names. | Hosts |
 | IF-EMPTY-51 | FALLBACK | E | Empty filtered preset list and keyboard reset vectors retaining active patch identity. | WI |
 
@@ -136,10 +138,9 @@ Independent source fixtures → sample comparisons → resource and failure meas
 | RE-FADEPCM-321 | ACTIVE | Q | [Admitted](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7898610562). Rune --lib --bin studio notes_loop_copy phrase_move_preview phrase_end_preview split_read split_print inspector_fade_limit clip_context_menu. Test slipped holds and Undo, silent playhead and three-rate actual PCM fade preservation. | Linux |
 | RE-ANCHOR-277 | READY | B | Follow [drum RMS failure](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888432450). Release rizz-media --lib stretch::experiment -- --include-ignored --nocapture --test-threads=1; both ratios, close pair, marker, stereo pitch, scalar/reused bits and paired costs. | Linux |
 | RE-KEYORDER-325 | READY | X | Engine --lib tailcut_key_reorder tailcut_key_source: verify display-order changes preserve actual key history but a twin taking its rank starts cold. | Linux |
-| RE-LOOPSCALE-329 | READY | O | [Combined with 326](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7898684029). Rune --lib --bin studio notes_loop_copy notes_loop_shift notes_loop_extend notes_loop_scale. Signed offsets, held notes, slip, stale edits, clock wrap and odd-span rejection. | Linux |
 | RE-WARPREAD-327 | READY | X | [Queued](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7898362693). Media beatcut_mailbox beatcut_cancel beatcut_budget beatcut_legacy plus resample integration. Check one-byte refusal before reading, structural Undo, NaN vs cancellation, sample alignment and reverse padding. Include Rune --lib selected_mix_cue_context_origin. | Linux |
-| RE-KEYFAN-328 | READY | H | [Queued](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7898684029). Engine --lib tailcut_key_fan tailcut_send_pdc, media beatcut_mailbox_crop, Rune selected_mix_cue_swap selected_mix_cue_release selected_mix_cue_blur selected_mix_cue_rejects_late. | Linux |
-| RE-SPLITHEAD-330 | READY | L | Rune --lib --bin studio split_read split_print inspector_fade_limit. Signed clock mismatch on slipped trim, rejected stale offer, device alignment and 96 kHz-only conflict. | Linux |
+| RE-CUEREVOKE-331 | READY | U | [Combined with 328](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7899040106) engine tailcut_key_fan tailcut_send_pdc, media beatcut_mailbox_crop, Rune selected_mix_cue_release selected_mix_cue_blur selected_mix_cue_swap selected_mix_cue_rejects_late selected_mix_cue_press_releases. | Linux |
+| RE-SPLITHEAD-330 | READY | L | [Combined with 326 and 329](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7899040106) Rune --lib --bin studio split_read split_print inspector_fade_limit clip_context_menu arrangement_clip_edges notes_loop_copy notes_loop_shift notes_loop_extend notes_loop_scale. | Linux |
 | RE-ENCODE-296 | READY | K | Extend [hot master sweep](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7892333679) to actual Float32 and integer files. Independently count pre-clamp overloads vs decoded saturation including exact unity, partial last block and pre-roll. | Linux |
 | RE-EDGES-281 | READY | B | Check trimmed_note_readout, quantize_pattern and final_write_silences_nonfinite_samples. Compare hidden vs shortened counts, slipped seek, same-pitch rollback and serial sample scrubbing. Carry placement success at `25c70df2`. | Linux |
 | RE-GRAPH-267 | READY | N | Rune --lib --release studio_graph_scale -- --ignored --nocapture --test-threads=1. Measure 8/16/32, PDC, hashes, deadline bursts, setup wall and peak RSS. | Linux |
@@ -165,13 +166,13 @@ Own task/rune-live-integration. [Principal backlog](091-principal.md). One conso
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-ARROWGUARD-296 | ACTIVE | L | [Started](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7898717336). Block modified vertical arrows from moving clips or changing selection after Notes focus transfer. Keep unmodified nudges, navigation and horizontal edge seeking. | QA |
-| LX-WARPFADE-297 | READY | H | Add non-destructive linked stereo preview tapers to the published crop reader. Generate identical output under arbitrary block splits and random starts, retain internal marker crossings and original PCM. | RE |
-| LX-CUEBLUR-298 | READY | H | Exercise focus revoke and immediate refocus while a replacement waits for a releasing cue. Reject the original release and stale worker, preserve the new press at the same document generation. | RE |
-| LX-SPLITFADEHZ-299 | READY | L | Attribute a shortened audible fade to the first conflicting delivery rate even when the cut itself is aligned. Include converted EOF and one-sample release cases. | QA |
-| LX-KEYDUAL-300 | READY | H | Exchange both key taps in opposite directions in one plan change. Verify independent fresh starts and program histories against the two single path controls, including one last detector sample. | RE |
-| LX-LOOPEND-301 | READY | O | Scale a rehearsal loop from its exclusive end, guarding negative starts and fractional halves. Keep transport, cursor and redo after rejection. | QA |
-| LX-WARPVIEW-302 | READY | H | Map a crop-local selection back to the participating original and converted slice intervals, including reverse, virtual silence and mixed marker provenance. Guard stale cursor and exclusive end. | RE |
+| LX-LOOPEND-301 | ACTIVE | L | [Started](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7899028399). Scale a rehearsal loop from its exclusive end, guarding negative starts and fractional halves. Keep transport, cursor and redo after rejection. | QA |
+| LX-WARPVIEW-302 | READY | U | Map a crop-local selection back to the participating original and converted slice intervals, including reverse, virtual silence and mixed marker provenance. Guard stale cursor and exclusive end. | RE |
+| LX-WARPRANGE-304 | READY | U | Rehearse a frame subrange inside published warp slices without a new print. Rebase only the exposed fades and reject empty, reversed and out-of-crop ranges. | RE |
+| LX-KEYCHAIN-305 | READY | U | Switch a detector away and back during the same drain. Preserve pending program delay and rule out restoration of a previously detached detector. Compare against independently cut key windows. | RE |
+| LX-SPLITPAIR-306 | READY | L | Search both directions for all-rate fade-preserving cuts, retaining earlier ties and bounded work. Include a closer incompatible clock and asymmetrical fade margins. | QA |
+| LX-CUEDEVICE-307 | READY | U | Reconnect an equal-rate device between key-up and retirement while a cached cue waits. Check ownership and clean restart without leaked release or credit. | RE |
+| LX-LOOPTRIM-308 | READY | L | Contract the stored pass to the first and last played selected edges inside it without extending either edge. Keep enabled state and reject empty intersections atomically. | QA |
 | LX-UNIFY-123 | READY | R | Compare shared score/live pedal and chase over non-divisor blocks; capture first edge divergence. | Plugin |
 | LX-PDC-127 | READY | R | Compare changing latency across nested buses, duck and parallel returns; correct time mapping. | RE |
 | LX-RESIDENT-128 | READY | R | Compute media reachability across historical snapshots and collection; bound memory without deleting originals. | RE |
