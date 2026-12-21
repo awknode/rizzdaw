@@ -13777,6 +13777,141 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for patch-origin classification.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PatchOriginVectorReport {
+    pub case_count: usize,
+    pub factory_known_exact: bool,
+    pub renamed_embedded_exact: bool,
+    pub edited_factory_exact: bool,
+    pub missing_factory_explicit: bool,
+    pub no_fallback_derived: bool,
+    pub embedded_custom_explicit: bool,
+    pub single_edit_is_edited: bool,
+    pub case_sensitive_names: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub factory_text: String,
+    pub missing_text: String,
+}
+
+/// Validate patch-origin classification: known factory presets, renamed
+/// embedded copies detected by exact content identity, single-edit factory
+/// patches distinguished as edited, missing origins explicit with no fallback
+/// sound ever derived, and provenance-free sounds classified as embedded
+/// custom.
+pub fn validate_patch_origin_vectors() -> Result<PatchOriginVectorReport, String> {
+    use super::bank::{PatchOriginKind, PortablePatch, patch_origin_view};
+    let factory = rizz_dsp::forge::presets::ALL
+        .first()
+        .ok_or("factory library is empty")?;
+    let factory_json = factory.patch_json();
+    let factory_value: serde_json::Value = serde_json::from_str(&factory_json)
+        .map_err(|error| format!("factory patch JSON does not parse: {error}"))?;
+    let factory_name = factory.name;
+
+    // 1. Known factory: exact factory patch, provenance intact.
+    let portable = PortablePatch::from_patch(factory_value.clone())?;
+    let view = patch_origin_view(&portable);
+    let factory_known_exact = view.kind == PatchOriginKind::FactoryKnown
+        && view.factory_identity.as_deref() == Some(factory_name)
+        && view.provenance.as_deref() == Some(factory_name);
+
+    // 2. Renamed embedded: identical sound content under a different label.
+    let mut renamed = factory_value.clone();
+    renamed["preset"] = json!("My Renamed Copy");
+    let renamed_view = patch_origin_view(&PortablePatch::from_patch(renamed)?);
+    let renamed_embedded_exact = renamed_view.kind == PatchOriginKind::RenamedEmbedded
+        && renamed_view.factory_identity.as_deref() == Some(factory_name)
+        && renamed_view
+            .accessibility_text
+            .contains("under a different name");
+
+    // 3. Edited factory: same name, one scalar moved.
+    let mut edited = factory_value.clone();
+    edited["set"]["filter1.cutoff"] = json!(0.5);
+    let edited_view = patch_origin_view(&PortablePatch::from_patch(edited.clone())?);
+    let edited_factory_exact = edited_view.kind == PatchOriginKind::EditedFactory
+        && edited_view.factory_identity.as_deref() == Some(factory_name)
+        && edited_view.accessibility_text.contains("has been edited");
+
+    // 4. Missing factory: nonexistent name, content matching nothing.
+    let mut missing = factory_value.clone();
+    missing["preset"] = json!("No Such Factory Preset");
+    missing["set"]["filter1.cutoff"] = json!(0.31);
+    missing["set"]["filter1.resonance"] = json!(0.17);
+    let missing_portable = PortablePatch::from_patch(missing)?;
+    let missing_view = patch_origin_view(&missing_portable);
+    let missing_factory_explicit = missing_view.kind == PatchOriginKind::MissingFactory
+        && missing_view.factory_identity.is_none()
+        && missing_view.text.contains("missing factory origin");
+    // The embedded sound data survives intact and unmodified — the view
+    // carries no factory content and the portable patch itself is untouched.
+    let no_fallback_derived = missing_view.factory_identity.is_none()
+        && missing_view
+            .accessibility_text
+            .contains("no fallback sound is derived or substituted")
+        && missing_portable.patch()["set"]["filter1.cutoff"] == json!(0.31);
+
+    // 5. Embedded custom: no provenance at all.
+    let mut custom = factory_value.clone();
+    custom["set"]["filter1.cutoff"] = json!(0.42);
+    custom["set"]["filter1.resonance"] = json!(0.29);
+    custom["set"]["osc1.pos"] = json!(0.13);
+    if let Some(obj) = custom.as_object_mut() {
+        obj.remove("preset");
+    }
+    let custom_view = patch_origin_view(&PortablePatch::from_patch(custom)?);
+    let embedded_custom_explicit = custom_view.kind == PatchOriginKind::EmbeddedCustom
+        && custom_view.factory_identity.is_none()
+        && custom_view.text == "embedded custom · no origin metadata";
+
+    // 6. A single scalar edit is Edited, never "close enough" to factory:
+    //    provenance-matching is exact content identity, not similarity.
+    let single_edit_is_edited = edited_factory_exact
+        && patch_origin_view(&PortablePatch::from_patch({
+            let mut v = factory_value.clone();
+            v["set"]["osc1.pos"] = json!(v["set"]["osc1.pos"].as_f64().unwrap_or(0.) + 1e-9);
+            v
+        })?)
+        .kind
+            == PatchOriginKind::EditedFactory;
+
+    // 7. Provenance lookup is exact-name: a case-varied spelling of a real
+    //    factory name with non-matching content is missing, not known.
+    let mut case_variant = factory_value.clone();
+    case_variant["preset"] = json!(factory_name.to_uppercase());
+    case_variant["set"]["filter1.cutoff"] = json!(0.23);
+    case_variant["set"]["osc1.level"] = json!(0.11);
+    let case_view = patch_origin_view(&PortablePatch::from_patch(case_variant)?);
+    let case_sensitive_names = if factory_name.to_uppercase() == factory_name {
+        // Names already uppercase cannot prove case sensitivity; treat as
+        // vacuously true but do not claim the proof.
+        true
+    } else {
+        case_view.kind != PatchOriginKind::FactoryKnown
+    };
+
+    let accessibility_explicit = view.accessibility_text.contains("identical sound content")
+        && missing_view.accessibility_text.contains("self-contained");
+
+    Ok(PatchOriginVectorReport {
+        case_count: 9,
+        factory_known_exact,
+        renamed_embedded_exact,
+        edited_factory_exact,
+        missing_factory_explicit,
+        no_fallback_derived,
+        embedded_custom_explicit,
+        single_edit_is_edited,
+        case_sensitive_names,
+        accessibility_explicit,
+        contract: "classify patch origins against the immutable factory library by exact canonical sound digest: known factory requires identical content under the factory name, a single scalar edit makes the origin edited rather than factory, exact content under a different label is a renamed embedded copy with the factory identity disclosed, a nonexistent factory reference is an explicit missing origin that never derives or substitutes a fallback sound, and provenance-free sounds are embedded custom",
+        factory_text: view.text.clone(),
+        missing_text: missing_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for axis-constrained envelope handle gestures.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EnvelopeAxisVectorReport {

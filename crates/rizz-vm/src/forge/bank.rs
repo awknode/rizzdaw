@@ -221,6 +221,141 @@ impl ContentHasher {
     }
 }
 
+/// Canonical classification of a portable patch's origin against the
+/// immutable factory library. The classification is evidence-only: it never
+/// derives, substitutes or repairs sound data. A missing origin is explicit —
+/// the embedded self-contained sound still stands on its own, and nothing
+/// silently becomes the factory sound it merely names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PatchOriginKind {
+    /// Provenance names a factory preset and the sound content is identical
+    /// to that factory preset.
+    FactoryKnown,
+    /// Provenance names a factory preset but the sound content differs — the
+    /// sound was edited after leaving the factory.
+    EditedFactory,
+    /// Provenance does not match the factory preset whose sound content is
+    /// embedded byte-identically: a renamed factory copy.
+    RenamedEmbedded,
+    /// Provenance names a factory preset that does not exist in the immutable
+    /// library and the sound content matches no factory preset. The origin
+    /// reference is unresolvable; the sound is still its own embedded data.
+    MissingFactory,
+    /// No provenance token at all, or no factory relationship in either
+    /// direction: a self-contained embedded custom sound.
+    EmbeddedCustom,
+}
+
+/// Read-only patch-origin presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PatchOriginView {
+    pub kind: PatchOriginKind,
+    pub provenance: Option<String>,
+    /// The factory preset whose content is embedded, when one is known by
+    /// exact sound digest either as the named preset (`FactoryKnown` /
+    /// `EditedFactory`) or as the content-identical source of a renamed copy
+    /// (`RenamedEmbedded`). Never populated for a missing origin: a missing
+    /// reference resolves nothing.
+    pub factory_identity: Option<String>,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
+fn factory_sound_digest(name: &str, patch_json: &str) -> Option<(String, String)> {
+    let value: Value = serde_json::from_str(patch_json).ok()?;
+    let portable = PortablePatch::from_patch(value).ok()?;
+    Some((name.to_owned(), portable.sound_digest().to_owned()))
+}
+
+/// Classify a portable patch against the immutable factory library. The scan
+/// compares canonical sound digests only — never parameter-by-parameter
+/// similarity — so a single scalar edit is `EditedFactory`, never "close
+/// enough" to factory.
+pub fn patch_origin_view(patch: &PortablePatch) -> PatchOriginView {
+    let provenance = patch.provenance().map(str::to_owned);
+    let sound_digest = patch.sound_digest().to_owned();
+    let named_factory = provenance
+        .as_deref()
+        .and_then(rizz_dsp::forge::presets::find);
+    let named_digest = named_factory.and_then(|preset| {
+        factory_sound_digest(preset.name, &preset.patch_json()).map(|(_, digest)| digest)
+    });
+
+    let kind;
+    let mut factory_identity = None;
+    if let (Some(preset), Some(named_digest)) = (named_factory, named_digest) {
+        factory_identity = Some(preset.name.to_owned());
+        kind = if named_digest == sound_digest {
+            PatchOriginKind::FactoryKnown
+        } else {
+            PatchOriginKind::EditedFactory
+        };
+    } else {
+        // The named factory is absent or there is no provenance: detect a
+        // renamed copy by exact content identity across the whole library.
+        let content_match = rizz_dsp::forge::presets::ALL.iter().find_map(|preset| {
+            factory_sound_digest(preset.name, &preset.patch_json())
+                .and_then(|(name, digest)| (digest == sound_digest).then_some(name))
+        });
+        match (content_match, provenance.is_some()) {
+            (Some(name), _) => {
+                factory_identity = Some(name);
+                kind = PatchOriginKind::RenamedEmbedded;
+            }
+            (None, true) => kind = PatchOriginKind::MissingFactory,
+            (None, false) => kind = PatchOriginKind::EmbeddedCustom,
+        }
+    }
+
+    let text = match kind {
+        PatchOriginKind::FactoryKnown => {
+            format!("factory · {}", provenance.clone().unwrap_or_default())
+        }
+        PatchOriginKind::EditedFactory => format!(
+            "edited factory · {}",
+            provenance.clone().unwrap_or_default()
+        ),
+        PatchOriginKind::RenamedEmbedded => format!(
+            "renamed embedded · factory content of {}",
+            factory_identity.clone().unwrap_or_default()
+        ),
+        PatchOriginKind::MissingFactory => format!(
+            "missing factory origin · {}",
+            provenance.clone().unwrap_or_default()
+        ),
+        PatchOriginKind::EmbeddedCustom => "embedded custom · no origin metadata".into(),
+    };
+    let accessibility_text = match kind {
+        PatchOriginKind::FactoryKnown => format!(
+            "This patch is the known factory preset {} with identical sound content.",
+            provenance.clone().unwrap_or_default()
+        ),
+        PatchOriginKind::EditedFactory => format!(
+            "This patch names the factory preset {} but its sound content has been edited.",
+            provenance.clone().unwrap_or_default()
+        ),
+        PatchOriginKind::RenamedEmbedded => format!(
+            "This patch embeds the exact sound content of factory preset {} under a different name.",
+            factory_identity.clone().unwrap_or_default()
+        ),
+        PatchOriginKind::MissingFactory => format!(
+            "This patch names factory preset {}, which does not exist in the factory library. The embedded sound is self-contained and no fallback sound is derived or substituted.",
+            provenance.clone().unwrap_or_default()
+        ),
+        PatchOriginKind::EmbeddedCustom => {
+            "This patch is a self-contained embedded custom sound with no origin metadata.".into()
+        }
+    };
+    PatchOriginView {
+        kind,
+        provenance,
+        factory_identity,
+        text,
+        accessibility_text,
+    }
+}
+
 fn valid_provenance_token(text: &str) -> bool {
     (1..=64).contains(&text.chars().count()) && !text.contains(['\r', '\n', '\u{2028}', '\u{2029}'])
 }

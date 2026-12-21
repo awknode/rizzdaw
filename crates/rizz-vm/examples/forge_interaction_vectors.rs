@@ -226,6 +226,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let patch_origin = match vectors::validate_patch_origin_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -349,6 +356,7 @@ fn main() {
             "macro_multi": macro_multi,
             "matrix_search": matrix_search,
             "envelope_axis": envelope_axis,
+            "patch_origin": patch_origin,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

@@ -3872,6 +3872,26 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn patch_origin_vectors_cover_factory_renamed_edited_missing_and_custom() {
+    let report = crate::forge::vectors::validate_patch_origin_vectors().unwrap();
+    assert_eq!(report.case_count, 9);
+    assert!(report.factory_known_exact);
+    assert!(report.renamed_embedded_exact);
+    assert!(report.edited_factory_exact);
+    assert!(report.missing_factory_explicit);
+    assert!(report.no_fallback_derived);
+    assert!(report.embedded_custom_explicit);
+    assert!(report.single_edit_is_edited);
+    assert!(report.case_sensitive_names);
+    assert!(report.accessibility_explicit);
+    assert!(
+        report
+            .contract
+            .contains("never derives or substitutes a fallback sound")
+    );
+}
+
+#[test]
 fn envelope_axis_vectors_cover_constraint_fine_bounds_cancel_and_rejection() {
     let report = crate::forge::vectors::validate_envelope_axis_vectors(target()).unwrap();
     assert_eq!(report.case_count, 11);
