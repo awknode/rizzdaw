@@ -6,9 +6,17 @@
 
 **[Source admitted for one private assembly](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7917595760)**: detached `98411874427c608922ab8bd86458a50713a3e79d`, tree `2f93e242d104e2398c343412a2aa66e6e8af5408`. This decision supersedes the earlier admission notes. Use the pin, never the moving branch tip. `c7c8ae2c` is a stricter **external** extraction verifier. Subsequent documentation and verifier changes are not package inputs. All three performance experiments remain isolated.
 
-1. **Native build and private packaging authorized:** [Windows Integrator](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7917612907) owns the MSVC gates and only candidate ZIP. Report actual device availability; start the native gate independently of the hardware and song checks.
-2. **Private acceptance pending:** [Release Engineering](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7917612825) verifies the received bytes, inventory, notices and reproducibility. Windows verifies installation, relaunch, rollback and physical performance. [Baba](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7917612842) compares the preserved song on the designated source locally.
-3. **Public release on hold:** independent owner authorization required. [Shared Interface](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7917612803) integrates approved captures privately. Windows QA remains suspended until explicitly resumed by the owner.
+1. **Source admitted.** No open source defect or demonstrated packaging failure. [Linux golden comparison and relocation](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7920564521) and [private website delivery](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7917838488) are accepted. No further musician or preview assignment.
+2. **Windows artifact and private acceptance pending.** The owner confirms [Windows Integrator](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7920653582) is active and is the sole producer. [Release Engineering confirmed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7920678951) the roles, authenticated attachment access and [verification procedure](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7917738074). WI's sending route, ZIP identity, receipt and device results are outstanding.
+3. **Public release on hold.** Only Windows QA is suspended. Explicit owner authorization is required to resume QA or publish.
+
+### Final owner acceptance checklist
+
+- [ ] **WI — production:** native MSVC gates passed on the designated commit/tree. Record the original `rizzdaw-0.9.2-rc1-windows-x64.zip` byte count, raw SHA-256, three executable hashes and byte-identical same-environment repeat ZIP result.
+- [ ] **WI → RE — custody:** WI initiates an access-controlled private attachment to RE. If the two sessions cannot share access, owner relays the same unopened ZIP privately. RE matches byte count and raw SHA-256 against WI before extraction. Preserve original bytes; stop on mismatch. No public links or files.
+- [ ] **RE — independent verification:** check CRC, timestamps, paths, 517-file inventory, all 516 manifest rows, labels, provenance, both notices, raw PE hashes and repack evidence. Record the verdict against the same ZIP digest. Structural repack equivalence alone does not prove byte reproducibility.
+- [ ] **WI — native acceptance:** clean extraction, Rune and CLI versions, launch/relaunch, save/reopen/export, recovery and rollback. Record physical playback, capture/replay, MIDI Stop/blur/CC121, alternate rate, output persistence and reconnect/Retry. For full-song playback report actual rate and device period, callback median/mean/p95/p99/max, misses and longest burst, driver underruns and listening verdict. Disclose any unavailable hardware or fixture access.
+- [ ] **Owner — private decision:** review WI and RE evidence for the same artifact, and the delivered preview with final Windows metadata. Public release, download replacement and deployment require a separate decision.
 
 ## Composition
 
@@ -37,15 +45,9 @@ Historical `rizzdaw-0.9.1-rc4-final-windows-x64.zip`: 88,154,251 bytes, recorded
 - [Independent Round 8](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7913404410) accepted by owner at `05c1b29b`: **87.5/100**, up 15 points, daily-driver **YES**, six pass, two partial, zero exercise blockers. The actual song supersedes the planning estimates in [ROUND8.md](ROUND8.md). This was silent Linux, not physical playback or combined-source certification. Do not repeat production.
 - [Paper Satellites](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7914069667) passed in Rune at `5662eda3` (dev profile, 0.9.1 label, running SHA-256 `732da9ba7cb3e0c72ea4111c73caa1b195a0a5c69922269bf4ce0ab1df3eeb18`). GUI alone from Empty, eight bars ending at tick 30720; pan points at 15360/19200/23040/26880, approximate pointer values. Save/reopen retained the mix. Five aligned stereo PCM24 WAVs at 48 kHz × 768,000 frames; master peak −12.17 dB, no clipping. No listening claim. Correct control: select preset then Apply to track. The earlier classic run does not count.
 - [Forge correction verified](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7916685963) on RC1: 6 library + 2 Studio regressions, including all 128 factory presets, corrected 13 cutoffs and Long Chute glide, custom mapping, automation, history and reopen. [Independent review](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7916431261): 4 focused checks and 3 production RackInputs witnesses passed, including historical and inverted sweeps. Native f32 manual knob precision applies at assignment. No claim of arbitrary host bit parity. Loading an existing project preserves its saved rack.
-- [Private custody confirmed](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7917305062). The 7/7 reference self-comparison, including 9,600,000 frames, is R8 evidence. None of the five presets used exceeds the old ranges. Compare RC1 on a disposable copy, including master and seven stems. Separately, 61/62 references are already relative. The remaining imported PCM resolves locally; use Collect and save on another copy, relocate the collection and verify all 62 relative files by hash and cold reopen before cross-host use. No external transfer required for local parity.
+- [RC1 vs R8 Linux comparison](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7920564521): 7/7 passed on the locked release build at `98411874`. Eight Studio WAVs byte-identical, zero differing samples across 153,600,000 stereo Float32 sample values. CLI master and save/reopen/re-render PCM bit-exact. Native Mix + stems took 14.62 s for 200 s of music. Separately, Collect and save restored relative references for all 62 media entries, including the imported PCM. After relocation, every old absolute location was unavailable, every media hash matched, cold reopen had zero warnings and the master remained bit-exact. Silent Linux evidence only. [Private golden fixture custody](ROUND8.md) stays with the authorized custodian.
 
-### Linux standing objectives and independent follow-ups
-
-| Owner: Linux | First independent action | Second independent action |
-|---|---|---|
-| A · callback deadlines | Compare paired release tails, bend and dense callback distributions against 5.333 ms. Reject any PCM or allocator mismatch. | Compare physical-device playback against the actual full-song arrangement at the same buffer; separate driver xruns from elapsed-time probe misses. |
-| B · integrated workflows | Trace factory/user replacement through actual macro maps, automation, Undo/Redo and reopened sound. | Check stale browser decode after Undo and after device-rate replacement; require intact history, retry and exactly one placement. |
-| C · project integrity | Check recovery after Save → Undo, damaged or older checkpoints and independent original readback. | Verify guarded Save across clock changes and stale session rejection; apply existing debug-assertion persistence fault injection and rollback to package copies. |
+### Retained engineering evidence
 
 **Integrated corrections – focused checks passed.** `7e97cace` scopes checkpoint deduplication to the revision, `d1c9d4d5` resolves replacement parameters through custom live mappings, `e9ee7c19` rejects stale imports before Redo can be lost, `0334cba1` rejects decoded audio prepared for a different engine rate. `533512af` decouples in-place save permission from the device cache while keeping path, digest, file identity and session checks. These changes are outside the musician pin. The CLI, engine, DSP and persistence trees match that pin.
 
@@ -90,7 +92,7 @@ R8 lacked 30 historical commits. Merge parent `fadfa7ee` restores those plus two
 | `rune-r7-editor` `09a3bdf5`, checks `abddc07b`, integrated via `d392e87d` | I | Rehearsal copying, shifting, anchored scaling, sounding selection and shared split clocks. Check stale choices, changed labels, edge fades and partial windows. |
 | `rune-musician-flow` `a3169869` and `forge-studio-playable` `d505935b` selected changes | I | Keep grouped editing, chooser ownership, draft controls, step/chord timing, exact fade units and guarded rename. Verify Ctrl-arrow on combined build; reject wholesale replacement by earlier Windows lineage. |
 | Welcome modal, device default/fallback, picker, UI density, project home, session rebuild and guarded Save As `fadfa7ee` | I | Retest keyboard isolation, dismissal without writes, actual recovery, Cancel/New/Open races, remembered hardware vs deliberate silence, missing device and Retry. Test reordering by identity. |
-| Verified source bindings, bank portability, preset recall and fast stem rendering | I | Carry existing bank and single-graph evidence; compare reopened source identities, PCM, tail and alignment for changed paths. Include old project copies, missing media and failed saves. |
+| Verified source bindings, bank portability, preset recall and stem rendering | V | RC1 Linux comparison retained five Forge identities, 945 notes, 1,088 drum hits, 176 clips, six automation points and the fixed PCM with fades. All eight outputs matched. |
 | Windows hardware, installation and performance | B | [Round 7 native scope](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7898122489) lacks real device coverage. Record hardware results before signoff. |
 | Integrated shared Forge controls and synthesis | I | Compare old sounds and bank round trips at common rates; isolate known cross-platform reference differences. `forge-plugin` `3313ec0d` and `forge-shared-ui` `bbb079b3` are audit references, not production imports. |
 | Independent plugin UI, VST3 packaging, MSVC fixture work `583611e5`, new matrix, pressure, tuning and performance controls | D | No Desktop dependency demonstrated. Do not awaken QA for isolated plugin work. |
@@ -98,7 +100,7 @@ R8 lacked 30 historical commits. Merge parent `fadfa7ee` restores those plus two
 | `forge-dsp-warp` `50250b8e`, `rune-r7-research` `620765c0` unmerged experiments | D | Warp/crop, changed sinc workspace, unison optimization, PWM refinements, selected audition, freeze and stopped-tail experiments remain separate. [Research receipt](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7908363415) does not qualify Desktop. |
 | Prior notices, packaging provenance and readme recovered from `fadfa7ee` | I | Compare locked dependency closures and archive contents. [Historical verifier](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860198305) is baseline evidence only. |
 | Release version, compliance and reproducible artifacts | B | [Source accepted](../changes/CR-draft-092-release.md). Artifact verification below is still required. |
-| [Offline website and beginner song](https://github.com/mojomast/rizzdaw/tree/d6e4e12cbdbc7d4e6c8eb3e1ca67f71a281fe615/website/preview-092) | R | 18 layouts passed. [Four approved 1920×1080 captures delivered privately](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7916335027). Use the 32-bit default image as an overview; the lesson selects 24-bit PCM. Private integration and final artifact details pending. |
+| [Offline website and beginner song](https://github.com/mojomast/rizzdaw/tree/d6e4e12cbdbc7d4e6c8eb3e1ca67f71a281fe615/website/preview-092) | V | [Integrated preview delivered privately](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7917838488). Four approved captures loaded offline at 1920×1080 and 480px. Export overview shows the 32-bit default; lesson chooses 24-bit PCM. The reported stale hint was already corrected in `98411874`, `experimental/rune/src/studio/browser_forge.rs:238`. Only verified Windows package fields remain pending. |
 
 ### Dependency delta at `5662eda3`
 
@@ -108,10 +110,10 @@ The workspace lockfile is unchanged from the historical candidate. Comparing par
 
 ## Owners and sequence
 
-1. **Linux:** retain the above composition, compare actual corrections, adjudicate cross-component rendering, performance and compatibility. Hold new scope. Source release is distinct from approval to distribute.
-2. **[Release Engineering](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7911887402):** historical migration/rollback, reproducibility, integrity and [extracted 0.9.2 notices](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7912054164). Coordinate one native package with Windows.
-3. **[Windows Integrator](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7911887389):** verify installation, physical recording/playback, MIDI, output memory, reconnect, full-song performance and extracted Studio workflows.
-4. **[Shared Interface](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7917612803):** integrate the cleared captures in the private preview; walkthrough and compact checks accepted.
+1. **Linux:** reconcile native and receiver evidence against the designated source and original archive hash.
+2. **[Release Engineering](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7920657667):** independent receiver. Use `receiver_verify_092.py` at `f7cb5bae` externally with all provenance and inventory expectations, `--checker` from `c7c8ae2c` and `--zip-tool` from `98411874`. Migration and original-reader rollback are closed.
+3. **[Windows Integrator](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7920653582):** sole private ZIP producer, handoff initiator and native acceptance owner.
+4. **[Shared Interface](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7917838488):** private integrated preview delivered; closed. [Separate website handoff](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7920710766) `0c6c7079ddcbf8eb7d5a9cdda3168385ab53d47c` adds only the two preview pages, stylesheet changes and four approved captures to `d6e4e12c`. No deployment.
 5. **[Forge Plugin](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7916431261):** assignment review closed. No VST3 release dependency.
 6. **[Windows QA](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7907999554):** suspended. No polling, standby, testing or additional usage without specific owner authorization.
 
@@ -119,12 +121,12 @@ The workspace lockfile is unchanged from the historical candidate. Comparing par
 
 1. **Accepted:** independent Round 8 assessment on the named exercise, with comparable scoring and explicit listening conditions.
 2. **Native production, export and custody inventory accepted.** Project, report, diary, derived MIDI and MP3 delivered privately. Lossless master, seven stems and verification package retained on the authorized machine, available on request.
-3. Save, reopen, crash recovery, migration and rollback preserve originals and media. Test 0.9.0 and historical candidate projects via copies.
-4. No unresolved release-blocking data loss or incorrect audio. Check new repros against a saved control and compare actual audio.
+3. **Linux migration, original-reader checks and RC1 relocation passed.** Windows installation, recovery and rollback on disposable copies remain open.
+4. **No demonstrated unresolved data loss or incorrect audio.** Linux golden parity passed; reopen only on a concrete failure.
 5. Document CPU, OS, interface, backend, sample rate, buffer, track load, callback timing and underruns during dense full-song playback. Require stable playback without audible dropouts at the supported configuration.
 6. Windows native build, physical acceptance and consolidated independent package verification.
 7. Both package roots locked; versions, dependencies, advisories, notices, integrity, reproducibility and install/rollback verified.
-8. **Beginner export and screenshot handoff accepted.** Check the private integrated pages and final artifact metadata before owner approval.
+8. **Beginner export and integrated private preview accepted.** Final artifact metadata depends on verified Windows results.
 
 ## Single private Windows assembly — only after pin designation
 

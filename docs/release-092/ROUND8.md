@@ -6,6 +6,10 @@
 
 **Single designated source:** `task/rune-r8-integration` commit `05c1b29b8f28283f3b5de97799b96e2beb0df102`, tree `8f541256ad5d654e4b570472d30a4d1eb2eac10f`. This is the full song exercise. Do not follow a moving release branch or import later fixes into the assessment. Production build receipt is separate from source designation. Verify the build and first launch before starting the clock. If either fails, preserve the first diagnostic and stop; do not score a substitute build.
 
+## Private golden regression fixture · retained
+
+[RC1 comparison and separate relocation passed](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7920564521). Preserve the original project, 62 media files, patch identities, reference master and seven stems, inventory, diary, R8 binaries and original score read-only on the authorized machine. Retain the verified collected copy separately: the original imported PCM was absolute-only. Keep the harness and its private evidence with the fixture. Future authorized comparisons use disposable copies only. No fixture files, transfer links or private hashes belong in the repository, candidate ZIP or website. The exercise is complete; the reproduction instructions below are historical.
+
 ## Reproduce from source
 
 Use a new full checkout (not a sparse tree), Git, Python 3, Rust 1.100.1 and the host dependencies in `docs/linux-development.md`. Keep examples available. The root and `experimental/rune` have separate lockfiles. Rune is pinned to `be411453add75cc6c9fae62d627a54d7a4e9a8a3`. The old manifest version is expected on the exercise build; identify it by the commit, tree and locally recorded binary hash. The package version will change separately.
