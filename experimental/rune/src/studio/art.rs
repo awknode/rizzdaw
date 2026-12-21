@@ -746,6 +746,39 @@ impl Palette {
             }
     }
 
+    // WI-EDGEGUARD-100 / WI-CURSOR-67: the Ctrl+arrow edge walk, extracted so
+    // the interception guard stays a pure routing decision. The playhead seeks
+    // to the strictly previous or next edge, positions shared by several clips
+    // collapsing to one stop, never moving a clip. A blocked seek - no edge in
+    // that direction - is a consumed no-op: nothing moves, nothing writes.
+    fn seek_edge(s: &mut Studio, forward: bool, tx: &mut rune::Tx) {
+        let from = s.position;
+        let mut best: Option<i64> = None;
+        for track in s.song.doc().tracks() {
+            for clip in track.clips() {
+                for edge in [clip.start().get(), clip.end().get()] {
+                    let better = if forward {
+                        edge > from && best.is_none_or(|b| edge < b)
+                    } else {
+                        edge < from && best.is_none_or(|b| edge > b)
+                    };
+                    if better {
+                        best = Some(edge);
+                    }
+                }
+            }
+        }
+        if let Some(edge) = best {
+            s.seek(edge);
+            // The seek target is exact and the engine confirms it through
+            // telemetry within a frame: the cursor and the reveal move with
+            // the keypress, not a round-trip later.
+            s.position = edge;
+            s.follow_tick(tx);
+        }
+        tx.instant();
+    }
+
     pub fn arrangement(&self, s: &Studio, w: f32, h: f32) -> El {
         let u = self.scale;
         let x = self.sidebar();
@@ -839,52 +872,26 @@ impl Palette {
                     tx.instant();
                     return true;
                 }
+                // WI-EDGEGUARD-100: Rune can report cmd together with
+                // physical Ctrl on Windows - both mappings are the edge
+                // walk, and neither may ever fall through to Arrange
+                // selection or Edit movement. Intercept every
+                // Ctrl/Cmd/logo horizontal arrow before anything else:
+                // the seek fires only for physical Ctrl without
+                // alt/shift/logo, tolerating cmd either way; any impurer
+                // chord keeps propagating untouched.
+                if matches!(ev.key, rune::Key::Left | rune::Key::Right)
+                    && (ev.mods.ctrl || ev.mods.cmd || ev.mods.logo)
+                {
+                    if ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && !ev.mods.logo {
+                        Self::seek_edge(s, ev.key == rune::Key::Right, tx);
+                        return true;
+                    }
+                    return false;
+                }
                 let tracks = s.song.doc().tracks();
                 if tracks.is_empty() {
                     return false;
-                }
-                // Ctrl+Left/Right walk the arrangement's clip edges: the
-                // playhead seeks to the strictly previous or next edge,
-                // positions shared by several clips collapsing to one
-                // stop, never moving a clip - on the edit page exactly as
-                // on the arrange page, where plain arrows keep their own
-                // meanings. The chord is captured before every other arrow
-                // behavior so navigation can never become an edit.
-                if matches!(ev.key, rune::Key::Left | rune::Key::Right)
-                    && ev.mods.ctrl
-                    && !ev.mods.alt
-                    && !ev.mods.shift
-                    && !ev.mods.cmd
-                    && !ev.mods.logo
-                {
-                    let forward = ev.key == rune::Key::Right;
-                    let from = s.position;
-                    let mut best: Option<i64> = None;
-                    for track in tracks {
-                        for clip in track.clips() {
-                            for edge in [clip.start().get(), clip.end().get()] {
-                                let better = if forward {
-                                    edge > from && best.is_none_or(|b| edge < b)
-                                } else {
-                                    edge < from && best.is_none_or(|b| edge > b)
-                                };
-                                if better {
-                                    best = Some(edge);
-                                }
-                            }
-                        }
-                    }
-                    if let Some(edge) = best {
-                        s.seek(edge);
-                        // The seek target is exact and the engine confirms
-                        // it through telemetry within a frame: the cursor
-                        // and the reveal move with the keypress, not a
-                        // round-trip later.
-                        s.position = edge;
-                        s.follow_tick(tx);
-                    }
-                    tx.instant();
-                    return true;
                 }
                 let last = tracks[s.track].clips().len().saturating_sub(1);
                 match ev.key {
@@ -5110,6 +5117,21 @@ mod tests {
         rt.frame(0.016);
     }
 
+    /// The second Windows mapping: physical Ctrl reported together with cmd.
+    fn ctrl_cmd_key(rt: &mut Runtime<Studio>, k: Key) {
+        let event = KeyEvent {
+            key: k,
+            mods: rune::Mods {
+                ctrl: true,
+                cmd: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    }
+
     /// Every distinct edge position of the arrangement: clip starts and
     /// ends across every track, sorted and deduplicated - the deterministic
     /// tie-collapse the navigation promises.
@@ -5217,6 +5239,120 @@ mod tests {
     }
 
     #[test]
+    /// WI-EDGEGUARD-100: both Windows Ctrl+arrow mappings walk the edges,
+    /// a blocked seek stays put, held repeat keeps walking, nothing ever
+    /// moves a clip or writes history - and plain arrows keep their
+    // selection behavior. Seven real document edges witness the walk.
+    #[test]
+    fn ctrl_cmd_arrows_walk_seven_edges_without_mutation() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.poll = Some(crate::poll);
+        rt.frame(0.);
+        // Setup: chain four duplicates of the second clip so the document
+        // carries exactly seven distinct edges - real placements written
+        // through the controller, setup rather than part of the walk.
+        let c1 = rt.state.song.doc().tracks()[0].clips()[1].id();
+        let mut previous = c1;
+        for _ in 0..4 {
+            previous = rt.state.song.ctl.duplicate_clip(previous)?;
+        }
+        rt.frame(0.016);
+        let edges = arrangement_edges(&rt);
+        assert_eq!(
+            edges,
+            vec![0, 7680, 15360, 23040, 30720, 38400, 46080],
+            "seven real document edges witness the walk"
+        );
+        rt.update(|_, tx| tx.focus("arrangement", true));
+        rt.frame(0.016);
+        rt.update(|s, _| s.seek(0));
+        crate::journey::await_audio(&mut rt, |s| s.position == 0);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        let placement_before: Vec<_> = rt
+            .state
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .flat_map(|t| t.clips().iter().map(|c| (c.id(), c.start().get())))
+            .collect();
+        // Walk forward alternating the two mappings: physical Ctrl alone,
+        // then Ctrl reported together with cmd - the Windows pair. Every
+        // stop is exactly the next edge for both.
+        for (i, target) in edges.iter().copied().filter(|e| *e > 0).enumerate() {
+            if i % 2 == 0 {
+                ctrl_key(&mut rt, rune::Key::Right);
+            } else {
+                ctrl_cmd_key(&mut rt, rune::Key::Right);
+            }
+            crate::journey::await_audio(&mut rt, |s| s.position == target);
+            assert_eq!(
+                rt.state.position, target,
+                "both mappings land on the next edge exactly"
+            );
+        }
+        // Blocked seek: the playhead sits on the last edge - Ctrl+Right is
+        // consumed but nothing moves, nothing writes.
+        ctrl_key(&mut rt, rune::Key::Right);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.position, 46080,
+            "a blocked seek leaves the playhead exactly put"
+        );
+        // Held repeat: key-down events without the release, as the OS
+        // repeat delivers them, keep walking backward edge by edge.
+        for target in [38400, 30720] {
+            let event = KeyEvent {
+                key: rune::Key::Left,
+                mods: rune::Mods {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            };
+            rt.key(event);
+            rt.frame(0.016);
+            crate::journey::await_audio(&mut rt, |s| s.position == target);
+        }
+        assert_eq!(rt.state.position, 30720, "held repeat walks edge by edge");
+        // The Edit page is the QA defect site: Ctrl+cmd+Right there must
+        // never move a clip or write history - the seek still fires.
+        rt.update(|s, _| s.page = crate::Page::Edit);
+        rt.frame(0.016);
+        ctrl_cmd_key(&mut rt, rune::Key::Right);
+        crate::journey::await_audio(&mut rt, |s| s.position == 38400);
+        let placement_after: Vec<_> = rt
+            .state
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .flat_map(|t| t.clips().iter().map(|c| (c.id(), c.start().get())))
+            .collect();
+        assert_eq!(placement_after, placement_before, "no clip moved an inch");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "navigation is not an edit: undo depth unchanged"
+        );
+        // Plain arrows keep their selection behavior against the walk:
+        // on the arrange page a plain Right moves the clip selection.
+        rt.update(|s, _| {
+            s.page = crate::Page::Arrange;
+            s.track = 0;
+            s.clip = 0;
+        });
+        rt.frame(0.016);
+        let selection_before = (rt.state.track, rt.state.clip);
+        key(&mut rt, rune::Key::Right);
+        rt.frame(0.016);
+        assert_ne!(
+            (rt.state.track, rt.state.clip),
+            selection_before,
+            "plain arrows keep their selection behavior"
+        );
+        Ok(())
+    }
+
     fn ctrl_arrows_never_move_clips() -> anyhow::Result<()> {
         let mut rt = arrangement_drag_runtime()?;
         rt.frame(0.);
