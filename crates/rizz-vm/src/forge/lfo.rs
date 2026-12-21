@@ -5852,3 +5852,68 @@ pub fn lfo_origin_view(
         bounds,
     })
 }
+
+/// Host-neutral bipolar/unipolar LFO output presentation. Canonical truth:
+/// `lfo{N}.bipolar` defaults true. Bipolar output swings signed around zero
+/// (negative modulation allowed); unipolar output stays positive from zero
+/// to full depth. The same shape produces different audible extremes under
+/// the two wirings, and presentation must state the signed range exactly
+/// rather than implying the shape alone determines polarity.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoBipolarView {
+    pub lfo: usize,
+    pub bipolar: bool,
+    /// Exact signed output range description.
+    pub range_text: String,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only bipolar/unipolar output presentation exact per LFO.
+pub fn lfo_bipolar_view(
+    draft: &Draft,
+    lfo: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<LfoBipolarView, String> {
+    if !(1..=4).contains(&lfo) {
+        return Err("Forge LFO bipolar missing LFO".into());
+    }
+    let key = format!("lfo{lfo}.bipolar");
+    let bipolar = draft.patch()["set"]
+        .get(&key)
+        .and_then(|wire| {
+            wire.as_bool()
+                .or_else(|| wire.as_str().and_then(|text| text.parse().ok()))
+        })
+        .unwrap_or(true);
+    let implicit = draft.patch()["set"].get(&key).is_none() || draft.patch()["set"][&key].is_null();
+    let range_text = if bipolar {
+        "signed output swinging negative through zero to positive".to_owned()
+    } else {
+        "unipolar output from zero to positive only".to_owned()
+    };
+    let text = format!(
+        "lfo{lfo} output · {}",
+        if bipolar { "bipolar" } else { "unipolar" }
+    );
+    let accessibility_text = if bipolar {
+        format!(
+            "LFO {lfo} output is bipolar: modulation swings signed around zero, so destinations move both below and above their base values."
+        )
+    } else {
+        format!(
+            "LFO {lfo} output is unipolar: modulation stays positive, so destinations only move above their base values."
+        )
+    };
+    Ok(LfoBipolarView {
+        lfo,
+        bipolar,
+        range_text,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

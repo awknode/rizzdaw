@@ -13777,6 +13777,218 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for bipolar/unipolar LFO output presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoBipolarOutVectorReport {
+    pub case_count: usize,
+    pub default_bipolar_exact: bool,
+    pub unipolar_exact: bool,
+    pub signed_range_exact: bool,
+    pub direction_text_exact: bool,
+    pub per_lfo_independent: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate bipolar/unipolar LFO output presentation exact: canonical
+/// default bipolar, signed output range stated exactly, direction of
+/// destination movement exact per polarity.
+pub fn validate_lfo_bipolar_out_vectors(
+    target: Target,
+) -> Result<LfoBipolarOutVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::lfo::lfo_bipolar_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Canonical default bipolar true.
+    let default_view = lfo_bipolar_view(&draft, 1, bounds)?;
+    let default_bipolar_exact = default_view.bipolar && default_view.implicit;
+
+    // Unipolar explicit exact.
+    let mut uni = Draft::new(target, opening())?;
+    uni.set("lfo1.bipolar", json!(false))?;
+    let uni_view = lfo_bipolar_view(&uni, 1, bounds)?;
+    let unipolar_exact = !uni_view.bipolar && !uni_view.implicit;
+
+    // Signed range text exact per polarity.
+    let signed_range_exact = default_view.range_text.contains("negative through zero")
+        && uni_view.range_text.contains("zero to positive only");
+
+    // Direction of destination movement exact.
+    let direction_text_exact = default_view.accessibility_text.contains("below and above")
+        && uni_view.accessibility_text.contains("only move above");
+
+    // LFOs independent.
+    let per_lfo_independent = lfo_bipolar_view(&uni, 2, bounds)?.bipolar;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(LfoBipolarOutVectorReport {
+        case_count: 6,
+        default_bipolar_exact,
+        unipolar_exact,
+        signed_range_exact,
+        direction_text_exact,
+        per_lfo_independent,
+        views_nonmutating,
+        contract: "present bipolar/unipolar LFO output exactly: canonical default bipolar, signed range negative-through-zero versus unipolar zero-to-positive stated exactly, destination movement direction exact per polarity, read-only inspection",
+        sample_text: default_view.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for oscillator random-phase presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscRandomVectorReport {
+    pub case_count: usize,
+    pub zero_deterministic_exact: bool,
+    pub per_note_reseed_exact: bool,
+    pub not_continuous_exact: bool,
+    pub endpoints_exact: bool,
+    pub per_oscillator_independent: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate oscillator random-phase presentation exact across both
+/// oscillators: per-note reseed semantics stated exactly, zero disclosed as
+/// deterministic, scatter never implied continuous.
+pub fn validate_osc_random_vectors(target: Target) -> Result<OscRandomVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::oscillator::oscillator_random_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Implicit default zero: deterministic disclosed.
+    let default_view = oscillator_random_view(&draft, 1, bounds)?;
+    let zero_deterministic_exact = default_view.deterministic
+        && default_view.implicit
+        && default_view
+            .accessibility_text
+            .contains("same oscillator phase");
+
+    // Nonzero: per-note reseed exact.
+    let mut scattered = Draft::new(target, opening())?;
+    scattered.set_plain("osc1.random", 0.6)?;
+    let scattered_view = oscillator_random_view(&scattered, 1, bounds)?;
+    let per_note_reseed_exact = scattered_view
+        .accessibility_text
+        .contains("each note reseeds")
+        && !scattered_view.deterministic;
+
+    // Scatter stated once per note, never continuous.
+    let not_continuous_exact = scattered_view.accessibility_text.contains("once per note")
+        && scattered_view
+            .accessibility_text
+            .contains("not continuously");
+
+    // Endpoints exact.
+    let mut maxed = Draft::new(target, opening())?;
+    maxed.set_plain("osc1.random", 1.)?;
+    let endpoints_exact =
+        oscillator_random_view(&maxed, 1, bounds)?.amount == 1. && default_view.amount == 0.;
+
+    // Oscillators independent.
+    let per_oscillator_independent = oscillator_random_view(&scattered, 2, bounds)?.deterministic;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(OscRandomVectorReport {
+        case_count: 6,
+        zero_deterministic_exact,
+        per_note_reseed_exact,
+        not_continuous_exact,
+        endpoints_exact,
+        per_oscillator_independent,
+        views_nonmutating,
+        contract: "present oscillator random phase exactly across both oscillators: zero disclosed as deterministic same-phase starts, nonzero stated as per-note reseeding scattered once per note and never continuous randomization, read-only inspection",
+        sample_text: scattered_view.accessibility_text.clone(),
+    })
+}
+
+/// Machine-readable evidence for filter resonance pairing readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ResPairVectorReport {
+    pub case_count: usize,
+    pub ratio_exact: bool,
+    pub zero_disclosed: bool,
+    pub endpoints_exact: bool,
+    pub independence_exact: bool,
+    pub implicit_defaults_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate filter resonance pairing readout exact in canonical ratio
+/// units: zero resonance disclosed as no cutoff emphasis, endpoints exact,
+/// filters independent.
+pub fn validate_res_pair_vectors(target: Target) -> Result<ResPairVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::filter::filter_resonance_pair_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Implicit defaults zero for both filters (canonical ratio default 0).
+    let default_view = filter_resonance_pair_view(&draft, bounds)?;
+    let implicit_defaults_exact = default_view.implicit
+        && default_view.filter1_resonance == 0.
+        && default_view.filter2_resonance == 0.;
+
+    // Zero disclosed as no emphasis.
+    let zero_disclosed = default_view.filter1_zero
+        && default_view.filter2_zero
+        && default_view.accessibility_text.contains("not emphasized");
+
+    // Ratio exact through canonical conversions.
+    let mut raised = Draft::new(target, opening())?;
+    raised.set_plain("filter1.resonance", 0.7)?;
+    let canonical = super::control::ScalarControl::bind(&raised, "filter1.resonance")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let raised_view = filter_resonance_pair_view(&raised, bounds)?;
+    let ratio_exact = raised_view.filter1_resonance == canonical && !raised_view.filter1_zero;
+
+    // Endpoints exact.
+    let mut maxed = Draft::new(target, opening())?;
+    maxed.set_plain("filter1.resonance", 1.)?;
+    maxed.set_plain("filter2.resonance", 1.)?;
+    let maxed_view = filter_resonance_pair_view(&maxed, bounds)?;
+    let endpoints_exact = maxed_view.filter1_resonance == 1. && maxed_view.filter2_resonance == 1.;
+
+    // Filters independent.
+    let independence_exact =
+        raised_view.filter2_resonance == 0. && raised_view.filter1_resonance != 0.;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(ResPairVectorReport {
+        case_count: 6,
+        ratio_exact,
+        zero_disclosed,
+        endpoints_exact,
+        independence_exact,
+        implicit_defaults_exact,
+        views_nonmutating,
+        contract: "read out filter resonance pairing exactly in canonical ratio units: zero resonance disclosed as no cutoff emphasis rather than a hidden baseline, endpoints exact, filters independent, read-only inspection",
+        sample_text: raised_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for glide trigger presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GlideTriggerVectorReport {

@@ -1169,3 +1169,59 @@ pub fn oscillator_mix_view(
         bounds,
     })
 }
+
+/// Host-neutral oscillator random-phase presentation. Canonical DSP: the
+/// `random` amount scatters the initial oscillator phase — each note seeds
+/// a phase scaled by a per-note random unit factor, so higher values spread
+/// the start phase further across the waveform cycle per note. Zero means
+/// every note starts at the same phase. Presentation states the per-note
+/// reseed semantics exactly rather than implying continuous randomization.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscillatorRandomView {
+    pub oscillator: usize,
+    pub amount: f64,
+    /// True at exactly zero: every note starts at the same phase.
+    pub deterministic: bool,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only oscillator random-phase presentation exact per oscillator.
+pub fn oscillator_random_view(
+    draft: &Draft,
+    oscillator: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<OscillatorRandomView, String> {
+    if !(1..=2).contains(&oscillator) {
+        return Err("Forge oscillator random missing oscillator".into());
+    }
+    let key = format!("osc{oscillator}.random");
+    let control = super::control::ScalarControl::bind(draft, &key)
+        .ok_or("Forge oscillator random missing control")?;
+    let amount = control
+        .plain()
+        .ok_or("Forge oscillator random missing conversion")?;
+    let deterministic = amount == 0.;
+    let implicit = draft.patch()["set"].get(&key).is_none() || draft.patch()["set"][&key].is_null();
+    let text = format!("osc{oscillator} random phase · {amount}");
+    let accessibility_text = if deterministic {
+        format!(
+            "Oscillator {oscillator} random phase is exactly zero: every note starts at the same oscillator phase, so attack transients are consistent across notes."
+        )
+    } else {
+        format!(
+            "Oscillator {oscillator} random phase is {amount}: each note reseeds its initial oscillator phase scattered up to this amount across the waveform cycle, so notes start at different phases. The scatter applies once per note, not continuously."
+        )
+    };
+    Ok(OscillatorRandomView {
+        oscillator,
+        amount,
+        deterministic,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

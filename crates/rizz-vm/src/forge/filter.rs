@@ -3082,3 +3082,63 @@ pub fn filter_drive_mix_view(
         bounds,
     })
 }
+
+/// Host-neutral filter resonance pairing readout. Canonical ratio units
+/// 0..=1 per filter, independent across the two filters. Exactly zero
+/// resonance means no emphasis at the cutoff; presentation states the
+/// absence honestly rather than implying a fixed baseline resonance.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterResonancePairView {
+    pub filter1_resonance: f64,
+    pub filter2_resonance: f64,
+    pub filter1_zero: bool,
+    pub filter2_zero: bool,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only resonance pairing readout exact in canonical ratio units.
+pub fn filter_resonance_pair_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<FilterResonancePairView, String> {
+    let read = |filter: usize| -> Result<(f64, bool), String> {
+        let key = format!("filter{filter}.resonance");
+        let control = super::control::ScalarControl::bind(draft, &key)
+            .ok_or("Forge resonance pair missing control")?;
+        let plain = control
+            .plain()
+            .ok_or("Forge resonance pair missing conversion")?;
+        let implicit =
+            draft.patch()["set"].get(&key).is_none() || draft.patch()["set"][&key].is_null();
+        Ok((plain, implicit))
+    };
+    let (first, first_implicit) = read(1)?;
+    let (second, second_implicit) = read(2)?;
+    let implicit = first_implicit && second_implicit;
+    let text = format!("resonance · filter1 {first} filter2 {second}");
+    let mut zero_parts = Vec::new();
+    if first == 0. {
+        zero_parts.push("filter one has zero resonance, so its cutoff is not emphasized");
+    }
+    if second == 0. {
+        zero_parts.push("filter two has zero resonance, so its cutoff is not emphasized");
+    }
+    let accessibility_text = if zero_parts.is_empty() {
+        format!("Filter resonance is {first} for filter one and {second} for filter two.")
+    } else {
+        format!("{}.", zero_parts.join("; "))
+    };
+    Ok(FilterResonancePairView {
+        filter1_resonance: first,
+        filter2_resonance: second,
+        filter1_zero: first == 0.,
+        filter2_zero: second == 0.,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

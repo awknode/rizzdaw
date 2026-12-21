@@ -4496,6 +4496,36 @@ fn lfo_origin_free_requires_free_sync() {
 }
 
 #[test]
+fn lfo_bipolar_default_signed_and_unipolar_positive_only() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::lfo::lfo_bipolar_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = lfo_bipolar_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(view.bipolar);
+    assert!(view.range_text.contains("negative through zero"));
+}
+
+#[test]
+fn oscillator_random_zero_deterministic() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::oscillator::oscillator_random_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = oscillator_random_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(view.deterministic);
+    assert_eq!(view.amount, 0.);
+}
+
+#[test]
+fn resonance_zero_disclosed_not_emphasized() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::filter::filter_resonance_pair_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = filter_resonance_pair_view(&draft, LogicalRect::default()).expect("view");
+    assert!(view.filter1_zero);
+    assert!(view.accessibility_text.contains("not emphasized"));
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

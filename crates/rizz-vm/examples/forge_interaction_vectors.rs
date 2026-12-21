@@ -535,6 +535,27 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let lfo_bipolar_out = match vectors::validate_lfo_bipolar_out_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let osc_random = match vectors::validate_osc_random_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let res_pair = match vectors::validate_res_pair_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -703,6 +724,9 @@ fn main() {
             "glide_trigger": glide_trigger,
             "polyphony": polyphony,
             "lfo_origin": lfo_origin,
+            "lfo_bipolar_out": lfo_bipolar_out,
+            "osc_random": osc_random,
+            "res_pair": res_pair,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
