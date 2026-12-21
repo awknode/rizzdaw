@@ -4177,6 +4177,24 @@ fn bend_range_products_and_symmetry_exact() {
 }
 
 #[test]
+fn key_routing_mirrors_velocity_contract() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::matrix_inspection::source_routing_view;
+    let draft = Draft::new(
+        target(),
+        json!({"version":1,"set":{},"route":[
+            {"slot":1,"source":"key","dest":"filter1.cutoff","depth":-0.5},
+            {"slot":2,"source":"velocity","dest":"osc1.pos","depth":0.5}
+        ]}),
+    )
+    .expect("draft");
+    let view = source_routing_view(&draft, "key", LogicalRect::default()).expect("view");
+    assert_eq!(view.routes.len(), 1);
+    assert_eq!(view.routes[0].effective_depth, -0.5);
+    assert_eq!(view.routes[0].destination, "filter1.cutoff");
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

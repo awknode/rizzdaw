@@ -13777,6 +13777,133 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for key-sourced routing visibility.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KeyRoutingVectorReport {
+    pub case_count: usize,
+    pub empty_honest: bool,
+    pub positive_exact: bool,
+    pub negative_exact: bool,
+    pub zero_depth_disclosed: bool,
+    pub override_depth_exact: bool,
+    pub coverage_exact: bool,
+    pub velocity_excluded: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate key-sourced routing visibility mirroring the velocity coverage:
+/// exact effective depth signs per canonical destination, zero-depth
+/// disclosure, override resolution, coverage accounting, exclusion of other
+/// sources and read-only inspection.
+pub fn validate_key_routing_vectors(target: Target) -> Result<KeyRoutingVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::matrix_inspection::source_routing_view;
+    let bounds = LogicalRect::default();
+    let with_routes = |routes: serde_json::Value, set: serde_json::Value| json!({"version":1,"set":set,"route":routes});
+
+    let empty_draft = Draft::new(target, with_routes(json!([]), json!({})))?;
+    let empty_before = empty_draft.patch().clone();
+    let empty_revision = empty_draft.edit_revision();
+    let empty_view = source_routing_view(&empty_draft, "key", bounds)?;
+    let empty_honest = empty_view.empty
+        && empty_view.routes.is_empty()
+        && empty_view.uncovered_destinations.len() == 7;
+
+    let pos = Draft::new(
+        target,
+        with_routes(
+            json!([{"slot":1,"source":"key","dest":"filter1.cutoff","depth":0.5}]),
+            json!({}),
+        ),
+    )?;
+    let pos_view = source_routing_view(&pos, "key", bounds)?;
+    let positive_exact = pos_view.routes.len() == 1
+        && pos_view.routes[0].effective_depth == 0.5
+        && pos_view.routes[0].text.contains("key");
+
+    let neg = Draft::new(
+        target,
+        with_routes(
+            json!([{"slot":1,"source":"key","dest":"osc2.level","depth":-0.75}]),
+            json!({}),
+        ),
+    )?;
+    let neg_view = source_routing_view(&neg, "key", bounds)?;
+    let negative_exact = neg_view.routes[0].effective_depth == -0.75
+        && neg_view.routes[0].text.contains("-0.750000");
+
+    let zero = Draft::new(
+        target,
+        with_routes(
+            json!([{"slot":2,"source":"key","dest":"osc1.level","depth":0.0}]),
+            json!({}),
+        ),
+    )?;
+    let zero_view = source_routing_view(&zero, "key", bounds)?;
+    let zero_depth_disclosed = zero_view.routes[0].zero_depth
+        && !zero_view.routes[0].audible
+        && zero_view.routes[0].text.contains("inaudible at zero depth");
+
+    let over = Draft::new(
+        target,
+        with_routes(
+            json!([{"slot":1,"source":"key","dest":"filter1.cutoff","depth":-0.9}]),
+            json!({"matrix.1.depth": 0.66}),
+        ),
+    )?;
+    let over_view = source_routing_view(&over, "key", bounds)?;
+    let override_depth_exact = over_view.routes[0].effective_depth == 0.66 * 2. - 1.
+        && over_view.routes[0].depth_overridden;
+
+    let multi = Draft::new(
+        target,
+        with_routes(
+            json!([
+                {"slot":1,"source":"key","dest":"filter1.cutoff","depth":0.5},
+                {"slot":2,"source":"key","dest":"osc1.pos","depth":0.5},
+                {"slot":3,"source":"key","dest":"osc1.level","depth":0.5}
+            ]),
+            json!({}),
+        ),
+    )?;
+    let multi_view = source_routing_view(&multi, "key", bounds)?;
+    let coverage_exact =
+        multi_view.covered_destinations.len() == 3 && multi_view.uncovered_destinations.len() == 4;
+
+    let mixed = Draft::new(
+        target,
+        with_routes(
+            json!([
+                {"slot":1,"source":"velocity","dest":"filter1.cutoff","depth":0.5},
+                {"slot":2,"source":"key","dest":"osc1.pos","depth":0.5}
+            ]),
+            json!({}),
+        ),
+    )?;
+    let mixed_view = source_routing_view(&mixed, "key", bounds)?;
+    let velocity_excluded =
+        mixed_view.routes.len() == 1 && mixed_view.routes[0].destination == "osc1.pos";
+
+    let views_nonmutating =
+        empty_draft.patch() == &empty_before && empty_draft.edit_revision() == empty_revision;
+
+    Ok(KeyRoutingVectorReport {
+        case_count: 8,
+        empty_honest,
+        positive_exact,
+        negative_exact,
+        zero_depth_disclosed,
+        override_depth_exact,
+        coverage_exact,
+        velocity_excluded,
+        views_nonmutating,
+        contract: "disclose every key-sourced matrix route with the same contract as velocity coverage: stable slot order, exact signed effective depth after override resolution, zero-depth routes disclosed inaudible rather than hidden, exact canonical destination coverage and read-only inspection",
+        sample_text: pos_view.routes[0].text.clone(),
+    })
+}
+
 /// Machine-readable evidence for bend range interaction presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BendRangeVectorReport {

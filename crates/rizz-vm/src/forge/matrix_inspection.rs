@@ -707,10 +707,22 @@ pub fn velocity_routing_view(
     draft: &Draft,
     bounds: LogicalRect,
 ) -> Result<VelocityRoutingView, String> {
+    source_routing_view(draft, "velocity", bounds)
+}
+
+/// Read-only per-source routing visibility over the live draft, exact for
+/// any canonical matrix source. Same disclosure contract as the velocity
+/// view: stable slot order, exact signed effective depth after override
+/// resolution, zero-depth routes visible and disclosed inaudible.
+pub fn source_routing_view(
+    draft: &Draft,
+    source: &str,
+    bounds: LogicalRect,
+) -> Result<VelocityRoutingView, String> {
     let mut rows: Vec<(u64, serde_json::Value)> = draft
         .routes()
         .iter()
-        .filter(|row| row["source"].as_str() == Some("velocity"))
+        .filter(|row| row["source"].as_str() == Some(source))
         .filter_map(|row| row["slot"].as_u64().map(|slot| (slot, row.clone())))
         .collect();
     rows.sort_by_key(|(slot, _)| *slot);
@@ -750,7 +762,7 @@ pub fn velocity_routing_view(
             audible,
             zero_depth,
             text: format!(
-                "slot {slot} · velocity{via_text} → {destination} · depth {sign_text}{state}"
+                "slot {slot} · {source}{via_text} → {destination} · depth {sign_text}{state}"
             ),
         });
     }
@@ -763,10 +775,10 @@ pub fn velocity_routing_view(
         .collect();
     let empty = entries.is_empty();
     let text = if empty {
-        "velocity · no velocity-sourced routing".to_owned()
+        format!("{source} · no {source}-sourced routing")
     } else {
         format!(
-            "velocity · {} route{} · {} of {} destinations covered",
+            "{source} · {} route{} · {} of {} destinations covered",
             entries.len(),
             if entries.len() == 1 { "" } else { "s" },
             covered.len(),
@@ -774,8 +786,7 @@ pub fn velocity_routing_view(
         )
     };
     let accessibility_text = if empty {
-        "No velocity-sourced modulation routing: note velocity does not affect any destination."
-            .to_owned()
+        format!("No {source}-sourced modulation routing: {source} does not affect any destination.")
     } else {
         let detail = entries
             .iter()
@@ -786,14 +797,14 @@ pub fn velocity_routing_view(
                     ""
                 };
                 format!(
-                    "slot {} routes velocity to {} at depth {:+.6}{}",
+                    "slot {} routes {source} to {} at depth {:+.6}{}",
                     entry.slot, entry.destination, entry.effective_depth, inactive
                 )
             })
             .collect::<Vec<_>>()
             .join("; ");
         format!(
-            "Velocity routing: {} of {} canonical destinations covered. {detail}.",
+            "{source} routing: {} of {} canonical destinations covered. {detail}.",
             covered.len(),
             canonical.len()
         )
