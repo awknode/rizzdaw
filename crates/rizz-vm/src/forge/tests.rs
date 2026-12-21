@@ -4685,6 +4685,28 @@ fn macro_current_unavailable_is_not_zero() {
 }
 
 #[test]
+fn bend_display_never_clamps_host_input() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::modulation::bend_display_view;
+    let view = bend_display_view(1.5, 2.0, LogicalRect::default()).expect("view");
+    assert!((view.semitones - 3.0).abs() < 1e-9);
+}
+
+#[test]
+fn browser_reset_restores_full_library() {
+    use crate::forge::browser::PresetBrowser;
+    let factories: Vec<_> = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| crate::forge::Preset::from_factory(factory).ok())
+        .collect();
+    let mut browser = PresetBrowser::new();
+    browser.set_query("bank:wobble");
+    browser.clear_query_to_selection(&factories, &factories[0].name);
+    assert!(browser.query().is_empty());
+    assert_eq!(browser.matching_indices(&factories).len(), 128);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

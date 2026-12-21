@@ -771,3 +771,46 @@ impl Draft {
         Ok(())
     }
 }
+
+/// Host-neutral pitch bend display. The host supplies a bend deflection
+/// and the bend range it configured; presentation multiplies them exactly
+/// in semitones and resolves fractional ranges in cents, never clamping
+/// either the host's range or its deflection input.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BendDisplayView {
+    /// Exact signed bend in semitones: deflection times range.
+    pub semitones: f64,
+    pub semitones_text: String,
+    pub cents_text: String,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only pitch bend display exact from host-supplied state.
+pub fn bend_display_view(
+    deflection: f64,
+    range_semitones: f64,
+    bounds: super::control::LogicalRect,
+) -> Result<BendDisplayView, String> {
+    if !deflection.is_finite() || !range_semitones.is_finite() {
+        return Err("non-finite bend state".to_owned());
+    }
+    let semitones = deflection * range_semitones;
+    let cents = semitones * 100.;
+    let semitones_text = super::control::precision_label(semitones, 2);
+    let cents_text = super::control::precision_label(cents, 1);
+    let text = format!("bend · {semitones_text} st");
+    let accessibility_text = format!(
+        "Pitch bend reads {semitones_text} semitones, exactly {cents_text} cents, at the host range of {} semitones; host input is presented exactly, never clamped.",
+        super::control::precision_label(range_semitones, 2)
+    );
+    Ok(BendDisplayView {
+        semitones,
+        semitones_text,
+        cents_text,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

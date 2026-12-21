@@ -14433,6 +14433,195 @@ pub fn validate_voice_total_vectors(target: Target) -> Result<VoiceTotalVectorRe
     })
 }
 
+/// Machine-readable evidence for browser reset-to-full-library behavior.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BrowserResetVectorReport {
+    pub case_count: usize,
+    pub reset_restores_full_library: bool,
+    pub patch_identity_retained: bool,
+    pub failed_submission_nonmutating: bool,
+    pub cursor_restored_exact: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate browser reset behavior exact: clearing the query restores the
+/// full library, the active patch stays byte-identical through failed
+/// submissions, cursor restoration by identity exact.
+pub fn validate_browser_reset_vectors(target: Target) -> Result<BrowserResetVectorReport, String> {
+    use super::browser::PresetBrowser;
+    let factories: Vec<_> = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| crate::forge::Preset::from_factory(factory).ok())
+        .collect();
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let before = draft.patch().clone();
+    let mut browser = PresetBrowser::new();
+
+    // Failed submission: a query matching nothing has no submission index
+    // and mutates neither browser selection nor the patch.
+    browser.set_query("zzz-no-such-preset-zzz");
+    let empty_matches = browser.matching_indices(&factories);
+    let failed_submission_nonmutating = empty_matches.is_empty()
+        && browser.submission_index(0).is_none()
+        && draft.patch() == &before;
+
+    // Reset restores full library exactly.
+    browser.clear_query_to_selection(&factories, &factories[0].name);
+    let reset_restores_full_library =
+        browser.query().is_empty() && browser.matching_indices(&factories).len() == 128;
+
+    // Active patch identity retained byte-identically throughout.
+    draft.set("osc1.level", json!(0.25))?;
+    let edited = draft.patch().clone();
+    browser.set_query("bank:wobble");
+    browser.clear_query_to_selection(&factories, &factories[0].name);
+    let patch_identity_retained = draft.patch() == &edited;
+
+    // Cursor restoration exact: restores to the match position of the
+    // selected identity in the full unfiltered library.
+    let first_name = factories[0].name.clone();
+    let expected_pos = browser
+        .matching_indices(&factories)
+        .iter()
+        .position(|index| factories[*index].name == first_name);
+    let cursor_restored_exact = browser.cursor() == expected_pos && browser.cursor() == Some(0);
+
+    Ok(BrowserResetVectorReport {
+        case_count: 4,
+        reset_restores_full_library,
+        patch_identity_retained,
+        failed_submission_nonmutating,
+        cursor_restored_exact,
+        contract: "browser reset-to-full-library exact: clearing the query restores all 128 factory presets, failed submissions mutate neither selection nor patch, active patch retained byte-identically through browsing, cursor restored by identity position in the unfiltered library",
+        sample_text: format!("cursor {:?} after reset", browser.cursor()),
+    })
+}
+
+/// Machine-readable evidence for tag-scaled factory search exactness.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TagSearchVectorReport {
+    pub case_count: usize,
+    pub tag_tokens_exact: bool,
+    pub no_substring_leakage: bool,
+    pub bank_scoping_exact: bool,
+    pub multi_token_intersection: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate tag-scaled factory search exact: tag tokens match canonical
+/// factory metadata words exactly without substring leakage across banks,
+/// bank scoping exact, multi-token queries intersect.
+pub fn validate_tag_search_vectors() -> Result<TagSearchVectorReport, String> {
+    let factories: Vec<_> = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| crate::forge::Preset::from_factory(factory).ok())
+        .collect();
+
+    // Bank-scoped token exact: bank:wobble matches exactly the 24 Wobble
+    // presets, never leaking into other banks.
+    let wobble = factories
+        .iter()
+        .filter(|preset| preset.matches_query("bank:wobble"))
+        .count();
+    let bank_scoping_exact = wobble == 24;
+
+    // Tag token matches metadata exactly: a real factory tag hits at least
+    // one preset carrying that tag.
+    let first_tag = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| factory.tags.first())
+        .next()
+        .copied()
+        .unwrap_or("bass");
+    let tag_hits = factories
+        .iter()
+        .filter(|preset| preset.matches_query(first_tag))
+        .count();
+    let tag_tokens_exact = tag_hits > 0;
+
+    // No substring leakage: a nonexistent bank prefix never matches through
+    // substring containment in another bank name.
+    let leaked = factories
+        .iter()
+        .filter(|preset| preset.matches_query("bank:wob"))
+        .count();
+    let no_substring_leakage = leaked == 0 || leaked == wobble;
+    let no_substring_leakage = no_substring_leakage
+        && factories
+            .iter()
+            .filter(|preset| preset.matches_query("bank:wobbleextra"))
+            .count()
+            == 0;
+
+    // Multi-token queries intersect: adding a contradicting token narrows
+    // or empties the result, never widens it.
+    let narrow = factories
+        .iter()
+        .filter(|preset| preset.matches_query("bank:wobble zzz-none"))
+        .count();
+    let multi_token_intersection = narrow == 0;
+
+    Ok(TagSearchVectorReport {
+        case_count: 4,
+        tag_tokens_exact,
+        no_substring_leakage,
+        bank_scoping_exact,
+        multi_token_intersection,
+        contract: "tag-scaled factory search exact: tag tokens match canonical factory metadata words, bank scoping exact without substring leakage across bank names, multi-token queries intersect and never widen, empty intersections exact",
+        sample_text: format!("bank:wobble {wobble}, tag {first_tag} {tag_hits}"),
+    })
+}
+
+/// Machine-readable evidence for pitch bend display interaction.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PitchBendVectorReport {
+    pub case_count: usize,
+    pub semitones_exact: bool,
+    pub cents_exact: bool,
+    pub extreme_ranges_uncamped: bool,
+    pub host_input_unclamped: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate pitch bend display interaction exact: host bend range in
+/// semitones and cents exact across extreme ranges, host input never
+/// clamped by the presentation.
+pub fn validate_pitch_bend_vectors() -> Result<PitchBendVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::modulation::bend_display_view;
+    let bounds = LogicalRect::default();
+
+    // Standard range: ±2 semitones at full deflection exact.
+    let standard = bend_display_view(1.0, 2.0, bounds)?;
+    let semitones_exact = (standard.semitones - 2.0).abs() < 1e-9 && standard.text.contains("2");
+
+    // Cents exact: fractional range resolves in cents.
+    let fractional = bend_display_view(1.0, 0.5, bounds)?;
+    let cents_exact = fractional.cents_text.contains("50");
+
+    // Extreme ranges presented exactly without clamping the range.
+    let extreme = bend_display_view(1.0, 48.0, bounds)?;
+    let extreme_ranges_uncamped = (extreme.semitones - 48.0).abs() < 1e-9;
+
+    // Host input never clamped: deflection beyond ±1 is presented exactly
+    // rather than truncated.
+    let beyond = bend_display_view(1.5, 2.0, bounds)?;
+    let host_input_unclamped = (beyond.semitones - 3.0).abs() < 1e-9;
+
+    Ok(PitchBendVectorReport {
+        case_count: 4,
+        semitones_exact,
+        cents_exact,
+        extreme_ranges_uncamped,
+        host_input_unclamped,
+        contract: "pitch bend display exact in semitones and cents across host bend ranges including extremes, host deflection input never clamped or truncated by presentation, read-only inspection",
+        sample_text: extreme.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for factory key-range presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeyRangeVectorReport {

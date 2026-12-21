@@ -661,6 +661,27 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let browser_reset = match vectors::validate_browser_reset_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let tag_search = match vectors::validate_tag_search_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let pitch_bend = match vectors::validate_pitch_bend_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -847,6 +868,9 @@ fn main() {
             "macro_cur": macro_cur,
             "cascade_slope": cascade_slope,
             "voice_total": voice_total,
+            "browser_reset": browser_reset,
+            "tag_search": tag_search,
+            "pitch_bend": pitch_bend,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
