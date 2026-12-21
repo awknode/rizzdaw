@@ -181,11 +181,7 @@ fn read_preset(path: &Path, tables: &mut RecipeBanks) -> Result<UserPreset> {
         .or_else(|| path.file_stem()?.to_str())
         .context("Give the unlabeled patch a UTF-8 file name")?;
     ensure!(
-        !name.is_empty()
-            && name.trim() == name
-            && !name.chars().any(char::is_control)
-            && !name.contains(['\u{2028}', '\u{2029}'])
-            && name.chars().count() <= 64,
+        live::valid_label(name),
         "Use a nonblank Forge name of at most 64 characters without surrounding spaces or controls"
     );
     let name = name.to_owned();
@@ -318,11 +314,12 @@ impl DocumentController {
             enabled: true,
             patch_json: preset.patch_json().into(),
         };
-        self.commit_live_edit(
+        self.commit_live_named(
             edited,
             track,
             slot,
             format!("Assign user Forge preset {}", preset.name()),
+            live::NameEdit::Select(preset.name()),
         )
     }
 }
@@ -348,6 +345,34 @@ mod tests {
         UserBank::scan(path.into())?
             .recv_timeout(Duration::from_secs(20))?
             .map_err(anyhow::Error::msg)
+    }
+
+    #[test]
+    fn forge_naming_user_patch_stem_survives_pin_and_reopen_without_factory_reference() -> Result<()>
+    {
+        let dir = Staging::new(&std::env::temp_dir())?;
+        let file = dir.path().join("My Reed.json");
+        fs::write(&file, r#"{"version":1,"set":{"osc1.pos":0.125}}"#)?;
+        let bank = scan(dir.path())?;
+        let preset = bank.presets().first().context("Missing user preset")?;
+        fs::remove_file(file)?;
+        let song = DocumentController::create(&dir.path().join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(song, true)?;
+        let id = ctl.add_forge_track("Gold Finch")?;
+        ctl.assign_user_preset(id, preset)?;
+        assert_eq!(ctl.project().track(id).unwrap().name(), "My Reed");
+        ctl.rename_track(id, "Melody")?;
+        ctl.assign_live_preset(id, "Ballast")?;
+        ctl.assign_user_preset(id, preset)?;
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        let track = reopened.project().track(id).unwrap();
+        assert_eq!(track.name(), "Melody");
+        assert_eq!(instrument_name(track).as_deref(), Some("My Reed"));
+        assert_eq!(
+            patch_preset(&track.native_instrument().unwrap().patch_json),
+            None
+        );
+        Ok(())
     }
 
     #[test]
@@ -390,6 +415,7 @@ mod tests {
         let reopened = project::load(&saved)?;
         let owner = reopened.document.track(track).unwrap();
         let slot = owner.native_instrument().unwrap();
+        assert_eq!(owner.name(), "User / Réed");
         assert_eq!(slot.id, original.native_instrument().unwrap().id);
         assert_eq!(owner.clips(), original.clips());
         assert_eq!(slot.patch_json, reed.patch_json());

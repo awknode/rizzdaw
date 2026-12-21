@@ -92,6 +92,19 @@ impl Editor {
             && bound(s, self.draft.target())
     }
 
+    pub(super) fn title(&self, s: &Studio) -> String {
+        let track = s.song.doc().track(self.draft.target().track);
+        let name = track.map_or("Removed track", |t| t.name());
+        // An uncommitted selection belongs to the draft, not the track.
+        let sound = if self.draft.patch().get("preset").is_none() && self.current(s) {
+            track.and_then(|t| super::model::instrument_name(t))
+        } else {
+            None
+        };
+        let instrument = sound.as_deref().unwrap_or_else(|| self.draft.name());
+        format!("Instrument: {instrument}    /    Track: {name}")
+    }
+
     pub(super) fn writable(&self, s: &Studio, target: Target) -> bool {
         self.draft.target() == target
             && self.current(s)
@@ -712,11 +725,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     } else {
         status.to_owned()
     };
-    let name = s
-        .song
-        .doc()
-        .track(target.track)
-        .map_or("Removed track", |t| t.name());
+    let identity = e.title(s);
     let mut title = row()
         .center_y()
         .gap(8.)
@@ -727,10 +736,12 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
                 .color(if current { t.accent } else { t.warning }),
         )
         .child(
-            text(format!("{name}  /  {}", e.draft.name()))
+            text(identity.clone())
                 .font(LABEL)
                 .color(t.text)
-                .max_lines(1),
+                .min_w(0.)
+                .truncate()
+                .help_when_truncated(identity),
         );
     if ready && h >= 182. && w >= 700. && (dock.enabled() || e.page == Page::Sound) {
         title = title.child(spacer().key("forge-hint-space")).child(

@@ -396,12 +396,7 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
     let current = e.current(s);
     let dock = Dock::new(s, "forge-play-filter1.cutoff", t.accent);
 
-    let name = s
-        .song
-        .doc()
-        .track(target.track)
-        .map_or("Removed track", |t| t.name());
-    let preset_name = e.draft.name().to_owned();
+    let identity = e.title(s);
     let is_modified = modified(&e.draft);
 
     let status = if e.submitted {
@@ -409,7 +404,7 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
     } else if !current {
         "Source changed · cancel and reopen".into()
     } else if e.draft.dirty() {
-        "Draft · Apply to print".into()
+        "Draft · Apply to track".into()
     } else {
         "Playing".into()
     };
@@ -435,10 +430,12 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
             }
         })
         .child(
-            text(format!("{name}  /  {preset_name}"))
+            text(identity.clone())
                 .font(LABEL)
                 .color(t.text)
-                .max_lines(1)
+                .min_w(0.)
+                .truncate()
+                .help_when_truncated(identity)
                 .key("forge-play-title"),
         );
     if is_modified {

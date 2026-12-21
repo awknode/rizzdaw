@@ -75,10 +75,18 @@ impl DocumentController {
             "Unlock the track first"
         );
         let (label, updated) = match change {
-            Change::Name(name) if name == track.name() => return self.audio.ensure_ready(),
+            Change::Name(name) => {
+                let mut updated = track.clone();
+                if super::forge::pin_name(track, &mut fields) {
+                    updated = updated
+                        .with_passthrough(Passthrough::from_json(serde_json::to_string(&fields)?));
+                } else if name == track.name() {
+                    return self.audio.ensure_ready();
+                }
+                ("Rename Track", updated.with_name(name))
+            }
             Change::Color(color) if color == track.color() => return self.audio.ensure_ready(),
             Change::Lock(on) if on == locked => return self.audio.ensure_ready(),
-            Change::Name(name) => ("Rename Track", track.clone().with_name(name)),
             Change::Color(color) => ("Track Color", track.clone().with_color(color)),
             Change::Lock(on) => {
                 // Explicit false shadows stale compatibility fields on save. Removing

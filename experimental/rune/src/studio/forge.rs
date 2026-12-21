@@ -666,11 +666,18 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         return strip;
     }
 
-    let preset = model::patch_preset(&slot.patch_json).unwrap_or_else(|| "Custom patch".into());
+    let preset = model::instrument_name(track)
+        .or_else(|| model::patch_preset(&slot.patch_json))
+        .unwrap_or_else(|| "Custom patch".into());
+    let live_midi = model::live_midi(track);
     let state = if busy {
         ("Rendering verified print…", t.warning)
     } else if slot.opaque {
         ("Compatibility print / unverified source", t.warning)
+    } else if live_midi && slot.enabled {
+        ("Live MIDI", colors.accent)
+    } else if live_midi {
+        ("Live MIDI / Forge bypassed", t.warning)
     } else if slot.enabled {
         ("Live Forge / verified print", colors.accent)
     } else {
@@ -693,7 +700,14 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .child(spacer());
     if pedal_w >= 700. {
         header = header
-            .child(text(preset).font(LABEL).color(colors.accent).max_lines(1))
+            .child(
+                text(preset.clone())
+                    .font(LABEL)
+                    .color(colors.accent)
+                    .min_w(0.)
+                    .truncate()
+                    .help_when_truncated(preset),
+            )
             .child(text(state.0).font(CAPTION).color(state.1).max_lines(1));
     }
     let header = header.child(play_button).child(edit_patch).child(
@@ -847,13 +861,17 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             .min_h(0.0)
     };
 
-    let print = if track.clips().len() == 1 {
+    let source = if live_midi {
+        format!("Track: {}", track.name())
+    } else if track.clips().len() == 1 {
         track.clips()[0].name().to_owned()
     } else {
         "No single compatibility print".into()
     };
     let mut footer = row().h(footer_h).center_y().gap(8.0).child(
-        text(if slot.enabled && !slot.opaque {
+        text(if live_midi {
+            "MIDI SOURCE"
+        } else if slot.enabled && !slot.opaque {
             "LIVE SOURCE"
         } else {
             "PRINT SOURCE"
@@ -868,10 +886,12 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     if pedal_w >= 700. {
         footer = footer
             .child(
-                text(print)
+                text(source.clone())
                     .font(CAPTION)
                     .color(colors.ink.mix(colors.enclosure, 0.20))
-                    .max_lines(1),
+                    .min_w(0.)
+                    .truncate()
+                    .help_when_truncated(source),
             )
             .child(spacer())
             .child(

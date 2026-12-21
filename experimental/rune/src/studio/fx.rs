@@ -498,8 +498,17 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let master = target == DeviceTarget::Master;
     let forge_available =
         !master && track.is_some_and(|track| rizzdaw_rune::controller::forge::has_forge(track));
+    let instrument = track
+        .filter(|_| !master)
+        .and_then(|tr| rizzdaw_rune::controller::forge::instrument_name(tr));
     let title = if master {
         "Master output".to_owned()
+    } else if let (Some(tr), Some(sound)) = (track, &instrument) {
+        format!(
+            "Instrument: Forge · {sound}    /    Track {:02}: {}",
+            s.track + 1,
+            tr.name()
+        )
     } else {
         track
             .map(|tr| {
@@ -529,7 +538,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     const TITLE_X: f32 = 442.;
     const HINT_W: f32 = 520.;
     let hint_x = w - HINT_W;
-    let show_hint = !tight && hint_x - TITLE_X - 12.0 >= 120.0;
+    let show_hint = !tight && (locked || instrument.is_none()) && hint_x - TITLE_X - 12.0 >= 120.0;
     let title_w = (if show_hint {
         hint_x - TITLE_X - 12.0
     } else {

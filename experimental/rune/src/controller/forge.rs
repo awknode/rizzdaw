@@ -9,6 +9,8 @@
 #[cfg(test)]
 mod freeze_probe;
 mod live;
+pub use live::instrument_name;
+pub(super) use live::pin_name;
 mod retained;
 pub mod user_bank;
 pub use rizz_engine::forge_score::live_midi;
@@ -566,6 +568,7 @@ impl DocumentController {
         let current = read_forge_slot(source_track).map_err(anyhow::Error::msg)?;
         let mut edited = (**self.project()).clone();
         let mut patch = None;
+        let mut selection = None;
         let (old_slot, new_slot, label) = match edit {
             ForgeEdit::ApplyDraft(request) => {
                 let slot = current.context("Track has no Forge instrument")?;
@@ -592,11 +595,13 @@ impl DocumentController {
                 }
                 let mut new_slot = slot.slot();
                 new_slot.patch_json = patch_json;
+                selection = request.body["preset"].as_str().map(str::to_owned);
                 patch = Some((request.body, request.replace));
                 (Some(slot.slot()), new_slot, "Apply Forge draft".to_owned())
             }
             ForgeEdit::ApplyPreset { preset } => {
-                factory_preset(&preset).map_err(anyhow::Error::msg)?;
+                let factory = factory_preset(&preset).map_err(anyhow::Error::msg)?;
+                selection = Some(factory.name.to_owned());
                 if let Some(slot) = current {
                     ensure!(slot.enabled, "Enable Forge before applying a preset");
                     ensure!(!slot.opaque, "Unverified Forge sources cannot be reprinted");
@@ -679,7 +684,10 @@ impl DocumentController {
             if let (Some((body, _)), Some(old)) = (&patch, &old_slot) {
                 edited = live::sync_glide(edited, track, &old.patch_json, body)?;
             }
-            return self.commit_live_edit(edited, track, new_slot, label);
+            let name = selection
+                .as_deref()
+                .map_or(live::NameEdit::Keep, live::NameEdit::Select);
+            return self.commit_live_named(edited, track, new_slot, label, name);
         }
         let input = match old_slot {
             None => PrintInput::Assignment,
@@ -1695,6 +1703,100 @@ mod tests {
         assert_eq!(DocumentController::midi_grid(clip)?.notes, notes);
         assert!(ctl.undo()?);
         assert!(Arc::ptr_eq(&before, ctl.project()));
+        Ok(())
+    }
+
+    #[test]
+    fn forge_naming_follows_factory_and_draft_in_the_instrument_undo_step() -> Result<()> {
+        use rizz_vm::forge::{Draft, Preset, Target};
+
+        let dir = folder("naming")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let other = ctl.project().tracks()[0].id();
+        ctl.rename_track(other, "ballast")?;
+        let first = ctl.add_forge_track("Gold Finch")?;
+        let id = ctl.add_forge_track("Gold Finch")?;
+        assert_eq!(ctl.project().track(id).unwrap().name(), "Gold Finch 2");
+        let before = ctl.project().clone();
+        let original = before.track(id).unwrap();
+        let depth = ctl.history.undo_len();
+        ctl.assign_live_preset(id, "Ballast")?;
+        let after = ctl.project().clone();
+        let track = after.track(id).unwrap();
+        assert_eq!(track.name(), "Ballast 2");
+        assert_eq!(instrument_name(track).as_deref(), Some("Ballast"));
+        assert_eq!(after.track(first).unwrap().name(), "Gold Finch");
+        assert!(Arc::ptr_eq(&track.clips()[0], &original.clips()[0]));
+        assert_eq!(ctl.history.undo_len(), depth + 1);
+        assert!(ctl.undo()? && Arc::ptr_eq(&before, ctl.project()));
+        assert!(ctl.redo()? && Arc::ptr_eq(&after, ctl.project()));
+
+        let mut ctl = DocumentController::open(ctl.save_copy()?, true)?;
+        let owner = ctl.project().track(id).unwrap();
+        let slot = owner.native_instrument().unwrap();
+        let target = Target {
+            track: id,
+            slot: slot.id,
+            revision: ctl.document_revision(),
+        };
+        let mut draft = Draft::new(target, serde_json::from_str(&slot.patch_json)?)
+            .map_err(anyhow::Error::msg)?;
+        let next = Preset::from_factory(rizz_dsp::forge::presets::find("Lip Slide").unwrap())
+            .map_err(anyhow::Error::msg)?;
+        draft.select(&next).map_err(anyhow::Error::msg)?;
+        assert_eq!(owner.name(), "Ballast 2");
+        ctl.start_forge_edit(id, ForgeEdit::ApplyDraft(draft.request().unwrap()))?;
+        assert_eq!(ctl.project().track(id).unwrap().name(), "Lip Slide");
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.project().track(id).unwrap().name(), "Ballast 2");
+        Ok(())
+    }
+
+    #[test]
+    fn forge_naming_equal_rename_pins_across_reopen_and_undo_restores_following() -> Result<()> {
+        let dir = folder("pin")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.add_forge_track("Gold Finch")?;
+        let mut ctl = DocumentController::open(ctl.save_copy()?, true)?;
+        let generated = ctl.project().clone();
+        ctl.rename_track(id, " Gold Finch ")?;
+        let pinned = ctl.project().clone();
+        assert_eq!(ctl.history.undo_len(), 1);
+        ctl.rename_track(id, "Gold Finch")?;
+        assert!(Arc::ptr_eq(&pinned, ctl.project()));
+        assert!(ctl.undo()? && Arc::ptr_eq(&generated, ctl.project()));
+        assert!(ctl.redo()? && Arc::ptr_eq(&pinned, ctl.project()));
+        let mut reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        reopened.assign_live_preset(id, "Ballast")?;
+        let owner = reopened.project().track(id).unwrap();
+        assert_eq!(owner.name(), "Gold Finch");
+        assert_eq!(instrument_name(owner).as_deref(), Some("Ballast"));
+        assert!(ctl.undo()?);
+        ctl.assign_live_preset(id, "Ballast")?;
+        assert_eq!(ctl.project().track(id).unwrap().name(), "Ballast");
+        ctl.rename_track(id, "Lead")?;
+        ctl.assign_live_preset(id, "Lip Slide")?;
+        assert_eq!(ctl.project().track(id).unwrap().name(), "Lead");
+        Ok(())
+    }
+
+    #[test]
+    fn forge_naming_unmarked_midi_keeps_even_exact_or_numbered_factory_names() -> Result<()> {
+        let dir = folder("unmarked")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.project().tracks()[0].id();
+        ctl.append_midi(id)?;
+        ctl.rename_track(id, "Gold Finch")?;
+        ctl.assign_live_preset(id, "Gold Finch")?;
+        let mut ctl = DocumentController::open(ctl.save_copy()?, true)?;
+        ctl.assign_live_preset(id, "Ballast")?;
+        assert_eq!(ctl.project().track(id).unwrap().name(), "Gold Finch");
+        ctl.rename_track(id, "Ballast 2")?;
+        ctl.assign_live_preset(id, "Lip Slide")?;
+        assert_eq!(ctl.project().track(id).unwrap().name(), "Ballast 2");
         Ok(())
     }
 

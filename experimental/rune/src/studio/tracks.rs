@@ -106,6 +106,37 @@ fn rename_accepts_the_first_keystroke_without_a_second_click() -> anyhow::Result
     Ok(())
 }
 
+#[cfg(test)]
+#[test]
+fn forge_naming_apply_unchanged_title_keeps_track_and_displays_new_instrument() -> anyhow::Result<()>
+{
+    use rune::{Env, Runtime};
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = Controller::create(&dir.path().join("Song.rizz"))?;
+    let mut score = crate::Score::load(&path, true)?;
+    let id = score.ctl.add_forge_track("Gold Finch")?;
+    score.reindex();
+    let mut s = Studio::new(score);
+    s.select_track(1);
+    s.switch(crate::Page::Tracks);
+    let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+    rt.frame(0.016);
+    rt.click("tracks-rename");
+    rt.frame(0.016);
+    rt.click("tracks-apply");
+    rt.frame(0.016);
+    rt.update(|s, _| s.run(|c| c.assign_live_preset(id, "Ballast")));
+    rt.frame(0.016);
+    assert_eq!(rt.state.song.doc().track(id).unwrap().name(), "Gold Finch");
+    let elements = rt.elements();
+    let label = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("tracks-instrument"))
+        .and_then(|e| e.label.as_deref());
+    assert_eq!(label, Some("Instrument: Forge · Ballast"));
+    Ok(())
+}
+
 fn tint(rgb: Rgb) -> Color {
     Color::srgb_u8(rgb.r, rgb.g, rgb.b)
 }
@@ -219,11 +250,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     panel = panel
         .child(
             p.label(
-                format!("{:02}    {}", s.track + 1, short(t.name())),
+                format!("Track {:02}    {}", s.track + 1, t.name()),
                 20.,
                 700.,
                 p.accent,
             )
+            .max_w(438. * u)
+            .truncate()
+            .help_when_truncated(t.name().to_owned())
             .absolute(460. * u, 72. * u),
         )
         .child(
@@ -259,6 +293,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .absolute(994. * u, 72. * u),
         );
+    if let Some(instrument) = rizzdaw_rune::controller::forge::instrument_name(t) {
+        let title = format!("Instrument: Forge · {instrument}");
+        panel = panel.child(
+            p.label(&title, 14., 600., p.ink)
+                .key("tracks-instrument")
+                .label(title.clone())
+                .max_w((w - 680. * u).max(1.))
+                .truncate()
+                .help_when_truncated(title)
+                .absolute(660. * u, 110. * u),
+        );
+    }
     let locked = match s.song.ctl.track_locked(id) {
         Ok(value) => value,
         Err(e) => {
