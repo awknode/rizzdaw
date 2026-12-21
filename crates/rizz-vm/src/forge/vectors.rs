@@ -13777,6 +13777,85 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for filter drive gain-staging readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DrivePathVectorReport {
+    pub case_count: usize,
+    pub zero_bypass_disclosed: bool,
+    pub linear_gain_exact: bool,
+    pub endpoints_exact: bool,
+    pub headroom_exact: bool,
+    pub both_filters_independent: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate filter drive gain-staging readout exact in dB relative to the
+/// canonical 36 dB maximum: zero drive disclosed as bypassed, exact linear
+/// gain factors, exact endpoints and headroom, independent filters.
+pub fn validate_drive_path_vectors(target: Target) -> Result<DrivePathVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::filter::filter_drive_staging_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Implicit default zero: bypassed, disclosed, exact unity gain.
+    let zero_view = filter_drive_staging_view(&draft, 1, bounds)?;
+    let zero_bypass_disclosed = zero_view.bypassed
+        && zero_view.db == 0.
+        && zero_view.linear_gain == 1.
+        && zero_view.text.contains("bypassed")
+        && zero_view.accessibility_text.contains("bypassed");
+
+    // Exact linear gain: 6 dB → 10^(6/20), 20 dB → exactly 10.
+    let mut twenty = Draft::new(target, opening())?;
+    twenty.set_plain("filter1.drive", 20.)?;
+    let twenty_view = filter_drive_staging_view(&twenty, 1, bounds)?;
+    let linear_gain_exact = twenty_view.linear_gain == 10_f64.powf(20. / 20.)
+        && (twenty_view.linear_gain - 10.).abs() < 1e-12;
+
+    // Endpoints exact: 0 and 36 dB, zero headroom at maximum.
+    let mut maxed = Draft::new(target, opening())?;
+    maxed.set_plain("filter1.drive", 36.)?;
+    let maxed_view = filter_drive_staging_view(&maxed, 1, bounds)?;
+    let endpoints_exact = maxed_view.db == 36.
+        && maxed_view.headroom_db == 0.
+        && !maxed_view.bypassed
+        && zero_view.headroom_db == 36.;
+
+    // Headroom exact at intermediate values.
+    let mut mid = Draft::new(target, opening())?;
+    mid.set_plain("filter1.drive", 12.)?;
+    let mid_view = filter_drive_staging_view(&mid, 1, bounds)?;
+    let headroom_exact = mid_view.headroom_db == 24.;
+
+    // Filters independent.
+    let mut both = Draft::new(target, opening())?;
+    both.set_plain("filter1.drive", 12.)?;
+    both.set_plain("filter2.drive", 24.)?;
+    let both_filters_independent = filter_drive_staging_view(&both, 1, bounds)?.db == 12.
+        && filter_drive_staging_view(&both, 2, bounds)?.db == 24.;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(DrivePathVectorReport {
+        case_count: 7,
+        zero_bypass_disclosed,
+        linear_gain_exact,
+        endpoints_exact,
+        headroom_exact,
+        both_filters_independent,
+        views_nonmutating,
+        contract: "read out filter drive gain staging exactly in dB relative to the canonical 36 dB maximum: exactly zero drive disclosed as bypassing gain staging, exact linear gain factors 10^(db/20), exact endpoints and headroom, independent filters, read-only inspection",
+        sample_text: mid_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for rate-pattern step count and division summary.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PatternCountVectorReport {

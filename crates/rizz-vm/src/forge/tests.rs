@@ -4237,6 +4237,22 @@ fn pattern_summary_exact_ticks_and_mixed_disclosure() {
 }
 
 #[test]
+fn drive_staging_zero_bypassed_and_gain_exact() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::filter::filter_drive_staging_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let zero = filter_drive_staging_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(zero.bypassed);
+    assert_eq!(zero.linear_gain, 1.);
+    let mut driven = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    driven.set_plain("filter1.drive", 20.).expect("set");
+    let driven_view = filter_drive_staging_view(&driven, 1, LogicalRect::default()).expect("view");
+    assert!(!driven_view.bypassed);
+    assert!((driven_view.linear_gain - 10.).abs() < 1e-12);
+    assert_eq!(driven_view.headroom_db, 16.);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

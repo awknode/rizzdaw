@@ -2901,3 +2901,73 @@ pub fn filter_vowel_view(
         bounds,
     })
 }
+
+/// Host-neutral filter drive gain-staging readout. Canonical engine
+/// semantics: exactly 0 dB bypasses the gain multiplication entirely — no
+/// gain is applied — while any nonzero drive applies exactly
+/// `10^(db/20)` linear gain before saturation. The readout states exact
+/// linear gain and headroom relative to the canonical 36 dB maximum
+/// without approximation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterDriveStagingView {
+    pub filter: usize,
+    /// Exact drive in dB 0..=36.
+    pub db: f64,
+    /// Exact linear gain factor 10^(db/20); exactly 1.0 at zero drive.
+    pub linear_gain: f64,
+    /// Exact dB headroom remaining to the canonical maximum.
+    pub headroom_db: f64,
+    /// True only at exactly 0 dB: the engine bypasses gain staging.
+    pub bypassed: bool,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only drive gain-staging readout exact in dB and linear gain.
+pub fn filter_drive_staging_view(
+    draft: &Draft,
+    filter: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<FilterDriveStagingView, String> {
+    if !(1..=2).contains(&filter) {
+        return Err("Forge drive staging missing filter".into());
+    }
+    let key = format!("filter{filter}.drive");
+    let control = super::control::ScalarControl::bind(draft, &key)
+        .ok_or("Forge drive staging missing control")?;
+    let db = control
+        .plain()
+        .ok_or("Forge drive staging missing conversion")?;
+    let linear_gain = 10_f64.powf(db / 20.);
+    let headroom_db = 36. - db;
+    let bypassed = db == 0.;
+    let implicit = draft.patch()["set"].get(&key).is_none() || draft.patch()["set"][&key].is_null();
+    let state = if bypassed {
+        "bypassed · no gain applied".to_owned()
+    } else {
+        format!("gain ×{linear_gain}")
+    };
+    let text = format!("filter{filter} drive · {db} dB · {state} · {headroom_db} dB below maximum");
+    let accessibility_text = if bypassed {
+        format!(
+            "Filter {filter} drive is exactly zero dB: gain staging is bypassed and the input reaches saturation unamplified. {headroom_db} dB of drive headroom remains to the canonical 36 dB maximum."
+        )
+    } else {
+        format!(
+            "Filter {filter} drive applies exactly {db} dB of gain, a linear factor of {linear_gain}, before saturation. {headroom_db} dB of headroom remains to the canonical 36 dB maximum."
+        )
+    };
+    Ok(FilterDriveStagingView {
+        filter,
+        db,
+        linear_gain,
+        headroom_db,
+        bypassed,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
