@@ -153,6 +153,9 @@ impl Writer {
 pub struct Device {
     hold: Option<Box<dyn std::any::Any + Send>>,
     rx: Consumer<Packet>,
+    // Packets already queued when the UI cancelled monitoring still belong
+    // to a recording. Only their monitor projection must be discarded.
+    quiet_prefix: usize,
     overflow: Arc<AtomicBool>,
     label: String,
 }
@@ -176,6 +179,7 @@ fn queue(label: String) -> (Writer, Device) {
         Device {
             hold: None,
             rx,
+            quiet_prefix: 0,
             overflow,
             label,
         },
@@ -377,6 +381,15 @@ impl Input {
     /// audio cancellation boundary. Never consume packets owed to the take.
     pub fn clear_monitor_events(&mut self) {
         self.monitor = Monitor::default();
+    }
+
+    /// Fence the consumer queue at Stop, monitor arming or focus loss. A
+    /// packet submitted after this snapshot can sound on the very next poll.
+    pub fn cancel_monitor_input(&mut self) {
+        self.clear_monitor_events();
+        if let Some(device) = &mut self.device {
+            device.quiet_prefix = device.rx.slots();
+        }
     }
 
     /// Enumerate driver ports as (stable OS id, display name). May block
@@ -621,6 +634,12 @@ impl Input {
                     });
                 }
                 Packet::Key(event) => self.event(event, false),
+            }
+            if device.quiet_prefix != 0 {
+                device.quiet_prefix -= 1;
+                if device.quiet_prefix == 0 && ok {
+                    self.clear_monitor_events();
+                }
             }
         }
         self.device = Some(device);
@@ -903,6 +922,24 @@ mod tests {
             }]
         );
         assert_eq!(input.stop_take(now).unwrap().1.len(), 128);
+    }
+
+    #[test]
+    fn monitor_fence_preserves_take_and_first_new_packet() {
+        let (mut input, mut writer, now) = started();
+        writer.receive(0, &[0x90, 60, 85], now);
+        writer.receive(0, &[0xe0, 0, 96], now);
+        input.cancel_monitor_input();
+        writer.receive(0, &[0xb0, 121, 0], now);
+        writer.receive(0, &[0x90, 62, 95], now);
+        let end = now + Duration::from_millis(250);
+        assert!(input.poll(end, 120.));
+        assert!(matches!(
+            input.take_monitor_events().unwrap().as_slice(),
+            [MonitorEvent::NoteOn { pitch: 62, .. }]
+        ));
+        let notes = input.stop_take(end).unwrap().1;
+        assert_eq!(notes.len(), 2);
     }
 
     #[test]

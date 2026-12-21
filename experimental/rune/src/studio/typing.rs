@@ -34,6 +34,11 @@ struct Target {
 }
 
 pub fn focus(s: &mut Studio, focused: bool) {
+    if focused && s.typing.suspended {
+        // The driver can enqueue notes while the window is unfocused even
+        // when the UI never got a chance to poll during the interruption.
+        crate::midiin::reset_gates(s);
+    }
     s.typing.suspended = !focused;
     if !focused {
         cancel(s);
@@ -105,7 +110,11 @@ pub fn begin(s: &mut Studio, tx: &mut Tx) -> bool {
         return false;
     }
     if !matches(s) {
-        cancel(s);
+        // A cold first batch already established its controller owners.
+        // Cancelling a nonexistent target would discard them before CC121.
+        if s.typing.target.is_some() {
+            cancel(s);
+        }
         prepare(s, tx);
     }
     if !s.typing.ready && s.typing.preparing.is_none() {

@@ -94,7 +94,7 @@ pub(crate) fn toggle_monitor(s: &mut Studio) {
         s.notice = "Connect MIDI and an audio output first".into();
         return;
     }
-    s.midiin.input.clear_monitor_events();
+    s.midiin.input.cancel_monitor_input();
     s.midiin.monitor_track = Some(track);
     s.midiin.monitor_generation = s.midiin.input.generation();
     s.midiin.monitor = true;
@@ -110,7 +110,7 @@ fn panic_input(s: &mut Studio) {
 pub(crate) fn reset_gates(s: &mut Studio) {
     s.midiin.gates.clear();
     s.midiin.expression = [None; 3];
-    s.midiin.input.clear_monitor_events();
+    s.midiin.input.cancel_monitor_input();
 }
 
 pub(crate) fn replay_expression(s: &Studio, events: &mut Vec<MonitorEvent>) {
@@ -673,6 +673,63 @@ mod tests {
         writer.receive(0, msg, std::time::Instant::now());
         rt.frame(0.016);
         rt.frame(0.016);
+    }
+
+    #[test]
+    fn monitor_fence_stop_refocus_and_cold_expression_across_polls() -> anyhow::Result<()> {
+        use super::{MonitorEvent, replay, replay_expression, toggle_monitor};
+        let (_folder, mut studio) = studio("monitor-fence")?;
+        let track = studio.song.ctl.add_forge_track("Ballast")?;
+        studio.song.reindex();
+        let lane = studio
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .position(|t| t.id() == track)
+            .unwrap();
+        studio.select_track(lane);
+        studio.switch(crate::Page::Record);
+        let mut writer = studio.midiin.input.inject("Keys");
+        toggle_monitor(&mut studio);
+        let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
+        let mut send = |data: &[u8]| writer.receive(0, data, std::time::Instant::now());
+        send(&[0x90, 60, 100]);
+        rt.state.stop_transport();
+        rt.update(|s, tx| {
+            super::poll(s, tx);
+        });
+        assert!(rt.state.midiin.gates.is_empty());
+        crate::typing::focus(&mut rt.state, false);
+        send(&[0x90, 61, 100]);
+        crate::typing::focus(&mut rt.state, true);
+        send(&[0xe0, 0, 96]);
+        rt.update(|s, tx| {
+            super::poll(s, tx);
+        });
+        let mut events = Vec::new();
+        replay_expression(&rt.state, &mut events);
+        replay(&rt.state, &mut events);
+        assert!(matches!(
+            events.as_slice(),
+            [MonitorEvent::Bend { value: 0.5, .. }]
+        ));
+        send(&[0xb0, 121, 0]);
+        send(&[0x90, 62, 100]);
+        rt.update(|s, tx| {
+            super::poll(s, tx);
+        });
+        events.clear();
+        replay_expression(&rt.state, &mut events);
+        replay(&rt.state, &mut events);
+        assert!(matches!(
+            events.as_slice(),
+            [
+                MonitorEvent::Bend { value: 0., .. },
+                MonitorEvent::NoteOn { pitch: 62, .. }
+            ]
+        ));
+        Ok(())
     }
 
     #[test]
