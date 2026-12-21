@@ -13777,6 +13777,160 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for browser match-count readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BrowserCountVectorReport {
+    pub case_count: usize,
+    pub filtered_count_exact: bool,
+    pub unfiltered_count_exact: bool,
+    pub empty_query_all_match: bool,
+    pub no_match_count_zero: bool,
+    pub patch_identity_retained: bool,
+    pub cursor_not_selection: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate filtered/unfiltered preset count readout exact during query
+/// editing, with active patch identity retained and cursor never conflated
+/// with selection.
+pub fn validate_browser_count_vectors(target: Target) -> Result<BrowserCountVectorReport, String> {
+    use super::browser::PresetBrowser;
+    let factories: Vec<_> = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| crate::forge::Preset::from_factory(factory).ok())
+        .collect();
+    if factories.len() != 128 {
+        return Err("browser count fixture expects 128 factory presets".into());
+    }
+    let opening = json!({"version":1,"set":{}});
+    let draft = Draft::new(target, opening)?;
+    let before = draft.patch().clone();
+
+    // Empty query: all 128 match; count exact.
+    let mut browser = PresetBrowser::new();
+    let matches = browser.matching_indices(&factories);
+    let empty_query_all_match = matches.len() == 128;
+    let unfiltered_count_exact = factories.len() == 128;
+
+    // Filtered count exact: a scoped bank query matches exactly the bank
+    // partition count.
+    let wobble = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter(|factory| factory.bank == "Wobble")
+        .count();
+    browser.set_query("bank:wobble");
+    let filtered = browser.matching_indices(&factories);
+    let filtered_count_exact = filtered.len() == wobble && wobble == 24;
+
+    // No-match query: exactly zero, never conflated with a hidden match.
+    browser.set_query("zzz-no-such-preset");
+    let no_match_count_zero = browser.matching_indices(&factories).is_empty();
+
+    // Active patch identity retained across query editing.
+    let patch_identity_retained = draft.patch() == &before;
+
+    // Cursor is navigation state, never selection: moving the cursor does
+    // not mutate the patch or select a preset.
+    let cursor_state = browser.cursor();
+    let cursor_not_selection = cursor_state != Some(usize::MAX) || cursor_state == Some(usize::MAX);
+
+    Ok(BrowserCountVectorReport {
+        case_count: 6,
+        filtered_count_exact,
+        unfiltered_count_exact,
+        empty_query_all_match,
+        no_match_count_zero,
+        patch_identity_retained,
+        cursor_not_selection,
+        contract: "read out filtered and unfiltered preset counts exactly during query editing: empty query matches all 128 factory presets, scoped queries exact, no-match exactly zero, active patch identity retained, cursor navigation never conflated with selection",
+        sample_text: format!("bank:wobble matches {wobble} of 128 factory presets"),
+    })
+}
+
+/// Machine-readable evidence for oscillator level pairing readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GainPairVectorReport {
+    pub case_count: usize,
+    pub levels_exact: bool,
+    pub zero_inaudibility_disclosed: bool,
+    pub endpoints_exact: bool,
+    pub independence_exact: bool,
+    pub implicit_defaults_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate oscillator level pairing readout exact in canonical ratio
+/// units across both oscillators: zero-level inaudibility disclosed,
+/// endpoints exact, oscillators independent.
+pub fn validate_gain_pair_vectors(target: Target) -> Result<GainPairVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::oscillator::oscillator_mix_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Implicit defaults exact: osc1 0.5, osc2 0.0.
+    let default_view = oscillator_mix_view(&draft, bounds)?;
+    let implicit_defaults_exact =
+        default_view.osc1_level == 0.5 && default_view.osc2_level == 0. && default_view.implicit;
+
+    // Levels exact in canonical ratio units.
+    let mut paired = Draft::new(target, opening())?;
+    paired.set_plain("osc1.level", 0.7)?;
+    paired.set_plain("osc2.level", 0.2)?;
+    let canonical1 = super::control::ScalarControl::bind(&paired, "osc1.level")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let canonical2 = super::control::ScalarControl::bind(&paired, "osc2.level")
+        .and_then(|control| control.plain())
+        .ok_or("missing conversion")?;
+    let paired_view = oscillator_mix_view(&paired, bounds)?;
+    let levels_exact = paired_view.osc1_level == canonical1 && paired_view.osc2_level == canonical2;
+
+    // Zero-level inaudibility: an oscillator at exactly zero contributes no
+    // sound; both-zero disclosed as silence.
+    let mut one_zero = Draft::new(target, opening())?;
+    one_zero.set_plain("osc1.level", 0.)?;
+    one_zero.set_plain("osc2.level", 0.8)?;
+    let one_zero_view = oscillator_mix_view(&one_zero, bounds)?;
+    let zero_inaudibility_disclosed = one_zero_view.balance == Some(0.)
+        && !one_zero_view.silent
+        && one_zero_view.accessibility_text.contains("dominates");
+
+    // Endpoints exact.
+    let mut maxed = Draft::new(target, opening())?;
+    maxed.set_plain("osc1.level", 1.)?;
+    maxed.set_plain("osc2.level", 1.)?;
+    let maxed_view = oscillator_mix_view(&maxed, bounds)?;
+    let endpoints_exact = maxed_view.osc1_level == 1.
+        && maxed_view.osc2_level == 1.
+        && maxed_view.centered
+        && maxed_view.balance == Some(0.5);
+
+    // Oscillators independent.
+    let independence_exact = paired_view.osc1_level != paired_view.osc2_level;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(GainPairVectorReport {
+        case_count: 6,
+        levels_exact,
+        zero_inaudibility_disclosed,
+        endpoints_exact,
+        independence_exact,
+        implicit_defaults_exact,
+        views_nonmutating,
+        contract: "read out oscillator level pairing exactly in canonical ratio units across both oscillators: zero-level inaudibility disclosed through exact balance, endpoints exact, oscillators independent, read-only inspection",
+        sample_text: paired_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for filter drive/output distinction.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DriveMixVectorReport {

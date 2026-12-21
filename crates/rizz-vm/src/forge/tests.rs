@@ -4430,6 +4430,31 @@ fn no_envelope_velocity_sensitivity_parameter_exists() {
 }
 
 #[test]
+fn browser_counts_exact_scoped_and_unfiltered() {
+    use crate::forge::browser::PresetBrowser;
+    let factories: Vec<_> = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| crate::forge::Preset::from_factory(factory).ok())
+        .collect();
+    assert_eq!(factories.len(), 128);
+    let mut browser = PresetBrowser::new();
+    assert_eq!(browser.matching_indices(&factories).len(), 128);
+    browser.set_query("zzz-no-such-preset");
+    assert!(browser.matching_indices(&factories).is_empty());
+}
+
+#[test]
+fn gain_pair_implicit_defaults_and_center() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::oscillator::oscillator_mix_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = oscillator_mix_view(&draft, LogicalRect::default()).expect("view");
+    assert_eq!(view.osc1_level, 0.5);
+    assert_eq!(view.osc2_level, 0.);
+    assert!(view.implicit);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

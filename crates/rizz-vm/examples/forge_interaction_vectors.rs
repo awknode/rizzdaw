@@ -500,6 +500,20 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let browser_count = match vectors::validate_browser_count_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let gain_pair = match vectors::validate_gain_pair_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -663,6 +677,8 @@ fn main() {
             "macro_slots": macro_slots,
             "drive_mix": drive_mix,
             "env_velocity": env_velocity,
+            "browser_count": browser_count,
+            "gain_pair": gain_pair,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
