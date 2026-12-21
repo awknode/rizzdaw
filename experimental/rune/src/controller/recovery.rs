@@ -187,7 +187,8 @@ pub fn recent_offers(sources: &[PathBuf]) -> Vec<RecentOffer> {
 }
 
 type Scan = JoinHandle<Result<Option<PathBuf>>>;
-type Write = JoinHandle<Result<Arc<Document>>>;
+type Checkpoint = (u64, Arc<Document>);
+type Write = JoinHandle<Result<Checkpoint>>;
 
 #[derive(Default)]
 pub struct Recovery {
@@ -195,12 +196,20 @@ pub struct Recovery {
     scan: Option<Scan>,
     candidate: Option<PathBuf>,
     write: Option<Write>,
-    saved: Option<Arc<Document>>,
+    saved: Option<Checkpoint>,
     since: Option<Instant>,
     last_time: u128,
 }
 
 impl Recovery {
+    // Undo can restore the same Arc after an in-place save has made the
+    // earlier checkpoint too old for discovery. Only coalesce within a revision.
+    fn checkpointed(&self, ctl: &Controller) -> bool {
+        self.saved.as_ref().is_some_and(|(revision, doc)| {
+            *revision == ctl.document_revision() && Arc::ptr_eq(doc, ctl.project())
+        })
+    }
+
     pub fn next_wake(&self) -> Option<std::time::Duration> {
         if self.write.is_some() || self.scan.is_some() {
             return Some(std::time::Duration::from_millis(150));
@@ -252,10 +261,7 @@ impl Recovery {
         if ctl.plugin_changes_pending()
             || !ctl.undo_stack().is_dirty()
             || ctl.undo_stack().in_gesture()
-            || self
-                .saved
-                .as_ref()
-                .is_some_and(|d| Arc::ptr_eq(d, ctl.project()))
+            || self.checkpointed(ctl)
         {
             self.since = None;
         } else if now.duration_since(*self.since.get_or_insert(now))
@@ -288,16 +294,11 @@ impl Recovery {
     /// Completion/error is polled by `tick`; even a successful write is not Save As.
     pub fn snapshot(&mut self, ctl: &Controller) -> Result<bool> {
         self.bind(ctl)?;
-        if !ctl.undo_stack().is_dirty()
-            || self.write.is_some()
-            || self
-                .saved
-                .as_ref()
-                .is_some_and(|doc| Arc::ptr_eq(doc, ctl.project()))
-        {
+        if !ctl.undo_stack().is_dirty() || self.write.is_some() || self.checkpointed(ctl) {
             return Ok(false);
         }
         let source = self.source.clone();
+        let revision = ctl.document_revision();
         let doc = ctl.project().clone();
         // Keep this exact generation alive across further edits or shutdown.
         let drums = super::drums::pending(&doc)?;
@@ -314,7 +315,7 @@ impl Recovery {
                 .spawn(move || {
                     drums.publish()?;
                     project::publish(&source, &target, &doc, &extensions)?;
-                    Ok(doc)
+                    Ok((revision, doc))
                 })?,
         );
         self.since = Some(Instant::now());
@@ -409,6 +410,45 @@ mod tests {
         settle(&mut reopened, &ctl)?;
         assert!(reopened.candidate().is_none());
         assert!(offer.exists());
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(any(unix, windows))]
+    fn undo_after_in_place_save_refreshes_an_older_checkpoint() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("Session.rizz"))?;
+        let mut ctl = Controller::open_preserving(&source, true)?;
+        let mut target = crate::controller::save::SaveTarget::adopt(&ctl)?;
+        let mut state = Recovery::default();
+        settle(&mut state, &ctl)?;
+        ctl.set_tempo(150.)?;
+        let take = ctl.project().clone();
+        assert!(state.snapshot(&ctl)?);
+        settle(&mut state, &ctl)?;
+        let sources = std::slice::from_ref(&source);
+        let old = recent_candidate(sources).unwrap();
+
+        ctl.set_tempo(177.)?;
+        target.save(&mut ctl)?;
+        // Force distinct mtimes even on a coarse filesystem.
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&old)?
+            .set_modified(fs::metadata(&source)?.modified()? - Duration::from_secs(60))?;
+        assert!(recent_candidate(sources).is_none());
+        assert!(ctl.undo()? && ctl.undo_stack().is_dirty());
+        assert!(Arc::ptr_eq(&take, ctl.project()));
+        let now = Instant::now();
+        state.poll(&ctl, now)?;
+        state.poll(&ctl, now + Duration::from_secs(120))?;
+        settle(&mut state, &ctl)?;
+
+        let fresh = recent_candidate(sources).context("undo missing from recovery")?;
+        assert_ne!(fresh, old);
+        assert_eq!(project::load(&fresh)?.document.tempo().get(), 150.);
+        assert_eq!(project::load(&source)?.document.tempo().get(), 177.);
+        assert!(!state.snapshot(&ctl)?);
         Ok(())
     }
 
