@@ -105,19 +105,20 @@ impl SincPlan {
                 .map_err(|e| err(&e))?;
 
         // Exact output length, computed in integers.
-        let exact = (frames as u64 * u64::from(to_rate)).div_ceil(u64::from(from_rate)) as usize;
+        let too_large = || MediaError::Resample("output too large".into());
+        let exact =
+            usize::try_from((frames as u128 * u128::from(to_rate)).div_ceil(u128::from(from_rate)))
+                .map_err(|_| too_large())?;
         // Group delay in output samples. Measured for rubato 5.1 sinc resampling:
         // the centre of the filter lies at `SINC_LEN * ratio / 2 - 1` output
         // samples (the resampler's own `output_delay()` truncates
         // `SINC_LEN * ratio / 2`, which leaves up to one sample of misalignment).
         // Guarded by the `resampled_output_is_time_aligned` test.
         let delay = (SINC_LEN as f64 * ratio / 2.0 - 1.0).round().max(0.0) as usize;
-        let total = exact + delay;
+        let total = exact.checked_add(delay).ok_or_else(too_large)?;
 
         let max_out = resampler.output_frames_max();
-        let capacity = total
-            .checked_add(max_out)
-            .ok_or_else(|| MediaError::Resample("output too large".into()))?;
+        let capacity = total.checked_add(max_out).ok_or_else(too_large)?;
         Ok(Self {
             resampler,
             nch,
@@ -174,6 +175,9 @@ impl SincPlan {
                 return Err(MediaError::Cancelled);
             }
         }
+        // `total` includes the filter delay, but not the overshoot of the
+        // final chunk. Use the same planned extent after removing the delay.
+        let exact = total - delay;
         for ch in &mut out {
             ch.drain(..delay);
             ch.truncate(exact);
