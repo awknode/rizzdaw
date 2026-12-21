@@ -13777,6 +13777,95 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for per-LFO waveform-shape readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoShapeVectorReport {
+    pub case_count: usize,
+    pub all_shapes_exact: bool,
+    pub random_family_classified: bool,
+    pub global_interaction_exact: bool,
+    pub per_voice_interaction_exact: bool,
+    pub per_lfo_independent: bool,
+    pub implicit_default_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate per-LFO waveform-shape readout exact across all nine canonical
+/// shapes: random-family shapes classified, global/per-voice ownership
+/// interaction exact, per-LFO independence, implicit defaults.
+pub fn validate_lfo_shape_vectors(target: Target) -> Result<LfoShapeVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::lfo::{LFO_SHAPES, lfo_shape_readout_view};
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // All nine canonical shapes roundtrip exactly per LFO.
+    let mut all_exact = true;
+    for shape in LFO_SHAPES {
+        let mut shaped = Draft::new(target, opening())?;
+        shaped.set("lfo1.shape", json!(shape))?;
+        let view = lfo_shape_readout_view(&shaped, 1, bounds)?;
+        if view.shape != shape {
+            all_exact = false;
+        }
+    }
+    let all_shapes_exact = all_exact && LFO_SHAPES.len() == 9;
+
+    // Random family classified: smooth-random and steps only.
+    let mut smooth = Draft::new(target, opening())?;
+    smooth.set("lfo1.shape", json!("smooth-random"))?;
+    let smooth_view = lfo_shape_readout_view(&smooth, 1, bounds)?;
+    let mut sine = Draft::new(target, opening())?;
+    sine.set("lfo1.shape", json!("sine"))?;
+    let sine_view = lfo_shape_readout_view(&sine, 1, bounds)?;
+    let random_family_classified = smooth_view.random_family && !sine_view.random_family;
+
+    // Global interaction: shared random values disclosed.
+    let mut global_random = Draft::new(target, opening())?;
+    global_random.set("lfo1.shape", json!("steps"))?;
+    global_random.set("lfo1.global", json!(true))?;
+    let global_view = lfo_shape_readout_view(&global_random, 1, bounds)?;
+    let global_interaction_exact = global_view.global
+        && global_view
+            .accessibility_text
+            .contains("shared across all voices");
+
+    // Per-voice interaction: independent random values disclosed (default
+    // global is false).
+    let per_voice_interaction_exact = !smooth_view.global
+        && smooth_view
+            .accessibility_text
+            .contains("own independent random values");
+
+    // LFOs independent.
+    let per_lfo_independent = lfo_shape_readout_view(&smooth, 2, bounds)?.shape == "sine";
+
+    // Implicit default sine.
+    let default_view = lfo_shape_readout_view(&draft, 1, bounds)?;
+    let implicit_default_exact = default_view.shape == "sine" && default_view.implicit;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(LfoShapeVectorReport {
+        case_count: 7,
+        all_shapes_exact,
+        random_family_classified,
+        global_interaction_exact,
+        per_voice_interaction_exact,
+        per_lfo_independent,
+        implicit_default_exact,
+        views_nonmutating,
+        contract: "read out per-LFO waveform shape exactly across all nine canonical shapes: random-family shapes classified with exact global-shared versus per-voice-independent random ownership interaction, per-LFO independence, read-only inspection",
+        sample_text: global_view.accessibility_text.clone(),
+    })
+}
+
 /// Machine-readable evidence for voice-mode presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct VoiceModeVectorReport {

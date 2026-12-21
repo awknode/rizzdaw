@@ -4353,6 +4353,22 @@ fn voice_mode_mono_only_retriggers_envelopes() {
 }
 
 #[test]
+fn lfo_shape_random_family_ownership_disclosed() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::lfo::{LFO_SHAPES, lfo_shape_readout_view};
+    assert_eq!(LFO_SHAPES.len(), 9);
+    let mut shaped = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    shaped.set("lfo1.shape", json!("steps")).expect("set");
+    shaped.set("lfo1.global", json!(true)).expect("set");
+    let view = lfo_shape_readout_view(&shaped, 1, LogicalRect::default()).expect("view");
+    assert!(view.random_family);
+    assert!(view.accessibility_text.contains("shared across all voices"));
+    let plain = lfo_shape_readout_view(&shaped, 2, LogicalRect::default()).expect("view");
+    assert_eq!(plain.shape, "sine");
+    assert!(!plain.random_family);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

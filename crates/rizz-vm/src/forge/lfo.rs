@@ -5698,3 +5698,91 @@ pub fn lfo_pattern_summary_view(
         bounds,
     })
 }
+
+/// Host-neutral per-LFO waveform-shape readout. Canonical shapes come from
+/// the registry select descriptor. Random-family shapes interact with the
+/// global/local timing ownership: `smooth-random` and `steps` generate new
+/// random values, and whether those values are shared across voices or
+/// independent per voice follows the same canonical `lfo{N}.global` wiring
+/// as the phase. Presentation states the exact shape and the ownership
+/// interaction without inventing shape behavior the DSP does not implement.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoShapeReadoutView {
+    pub lfo: usize,
+    pub shape: String,
+    pub global: bool,
+    /// True for the random-family shapes smooth-random and steps.
+    pub random_family: bool,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Canonical LFO shapes in registry order.
+pub const LFO_SHAPES: [&str; 9] = [
+    "sine",
+    "triangle",
+    "saw-up",
+    "saw-down",
+    "square",
+    "pulse",
+    "hold",
+    "smooth-random",
+    "steps",
+];
+
+/// Read-only per-LFO waveform-shape readout exact across canonical shapes.
+pub fn lfo_shape_readout_view(
+    draft: &Draft,
+    lfo: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<LfoShapeReadoutView, String> {
+    if !(1..=4).contains(&lfo) {
+        return Err("Forge LFO shape readout missing LFO".into());
+    }
+    let key = format!("lfo{lfo}.shape");
+    let control = super::control::ScalarControl::bind(draft, &key)
+        .ok_or("Forge LFO shape readout missing control")?;
+    let shape = control
+        .value()
+        .as_str()
+        .ok_or("Forge LFO shape readout missing shape")?
+        .to_owned();
+    if !LFO_SHAPES.contains(&shape.as_str()) {
+        return Err("Forge LFO shape readout unknown shape".into());
+    }
+    let global_key = format!("lfo{lfo}.global");
+    let global = draft.patch()["set"]
+        .get(&global_key)
+        .and_then(|wire| {
+            wire.as_bool()
+                .or_else(|| wire.as_str().and_then(|text| text.parse().ok()))
+        })
+        .unwrap_or(false);
+    let random_family = matches!(shape.as_str(), "smooth-random" | "steps");
+    let implicit = draft.patch()["set"].get(&key).is_none() || draft.patch()["set"][&key].is_null();
+    let text = format!("lfo{lfo} shape · {shape}");
+    let accessibility_text = if random_family {
+        let ownership = if global {
+            "the generated random values are shared across all voices because this LFO uses global timing"
+        } else {
+            "each voice generates its own independent random values because this LFO uses per-voice timing"
+        };
+        format!(
+            "LFO {lfo} waveform is {shape}: random values are generated continuously, and {ownership}."
+        )
+    } else {
+        format!("LFO {lfo} waveform is {shape}.")
+    };
+    Ok(LfoShapeReadoutView {
+        lfo,
+        shape,
+        global,
+        random_family,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

@@ -458,6 +458,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let lfo_shape = match vectors::validate_lfo_shape_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -615,6 +622,7 @@ fn main() {
             "env_time_sum": env_time_sum,
             "filter_route": filter_route,
             "voice_mode": voice_mode,
+            "lfo_shape": lfo_shape,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
