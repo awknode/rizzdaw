@@ -9,7 +9,7 @@ use rizz_dsp::forge::recipes;
 use rizz_vm::forge::{
     Draft, FactoryModification, ForgeEditState, Preset as ForgePreset, Target,
     analysis::{Frames, Response},
-    compare::{DraftCompare, DraftCompareView},
+    compare::{DraftCompare, DraftCompareView, PatchDiffView, patch_diff_view},
     control::{
         Gesture, RotaryControlDrag, RotaryInputModifiers, ScalarControl, ScalarGestureEnd,
         ScalarSnapshot, ScalarTransaction, rotary_control_drag_begin, rotary_control_drag_input,
@@ -454,6 +454,15 @@ impl HeadlessScalarAdapter {
     pub(crate) fn compare_view(&mut self, compare: &mut DraftCompare) -> Option<DraftCompareView> {
         let draft = self.compare_bound_draft()?;
         compare.view(&draft).ok()
+    }
+
+    pub(crate) fn patch_diff_view(
+        &mut self,
+        query: &str,
+        bounds: rizz_vm::forge::control::LogicalRect,
+    ) -> Option<PatchDiffView> {
+        let draft = self.compare_bound_draft()?;
+        patch_diff_view(&draft, query, bounds).ok()
     }
 
     pub(crate) fn begin_compare(&mut self, compare: &mut DraftCompare) -> bool {

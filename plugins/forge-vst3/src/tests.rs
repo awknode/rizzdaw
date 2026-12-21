@@ -23387,6 +23387,69 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let patch_diff = validate_patch_diff_contract();
+        assert!(
+            patch_diff.shared_vector_exact
+                && patch_diff.grouped_rows_exact
+                && patch_diff.canonical_row_text_exact
+                && patch_diff.accessibility_text_exact
+                && patch_diff.section_filter_exact
+                && patch_diff.caption_case_filter_exact
+                && patch_diff.no_match_stays_edited_exact
+                && patch_diff.filter_input_exact
+                && patch_diff.row_hit_exact
+                && patch_diff.jump_target_exact
+                && patch_diff.jump_nonmutating_exact
+                && patch_diff.automation_ids_unchanged_exact
+                && patch_diff.host_parameter_event_count == 0,
+            "report patch diff case failed: {patch_diff:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "shared_patch_diff_filter_accessibility_jump_host_contract",
+            "queue_item": "PL-COMPARE-78",
+            "input_p_pin": "949e7c98aed8f414cadd551f36412a3fbbd7fd6c",
+            "input_j_pin": "5c34abcd12a26609ee536f21752c46f3074a8cbe",
+            "interface_pin": "d422b3614211ad67db3fc32f04ec63cc90767c39",
+            "consumable_vm_tree": "62f81098f9d0b1aeb800da3ec983f990738b8586",
+            "shared_consumption": "selective byte-exact IF-PATCHDIFF-42 shared rizz-vm compare/vector/test/example consumption; evidence-only rizz-ui tree was not imported",
+            "shared_vector_exact": patch_diff.shared_vector_exact,
+            "shared_patch_diff_vector_object_sha256": patch_diff.shared_vector_object_sha256,
+            "grouped_rows_exact": patch_diff.grouped_rows_exact,
+            "canonical_row_text_exact": patch_diff.canonical_row_text_exact,
+            "accessibility_text_exact": patch_diff.accessibility_text_exact,
+            "section_filter_exact": patch_diff.section_filter_exact,
+            "caption_case_filter_exact": patch_diff.caption_case_filter_exact,
+            "no_match_stays_edited_exact": patch_diff.no_match_stays_edited_exact,
+            "filter_input_exact": patch_diff.filter_input_exact,
+            "row_hit_exact": patch_diff.row_hit_exact,
+            "jump_target_exact": patch_diff.jump_target_exact,
+            "jump_nonmutating_exact": patch_diff.jump_nonmutating_exact,
+            "automation_ids_unchanged_exact": patch_diff.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": patch_diff.host_parameter_event_count,
+            "fixtures": {
+                "edits": "filter1.resonance and lfo1.rate edited against the loaded factory baseline",
+                "filter": "host-owned compare filter text narrows to the Filter 1 section, matches the LFO caption case-insensitively, and preserves edited state on zero matches",
+                "jump": "the visible lfo1.rate row activates jump navigation to the canonical LFO rate control",
+                "accessibility": "canonical patch-level accessibility text is painted in the compare panel and direct row vectors expose per-row spoken text"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the VST3 compare panel consumes shared patch_diff_view rows in stable section groups, paints canonical concise text and patch-level accessibility text, applies host-owned case-insensitive section/key/caption filtering without touching the patch, keeps zero-match filtering explicitly edited rather than clean, activates a visible row as navigation to the canonical focused control while closing inspection, and emits no host parameter write on filter or jump navigation with unchanged append-only automation IDs",
+            "passed": patch_diff.shared_vector_exact
+                && patch_diff.grouped_rows_exact
+                && patch_diff.canonical_row_text_exact
+                && patch_diff.accessibility_text_exact
+                && patch_diff.section_filter_exact
+                && patch_diff.caption_case_filter_exact
+                && patch_diff.no_match_stays_edited_exact
+                && patch_diff.filter_input_exact
+                && patch_diff.row_hit_exact
+                && patch_diff.jump_target_exact
+                && patch_diff.jump_nonmutating_exact
+                && patch_diff.automation_ids_unchanged_exact
+                && patch_diff.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let collapsed_focus = validate_collapsed_focus_contract();
         assert!(
             collapsed_focus.shared_focus_vector_exact
@@ -24407,6 +24470,38 @@ fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
         write!(out, "{byte:02x}").unwrap();
     }
     out
+}
+
+fn canonical_json_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Object(object) => {
+            let mut fields = object.iter().collect::<Vec<_>>();
+            fields.sort_by(|(left, _), (right, _)| left.cmp(right));
+            let mut out = String::from("{");
+            for (index, (key, value)) in fields.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(key).expect("serialize canonical JSON key"));
+                out.push(':');
+                out.push_str(&canonical_json_text(value));
+            }
+            out.push('}');
+            out
+        }
+        serde_json::Value::Array(items) => {
+            let mut out = String::from("[");
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                out.push_str(&canonical_json_text(item));
+            }
+            out.push(']');
+            out
+        }
+        _ => serde_json::to_string(value).expect("serialize canonical JSON scalar"),
+    }
 }
 
 fn fixture_slug(name: &str) -> String {
@@ -29119,6 +29214,24 @@ struct StateDiagnosticValidation {
     rejection_nonmutating_exact: bool,
     last_valid_sound_bit_exact: bool,
     state_round_trip_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+}
+
+#[derive(Debug)]
+struct PatchDiffValidation {
+    shared_vector_exact: bool,
+    shared_vector_object_sha256: String,
+    grouped_rows_exact: bool,
+    canonical_row_text_exact: bool,
+    accessibility_text_exact: bool,
+    section_filter_exact: bool,
+    caption_case_filter_exact: bool,
+    no_match_stays_edited_exact: bool,
+    filter_input_exact: bool,
+    row_hit_exact: bool,
+    jump_target_exact: bool,
+    jump_nonmutating_exact: bool,
     automation_ids_unchanged_exact: bool,
     host_parameter_event_count: usize,
 }
@@ -34762,6 +34875,266 @@ fn validate_state_diagnostic_contract() -> StateDiagnosticValidation {
 #[cfg(not(target_os = "linux"))]
 fn validate_state_diagnostic_contract() -> StateDiagnosticValidation {
     unreachable!("native state diagnostic validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+fn validate_patch_diff_contract() -> PatchDiffValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let vector_report = rizz_vm::forge::vectors::validate_patch_diff_vectors(
+            rizz_vm::forge::Target {
+                track: TrackId::new(),
+                slot: DeviceId::new(),
+                revision: 0,
+            },
+        )
+        .unwrap_or_else(|error| panic!("patch diff vectors: {error}"));
+        let shared_vector_object_json = canonical_json_text(
+            &serde_json::to_value(&vector_report).expect("serialize patch diff vector report"),
+        );
+        let shared_vector_object_sha256 = sha256_hex(shared_vector_object_json.as_bytes());
+        let shared_vector_exact = vector_report.case_count == 10
+            && vector_report.clean_state_exact
+            && vector_report.grouping_exact
+            && vector_report.section_order_independent_of_registry
+            && vector_report.physical_values_exact
+            && vector_report.implicit_disclosure_exact
+            && vector_report.choice_and_integer_exact
+            && vector_report.filter_narrows_exact
+            && vector_report.filter_caption_and_case_exact
+            && vector_report.filter_no_match_stays_edited
+            && vector_report.overlong_query_rejected
+            && vector_report.views_nonmutating
+            && vector_report.accessibility_explicit
+            && shared_vector_object_sha256
+                == "a89c8a052ef97efa384a02fa69bbe6bb1f011c83410cf0671a4dec51b081fe80";
+
+        let rig = plugin_rig(64);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        view.test_process_visual_timer();
+
+        {
+            let adapter = rig.plugin.editor_scalar_adapter();
+            let mut scalar = adapter.lock().unwrap();
+            assert_eq!(scalar.begin("filter1.resonance"), kResultOk);
+            assert_eq!(scalar.type_text("0.7"), kResultOk);
+            assert_eq!(scalar.commit(), kResultOk);
+            assert_eq!(scalar.begin("lfo1.rate"), kResultOk);
+            assert_eq!(scalar.type_text("3.5"), kResultOk);
+            assert_eq!(scalar.commit(), kResultOk);
+        }
+        view.test_process_visual_timer();
+        let (entry, _, _, _, _) = view.test_compare_geometry();
+        let entry = entry.expect("compare entry must appear for edited controls");
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: entry.x.round() as i32,
+            y: entry.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_compare_geometry().2, "compare panel must open");
+
+        let (clean, total_edits, matched_edits, group_count, keys, text, accessibility) =
+            view.test_patch_diff_snapshot().expect("patch diff view");
+        let grouped_rows_exact = !clean
+            && total_edits == 2
+            && matched_edits == 2
+            && group_count == 2
+            && keys == ["filter1.resonance", "lfo1.rate"]
+            && text == "2 edited controls";
+        let canonical_row_text_exact = view.test_paint_has_text("filter1.resonance ·")
+            && view.test_paint_has_text("→")
+            && view.test_paint_has_text("lfo1.rate ·")
+            && view.test_paint_has_text("Filter 1 · 1")
+            && view.test_paint_has_text("LFO 1 · 1");
+        let accessibility_text_exact = accessibility.contains("read-only")
+            && accessibility.contains("implicit descriptor defaults")
+            && accessibility.contains("Matrix routes and rate patterns are not control rows")
+            && view.test_paint_has_text("read-only");
+
+        let (filter_center, initial_query, initial_hits) = view.test_compare_surface();
+        let filter_center = filter_center.expect("compare filter hit target");
+        let row_hit_exact = initial_query.is_empty()
+            && initial_hits
+                .iter()
+                .any(|(key, _)| key == "filter1.resonance")
+            && initial_hits.iter().any(|(key, _)| key == "lfo1.rate");
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: filter_center.x.round() as i32,
+            y: filter_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        for character in "filter".chars() {
+            assert_eq!(
+                view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                kResultOk
+            );
+        }
+        let (_, query, _) = view.test_compare_surface();
+        let (_, total, matched, groups, keys, text, _) =
+            view.test_patch_diff_snapshot().expect("filtered patch diff");
+        let section_filter_exact = query == "filter"
+            && total == 2
+            && matched == 1
+            && groups == 1
+            && keys == ["filter1.resonance"]
+            && text == "1 of 2 edited controls match `filter`"
+            && view.test_paint_has_text("1 of 2 edited controls match `filter`");
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+            kResultOk
+        );
+        for character in "LFO".chars() {
+            assert_eq!(
+                view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                kResultOk
+            );
+        }
+        let (_, query, _) = view.test_compare_surface();
+        let (_, total, matched, groups, keys, _, _) =
+            view.test_patch_diff_snapshot().expect("caption-filtered patch diff");
+        let caption_case_filter_exact = query == "LFO"
+            && total == 2
+            && matched == 1
+            && groups == 1
+            && keys == ["lfo1.rate"];
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+            kResultOk
+        );
+        for character in "zzz".chars() {
+            assert_eq!(
+                view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                kResultOk
+            );
+        }
+        let (_, query, no_match_hits) = view.test_compare_surface();
+        let (clean, total, matched, groups, _, text, accessibility) =
+            view.test_patch_diff_snapshot().expect("no-match patch diff");
+        let no_match_stays_edited_exact = query == "zzz"
+            && !clean
+            && total == 2
+            && matched == 0
+            && groups == 0
+            && text == "0 of 2 edited controls match `zzz`"
+            && accessibility.contains("No edited controls match the filter `zzz`; 2 edits exist unfiltered.")
+            && no_match_hits.is_empty()
+            && view.test_paint_has_text("No section or control matches the filter");
+        let filter_input_exact = section_filter_exact
+            && caption_case_filter_exact
+            && no_match_stays_edited_exact;
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+            kResultOk
+        );
+        let patch_before_jump = rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+        let (_, _, hits) = view.test_compare_surface();
+        let (_, row_center) = hits
+            .iter()
+            .find(|(key, _)| key == "lfo1.rate")
+            .expect("visible lfo1.rate jump row");
+        let row_center = *row_center;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: row_center.x.round() as i32,
+            y: row_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let navigation = view.test_navigation_state();
+        let jump_target_exact = navigation.0 == "modulation"
+            && navigation.1 == editor::lfo_control_index(0, 5)
+            && navigation.5 == 1
+            && navigation.6
+            && !view.test_compare_geometry().2;
+        let jump_nonmutating_exact = rig.plugin.control.lock().unwrap().patch_json
+            == patch_before_jump
+            && edit.getParamNormalized(ID_OSC1_POS).is_finite();
+
+        let events = rig.recorder.0.borrow().clone();
+        let host_parameter_event_count = events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_unchanged_exact =
+            PARAM_IDS == exact_automation_ids && edit.getParameterCount() == PARAM_COUNT as i32;
+        let validation = PatchDiffValidation {
+            shared_vector_exact,
+            shared_vector_object_sha256,
+            grouped_rows_exact,
+            canonical_row_text_exact,
+            accessibility_text_exact,
+            section_filter_exact,
+            caption_case_filter_exact,
+            no_match_stays_edited_exact,
+            filter_input_exact,
+            row_hit_exact,
+            jump_target_exact,
+            jump_nonmutating_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_patch_diff_contract() -> PatchDiffValidation {
+    unreachable!("native patch diff validation is Linux-only")
+}
+
+#[test]
+fn patch_diff_filter_accessibility_and_jump_navigation_are_nonmutating() {
+    let validation = validate_patch_diff_contract();
+    assert!(
+        validation.shared_vector_exact
+            && validation.grouped_rows_exact
+            && validation.canonical_row_text_exact
+            && validation.accessibility_text_exact
+            && validation.section_filter_exact
+            && validation.caption_case_filter_exact
+            && validation.no_match_stays_edited_exact
+            && validation.filter_input_exact
+            && validation.row_hit_exact
+            && validation.jump_target_exact
+            && validation.jump_nonmutating_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "patch diff validation failed: {validation:?}"
+    );
 }
 
 #[test]

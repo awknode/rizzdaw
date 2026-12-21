@@ -818,6 +818,19 @@ Implemented and covered by the embedded host harness:
   This is navigation only: it writes no patch state, host automation, undo or
   parameter gesture, preserves the 14 append-only automation IDs, and keeps
   the read-only two-filter interval mounted in the revealed status row;
+- compare patch-diff inspection: the VST3 compare panel consumes the selective
+  byte-exact IF-PATCHDIFF-42 shared `compare.rs`, vector, test and vector-example
+  wiring from pin
+  `d422b3614211ad67db3fc32f04ec63cc90767c39` (consumable VM tree
+  `62f81098f9d0b1aeb800da3ec983f990738b8586`; evidence-only UI tree
+  `81c6fe8dae3af2742a46d825360c5655197b1ce7` not imported). Edited controls are
+  grouped in stable shared section order with canonical concise rows and painted
+  patch-level accessibility text. The host-owned filter box passes raw text to
+  shared key/section/caption matching, including case-insensitive captions and
+  explicit zero-match edited state. A visible row jump closes inspection, reveals
+  the owning page/section and focuses the canonical control without any patch
+  mutation, restart, undo or host parameter write; automation IDs remain the
+  append-only 14-ID table. OS screen-reader objects are not claimed;
 - collapsed oscillator/LFO traversal and modal focus restoration: narrow O1/O2
   and collapsed LFO1-LFO4 presentations are keyboard-traversable peer pages in
   shared focus order. Narrow modulation traversal continues from LFO4 into the

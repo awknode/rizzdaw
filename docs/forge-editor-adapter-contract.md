@@ -1206,6 +1206,19 @@ keyboard activation move focus to restore on entry and back to the compare
 entry on restore. The detail rows are clipped inside their own scrollable
 panel so long comparisons remain reachable in short hosts.
 
+When edited controls differ, the panel mounts shared `patch_diff_view` rows in
+stable `ControlSection::ALL` section groups. The adapter owns only the filter
+box, pixels, scrolling and row hit targets: filtering passes raw host text to
+the shared trimmed case-insensitive key/section/caption query, concise row text
+and patch-level accessibility text are canonical shared strings, and zero
+matches remain an edited state rather than a clean patch. Matrix routes and
+rate patterns stay topology evidence outside control rows. Activating a visible
+control row is navigation only: inspection closes, the owning page/section is
+revealed, and the canonical control receives focus without `beginEdit`,
+`performEdit`, `endEdit`, restart, patch mutation, undo or any host parameter
+write. Host screen-reader objects remain outside this adapter; the canonical
+accessibility text is painted evidence, not a platform accessibility claim.
+
 The VST3 adapter has no document Apply model. It therefore constructs the
 compare mirror from the session-local baseline plus current canonical mirror
 and uses `DraftCompare` only for inspection state and difference semantics.

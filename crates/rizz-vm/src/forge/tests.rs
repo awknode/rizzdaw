@@ -3732,6 +3732,27 @@ fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
 }
 
 #[test]
+fn patch_diff_vectors_cover_grouping_filtering_physical_values_and_nonmutation() {
+    let report = crate::forge::vectors::validate_patch_diff_vectors(target()).unwrap();
+    assert_eq!(report.case_count, 10);
+    assert!(report.clean_state_exact);
+    assert!(report.grouping_exact);
+    assert!(report.section_order_independent_of_registry);
+    assert!(report.physical_values_exact);
+    assert!(report.implicit_disclosure_exact);
+    assert!(report.choice_and_integer_exact);
+    assert!(report.filter_narrows_exact);
+    assert!(report.filter_caption_and_case_exact);
+    assert!(report.filter_no_match_stays_edited);
+    assert!(report.overlong_query_rejected);
+    assert!(report.views_nonmutating);
+    assert!(report.accessibility_explicit);
+    assert!(report.contract.contains("effective-value differences"));
+    assert_eq!(report.total_edits, 5);
+    assert_eq!(report.matched_after_filter, 2);
+}
+
+#[test]
 fn draft_compare_rejects_cross_target_reuse() {
     use crate::forge::compare::DraftCompare;
 

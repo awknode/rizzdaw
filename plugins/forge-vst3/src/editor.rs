@@ -15,7 +15,7 @@ use rizz_vm::forge::{
         FACTORY_BROWSER_SPACING, FactoryBrowserFrame, FactoryBrowserItem, PresetBrowser,
         factory_browser_frame, factory_browser_view, scoped_factory_metadata_query,
     },
-    compare::{DRAFT_COMPARE_LABEL, DraftCompare, DraftComparePhase},
+    compare::{DRAFT_COMPARE_LABEL, DraftCompare, DraftComparePhase, PatchDiffState},
     control::{
         LogicalPoint, LogicalRect, ROTARY_HOST_BACKED_KEYS, RotaryControlLayout,
         RotaryControlPaint, RotaryControlText, RotaryPlayableFlowLayout, ScalarGestureVisualState,
@@ -165,6 +165,8 @@ const LFO_SYNC_FREE_CONTROL_OFFSET: usize =
     LFO_INCREMENT_CONTROL_OFFSET + LFO_INCREMENT_SURFACE_COUNT;
 const FILTER_RULER_CONTROL_OFFSET: usize =
     LFO_SYNC_FREE_CONTROL_OFFSET + LFO_SYNC_FREE_SURFACE_COUNT;
+pub(crate) const COMPARE_FILTER_CONTROL: usize =
+    FILTER_RULER_CONTROL_OFFSET + FILTER_RULER_SURFACE_COUNT;
 const AUDITION_SECTION_SPACING: f32 = 8.;
 const AUDITION_SECTION_TITLE_HEIGHT: f32 = 22.;
 const AUDITION_MAX_CONTENT_WIDTH: f32 = 760.;
@@ -306,7 +308,7 @@ fn filter_choice_control_index(filter_index: usize, lane: usize) -> usize {
     filter_control_index(filter_index, 1 + lane)
 }
 
-fn filter_frequency_ruler_control_index(filter_index: usize) -> usize {
+pub(crate) fn filter_frequency_ruler_control_index(filter_index: usize) -> usize {
     FILTER_RULER_CONTROL_OFFSET + filter_index
 }
 
@@ -509,6 +511,125 @@ fn matrix_inspection_control_parts(control: usize) -> Option<u64> {
         return None;
     }
     Some((control - MATRIX_INSPECTION_CONTROL_OFFSET + 1) as u64)
+}
+
+struct CompareJumpTarget {
+    page: EditorPage,
+    control: usize,
+    env_selection: Option<usize>,
+    filter_selection: Option<usize>,
+    oscillator_selection: Option<usize>,
+    lfo_selection: Option<usize>,
+    modulation_section: Option<ModulationSection>,
+}
+
+impl CompareJumpTarget {
+    fn new(page: EditorPage, control: usize) -> Self {
+        Self {
+            page,
+            control,
+            env_selection: None,
+            filter_selection: None,
+            oscillator_selection: None,
+            lfo_selection: None,
+            modulation_section: None,
+        }
+    }
+}
+
+fn compare_jump_target(key: &str) -> Option<CompareJumpTarget> {
+    for filter_number in 1..=2usize {
+        let prefix = format!("filter{filter_number}.");
+        let Some(suffix) = key.strip_prefix(&prefix) else {
+            continue;
+        };
+        let filter_index = filter_number - 1;
+        let control = if suffix == "cutoff" {
+            filter_frequency_ruler_control_index(filter_index)
+        } else {
+            let lane = FILTER_LOCAL_KEYS[(filter_number - 1) * 4..filter_number * 4]
+                .iter()
+                .position(|candidate| *candidate == key)?;
+            filter_control_index(filter_index, lane)
+        };
+        let mut target = CompareJumpTarget::new(EditorPage::Filters, control);
+        target.filter_selection = Some(filter_number);
+        return Some(target);
+    }
+    for oscillator_number in 1..=2usize {
+        let prefix = format!("osc{oscillator_number}.");
+        let Some(suffix) = key.strip_prefix(&prefix) else {
+            continue;
+        };
+        let oscillator_index = oscillator_number - 1;
+        let control = match suffix {
+            "pos" => oscillator_index + 2,
+            "level" => oscillator_index + 4,
+            _ => {
+                let lane = OSCILLATOR_LOCAL_KEYS
+                    [(oscillator_number - 1) * 9..oscillator_number * 9]
+                    .iter()
+                    .position(|candidate| *candidate == key)?;
+                oscillator_control_index(oscillator_index, lane)
+            }
+        };
+        let mut target = CompareJumpTarget::new(EditorPage::Oscillators, control);
+        target.oscillator_selection = Some(oscillator_number);
+        return Some(target);
+    }
+    for envelope_number in 1..=3usize {
+        let prefix = format!("env{envelope_number}.");
+        if key.strip_prefix(&prefix).is_none() {
+            continue;
+        }
+        let lane = ENV1_LOCAL_KEYS.iter().position(|candidate| {
+            candidate
+                .strip_prefix("env1.")
+                .is_some_and(|suffix| key == format!("env{envelope_number}.{suffix}"))
+        })?;
+        let mut target = CompareJumpTarget::new(EditorPage::Play, ENV_CONTROL_OFFSET + lane);
+        target.env_selection = Some(envelope_number);
+        return Some(target);
+    }
+    for lfo_number in 1..=4usize {
+        let prefix = format!("lfo{lfo_number}.");
+        if key.strip_prefix(&prefix).is_none() {
+            continue;
+        }
+        let lane = LFO_LOCAL_KEYS
+            .iter()
+            .position(|candidate| *candidate == key)?;
+        let lfo_index = lfo_number - 1;
+        let mut target = CompareJumpTarget::new(
+            EditorPage::Modulation,
+            lfo_control_index(lfo_index, lane % LFO_LANES_PER_SECTION),
+        );
+        target.lfo_selection = Some(lfo_number);
+        target.modulation_section = Some(ModulationSection::Lfo);
+        return Some(target);
+    }
+    if key == "glide.time" {
+        return Some(CompareJumpTarget::new(
+            EditorPage::Voice,
+            voice_item_control_index(3),
+        ));
+    }
+    if let Some(local_index) = VOICE_LOCAL_KEYS
+        .iter()
+        .position(|candidate| *candidate == key)
+    {
+        return Some(CompareJumpTarget::new(
+            EditorPage::Voice,
+            VOICE_CONTROL_OFFSET + local_index,
+        ));
+    }
+    if let Some(index) = MACRO_KEYS.iter().position(|candidate| *candidate == key) {
+        return Some(CompareJumpTarget::new(
+            EditorPage::Perform,
+            macro_control_index(index),
+        ));
+    }
+    None
 }
 
 pub(crate) fn oscillator_hit_control_index(hit_index: usize) -> usize {
@@ -882,6 +1003,9 @@ struct EditorViewState {
     compare_restore_bounds: LogicalRect,
     compare_content_height: f32,
     compare_scroll: f32,
+    compare_filter: String,
+    compare_filter_bounds: LogicalRect,
+    compare_row_hits: Vec<(String, LogicalRect)>,
     browser_search_bounds: LogicalRect,
     browser_clear_bounds: LogicalRect,
     browser_bank_previous_bounds: LogicalRect,
@@ -1055,6 +1179,8 @@ struct PaintedVisualScene {
     compare_restore_bounds: LogicalRect,
     compare_content_height: f32,
     compare_scroll: f32,
+    compare_filter_bounds: LogicalRect,
+    compare_row_hits: Vec<(String, LogicalRect)>,
     browser_search_bounds: LogicalRect,
     browser_clear_bounds: LogicalRect,
     browser_bank_previous_bounds: LogicalRect,
@@ -1860,6 +1986,9 @@ pub(crate) struct OutputPeakTestGeometry {
     pub(crate) reset_bounds: LogicalRect,
 }
 
+#[cfg(test)]
+type PatchDiffTestSnapshot = (bool, usize, usize, usize, Vec<String>, String, String);
+
 impl EditorView {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
@@ -2065,6 +2194,9 @@ impl EditorView {
                 compare_restore_bounds: LogicalRect::new(0., 0., 0., 0.),
                 compare_content_height: 0.,
                 compare_scroll: 0.,
+                compare_filter: String::new(),
+                compare_filter_bounds: LogicalRect::new(0., 0., 0., 0.),
+                compare_row_hits: Vec::new(),
                 browser_search_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_clear_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_bank_previous_bounds: LogicalRect::new(0., 0., 0., 0.),
@@ -9184,6 +9316,7 @@ impl EditorView {
             stored_audition_scroll,
             mut draft_compare,
             compare_scroll,
+            compare_filter,
             lfo_sync_free_preview,
         ) = {
             let state = self.state.lock().unwrap();
@@ -9201,6 +9334,7 @@ impl EditorView {
                 state.audition_scroll,
                 state.draft_compare.clone(),
                 state.compare_scroll,
+                state.compare_filter.clone(),
                 state.lfo_sync_free_previews[state.lfo_selection - 1].clone(),
             )
         };
@@ -9274,6 +9408,7 @@ impl EditorView {
             macro_view,
             performance_views,
             compare_view,
+            patch_diff,
         ) = {
             let mut scalar = self.scalar.lock().unwrap();
             let snapshots = (0..SCALAR_SURFACE_COUNT)
@@ -9358,6 +9493,22 @@ impl EditorView {
                 macro_strip_view(draft, geometry.content_width, geometry.macro_height).ok()
             })();
             let compare_view = scalar.compare_view(&mut draft_compare);
+            let patch_diff = if compare_view
+                .as_ref()
+                .is_some_and(|view| view.phase == DraftComparePhase::LoadedPatch)
+            {
+                scalar.patch_diff_view(
+                    &compare_filter,
+                    LogicalRect::new(
+                        16.,
+                        FACTORY_CHROME_HEIGHT + 50.,
+                        (logical_width - 32.).max(1.),
+                        (logical_height - FACTORY_CHROME_HEIGHT - 54.).max(1.),
+                    ),
+                )
+            } else {
+                None
+            };
             (
                 snapshots,
                 session,
@@ -9371,11 +9522,22 @@ impl EditorView {
                 macro_view,
                 performance_views,
                 compare_view,
+                patch_diff,
             )
         };
         let snapshots = snapshots?;
         let (session_draft, local_changes) = session?;
-        self.state.lock().unwrap().draft_compare = draft_compare.clone();
+        {
+            let mut state = self.state.lock().unwrap();
+            state.draft_compare = draft_compare.clone();
+            if compare_view
+                .as_ref()
+                .is_none_or(|view| view.phase != DraftComparePhase::LoadedPatch)
+                && state.focused_control == COMPARE_FILTER_CONTROL
+            {
+                state.focused_control = COMPARE_ENTRY_CONTROL;
+            }
+        }
         let compare_view = compare_view.clone();
         let filter_views = filter_views?;
         let oscillator_views = oscillator_views?;
@@ -9538,6 +9700,8 @@ impl EditorView {
         let mut compare_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut compare_restore_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut compare_content_height = 0.;
+        let mut compare_filter_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut compare_row_hits = Vec::new();
         let scene_compare_scroll: f32;
 
         push_logical_fill_rect(
@@ -10618,150 +10782,232 @@ impl EditorView {
         if let Some(view) = compare_view.as_ref()
             && view.phase == DraftComparePhase::LoadedPatch
         {
-            let scalar_rows = view.changes.len() as f32 * 15.;
-            let omitted_rows = if view.omitted_change_count > 0 {
-                15.
-            } else {
-                0.
-            };
-            let topology_rows = if view.route_change_count > 0
-                || view.rate_pattern_change_count > 0
-                || view.preset_identity_changed
-            {
-                17.
-            } else {
-                0.
-            };
-            compare_content_height = 48. + scalar_rows + omitted_rows + topology_rows + 8.;
-            let panel_height = compare_content_height.min((logical_height - 42.).max(48.));
-            compare_panel_bounds = LogicalRect::new(
-                8.,
-                FACTORY_CHROME_HEIGHT + 4.,
-                (logical_width - 16.).max(0.),
-                panel_height,
-            );
-            push_logical_fill_rect(&mut commands, compare_panel_bounds, 0x001b_222a, scale);
-            Self::push_rect_outline(&mut commands, compare_panel_bounds, 0x0039_434e, scale);
-            push_left_text(
-                &mut commands,
-                "COMPARE / LOADED PATCH",
-                LogicalPoint::new(compare_panel_bounds.x + 8., compare_panel_bounds.y + 6.),
-                8.5,
-                0x0072_7f89,
-                scale,
-            );
-            compare_restore_bounds = LogicalRect::new(
-                compare_panel_bounds.x + 8.,
-                compare_panel_bounds.y + 22.,
-                92.,
-                20.,
-            );
-            push_logical_fill_rect(&mut commands, compare_restore_bounds, 0x0027_313a, scale);
-            Self::push_rect_outline(
-                &mut commands,
-                compare_restore_bounds,
-                if focused && focused_control == COMPARE_RESTORE_CONTROL {
-                    0x0075_c7aa
+            if let Some(diff) = patch_diff.as_ref() {
+                let group_row_count: usize = diff
+                    .groups
+                    .iter()
+                    .map(|group| 1 + group.rows.len())
+                    .sum();
+                let diff_rows = group_row_count.max(1) as f32 * 16.;
+                let topology_rows = if view.route_change_count > 0
+                    || view.rate_pattern_change_count > 0
+                    || view.preset_identity_changed
+                {
+                    17.
                 } else {
-                    0x0039_434e
-                },
-                scale,
-            );
-            Self::push_centered_text(
-                &mut commands,
-                &view.restore_label,
-                compare_restore_bounds.center(),
-                8.5,
-                0x00e5_f0ea,
-                scale,
-            );
-            push_left_text(
-                &mut commands,
-                &clipped_text(
-                    &view.status_text,
-                    compare_panel_bounds.width - compare_restore_bounds.width - 28.,
-                    8.5,
-                ),
-                LogicalPoint::new(
-                    compare_restore_bounds.x + compare_restore_bounds.width + 8.,
-                    compare_restore_bounds.y + 5.,
-                ),
-                8.5,
-                0x0072_7f89,
-                scale,
-            );
-            let detail_viewport = LogicalRect::new(
-                compare_panel_bounds.x + 8.,
-                compare_panel_bounds.y + 46.,
-                compare_panel_bounds.width - 16.,
-                (compare_panel_bounds.height - 50.).max(0.),
-            );
-            let maximum_scroll = (compare_content_height - compare_panel_bounds.height).max(0.);
-            scene_compare_scroll = compare_scroll.clamp(0., maximum_scroll);
-            push_logical_clip(&mut commands, detail_viewport, scale);
-            let mut row_y = detail_viewport.y + 2. - scene_compare_scroll;
-            if view.changes.is_empty() {
+                    0.
+                };
+                compare_content_height = 48. + 15. + diff_rows + topology_rows + 8.;
+                let panel_height = compare_content_height.min((logical_height - 42.).max(48.));
+                compare_panel_bounds = LogicalRect::new(
+                    8.,
+                    FACTORY_CHROME_HEIGHT + 4.,
+                    (logical_width - 16.).max(0.),
+                    panel_height,
+                );
+                push_logical_fill_rect(&mut commands, compare_panel_bounds, 0x001b_222a, scale);
+                Self::push_rect_outline(&mut commands, compare_panel_bounds, 0x0039_434e, scale);
                 push_left_text(
                     &mut commands,
-                    "No canonical scalar differences; topology or representation changed",
-                    LogicalPoint::new(detail_viewport.x, row_y),
+                    "COMPARE / LOADED PATCH",
+                    LogicalPoint::new(compare_panel_bounds.x + 8., compare_panel_bounds.y + 6.),
                     8.5,
                     0x0072_7f89,
                     scale,
                 );
-                row_y += 15.;
-            } else {
-                for change in &view.changes {
-                    let line = format!(
-                        "{}  loaded {}  draft {}",
-                        change.key, change.loaded, change.draft
-                    );
-                    push_left_text(
-                        &mut commands,
-                        &clipped_text(&line, detail_viewport.width, 8.5),
-                        LogicalPoint::new(detail_viewport.x, row_y),
+                compare_restore_bounds = LogicalRect::new(
+                    compare_panel_bounds.x + 8.,
+                    compare_panel_bounds.y + 22.,
+                    92.,
+                    20.,
+                );
+                push_logical_fill_rect(&mut commands, compare_restore_bounds, 0x0027_313a, scale);
+                Self::push_rect_outline(
+                    &mut commands,
+                    compare_restore_bounds,
+                    if focused && focused_control == COMPARE_RESTORE_CONTROL {
+                        0x0075_c7aa
+                    } else {
+                        0x0039_434e
+                    },
+                    scale,
+                );
+                Self::push_centered_text(
+                    &mut commands,
+                    &view.restore_label,
+                    compare_restore_bounds.center(),
+                    8.5,
+                    0x00e5_f0ea,
+                    scale,
+                );
+                let filter_width = (compare_panel_bounds.width * 0.24).clamp(92., 150.);
+                compare_filter_bounds = LogicalRect::new(
+                    compare_restore_bounds.right() + 6.,
+                    compare_restore_bounds.y,
+                    filter_width,
+                    compare_restore_bounds.height,
+                );
+                push_logical_fill_rect(&mut commands, compare_filter_bounds, 0x0012_171d, scale);
+                Self::push_rect_outline(
+                    &mut commands,
+                    compare_filter_bounds,
+                    if focused && focused_control == COMPARE_FILTER_CONTROL {
+                        0x0075_c7aa
+                    } else {
+                        0x0039_434e
+                    },
+                    scale,
+                );
+                let filter_label = if compare_filter.is_empty() {
+                    "filter sections".to_owned()
+                } else {
+                    compare_filter.clone()
+                };
+                push_left_text(
+                    &mut commands,
+                    &clipped_text(&filter_label, compare_filter_bounds.width - 10., 8.),
+                    LogicalPoint::new(compare_filter_bounds.x + 5., compare_filter_bounds.y + 5.),
+                    8.,
+                    if compare_filter.is_empty() {
+                        0x0072_7f89
+                    } else {
+                        0x00e5_f0ea
+                    },
+                    scale,
+                );
+                let status_x = compare_filter_bounds.right() + 8.;
+                push_left_text(
+                    &mut commands,
+                    &clipped_text(
+                        &diff.text,
+                        (compare_panel_bounds.right() - status_x - 8.).max(0.),
                         8.5,
-                        0x00e5_f0ea,
-                        scale,
-                    );
-                    row_y += 15.;
-                }
-                if view.omitted_change_count > 0 {
+                    ),
+                    LogicalPoint::new(status_x, compare_restore_bounds.y + 5.),
+                    8.5,
+                    0x0072_7f89,
+                    scale,
+                );
+                let detail_viewport = LogicalRect::new(
+                    compare_panel_bounds.x + 8.,
+                    compare_panel_bounds.y + 46.,
+                    compare_panel_bounds.width - 16.,
+                    (compare_panel_bounds.height - 50.).max(0.),
+                );
+                let maximum_scroll = (compare_content_height - compare_panel_bounds.height).max(0.);
+                scene_compare_scroll = compare_scroll.clamp(0., maximum_scroll);
+                push_logical_clip(&mut commands, detail_viewport, scale);
+                let mut row_y = detail_viewport.y + 2. - scene_compare_scroll;
+                push_left_text(
+                    &mut commands,
+                    &clipped_text(&diff.accessibility_text, detail_viewport.width, 7.5),
+                    LogicalPoint::new(detail_viewport.x, row_y),
+                    7.5,
+                    0x0072_7f89,
+                    scale,
+                );
+                row_y += 15.;
+                if diff.groups.is_empty() {
                     push_left_text(
                         &mut commands,
-                        &format!("+ {} more scalar changes", view.omitted_change_count),
+                        if diff.total_edits == 0 {
+                            "No edited controls differ from the loaded patch"
+                        } else {
+                            "No section or control matches the filter"
+                        },
                         LogicalPoint::new(detail_viewport.x, row_y),
                         8.5,
                         0x0072_7f89,
                         scale,
                     );
-                    row_y += 15.;
+                    row_y += 16.;
+                } else {
+                    for group in &diff.groups {
+                        push_left_text(
+                            &mut commands,
+                            &clipped_text(
+                                &format!("{} · {}", group.section_title, group.row_count),
+                                detail_viewport.width,
+                                8.,
+                            ),
+                            LogicalPoint::new(detail_viewport.x, row_y),
+                            8.,
+                            0x00b7_95ff,
+                            scale,
+                        );
+                        row_y += 16.;
+                        for row in &group.rows {
+                            let row_bounds = LogicalRect::new(
+                                detail_viewport.x,
+                                row_y - 2.,
+                                detail_viewport.width,
+                                16.,
+                            );
+                            let jumpable = compare_jump_target(row.key).is_some();
+                            let hit_top = row_bounds.y.max(detail_viewport.y);
+                            let hit_bottom = row_bounds.bottom().min(detail_viewport.bottom());
+                            if jumpable && hit_bottom > hit_top {
+                                compare_row_hits.push((
+                                    row.key.to_owned(),
+                                    LogicalRect::new(
+                                        row_bounds.x,
+                                        hit_top,
+                                        row_bounds.width,
+                                        hit_bottom - hit_top,
+                                    ),
+                                ));
+                            }
+                            push_logical_fill_rect(&mut commands, row_bounds, 0x0015_1c23, scale);
+                            Self::push_rect_outline(&mut commands, row_bounds, 0x0027_313a, scale);
+                            push_left_text(
+                                &mut commands,
+                                &clipped_text(&row.text, (row_bounds.width - 48.).max(1.), 8.),
+                                LogicalPoint::new(row_bounds.x + 5., row_bounds.y + 3.),
+                                8.,
+                                0x00e5_f0ea,
+                                scale,
+                            );
+                            if jumpable {
+                                push_left_text(
+                                    &mut commands,
+                                    "jump",
+                                    LogicalPoint::new(row_bounds.right() - 34., row_bounds.y + 4.),
+                                    7.5,
+                                    0x008f_e0d0,
+                                    scale,
+                                );
+                            }
+                            row_y += 16.;
+                        }
+                    }
                 }
+                let mut topology = Vec::new();
+                if view.route_change_count > 0 {
+                    topology.push(format!("{} route changes", view.route_change_count));
+                }
+                if view.rate_pattern_change_count > 0 {
+                    topology.push(format!(
+                        "{} rate pattern changes",
+                        view.rate_pattern_change_count
+                    ));
+                }
+                if view.preset_identity_changed {
+                    topology.push("preset identity changed".into());
+                }
+                if !topology.is_empty() {
+                    push_left_text(
+                        &mut commands,
+                        &clipped_text(&topology.join(" · "), detail_viewport.width, 8.5),
+                        LogicalPoint::new(detail_viewport.x, row_y + 2.),
+                        8.5,
+                        0x00b7_95ff,
+                        scale,
+                    );
+                }
+                commands.push(PaintCommand::PopClip);
+            } else {
+                scene_compare_scroll = 0.;
             }
-            let mut topology = Vec::new();
-            if view.route_change_count > 0 {
-                topology.push(format!("{} route changes", view.route_change_count));
-            }
-            if view.rate_pattern_change_count > 0 {
-                topology.push(format!(
-                    "{} rate pattern changes",
-                    view.rate_pattern_change_count
-                ));
-            }
-            if view.preset_identity_changed {
-                topology.push("preset identity changed".into());
-            }
-            if !topology.is_empty() {
-                push_left_text(
-                    &mut commands,
-                    &clipped_text(&topology.join(" · "), detail_viewport.width, 8.5),
-                    LogicalPoint::new(detail_viewport.x, row_y + 2.),
-                    8.5,
-                    0x00b7_95ff,
-                    scale,
-                );
-            }
-            commands.push(PaintCommand::PopClip);
         } else {
             scene_compare_scroll = 0.;
         }
@@ -10884,6 +11130,8 @@ impl EditorView {
             compare_restore_bounds,
             compare_content_height,
             compare_scroll: scene_compare_scroll,
+            compare_filter_bounds,
+            compare_row_hits,
             revisions,
             values,
         })
@@ -11103,6 +11351,8 @@ impl EditorView {
         state.compare_restore_bounds = scene.compare_restore_bounds;
         state.compare_content_height = scene.compare_content_height;
         state.compare_scroll = scene.compare_scroll;
+        state.compare_filter_bounds = scene.compare_filter_bounds;
+        state.compare_row_hits = scene.compare_row_hits;
         // Cache only host revisions/values represented by the commands just
         // emitted. A host write overlapping snapshot or paint leaves the scene
         // dirty, so the next quiet timer repaints it instead of retaining stale
@@ -11362,6 +11612,7 @@ impl EditorView {
         };
         let modifiers = Self::native_vst_modifiers(state);
         let handled = self.exact_key_input(char16::from(text), key_code, modifiers)
+            || self.compare_key_input(char16::from(text), key_code, modifiers)
             || self.browser_key_input(char16::from(text), key_code, modifiers)
             || self.audition_key_input(key_code, modifiers);
         self.sync_browser_keyboard_focus();
@@ -11961,7 +12212,77 @@ impl EditorView {
         true
     }
 
+    fn activate_compare_row_jump(&self, key: &str) -> bool {
+        let Some(target) = compare_jump_target(key) else {
+            return false;
+        };
+        {
+            let mut state = self.state.lock().unwrap();
+            let mut compare = state.draft_compare.clone();
+            let mut scalar = self.scalar.lock().unwrap();
+            if scalar.restore_compare(&mut compare) {
+                state.draft_compare = compare;
+            }
+            state.page = target.page;
+            if let Some(selection) = target.env_selection {
+                state.env_selection = selection;
+            }
+            if let Some(selection) = target.filter_selection {
+                state.filter_selection = selection;
+            }
+            if let Some(selection) = target.oscillator_selection {
+                state.oscillator_selection = selection;
+            }
+            if let Some(selection) = target.lfo_selection {
+                state.lfo_selection = selection;
+            }
+            if let Some(section) = target.modulation_section {
+                state.modulation_section = section;
+            }
+            state.focused_control = target.control;
+            match target.page {
+                EditorPage::Modulation => {
+                    let _ = Self::scroll_lfo_focus_locked(&mut state);
+                    let _ = Self::scroll_matrix_focus_locked(&mut state);
+                }
+                EditorPage::Voice => {
+                    let _ = Self::scroll_voice_focus_locked(&mut state);
+                }
+                EditorPage::Perform => {
+                    let _ = Self::scroll_perform_focus_locked(&mut state);
+                }
+                _ => {}
+            }
+        }
+        self.refresh_visual();
+        true
+    }
+
     fn compare_pointer_press(&self, point: LogicalPoint) -> bool {
+        let (filter_pressed, jump_key) = {
+            let state = self.state.lock().unwrap();
+            if state.browser_open {
+                (false, None)
+            } else {
+                (
+                    state.compare_filter_bounds.width > 0.
+                        && state.compare_filter_bounds.contains(point),
+                    state
+                        .compare_row_hits
+                        .iter()
+                        .find(|(_, bounds)| bounds.contains(point))
+                        .map(|(key, _)| key.clone()),
+                )
+            }
+        };
+        if filter_pressed {
+            self.state.lock().unwrap().focused_control = COMPARE_FILTER_CONTROL;
+            self.refresh_visual();
+            return true;
+        }
+        if let Some(key) = jump_key {
+            return self.activate_compare_row_jump(&key);
+        }
         let hit = {
             let mut state = self.state.lock().unwrap();
             if state.browser_open {
@@ -12010,7 +12331,76 @@ impl EditorView {
         changed || hit.is_some()
     }
 
-    fn compare_key_input(&self, key_code: int16, modifiers: int16) -> bool {
+    fn compare_key_input(&self, key: char16, key_code: int16, modifiers: int16) -> bool {
+        let (browser_open, compare_panel_open, control) = {
+            let state = self.state.lock().unwrap();
+            (
+                state.browser_open,
+                state.compare_panel_bounds.width > 0.,
+                state.focused_control,
+            )
+        };
+        if browser_open {
+            return false;
+        }
+        if control == COMPARE_FILTER_CONTROL && !compare_panel_open {
+            return false;
+        }
+        if control == COMPARE_FILTER_CONTROL {
+            if modifiers & HOST_RESERVED_MASK as int16 != 0 {
+                return false;
+            }
+            let handled = {
+                let mut state = self.state.lock().unwrap();
+                if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
+                    if state.compare_filter.is_empty() {
+                        state.focused_control = COMPARE_RESTORE_CONTROL;
+                    } else {
+                        state.compare_filter.clear();
+                        state.compare_scroll = 0.;
+                    }
+                    true
+                } else if key_code == VirtualKeyCodes_::KEY_BACK as int16 {
+                    state.compare_filter.pop();
+                    state.compare_scroll = 0.;
+                    true
+                } else if key_code == VirtualKeyCodes_::KEY_DELETE as int16 {
+                    state.compare_filter.clear();
+                    state.compare_scroll = 0.;
+                    true
+                } else if key_code == VirtualKeyCodes_::KEY_ENTER as int16
+                    || key_code == VirtualKeyCodes_::KEY_RETURN as int16
+                {
+                    state.focused_control = COMPARE_RESTORE_CONTROL;
+                    true
+                } else if key_code == VirtualKeyCodes_::KEY_SPACE as int16
+                    || key_code == 0
+                {
+                    if let Some(character) = char::from_u32(u32::from(key))
+                        && !character.is_control()
+                        && state.compare_filter.len() + character.len_utf8() <= 256
+                    {
+                        state.compare_filter.push(character);
+                        state.compare_scroll = 0.;
+                    }
+                    true
+                } else if let Some(character) = char::from_u32(u32::from(key))
+                    && !character.is_control()
+                {
+                    if state.compare_filter.len() + character.len_utf8() <= 256 {
+                        state.compare_filter.push(character);
+                        state.compare_scroll = 0.;
+                    }
+                    true
+                } else {
+                    false
+                }
+            };
+            if handled {
+                self.refresh_visual();
+            }
+            return handled;
+        }
         if modifiers != 0
             || !(key_code == VirtualKeyCodes_::KEY_ENTER as int16
                 || key_code == VirtualKeyCodes_::KEY_RETURN as int16
@@ -12018,7 +12408,6 @@ impl EditorView {
         {
             return false;
         }
-        let control = self.state.lock().unwrap().focused_control;
         let begin = if control == COMPARE_ENTRY_CONTROL {
             true
         } else if control == COMPARE_RESTORE_CONTROL {
@@ -13747,6 +14136,71 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_patch_diff_snapshot(&self) -> Option<PatchDiffTestSnapshot> {
+        let (compare_filter, compare) = {
+            let state = self.state.lock().unwrap();
+            (state.compare_filter.clone(), state.draft_compare.clone())
+        };
+        let _ = compare;
+        let view = self.scalar.lock().unwrap().patch_diff_view(
+            &compare_filter,
+            LogicalRect::new(0., 0., 800., 16.),
+        )?;
+        Some((
+            view.state == PatchDiffState::Clean,
+            view.total_edits,
+            view.matched_edits,
+            view.groups.len(),
+            view.groups
+                .iter()
+                .flat_map(|group| group.rows.iter().map(|row| row.key.to_owned()))
+                .collect(),
+            view.text,
+            view.accessibility_text,
+        ))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_compare_surface(
+        &self,
+    ) -> (Option<LogicalPoint>, String, Vec<(String, LogicalPoint)>) {
+        let state = self.state.lock().unwrap();
+        (
+            (state.compare_filter_bounds.width > 0.)
+                .then(|| state.compare_filter_bounds.center()),
+            state.compare_filter.clone(),
+            state
+                .compare_row_hits
+                .iter()
+                .map(|(key, bounds)| (key.clone(), bounds.center()))
+                .collect(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_navigation_state(&self) -> (&'static str, usize, usize, usize, usize, usize, bool) {
+        let state = self.state.lock().unwrap();
+        (
+            match state.page {
+                EditorPage::Play => "play",
+                EditorPage::Filters => "filters",
+                EditorPage::Oscillators => "oscillators",
+                EditorPage::Modulation => "modulation",
+                EditorPage::Voice => "voice",
+                EditorPage::Perform => "perform",
+                EditorPage::Audition => "audition",
+                EditorPage::Output => "output",
+            },
+            state.focused_control,
+            state.env_selection,
+            state.filter_selection,
+            state.oscillator_selection,
+            state.lfo_selection,
+            state.modulation_section == ModulationSection::Lfo,
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_compare_paint_order(&self) -> Option<(usize, usize)> {
         let paint = self.last_paint_commands();
         let rotary = paint.iter().position(|command| {
@@ -14813,7 +15267,7 @@ impl IPlugViewTrait for EditorView {
             }
             return kResultFalse;
         }
-        if self.compare_key_input(key_code, modifiers) {
+        if self.compare_key_input(key, key_code, modifiers) {
             return kResultOk;
         }
         if self.browser_key_input(key, key_code, modifiers) {

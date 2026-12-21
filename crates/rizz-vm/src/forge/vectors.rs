@@ -12705,6 +12705,207 @@ pub struct DraftCompareVectorReport {
     pub compare_revision_after_round_trip: u64,
 }
 
+/// Machine-readable evidence for the filterable grouped patch difference
+/// list. Rows are effective-value comparisons in canonical registry order,
+/// grouped in stable control-section order, with explicit/implicit disclosure
+/// on both sides.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PatchDiffVectorReport {
+    pub case_count: usize,
+    pub clean_state_exact: bool,
+    pub grouping_exact: bool,
+    pub section_order_independent_of_registry: bool,
+    pub physical_values_exact: bool,
+    pub implicit_disclosure_exact: bool,
+    pub choice_and_integer_exact: bool,
+    pub filter_narrows_exact: bool,
+    pub filter_caption_and_case_exact: bool,
+    pub filter_no_match_stays_edited: bool,
+    pub overlong_query_rejected: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub total_edits: usize,
+    pub matched_after_filter: usize,
+    pub row_texts: Vec<String>,
+    pub group_titles: Vec<String>,
+    pub clean_text: String,
+    pub filtered_text: String,
+    pub no_match_accessibility: String,
+}
+
+/// Validate the filterable grouped loaded-vs-edited control difference list.
+/// Every view construction must leave the draft patch and edit revision
+/// untouched; matrix routes and rate patterns are deliberately out of scope
+/// for control rows.
+pub fn validate_patch_diff_vectors(target: Target) -> Result<PatchDiffVectorReport, String> {
+    use super::compare::{PatchDiffState, patch_diff_view};
+    let bounds = super::control::LogicalRect::new(0., 0., 300., 18.);
+    let nonmutating = |draft: &Draft, before: &serde_json::Value, revision: u64| {
+        draft.patch() == before && draft.edit_revision() == revision
+    };
+
+    let clean_opening = json!({"version":1,"set":{"filter1.cutoff":0.25}});
+    let clean_draft = Draft::new(target, clean_opening)?;
+    let clean_before = clean_draft.patch().clone();
+    let clean_revision = clean_draft.edit_revision();
+    let clean = patch_diff_view(&clean_draft, "", bounds)?;
+    let clean_state_exact = clean.state == PatchDiffState::Clean
+        && clean.total_edits == 0
+        && clean.groups.is_empty()
+        && clean.text == "patch clean · no edited controls";
+    let mut views_nonmutating = nonmutating(&clean_draft, &clean_before, clean_revision);
+
+    let mut draft = Draft::new(target, json!({"version":1,"set":{"filter1.cutoff":0.25}}))?;
+    draft.set_plain("filter1.cutoff", 8800.)?;
+    draft.set_plain("filter2.cutoff", 440.)?;
+    draft.set_plain("lfo1.rate", 2.)?;
+    draft.set("lfo1.count", json!(8))?;
+    draft.set("lfo1.sync", json!("1/8"))?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let full = patch_diff_view(&draft, "", bounds)?;
+    views_nonmutating &= nonmutating(&draft, &before, revision);
+
+    // Registry order within each section and stable section order:
+    // Filter 1, Filter 2, then LFO 1 rows (count, rate, sync in registry order).
+    let group_titles: Vec<String> = full
+        .groups
+        .iter()
+        .map(|group| group.section_title.to_owned())
+        .collect();
+    let row_keys: Vec<&str> = full
+        .groups
+        .iter()
+        .flat_map(|group| group.rows.iter().map(|row| row.key))
+        .collect();
+    let grouping_exact = full.state == PatchDiffState::Edited
+        && full.total_edits == 5
+        && full.matched_edits == 5
+        && group_titles == ["Filter 1", "Filter 2", "LFO 1"]
+        && row_keys
+            == [
+                "filter1.cutoff",
+                "filter2.cutoff",
+                "lfo1.sync",
+                "lfo1.count",
+                "lfo1.rate",
+            ]
+        && full
+            .groups
+            .iter()
+            .all(|group| group.row_count == group.rows.len())
+        && full.group_count == 3;
+
+    let row = |key: &str| {
+        full.groups
+            .iter()
+            .flat_map(|group| group.rows.iter())
+            .find(|row| row.key == key)
+            .ok_or_else(|| format!("missing patch diff row {key}"))
+    };
+    let cutoff_new_physical = row("filter1.cutoff")?.new_physical.unwrap_or(0.);
+    let physical_values_exact = (cutoff_new_physical - 8800.).abs() / 8800. < 1e-9
+        && row("filter1.cutoff")?
+            .old_physical
+            .is_some_and(|old| (old - 112.46826503806983).abs() / 112.47183696173254 < 1e-9)
+        && row("lfo1.count")?.old_physical == Some(2.)
+        && row("lfo1.count")?.new_physical == Some(8.)
+        && row("lfo1.sync")?.old_physical.is_none()
+        && row("lfo1.sync")?.new_physical.is_none();
+    let implicit_disclosure_exact = row("filter2.cutoff").is_ok_and(|row| {
+        !row.old_explicit
+            && row.new_explicit
+            && row.text.contains("(default)")
+            && row.accessibility_text.contains("(default)")
+    }) && row("filter1.cutoff")
+        .is_ok_and(|row| row.old_explicit && row.new_explicit && !row.text.contains("(default)"));
+    let choice_and_integer_exact = row("lfo1.sync")
+        .is_ok_and(|row| row.old_text == "1/4" && row.new_text == "1/8")
+        && row("lfo1.count").is_ok_and(|row| row.old_wire == json!(2) && row.new_wire == json!(8));
+
+    let mut ordering_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    ordering_draft.set_plain("glide.time", 0.25)?;
+    ordering_draft.set_plain("osc1.warp.amount", 0.5)?;
+    let ordering = patch_diff_view(&ordering_draft, "", bounds)?;
+    let ordering_exact = ordering
+        .groups
+        .iter()
+        .map(|group| group.section_title)
+        .collect::<Vec<_>>()
+        == ["Voice", "Osc 1"];
+
+    let filtered = patch_diff_view(&draft, "filter", bounds)?;
+    views_nonmutating &= nonmutating(&draft, &before, revision);
+    let filter_narrows_exact = filtered.matched_edits == 2
+        && filtered.total_edits == 5
+        && filtered.groups.len() == 2
+        && filtered
+            .groups
+            .iter()
+            .all(|group| group.section_title.starts_with("Filter"))
+        && filtered.text == "2 of 5 edited controls match `filter`";
+    let captioned = patch_diff_view(&draft, "LFO", bounds)?;
+    let filter_caption_and_case_exact = captioned.matched_edits == 3
+        && captioned.groups.len() == 1
+        && captioned.groups[0].section_title == "LFO 1";
+    let no_match = patch_diff_view(&draft, "zzz", bounds)?;
+    let filter_no_match_stays_edited = no_match.state == PatchDiffState::Edited
+        && no_match.matched_edits == 0
+        && no_match.total_edits == 5
+        && no_match.groups.is_empty()
+        && no_match
+            .accessibility_text
+            .contains("No edited controls match the filter `zzz`; 5 edits exist unfiltered.");
+    let overlong = "x".repeat(300);
+    let overlong_query_rejected = patch_diff_view(&draft, &overlong, bounds)
+        .err()
+        .is_some_and(|error| error.contains("at most 256 characters"));
+    let accessibility_explicit = full.accessibility_text.contains("read-only")
+        && full
+            .accessibility_text
+            .contains("implicit descriptor defaults")
+        && full
+            .accessibility_text
+            .contains("Matrix routes and rate patterns are not control rows")
+        && full
+            .groups
+            .iter()
+            .flat_map(|group| group.rows.iter())
+            .all(|row| {
+                row.accessibility_text.contains(row.section_caption)
+                    && row.accessibility_text.contains("changed from")
+            });
+    let row_texts = full
+        .groups
+        .iter()
+        .flat_map(|group| group.rows.iter().map(|row| row.text.clone()))
+        .collect();
+    Ok(PatchDiffVectorReport {
+        case_count: 10,
+        clean_state_exact,
+        grouping_exact,
+        section_order_independent_of_registry: ordering_exact,
+        physical_values_exact,
+        implicit_disclosure_exact,
+        choice_and_integer_exact,
+        filter_narrows_exact,
+        filter_caption_and_case_exact,
+        filter_no_match_stays_edited,
+        overlong_query_rejected,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "edited controls are effective-value differences between the loaded patch and the current draft in canonical registry order, grouped in stable control-section order with concise titles and spoken captions, carrying exact wires, canonical physical old and new values where the taper has physical units, canonical readout text and explicit/implicit disclosure on both sides; filtering is case-insensitive substring matching over keys and section captions, never hides the unfiltered edit count, leaves zero-match outcomes explicitly edited, and every inspection is read-only; matrix routes and rate patterns are topology evidence elsewhere, not control rows",
+        total_edits: full.total_edits,
+        matched_after_filter: filtered.matched_edits,
+        row_texts,
+        group_titles,
+        clean_text: clean.text,
+        filtered_text: filtered.text,
+        no_match_accessibility: no_match.accessibility_text,
+    })
+}
+
 /// Validate host-neutral draft-vs-loaded-patch compare/restore semantics.
 /// Compare is inspection-only evidence: the exact draft patch and local edit
 /// revision must survive entry, bounded loaded-patch preview and restore, and
