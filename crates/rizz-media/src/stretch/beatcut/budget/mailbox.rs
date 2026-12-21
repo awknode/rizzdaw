@@ -340,6 +340,54 @@ fn drag(out: usize) -> Edit {
 }
 
 #[test]
+fn beatcut_mailbox_initial_read_waits_for_admission_and_polls_inside_each_plane() {
+    // The first invalid sample is the first real read of block three.
+    // Reverse starts with 1023 virtual zeros and one real sample.
+    for reverse in [false, true] {
+        let mut right = vec![0.25; 17 + 3073];
+        right[17 + if reverse { 2047 } else { 2048 }] = f32::NAN;
+        let source = DecodedBuffer::new(vec![vec![-0.125; right.len()], right], 48_000).unwrap();
+        for (semitones, limit) in [(0, 65_536), (12, 58_008)] {
+            let settings = Transform {
+                reverse,
+                semitones,
+                ..Default::default()
+            };
+            let prepare = |bytes, poll: &mut dyn FnMut(Stage) -> bool| {
+                Mailbox::prepare_while(&source, 17..4113, 4096, &settings, bytes, poll)
+            };
+            // Neither rejection nor cancellation can observe the NaN. The
+            // pitched rejection only becomes knowable at sinc setup.
+            assert!(matches!(
+                prepare(limit - 1, &mut |s| {
+                    assert_eq!(s, Stage::Prepare);
+                    true
+                }),
+                Err(OVER)
+            ));
+            for stop in [1, 4, 5, 7, 8] {
+                let mut reads = 0;
+                let result = prepare(limit, &mut |s| {
+                    if s == Stage::Read {
+                        reads += 1;
+                    }
+                    reads != stop
+                });
+                assert_eq!(reads, stop.min(7));
+                assert_eq!(
+                    result.err(),
+                    Some(if stop <= 7 {
+                        CANCELLED
+                    } else {
+                        "Non-finite input inside phrase"
+                    })
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn beatcut_mailbox_initial_pitch_charges_scratch_and_rejects_partial_publication() {
     let left: Vec<_> = (0..4096)
         .map(|i| (i * 17 % 127) as f32 / 128. - 0.5)

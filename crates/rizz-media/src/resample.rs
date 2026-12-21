@@ -54,18 +54,6 @@ pub fn resample_planar_with_progress(
     to_rate: u32,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<Vec<Vec<f32>>, MediaError> {
-    resample_admitted(channels, from_rate, to_rate, progress, |_, _| true)
-}
-
-// Ask once before allocating output, using the configured resampler's
-// actual maximum rather than duplicating rubato's capacity calculation.
-pub(crate) fn resample_admitted(
-    channels: &[Vec<f32>],
-    from_rate: u32,
-    to_rate: u32,
-    progress: &mut dyn FnMut(f32) -> bool,
-    admit: impl FnOnce(usize, usize) -> bool,
-) -> Result<Vec<Vec<f32>>, MediaError> {
     if from_rate == 0 || to_rate == 0 {
         return Err(MediaError::Resample("sample rate is zero".to_owned()));
     }
@@ -77,66 +65,121 @@ pub(crate) fn resample_admitted(
         ));
     }
     if from_rate == to_rate || nch == 0 || frames == 0 {
-        if !admit(frames, 0) {
-            return Err(MediaError::Cancelled);
-        }
         return Ok(channels.to_vec());
     }
-    let ratio = f64::from(to_rate) / f64::from(from_rate);
-    let err = |e: &dyn std::fmt::Display| MediaError::Resample(e.to_string());
-    let mut resampler =
-        Async::<f32>::new_sinc(ratio, 1.0, &sinc_params(), CHUNK, nch, FixedAsync::Input)
-            .map_err(|e| err(&e))?;
-    let input = SequentialSliceOfVecs::new(channels, nch, frames).map_err(|e| err(&e))?;
+    SincPlan::new(nch, frames, from_rate, to_rate)?.run(channels, progress)
+}
 
-    // Exact output length, computed in integers.
-    let exact = (frames as u64 * u64::from(to_rate)).div_ceil(u64::from(from_rate)) as usize;
-    // Group delay in output samples. Measured for rubato 5.1 sinc resampling:
-    // the centre of the filter lies at `SINC_LEN * ratio / 2 - 1` output
-    // samples (the resampler's own `output_delay()` truncates
-    // `SINC_LEN * ratio / 2`, which leaves up to one sample of misalignment).
-    // Guarded by the `resampled_output_is_time_aligned` test.
-    let delay = (SINC_LEN as f64 * ratio / 2.0 - 1.0).round().max(0.0) as usize;
-    let total = exact + delay;
+// Configure once, before the phrase worker allocates or reads a source
+// trim. Charge the actual filter's maximum output, then consume that same
+// filter. No duplicate setup or estimate of rubato's private chunk size.
+pub(crate) struct SincPlan {
+    resampler: Async<f32>,
+    nch: usize,
+    frames: usize,
+    delay: usize,
+    total: usize,
+    capacity: usize,
+    max_out: usize,
+}
 
-    let max_out = resampler.output_frames_max();
-    let capacity = total
-        .checked_add(max_out)
-        .ok_or_else(|| MediaError::Resample("output too large".into()))?;
-    if !admit(capacity, max_out) {
-        return Err(MediaError::Cancelled);
+impl SincPlan {
+    #[cfg(test)]
+    pub(crate) fn scratch(&self) -> (usize, usize) {
+        (self.capacity, self.max_out)
     }
-    let mut chunk_out = vec![vec![0.0f32; max_out]; nch];
-    let mut out: Vec<Vec<f32>> = (0..nch).map(|_| Vec::with_capacity(capacity)).collect();
-    let mut in_off = 0usize;
-    while out[0].len() < total {
-        let need = resampler.input_frames_next();
-        let remaining = frames.saturating_sub(in_off);
-        let mut indexing = Indexing::new().input_offset(in_off.min(frames));
-        if remaining < need {
-            indexing = indexing.partial_len(remaining);
+
+    pub(crate) fn new(
+        nch: usize,
+        frames: usize,
+        from_rate: u32,
+        to_rate: u32,
+    ) -> Result<Self, MediaError> {
+        if nch == 0 || frames == 0 || from_rate == 0 || to_rate == 0 {
+            return Err(MediaError::Resample("empty sinc input or zero rate".into()));
         }
-        let (consumed, produced) = {
-            let mut output = SequentialSliceOfVecs::new_mut(&mut chunk_out, nch, max_out)
+        let ratio = f64::from(to_rate) / f64::from(from_rate);
+        let err = |e: &dyn std::fmt::Display| MediaError::Resample(e.to_string());
+        let resampler =
+            Async::<f32>::new_sinc(ratio, 1.0, &sinc_params(), CHUNK, nch, FixedAsync::Input)
                 .map_err(|e| err(&e))?;
-            resampler
-                .process_into_buffer(&input, &mut output, Some(&indexing))
-                .map_err(|e| err(&e))?
-        };
-        in_off += consumed;
-        for (dst, src) in out.iter_mut().zip(&chunk_out) {
-            dst.extend_from_slice(&src[..produced]);
-        }
-        let fraction = (out[0].len() as f64 / total as f64).min(1.0) as f32;
-        if !progress(fraction) {
-            return Err(MediaError::Cancelled);
-        }
+
+        // Exact output length, computed in integers.
+        let exact = (frames as u64 * u64::from(to_rate)).div_ceil(u64::from(from_rate)) as usize;
+        // Group delay in output samples. Measured for rubato 5.1 sinc resampling:
+        // the centre of the filter lies at `SINC_LEN * ratio / 2 - 1` output
+        // samples (the resampler's own `output_delay()` truncates
+        // `SINC_LEN * ratio / 2`, which leaves up to one sample of misalignment).
+        // Guarded by the `resampled_output_is_time_aligned` test.
+        let delay = (SINC_LEN as f64 * ratio / 2.0 - 1.0).round().max(0.0) as usize;
+        let total = exact + delay;
+
+        let max_out = resampler.output_frames_max();
+        let capacity = total
+            .checked_add(max_out)
+            .ok_or_else(|| MediaError::Resample("output too large".into()))?;
+        Ok(Self {
+            resampler,
+            nch,
+            frames,
+            delay,
+            total,
+            capacity,
+            max_out,
+        })
     }
-    for ch in &mut out {
-        ch.drain(..delay);
-        ch.truncate(exact);
+
+    pub(crate) fn run(
+        self,
+        channels: &[Vec<f32>],
+        progress: &mut dyn FnMut(f32) -> bool,
+    ) -> Result<Vec<Vec<f32>>, MediaError> {
+        let Self {
+            mut resampler,
+            nch,
+            frames,
+            delay,
+            total,
+            capacity,
+            max_out,
+        } = self;
+        if channels.len() != nch || channels.iter().any(|c| c.len() != frames) {
+            return Err(MediaError::Resample("sinc input shape changed".into()));
+        }
+        let err = |e: &dyn std::fmt::Display| MediaError::Resample(e.to_string());
+        let input = SequentialSliceOfVecs::new(channels, nch, frames).map_err(|e| err(&e))?;
+        let mut chunk_out = vec![vec![0.0f32; max_out]; nch];
+        let mut out: Vec<Vec<f32>> = (0..nch).map(|_| Vec::with_capacity(capacity)).collect();
+        let mut in_off = 0usize;
+        while out[0].len() < total {
+            let need = resampler.input_frames_next();
+            let remaining = frames.saturating_sub(in_off);
+            let mut indexing = Indexing::new().input_offset(in_off.min(frames));
+            if remaining < need {
+                indexing = indexing.partial_len(remaining);
+            }
+            let (consumed, produced) = {
+                let mut output = SequentialSliceOfVecs::new_mut(&mut chunk_out, nch, max_out)
+                    .map_err(|e| err(&e))?;
+                resampler
+                    .process_into_buffer(&input, &mut output, Some(&indexing))
+                    .map_err(|e| err(&e))?
+            };
+            in_off += consumed;
+            for (dst, src) in out.iter_mut().zip(&chunk_out) {
+                dst.extend_from_slice(&src[..produced]);
+            }
+            let fraction = (out[0].len() as f64 / total as f64).min(1.0) as f32;
+            if !progress(fraction) {
+                return Err(MediaError::Cancelled);
+            }
+        }
+        for ch in &mut out {
+            ch.drain(..delay);
+            ch.truncate(exact);
+        }
+        Ok(out)
     }
-    Ok(out)
 }
 
 /// Resamples a buffer to `to_rate` (returns a clone if already at that rate).

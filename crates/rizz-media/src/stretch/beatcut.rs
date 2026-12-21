@@ -8,6 +8,7 @@ mod budget;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
     Prepare,
+    Read,
     Convert,
     Slice(usize),
     Align(usize),
@@ -60,7 +61,7 @@ impl<'a> Phrase<'a> {
         mode: Mode,
         anchors: &[Anchor],
     ) -> Result<Self, &'static str> {
-        Self::layout(source, trim, target, reverse, mode, anchors, false)
+        Self::layout(source, trim, target, reverse, mode, anchors, false)?.checked_source()
     }
 
     fn layout(
@@ -116,14 +117,6 @@ impl<'a> Phrase<'a> {
             });
             prev = next;
         }
-        let real = trim.start..trim.end.min(source.frames());
-        if source
-            .channels()
-            .iter()
-            .any(|c| c[real.clone()].iter().any(|x| !x.is_finite()))
-        {
-            return Err("Non-finite input inside phrase");
-        }
         let ms = match mode {
             Mode::Beats => 8,
             Mode::Balanced => 20,
@@ -140,6 +133,21 @@ impl<'a> Phrase<'a> {
         })
     }
 
+    // Standalone phrases expose slices without necessarily printing them.
+    // Mailbox preparation validates while reading every admitted slice.
+    fn checked_source(self) -> Result<Self, &'static str> {
+        let real = self.trim.start..self.trim.end.min(self.source.frames());
+        if self
+            .source
+            .channels()
+            .iter()
+            .any(|c| c[real.clone()].iter().any(|x| !x.is_finite()))
+        {
+            return Err("Non-finite input inside phrase");
+        }
+        Ok(self)
+    }
+
     // Legacy coordinates run in playback order. Round absolute boundaries
     // once, before reversing, so the sum of per-slice lengths cannot drift.
     fn from_transform(
@@ -148,7 +156,9 @@ impl<'a> Phrase<'a> {
         target: usize,
         settings: &Transform,
     ) -> Result<Self, &'static str> {
-        Self::transform_layout(source, trim, target, settings)?.with_pitch(settings.pitch_cents())
+        Self::transform_layout(source, trim, target, settings)?
+            .checked_source()?
+            .with_pitch(settings.pitch_cents())
     }
 
     // Geometry only. A short pitched legacy interval may be valid only
@@ -252,29 +262,28 @@ impl<'a> Phrase<'a> {
         }
         let (rate, frames) = self.pitch_size(cents)?;
         let edges = self.pitch_edges(frames, rate)?;
-        let mut over = false;
-        let pcm = crate::resample::resample_admitted(
-            &self.read_trim(self.trim.clone()),
-            rate,
-            1_000_000,
-            &mut |_| proceed(Stage::Convert),
-            |capacity, chunk| {
-                over = !budget::conversion_fits(
-                    available,
-                    self.source.num_channels(),
-                    self.trim.len(),
-                    frames,
-                    capacity,
-                    chunk,
-                );
-                !over
-            },
-        )
-        .map_err(|err| match err {
-            crate::MediaError::Cancelled if over => budget::OVER,
-            crate::MediaError::Cancelled => CANCELLED,
-            _ => "Could not convert the phrase pitch",
-        })?;
+        let channels = self.source.num_channels();
+        let plan = crate::resample::SincPlan::new(channels, self.trim.len(), rate, 1_000_000)
+            .map_err(|_| "Could not prepare the phrase pitch")?;
+        let (capacity, chunk) = plan.scratch();
+        if !budget::conversion_fits(
+            available,
+            channels,
+            self.trim.len(),
+            frames,
+            capacity,
+            chunk,
+        ) {
+            return Err(budget::OVER);
+        }
+        let pcm = plan
+            .run(&self.read_trim(self.trim.clone(), proceed)?, &mut |_| {
+                proceed(Stage::Convert)
+            })
+            .map_err(|err| match err {
+                crate::MediaError::Cancelled => CANCELLED,
+                _ => "Could not convert the phrase pitch",
+            })?;
         if pcm
             .iter()
             .any(|ch| ch.len() != frames || ch.iter().any(|x| !x.is_finite()))
@@ -290,20 +299,44 @@ impl<'a> Phrase<'a> {
         Ok(self)
     }
 
-    fn read_trim(&self, file: Range<usize>) -> Vec<Vec<f32>> {
+    fn read_trim(
+        &self,
+        file: Range<usize>,
+        proceed: &mut dyn FnMut(Stage) -> bool,
+    ) -> Result<Vec<Vec<f32>>, &'static str> {
         let mut input = Vec::with_capacity(self.source.num_channels());
         for channel in self.source.channels() {
-            let start = file.start.min(channel.len());
-            let end = file.end.min(channel.len());
-            let mut data = Vec::with_capacity(file.len());
-            data.extend_from_slice(&channel[start..end]);
-            data.resize(file.len(), 0.);
-            if self.reverse {
-                data.reverse();
+            let mut data = Vec::new();
+            // Copy in playback order. Reverse the complete virtual extent,
+            // including any past-EOF zeros, without a second full-plane pass.
+            for at in (0..file.len()).step_by(1024) {
+                if !proceed(Stage::Read) {
+                    return Err(CANCELLED);
+                }
+                if at == 0 {
+                    data.reserve_exact(file.len());
+                }
+                let len = (file.len() - at).min(1024);
+                let start = if self.reverse {
+                    file.end - at - len
+                } else {
+                    file.start + at
+                };
+                let real = &channel[start.min(channel.len())..(start + len).min(channel.len())];
+                if real.iter().any(|x| !x.is_finite()) {
+                    return Err("Non-finite input inside phrase");
+                }
+                if self.reverse {
+                    data.resize(at + len - real.len(), 0.);
+                    data.extend(real.iter().rev().copied());
+                } else {
+                    data.extend_from_slice(real);
+                    data.resize(at + len, 0.);
+                }
             }
             input.push(data);
         }
-        input
+        Ok(input)
     }
 
     fn render(&self, index: usize) -> Result<Vec<Vec<f32>>, &'static str> {
@@ -328,7 +361,7 @@ impl<'a> Phrase<'a> {
                 .map(|channel| &channel[span.clone()])
                 .collect()
         } else {
-            local = self.read_trim(slice.file.clone());
+            local = self.read_trim(slice.file.clone(), proceed)?;
             local.iter().map(Vec::as_slice).collect()
         };
         let mut output: Vec<_> = planes
