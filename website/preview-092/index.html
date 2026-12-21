@@ -50,7 +50,7 @@
         <ol class="steps">
           <li><h3>Hold a note</h3>Start a scratch project using the <a href="tutorial.html">first lesson</a>. Before writing chords, set the MIDI grid to 1/4. Scroll to C2 and drag from the first cell through the fourth cell of bar one.</li>
           <li><h3>Audition the patch</h3>Choose <strong>View → Browser → Forge</strong>. Search for <strong>Wobble 1/8T</strong>. Click once to preview it.</li>
-          <li><h3>Play your part</h3>Double-click the preset to assign it to the selected MIDI track. Return to Arrange, press Home, then Space. Tap the beat and count “one-trip-let, two-trip-let.”</li>
+          <li><h3>Play your part</h3>Check the name of your MIDI track beside <strong>Apply to track</strong>, then click that button. Return to Arrange, press Home, then Space. Tap the beat and count “one-trip-let, two-trip-let.”</li>
           <li><h3>Hear what the patch changes</h3>Stop. Replace the instrument with <strong>Bowline</strong>. Play from the same point, then Undo and replay. Check that the written note stays in place while the tone changes.</li>
         </ol>
         <details>
@@ -103,7 +103,7 @@
       <h3>0.9.2 release notes · under review</h3>
       <p>The preview adds rehearsal-loop editing and sample-aware split choices. Generated track names follow preset changes until you confirm a name. Ctrl+I offers an in-app path on Linux. Source diagnostics distinguish live MIDI from fixed audio.</p>
       <p><a href="release.html">Compare with 0.9.0, plan your upgrade and review limitations →</a></p>
-      <p class="note">Pending: final Studio screenshots, full-length production results and device performance.</p>
+      <p class="note">Review pending: approved Studio screenshots and Windows hardware results.</p>
     </section>
 
     <section id="windows" class="wrap split" aria-labelledby="windows-title">
@@ -150,6 +150,9 @@
         <h2 id="evidence-title">What’s been checked?</h2>
       </div>
       <div>
+        <h3>From an empty project to stems</h3>
+        <p>The <a href="tutorial.html">Paper Satellites lesson</a> was tested in Rune Studio. All four pan points survived reopening. The stereo mix and four stems each lasted exactly 16 seconds.</p>
+        <p>In a separate Linux production exercise, a musician made an 80-bar song with five Forge parts, a drum track and an audio clip. All 945 notes survived reopening. The mix and seven stems each covered the full 3:20. Both exercises used silent systems; these checks cover editing and rendered files, not live listening.</p>
         <h3>Forge · Linux preset tests</h3>
         <p>In test report T-282, all 128 presets produced audible, unclipped one-bar renders at C1, C3 and C5 at 140 BPM. On A3, Wobble 1/8T measured 7.00 Hz at 140 BPM and 7.50 Hz at 150 BPM. These are offline measurements, not a live CPU benchmark.</p>
         <h3>Studio · Earlier Windows releases</h3>

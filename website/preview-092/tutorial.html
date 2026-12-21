@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="robots" content="noindex,nofollow">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Make Paper Satellites · A first song in RizzDAW Studio 0.9.2</title>
   <meta name="description" content="Start with Empty project. Draw an original eight-bar song with three Forge sounds and Drum Rack, then save, reopen and export a stereo mix and four stems.">
@@ -85,7 +86,7 @@
       <div class="score" aria-hidden="true"><span>F</span><span>G</span><span>Am</span><span>C</span><span>F</span><span>G</span><span>Am</span><span>C</span></div>
       <p>Use a mouse and the built-in sounds in Forge-enabled Studio 0.9.2. You’ll finish with an editable project, a stereo WAV and four separate track files. No sample packs or MIDI keyboard needed.</p>
       <p><strong>Launch <code>studio.exe</code> on Windows.</strong> This lesson uses Rune Studio. If you see <strong>Project → Export WAV…</strong>, save your work and switch from the classic <code>rizzdaw.exe</code> app. In Rune’s editor, <kbd>Ctrl+8</kbd> opens <strong>Export / output…</strong> with <strong>Mix + stems</strong>.</p>
-      <p class="status"><strong>Review copy.</strong> The complete Rune Studio walkthrough and export check are pending. <a href="index.html#windows">Check setup and audio</a> before starting.</p>
+      <p class="status"><strong>Tested in Rune Studio.</strong> The walkthrough produced an eight-bar project and five aligned WAVs using only the app. <a href="index.html#windows">Check setup and audio</a> before starting.</p>
     </div>
     <div class="layout">
       <nav aria-label="Tutorial steps">
@@ -129,7 +130,8 @@
             </tbody>
           </table>
           <h3>Give the notes a sound</h3>
-          <p>With Pad selected, open <strong>View → Browser</strong> (<kbd>Ctrl+7</kbd>) if it isn’t visible. Choose <strong>Forge</strong>, clear any previous search and type <strong>Soft Focus</strong>. Double-click that preset to apply it. A single click previews it. Check <strong>View → Tracks</strong> for <strong>Instrument: Forge · Soft Focus</strong> on Pad.</p>
+          <p>With Pad selected, open <strong>View → Browser</strong>. Use the menu if <kbd>Ctrl+7</kbd> doesn’t work while you’re editing notes. Choose <strong>Forge</strong>, clear any previous search and type <strong>Soft Focus</strong>.</p>
+          <p>Select the preset to preview it. Check that the target says <strong>Pad</strong>, then click <strong>Apply to track</strong>. Opening the preview alone doesn’t assign the sound. In <strong>View → Tracks</strong>, check for <strong>Instrument: Forge · Soft Focus</strong> on Pad.</p>
           <p class="listen"><strong>Listen.</strong> Choose <strong>View → Arrange</strong> (<kbd>Ctrl+1</kbd>). Use <strong>Transport → Return to start</strong> (<kbd>Home</kbd>), then <strong>Transport → Play / stop</strong> (<kbd>Space</kbd>). Expect four slow changes in eight seconds. Stop and save with <kbd>Ctrl+S</kbd>.</p>
         </section>
         <section id="bass">
@@ -150,7 +152,7 @@
               <tr><th scope="row">4</th><td>C2</td><td>G2</td><td>C2</td></tr>
             </tbody>
           </table>
-          <p>With Bass active, use <strong>Browser → Forge</strong> again. Replace the search with <strong>Bowline</strong> and double-click the result.</p>
+          <p>With Bass active, open <strong>View → Browser → Forge</strong> again. Search for <strong>Bowline</strong>, select it, check the target is <strong>Bass</strong> and click <strong>Apply to track</strong>.</p>
           <h3>Make a second section</h3>
           <p>In <strong>View → Arrange</strong>, find the Pad and Bass rows. Both clips can say <strong>MIDI pattern</strong>. Click the middle of the Pad clip once. Choose <strong>Edit → Duplicate</strong> (<kbd>Ctrl+D</kbd>). Click the original Bass clip and duplicate it once too. Use Arrange for this shortcut: in the note grid it duplicates selected notes.</p>
           <p><strong>View → Fit song</strong> (<kbd>Ctrl+0</kbd>) should show two adjacent clips on each row: bars 1–4 and 5–8. The second starts at bar 5, eight seconds in.</p>
@@ -174,7 +176,7 @@
               <tr><th scope="row">8</th><td>1: G4 · 2: A4 · 3–6: C5 · rest on 7–8</td></tr>
             </tbody>
           </table>
-          <p>Use <strong>Bar ›</strong> to reach the second half. If you see <strong>1–4/8</strong>, four presses take you to <strong>5–8/8</strong>. Once you’ve entered the notes, double-click <strong>Gold Finch</strong> in <strong>Browser → Forge</strong> with Flute selected.</p>
+          <p>Use the time <strong>−</strong> to zoom out until you can see the second half of the clip. Check the bar numbers before drawing the last phrase. With Flute selected, open <strong>View → Browser → Forge</strong>, select <strong>Gold Finch</strong> and click <strong>Apply to track</strong> for <strong>Flute</strong>.</p>
           <p class="listen"><strong>Listen from the start.</strong> The first two flute notes arrive three seconds in. If the flute starts immediately, check that you left bar 1 empty.</p>
         </section>
         <section id="drums">
@@ -210,7 +212,7 @@
             <li>Click the graph at the four intersections below. Zero is halfway up. Negative values sit below the middle. Points don’t snap to beats. Drag a point while watching the tick and value below the graph. Close is fine; <strong>−1 tick</strong> and <strong>+1 tick</strong> adjust timing precisely. Select a stray point and click <strong>Delete point</strong>.</li>
           </ol>
           <table>
-            <caption>Flute pan · one point on each downbeat</caption>
+            <caption>Flute pan · match the ticks exactly and aim close to the pan values by dragging</caption>
             <thead><tr><th scope="col">Bar</th><th scope="col">Beat label</th><th scope="col">Tick</th><th scope="col">Pan offset</th></tr></thead>
             <tbody>
               <tr><th scope="row">5</th><td>17.00</td><td>15360</td><td>0.00</td></tr>
@@ -247,7 +249,7 @@
           <h2>Export the mix and four stems</h2>
           <p>The mix is the song you share. A stem is one track on its own, including the silence that keeps it in time with the others. Use only Studio’s native devices here. External plugin slots prevent stem export.</p>
           <ol>
-            <li>Stop playback and choose <strong>File → Export / output…</strong> (<kbd>Ctrl+8</kbd>). Select <strong>Full song</strong> and <strong>24-bit PCM</strong>. Expect stereo output and about 16 seconds per WAV. If the duration looks wrong, check for extra clips after bar 8.</li>
+            <li>Stop playback and choose <strong>File → Export / output…</strong> (<kbd>Ctrl+8</kbd>). Select <strong>Full song</strong> and <strong>24-bit PCM</strong>. Each stereo WAV should last 16 seconds (768,000 frames at 48 kHz). If the duration looks wrong, check for extra clips after bar 8.</li>
             <li>Click <strong>Mix + stems</strong>. Choose an existing writable parent folder. Studio creates a new subfolder. If the chooser doesn’t appear, use <strong>Enter path…</strong> for Mix + stems, type the full path of an existing folder and confirm with <strong>Mix + stems</strong>.</li>
             <li>Wait for the render to finish. Check the reported master peak. If you see <strong>MASTER CLIP</strong>, lower the master level, save and render again. If the master is silent, check mute, solo and the selected range.</li>
             <li>Click <strong>Show last export</strong>. Look for the five WAV files below. Play the master, then each stem independently. Check that the flute stem keeps its opening silence and the final clap lands with the bass.</li>

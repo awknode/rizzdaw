@@ -14,6 +14,9 @@ Open `index.html` directly from this folder. Keep the parent `website/mark.svg`,
 
 ## Claim checks and open items
 
+- [Rune walkthrough](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7914069667) at `5662eda3`, verified running dev-profile `studio` SHA-256 `732da9ba7cb3e0c72ea4111c73caa1b195a0a5c69922269bf4ce0ab1df3eeb18`. Native GUI from Empty through reopen and five aligned 48 kHz PCM24 files, 768,000 frames each, no CLI repair. Use Apply to track after selection, menu fallback for Ctrl+7, zoom-out instead of counting Bar presses, exact ticks and approximate pan. 1920×1080 walkthrough; compact 1000-pixel controls present but smaller. No listening or final Windows certification. Captures are held privately for clearance.
+- [Round 8](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7913404410) is a separate exercise at `05c1b29b` on silent Linux. Only measured workflow facts are used. No private media is included.
+
 - The embedded archive demo reuses the existing `website/media/audio/gravity.mp3` in place. `examples/showcase/gravity/README.md` documents the listening map and CC0 1.0 dedication for the composition, arrangement, patches and audio. No evaluation material is used.
 - The candidate setup follows `scripts/package.ps1` and `scripts/package-readme.md` in the integrated Desktop tree `5662eda3`, which explicitly distinguish `studio.exe` from the earlier frontend. Verify clean extraction against the finished package.
 - Forge: `docs/forge.md`, `docs/forge-playback.md`, `docs/modulation.md`, `apps/rizzdaw/src/app/library/actions/tests.rs`, `crates/rizz-ui/src/views/forge/tests.rs`. The historical preset figures are from `docs/evidence/T-282-review-linux.md` at `0d377bf`. They describe measured renders, not a promise of real-time performance.
