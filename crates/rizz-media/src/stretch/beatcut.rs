@@ -148,6 +148,17 @@ impl<'a> Phrase<'a> {
         target: usize,
         settings: &Transform,
     ) -> Result<Self, &'static str> {
+        Self::transform_layout(source, trim, target, settings)?.with_pitch(settings.pitch_cents())
+    }
+
+    // Geometry only. A short pitched legacy interval may be valid only
+    // after conversion, so this intermediate is never a published phrase.
+    fn transform_layout(
+        source: &'a DecodedBuffer,
+        trim: Range<usize>,
+        target: usize,
+        settings: &Transform,
+    ) -> Result<Self, &'static str> {
         settings.validate().map_err(|_| "Invalid transform")?;
         let position = |value: u16, length: usize| {
             ((u128::from(value) * length as u128 + 500) / 1000) as usize
@@ -182,7 +193,7 @@ impl<'a> Phrase<'a> {
         for (slice, marker) in phrase.slices.iter_mut().zip(&settings.markers) {
             slice.fraction = Some(marker.source);
         }
-        phrase.with_pitch(settings.pitch_cents())
+        Ok(phrase)
     }
 
     // At most 16 million input frames and 34 million converted frames.

@@ -163,15 +163,41 @@ impl Drop for Mailbox<'_> {
 }
 
 impl<'a> Mailbox<'a> {
-    fn new(phrase: Phrase<'a>, limit: usize) -> Self {
-        Self {
-            current: Revision::new(phrase),
+    // Import already-prepared geometry without taking ownership of an
+    // unaffordable conversion. New conversions use prepare_while below.
+    fn new(phrase: Phrase<'a>, limit: usize) -> Result<Self, &'static str> {
+        Self::admit(Revision::new(phrase), limit)
+    }
+
+    fn prepare_while(
+        source: &'a DecodedBuffer,
+        trim: Range<usize>,
+        target: usize,
+        settings: &Transform,
+        limit: usize,
+        proceed: &mut dyn FnMut(Stage) -> bool,
+    ) -> Result<Self, &'static str> {
+        let layout = Phrase::transform_layout(source, trim, target, settings)?;
+        // The empty base has no conversion or prints. Reuse the edit path
+        // so even the very first trim, sinc slack and temporary planes are
+        // covered before any work starts. Publish only after the final poll.
+        let base = Revision::new(layout.clone());
+        let initial = base.convert_layout(layout, settings.pitch_cents(), limit, proceed)?;
+        Self::admit(initial, limit)
+    }
+
+    fn admit(current: Revision<'a>, limit: usize) -> Result<Self, &'static str> {
+        if current.retained_bytes() > limit {
+            return Err(OVER);
+        }
+        Ok(Self {
+            current,
             cursor: Cursor(Arc::new(())),
             inverse: None,
             pending: None,
             active: Weak::new(),
             limit,
-        }
+        })
     }
 
     fn cancel(&mut self) {
@@ -314,6 +340,74 @@ fn drag(out: usize) -> Edit {
 }
 
 #[test]
+fn beatcut_mailbox_initial_pitch_charges_scratch_and_rejects_partial_publication() {
+    let left: Vec<_> = (0..4096)
+        .map(|i| (i * 17 % 127) as f32 / 128. - 0.5)
+        .collect();
+    let right = left.iter().rev().copied().collect();
+    let source = DecodedBuffer::new(vec![left, right], 48_000).unwrap();
+    let settings = Transform {
+        semitones: 12,
+        markers: vec![Marker {
+            source: 500,
+            destination: 500,
+        }],
+        ..Default::default()
+    };
+    let prepare = |limit, poll: &mut dyn FnMut(Stage) -> bool| {
+        Mailbox::prepare_while(&source, 0..4096, 4096, &settings, limit, poll)
+    };
+    // Stereo: 4096 input + 2048 converted + 63 filter delay + 522 slack
+    // + 522 chunk frames. Only 49152 bytes survive in the finished layout.
+    assert!(matches!(
+        prepare(49_151, &mut |_| panic!("read unaffordable trim")),
+        Err(OVER)
+    ));
+    assert!(matches!(
+        prepare(58_007, &mut |s| {
+            assert_eq!(s, Stage::Prepare);
+            true
+        }),
+        Err(OVER)
+    ));
+    for stop in [
+        Stage::Prepare,
+        Stage::Convert,
+        Stage::Slice(1),
+        Stage::Finish,
+    ] {
+        let mut stopped = false;
+        let result = prepare(58_008, &mut |s| {
+            assert!(!stopped, "continued after cancellation");
+            stopped = s == stop;
+            !stopped
+        });
+        assert!(stopped && matches!(result, Err(CANCELLED)));
+    }
+    let owner = prepare(58_008, &mut |_| true).unwrap();
+    assert_eq!(owner.current.retained_bytes(), 49_152);
+    assert!(owner.inverse.is_none() && owner.pending.is_none());
+    let full = process(&source, 0, 4096, 4096, &settings).unwrap();
+    for (i, slot) in owner.current.prints.iter().enumerate() {
+        for (channel, samples) in full.iter().enumerate() {
+            assert_eq!(
+                slot.as_ref().unwrap()[channel],
+                samples[i * 2048..(i + 1) * 2048]
+            );
+        }
+    }
+    // Existing shared PCM still counts at the new mailbox boundary.
+    let phrase = owner.current.phrase.clone();
+    let pcm = Arc::downgrade(&phrase.pitched.as_ref().unwrap().pcm);
+    assert!(matches!(Mailbox::new(phrase.clone(), 16_383), Err(OVER)));
+    drop(owner);
+    let imported = Mailbox::new(phrase, 16_384).unwrap();
+    assert_eq!(imported.current.retained_bytes(), 16_384);
+    drop(imported);
+    assert_eq!(pcm.strong_count(), 0);
+}
+
+#[test]
 fn beatcut_mailbox_direction_rebuilds_mixed_clocks_from_original_stereo() {
     let left = (0..4900)
         .map(|i| (i * 31 % 257) as f32 / 256. - 0.5)
@@ -351,7 +445,7 @@ fn beatcut_mailbox_direction_rebuilds_mixed_clocks_from_original_stereo() {
             )
             .unwrap()
     };
-    let mut owner = Mailbox::new(cold(false).phrase, 384_000);
+    let mut owner = Mailbox::new(cold(false).phrase, 384_000).unwrap();
     let old = Arc::downgrade(&owner.current.phrase.pitched.as_ref().unwrap().pcm);
     let initial = owner.cursor.clone();
     for i in 0..4 {
@@ -402,7 +496,7 @@ fn beatcut_mailbox_direction_handles_single_slice_and_virtual_silence() {
     let input =
         DecodedBuffer::new(vec![(0..32).map(|i| i as f32 / 32.).collect()], 48_000).unwrap();
     let phrase = Phrase::prepare(&input, 4..36, 32, false, Mode::Beats, &[]).unwrap();
-    let mut owner = Mailbox::new(phrase, 1024);
+    let mut owner = Mailbox::new(phrase, 1024).unwrap();
     assert!(owner.request(&owner.cursor.clone(), Edit::Direction(true)));
     let result = owner.take().unwrap().run(|_| {});
     owner.publish(result).unwrap();
@@ -439,7 +533,7 @@ fn beatcut_mailbox_inverse_recovers_fractional_edges_and_rejects_stale_redo() {
             ..Default::default()
         };
         let original = || Phrase::from_transform(&input, 0..5001, 6000, &settings).unwrap();
-        let mut owner = Mailbox::new(original(), 384_000);
+        let mut owner = Mailbox::new(original(), 384_000).unwrap();
         let prior = [0, 1, 2, 3].map(|i| Arc::downgrade(owner.current.render(i).unwrap()));
         let edge = |pos, out| Anchor {
             file: if reverse { 5001 - pos } else { pos },
@@ -524,7 +618,7 @@ fn beatcut_mailbox_inverse_restores_short_legacy_slice_before_pitch_validation()
     };
     let phrase = Phrase::from_transform(&source, 0..64, 64, &settings).unwrap();
     let old = Arc::downgrade(&phrase.pitched.as_ref().unwrap().pcm);
-    let mut owner = Mailbox::new(phrase, 128_000);
+    let mut owner = Mailbox::new(phrase, 128_000).unwrap();
     let edit = Edit::drag(
         0,
         &[(Anchor { file: 2, out: 32 }, Anchor { file: 16, out: 20 })],
@@ -589,7 +683,7 @@ fn beatcut_mailbox_adjacent_moves_cross_old_edges_without_intermediate_prints() 
             p.slices[3].fraction = Some(800);
             p.with_pitch(1200).unwrap()
         };
-        let mut owner = Mailbox::new(layout(b, c), 192_000);
+        let mut owner = Mailbox::new(layout(b, c), 192_000).unwrap();
         let old = [0, 1, 2, 3, 4].map(|i| Arc::downgrade(owner.current.render(i).unwrap()));
         let clock = Arc::downgrade(&owner.current.phrase.pitched.as_ref().unwrap().pcm);
         let cursor = owner.cursor.clone();
@@ -645,7 +739,7 @@ fn beatcut_mailbox_joint_pitch_and_anchor_only_validate_the_final_clock() {
         .collect();
     let right = left.iter().rev().copied().collect();
     let input = DecodedBuffer::new(vec![left, right], 48_000).unwrap();
-    let mut owner = Mailbox::new(layout(&input), 384_000);
+    let mut owner = Mailbox::new(layout(&input), 384_000).unwrap();
     assert!(owner.request(&owner.cursor.clone(), Edit::Pitch(1200)));
     let initial = owner.take().unwrap().run(|_| {});
     owner.publish(initial).unwrap();
@@ -713,7 +807,7 @@ fn beatcut_mailbox_coalesces_during_sinc_and_keeps_credit_through_delivery() {
         .map(|i| (i * 31 % 127) as f32 / 128. - 0.5)
         .collect();
     let input = DecodedBuffer::new(vec![samples], 48_000).unwrap();
-    let mut owner = Mailbox::new(layout(&input), 256_000);
+    let mut owner = Mailbox::new(layout(&input), 256_000).unwrap();
     let before = owner.cursor.clone();
     assert!(owner.request(&before, Edit::Pitch(-1200)));
     let job = owner.take().unwrap();
@@ -777,7 +871,7 @@ fn beatcut_mailbox_coalesces_during_sinc_and_keeps_credit_through_delivery() {
 fn beatcut_mailbox_rejects_device_round_trip_foreign_and_abandoned_jobs() {
     let a = DecodedBuffer::new(vec![vec![0.25; 8192]], 48_000).unwrap();
     let b = DecodedBuffer::new(vec![vec![-0.5; 8192]], 44_100).unwrap();
-    let mut owner = Mailbox::new(layout(&a), 256_000);
+    let mut owner = Mailbox::new(layout(&a), 256_000).unwrap();
     let first = owner.cursor.clone();
     assert!(owner.request(&first, drag(2999)));
     let old = owner.take().unwrap().run(|_| {});
@@ -796,7 +890,7 @@ fn beatcut_mailbox_rejects_device_round_trip_foreign_and_abandoned_jobs() {
     assert!(owner.request(&now, drag(3100)));
     drop(abandoned);
     let latest = owner.take().unwrap().run(|_| {});
-    let mut other = Mailbox::new(layout(&a), 256_000);
+    let mut other = Mailbox::new(layout(&a), 256_000).unwrap();
     assert!(other.request(&other.cursor.clone(), drag(3500)));
     let foreign = other.take().unwrap().run(|_| {});
     assert_eq!(owner.publish(foreign), Err(CANCELLED));
