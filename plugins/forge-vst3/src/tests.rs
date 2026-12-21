@@ -24476,7 +24476,7 @@ fn canonical_json_text(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Object(object) => {
             let mut fields = object.iter().collect::<Vec<_>>();
-            fields.sort_by(|(left, _), (right, _)| left.cmp(right));
+            fields.sort_by_key(|(left, _)| *left);
             let mut out = String::from("{");
             for (index, (key, value)) in fields.into_iter().enumerate() {
                 if index > 0 {
