@@ -1,0 +1,55 @@
+{
+  "slug": "remix-night-market",
+  "category": "Production tools",
+  "title": "Remix Night Market",
+  "minutes": 12,
+  "intro": "Give the opening melody a second voice, draw a four-bar filter sweep and change the timing of its answer. Then shift a recording up a fifth without moving the next clip.",
+  "image": "production-lanterns.png",
+  "alt": "Night Market playing with the Lanterns filter automation window over seven tracks. A red playhead follows the turquoise curve.",
+  "needs": "Extract the Night Market ZIP, open Night Market.rizz.json and save a copy with Ctrl+Shift+S. Keep its WAVs together. These steps use built-in tools in 0.8.3. The screenshots show a Linux preview build with silent output. Use your usual audio device to listen. The player above plays the original song.",
+  "steps": [
+    {
+      "title": "Blend two voices in Rizz Rack",
+      "text": "Click the Lanterns track name. Choose Project → Production tools… → Rizz Rack. Open Factory, choose Crosswind and check that Synth layers is selected. Move M4 Distance from 0.50 to 0.85 and click Apply rack. Play the opening again. Listen for the upper octave as you switch between settings, applying each change.",
+      "image": "production-rack.png",
+      "alt": "The Crosswind rack on Lanterns has Foundation and Air chains. Air is pitched up 12 semitones and M4 is set to 0.85.",
+      "caption": "Applied means the track uses these settings. Revert discards a draft. To compare against the original, tick Bypass and apply, then untick it and apply again."
+    },
+    {
+      "title": "Insert a filter on Lanterns",
+      "text": "Stop playback. In the same window choose Plugin library → Browse. Check that Destination is Lanterns, then type filter. Choose Insert beside Filter · RizzDAW · Built-in. This adds the effect to the track, so you can automate it separately from the two rack layers.",
+      "image": "production-library.png",
+      "alt": "The library search for filter has one result, with Insert to the left of the built-in Filter.",
+      "caption": "The built-in filter works even with zero scanned plugins. If it’s missing, clear the search filters and check the destination."
+    },
+    {
+      "title": "Draw a four-bar sweep",
+      "text": "Open Automation and select Lanterns · 1 Filter / Frequency. Set Start tick to 0 and Beats to 16. Click low at the left edge, higher a quarter of the way across, near the top at three quarters and lower at the end. Select the second point and choose Curved. Use Read and play from bar 1. Listen for the sound to brighten, then soften before the next phrase.",
+      "image": "production-automation.png",
+      "alt": "Four points form a rising and falling frequency curve across 16 beats. The second point is white and Curved is selected.",
+      "caption": "The shape applies from the selected point to the next one. Drag a point to adjust it or right-click it to delete it."
+    },
+    {
+      "title": "Freeze the track, then bring the notes back",
+      "text": "Stop playback. In Rizz Rack, tick Bypass and click Apply rack. Choose Print → Freeze chain and wait without editing. The notes become one waveform. Choose Restore frozen track to get the notes and inserts back. Return to Rizz Rack, clear Bypass and apply again. To keep an active rack in a finished mix, use Project → Export WAV instead.",
+      "image": "production-freeze.png",
+      "alt": "Lanterns now contains a single Freeze chain waveform. The Print tab offers Restore frozen track.",
+      "caption": "Freeze keeps the original track for later. Bounce in place replaces it. Use Undo before closing the session if you need to reverse a bounce."
+    },
+    {
+      "title": "Give the next phrase a pocket",
+      "text": "Close Production tools. Click Lantern call at bar 5 on Lanterns. In the piano roll choose Groove, or look under Edit in a narrow drawer. Choose Pocket, All notes, division 1/16 and Swing 60%. Click Preview. Choose Commit groove to change the draft, then Update MIDI clip to put it in the song. Play from bar 5 to compare the melody with the drums.",
+      "image": "production-groove.png",
+      "alt": "Pocket shows 19 notes before and after the timing change, with original outlines behind the solid purple notes.",
+      "caption": "Look at the first E4: the outline starts slightly before the new note. Cancel leaves the draft untouched."
+    },
+    {
+      "title": "Pitch Glass tide up a fifth",
+      "text": "Select the first waveform on Glass canopy. Check that its name is Glass tide, then open Project → Production tools… → Stretch. Leave Duration at 100%, set Pitch to 7 st and 0 cents, and select Tonal. Preview the dry clip at a comfortable level. Choose Print to clip, wait for the new WAV, then play the full mix. Undo to return to the original recording.",
+      "image": "production-pitch.png",
+      "alt": "Stretch shows Glass tide at 120 BPM, 100 percent duration and 7 semitones, with Tonal selected above the waveform.",
+      "caption": "Seven semitones is a perfect fifth. Duration stays fixed. Preview is disabled here because the capture used a null audio device."
+    }
+  ],
+  "tip": "For a tempo change instead, enter the recording’s original Source BPM and choose Match project. A 96 BPM loop in this 120 BPM song becomes 80% as long. Undo any earlier print first so the next print starts from the original."
+}

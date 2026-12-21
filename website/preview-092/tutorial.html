@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Make Paper Satellites · A first song in RizzDAW Studio 0.9.2</title>
+  <meta name="description" content="Start with Empty project. Draw an original eight-bar song with three Forge sounds and Drum Rack, then save, reopen and export a stereo mix and four stems.">
+  <style>
+    :root { color-scheme: dark; --bg:#0c1118; --panel:#151f2c; --ink:#f4f7fd; --copy:#c9d5e3; --line:#35465c; --mint:#7df0cd; --gold:#ffce83; }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--bg); color:var(--copy); font:1.0625rem/1.65 system-ui,sans-serif; overflow-wrap:anywhere }
+    a { color:var(--mint); text-underline-offset:.23em }
+    a:hover { text-decoration-thickness:3px }
+    :focus-visible { outline:3px solid var(--gold); outline-offset:4px }
+    .skip { position:absolute; top:-8rem; left:1rem; padding:.8rem; background:var(--bg) }
+    .skip:focus { top:1rem }
+    header,main,footer { width:min(100% - 2rem,70rem); margin:auto }
+    header,footer { display:flex; justify-content:space-between; flex-wrap:wrap; gap:1rem; padding-block:1.35rem }
+    header { border-bottom:1px solid var(--line) }
+    h1,h2,h3,strong,th,caption { color:var(--ink) }
+    h1,h2,h3 { line-height:1.12; letter-spacing:-.035em; text-wrap:balance }
+    h1 { font-size:clamp(2.7rem,7vw,5.6rem); margin:.2em 0 }
+    h2 { font-size:clamp(1.8rem,4vw,2.45rem); margin:0 0 .55em }
+    h3 { font-size:1.33rem; margin:1.65em 0 .5em }
+    .tag,nav b { font:700 .83rem/1.5 ui-monospace,monospace; text-transform:uppercase; letter-spacing:.09em; color:var(--mint) }
+    .intro { padding:clamp(2rem,6vw,4.6rem) 0 2rem }
+    .intro p { max-width:66ch; font-size:1.18rem }
+    .score { display:grid; grid-template-columns:repeat(8,1fr); gap:.3rem; padding:1rem 0; max-width:48rem }
+    .score span { padding:.5rem 0; font-weight:700; text-align:center; background:#1a3738; color:var(--mint); border-top:3px solid; border-radius:.25rem }
+    .score span:nth-child(n+5) { background:#362c26; color:var(--gold) }
+    .intro .status { font-size:.97rem; max-width:78ch }
+    .status strong { color:var(--gold) }
+    .layout { display:grid; grid-template-columns:14rem minmax(0,47rem); gap:clamp(2rem,7vw,6rem); align-items:start }
+    nav { position:sticky; top:1rem; max-height:calc(100vh - 2rem); overflow:auto; padding:.5rem }
+    nav a { display:block; padding:.54rem .25rem; color:var(--copy); text-decoration:none; border-bottom:1px solid var(--line) }
+    nav a:hover { color:var(--mint); text-decoration:underline }
+    nav b { margin-right:.5em }
+    section { padding:2rem 0; border-top:1px solid var(--line); scroll-margin-top:1rem }
+    section:target h2 { color:var(--mint) }
+    section .tag { margin:0 0 .75rem }
+    ol,ul { padding-left:1.4rem }
+    li { margin:.7rem 0; padding-left:.25rem }
+    li::marker { color:var(--mint); font-weight:700 }
+    kbd,code { font: .94em ui-monospace,monospace; color:var(--ink) }
+    kbd { display:inline-block; border:1px solid var(--line); border-bottom-width:2px; border-radius:.3rem; padding:.1em .34em; background:var(--panel) }
+    .listen { background:var(--panel); border-left:3px solid var(--gold); padding:.85rem 1rem; border-radius:0 .5rem .5rem 0; margin:1.35rem 0 0 }
+    .listen strong { color:var(--gold) }
+    table { width:100%; border-collapse:collapse; font-size:1rem; font-variant-numeric:tabular-nums; margin:1.35rem 0 }
+    caption { font-weight:700; text-align:left; padding-block:.4rem }
+    th,td { text-align:left; border-bottom:1px solid var(--line); padding:.56rem .7rem; vertical-align:top }
+    thead { background:var(--panel) }
+    thead th { color:var(--mint) }
+    tbody th { font-weight:600 }
+    footer { border-top:1px solid var(--line) }
+    .shot { margin:1.75rem 0 }
+    .shot img { display:block; width:100%; height:auto; border:1px solid var(--line); border-radius:.5rem }
+    .shot figcaption { margin-top:.55rem; font:.83rem/1.5 ui-monospace,monospace; color:var(--copy) }
+    @media (max-width:51rem) {
+      .layout { display:block }
+      nav { position:static; max-height:none; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); gap:0 .6rem; margin-bottom:2rem }
+      th,td { padding:.5rem .25rem }
+      table { font-size:.94rem }
+    }
+    @media print {
+      :root { color-scheme:light; --bg:white; --ink:black; --copy:#181818; --mint:#085451; --gold:#674100; --line:#aaa; --panel:#eee }
+      body { font-size:11pt }
+      .layout { display:block }
+      nav,.skip,footer,.score { display:none }
+      section,.intro { padding:.7rem 0 }
+      h1 { font-size:24pt }
+      h2 { font-size:18pt }
+      h2,h3,caption { break-after:avoid }
+      tr,.listen,li { break-inside:avoid }
+    }
+  </style>
+</head>
+<body id="top">
+  <a class="skip" href="#start">Skip to instructions</a>
+  <header>
+    <a href="index.html">← RizzDAW</a>
+    <span class="tag">Studio 0.9.2 / First song</span>
+  </header>
+  <main>
+    <div class="intro">
+      <div class="tag">8 bars · 120 BPM · 4 tracks</div>
+      <h1>Paper Satellites</h1>
+      <p>Make a 16-second song from an empty project. A soft chord rises under a pair of flute notes. When the chords come around again, the flute answers with a whole tune.</p>
+      <div class="score" aria-hidden="true"><span>F</span><span>G</span><span>Am</span><span>C</span><span>F</span><span>G</span><span>Am</span><span>C</span></div>
+      <p class="status"><strong>Requires the upcoming Studio 0.9.2.</strong> The current 0.9.0 download doesn’t include Forge or these Studio controls. To make music today, try the <a href="classic.html#tutorials">0.9.0 tutorials</a>.</p>
+      <p>Use a mouse and the built-in sounds in Forge. You’ll finish with an editable project, a stereo WAV and four separate track files. No sample packs or MIDI keyboard needed.</p>
+      <p><strong>Launch <code>studio.exe</code> on Windows.</strong> This lesson uses Rune Studio. If you see <strong>Project → Export WAV…</strong>, save your work and switch from the classic <code>rizzdaw.exe</code> app. In Rune’s editor, <kbd>Ctrl+8</kbd> opens <strong>Export / output…</strong> with <strong>Mix + stems</strong>.</p>
+      <p class="status"><strong>Tested in Rune Studio.</strong> The walkthrough produced an eight-bar project and five aligned WAVs using only the app. <a href="index.html#windows">Check setup and audio</a> before starting.</p>
+    </div>
+    <div class="layout">
+      <nav aria-label="Tutorial steps">
+        <a href="#start"><b>01</b> Empty project</a>
+        <a href="#chords"><b>02</b> Chords</a>
+        <a href="#bass"><b>03</b> Bass &amp; repeats</a>
+        <a href="#lead"><b>04</b> Flute melody</a>
+        <a href="#drums"><b>05</b> Drum grids</a>
+        <a href="#automation"><b>06</b> Automation</a>
+        <a href="#mix"><b>07</b> Mix &amp; reopen</a>
+        <a href="#export"><b>08</b> Mix + stems</a>
+      </nav>
+      <article aria-label="Song instructions">
+        <section id="start">
+          <p class="tag">01 / Set up</p>
+          <h2>Start with Empty project</h2>
+          <ol>
+            <li>Turn your listening volume down. On the welcome screen, under <strong>CREATE</strong>, click <strong>Empty project</strong>. In the save dialog, choose a new writable folder and name the project <code>Paper Satellites.rizz</code>. Keep the WAV files Studio creates alongside it.</li>
+            <li>Look for one track, <strong>Audio 1</strong>, and leave the tempo at <strong>120</strong> beats per minute. Count four beats per bar: “one, two, three, four.” Each bar lasts two seconds.</li>
+            <li>Open <strong>View → Tracks</strong>. Select Audio 1, click <strong>Rename…</strong>, replace the name with <strong>Pad</strong> and click <strong>Apply</strong>. A track is a row for one instrument. A clip holds its notes.</li>
+            <li>Choose <strong>View → MIDI notes</strong> (<kbd>Ctrl+5</kbd>). Set <strong>Bars</strong> to <strong>4</strong>, then click <strong>+ MIDI at end</strong> once. This creates the clip at bar 1. Changing Bars alone only sets the length of the next clip.</li>
+          </ol>
+          <h3>Read the note grid</h3>
+          <p>Maximize Studio if controls are missing. Each new clip starts on <strong>Grid 1/16</strong>. Click <strong>1/4</strong> beside <strong>Grid</strong> for four cells per bar. The first number in <strong>2.3</strong> is the bar within the clip; the second is the beat. Use the time <strong>+</strong> to zoom in and <strong>‹ Bar</strong> or <strong>Bar ›</strong> to move along.</p>
+          <p>Higher rows play higher notes. <strong>C4</strong> is middle C. Use <strong>↓ Oct</strong> or <strong>↑ Oct</strong> to move by an octave, or scroll over the grid to move a few pitches. If only C labels fit, use <strong>Keys +</strong> where available or hold <kbd>Alt</kbd> and scroll to make the rows taller.</p>
+          <p>Click an empty cell for one grid step. For a longer note, drag horizontally from the center of the first cell to the center of the last, including both. Leave note velocity (how hard each note is struck) at the default <strong>96</strong>. Right-click the start of a wrong note to remove it, or undo with <kbd>Ctrl+Z</kbd>.</p>
+        </section>
+        <section id="chords">
+          <p class="tag">02 / Pad</p>
+          <h2>Stack three notes into a chord</h2>
+          <p>Move down to find F3. In bar 1 drag on the F3 row from <strong>1.1</strong> through <strong>1.4</strong>. Draw the same length on A3 and C4. All three notes should start together. Repeat with the next rows of the chart.</p>
+          <p><strong>Check the length.</strong> Click the start of the F3 note. One beat is 960 ticks, so a full bar is <strong>3840</strong>. If the bottom strip shows <strong>=960</strong> instead of <strong>=3840</strong>, click that button, type <strong>3840</strong> and press <kbd>Enter</kbd>.</p>
+          <table>
+            <caption>Pad · Grid 1/4 · one full bar per note</caption>
+            <thead><tr><th scope="col">Bar</th><th scope="col">Chord</th><th scope="col">Rows to draw together</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">1</th><td>F major</td><td>F3, A3, C4</td></tr>
+              <tr><th scope="row">2</th><td>G major</td><td>G3, B3, D4</td></tr>
+              <tr><th scope="row">3</th><td>A minor</td><td>E3, A3, C4</td></tr>
+              <tr><th scope="row">4</th><td>C major</td><td>E3, G3, C4</td></tr>
+            </tbody>
+          </table>
+          <h3>Give the notes a sound</h3>
+          <p>With Pad selected, open <strong>View → Browser</strong>. Use the menu if <kbd>Ctrl+7</kbd> doesn’t work while you’re editing notes. Choose <strong>Forge</strong>, clear any previous search and type <strong>Soft Focus</strong>.</p>
+          <p>Select the preset to preview it. Check that the target says <strong>Pad</strong>, then click <strong>Apply to track</strong>. Opening the preview alone doesn’t assign the sound. In <strong>View → Tracks</strong>, check for <strong>Instrument: Forge · Soft Focus</strong> on Pad.</p>
+          <p class="listen"><strong>Listen.</strong> Choose <strong>View → Arrange</strong> (<kbd>Ctrl+1</kbd>). Use <strong>Transport → Return to start</strong> (<kbd>Home</kbd>), then <strong>Transport → Play / stop</strong> (<kbd>Space</kbd>). Expect four slow changes in eight seconds. Stop and save with <kbd>Ctrl+S</kbd>.</p>
+        </section>
+        <section id="bass">
+          <p class="tag">03 / Bass</p>
+          <h2>Put a pulse under the chords</h2>
+          <ol>
+            <li>In <strong>View → Tracks</strong>, click <strong>+ Audio</strong> once. Select the new row and use <strong>Rename… → Bass → Apply</strong>.</li>
+            <li>In <strong>View → MIDI notes</strong> choose <strong>Bars 4 → + MIDI at end</strong>. Set <strong>Grid → 1/4</strong>. Find the C2 octave with <strong>↓ Oct</strong>.</li>
+            <li>In each bar, drag the first pitch through beats 1–2 (1920 ticks). Click once on beat 3 and once on beat 4 for two shorter notes (960 ticks each). Play only one pitch at a time.</li>
+          </ol>
+          <table>
+            <caption>Bass · Grid 1/4 · three notes per bar</caption>
+            <thead><tr><th scope="col">Bar</th><th scope="col">Beats 1–2</th><th scope="col">Beat 3</th><th scope="col">Beat 4</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">1</th><td>F2</td><td>C2</td><td>F2</td></tr>
+              <tr><th scope="row">2</th><td>G2</td><td>D2</td><td>G2</td></tr>
+              <tr><th scope="row">3</th><td>A2</td><td>E2</td><td>G2</td></tr>
+              <tr><th scope="row">4</th><td>C2</td><td>G2</td><td>C2</td></tr>
+            </tbody>
+          </table>
+          <p>With Bass active, open <strong>View → Browser → Forge</strong> again. Search for <strong>Bowline</strong>, select it, check the target is <strong>Bass</strong> and click <strong>Apply to track</strong>.</p>
+          <h3>Make a second section</h3>
+          <p>In <strong>View → Arrange</strong>, find the Pad and Bass rows. Both clips can say <strong>MIDI pattern</strong>. Click the middle of the Pad clip once. Choose <strong>Edit → Duplicate</strong> (<kbd>Ctrl+D</kbd>). Click the original Bass clip and duplicate it once too. Use Arrange for this shortcut: in the note grid it duplicates selected notes.</p>
+          <p><strong>View → Fit song</strong> (<kbd>Ctrl+0</kbd>) should show two adjacent clips on each row: bars 1–4 and 5–8. The second starts at bar 5, eight seconds in.</p>
+        </section>
+        <section id="lead">
+          <p class="tag">04 / Lead</p>
+          <h2>Let the flute answer</h2>
+          <p>In <strong>View → Tracks</strong> click <strong>+ Audio</strong>, rename the new track <strong>Flute</strong> and click <strong>Apply</strong>. Open <strong>MIDI notes</strong>. This time choose <strong>Bars 8</strong> before pressing <strong>+ MIDI at end</strong> once. Set <strong>Grid → 1/8</strong>.</p>
+          <p>Count eight cells in each bar: <strong>1 &amp; 2 &amp; 3 &amp; 4 &amp;</strong>. Each cell lasts 480 ticks. Beat 2 starts at cell 3. For <strong>5–6: D5</strong> in bar 2, start at <strong>2.3</strong> and drag through the next cell, stopping before <strong>2.4</strong>. That makes one 960-tick note. A single number means click once. Leave all unlisted cells empty.</p>
+          <table>
+            <caption>Flute · Grid 1/8 · restart the cell count each bar</caption>
+            <thead><tr><th scope="col">Bar</th><th scope="col">Cells: pitch</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">1</th><td>Rest for the whole bar</td></tr>
+              <tr><th scope="row">2</th><td>5–6: D5 · 7–8: B4</td></tr>
+              <tr><th scope="row">3</th><td>Rest for the whole bar</td></tr>
+              <tr><th scope="row">4</th><td>5: G4 · 6: A4 · 7–8: C5</td></tr>
+              <tr><th scope="row">5</th><td>1–2: A4 · 3: C5 · 4: D5 · 5–7: C5</td></tr>
+              <tr><th scope="row">6</th><td>2: B4 · 3–4: G4 · 5–6: D5 · 7: B4</td></tr>
+              <tr><th scope="row">7</th><td>1–2: A4 · 3: C5 · 4: E5 · 5–6: D5 · 7–8: C5</td></tr>
+              <tr><th scope="row">8</th><td>1: G4 · 2: A4 · 3–6: C5 · rest on 7–8</td></tr>
+            </tbody>
+          </table>
+          <p>Use the time <strong>−</strong> to zoom out until you can see the second half of the clip. Check the bar numbers before drawing the last phrase. With Flute selected, open <strong>View → Browser → Forge</strong>, select <strong>Gold Finch</strong> and click <strong>Apply to track</strong> for <strong>Flute</strong>.</p>
+          <p class="listen"><strong>Listen from the start.</strong> The first two flute notes arrive three seconds in. If the flute starts immediately, check that you left bar 1 empty.</p>
+        </section>
+        <section id="drums">
+          <p class="tag">05 / Drum Rack</p>
+          <h2>Build the beat in three grids</h2>
+          <p>Stop playback. Open <strong>View → Drums</strong> (<kbd>Ctrl+6</kbd>) and click <strong>+ Drum Rack</strong> once. The first clip, <strong>Beat · Bar 1</strong>, uses the <strong>Pulse</strong> preset. Under <strong>Replace beat + kit</strong> click <strong>Empty</strong> to get four silent rows. This is a drum preset, separate from the project template.</p>
+          <p>Choose <strong>Toggle</strong>. The 16 columns divide each beat into four steps. Beats land on 01, 05, 09 and 13. Start with column A only. Click the <strong>100</strong> velocity button before entering kick and snare, then <strong>80</strong> for hat and clap. Click each listed step once. Click again to remove a hit. With grid focus, arrows move and <kbd>Enter</kbd> toggles.</p>
+          <table>
+            <caption>One-bar patterns · numbers are lit steps, “none” means silence</caption>
+            <thead><tr><th scope="col">Pad / velocity</th><th scope="col">A · start</th><th scope="col">B · lift</th><th scope="col">C · end</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Kick / 100</th><td>01 09</td><td>01 07 09 12</td><td>01 07 09</td></tr>
+              <tr><th scope="row">Snare / 100</th><td>05 13</td><td>05 13</td><td>05</td></tr>
+              <tr><th scope="row">Hat / 80</th><td>03 07 11 15</td><td>03 07 11 14 15 16</td><td>03 07 11</td></tr>
+              <tr><th scope="row">Clap / 80</th><td>None</td><td>13</td><td>09</td></tr>
+            </tbody>
+          </table>
+          <p><strong>Find the right bar.</strong> A, B and C are our chart labels. Copies keep the original clip name, and the <strong>Bar 1</strong> button refers to the single bar inside each clip. Read <strong>At bar</strong> for its position in the song.</p>
+          <ol>
+            <li>Once A is ready, click that one drum clip in <strong>Arrange</strong>. Press <kbd>Ctrl+D</kbd> three times. Each copy becomes the selection. You now have four bars of A.</li>
+            <li>Return to <strong>Drums</strong>. Use <strong>‹ Clip</strong> or <strong>Clip ›</strong> if needed to reach <strong>At bar 4</strong>. Click <strong>+ Variation</strong> once. Studio varies the selected beat, appends the result at the end of the drum track and selects it. Confirm <strong>At bar 5</strong>. Choose <strong>Empty</strong> to reset the kit and generated hits, then enter B from scratch, starting at velocity <strong>100</strong>.</li>
+            <li>In <strong>Arrange</strong> select only the drum clip at bar 5. Duplicate twice. Back in <strong>Drums</strong> select bar 7, press <strong>+ Variation</strong> once and confirm <strong>At bar 8</strong>. Choose <strong>Empty</strong> on that clip and enter column <strong>C</strong>.</li>
+          </ol>
+          <p class="listen"><strong>Check the arrangement.</strong> Fit the song in Arrange. From top to bottom expect 2 Pad clips, 2 Bass clips, 1 Flute clip and 8 drum clips: A A A A / B B B C. All four rows end at the start of bar 9. Save now.</p>
+        </section>
+        <section id="automation">
+          <p class="tag">06 / Movement</p>
+          <h2>Move the flute across the stereo field</h2>
+          <p>Automation changes a control over time. We’ll move the melody left and right in the second half, then bring it back to the center.</p>
+          <ol>
+            <li>Stop playback, choose <strong>Transport → Return to start</strong>, then select Flute in <strong>View → Tracks</strong>. Open <strong>View → Automation</strong>. Choose <strong>Mixer → Pan offset</strong>.</li>
+            <li>Use <strong>At playhead</strong> (without the plus). Press the zoom <strong>−</strong> until the beat labels read 1.00, 3.00, 5.00 and so on. Click <strong>Range ›</strong> once to start at 17.00. These labels count beats from the start of the song.</li>
+            <li>Click the graph at the four intersections below. Zero is halfway up. Negative values sit below the middle. Points don’t snap to beats. Drag a point while watching the tick and value below the graph. Close is fine; <strong>−1 tick</strong> and <strong>+1 tick</strong> adjust timing precisely. Select a stray point and click <strong>Delete point</strong>.</li>
+          </ol>
+          <table>
+            <caption>Flute pan · match the ticks exactly and aim close to the pan values by dragging</caption>
+            <thead><tr><th scope="col">Bar</th><th scope="col">Beat label</th><th scope="col">Tick</th><th scope="col">Pan offset</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">5</th><td>17.00</td><td>15360</td><td>0.00</td></tr>
+              <tr><th scope="row">6</th><td>21.00</td><td>19200</td><td>−0.50</td></tr>
+              <tr><th scope="row">7</th><td>25.00</td><td>23040</td><td>+0.50</td></tr>
+              <tr><th scope="row">8</th><td>29.00</td><td>26880</td><td>0.00</td></tr>
+            </tbody>
+          </table>
+          <p>Check for <strong>Pan offset · 4</strong>. Studio holds the first value before bar 5 and the last value from bar 8 onward, so keep both near zero. Between them, the flute glides left, then right, then back to center. The mixer’s pan control stays at its base setting.</p>
+          <figure class="shot">
+            <img src="shots/approved_automation_flute_pan.png" width="1920" height="1080" alt="The Studio automation editor for the Flute track’s Mixer pan offset: a line graph with four points starting at center, dipping toward −0.50, rising toward +0.50 and returning to center, with the lane list on the left showing Pan offset with four points.">
+            <figcaption>The four flute pan points after saving and reopening the project</figcaption>
+          </figure>
+        </section>
+        <section id="mix">
+          <p class="tag">07 / Balance</p>
+          <h2>Mix, save and reopen</h2>
+          <p>Choose <strong>View → Mixer</strong> (<kbd>Ctrl+2</kbd>). Click the numeric volume readout on each strip, replace its value and press <kbd>Enter</kbd>. Use these starting levels in decibels (dB). Leave all pan controls centered, and turn off any lit M (mute) or S (solo) buttons.</p>
+          <table>
+            <caption>Starting mix · adjust after listening</caption>
+            <thead><tr><th scope="col">Strip</th><th scope="col">Enter</th><th scope="col">Listen for</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Pad</th><td>-15</td><td>Chords behind the melody</td></tr>
+              <tr><th scope="row">Bass</th><td>-10</td><td>Distinct low notes under the kick</td></tr>
+              <tr><th scope="row">Flute</th><td>-12</td><td>Clear answers on bars 2 and 4</td></tr>
+              <tr><th scope="row">Drum Rack</th><td>-9</td><td>Snare audible through the chords</td></tr>
+              <tr><th scope="row">Master</th><td>0</td><td>Room below the top of the meter</td></tr>
+            </tbody>
+          </table>
+          <ol>
+            <li>Play all eight bars from the start with <strong>Transport → Loop</strong> unchecked. If a part covers the others, lower it by 2 dB and listen again. If the master clips, lower all four tracks by 3 dB and recheck.</li>
+            <li>Stop. Choose <strong>File → Save</strong> (<kbd>Ctrl+S</kbd>) and wait for <strong>Saved project</strong>. If saving fails, use <strong>File → Save as…</strong> with a fresh name before continuing.</li>
+            <li>Choose <strong>File → Open…</strong> (<kbd>Ctrl+O</kbd>) and open the saved <code>.rizz</code> file. Check the four track names, the arrangement and the four Flute pan points. Listen again from the start. Resolve missing files or silent parts before exporting.</li>
+          </ol>
+          <figure class="shot">
+            <img src="shots/approved_arrangement_mix.png" width="1920" height="1080" alt="The Studio arrange view of the finished Paper Satellites project: Pad, Bass, Flute and Drum Rack tracks with their clips across eight bars above the four-channel mixer, with the Pad fader at −15, Bass at −10, Flute at −12, Drum Rack at −9 and master at 0 dB, and the Forge factory preset browser on the left.">
+            <figcaption>The finished arrangement and starting mix: Pad and Bass duplicated into bars 5–8, one eight-bar flute clip, eight one-bar drum clips</figcaption>
+          </figure>
+        </section>
+        <section id="export">
+          <p class="tag">08 / Delivery</p>
+          <h2>Export the mix and four stems</h2>
+          <p>The mix is the song you share. A stem is one track on its own, including the silence that keeps it in time with the others. Use only Studio’s native devices here. External plugin slots prevent stem export.</p>
+          <figure class="shot">
+            <img src="shots/approved_export_mix_stems_clean.png" width="1920" height="1080" alt="The Studio export page titled Stereo mix and stems: range choices Full song, Loop range and Clip range, format choices 32-bit float, 24-bit PCM and 16-bit PCM, the output reading 48000 Hz stereo at 16 seconds, and the Render WAV, Bounce stems and Mix + stems buttons.">
+            <figcaption>Export overview · shown here with the default 32-bit float format — this lesson selects 24-bit PCM in step 1</figcaption>
+          </figure>
+          <ol>
+            <li>Stop playback and choose <strong>File → Export / output…</strong> (<kbd>Ctrl+8</kbd>). Select <strong>Full song</strong> and <strong>24-bit PCM</strong>. Each stereo WAV should last 16 seconds (768,000 frames at 48 kHz). If the duration looks wrong, check for extra clips after bar 8.</li>
+            <li>Click <strong>Mix + stems</strong>. Choose an existing writable parent folder. Studio creates a new subfolder. If the chooser doesn’t appear, use <strong>Enter path…</strong> for Mix + stems, type the full path of an existing folder and confirm with <strong>Mix + stems</strong>.</li>
+            <li>Wait for the render to finish. Check the reported master peak. If you see <strong>MASTER CLIP</strong>, lower the master level, save and render again. If the master is silent, check mute, solo and the selected range.</li>
+            <li>Click <strong>Show last export</strong>. Look for the five WAV files below. Play the master, then each stem independently. Check that the flute stem keeps its opening silence and the final clap lands with the bass.</li>
+          </ol>
+          <ul>
+            <li><code>Master.wav</code> — stereo song</li>
+            <li><code>01 - Pad.wav</code> — chords</li>
+            <li><code>02 - Bass.wav</code> — low pulse</li>
+            <li><code>03 - Flute.wav</code> — melody</li>
+            <li><code>04 - Drum Rack.wav</code> — complete beat</li>
+          </ul>
+          <p class="listen"><strong>Keep the files in sync.</strong> To remix, line up the starts of the four numbered files. Leave Master.wav out of that playback. Stems include track levels and pan, but bypass groups, returns, master effects and master gain. Keep your project folder too, so you can change the notes later.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer><a href="index.html">← Back to RizzDAW</a><a href="release.html">Upgrade guide</a><a href="#top">Back to top ↑</a></footer>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="description" content="Compare RizzDAW 0.9.0 with upcoming Studio 0.9.2. Learn how to move projects, keep your recordings and roll back safely.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RizzDAW Studio 0.9.2 · Release notes and upgrade guide</title>
+  <link rel="stylesheet" href="preview.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to release notes</a>
+  <header class="wrap bar"><a class="brand" href="index.html">← RizzDAW</a><a href="tutorial.html">Make your first song →</a></header>
+  <main id="main">
+    <section class="wrap">
+      <p class="label">Upcoming release · Studio 0.9.2</p>
+      <h1>From 0.9.0<br>to Studio.</h1>
+      <p class="intro">Write a phrase, hear it through Forge, change the instrument and keep editing the notes. The new Studio interface brings that workflow together with rehearsal loops, drum variations and a single mix-and-stems export.</p>
+      <p><a href="index.html#get">0.9.0 is the current download</a>. Studio 0.9.2 is still in testing. Use the upgrade steps below when it becomes available.</p>
+    </section>
+    <section class="wrap" aria-labelledby="changes">
+      <h2 id="changes">Where your tools moved</h2>
+      <table>
+        <caption>Use the Studio instructions when you open <code>studio.exe</code>.</caption>
+        <thead><tr><th scope="col">Task</th><th scope="col">0.9.0</th><th scope="col">0.9.2 Studio</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Play a sound</th><td>MIDI Studio, sampler and live plugins.</td><td>Preview Forge sounds in Browser. Apply an instrument, edit the tone and reopen the embedded patch with the project.</td></tr>
+          <tr><th scope="row">Write notes</th><td>Open the MIDI clip in the docked Piano Roll and update the timeline part.</td><td>Open MIDI notes with Ctrl+5. Use chord entry, edit groups of notes and copy phrases between clips. Rehearse a selection before extending it.</td></tr>
+          <tr><th scope="row">Build a beat</th><td>Preview a groove in Drums and print parts from Rhythm.</td><td>Open Drums with Ctrl+6. Add a Drum Rack, change individual step velocities and append a variation to the track.</td></tr>
+          <tr><th scope="row">Shape a mix</th><td>Automation lanes and Mix Map were already available.</td><td>Use View → Automation for graphical edits, Devices for processing and Mix Map for groups and sends. Check earlier projects for matching routing and effect state.</td></tr>
+          <tr><th scope="row">Deliver</th><td>Stereo export and command-line range review.</td><td>Use File → Export / output… for a full mix or Mix + stems. Check the range and master peak before sharing.</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section class="wrap split" aria-labelledby="upgrade">
+      <div><h2 id="upgrade">Upgrade a copy first</h2><p>Keep the original project and media together until you’ve heard the new version and checked a full export.</p><a href="index.html#windows">Windows setup and requirements →</a></div>
+      <div><ol>
+        <li>Close the previous version. Back up the whole project folder and any referenced audio outside it. Keep the old application folder.</li>
+        <li>Verify the new ZIP against the published checksum and extract it into a separate folder. Launch <code>studio.exe</code>. Check Settings at a low listening level before recording.</li>
+        <li>Open a working copy. If media is missing, use Relink to locate the original files. Check the start and end of clips, live instrument sounds, drum variations, automation and routing.</li>
+        <li>Use <strong>File → Save as…</strong> with a new name beside the working copy. To move the song with its audio, use <strong>Collect and save…</strong> and check the collected version independently.</li>
+        <li>Close and reopen the saved project. Export to a fresh destination and compare with your previous mix, including the quiet ending.</li>
+      </ol><p><strong>To roll back:</strong> close Studio, launch your previous installation and open the untouched backup. Older versions may not understand new instrument data. Keep new edits separately.</p></div>
+    </section>
+    <section class="wrap split" aria-labelledby="limits">
+      <div><h2 id="limits">Before a session</h2><p>1920×1080 is the suggested minimum workspace. Try a short recording and a short export before a long take.</p></div>
+      <div>
+        <h3>Audio and MIDI</h3><p>Missing hardware can leave playback silent. Reconnect the device, open Settings and retry output. Monitor expression is live only. Overlapping pad releases and pitch bends can increase CPU demand; check callback load and dropouts on your system.</p>
+        <h3>Recovery</h3><p>After an interruption, review the recovery offer. Open the checkpoint and save it under a new name before continuing. Dismissal hides the offer for the session. Autosave does not replace regular backups.</p>
+        <h3>Timing and delivery</h3><p>Check notes at clip edges and listen across transitions after a tempo change. Fixed audio keeps its recorded duration. Use native devices for stems; external plugin slots can block stem export. Choose a new destination when retrying and allow enough free space for every WAV.</p>
+        <h3>Names</h3><p>Automatically assigned titles can follow a new preset. Confirming a track name keeps that title, even when the text is unchanged. Older titles without a recorded origin are preserved.</p>
+        <h3>Forge preset exchange</h3><p>When you apply a portable preset, Studio maps its controls to the track’s rack. The rack uses 32-bit macro values, so an imported sound may differ slightly from a host using higher precision. Existing automation still applies. Keep the original preset and compare the sound before saving.</p>
+        <h3>Drum files and copies</h3><p>Editing drum variations can leave earlier WAVs beside the project. Keep them with your backups. Use <strong>Collect and save…</strong> for a portable copy, reopen it and verify the media. A new filename from Save As may leave the original internal song title in place.</p>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap bar"><a href="index.html">Back to RizzDAW</a><a href="tutorial.html">Paper Satellites · Studio 0.9.2</a></footer>
+</body>
+</html>
