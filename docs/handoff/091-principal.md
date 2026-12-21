@@ -5,17 +5,16 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | Work | Existing implementation → next decision → adoption evidence |
 |---|---|
 | LX-REPLAY-139 | Trace routed graph hashes across save/reopen and varying callback shapes → localize divergent automation and tail samples independently of timing. |
-| LX-LOOPDOUBLE-267 | Translate played attacks by a rehearsal length → exact interval preview and atomic collision refusal on slipped clips. |
-| LX-SPLITRATE-273 | Cross-rate split alignment → compare native offsets and shared PCM seams across 44.1, 48 and 96 kHz. |
+| LX-SPLITFADE-278 | Cross-rate cut with both fades intact → exact sample comparison against single-clock alternatives. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
 | LX-PDC-127 | Measure nested sends and changing latency against isolated impulse plus musical phase witnesses → correct shared compensation → compare offline trim and live transitions. |
 | LX-RESIDENT-128 | Trace cache pins through collection, history and recovery → bound session growth → cold restore of older saves and unchanged imports. |
-| LX-KEYDELAY-269 | Vary upstream detector latency at fixed output latency → trace stale program or key samples through a live swap and check cold fallback. |
+| LX-KEYBYPASS-277 | Replace a key during bypass → trace both delay planes through re-enable and detector recovery against isolated controls. |
 | LX-CUEFADE-274 | Place short audition edge tapers in audible context when there is sufficient lead and post-roll → preserve attack and release transients across a short rehearsal pass. |
 | LX-MIPEDGE-229 | Separate harmonic loss at moving PWM mip thresholds from seam error using a time-varying filtered reference and reversed sweeps. |
 | LX-RETURNCLOCK-230 | Check automation through stopped pre/post sends into a tempo-dependent return. Compare rounded event frames across rates and cuts. |
 | LX-COLLECTREF-231 | Validate shared freeze backing across collected relocation, historical snapshots and stale aliases. Exercise partial missing generations and rollback. |
-| LX-WARPUNDO-272 | Restore original fractional anchors after grouped moves → stale reversal refusal and exact cold PCM without retained prints. |
+| LX-WARPDIR-276 | Reverse mixed explicit/fractional warp geometry → exact double reversal and bounded reconversion. |
 | LX-SPLICE-129 | Trace split, slip, reverse and gain through waveform projection → repair discontinuities → compare sample joins and source hashes. |
 
 Independent evidence: [editor 18/19 at `1b6d6e7f`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7890611958) with chord scene retest at `94cb4c08`; [tail cut and tonal trials 5/5](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7890835602). For two closely spaced partials, linked RMS error was 1.32/0.99 Hz versus 0.00021/0.00022 Hz isolated. Measure the separation boundary before changing synthesis. See the [combined inventory](091-round7-engineering.md).
