@@ -4211,6 +4211,32 @@ fn random_routing_discloses_per_note_reseed() {
 }
 
 #[test]
+fn pattern_summary_exact_ticks_and_mixed_disclosure() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::lfo::lfo_pattern_summary_view;
+    let draft = Draft::new(
+        target(),
+        json!({"version":1,"set":{
+            "lfo1.pattern": {"mode":"reset","steps":[
+                {"length":"1/4","rate":"1/4"},
+                {"length":"1/8D","rate":"1/4"},
+                {"length":"1/16T","rate":"1/4"}
+            ]}
+        }}),
+    )
+    .expect("draft");
+    let view = lfo_pattern_summary_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert_eq!(view.step_count, 3);
+    assert_eq!(view.total_ticks, 1840);
+    assert!(view.mixed_division_kinds);
+    assert!(
+        !lfo_pattern_summary_view(&draft, 2, LogicalRect::default())
+            .expect("view")
+            .present
+    );
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

@@ -5599,3 +5599,102 @@ pub fn lfo_timing_view(
         bounds,
     })
 }
+
+/// Host-neutral rate-pattern step summary for one LFO. Step counts and
+/// division identities are exact — straight, dotted and triplet divisions
+/// keep their canonical names rather than approximate decimal lengths, and
+/// the total length is the exact sum of canonical 960-PPQ ticks.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoPatternSummaryView {
+    pub lfo: usize,
+    pub present: bool,
+    pub continuous: bool,
+    pub step_count: usize,
+    pub total_ticks: i64,
+    pub steps: Vec<String>,
+    pub mixed_division_kinds: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only rate-pattern summary exact across the canonical divisions.
+pub fn lfo_pattern_summary_view(
+    draft: &Draft,
+    lfo: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<LfoPatternSummaryView, String> {
+    let Some(shape) = RatePatternShape::read(draft, lfo) else {
+        return Ok(LfoPatternSummaryView {
+            lfo,
+            present: false,
+            continuous: false,
+            step_count: 0,
+            total_ticks: 0,
+            steps: Vec::new(),
+            mixed_division_kinds: false,
+            text: format!("lfo{lfo} pattern · none"),
+            accessibility_text: format!(
+                "LFO {lfo} has no rate pattern: it runs at its own rate control."
+            ),
+            bounds,
+        });
+    };
+    let step_count = shape.steps.len();
+    let total_ticks: i64 = shape.steps.iter().map(|step| step.length_ticks).sum();
+    let steps: Vec<String> = shape
+        .steps
+        .iter()
+        .map(|step| format!("{}@{}", step.length, step.rate))
+        .collect();
+    // Division kinds: straight divisions end without D/T suffix; dotted end
+    // in D; triplet in T. Mixed kinds are disclosed because the groove is
+    // not a uniform grid.
+    let kind = |division: &str| {
+        if division.ends_with('D') {
+            'D'
+        } else if division.ends_with('T') {
+            'T'
+        } else {
+            'S'
+        }
+    };
+    let first = shape.steps.first().map(|step| kind(&step.length));
+    let mixed_division_kinds = shape
+        .steps
+        .iter()
+        .any(|step| Some(kind(&step.length)) != first);
+    let mode = if shape.continuous {
+        "continuous"
+    } else {
+        "reset"
+    };
+    let mixed = if mixed_division_kinds {
+        " · mixed division kinds"
+    } else {
+        ""
+    };
+    let text =
+        format!("lfo{lfo} pattern · {step_count} steps · {total_ticks} ticks · {mode}{mixed}");
+    let accessibility_text = format!(
+        "LFO {lfo} rate pattern: {step_count} steps totaling exactly {total_ticks} ticks in {mode} mode, divisions {}.{}",
+        steps.join(", "),
+        if mixed_division_kinds {
+            " The steps mix straight, dotted or triplet divisions: the groove is not a uniform grid."
+        } else {
+            ""
+        }
+    );
+    Ok(LfoPatternSummaryView {
+        lfo,
+        present: true,
+        continuous: shape.continuous,
+        step_count,
+        total_ticks,
+        steps,
+        mixed_division_kinds,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

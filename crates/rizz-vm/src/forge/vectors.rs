@@ -13777,6 +13777,93 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for rate-pattern step count and division summary.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PatternCountVectorReport {
+    pub case_count: usize,
+    pub absent_honest: bool,
+    pub step_count_exact: bool,
+    pub total_ticks_exact: bool,
+    pub mixed_kinds_disclosed: bool,
+    pub uniform_not_mixed: bool,
+    pub all_lfos_independent: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate rate-pattern step count and division summary exact across all
+/// four LFOs: exact step counts, exact 960-PPQ total ticks, mixed
+/// straight/dotted/triplet kinds disclosed without approximation, absent
+/// patterns honest.
+pub fn validate_pattern_count_vectors(target: Target) -> Result<PatternCountVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::lfo::lfo_pattern_summary_view;
+    let bounds = LogicalRect::default();
+
+    let draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Absent pattern honest.
+    let absent = lfo_pattern_summary_view(&draft, 1, bounds)?;
+    let absent_honest = !absent.present && absent.step_count == 0 && absent.text.contains("none");
+
+    // A mixed straight/dotted/triplet pattern: 1/4 + 1/8D + 1/16T steps.
+    // Canonical 960 PPQ: 1/4 = 960 ticks, 1/8D = 720 ticks, 1/16T = 160 ticks.
+    let mixed_opening = json!({"version":1,"set":{
+        "lfo1.pattern": {"mode":"reset","steps":[
+            {"length":"1/4","rate":"1/4"},
+            {"length":"1/8D","rate":"1/4"},
+            {"length":"1/16T","rate":"1/4"}
+        ]}
+    }});
+    let mixed = Draft::new(target, mixed_opening)?;
+    let mixed_view = lfo_pattern_summary_view(&mixed, 1, bounds)?;
+    let step_count_exact = mixed_view.step_count == 3;
+    let total_ticks_exact = mixed_view.total_ticks == 960 + 720 + 160;
+    let mixed_kinds_disclosed = mixed_view.mixed_division_kinds
+        && mixed_view.text.contains("mixed division kinds")
+        && mixed_view.steps == vec!["1/4@1/4", "1/8D@1/4", "1/16T@1/4"];
+
+    // Uniform straight pattern is never flagged mixed.
+    let uniform = Draft::new(
+        target,
+        json!({"version":1,"set":{
+            "lfo2.pattern": {"mode":"continuous","steps":[
+                {"length":"1/8","rate":"1/8"},
+                {"length":"1/8","rate":"1/8"}
+            ]}
+        }}),
+    )?;
+    let uniform_view = lfo_pattern_summary_view(&uniform, 2, bounds)?;
+    let uniform_not_mixed = !uniform_view.mixed_division_kinds
+        && uniform_view.continuous
+        && uniform_view.total_ticks == 480 + 480;
+
+    // All four LFOs independent: a pattern on LFO1 never appears on others.
+    let all_lfos_independent = (2..=4usize).all(|lfo| {
+        lfo_pattern_summary_view(&mixed, lfo, bounds)
+            .map(|view| !view.present)
+            .unwrap_or(false)
+    }) && mixed_view.present;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(PatternCountVectorReport {
+        case_count: 7,
+        absent_honest,
+        step_count_exact,
+        total_ticks_exact,
+        mixed_kinds_disclosed,
+        uniform_not_mixed,
+        all_lfos_independent,
+        views_nonmutating,
+        contract: "summarize rate patterns exactly across all four LFOs with exact step counts and 960-PPQ total ticks, straight, dotted and triplet division identities never approximated, mixed kinds disclosed, uniform patterns never misflagged and absent patterns honest",
+        sample_text: mixed_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for random-sourced routing visibility.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RandomRoutingVectorReport {
