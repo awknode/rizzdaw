@@ -21923,6 +21923,59 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "passed": reset_text_trace_passed,
             "max_abs_difference": 0.0
         }));
+
+        let matrix_slot = validate_matrix_slot_occupancy_contract();
+        let matrix_slot_passed = matrix_slot.summary_text_exact
+            && matrix_slot.sixteen_slots_stable_order_exact
+            && matrix_slot.enabled_state_exact
+            && matrix_slot.depth_zero_state_exact
+            && matrix_slot.override_disabled_state_exact
+            && matrix_slot.free_slots_explicit_exact
+            && matrix_slot.exact_depths_exact
+            && matrix_slot.read_only_surface_exact
+            && matrix_slot.viewport_scrollable_exact
+            && matrix_slot.patch_unchanged
+            && matrix_slot.state_bytes_exact
+            && matrix_slot.host_parameter_events_absent
+            && matrix_slot.automation_ids_unchanged_exact;
+        assert!(
+            matrix_slot_passed,
+            "report matrix slot occupancy case failed: {matrix_slot:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "matrix_slot_occupancy_readonly_presentation",
+            "queue_item": "PL-MATRIXSLOT-108",
+            "input_pin": "e04c62b00eae8c38af3e194f7fe69f8fa2569ea7",
+            "consumable_vm_tree": "c477a5e561c5bdd6204cbb59e2978d69ee4c63ec",
+            "input_dependency": "IF-MATRIXSLOT-78 read-only per-slot matrix occupancy presentation",
+            "summary_text_exact": matrix_slot.summary_text_exact,
+            "sixteen_slots_stable_order_exact": matrix_slot.sixteen_slots_stable_order_exact,
+            "enabled_state_exact": matrix_slot.enabled_state_exact,
+            "depth_zero_state_exact": matrix_slot.depth_zero_state_exact,
+            "override_disabled_state_exact": matrix_slot.override_disabled_state_exact,
+            "free_slots_explicit_exact": matrix_slot.free_slots_explicit_exact,
+            "exact_depths_exact": matrix_slot.exact_depths_exact,
+            "read_only_surface_exact": matrix_slot.read_only_surface_exact,
+            "viewport_scrollable_exact": matrix_slot.viewport_scrollable_exact,
+            "patch_unchanged": matrix_slot.patch_unchanged,
+            "state_bytes_exact": matrix_slot.state_bytes_exact,
+            "host_parameter_events_absent": matrix_slot.host_parameter_events_absent,
+            "automation_ids_unchanged_exact": matrix_slot.automation_ids_unchanged_exact,
+            "host_parameter_event_count": matrix_slot.host_parameter_event_count,
+            "painted_slot_order": matrix_slot.painted_slot_order,
+            "summary_text": matrix_slot.summary_text,
+            "fixtures": {
+                "slot_1": "lfo1→filter1.cutoff depth +0.7 enabled",
+                "slot_2": "lfo2→osc1.pos preset +0.6 with matrix.2.depth wire 0.5, effective +0 override-disabled",
+                "slot_5": "key→filter2.cutoff depth +0 depth-zero",
+                "slot_9": "lfo3→osc2.level via velocity depth -0.4 enabled",
+                "free_slots": "3,4,6,7,8,10,11,12,13,14,15,16"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "offline actual native VST3 editor comparison: the shared byte-exact matrix occupancy view is mounted read-only beneath the existing matrix rows, paints all sixteen canonical slots in stable numeric order without renumbering, explicitly distinguishes enabled/depth-zero/override-disabled/free states and exact preset/effective depths, remains reachable through the existing host viewport scrolling, supplies no occupancy hit/focus/mutation surface, leaves patch/session bytes unchanged, emits zero host parameter events and preserves the append-only 14-ID automation table",
+            "passed": matrix_slot_passed,
+            "max_abs_difference": 0.0
+        }));
     }
 
     let duplicate_names = validate_duplicate_utf8_preset_file_identity();
@@ -29575,6 +29628,26 @@ struct KeybedPressureValidation {
     patch_unchanged: bool,
     host_event_count: usize,
     pressure_value: f32,
+}
+
+#[derive(Debug)]
+struct MatrixSlotOccupancyValidation {
+    summary_text_exact: bool,
+    sixteen_slots_stable_order_exact: bool,
+    enabled_state_exact: bool,
+    depth_zero_state_exact: bool,
+    override_disabled_state_exact: bool,
+    free_slots_explicit_exact: bool,
+    exact_depths_exact: bool,
+    read_only_surface_exact: bool,
+    viewport_scrollable_exact: bool,
+    patch_unchanged: bool,
+    state_bytes_exact: bool,
+    host_parameter_events_absent: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    painted_slot_order: Vec<u64>,
+    summary_text: String,
 }
 
 #[derive(Debug)]
@@ -38701,6 +38774,193 @@ fn validate_matrix_inspection_route_contract() -> MatrixInspectionValidation {
             jump_host_event_count,
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn validate_matrix_slot_occupancy_contract() -> MatrixSlotOccupancyValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let session = decode_session_state(&save_state_bytes(&rig.component)).unwrap();
+        let occupancy_patch = serde_json::json!({
+            "version": 1,
+            "set": {
+                "matrix.2.depth": 0.5,
+            },
+            "route": [
+                {"slot": 1, "source": "lfo1", "dest": "filter1.cutoff", "depth": 0.7},
+                {"slot": 2, "source": "lfo2", "dest": "osc1.pos", "depth": 0.6},
+                {"slot": 5, "source": "key", "dest": "filter2.cutoff", "depth": 0.0},
+                {"slot": 9, "source": "lfo3", "via": "velocity", "dest": "osc2.level", "depth": -0.4},
+            ]
+        });
+        let occupancy_state = encode_session_state(
+            &occupancy_patch.to_string(),
+            session.params,
+            session.recipe_state,
+        )
+        .unwrap();
+        assert_eq!(
+            restore_state_bytes(&rig.component, occupancy_state.as_bytes()),
+            kResultOk
+        );
+        let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        click(view.test_matrix_geometry().page_button);
+        view.test_process_visual_timer();
+        rig.recorder.0.borrow_mut().clear();
+        let state_before = save_state_bytes(&rig.component);
+        let opening_geometry = view.test_matrix_geometry();
+
+        let slot_texts = || {
+            view.last_paint_commands()
+                .iter()
+                .filter_map(|command| match command {
+                    native_view::PaintCommand::Text { y, text, .. }
+                        if text.len() >= 3
+                            && text.as_bytes()[0].is_ascii_digit()
+                            && text.as_bytes()[1].is_ascii_digit()
+                            && text.as_bytes()[2] == b' ' =>
+                    {
+                        Some((*y, text.clone()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let entries = slot_texts();
+        let painted_slot_order = entries
+            .iter()
+            .filter_map(|(_, text)| text.get(..2).and_then(|slot| slot.parse::<u64>().ok()))
+            .collect::<Vec<_>>();
+        let summary_text = "4 occupied · 2 enabled · 1 depth-zero · 1 override-disabled · 12 free";
+        let summary_text_exact = view.test_paint_has_text(&format!(
+            "Slot occupancy · {summary_text}"
+        ));
+        let sixteen_slots_stable_order_exact = painted_slot_order == (1..=16).collect::<Vec<_>>();
+        let has_slot_text = |prefix: &str| entries.iter().any(|(_, text)| text == prefix);
+        let enabled_state_exact =
+            has_slot_text("01 lfo1→filter1.cutoff · enabled · eff +0.7 · preset +0.7");
+        let override_disabled_state_exact = has_slot_text(
+            "02 lfo2→osc1.pos · override-disabled · eff +0 · preset +0.6",
+        );
+        let depth_zero_state_exact =
+            has_slot_text("05 key→filter2.cutoff · depth-zero · eff +0 · preset +0");
+        let exact_depths_exact = has_slot_text(
+            "09 lfo3→osc2.level via velocity · enabled · eff -0.4 · preset -0.4",
+        );
+        let free_slots_explicit_exact = [3_u64, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16]
+            .iter()
+            .all(|slot| has_slot_text(&format!("{slot:02} free")));
+        let read_only_surface_exact = opening_geometry.choice_centers.len() == 12
+            && opening_geometry.scalar_centers.len() == 4
+            && opening_geometry.remove_centers.len() == 4
+            && opening_geometry.inspection_jump_centers.len() == 4
+            && opening_geometry.add_center.is_some();
+        let viewport_scrollable_before = opening_geometry.content_height
+            > opening_geometry.viewport_bounds.height;
+        let wheel_point = opening_geometry.viewport_bounds.center();
+        for _ in 0..12 {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: wheel_point.x.round() as i32,
+                y: wheel_point.y.round() as i32,
+                button: 5,
+                state: 0,
+            });
+        }
+        let scrolled_geometry = view.test_matrix_geometry();
+        let viewport_scrollable_exact =
+            viewport_scrollable_before && scrolled_geometry.scroll > 0.;
+        let state_bytes_exact = save_state_bytes(&rig.component) == state_before;
+        let patch_unchanged = rig.plugin.control.lock().unwrap().patch_json == patch_before;
+        let host_parameter_event_count = rig.recorder.0.borrow().len();
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let validation = MatrixSlotOccupancyValidation {
+            summary_text_exact,
+            sixteen_slots_stable_order_exact,
+            enabled_state_exact,
+            depth_zero_state_exact,
+            override_disabled_state_exact,
+            free_slots_explicit_exact,
+            exact_depths_exact,
+            read_only_surface_exact,
+            viewport_scrollable_exact,
+            patch_unchanged,
+            state_bytes_exact,
+            host_parameter_events_absent: host_parameter_event_count == 0,
+            automation_ids_unchanged_exact: PARAM_IDS == exact_automation_ids
+                && edit.getParameterCount() == PARAM_COUNT as i32,
+            host_parameter_event_count,
+            painted_slot_order,
+            summary_text: summary_text.into(),
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_matrix_slot_occupancy_readonly_stable_scrollable_contract() {
+    let validation = validate_matrix_slot_occupancy_contract();
+    assert!(
+        validation.summary_text_exact
+            && validation.sixteen_slots_stable_order_exact
+            && validation.enabled_state_exact
+            && validation.depth_zero_state_exact
+            && validation.override_disabled_state_exact
+            && validation.free_slots_explicit_exact
+            && validation.exact_depths_exact
+            && validation.read_only_surface_exact
+            && validation.viewport_scrollable_exact
+            && validation.patch_unchanged
+            && validation.state_bytes_exact
+            && validation.host_parameter_events_absent
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0
+            && validation.painted_slot_order.len() == 16
+            && validation.summary_text
+                == "4 occupied · 2 enabled · 1 depth-zero · 1 override-disabled · 12 free",
+        "matrix slot occupancy validation failed: {validation:?}"
+    );
 }
 
 #[cfg(target_os = "linux")]

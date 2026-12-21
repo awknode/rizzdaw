@@ -62,7 +62,8 @@ use rizz_vm::forge::{
         MatrixSectionView, matrix_section_required_height, matrix_section_view,
     },
     matrix_inspection::{
-        MatrixRemovalFocusTarget, matrix_destination_inspection_view, matrix_removal_focus_recovery,
+        MatrixRemovalFocusTarget, MatrixSlotEnablement, matrix_destination_inspection_view,
+        matrix_removal_focus_recovery, matrix_slot_occupancy_view,
     },
     modulation::{ModulationTravel, RouteField},
     oscillator::{
@@ -140,6 +141,9 @@ const MATRIX_INSPECTION_ROW_HEIGHT: f32 = 18.;
 const MATRIX_INSPECTION_ROW_PITCH: f32 = 20.;
 const MATRIX_INSPECTION_GROUP_HEIGHT: f32 = 13.;
 const MATRIX_INSPECTION_TITLE_HEIGHT: f32 = 14.;
+const MATRIX_OCCUPANCY_ROW_HEIGHT: f32 = 13.;
+const MATRIX_OCCUPANCY_ROW_PITCH: f32 = 15.;
+const MATRIX_OCCUPANCY_TITLE_HEIGHT: f32 = 14.;
 const VOICE_CONTROL_OFFSET: usize = MATRIX_ADD_CONTROL + 1;
 const VOICE_LOCAL_SURFACE_COUNT: usize = VOICE_LOCAL_KEYS.len();
 const VOICE_CHOICE_LANES: usize = 4;
@@ -1966,6 +1970,7 @@ pub(crate) struct MatrixTestGeometry {
     pub(crate) sync_phase_bounds: LogicalRect,
     pub(crate) viewport_bounds: LogicalRect,
     pub(crate) scroll: f32,
+    pub(crate) content_height: f32,
 }
 
 #[cfg(test)]
@@ -8370,6 +8375,14 @@ impl EditorView {
         );
         *viewport_bounds = viewport;
         let inspection = matrix_destination_inspection_view(draft).ok()?;
+        let occupancy = matrix_slot_occupancy_view(
+            draft,
+            LogicalRect::new(0., 0., geometry.width, geometry.height),
+        );
+        let occupancy_height = VM_MATRIX_SECTION_SPACING
+            + MATRIX_OCCUPANCY_TITLE_HEIGHT
+            + occupancy.slots.len() as f32 * MATRIX_OCCUPANCY_ROW_PITCH
+            + VM_MATRIX_SECTION_SPACING;
         let inspection_entry_count = inspection
             .groups
             .iter()
@@ -8401,7 +8414,8 @@ impl EditorView {
                 MATRIX_SYNC_PHASE_HEIGHT,
             )
         });
-        let matrix_content_height = view.frame.height + ratio_shift + inspection_height;
+        let matrix_content_height =
+            view.frame.height + ratio_shift + occupancy_height + inspection_height;
         let visible_content_height = viewport.height.max(1.);
         let content_height = (matrix_content_height - content_top).max(0.);
         *content_height_out = matrix_content_height;
@@ -8587,8 +8601,78 @@ impl EditorView {
             );
         }
 
+        let mut occupancy_y = view.frame.height + VM_MATRIX_SECTION_SPACING;
+        let occupancy_title = scrolled(LogicalRect::new(
+            0.,
+            occupancy_y,
+            geometry.width,
+            MATRIX_OCCUPANCY_TITLE_HEIGHT,
+        ));
+        push_left_text(
+            commands,
+            &clipped_text(
+                &format!("Slot occupancy · {}", occupancy.text),
+                geometry.width - 8.,
+                7.5,
+            ),
+            LogicalPoint::new(occupancy_title.x + 4., occupancy_title.y + 2.),
+            7.5,
+            0x0072_7f89,
+            scale,
+        );
+        occupancy_y += MATRIX_OCCUPANCY_TITLE_HEIGHT;
+        for slot in &occupancy.slots {
+            let row = scrolled(LogicalRect::new(
+                0.,
+                occupancy_y,
+                geometry.width,
+                MATRIX_OCCUPANCY_ROW_HEIGHT,
+            ));
+            push_logical_fill_rect(commands, row, 0x0014_1a20, scale);
+            let (state_text, color) = match slot.enablement {
+                Some(MatrixSlotEnablement::Enabled) => ("enabled", 0x0075_c7aa),
+                Some(MatrixSlotEnablement::DepthZero) => ("depth-zero", 0x00d8_9f58),
+                Some(MatrixSlotEnablement::OverrideDisabled) => {
+                    ("override-disabled", 0x00d8_9f58)
+                }
+                None => ("free", 0x0055_616b),
+            };
+            let text = if slot.occupied {
+                let source = slot.source.as_deref().unwrap_or_default();
+                let destination = slot.destination.as_deref().unwrap_or_default();
+                let via = slot
+                    .via
+                    .as_deref()
+                    .map(|via| format!(" via {via}"))
+                    .unwrap_or_default();
+                let effective = slot
+                    .effective_depth
+                    .map(|depth| format!("{depth:+}"))
+                    .unwrap_or_else(|| "·".into());
+                let preset = slot
+                    .preset_depth
+                    .map(|depth| format!("{depth:+}"))
+                    .unwrap_or_else(|| "·".into());
+                format!(
+                    "{:02} {source}→{destination}{via} · {state_text} · eff {effective} · preset {preset}",
+                    slot.slot
+                )
+            } else {
+                format!("{:02} free", slot.slot)
+            };
+            push_left_text(
+                commands,
+                &clipped_text(&text, geometry.width - 8., 6.8),
+                LogicalPoint::new(row.x + 4., row.y + 2.),
+                6.8,
+                color,
+                scale,
+            );
+            occupancy_y += MATRIX_OCCUPANCY_ROW_PITCH;
+        }
+
         if inspection.total_route_count > 0 {
-            let mut y = view.frame.height + VM_MATRIX_SECTION_SPACING;
+            let mut y = view.frame.height + occupancy_height;
             push_left_text(
                 commands,
                 &clipped_text(
@@ -14879,6 +14963,7 @@ impl EditorView {
             sync_phase_bounds: state.matrix_sync_phase_bounds,
             viewport_bounds: state.matrix_viewport_bounds,
             scroll: state.matrix_scroll,
+            content_height: state.matrix_content_height,
         }
     }
 

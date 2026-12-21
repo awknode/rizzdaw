@@ -564,3 +564,16 @@ fn changed_route_slots(loaded: &Draft, draft: &Draft) -> Vec<u64> {
         })
         .collect()
 }
+
+pub(crate) fn effective_route_depth(patch: &serde_json::Value, row: &serde_json::Value) -> f64 {
+    let slot = row["slot"].as_u64().unwrap_or(0);
+    let override_key = format!("matrix.{slot}.depth");
+    if let Some(wire) = patch["set"].get(&override_key)
+        && let Some(wire) = wire.as_f64()
+    {
+        // matrix.N.depth wires are normalized over -1..=1, so the physical
+        // effective depth is wire × 2 − 1.
+        return wire * 2. - 1.;
+    }
+    row["depth"].as_f64().unwrap_or(0.)
+}
