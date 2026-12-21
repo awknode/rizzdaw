@@ -193,7 +193,10 @@ closed:
   full manual multi-control editing, interactive keyboard traversal in every
   host and non-X11 Linux platform input remain incomplete. The first Linux X11
   text backend estimates text width because the minimal core-X11 GC rasterizer
-  has no exact font metrics. Real-host keyboard input remains host-dependent:
+  has no exact font metrics; it preserves the single-byte ISO-8859-1 core-font
+  repertoire and substitutes explicit ASCII approximations for other Unicode
+  punctuation rather than providing a full Unicode font stack. Real-host
+  keyboard input remains host-dependent:
   Carla/JUCE keyboard delivery has been inconsistent, so adapter-level keyboard
   coverage must not be represented as complete interactive keyboard validation.
 - Factory-program automation exposure is withdrawn: direct/manual program

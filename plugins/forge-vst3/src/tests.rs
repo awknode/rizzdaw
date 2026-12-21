@@ -24702,7 +24702,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
     let linux_module_override = std::env::var_os("FORGE_VST3_LINUX_MODULE").is_some();
     let report = serde_json::json!({
         "schema_version": 1,
-        "status": "initial_m1_evidence_incomplete_m3",
+        "status": "alpha_candidate_evidence_uninterpreted",
         "source_commit": source_commit,
         "working_tree_dirty": dirty,
         "plugin_version": env!("CARGO_PKG_VERSION"),

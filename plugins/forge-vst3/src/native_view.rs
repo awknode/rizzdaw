@@ -921,6 +921,7 @@ mod windows {
 #[allow(unsafe_code)]
 mod x11 {
     use libloading::Library;
+    use std::borrow::Cow;
     #[cfg(test)]
     use std::cell::RefCell;
     use std::ffi::{c_char, c_int, c_short, c_uint, c_ulong, c_ushort, c_void};
@@ -1232,6 +1233,32 @@ mod x11 {
         [width, height]
             .into_iter()
             .all(|value| (1..=65535).contains(&value))
+    }
+
+    // XDrawString consumes bytes in the core font encoding, not UTF-8. The
+    // stock core fonts encountered in hosts use ISO-8859-1 for these bytes;
+    // preserve that repertoire and use explicit ASCII replacements outside it.
+    fn x11_text_bytes(text: &str) -> Cow<'_, [u8]> {
+        if text.is_ascii() {
+            return Cow::Borrowed(text.as_bytes());
+        }
+        let mut bytes = Vec::with_capacity(text.len());
+        for character in text.chars() {
+            match character {
+                '→' => bytes.extend_from_slice(b"->"),
+                '←' => bytes.extend_from_slice(b"<-"),
+                '↔' => bytes.extend_from_slice(b"<->"),
+                '–' | '—' | '−' => bytes.push(b'-'),
+                '…' => bytes.extend_from_slice(b"..."),
+                '∞' => bytes.extend_from_slice(b"inf"),
+                '≈' => bytes.push(b'~'),
+                '♭' => bytes.push(b'b'),
+                '♯' => bytes.push(b'#'),
+                character if u32::from(character) <= 0xff => bytes.push(character as u8),
+                _ => bytes.push(b'?'),
+            }
+        }
+        Cow::Owned(bytes)
     }
 
     #[cfg(test)]
@@ -1684,7 +1711,7 @@ mod x11 {
                             ..
                         } => {
                             (x.set_foreground)(self.display, self.gc, c_ulong::from(*color));
-                            let bytes = text.as_bytes();
+                            let bytes = x11_text_bytes(text);
                             let len = bytes.len().min(i32::MAX as usize) as c_int;
                             (x.draw_string)(
                                 self.display,
@@ -1802,6 +1829,20 @@ mod x11 {
                 }
                 (x.close_display)(self.display);
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::x11_text_bytes;
+
+        #[test]
+        fn x11_text_bytes_use_legacy_encoding_not_utf8_mojibake() {
+            assert_eq!(x11_text_bytes("plain ASCII").as_ref(), b"plain ASCII");
+            assert_eq!(
+                x11_text_bytes("A · B ±36 × 2 → — Résonance Ø — … −∞ ≈ ♭ ♯").as_ref(),
+                b"A \xB7 B \xB136 \xD7 2 -> - R\xE9sonance \xD8 - ... -inf ~ b #"
+            );
         }
     }
 }

@@ -565,7 +565,9 @@ Known alpha limitations:
   commercial-host matrix is not complete.
 - No CLAP, AU, standalone application, installer, code signing or notarization.
 - X11 editor evidence is Linux X11 specific; Wayland-native behavior depends
-  on the host's X11 compatibility path.
+  on the host's X11 compatibility path. The core-X11 text backend preserves
+  ISO-8859-1 text and substitutes ASCII approximations for other Unicode
+  punctuation; it is not a full Unicode font stack.
 - Package assembly and validator success are evidence only for the exact module
   hashes in manifest.json, not for modified or copied binaries.
 
