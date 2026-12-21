@@ -5,12 +5,13 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | Work | Existing implementation → next decision → adoption evidence |
 |---|---|
 | LX-REPLAY-139 | Trace routed graph hashes across save/reopen and varying callback shapes → localize divergent automation and tail samples independently of timing. |
-| LX-LOOPBACK-283 | Earlier rehearsal pass → exact reverse translation across slips and stationary sustains. |
+| LX-LOOPSHIFT-288 | Translate rehearsal range by its exact stored tick span → preserve transport, disabled state, placement and history. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
 | LX-PDC-127 | Measure nested sends and changing latency against isolated impulse plus musical phase witnesses → correct shared compensation → compare offline trim and live transitions. |
 | LX-RESIDENT-128 | Trace cache pins through collection, history and recovery → bound session growth → cold restore of older saves and unchanged imports. |
-| LX-KEYREORDER-282 | Exchange display order with active compensation → compare uninterrupted controls and stale identities in both orientations. |
-| LX-CUEEDGE-281 | Nonzero short context at both edges → compensated device PCM and replay through a final partial callback. |
+| LX-KEYFAN-290 | Shared key, two independently compensated detectors → local replacement without interrupting the sibling. |
+| LX-CUEPICKUP-287 | Fractional pickup clipped at project origin → callback PCM and effective-margin replay identity. |
+| LX-WARPCANCEL-289 | Cancellable validation on long converted and stretched planes → no partial prints retained, immediate retry. |
 | LX-MIPEDGE-229 | Separate harmonic loss at moving PWM mip thresholds from seam error using a time-varying filtered reference and reversed sweeps. |
 | LX-SENDPDC-285 | Move latency upstream on one parallel branch → compare source and destination clocks, dry tap and both wet envelopes. |
 | LX-COLLECTREF-231 | Validate shared freeze backing across collected relocation, historical snapshots and stale aliases. Exercise partial missing generations and rollback. |
