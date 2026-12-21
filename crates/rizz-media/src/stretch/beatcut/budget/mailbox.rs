@@ -11,6 +11,15 @@ enum Edit {
     Pitch(i16),
     Direction(bool),
     Restore(Arc<Layout>),
+    Split {
+        index: usize,
+        expected: Slice,
+        at: Anchor,
+    },
+    Join {
+        index: usize,
+        expected: [Slice; 2],
+    },
     Drag {
         index: usize,
         changes: Box<[(Anchor, Anchor)]>,
@@ -48,13 +57,20 @@ impl Layout {
         }
         let mut next = Revision::new(phrase);
         next.refresh_edges()?;
-        for (i, (prior, restored)) in base.phrase.slices.iter().zip(&self.slices).enumerate() {
-            // An incoming fractional boundary belongs to the preceding
-            // slice. Equality of this slice alone cannot authorize reuse.
-            if prior == restored
-                && (i == 0 || base.phrase.slices[i - 1].fraction == self.slices[i - 1].fraction)
+        // A split or join shifts every subsequent ordinal. Ordered output
+        // starts identify candidates, but the incoming fractional boundary
+        // lives on the preceding slice and must independently match.
+        let prior = &base.phrase.slices;
+        let mut old = 0;
+        for (i, restored) in self.slices.iter().enumerate() {
+            while old < prior.len() && prior[old].out.start < restored.out.start {
+                old += 1;
+            }
+            let incoming =
+                |slices: &[Slice], at: usize| at.checked_sub(1).and_then(|j| slices[j].fraction);
+            if prior.get(old) == Some(restored) && incoming(prior, old) == incoming(&self.slices, i)
             {
-                next.prints[i].clone_from(&base.prints[i]);
+                next.prints[i].clone_from(&base.prints[old]);
             }
         }
         next.finish_while(base, limit, proceed)
@@ -297,6 +313,19 @@ impl<'a> Work<'a> {
                 Edit::Pitch(cents) => base.repitch_while(cents, limit, &mut proceed),
                 Edit::Direction(reverse) => base.direction_while(reverse, limit, &mut proceed),
                 Edit::Restore(layout) => layout.restore(&base, limit, &mut proceed),
+                Edit::Split {
+                    index,
+                    expected,
+                    at,
+                } => base
+                    .split(index, &expected, at)
+                    .and_then(|next| next.finish_while(&base, limit, &mut proceed)),
+                Edit::Join {
+                    index,
+                    expected: [left, right],
+                } => base
+                    .join(index, [&left, &right])
+                    .and_then(|next| next.finish_while(&base, limit, &mut proceed)),
                 Edit::Drag {
                     index,
                     changes,
@@ -337,6 +366,117 @@ fn layout(input: &DecodedBuffer) -> Phrase<'_> {
 
 fn drag(out: usize) -> Edit {
     Edit::drag(0, &[(FROM, Anchor { file: 4100, out })], None).unwrap()
+}
+
+#[test]
+fn beatcut_mailbox_structure_reuses_shifted_prints_at_the_exact_budget() {
+    let l: Vec<_> = (0..4671)
+        .map(|i| (i * 83 % 257) as f32 / 256. - 0.5)
+        .collect();
+    let r = l.iter().rev().copied().collect();
+    let source = DecodedBuffer::new(vec![l, r], 44_100).unwrap();
+    for reverse in [false, true] {
+        let settings = Transform {
+            semitones: -12,
+            reverse,
+            markers: [200, 500, 800]
+                .map(|source| Marker {
+                    source,
+                    destination: source,
+                })
+                .into(),
+            ..Default::default()
+        };
+        let mut owner =
+            Mailbox::prepare_while(&source, 37..5038, 6000, &settings, 300_000, &mut |_| true)
+                .unwrap();
+        let original = owner.current.phrase.slices.clone();
+        let first = owner.cursor.clone();
+        let unchanged =
+            [0, 2, 3].map(|i| Arc::downgrade(owner.current.prints[i].as_ref().unwrap()));
+        let replaced = Arc::downgrade(owner.current.prints[1].as_ref().unwrap());
+        let split = || Edit::Split {
+            index: 1,
+            expected: original[1].clone(),
+            at: Anchor {
+                file: if reverse { 3163 } else { 1912 },
+                out: 2173,
+            },
+        };
+        // Stereo: (10002 converted + 6000 published + 1800 replaced) * 8.
+        assert_eq!(owner.current.retained_bytes(), 128_016);
+        owner.limit = 142_415;
+        assert!(owner.request(&first, split()));
+        let refused = owner
+            .take()
+            .unwrap()
+            .run(|_| panic!("unaffordable split rendered"));
+        assert_eq!(owner.publish(refused), Err(OVER));
+        assert!(owner.inverse.is_none());
+        owner.limit += 1;
+        assert!(owner.request(&first, split()));
+        for step in 0..6 {
+            let divided = step % 2 == 0;
+            let mut prints = Vec::new();
+            let ready = owner.take().unwrap().run(|stage| match stage {
+                Stage::Slice(i) => prints.push(i),
+                Stage::Align(_) | Stage::Finish => {}
+                _ => panic!("structural edit re-read or converted the source"),
+            });
+            owner.publish(ready).unwrap();
+            assert_eq!(prints, if divided { vec![1, 2] } else { vec![1] });
+            assert_eq!(owner.current.retained_bytes(), 128_016);
+            assert_eq!(replaced.strong_count(), 0);
+            let indices = if divided { [0, 3, 4] } else { [0, 2, 3] };
+            for (id, i) in unchanged.iter().zip(indices) {
+                assert!(id.ptr_eq(&Arc::downgrade(owner.current.prints[i].as_ref().unwrap())));
+            }
+            let slices = &owner.current.phrase.slices;
+            if divided {
+                assert_eq!(slices[1].fraction, None);
+                assert_eq!(slices[2].fraction, Some(500));
+                assert_eq!(
+                    owner.current.phrase.pitched.as_ref().unwrap().edges[3],
+                    5001
+                );
+            } else {
+                assert_eq!(*slices, original);
+            }
+            for (i, print) in owner.current.prints.iter().enumerate() {
+                assert_eq!(
+                    &**print.as_ref().unwrap(),
+                    owner.current.phrase.render(i).unwrap().as_slice()
+                );
+            }
+            if step == 5 {
+                break;
+            }
+            let cursor = owner.cursor.clone();
+            let inverse = owner.inverse.clone().unwrap();
+            if step == 2 {
+                let expected = [slices[1].clone(), slices[2].clone()];
+                let mut stale = expected.clone();
+                stale[1].fraction = None;
+                assert!(owner.request(
+                    &cursor,
+                    Edit::Join {
+                        index: 1,
+                        expected: stale
+                    }
+                ));
+                let refused = owner
+                    .take()
+                    .unwrap()
+                    .run(|_| panic!("stale neighbors rendered"));
+                assert_eq!(owner.publish(refused), Err("Warp neighbors changed"));
+                assert!(Arc::ptr_eq(&inverse, owner.inverse.as_ref().unwrap()));
+                assert!(owner.request(&cursor, Edit::Join { index: 1, expected }));
+            } else {
+                assert!(!owner.request(&first, split()));
+                assert!(owner.request(&cursor, Edit::Restore(inverse)));
+            }
+        }
+    }
 }
 
 #[test]
