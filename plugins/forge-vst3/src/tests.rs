@@ -294,6 +294,8 @@ fn recording_editor(plugin: &ComWrapper<Plugin>) -> ComWrapper<editor::EditorVie
         plugin.host_tempo_revision.clone(),
         plugin.output_peak_meter.clone(),
         plugin.output_peak_revision.clone(),
+        plugin.state_diagnostic.clone(),
+        plugin.state_diagnostic_revision.clone(),
         plugin.audition_router.clone(),
     ));
     if let Some(ptr) = view.to_com_ptr::<IPlugView>() {
@@ -23337,6 +23339,54 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let state_diagnostic = validate_state_diagnostic_contract();
+        assert!(
+            state_diagnostic.initial_clean_exact
+                && state_diagnostic.rejected_state_visible_exact
+                && state_diagnostic.missing_recipe_visible_exact
+                && state_diagnostic.successful_restore_clears_exact
+                && state_diagnostic.rejection_nonmutating_exact
+                && state_diagnostic.last_valid_sound_bit_exact
+                && state_diagnostic.state_round_trip_exact
+                && state_diagnostic.automation_ids_unchanged_exact
+                && state_diagnostic.host_parameter_event_count == 0,
+            "report state diagnostic case failed: {state_diagnostic:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "rejected_state_missing_recipe_editor_diagnostic_host_contract",
+            "queue_item": "PL-DIAG-77",
+            "input_f_pin": "c4399b3f339c0f1afb3e3800f036c222e4f2f160",
+            "input_e_pin": "c284c6bf10e59226d66a2072e2a32a941cca919e",
+            "shared_consumption": "adapter-local state diagnostic presentation over existing canonical decode/restore rejection paths; no new Interface pin or reference UI tree was consumed",
+            "initial_clean_exact": state_diagnostic.initial_clean_exact,
+            "rejected_state_visible_exact": state_diagnostic.rejected_state_visible_exact,
+            "missing_recipe_visible_exact": state_diagnostic.missing_recipe_visible_exact,
+            "successful_restore_clears_exact": state_diagnostic.successful_restore_clears_exact,
+            "rejection_nonmutating_exact": state_diagnostic.rejection_nonmutating_exact,
+            "last_valid_sound_bit_exact": state_diagnostic.last_valid_sound_bit_exact,
+            "state_round_trip_exact": state_diagnostic.state_round_trip_exact,
+            "automation_ids_unchanged_exact": state_diagnostic.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": state_diagnostic.host_parameter_event_count,
+            "fixtures": {
+                "rejected_state": "malformed host session bytes while the wide editor is open",
+                "missing_recipe": "legacy portable state whose embedded patch references osc1.table `No Such Recipe`",
+                "sound": "the rejected instance and an untouched peer render the same first stereo note-on block bit-exactly",
+                "clear": "the previously saved valid host state restores successfully and clears the diagnostic"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the VST3 editor header surfaces malformed/rejected host state as `Session state rejected · last valid sound preserved`, replaces that diagnostic with `Missing recipe No Such Recipe · last valid sound preserved` when canonical render preparation rejects an embedded missing oscillator recipe, repaints open editors through a control/UI-only diagnostic revision without touching audio state, preserves the last valid patch and bit-exact rendered sound, clears the diagnostic after a successful valid state restore, and emits no host parameter gesture or automation-ID change",
+            "passed": state_diagnostic.initial_clean_exact
+                && state_diagnostic.rejected_state_visible_exact
+                && state_diagnostic.missing_recipe_visible_exact
+                && state_diagnostic.successful_restore_clears_exact
+                && state_diagnostic.rejection_nonmutating_exact
+                && state_diagnostic.last_valid_sound_bit_exact
+                && state_diagnostic.state_round_trip_exact
+                && state_diagnostic.automation_ids_unchanged_exact
+                && state_diagnostic.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let collapsed_focus = validate_collapsed_focus_contract();
         assert!(
             collapsed_focus.shared_focus_vector_exact
@@ -29061,6 +29111,19 @@ struct FilterCutoffTraversalValidation {
 }
 
 #[derive(Debug)]
+struct StateDiagnosticValidation {
+    initial_clean_exact: bool,
+    rejected_state_visible_exact: bool,
+    missing_recipe_visible_exact: bool,
+    successful_restore_clears_exact: bool,
+    rejection_nonmutating_exact: bool,
+    last_valid_sound_bit_exact: bool,
+    state_round_trip_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+}
+
+#[derive(Debug)]
 struct OutputPeakValidation {
     shared_peak_vector_exact: bool,
     initial_unavailable_exact: bool,
@@ -34569,6 +34632,153 @@ fn validate_filter_cutoff_traversal_contract() -> FilterCutoffTraversalValidatio
 #[cfg(not(target_os = "linux"))]
 fn validate_filter_cutoff_traversal_contract() -> FilterCutoffTraversalValidation {
     unreachable!("native filter cutoff traversal validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+fn validate_state_diagnostic_contract() -> StateDiagnosticValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(64);
+        let reference = plugin_rig(64);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let reference_edit = reference
+            .plugin
+            .to_com_ptr::<IEditController>()
+            .unwrap();
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER1_CUTOFF, 0.25),
+            kResultOk
+        );
+        assert_eq!(
+            reference_edit.setParamNormalized(ID_FILTER1_CUTOFF, 0.25),
+            kResultOk
+        );
+        let valid_state = save_state_bytes(&rig.component);
+        let opening_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        view.test_process_visual_timer();
+        let initial_clean_exact = !view.test_paint_has_text("Session state rejected")
+            && !view.test_paint_has_text("last valid sound preserved");
+        rig.recorder.0.borrow_mut().clear();
+
+        assert_eq!(
+            restore_state_bytes(&rig.component, b"not json"),
+            kResultFalse
+        );
+        view.test_process_visual_timer();
+        let rejected_state_visible_exact = view.test_paint_has_text("Session state rejected")
+            && view.test_paint_has_text("last valid sound preserved");
+
+        let mut missing_patch_value: serde_json::Value =
+            serde_json::from_str(&opening_patch).unwrap();
+        missing_patch_value["set"]["osc1.table"] = serde_json::json!("No Such Recipe");
+        let missing_patch = missing_patch_value.to_string();
+        let missing_params = patch_parameters(&missing_patch);
+        let missing_state = encode_session_state(
+            &missing_patch,
+            missing_params,
+            RecipeStateClass::Legacy,
+        )
+        .unwrap()
+        .into_bytes();
+        assert_eq!(
+            restore_state_bytes(&rig.component, &missing_state),
+            kResultFalse
+        );
+        view.test_process_visual_timer();
+        let missing_recipe_visible_exact = view.test_paint_has_text("Missing recipe No Such Recipe")
+            && view.test_paint_has_text("last valid sound preserved")
+            && !view.test_paint_has_text("Session state rejected");
+
+        let rejection_nonmutating_exact = rig.plugin.control.lock().unwrap().patch_json
+            == opening_patch
+            && edit.getParamNormalized(ID_FILTER1_CUTOFF).to_bits() == 0.25f64.to_bits();
+        let rendered = rig.render_note_bits();
+        let expected = reference.render_note_bits();
+        let last_valid_sound_bit_exact = rendered == expected;
+
+        assert_eq!(
+            restore_state_bytes(&rig.component, &valid_state),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let successful_restore_clears_exact = !view.test_paint_has_text("Session state rejected")
+            && !view.test_paint_has_text("Missing recipe No Such Recipe")
+            && !view.test_paint_has_text("last valid sound preserved");
+        let state_round_trip_exact = save_state_bytes(&rig.component) == valid_state;
+
+        let events = rig.recorder.0.borrow().clone();
+        let host_parameter_event_count = events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_unchanged_exact =
+            PARAM_IDS == exact_automation_ids && edit.getParameterCount() == PARAM_COUNT as i32;
+        let validation = StateDiagnosticValidation {
+            initial_clean_exact,
+            rejected_state_visible_exact,
+            missing_recipe_visible_exact,
+            successful_restore_clears_exact,
+            rejection_nonmutating_exact,
+            last_valid_sound_bit_exact,
+            state_round_trip_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        reference.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_state_diagnostic_contract() -> StateDiagnosticValidation {
+    unreachable!("native state diagnostic validation is Linux-only")
+}
+
+#[test]
+fn rejected_state_and_missing_recipe_surface_in_editor_while_preserving_sound() {
+    let validation = validate_state_diagnostic_contract();
+    assert!(
+        validation.initial_clean_exact
+            && validation.rejected_state_visible_exact
+            && validation.missing_recipe_visible_exact
+            && validation.successful_restore_clears_exact
+            && validation.rejection_nonmutating_exact
+            && validation.last_valid_sound_bit_exact
+            && validation.state_round_trip_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "state diagnostic validation failed: {validation:?}"
+    );
 }
 
 #[cfg(target_os = "linux")]

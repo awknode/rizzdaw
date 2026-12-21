@@ -194,6 +194,11 @@ struct Plugin {
     output_peak_feed: OutputPeakFeed,
     output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
     output_peak_revision: Arc<AtomicU64>,
+    // Control/UI-only host-state diagnostic. Audio never reads or writes it;
+    // the revision lets open editors repaint after a rejected host state even
+    // though that rejection correctly performs no structural mutation.
+    state_diagnostic: Arc<Mutex<Option<String>>>,
+    state_diagnostic_revision: Arc<AtomicU64>,
     // Host-neutral audio-owned generation exchange. VST3 host process calls
     // are serialized; control hands off fully prepared replacements only.
     exchange: Arc<GenerationExchange>,
@@ -885,6 +890,8 @@ impl Plugin {
         let output_peak_feed = OutputPeakFeed::new();
         let output_peak_meter = Arc::new(Mutex::new(OutputPeakMeter::default()));
         let output_peak_revision = Arc::new(AtomicU64::new(0));
+        let state_diagnostic = Arc::new(Mutex::new(None));
+        let state_diagnostic_revision = Arc::new(AtomicU64::new(0));
         let program_request = Arc::new(AtomicU64::new(0));
         let program_shutdown = Arc::new(AtomicBool::new(false));
         #[cfg(test)]
@@ -941,6 +948,8 @@ impl Plugin {
             output_peak_feed,
             output_peak_meter,
             output_peak_revision,
+            state_diagnostic,
+            state_diagnostic_revision,
             exchange,
             structural,
             program_request,

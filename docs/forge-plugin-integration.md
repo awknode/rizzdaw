@@ -1205,7 +1205,10 @@ Not complete; these remain release blockers or later-milestone items:
   current catalogs before publication, but no owner-approved migration exists
   for a future changed recipe revision. Such a revision requires an explicit
   semantic migration/classification decision before exact restoration can be
-  claimed across it;
+  claimed across it. Rejected state and catalog-missing embedded oscillator
+  recipes surface in the VST3 editor header while the last valid sound is
+  preserved; the control/UI-only diagnostic clears after a successful valid
+  state restore and never emits host parameter gestures;
 - the Windows x64 GNU cross-build compiles and is staged, but no Windows host
   has loaded or executed it; MSVC build, signing, performance measurement and
   target-machine performance measurement and final release approval are not

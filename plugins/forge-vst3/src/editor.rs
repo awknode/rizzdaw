@@ -766,6 +766,7 @@ struct EditorViewState {
     output_page_bounds: LogicalRect,
     output_peak_reset_bounds: LogicalRect,
     output_peak_revision: u64,
+    state_diagnostic_revision: u64,
     peak_reset_key_consumed: Option<ConsumedKey>,
     audition_page_bounds: LogicalRect,
     audition_touch: AuditionTouch,
@@ -939,6 +940,8 @@ pub(crate) struct EditorView {
     host_tempo_revision: Arc<AtomicU64>,
     output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
     output_peak_revision: Arc<AtomicU64>,
+    state_diagnostic: Arc<Mutex<Option<String>>>,
+    state_diagnostic_revision: Arc<AtomicU64>,
     audition_router: Arc<AuditionRouter>,
     ui_thread: ThreadId,
     state: Mutex<EditorViewState>,
@@ -972,6 +975,7 @@ struct PaintedVisualScene {
     output_page_bounds: LogicalRect,
     output_peak_reset_bounds: LogicalRect,
     output_peak_revision: u64,
+    state_diagnostic_revision: u64,
     host_tempo_revision: u64,
     audition_page_bounds: LogicalRect,
     audition_bounds: [LogicalRect; AUDITION_SURFACE_COUNT],
@@ -1867,6 +1871,8 @@ impl EditorView {
         host_tempo_revision: Arc<AtomicU64>,
         output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
         output_peak_revision: Arc<AtomicU64>,
+        state_diagnostic: Arc<Mutex<Option<String>>>,
+        state_diagnostic_revision: Arc<AtomicU64>,
         audition_router: Arc<AuditionRouter>,
     ) -> Self {
         Self {
@@ -1878,6 +1884,8 @@ impl EditorView {
             host_tempo_revision,
             output_peak_meter,
             output_peak_revision,
+            state_diagnostic,
+            state_diagnostic_revision,
             audition_router,
             ui_thread: std::thread::current().id(),
             state: Mutex::new(EditorViewState {
@@ -1929,6 +1937,7 @@ impl EditorView {
                 output_page_bounds: LogicalRect::new(0., 0., 0., 0.),
                 output_peak_reset_bounds: LogicalRect::new(0., 0., 0., 0.),
                 output_peak_revision: 0,
+                state_diagnostic_revision: 0,
                 peak_reset_key_consumed: None,
                 audition_page_bounds: LogicalRect::new(0., 0., 0., 0.),
                 audition_touch: AuditionTouch::default(),
@@ -9248,8 +9257,10 @@ impl EditorView {
         // leaves the scene intentionally stale and the next timer repaints it;
         // the opposite order could acknowledge a newer revision with older pixels.
         let output_peak_revision = self.output_peak_revision.load(SeqCst);
+        let state_diagnostic_revision = self.state_diagnostic_revision.load(SeqCst);
         let host_tempo_revision = self.host_tempo_revision.load(SeqCst);
         let output_peak_meter = *self.output_peak_meter.lock().unwrap();
+        let state_diagnostic = self.state_diagnostic.lock().unwrap().clone();
         let (
             snapshots,
             session,
@@ -9672,7 +9683,21 @@ impl EditorView {
             174.
         };
         let factory_fits = factory_x + factory_width + 8. <= header_status_right;
-        if factory_fits {
+        let diagnostic_visible = state_diagnostic.is_some();
+        if let Some(diagnostic) = state_diagnostic.as_deref() {
+            let diagnostic_width = header_status_right - factory_x - 8.;
+            if diagnostic_width > 0. {
+                push_left_text(
+                    &mut commands,
+                    &clipped_text(diagnostic, diagnostic_width, 9.),
+                    LogicalPoint::new(factory_x, 8.),
+                    9.,
+                    0x00e0_6155,
+                    scale,
+                );
+            }
+        }
+        if !diagnostic_visible && factory_fits {
             push_left_text(
                 &mut commands,
                 factory_modification.visual_caption(),
@@ -9684,7 +9709,10 @@ impl EditorView {
         }
         let edit_status_x = factory_x + factory_width + 12.;
         let edit_status_width = edit_state.visual_caption().len() as f32 * 6.;
-        if factory_fits && edit_status_x + edit_status_width + 8. <= header_status_right {
+        if !diagnostic_visible
+            && factory_fits
+            && edit_status_x + edit_status_width + 8. <= header_status_right
+        {
             push_left_text(
                 &mut commands,
                 edit_state.visual_caption(),
@@ -10760,6 +10788,7 @@ impl EditorView {
             output_page_bounds,
             output_peak_reset_bounds,
             output_peak_revision,
+            state_diagnostic_revision,
             host_tempo_revision,
             audition_page_bounds,
             audition_bounds,
@@ -10981,6 +11010,7 @@ impl EditorView {
         state.output_page_bounds = scene.output_page_bounds;
         state.output_peak_reset_bounds = scene.output_peak_reset_bounds;
         state.output_peak_revision = scene.output_peak_revision;
+        state.state_diagnostic_revision = scene.state_diagnostic_revision;
         state.audition_page_bounds = scene.audition_page_bounds;
         state.audition_bounds = scene.audition_bounds;
         state.keybed_control_bounds = scene.keybed_control_bounds;
@@ -11200,10 +11230,12 @@ impl EditorView {
             scalar.structural_sequence()
         };
         let output_peak_revision = self.output_peak_revision.load(SeqCst);
+        let state_diagnostic_revision = self.state_diagnostic_revision.load(SeqCst);
         let host_tempo_revision = self.host_tempo_revision.load(SeqCst);
         let refresh = {
             let state = self.state.lock().unwrap();
             state.output_peak_revision != output_peak_revision
+                || state.state_diagnostic_revision != state_diagnostic_revision
                 || state.last_visual_host_tempo_revision != host_tempo_revision
                 || state.last_visual_structural_sequence != structural_sequence
                 || visual_states

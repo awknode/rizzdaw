@@ -832,6 +832,16 @@ then notifies the host once with `restartComponent(kParamValuesChanged)`; it
 must not emit `performEdit` for every affected parameter. Session state remains
 self-contained patch JSON plus the exact stable host parameter values.
 
+Rejected host state never partially replaces the live patch. The adapter keeps
+a control/UI-thread diagnostic revision outside the audio path; an open editor
+repaints its header with `Session state rejected · last valid sound preserved`
+for malformed, unreadable, oversize, mismatched or otherwise rejected state.
+When canonical render preparation rejects an embedded oscillator recipe that is
+absent from the catalog, the diagnostic names it as `Missing recipe <name>`
+followed by `last valid sound preserved`. The diagnostic is presentation-only,
+emits no host parameter gesture, preserves the last valid sound, and clears
+after a successful valid state restore.
+
 ## Embedding contract
 
 The plugin owns `IPlugView` implementation and host window integration. The

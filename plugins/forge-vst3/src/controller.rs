@@ -1,6 +1,35 @@
 use super::*;
 
+fn missing_recipe_name(patch: &str) -> Option<String> {
+    let references = rizz_engine::forge_patch::table_references(patch).ok()?;
+    references
+        .into_iter()
+        .find(|name| rizz_dsp::forge::recipes::find(name).is_none())
+}
+
+fn rejected_patch_diagnostic(patch: &str) -> String {
+    if let Some(name) = missing_recipe_name(patch) {
+        format!("Missing recipe {name} · last valid sound preserved")
+    } else {
+        "Patch rejected · last valid sound preserved".into()
+    }
+}
+
+fn rejected_state_diagnostic(bytes: &[u8]) -> String {
+    if let Ok(state) = serde_json::from_slice::<serde_json::Value>(bytes)
+        && let Some(patch) = state.get("patch").and_then(|patch| patch.as_str())
+    {
+        return rejected_patch_diagnostic(patch);
+    }
+    "Session state rejected · last valid sound preserved".into()
+}
+
 impl Plugin {
+    fn set_state_diagnostic(&self, diagnostic: Option<String>) {
+        *self.state_diagnostic.lock().unwrap() = diagnostic;
+        self.state_diagnostic_revision.fetch_add(1, SeqCst);
+    }
+
     fn replace_patch_classified(
         &self,
         patch: String,
@@ -63,6 +92,9 @@ impl Plugin {
                 if size == 0 {
                     break;
                 }
+                self.set_state_diagnostic(Some(
+                    "Session state rejected · last valid sound preserved".into(),
+                ));
                 return kResultFalse;
             }
             if size <= 0 {
@@ -70,17 +102,27 @@ impl Plugin {
             }
             bytes.extend_from_slice(&chunk[..size as usize]);
             if bytes.len() > 192 * 1024 {
+                self.set_state_diagnostic(Some(
+                    "Session state rejected · last valid sound preserved".into(),
+                ));
                 return kResultFalse;
             }
         }
         let Ok(session) = decode_session_state(&bytes) else {
+            self.set_state_diagnostic(Some(rejected_state_diagnostic(&bytes)));
             return kResultFalse;
         };
         // replace_patch validates and prepares through the canonical binder
         // before changing any live state.
-        if self.replace_patch_classified(session.patch_json, session.params, session.recipe_state) {
+        if self.replace_patch_classified(
+            session.patch_json.clone(),
+            session.params,
+            session.recipe_state,
+        ) {
+            self.set_state_diagnostic(None);
             kResultOk
         } else {
+            self.set_state_diagnostic(Some(rejected_patch_diagnostic(&session.patch_json)));
             kResultFalse
         }
     }
@@ -443,6 +485,8 @@ impl IEditControllerTrait for Plugin {
             self.host_tempo_revision.clone(),
             self.output_peak_meter.clone(),
             self.output_peak_revision.clone(),
+            self.state_diagnostic.clone(),
+            self.state_diagnostic_revision.clone(),
             self.audition_router.clone(),
         ));
         let Some(ptr) = view.to_com_ptr::<IPlugView>() else {
