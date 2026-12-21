@@ -3491,6 +3491,34 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
     assert!(report.frequency_inspection_pitch_tie_explicit);
     assert_eq!(report.canonical_cutoff_case_count, 2);
     assert!(report.canonical_cutoff_cases_exact);
+    assert_eq!(report.note_entry.parse_case_count, 27);
+    assert_eq!(report.note_entry.mutation_case_count, 7);
+    assert!(report.note_entry.parse_cases_exact);
+    assert!(report.note_entry.exact_frequencies_exact);
+    assert!(report.note_entry.accidental_normalization_exact);
+    assert!(report.note_entry.cents_forms_exact);
+    assert!(report.note_entry.boundary_notes_exact);
+    assert!(report.note_entry.range_rejections_exact);
+    assert!(report.note_entry.ambiguous_octave_rejected);
+    assert!(report.note_entry.invalid_syntax_rejected);
+    assert!(report.note_entry.key_scope_rejected);
+    assert!(report.note_entry.pitch_error_explicit);
+    assert!(report.note_entry.mutation_cases_exact);
+    assert!(report.note_entry.commit_exact);
+    assert!(report.note_entry.commit_noop_distinct);
+    assert!(report.note_entry.sparse_cancel_restored);
+    assert!(report.note_entry.explicit_cancel_restored);
+    assert!(report.note_entry.rejections_nonmutating);
+    assert!(report.note_entry.accessibility_explicit);
+    let a4 = report.note_entry.parse_cases[0].view.as_ref().unwrap();
+    assert_eq!(a4.canonical_entry_text, "A4");
+    assert!((a4.exact_frequency_hz - 440.).abs() < 1e-9);
+    assert!(
+        report
+            .note_entry
+            .contract
+            .contains("sparse implicit defaults")
+    );
     assert_eq!(
         report.canonical_cutoff_cases[0].state,
         filter::FrequencyInspectionState::Available

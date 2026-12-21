@@ -5473,6 +5473,73 @@ fn playable_rotary_invalid_exact_entry_stays_retryable_and_escape_cancels() {
 }
 
 #[test]
+fn playable_rotary_note_name_entry_commits_rejects_and_cancels() {
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let label = "Cutoff · filter1.cutoff";
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("A4+25ct".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let committed = h.state().1.plain("filter1.cutoff").unwrap();
+    let expected = 440. * 2_f64.powf(25. / 1200.);
+    assert!(
+        (committed - expected).abs() < 1e-6,
+        "note entry must commit equal-tempered frequency: {committed} vs {expected}"
+    );
+    let committed_patch = h.state().1.patch().clone();
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("C#".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(
+        h.state().1.patch(),
+        &committed_patch,
+        "ambiguous octave rejection must be nonmutating"
+    );
+    assert_eq!(
+        h.query_all_by_label(
+            "Forge cutoff note entry requires an explicit octave; `c#` is ambiguous without one",
+        )
+        .count(),
+        1,
+        "ambiguous octave must surface the shared rejection reason"
+    );
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("C3".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert_eq!(
+        h.state().1.patch(),
+        &committed_patch,
+        "escape after note entry must restore the exact opening representation"
+    );
+    assert!(
+        (h.state().1.plain("filter1.cutoff").unwrap() - expected).abs() < 1e-6,
+        "cancelled note entry must not alter the sounding frequency"
+    );
+}
+
+#[test]
 fn playable_surface_flow_wraps_without_shrinking_at_narrow_width() {
     let mut h = playable_harness(vec2(380., 720.));
     h.run_steps(4);

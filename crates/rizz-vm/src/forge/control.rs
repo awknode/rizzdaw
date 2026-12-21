@@ -809,8 +809,23 @@ pub fn parse_plain(d: &Descriptor, text: &str) -> Result<f64, String> {
         grouped_plain
     } else {
         decimal_plain.or(grouped_plain)
-    }
-    .ok_or_else(|| format!("Enter a number for {}", d.key))?;
+    };
+    let plain = match plain {
+        Some(plain) => plain,
+        None => {
+            if super::filter::cutoff_note_key(d.key)
+                && let Some(note) = super::filter::parse_cutoff_note(text)
+            {
+                let parsed = note?;
+                if d.normalize(parsed.exact_hz).is_none() {
+                    return Err(super::filter::cutoff_note_range_error(d.key, &parsed));
+                }
+                parsed.exact_hz
+            } else {
+                return Err(format!("Enter a number for {}", d.key));
+            }
+        }
+    };
     let plain = entry_plain(plain);
     if d.normalize(plain).is_none() {
         return Err(format!("Outside control range: {}", d.key));

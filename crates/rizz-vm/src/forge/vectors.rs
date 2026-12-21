@@ -45,13 +45,14 @@ use super::envelope::{
     envelope_adsr_required_height, envelope_adsr_view,
 };
 use super::filter::{
-    FREQUENCY_PITCH_TIE_POLICY, FilterDrag, FilterFrequencyEdit, FilterFrequencyPitchStepUnit,
-    FilterFrequencyRollbackState, FilterFrequencyRollbackStatus, FilterPairIntervalState,
-    FilterResponseSectionView, FilterResponseTaper, FrequencyInspectionState,
-    filter_cutoff_axis_x_at_hz, filter_cutoff_hz_at_axis_x, filter_cutoff_text_at_axis_x,
-    filter_frequency_axis_travel, filter_pair_interval, filter_pair_interval_view,
-    filter_response_frame, filter_response_required_height, filter_response_view,
-    filter1_response_view, frequency_inspection,
+    CutoffNoteEntryView, FREQUENCY_PITCH_TIE_POLICY, FilterDrag, FilterFrequencyEdit,
+    FilterFrequencyPitchStepUnit, FilterFrequencyRollbackState, FilterFrequencyRollbackStatus,
+    FilterPairIntervalState, FilterResponseSectionView, FilterResponseTaper,
+    FrequencyInspectionState, cutoff_note_entry_view, filter_cutoff_axis_x_at_hz,
+    filter_cutoff_hz_at_axis_x, filter_cutoff_text_at_axis_x, filter_frequency_axis_travel,
+    filter_pair_interval, filter_pair_interval_view, filter_response_frame,
+    filter_response_required_height, filter_response_view, filter1_response_view,
+    frequency_inspection,
 };
 use super::keybed::{
     Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedKeyMarker, KeybedKeyMarkerFrame,
@@ -2663,6 +2664,7 @@ pub struct FilterResponseVectorReport {
     pub canonical_cutoff_case_count: usize,
     pub canonical_cutoff_cases_exact: bool,
     pub canonical_cutoff_cases: Vec<CanonicalCutoffInspectionVectorCase>,
+    pub note_entry: CutoffNoteEntryVectorEvidence,
     pub pair_interval_case_count: usize,
     pub pair_interval_cases_exact: bool,
     pub pair_interval_signed_explicit: bool,
@@ -3008,6 +3010,523 @@ fn drag_cutoff_endpoint(
 /// Validate compact/expanded geometry, focus order, canonical tapers, physical
 /// endpoints, fine keyboard precision, safe reset/cancellation, off-state
 /// preview truthfulness and unclamped cascade peak feedback for Filter 1.
+/// One pure note-name cutoff entry parse/preview vector. The complete
+/// serializable view is retained for accepted input so hosts can compare
+/// canonical frequency, pitch error and accessibility text exactly.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CutoffNoteEntryParseVectorCase {
+    pub id: &'static str,
+    pub key: &'static str,
+    pub input: &'static str,
+    pub accepted: bool,
+    pub view: Option<CutoffNoteEntryView>,
+    pub error: Option<String>,
+}
+
+fn cutoff_note_parse_case(
+    id: &'static str,
+    key: &'static str,
+    input: &'static str,
+) -> CutoffNoteEntryParseVectorCase {
+    match cutoff_note_entry_view(key, input) {
+        Ok(view) => CutoffNoteEntryParseVectorCase {
+            id,
+            key,
+            input,
+            accepted: true,
+            view: Some(view),
+            error: None,
+        },
+        Err(error) => CutoffNoteEntryParseVectorCase {
+            id,
+            key,
+            input,
+            accepted: false,
+            view: None,
+            error: Some(error),
+        },
+    }
+}
+
+/// One note-entry scalar-transaction mutation vector. Cancellation cases
+/// compare the complete patch byte representation and whether an explicit
+/// cutoff override exists afterward, so sparse default restoration is exact
+/// rather than approximate.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CutoffNoteEntryMutationVectorCase {
+    pub id: &'static str,
+    pub key: &'static str,
+    pub input: &'static str,
+    pub opening_hz: Option<f64>,
+    pub action: &'static str,
+    pub change_accepted: bool,
+    pub change_error: Option<String>,
+    pub changed: bool,
+    pub hz_after: Option<f64>,
+    pub explicit_override_after: bool,
+    pub patch_restored_exactly: bool,
+    pub nonmutating: bool,
+}
+
+fn cutoff_note_mutation_case(
+    target: Target,
+    id: &'static str,
+    key: &'static str,
+    input: &'static str,
+    opening_hz: Option<f64>,
+    action: &'static str,
+) -> Result<CutoffNoteEntryMutationVectorCase, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    if let Some(hz) = opening_hz {
+        draft.set_plain(key, hz)?;
+    }
+    let opening = draft.patch().clone();
+    let opening_revision = draft.edit_revision();
+    let mut transaction = ScalarTransaction::begin(&draft, key)
+        .ok_or_else(|| format!("note entry vector missing {key} transaction"))?;
+    let outcome = transaction.change(&mut draft, Gesture::Type(input.into()));
+    let (change_accepted, change_error, changed) = match outcome {
+        Ok(changed) => (true, None, changed),
+        Err(error) => (false, Some(error), false),
+    };
+    if change_accepted {
+        match action {
+            "commit" => {
+                transaction.commit(&mut draft)?;
+            }
+            "cancel" => {
+                transaction.cancel(&mut draft)?;
+            }
+            other => return Err(format!("unknown note entry vector action {other}")),
+        }
+    }
+    let control = ScalarControl::bind(&draft, key)
+        .ok_or_else(|| format!("note entry vector missing {key} control"))?;
+    let explicit_override_after = draft.patch()["set"]
+        .as_object()
+        .is_some_and(|set| set.contains_key(key));
+    let patch_restored_exactly = draft.patch() == &opening;
+    Ok(CutoffNoteEntryMutationVectorCase {
+        id,
+        key,
+        input,
+        opening_hz,
+        action,
+        change_accepted,
+        change_error,
+        changed,
+        hz_after: control.plain(),
+        explicit_override_after,
+        patch_restored_exactly,
+        nonmutating: patch_restored_exactly && draft.edit_revision() == opening_revision,
+    })
+}
+
+/// Machine-readable evidence for note-name-plus-cents cutoff entry.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CutoffNoteEntryVectorEvidence {
+    pub parse_case_count: usize,
+    pub parse_cases_exact: bool,
+    pub exact_frequencies_exact: bool,
+    pub accidental_normalization_exact: bool,
+    pub cents_forms_exact: bool,
+    pub boundary_notes_exact: bool,
+    pub range_rejections_exact: bool,
+    pub ambiguous_octave_rejected: bool,
+    pub invalid_syntax_rejected: bool,
+    pub key_scope_rejected: bool,
+    pub pitch_error_explicit: bool,
+    pub mutation_case_count: usize,
+    pub mutation_cases_exact: bool,
+    pub commit_exact: bool,
+    pub commit_noop_distinct: bool,
+    pub sparse_cancel_restored: bool,
+    pub explicit_cancel_restored: bool,
+    pub rejections_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub parse_cases: Vec<CutoffNoteEntryParseVectorCase>,
+    pub mutation_cases: Vec<CutoffNoteEntryMutationVectorCase>,
+}
+
+fn cutoff_note_parse_ref<'a>(
+    cases: &'a [CutoffNoteEntryParseVectorCase],
+    id: &str,
+) -> Result<&'a CutoffNoteEntryParseVectorCase, String> {
+    cases
+        .iter()
+        .find(|case| case.id == id)
+        .ok_or_else(|| format!("missing cutoff note entry parse case {id}"))
+}
+
+fn cutoff_note_view_ref<'a>(
+    cases: &'a [CutoffNoteEntryParseVectorCase],
+    id: &str,
+) -> Result<&'a CutoffNoteEntryView, String> {
+    cutoff_note_parse_ref(cases, id)?
+        .view
+        .as_ref()
+        .ok_or_else(|| format!("cutoff note entry case {id} rejected unexpectedly"))
+}
+
+fn cutoff_note_mutation_ref<'a>(
+    cases: &'a [CutoffNoteEntryMutationVectorCase],
+    id: &str,
+) -> Result<&'a CutoffNoteEntryMutationVectorCase, String> {
+    cases
+        .iter()
+        .find(|case| case.id == id)
+        .ok_or_else(|| format!("missing cutoff note entry mutation case {id}"))
+}
+
+fn validate_cutoff_note_entry_vectors(
+    target: Target,
+) -> Result<CutoffNoteEntryVectorEvidence, String> {
+    let parse_cases = vec![
+        cutoff_note_parse_case("a4-exact", "filter1.cutoff", "A4"),
+        cutoff_note_parse_case("c4-middle", "filter1.cutoff", "C4"),
+        cutoff_note_parse_case("sharp", "filter1.cutoff", "C#3"),
+        cutoff_note_parse_case("flat-canonical-sharp", "filter1.cutoff", "Bb2"),
+        cutoff_note_parse_case("flat-crosses-octave", "filter1.cutoff", "Cb4"),
+        cutoff_note_parse_case("sharp-crosses-octave", "filter1.cutoff", "B#3"),
+        cutoff_note_parse_case("positive-cents", "filter1.cutoff", "A4+25ct"),
+        cutoff_note_parse_case("negative-cents", "filter1.cutoff", "A4-50ct"),
+        cutoff_note_parse_case("decimal-comma-cents", "filter1.cutoff", "A4+12,5ct"),
+        cutoff_note_parse_case("lowercase-whitespace", "filter1.cutoff", "a4 +25 ct"),
+        cutoff_note_parse_case("unicode-accidentals", "filter1.cutoff", "B\u{266d}3"),
+        cutoff_note_parse_case("cents-suffix-c", "filter1.cutoff", "A4+25c"),
+        cutoff_note_parse_case("bare-signed-cents", "filter1.cutoff", "A4+25"),
+        cutoff_note_parse_case("high-in-range", "filter1.cutoff", "D#10"),
+        cutoff_note_parse_case("low-in-range", "filter1.cutoff", "E0"),
+        cutoff_note_parse_case("filter2-lane", "filter2.cutoff", "G5"),
+        cutoff_note_parse_case("reject-high-range", "filter1.cutoff", "E10"),
+        cutoff_note_parse_case("reject-low-range", "filter1.cutoff", "D#0"),
+        cutoff_note_parse_case("reject-cents-pushed-low", "filter1.cutoff", "E0-60ct"),
+        cutoff_note_parse_case("reject-huge-octave", "filter1.cutoff", "A425"),
+        cutoff_note_parse_case("reject-no-octave", "filter1.cutoff", "A"),
+        cutoff_note_parse_case("reject-accidental-no-octave", "filter1.cutoff", "C#"),
+        cutoff_note_parse_case("reject-negative-octave", "filter1.cutoff", "C-1"),
+        cutoff_note_parse_case("reject-trailing-garbage", "filter1.cutoff", "A4x"),
+        cutoff_note_parse_case("reject-invalid-cents", "filter1.cutoff", "A4+xy"),
+        cutoff_note_parse_case("reject-empty-cents", "filter1.cutoff", "A4+ct"),
+        cutoff_note_parse_case("reject-key-scope", "osc1.detune", "A4"),
+    ];
+    let mutation_cases = vec![
+        cutoff_note_mutation_case(
+            target,
+            "commit-sparse-a4",
+            "filter1.cutoff",
+            "A4",
+            None,
+            "commit",
+        )?,
+        cutoff_note_mutation_case(
+            target,
+            "commit-cents",
+            "filter1.cutoff",
+            "C#3-7.5ct",
+            None,
+            "commit",
+        )?,
+        cutoff_note_mutation_case(
+            target,
+            "commit-noop",
+            "filter1.cutoff",
+            "A4",
+            Some(440.),
+            "commit",
+        )?,
+        cutoff_note_mutation_case(
+            target,
+            "cancel-restores-sparse",
+            "filter1.cutoff",
+            "A4",
+            None,
+            "cancel",
+        )?,
+        cutoff_note_mutation_case(
+            target,
+            "cancel-restores-explicit",
+            "filter1.cutoff",
+            "A4",
+            Some(500.),
+            "cancel",
+        )?,
+        cutoff_note_mutation_case(
+            target,
+            "reject-nonmutating",
+            "filter1.cutoff",
+            "A4x",
+            None,
+            "commit",
+        )?,
+        cutoff_note_mutation_case(
+            target,
+            "commit-filter2",
+            "filter2.cutoff",
+            "G5",
+            None,
+            "commit",
+        )?,
+    ];
+    let expected_parse_ids = [
+        "a4-exact",
+        "c4-middle",
+        "sharp",
+        "flat-canonical-sharp",
+        "flat-crosses-octave",
+        "sharp-crosses-octave",
+        "positive-cents",
+        "negative-cents",
+        "decimal-comma-cents",
+        "lowercase-whitespace",
+        "unicode-accidentals",
+        "cents-suffix-c",
+        "bare-signed-cents",
+        "high-in-range",
+        "low-in-range",
+        "filter2-lane",
+        "reject-high-range",
+        "reject-low-range",
+        "reject-cents-pushed-low",
+        "reject-huge-octave",
+        "reject-no-octave",
+        "reject-accidental-no-octave",
+        "reject-negative-octave",
+        "reject-trailing-garbage",
+        "reject-invalid-cents",
+        "reject-empty-cents",
+        "reject-key-scope",
+    ];
+    let parse_cases_exact = parse_cases.len() == expected_parse_ids.len()
+        && parse_cases
+            .iter()
+            .zip(expected_parse_ids)
+            .all(|(case, id)| case.id == id)
+        && parse_cases[..16].iter().all(|case| case.accepted)
+        && parse_cases[16..].iter().all(|case| !case.accepted);
+    let a4 = cutoff_note_view_ref(&parse_cases, "a4-exact")?;
+    let c4 = cutoff_note_view_ref(&parse_cases, "c4-middle")?;
+    let positive = cutoff_note_view_ref(&parse_cases, "positive-cents")?;
+    let negative = cutoff_note_view_ref(&parse_cases, "negative-cents")?;
+    let high = cutoff_note_view_ref(&parse_cases, "high-in-range")?;
+    let low = cutoff_note_view_ref(&parse_cases, "low-in-range")?;
+    let exact_frequencies_exact = (a4.exact_frequency_hz - 440.).abs() < 1e-9
+        && (c4.exact_frequency_hz - 261.6255653005986).abs() < 1e-9
+        && (a4.midi_pitch - 69.).abs() < 1e-12
+        && (positive.exact_frequency_hz / 440. - 2_f64.powf(25. / 1200.)).abs() < 1e-12
+        && (negative.exact_frequency_hz / 440. - 2_f64.powf(-50. / 1200.)).abs() < 1e-12
+        && (high.exact_frequency_hz / 440. - 2_f64.powf(5.5)).abs() < 1e-9
+        && low.exact_frequency_hz > 20.
+        && low.exact_frequency_hz < 21.
+        && (low.exact_frequency_hz / 440. - 2_f64.powf((16. - 69.) / 12.)).abs() < 1e-12;
+    let flat = cutoff_note_view_ref(&parse_cases, "flat-canonical-sharp")?;
+    let flat_cross = cutoff_note_view_ref(&parse_cases, "flat-crosses-octave")?;
+    let sharp_cross = cutoff_note_view_ref(&parse_cases, "sharp-crosses-octave")?;
+    let unicode = cutoff_note_view_ref(&parse_cases, "unicode-accidentals")?;
+    let accidental_normalization_exact = flat.note_name == "A#2"
+        && flat.octave == 2
+        && flat_cross.note_name == "B3"
+        && sharp_cross.note_name == "C4"
+        && unicode.note_name == "A#3"
+        && (flat.exact_frequency_hz / 440. - 2_f64.powf((46. - 69.) / 12.)).abs() < 1e-9;
+    let comma = cutoff_note_view_ref(&parse_cases, "decimal-comma-cents")?;
+    let spaced = cutoff_note_view_ref(&parse_cases, "lowercase-whitespace")?;
+    let suffix_c = cutoff_note_view_ref(&parse_cases, "cents-suffix-c")?;
+    let bare = cutoff_note_view_ref(&parse_cases, "bare-signed-cents")?;
+    let cents_forms_exact = (comma.cents - 12.5).abs() < 1e-12
+        && (spaced.cents - 25.).abs() < 1e-12
+        && (suffix_c.cents - 25.).abs() < 1e-12
+        && (bare.cents - 25.).abs() < 1e-12
+        && (positive.cents - 25.).abs() < 1e-12
+        && (negative.cents + 50.).abs() < 1e-12
+        && positive.cents_text == "+25.00ct"
+        && negative.cents_text == "-50.00ct"
+        && positive.canonical_entry_text == "A4+25.00ct"
+        && a4.canonical_entry_text == "A4";
+    let boundary_notes_exact =
+        high.exact_frequency_hz < 20_000. && high.note_name == "D#10" && low.note_name == "E0";
+    let range_rejections_exact = [
+        "reject-high-range",
+        "reject-low-range",
+        "reject-cents-pushed-low",
+        "reject-huge-octave",
+    ]
+    .into_iter()
+    .map(|id| {
+        cutoff_note_parse_ref(&parse_cases, id).map(|case| {
+            !case.accepted
+                && case
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("outside the 20 Hz to 20 kHz range"))
+        })
+    })
+    .collect::<Result<Vec<_>, String>>()?
+    .into_iter()
+    .all(|valid| valid);
+    let ambiguous_octave_rejected = [
+        "reject-no-octave",
+        "reject-accidental-no-octave",
+        "reject-negative-octave",
+    ]
+    .into_iter()
+    .map(|id| {
+        cutoff_note_parse_ref(&parse_cases, id).map(|case| {
+            !case.accepted
+                && case.error.as_deref().is_some_and(|error| {
+                    error.contains("requires an explicit octave") && error.contains("ambiguous")
+                })
+        })
+    })
+    .collect::<Result<Vec<_>, String>>()?
+    .into_iter()
+    .all(|valid| valid);
+    let invalid_syntax_rejected = [
+        "reject-trailing-garbage",
+        "reject-invalid-cents",
+        "reject-empty-cents",
+    ]
+    .into_iter()
+    .map(|id| {
+        cutoff_note_parse_ref(&parse_cases, id).map(|case| {
+            !case.accepted
+                && case
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("note name with an explicit octave"))
+        })
+    })
+    .collect::<Result<Vec<_>, String>>()?
+    .into_iter()
+    .all(|valid| valid);
+    let key_scope_rejected =
+        cutoff_note_parse_ref(&parse_cases, "reject-key-scope").map(|case| {
+            !case.accepted
+                && case
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("only defined for filter cutoffs"))
+        })?;
+    let pitch_error_explicit = parse_cases[..16].iter().all(|case| {
+        case.view.as_ref().is_some_and(|view| {
+            view.pitch_error_cents.abs() < 1e-6
+                && view.pitch_error_text.ends_with("ct")
+                && (view.canonical_frequency_hz - view.exact_frequency_hz).abs()
+                    / view.exact_frequency_hz
+                    < 1e-9
+        })
+    });
+    let expected_mutation_ids = [
+        "commit-sparse-a4",
+        "commit-cents",
+        "commit-noop",
+        "cancel-restores-sparse",
+        "cancel-restores-explicit",
+        "reject-nonmutating",
+        "commit-filter2",
+    ];
+    let mutation_cases_exact = mutation_cases.len() == expected_mutation_ids.len()
+        && mutation_cases
+            .iter()
+            .zip(expected_mutation_ids)
+            .all(|(case, id)| case.id == id);
+    let commit_sparse = cutoff_note_mutation_ref(&mutation_cases, "commit-sparse-a4")?;
+    let commit_cents = cutoff_note_mutation_ref(&mutation_cases, "commit-cents")?;
+    let commit_f2 = cutoff_note_mutation_ref(&mutation_cases, "commit-filter2")?;
+    let expected_cents_hz = 440. * 2_f64.powf((49. - 7.5 / 100. - 69.) / 12.);
+    let commit_exact = commit_sparse.change_accepted
+        && commit_sparse.changed
+        && commit_sparse
+            .hz_after
+            .is_some_and(|hz| (hz - 440.).abs() < 1e-6)
+        && commit_sparse.explicit_override_after
+        && commit_cents
+            .hz_after
+            .is_some_and(|hz| (hz - expected_cents_hz).abs() < 1e-6)
+        && commit_f2.change_accepted
+        && commit_f2.changed
+        && commit_f2
+            .hz_after
+            .is_some_and(|hz| (hz / 440. - 2_f64.powf(10. / 12.)).abs() < 1e-9);
+    let noop = cutoff_note_mutation_ref(&mutation_cases, "commit-noop")?;
+    let commit_noop_distinct = noop.change_accepted
+        && !noop.changed
+        && noop.hz_after.is_some_and(|hz| (hz - 440.).abs() < 1e-6);
+    let sparse_cancel = cutoff_note_mutation_ref(&mutation_cases, "cancel-restores-sparse")?;
+    let sparse_cancel_restored = sparse_cancel.change_accepted
+        && sparse_cancel.patch_restored_exactly
+        && !sparse_cancel.explicit_override_after;
+    let explicit_cancel = cutoff_note_mutation_ref(&mutation_cases, "cancel-restores-explicit")?;
+    let explicit_cancel_restored = explicit_cancel.change_accepted
+        && explicit_cancel.patch_restored_exactly
+        && explicit_cancel.explicit_override_after
+        && explicit_cancel
+            .hz_after
+            .is_some_and(|hz| (hz - 500.).abs() < 1e-6);
+    let rejected = cutoff_note_mutation_ref(&mutation_cases, "reject-nonmutating")?;
+    let rejections_nonmutating = !rejected.change_accepted
+        && rejected.change_error.is_some()
+        && !rejected.changed
+        && rejected.patch_restored_exactly
+        && !rejected.explicit_override_after;
+    let accessibility_explicit = parse_cases[..16].iter().all(|case| {
+        case.view.as_ref().is_some_and(|view| {
+            view.accessibility_text
+                .contains("exact equal-tempered frequency")
+                && view
+                    .accessibility_text
+                    .contains("canonical wire representation")
+                && view.accessibility_text.contains("cancellation restores")
+        })
+    });
+    let evidence = CutoffNoteEntryVectorEvidence {
+        parse_case_count: parse_cases.len(),
+        parse_cases_exact,
+        exact_frequencies_exact,
+        accidental_normalization_exact,
+        cents_forms_exact,
+        boundary_notes_exact,
+        range_rejections_exact,
+        ambiguous_octave_rejected,
+        invalid_syntax_rejected,
+        key_scope_rejected,
+        pitch_error_explicit,
+        mutation_case_count: mutation_cases.len(),
+        mutation_cases_exact,
+        commit_exact,
+        commit_noop_distinct,
+        sparse_cancel_restored,
+        explicit_cancel_restored,
+        rejections_nonmutating,
+        accessibility_explicit,
+        contract: "note-name cutoff entry accepts a note letter with optional sharp/flat accidental (ASCII or Unicode), a required nonnegative explicit octave and optional signed cents with ct/c suffix or bare signed decimal; it returns the exact equal-tempered frequency, the canonical wire frequency and the signed pitch error of the wire round trip, normalizes flats and cross-octave spellings to canonical sharps, rejects missing/ambiguous octaves, malformed input, non-cutoff keys and out-of-range frequencies without clamping, commits through ordinary scalar transactions, and cancellation restores the exact opening representation including sparse implicit defaults",
+        parse_cases,
+        mutation_cases,
+    };
+    if !evidence.parse_cases_exact
+        || !evidence.exact_frequencies_exact
+        || !evidence.accidental_normalization_exact
+        || !evidence.cents_forms_exact
+        || !evidence.boundary_notes_exact
+        || !evidence.range_rejections_exact
+        || !evidence.ambiguous_octave_rejected
+        || !evidence.invalid_syntax_rejected
+        || !evidence.key_scope_rejected
+        || !evidence.pitch_error_explicit
+        || !evidence.mutation_cases_exact
+        || !evidence.commit_exact
+        || !evidence.commit_noop_distinct
+        || !evidence.sparse_cancel_restored
+        || !evidence.explicit_cancel_restored
+        || !evidence.rejections_nonmutating
+        || !evidence.accessibility_explicit
+    {
+        return Err(format!("cutoff note entry vector mismatch: {evidence:?}"));
+    }
+    Ok(evidence)
+}
+
 pub fn validate_filter_response_vectors(
     target: Target,
 ) -> Result<FilterResponseVectorReport, String> {
@@ -3313,6 +3832,7 @@ pub fn validate_filter_response_vectors(
     if !canonical_cutoff_cases_exact {
         return Err("canonical sparse cutoff inspection vector mismatch".into());
     }
+    let note_entry = validate_cutoff_note_entry_vectors(target)?;
     let frequency_inspection_descriptor_endpoints_exact = filter1_descriptor.min == 20.
         && filter1_descriptor.max == 20_000.
         && filter2_descriptor.min == filter1_descriptor.min
@@ -4214,6 +4734,7 @@ pub fn validate_filter_response_vectors(
         canonical_cutoff_case_count: canonical_cutoff_cases.len(),
         canonical_cutoff_cases_exact,
         canonical_cutoff_cases,
+        note_entry,
         pair_interval_case_count: pair_interval_cases.len(),
         pair_interval_cases_exact,
         pair_interval_signed_explicit,

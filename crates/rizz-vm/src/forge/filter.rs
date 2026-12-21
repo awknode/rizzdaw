@@ -536,6 +536,281 @@ fn unavailable_frequency_inspection(reason: &'static str) -> FrequencyInspection
     }
 }
 
+/// Canonical pitch-class names in sharp spelling, indexed by semitone within
+/// the octave. Cutoff note entry normalizes flats and cross-octave spellings
+/// (`Cb4`, `B#3`) into these names for presentation.
+pub(crate) const NOTE_NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+pub(crate) fn cutoff_note_key(key: &str) -> bool {
+    matches!(key, "filter1.cutoff" | "filter2.cutoff")
+}
+
+/// Parsed note-name-plus-cents cutoff input. `semitone_midi` is the integral
+/// equal-tempered position before the cents offset; `midi_pitch` includes it.
+/// `canonical_note`/`canonical_octave` are sharp-normalized, so entered
+/// spellings such as `Cb4` present as `B3` without changing the pitch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CutoffNoteParse {
+    pub canonical_note: &'static str,
+    pub canonical_octave: i32,
+    pub semitone_midi: i32,
+    pub cents: f64,
+    pub midi_pitch: f64,
+    pub exact_hz: f64,
+}
+
+fn cutoff_note_syntax_error() -> String {
+    "Enter cutoff as a note name with an explicit octave and optional signed cents, such as A4+25ct or C#3-7.5ct".into()
+}
+
+/// Parse note-name cutoff input such as `A4`, `C#3-7.5ct` or `Bb2+10ct`.
+/// Returns `None` when the input cannot be note-shaped at all (its first
+/// non-whitespace character is not a note letter), so callers can fall back
+/// to their generic numeric error. Inputs that look like notes but are
+/// malformed return a specific error: a missing octave is ambiguous because
+/// every octave is a different frequency, and unsigned trailing numbers are
+/// consumed as part of the octave, never implicitly as cents. Octaves are
+/// nonnegative; negative-octave spellings are rejected as ambiguous rather
+/// than silently reinterpreted.
+pub(crate) fn parse_cutoff_note(text: &str) -> Option<Result<CutoffNoteParse, String>> {
+    let collapsed: String = text
+        .trim()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .replace('\u{266f}', "#")
+        .replace('\u{266d}', "b")
+        .replace('\u{2212}', "-")
+        .to_ascii_lowercase();
+    if collapsed.is_empty() || !matches!(collapsed.as_bytes()[0], b'a'..=b'g') {
+        return None;
+    }
+    Some(parse_cutoff_note_ascii(&collapsed))
+}
+
+fn parse_cutoff_note_ascii(text: &str) -> Result<CutoffNoteParse, String> {
+    if !text.is_ascii() {
+        return Err(cutoff_note_syntax_error());
+    }
+    let bytes = text.as_bytes();
+    let mut pos = 0;
+    let base = match bytes[0] {
+        b'c' => 0,
+        b'd' => 2,
+        b'e' => 4,
+        b'f' => 5,
+        b'g' => 7,
+        b'a' => 9,
+        b'b' => 11,
+        _ => return Err(cutoff_note_syntax_error()),
+    };
+    pos += 1;
+    let mut offset = base;
+    if pos < bytes.len() && bytes[pos] == b'#' {
+        offset += 1;
+        pos += 1;
+    } else if pos < bytes.len() && bytes[pos] == b'b' {
+        offset -= 1;
+        pos += 1;
+    }
+    let digit_start = pos;
+    while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+        pos += 1;
+    }
+    if pos == digit_start {
+        return Err(format!(
+            "Forge cutoff note entry requires an explicit octave; `{text}` is ambiguous without one"
+        ));
+    }
+    let octave: i32 = text[digit_start..pos]
+        .parse()
+        .map_err(|_| cutoff_note_syntax_error())?;
+    let mut cents = 0.;
+    if pos < bytes.len() {
+        let rest = &text[pos..];
+        let (sign, rest) = if let Some(rest) = rest.strip_prefix('+') {
+            (1., rest)
+        } else if let Some(rest) = rest.strip_prefix('-') {
+            (-1., rest)
+        } else {
+            return Err(cutoff_note_syntax_error());
+        };
+        let rest = rest
+            .strip_suffix("ct")
+            .or_else(|| rest.strip_suffix('c'))
+            .unwrap_or(rest);
+        if rest.is_empty() {
+            return Err(cutoff_note_syntax_error());
+        }
+        let magnitude: f64 = rest
+            .replace(',', ".")
+            .parse()
+            .ok()
+            .filter(|value: &f64| value.is_finite())
+            .ok_or_else(cutoff_note_syntax_error)?;
+        cents = sign * magnitude;
+    }
+    let semitone_midi = 12 * (octave + 1) + offset;
+    let midi_pitch = f64::from(semitone_midi) + cents / 100.;
+    let exact_hz = 440. * 2_f64.powf((midi_pitch - 69.) / 12.);
+    let canonical_note = NOTE_NAMES[semitone_midi.rem_euclid(12) as usize];
+    let canonical_octave = semitone_midi.div_euclid(12) - 1;
+    Ok(CutoffNoteParse {
+        canonical_note,
+        canonical_octave,
+        semitone_midi,
+        cents,
+        midi_pitch,
+        exact_hz,
+    })
+}
+
+/// Machine-readable note-name cutoff entry preview. `exact_frequency_hz` is
+/// the ideal equal-tempered frequency for the requested note and cents;
+/// `canonical_frequency_hz` is the frequency actually reproduced after the
+/// canonical normalized-wire round trip, and `pitch_error_cents` is the
+/// signed error that round trip introduces. Hosts can therefore present
+/// entry results honestly instead of implying irrational frequencies are
+/// stored exactly. This derivation is pure: committing or cancelling the
+/// value uses the ordinary scalar transaction semantics.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CutoffNoteEntryView {
+    pub key: String,
+    pub input_text: String,
+    pub canonical_entry_text: String,
+    pub note_name: String,
+    pub octave: i32,
+    pub cents: f64,
+    pub cents_text: String,
+    pub semitone_midi: i32,
+    pub midi_pitch: f64,
+    pub exact_frequency_hz: f64,
+    pub exact_frequency_text: String,
+    pub canonical_frequency_hz: f64,
+    pub canonical_frequency_text: String,
+    pub pitch_error_cents: f64,
+    pub pitch_error_text: String,
+    pub normalized: f64,
+    pub wire: Value,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
+fn format_entry_hz(hz: f64) -> String {
+    inspection_frequency_text(hz)
+}
+
+pub(crate) fn cutoff_note_range_error(key: &str, parsed: &CutoffNoteParse) -> String {
+    let range = V1::get(key)
+        .map(|d| {
+            format!(
+                "{} to {}",
+                format_entry_hz(f64::from(d.min)),
+                format_entry_hz(f64::from(d.max))
+            )
+        })
+        .unwrap_or_else(|| "20 Hz to 20 kHz".into());
+    format!(
+        "Forge cutoff note entry {}{} is {} Hz, outside the {range} range for {key}",
+        parsed.canonical_note,
+        parsed.canonical_octave,
+        trimmed_frequency_decimal(parsed.exact_hz, 2),
+    )
+}
+
+/// Validate and preview a note-name-plus-cents cutoff entry without mutating
+/// any draft. Out-of-range frequencies are rejected rather than clamped; the
+/// f32 endpoint representation tolerance of the descriptor still applies, so
+/// input landing within one endpoint epsilon snaps exactly as numeric entry
+/// does.
+pub fn cutoff_note_entry_view(key: &str, text: &str) -> Result<CutoffNoteEntryView, String> {
+    if !cutoff_note_key(key) {
+        return Err(format!(
+            "Forge note entry is only defined for filter cutoffs, not {key}"
+        ));
+    }
+    let descriptor = V1::get(key).ok_or_else(|| format!("Missing canonical {key} descriptor"))?;
+    let parsed = match parse_cutoff_note(text) {
+        Some(result) => result?,
+        None => return Err(cutoff_note_syntax_error()),
+    };
+    cutoff_note_entry_from_parse(descriptor, key, text, parsed)
+}
+
+fn cutoff_note_entry_from_parse(
+    descriptor: &rizz_dsp::forge::params::Descriptor,
+    key: &str,
+    text: &str,
+    parsed: CutoffNoteParse,
+) -> Result<CutoffNoteEntryView, String> {
+    if !parsed.exact_hz.is_finite() || descriptor.normalize(parsed.exact_hz).is_none() {
+        return Err(cutoff_note_range_error(key, &parsed));
+    }
+    let normalized = descriptor
+        .normalize(parsed.exact_hz)
+        .ok_or_else(|| cutoff_note_range_error(key, &parsed))?;
+    let wire_value = wire(descriptor, normalized);
+    let readback_normalized = wire_value
+        .as_f64()
+        .ok_or("Forge cutoff note entry wire round trip failed")?;
+    let canonical_frequency_hz = descriptor
+        .denormalize(readback_normalized)
+        .ok_or("Forge cutoff note entry frequency round trip failed")?;
+    let pitch_error_cents = if parsed.exact_hz > 0. && canonical_frequency_hz > 0. {
+        1200. * (canonical_frequency_hz / parsed.exact_hz).log2()
+    } else {
+        0.
+    };
+    let note_name = format!("{}{}", parsed.canonical_note, parsed.canonical_octave);
+    let cents_text = format!("{:+.2}ct", parsed.cents);
+    let canonical_entry_text = if parsed.cents.abs() <= 1e-12 {
+        note_name.clone()
+    } else {
+        format!("{note_name}{cents_text}")
+    };
+    let exact_frequency_text = format_entry_hz(parsed.exact_hz);
+    let canonical_frequency_text = format_entry_hz(canonical_frequency_hz);
+    let pitch_error_text = format!("{pitch_error_cents:+.4}ct");
+    let note_word = format!(
+        "{} octave {}",
+        parsed.canonical_note, parsed.canonical_octave
+    );
+    let cents_spoken = if parsed.cents.abs() <= 1e-12 {
+        "with no cents offset".to_owned()
+    } else {
+        format!(
+            "{}{} cents",
+            if parsed.cents < 0. { "minus " } else { "plus " },
+            trimmed_frequency_decimal(parsed.cents.abs(), 2),
+        )
+    };
+    Ok(CutoffNoteEntryView {
+        key: key.to_owned(),
+        input_text: text.trim().to_owned(),
+        canonical_entry_text: canonical_entry_text.clone(),
+        note_name: note_name.clone(),
+        octave: parsed.canonical_octave,
+        cents: parsed.cents,
+        cents_text,
+        semitone_midi: parsed.semitone_midi,
+        midi_pitch: parsed.midi_pitch,
+        exact_frequency_hz: parsed.exact_hz,
+        exact_frequency_text: exact_frequency_text.clone(),
+        canonical_frequency_hz,
+        canonical_frequency_text: canonical_frequency_text.clone(),
+        pitch_error_cents,
+        pitch_error_text: pitch_error_text.clone(),
+        normalized,
+        wire: wire_value,
+        text: format!("{canonical_entry_text} = {canonical_frequency_text}"),
+        accessibility_text: format!(
+            "Note entry {note_word} {cents_spoken} gives an exact equal-tempered frequency of {exact_frequency_text}. The canonical wire representation reproduces {canonical_frequency_text}, a signed pitch error of {pitch_error_text}. Committing or cancelling this entry uses ordinary scalar transaction semantics and cancellation restores the exact opening representation."
+        ),
+    })
+}
+
 /// Inspect a frequency as an octave band and nearest equal-tempered pitch.
 /// This function performs no patch or parameter mutation. Exact band/pitch
 /// values are machine-readable while their condensed text may be rounded for
