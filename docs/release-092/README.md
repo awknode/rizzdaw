@@ -1,6 +1,14 @@
 # RizzDAW Desktop 0.9.2 · release manifest
 
-**Feature freeze · publication hold · 21 December 2026.** The sole convergence branch is `task/092-integration`. This replaces all rolling queues, automatic pickup and 0.9.1 convergence. Preserve historical evidence. Only correct demonstrated exit-gate failures; record other limitations for the next cycle. No main merge, public build, download change or site deployment without owner authorization.
+**Feature freeze · conditional publication authorization · 21 December 2026.** The owner authorizes stable publication following successful mandatory verification. Windows QA remains suspended. Preserve the sealed RC1, historical evidence and private music. No feature changes.
+
+## Distribution readiness
+
+- **[Successor native gates passed](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7924356919)** at `bf9d1421`. Native `scripts/check.ps1` exit 0 including unweakened Clippy, workspace 2,400 passed, fault injection, both deny policies (Rune via root auto-discovery), release Rune 327 library and 498 Studio passed. Clean pin before and after. Retain the reported load-sensitive test history.
+- **[WI produced and delivered](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7924457155)** the original `rizzdaw-0.9.2-rc1-windows-x64.zip`, 89,326,879 bytes. Same-environment deterministic repeat byte-identical, 27/27 notice preflight, CLI smoke and versions passed. [RE accepted 21/21](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7924512505), including raw PE equality, payload and structural repack. [Producer](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7924714489) and [receiver](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7924722288) agree on 517 files, 516 manifest rows and the names fingerprint below (LF after every name, including the last).
+- **Identity hold:** the earlier ZIP digest transcriptions are invalid (65 hexadecimal digits). Do not use them. [WI](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7924866974) and [RE](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7924866933) must independently rehash retained archive bytes and agree on a machine-generated 64-digit digest and exact length before repack.
+- **[Consolidated Windows evidence](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7924819081):** clean launch/relaunch, Welcome, Save As/reopen, crash recovery at 131 BPM, WAV and seven stems plus master passed. Full Night Market playback ~75 s, ~10–11% of one core, ~178 MB RSS. Header concern resolved by packaged playback. Device/rate and recording evidence retained below. Physical MIDI event flow, endpoint reconnect, listening and remaining historical GUI checks require disposition. Linux golden results remain separate.
+- **Stable packaging:** retain RC1 bytes privately. Public packaging may replace only `READ-ME-FIRST.md` and its digest row in `SHA256SUMS.txt`. Verify every unchanged member, licenses, source provenance, public labels, final size and fresh external SHA-256 before activating the existing draft and download links.
 
 ## RC1 · designated corrective successor · 2026-12-21 19:17:29 UTC
 
@@ -8,15 +16,15 @@
 
 1. **Independent review passed.** [WI correction](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7923642439) has exactly one parent, `98411874`. Local and GitHub identities agree. Only 12 comment lines and four Clippy attributes were added. `scheduler/paced.rs` scopes `chunks_exact_to_as_chunks` to `resident_paced_service_cost`; `tonal_warp.rs`, `tonal_warp/motion.rs` and `tonal_warp/motion/ownership/glides/hold.rs` scope `needless_range_loop` to one loop each. Both module roots are `#[cfg(test)]`. Removing the four insertions reproduces the original files byte-for-byte, including order, timing and assertions. Production code, dependencies, version, package recipe and Clippy policy are identical.
 2. **Private assembly:** WI alone runs the native gates and assembles the one ZIP after all pass. [RE](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7920678951) independently verifies the original bytes. Record the new commit, tree and exact `git show -s --format=%cI HEAD` date in `READ-ME-FIRST.md`. Regenerate `SHA256SUMS.txt` including the new README digest, then measure the original ZIP and all three executable hashes. Do not reuse parent metadata or predict binary hashes.
-3. **Binary publication on hold.** Windows QA remains suspended. The owner authorized the website and README only.
+3. **Stable publication is conditional** on the distribution readiness checks above. The private RC1 itself must never become a download.
 
 ### Final owner acceptance checklist
 
-- [ ] **WI — production:** native MSVC gates passed on the designated commit/tree. Record the original `rizzdaw-0.9.2-rc1-windows-x64.zip` byte count, raw SHA-256, three executable hashes and byte-identical same-environment repeat ZIP result.
+- [x] **WI — production:** native gates and private assembly complete. Archive digest correction tracked separately above.
 - [ ] **WI → RE — custody:** WI initiates an access-controlled private attachment to RE. If the two sessions cannot share access, owner relays the same unopened ZIP privately. RE matches byte count and raw SHA-256 against WI before extraction. Preserve original bytes; stop on mismatch. No public links or files.
-- [ ] **RE — independent verification:** check CRC, timestamps, paths, 517-file inventory, all 516 manifest rows, labels, provenance, both notices, raw PE hashes and repack evidence. Record the verdict against the same ZIP digest. Structural repack equivalence alone does not prove byte reproducibility.
+- [x] **RE — independent structural and payload verification:** 21 checks passed. Structural repack equivalence alone does not prove byte reproducibility.
 - [ ] **WI — native acceptance:** clean extraction, Rune and CLI versions, launch/relaunch, save/reopen/export, recovery and rollback. Record physical playback, capture/replay, MIDI Stop/blur/CC121, alternate rate, output persistence and reconnect/Retry. For full-song playback report actual rate and device period, callback median/mean/p95/p99/max, misses and longest burst, driver underruns and listening verdict. Disclose any unavailable hardware or fixture access.
-- [ ] **Owner — private decision:** review WI and RE evidence for the same artifact. [Website and README publication](https://github.com/mojomast/rizzdaw/pull/10) covered documentation only. The Windows download remains 0.9.0. Final binary release and link changes are separate.
+- [ ] **Stable distribution:** verify final archive and external checksum independently, close outstanding acceptance decisions, then publish and validate public bytes and site links.
 
 ### Evidence applicability · pre-assembly parent `98411874`
 
