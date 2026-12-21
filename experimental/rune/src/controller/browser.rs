@@ -76,6 +76,7 @@ pub enum BrowserImportPoll {
 pub(super) struct BrowserImport {
     rx: mpsc::Receiver<Result<PreparedImport, String>>,
     revision: u64,
+    engine_rate: u32,
     track: Option<TrackId>,
     new_track: TrackId,
     clip: ClipId,
@@ -219,6 +220,7 @@ impl DocumentController {
         self.browser_import = Some(BrowserImport {
             rx,
             revision: self.document_revision(),
+            engine_rate: rate,
             track,
             new_track,
             clip,
@@ -285,6 +287,12 @@ impl DocumentController {
             ensure!(
                 self.document_revision() == pending.revision && !self.undo_stack().in_gesture(),
                 "Project changed while importing · finish edits and retry the import"
+            );
+            // Changing the device on a freshly opened project can replace the
+            // engine and its cache without changing the document revision.
+            ensure!(
+                self.audio.map.sample_rate() == pending.engine_rate,
+                "Output rate changed while importing · retry at the new rate"
             );
             let created_track = pending.track.is_none();
             let track = pending.track.unwrap_or(pending.new_track);
@@ -439,6 +447,59 @@ mod tests {
         assert!(ctl.project().media().is_empty());
         drop(ctl);
         let _ = std::fs::remove_dir_all(base);
+        Ok(())
+    }
+
+    #[test]
+    fn late_browser_import_rejects_old_rate_and_retries_on_the_new_device() -> Result<()> {
+        use rizz_audio_io::fake::{FakeBackend, FakeDevice};
+        let base = std::env::temp_dir().join(format!("rune-import-rate-{}", TrackId::new()));
+        std::fs::create_dir(&base)?;
+        let path = DocumentController::create(&base.join("Session.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let before = ctl.project().clone();
+        let id = before.tracks()[0].id();
+        let wav = base.join("rate.wav");
+        write_import_wav(&wav, 4_800);
+        let finish = |ctl: &mut DocumentController| -> Result<BrowserImportDone> {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                match ctl.poll_browser_import() {
+                    BrowserImportPoll::Finished(result) => {
+                        return result.map_err(anyhow::Error::msg);
+                    }
+                    BrowserImportPoll::None => anyhow::bail!("missing import"),
+                    BrowserImportPoll::Running => {
+                        ensure!(std::time::Instant::now() < deadline, "import timed out");
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
+                }
+            }
+        };
+        assert_eq!(ctl.render_rate(), 48_000);
+        ctl.start_browser_import(&wav, Some(id), 0, None)?;
+        let backend = FakeBackend::new();
+        backend.add_device(FakeDevice::new("alternate", "Alternate"));
+        backend.set_default(Some("alternate"));
+        backend.set_device_rate("alternate", 44_100);
+        ctl.replace_output(
+            Some(rizz_audio_io::AudioSettings {
+                sample_rate: Some(44_100),
+                ..Default::default()
+            }),
+            Box::new(backend),
+        )?;
+        assert_eq!(ctl.render_rate(), 44_100);
+        let err = finish(&mut ctl).unwrap_err();
+        assert!(err.to_string().contains("Output rate changed"), "{err}");
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(!ctl.undo_stack().is_dirty());
+        ctl.start_browser_import(&wav, Some(id), 0, None)?;
+        assert_eq!(finish(&mut ctl)?.track, id);
+        assert_eq!(ctl.project().track(id).unwrap().clips().len(), 1);
+        assert!(ctl.undo()? && Arc::ptr_eq(&before, ctl.project()));
+        drop(ctl);
+        std::fs::remove_dir_all(base)?;
         Ok(())
     }
 
