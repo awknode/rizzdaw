@@ -173,6 +173,52 @@ impl Crop<'_> {
         Ok(n)
     }
 
+    // The cursor is a selection-relative phase, never an accumulating
+    // transport frame. Render at most one rotated pass (two print reads),
+    // then repeat the already tapered stereo result in the caller's block.
+    fn loop_block(
+        &self,
+        selection: Range<usize>,
+        phase: usize,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> Result<usize, &'static str> {
+        let period = selection.len();
+        if phase >= period
+            || selection.end > self.frames
+            || left.len() != right.len()
+            || left.len() > 4096
+        {
+            return Err("Invalid loop audition block");
+        }
+        let n = left.len();
+        let mut filled = n.min(period);
+        let head = filled.min(period - phase);
+        self.audition_range(
+            selection.clone(),
+            phase,
+            &mut left[..head],
+            &mut right[..head],
+        )?;
+        if head < filled {
+            self.audition_range(
+                selection,
+                0,
+                &mut left[head..filled],
+                &mut right[head..filled],
+            )?;
+        }
+        // For any nonempty request `filled` starts positive. At most 12
+        // doublings for a 4096-frame block, even for a one-frame period.
+        while filled < n {
+            let copy = filled.min(n - filled);
+            left.copy_within(..copy, filled);
+            right.copy_within(..copy, filled);
+            filled += copy;
+        }
+        Ok((phase + n) % period)
+    }
+
     // Output may straddle several boundaries or the exclusive end. Never
     // read the adjacent unselected print, even when its samples are ready.
     fn read(&self, at: usize, left: &mut [f32], right: &mut [f32]) -> Result<usize, &'static str> {
@@ -191,6 +237,55 @@ impl Crop<'_> {
         left[n..].fill(0.);
         right[n..].fill(0.);
         Ok(n)
+    }
+}
+
+#[test]
+fn beatcut_mailbox_crop_loop_rotates_once_then_repeats_to_the_partial_last_pass() {
+    let left: Vec<_> = (0..1600).map(|i| (i % 157) as f32 / 256.).collect();
+    let right = left.iter().rev().copied().collect();
+    let source = DecodedBuffer::new(vec![left, right], 48_000).unwrap();
+    let settings = Transform {
+        reverse: true,
+        markers: vec![Marker {
+            source: 500,
+            destination: 500,
+        }],
+        ..Default::default()
+    };
+    let owner =
+        Mailbox::prepare_while(&source, 0..1600, 1600, &settings, 80_000, &mut |_| true).unwrap();
+    let crop = owner.crop(&owner.cursor, 0..2).unwrap();
+    let mut l = [0.; 4096];
+    let mut r = l;
+    for period in [1, 2, 3, 31, 509, 1103] {
+        let range = 800 - period / 2..800 - period / 2 + period;
+        let mut a = vec![0.; period];
+        let mut b = a.clone();
+        assert_eq!(
+            crop.audition_range(range.clone(), 0, &mut a, &mut b),
+            Ok(period)
+        );
+        if period > 3 {
+            assert_ne!(a, b);
+        }
+        let mut phase = period - 1;
+        let mut expected = a.iter().zip(&b).cycle().skip(phase);
+        let mut elapsed = phase;
+        for n in [0, 4096, 1, 127, 521, 17] {
+            phase = crop
+                .loop_block(range.clone(), phase, &mut l[..n], &mut r[..n])
+                .unwrap();
+            elapsed += n;
+            assert_eq!(phase, elapsed % period);
+            assert!(l[..n].iter().zip(&r[..n]).eq(expected.by_ref().take(n)));
+        }
+    }
+    let mut a = [1.; 3];
+    let mut b = [2.; 3];
+    for (range, phase) in [(4..4, 0), (7..11, 4), (1599..1601, 0)] {
+        assert!(crop.loop_block(range, phase, &mut a, &mut b).is_err());
+        assert_eq!((a, b), ([1.; 3], [2.; 3]));
     }
 }
 
