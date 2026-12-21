@@ -150,18 +150,30 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 | IF-DRIVEPATH-97 | DONE | E | Filter drive gain staging readout exact in dB relative to the canonical 36 dB maximum, including zero-drive bypass disclosure. | Hosts (done at pin `e3837573`) |
 | IF-METASEARCH-98 | DONE | E | Scoped factory metadata query vectors for bank, genre and character fields with exact quoting and no full-text leakage. | WI (done at pin `e3837573`) |
 | IF-RETRIGTEXT-99 | DONE | E | Envelope retrigger-mode presentation exact across restart, legato and reset-to-zero, including gate interaction accessibility text. | Hosts (done at pin `2ae83127`) |
-| IF-OSCMIX-100 | READY | E | Oscillator mix balance presentation exact across the canonical crossfade range, including center detent, endpoints and per-patch cancellation vectors. | Hosts |
-| IF-ENVTIMESUM-101 | READY | E | Total envelope duration readout exact in milliseconds excluding sustain hold, covering implicit defaults and edited wires without quantization. | Hosts |
-| IF-FILTERROUTE-102 | READY | E | Filter serial/parallel routing presentation exact with audible-consequence accessibility text, distinguishing canonical routing states without inventing unsupported topologies. | Hosts |
-| IF-VOICEMODE-103 | READY | E | Poly/mono voice-mode presentation exact with mono retrigger interaction disclosure, covering explicit and implicit defaults. | Hosts |
-| IF-LFOSHAPE-104 | READY | E | Per-LFO waveform-shape readout exact across all canonical shapes including random/sample-and-hold variants, with per-voice vs global interaction text. | Hosts |
-| IF-MATRIXDEPTHPAIR-105 | READY | E | Paired preset-versus-override matrix depth presentation exact per slot, distinguishing effective depth source without renumbering. | Plugin |
-| IF-PRESETTAG-106 | READY | E | Factory preset tag presentation exact in canonical order, distinguishing immutable factory tags from custom preset absence without inventing metadata. | Hosts |
-| IF-MACROSLOTS-107 | READY | E | Macro slot occupancy summary across all canonical macro targets in stable order, distinguishing assigned, inverted and empty assignments. | Hosts |
-| IF-DRIVEMIX-108 | READY | E | Filter drive interaction with mix readout exact, distinguishing pre-saturation gain staging from post-filter level without conflating the two. | Hosts |
-| IF-ENVVELOCITY-109 | READY | E | Envelope velocity sensitivity presentation exact across the canonical range, including zero-sensitivity disclosure and endpoints. | Hosts |
-| IF-BROWSERCOUNT-110 | FALLBACK | E | Filtered/unfiltered preset count readout exact during query editing, retaining active patch identity and never conflating cursor with selection. | WI |
-| IF-GAINPAIR-111 | FALLBACK | E | Oscillator level pairing readout exact in canonical units across both oscillators, including zero-level inaudibility disclosure and endpoints. | Hosts |
+| IF-OSCMIX-100 | DONE | E | Oscillator mix balance presentation exact across the canonical crossfade range, including center detent, endpoints and per-patch cancellation vectors. Done at pin `f962ba2c`. | Hosts |
+| IF-ENVTIMESUM-101 | DONE | E | Total envelope duration readout exact in milliseconds excluding sustain hold, covering implicit defaults and edited wires without quantization. Done at pin `6d6006b2`. | Hosts |
+| IF-FILTERROUTE-102 | DONE | E | Filter serial/parallel routing presentation exact with audible-consequence accessibility text, distinguishing canonical routing states without inventing unsupported topologies. Done at pin `68b4bde9`. | Hosts |
+| IF-VOICEMODE-103 | DONE | E | Poly/mono voice-mode presentation exact with mono retrigger interaction disclosure, covering explicit and implicit defaults. Done at pin `af7edc04`. | Hosts |
+| IF-LFOSHAPE-104 | DONE | E | Per-LFO waveform-shape readout exact across all canonical shapes including random/sample-and-hold variants, with per-voice vs global interaction text. Done at pin `b84b7438`. | Hosts |
+| IF-MATRIXDEPTHPAIR-105 | DONE | E | Paired preset-versus-override matrix depth presentation exact per slot, distinguishing effective depth source without renumbering. Done at pin `e3b2387e`. | Plugin |
+| IF-PRESETTAG-106 | DONE | E | Factory preset tag presentation exact in canonical order, distinguishing immutable factory tags from custom preset absence without inventing metadata. Done at pin `422d3c44`. | Hosts |
+| IF-MACROSLOTS-107 | DONE | E | Macro slot occupancy summary across all canonical macro targets in stable order, distinguishing assigned, inverted and empty assignments. Done at pin `878397bb`. | Hosts |
+| IF-DRIVEMIX-108 | DONE | E | Filter drive interaction with mix readout exact, distinguishing pre-saturation gain staging from post-filter level without conflating the two. Done at pin `1a9e8543`. | Hosts |
+| IF-ENVVELOCITY-109 | DONE | E | Envelope velocity sensitivity presentation exact across the canonical range, including zero-sensitivity disclosure and endpoints. Done at pin `1a9e8543`. | Hosts |
+| IF-BROWSERCOUNT-110 | DONE | E | Filtered/unfiltered preset count readout exact during query editing, retaining active patch identity and never conflating cursor with selection. Done at pin `1de1661d`. | WI |
+| IF-GAINPAIR-111 | DONE | E | Oscillator level pairing readout exact in canonical units across both oscillators, including zero-level inaudibility disclosure and endpoints. Done at pin `1de1661d`. | Hosts |
+| IF-GLIDETRIGGER-112 | READY | E | Glide trigger mode presentation exact across always and legato with mono/poly interaction disclosure, covering implicit defaults and explicit overrides. | Hosts |
+| IF-POLYPHONY-113 | READY | E | Polyphony limit readout exact as integer voices across the canonical 1-32 range, distinguishing mono-mode independence without renumbering. | Hosts |
+| IF-LFOORIGIN-114 | READY | E | Per-LFO phase origin presentation exact across transport, note and free anchors with per-voice versus shared phase interaction exact. | Plugin |
+| IF-LFOBIPOLAR-115 | READY | E | Bipolar/unipolar LFO output presentation exact with signed output range per shape and canonical default states. | Hosts |
+| IF-OSCRANDOM-116 | READY | E | Oscillator random phase presentation exact across both oscillators, distinguishing per-note reseed semantics in accessibility text. | Hosts |
+| IF-RESPAIR-117 | READY | E | Filter resonance pairing readout exact in canonical ratio units across both filters, including zero-resonance disclosure and endpoints. | Hosts |
+| IF-KEYRANGE-118 | READY | E | Factory preset key-range presentation exact in note names across the canonical library, honestly absent for custom presets. | Hosts |
+| IF-MATRIXVIA-119 | READY | E | Via-modulated matrix depth presentation exact per slot, distinguishing unscaled effective depth from via-scaled runtime depth without conflation. | Plugin |
+| IF-ENVSUSTAIN-120 | READY | E | Envelope sustain level readout exact in percent across the canonical ratio range, including zero-sustain disclosure and endpoints. | Hosts |
+| IF-BANKPARTITION-121 | READY | E | Factory bank partition summary exact with per-bank preset counts across the canonical library, never approximated. | Hosts |
+| IF-STEALING-122 | FALLBACK | E | Voice stealing presentation exact for mono, legato and poly modes at the polyphony limit, distinguishing oldest-voice reuse semantics. | Hosts |
+| IF-CURSORSTABLE-123 | FALLBACK | E | Browser cursor stability vectors across library reordering and query refinement, retaining row identity rather than position when possible. | WI |
 
 ### Release Engineering · #9
 
