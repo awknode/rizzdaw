@@ -9,6 +9,8 @@ struct Crop<'a> {
     incoming: Option<u16>,
     edges: Option<&'a [usize]>,
     reverse: bool,
+    trim: Range<usize>,
+    eof: usize,
     start: usize,
     frames: usize,
     taper: usize,
@@ -46,6 +48,8 @@ impl Mailbox<'_> {
                 .as_ref()
                 .map(|clock| &clock.edges[range.start..=range.end]),
             reverse: p.reverse,
+            trim: p.trim.clone(),
+            eof: p.source.frames(),
             start,
             frames,
             taper: (intervals.max(1) as usize).min(frames.saturating_sub(1) / 2),
@@ -53,10 +57,69 @@ impl Mailbox<'_> {
     }
 }
 
+// Stretch alignment is not an affine sample map. Report the exact print
+// subrange and its whole owning source interval, never a guessed file seek.
+#[derive(Debug, PartialEq, Eq)]
+struct Portion {
+    index: usize,
+    local: Range<usize>,
+    print: Range<usize>,
+    file: Range<usize>,
+    converted: Range<usize>,
+    fractions: [Option<u16>; 2],
+    // Native virtual frames in playback order, before pitch conversion.
+    padding: [usize; 2],
+}
+
 impl Crop<'_> {
     fn span(&self, index: usize) -> Option<Range<usize>> {
         let out = &self.slices.get(index)?.out;
         Some(out.start - self.start..out.end - self.start)
+    }
+
+    fn portions(
+        &self,
+        selection: Range<usize>,
+    ) -> Result<impl Iterator<Item = Portion> + '_, &'static str> {
+        if selection.is_empty() || selection.end > self.frames {
+            return Err("Select frames inside the crop");
+        }
+        Ok(self
+            .slices
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, slice)| {
+                let span = self.span(i)?;
+                let local = selection.start.max(span.start)..selection.end.min(span.end);
+                if local.is_empty() {
+                    return None;
+                }
+                let file = slice.file.clone();
+                let converted = match self.edges {
+                    Some(edges) => edges[i]..edges[i + 1],
+                    None if self.reverse => self.trim.end - file.end..self.trim.end - file.start,
+                    None => file.start - self.trim.start..file.end - self.trim.start,
+                };
+                let incoming = if i == 0 {
+                    self.incoming
+                } else {
+                    self.slices[i - 1].fraction
+                };
+                let virtual_frames = file.end.saturating_sub(self.eof.max(file.start));
+                Some(Portion {
+                    index: i,
+                    print: local.start - span.start..local.end - span.start,
+                    local,
+                    file,
+                    converted,
+                    fractions: [incoming, slice.fraction],
+                    padding: if self.reverse {
+                        [virtual_frames, 0]
+                    } else {
+                        [0, virtual_frames]
+                    },
+                })
+            }))
     }
 
     // Apply a linked envelope to the returned block only. Distances are
@@ -94,18 +157,13 @@ impl Crop<'_> {
             return Err("Invalid audition block");
         }
         let n = left.len().min(self.frames - at);
-        for (i, print) in self.prints.iter().enumerate() {
-            let span = self.span(i).ok_or("Missing span")?;
-            let a = at.max(span.start);
-            let b = (at + n).min(span.end);
-            if a >= b {
-                continue;
+        if n > 0 {
+            for part in self.portions(at..at + n)? {
+                let pcm = self.prints[part.index].as_ref().ok_or("Missing print")?;
+                let dst = part.local.start - at..part.local.end - at;
+                left[dst.clone()].copy_from_slice(&pcm[0][part.print.clone()]);
+                right[dst].copy_from_slice(&pcm[pcm.len() - 1][part.print]);
             }
-            let pcm = print.as_ref().ok_or("Missing print")?;
-            let file = a - span.start..b - span.start;
-            let dst = a - at..b - at;
-            left[dst.clone()].copy_from_slice(&pcm[0][file.clone()]);
-            right[dst].copy_from_slice(&pcm[pcm.len() - 1][file]);
         }
         left[n..].fill(0.);
         right[n..].fill(0.);
@@ -206,6 +264,15 @@ fn beatcut_mailbox_crop_uses_original_fractional_clock_and_zero_fills_only_the_s
         assert_eq!(crop.span(0), Some(0..1800));
         assert_eq!(crop.span(1), Some(1800..3600));
         assert_eq!(crop.span(2), None);
+        assert!(crop.portions(1800..1800).is_err());
+        assert!(crop.portions(3599..usize::MAX).is_err());
+        assert_eq!(crop.portions(0..1800).unwrap().count(), 1);
+        assert_eq!(crop.portions(1800..3600).unwrap().next().unwrap().index, 1);
+        let outer = owner.crop(&cursor, 0..4).unwrap();
+        let edge = if reverse { 0..1 } else { 5999..6000 };
+        let padded = outer.portions(edge).unwrap().next().unwrap();
+        assert_eq!(padded.file, 4038..5038);
+        assert_eq!(padded.padding, if reverse { [367, 0] } else { [0, 367] });
         for at in [0, 1635, 1799, 1800, 3599, 3600] {
             let mut l = [f32::NAN; 521];
             let mut r = l;
@@ -233,5 +300,24 @@ fn beatcut_mailbox_crop_uses_original_fractional_clock_and_zero_fills_only_the_s
         assert_eq!(split.span(1), Some(973..1800));
         assert_eq!(split.slices[0].fraction, None);
         assert_eq!(split.slices[1].fraction, Some(500));
+        let parts: Vec<_> = split.portions(972..1801).unwrap().collect();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0].print, 972..973);
+        assert_eq!(parts[0].fractions, [Some(200), None]);
+        assert_eq!(
+            parts[1],
+            Portion {
+                index: 1,
+                local: 973..1800,
+                print: 0..827,
+                file: if reverse { 2537..3163 } else { 1912..2538 },
+                converted: 3750..5001,
+                fractions: [None, Some(500)],
+                padding: [0, 0],
+            }
+        );
+        assert_eq!(parts[2].print, 0..1);
+        assert_eq!(parts[2].fractions, [Some(500), Some(800)]);
+        assert_eq!(parts[2].converted, 5001..8002);
     }
 }
