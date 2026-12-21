@@ -97,25 +97,88 @@ impl Clock {
     }
 }
 
+// Move the right return's transparent limiter to the common source.
+// The left return and dry path should lose 128 frames of compensation,
+// and the source lane must now read the delayed position history.
+fn upstream(score: &Fixture) -> Fixture {
+    let mut tracks = score.doc.tracks().to_vec();
+    let mut devices = tracks[0].devices().to_vec();
+    let limiter = devices.pop().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert!(tracks[2].devices().is_empty());
+    tracks[0] = Arc::new(tracks[0].as_ref().clone().with_devices(devices));
+    tracks[2] = Arc::new(tracks[2].as_ref().clone().with_devices(vec![limiter]));
+    Fixture {
+        doc: score.doc.clone().with_tracks(tracks),
+        pcm: score.pcm.clone(),
+    }
+}
+
+#[test]
+fn tailcut_send_pdc_switches_only_audio_still_upstream_of_the_tap() {
+    use super::bypass::{append, exchange};
+    assert!(alloc_guard::is_installed());
+    for (rate, bpm) in [(44_100, 137), (48_000, 120), (96_000, 137)] {
+        let clock = Clock { rate, bpm };
+        let cut = clock.frame(257);
+        let tail = clock.frame(480) + 137;
+        let frames = cut + 256 + tail;
+        for pre in [0, 1] {
+            let running = upstream(&clock.score(cut, pre, true, true));
+            let switch = |f: &Fixture| {
+                let mut tracks = f.doc.tracks().to_vec();
+                let mut patch = Patch::read(&tracks[2]).unwrap();
+                patch.sends[0].tap = if pre == 0 {
+                    Tap::PostFader
+                } else {
+                    Tap::PreFader
+                };
+                tracks[2] = Arc::new(patch.apply(&tracks[2]).unwrap());
+                Fixture {
+                    doc: f.doc.clone().with_tracks(tracks),
+                    pcm: f.pcm.clone(),
+                }
+            };
+            let switched = switch(&running);
+            let before = clock.plan(&running);
+            let after = clock.plan(&switched);
+            let reference = upstream(&clock.score(cut, pre, true, false));
+            let print = |f: &Fixture| {
+                OfflineRenderer::new(Arc::new(clock.plan(f)), BLOCK)
+                    .unwrap()
+                    .render(frames)
+            };
+            let old = print(&reference);
+            let new = print(&switch(&reference));
+            let echo = cut - 1 + 256 + clock.frame(240);
+            assert_eq!(old.1, new.1);
+            assert!(old.1[cut - 1 + 256 + clock.frame(480)].abs() > 1e-4);
+            let db = 20. * f64::from(new.0[echo] / old.0[echo]).log10();
+            let expected_db = if pre == 0 { -6. } else { 6. };
+            assert!((db - expected_db).abs() < 0.001);
+            // The final sample exits the source at cut+127. A switch at
+            // that exact frame affects it; one frame later the delay owns
+            // it. A still later switch must not erase either waiting echo.
+            for swap in [cut + 127, cut + 128, cut + 997] {
+                let mut a = Drain::new(&running, &before, cut as i64, tail).unwrap();
+                let mut b = Drain::new(&switched, &after, cut as i64, tail).unwrap();
+                let mut out = [vec![0.; frames], vec![0.; frames]];
+                append(&mut a, swap, &mut out, &[127, 1, 193]);
+                exchange(&mut a, &mut b);
+                append(&mut b, frames, &mut out, &[1, 31, 255]);
+                exact(
+                    &out[0],
+                    &out[1],
+                    if swap == cut + 127 { &new } else { &old },
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn tailcut_send_pdc_tracks_source_automation_when_latency_moves_before_the_taps() {
     assert!(alloc_guard::is_installed());
-    // Move the right return's transparent limiter to the common source.
-    // The left return and dry path should lose 128 frames of compensation,
-    // and the source lane must now read the delayed position history.
-    let upstream = |score: &Fixture| {
-        let mut tracks = score.doc.tracks().to_vec();
-        let mut devices = tracks[0].devices().to_vec();
-        let limiter = devices.pop().unwrap();
-        assert_eq!(devices.len(), 1);
-        assert!(tracks[2].devices().is_empty());
-        tracks[0] = Arc::new(tracks[0].as_ref().clone().with_devices(devices));
-        tracks[2] = Arc::new(tracks[2].as_ref().clone().with_devices(vec![limiter]));
-        Fixture {
-            doc: score.doc.clone().with_tracks(tracks),
-            pcm: score.pcm.clone(),
-        }
-    };
     for (rate, bpm, edge, short, long) in [
         (44_100, 137, 5170, 4828, 9657),
         (48_000, 113, 6823, 6372, 12743),

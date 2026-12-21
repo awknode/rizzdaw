@@ -37,7 +37,7 @@ fn marked(following: bool, tap: Tap, late: bool, attack: usize) -> Fixture {
     f
 }
 
-fn exchange(old: &mut Drain<'_>, next: &mut Drain<'_>) {
+pub(super) fn exchange(old: &mut Drain<'_>, next: &mut Drain<'_>) {
     alloc_guard::assert_no_alloc(|| {
         render::hand_over(old.plan, &mut old.graph.rt, next.plan, &mut next.graph.rt);
         next.graph.cursor = old.graph.cursor;
@@ -312,7 +312,7 @@ fn tailcut_key_fan_return_to_original_tap_cannot_revive_its_old_envelope() {
     }
 }
 
-fn append(drain: &mut Drain<'_>, end: usize, out: &mut [Vec<f32>; 2], sizes: &[usize]) {
+pub(super) fn append(drain: &mut Drain<'_>, end: usize, out: &mut [Vec<f32>; 2], sizes: &[usize]) {
     let mut at = drain.graph.cursor as usize;
     for &size in sizes.iter().cycle() {
         if at == end {
