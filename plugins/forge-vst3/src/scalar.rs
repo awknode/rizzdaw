@@ -17,7 +17,8 @@ use rizz_vm::forge::{
     envelope::reset_envelope,
     filter::{
         FilterDrag, FilterFrequencyEdit, FilterFrequencyPitchStepUnit,
-        FilterFrequencyRollbackStatus, FilterResponseSectionView, filter_response_view,
+        FilterFrequencyRollbackStatus, FilterResponseSectionView, filter_linked_transpose_edit,
+        filter_response_view,
     },
     lfo::{LfoSyncFitPairPreview, LfoSyncFitPairRequest, LfoSyncToFreeConversion},
     macro_strip::MACRO_KEYS,
@@ -186,6 +187,26 @@ struct SharedScalarGesture {
     draft: Draft,
     transaction: ScalarTransaction,
     drag: Option<RotaryControlDrag>,
+}
+
+/// Captured host-wire generation for a linked two-filter transpose preview.
+/// Commit revalidates both normalized cutoff wires and both host-write
+/// generations before either automation write; the canonical shared edit
+/// remains the authoritative atomic range validator.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FilterLinkedTransposeCapture {
+    first_index: usize,
+    second_index: usize,
+    first_hz: f64,
+    second_hz: f64,
+    first_wire: f64,
+    second_wire: f64,
+    first_revision: u64,
+    second_revision: u64,
+    first_write_sequence: u64,
+    second_write_sequence: u64,
+    first_descriptor: rizz_dsp::forge::params::Descriptor,
+    second_descriptor: rizz_dsp::forge::params::Descriptor,
 }
 
 struct SharedPerformanceGesture {
@@ -559,6 +580,174 @@ impl HeadlessScalarAdapter {
         }
         let _ = self.channel.notify_param_values_changed();
         true
+    }
+
+    pub(crate) fn capture_filter_linked_transpose(
+        &mut self,
+    ) -> Result<FilterLinkedTransposeCapture, String> {
+        if self.gesture.is_some()
+            || self.filter_gesture.is_some()
+            || self.filter_frequency_gesture.is_some()
+            || self.performance_gesture.is_some()
+        {
+            return Err("linked filter transpose is unavailable during another host gesture".into());
+        }
+        let Some((_, draft)) = self.mirrored_draft_with_probe(0, &mut |_| {}) else {
+            return Err("Forge document is unavailable".into());
+        };
+        let first_index = DESCRIPTORS[..7]
+            .iter()
+            .position(|descriptor| descriptor.key == "filter1.cutoff")
+            .ok_or("missing host-backed filter1.cutoff")?;
+        let second_index = DESCRIPTORS[..7]
+            .iter()
+            .position(|descriptor| descriptor.key == "filter2.cutoff")
+            .ok_or("missing host-backed filter2.cutoff")?;
+        let first_control = ScalarControl::bind(&draft, "filter1.cutoff")
+            .ok_or("missing canonical filter1.cutoff control")?;
+        let second_control = ScalarControl::bind(&draft, "filter2.cutoff")
+            .ok_or("missing canonical filter2.cutoff control")?;
+        let first_hz = first_control
+            .plain()
+            .ok_or("filter1.cutoff has no frequency conversion")?;
+        let second_hz = second_control
+            .plain()
+            .ok_or("filter2.cutoff has no frequency conversion")?;
+        Ok(FilterLinkedTransposeCapture {
+            first_index,
+            second_index,
+            first_hz,
+            second_hz,
+            first_wire: first_control.normalized(),
+            second_wire: second_control.normalized(),
+            first_revision: self.channel.revision(first_index),
+            second_revision: self.channel.revision(second_index),
+            first_write_sequence: self.channel.host_write_sequence(first_index),
+            second_write_sequence: self.channel.host_write_sequence(second_index),
+            first_descriptor: *first_control.descriptor(),
+            second_descriptor: *second_control.descriptor(),
+        })
+    }
+
+    fn filter_linked_capture_fresh(
+        channel: &HostGestureChannel,
+        capture: &FilterLinkedTransposeCapture,
+    ) -> bool {
+        channel.revision(capture.first_index) == capture.first_revision
+            && channel.revision(capture.second_index) == capture.second_revision
+            && channel.host_write_sequence(capture.first_index) == capture.first_write_sequence
+            && channel.host_write_sequence(capture.second_index) == capture.second_write_sequence
+            && !channel.host_write_in_progress(capture.first_index)
+            && !channel.host_write_in_progress(capture.second_index)
+            && channel.value(capture.first_index).to_bits() == capture.first_wire.to_bits()
+            && channel.value(capture.second_index).to_bits() == capture.second_wire.to_bits()
+    }
+
+    /// Commit a captured linked transpose through the existing cutoff host
+    /// parameters. Both gestures are opened before either write and closed in
+    /// reverse order after both writes. A stale cutoff wire or generation is
+    /// rejected before either `performEdit`; if a later race still wins after
+    /// validation, best-effort rollback restores any lane already written.
+    pub(crate) fn commit_filter_linked_transpose(
+        &mut self,
+        capture: &FilterLinkedTransposeCapture,
+        semitones: f64,
+    ) -> Result<bool, String> {
+        if self.gesture.is_some()
+            || self.filter_gesture.is_some()
+            || self.filter_frequency_gesture.is_some()
+            || self.performance_gesture.is_some()
+        {
+            return Err("linked filter transpose is unavailable during another host gesture".into());
+        }
+        let stale = || {
+            "stale filter cutoff automation; neither linked transpose write was emitted".to_owned()
+        };
+        let channel = self.channel.clone();
+        if !Self::filter_linked_capture_fresh(&channel, capture) {
+            return Err(stale());
+        }
+        let edit = filter_linked_transpose_edit(capture.first_hz, capture.second_hz, semitones)
+            .map_err(|rejection| rejection.reason)?;
+        let first_normalized = capture
+            .first_descriptor
+            .normalize(edit.first_new_hz)
+            .ok_or("filter1 linked transpose result has no normalized wire")?;
+        let second_normalized = capture
+            .second_descriptor
+            .normalize(edit.second_new_hz)
+            .ok_or("filter2 linked transpose result has no normalized wire")?;
+        if !(0.0..=1.0).contains(&first_normalized)
+            || !(0.0..=1.0).contains(&second_normalized)
+        {
+            return Err("linked transpose result is outside the normalized host wires".into());
+        }
+        if first_normalized.to_bits() == capture.first_wire.to_bits()
+            && second_normalized.to_bits() == capture.second_wire.to_bits()
+        {
+            return Ok(false);
+        }
+        if !Self::filter_linked_capture_fresh(&channel, capture) {
+            return Err(stale());
+        }
+
+        if channel.begin_edit(capture.first_index) != kResultOk {
+            return Err("filter1 cutoff host gesture could not begin".into());
+        }
+        if channel.begin_edit(capture.second_index) != kResultOk {
+            let _ = channel.end_edit(capture.first_index);
+            return Err("filter2 cutoff host gesture could not begin".into());
+        }
+        if !Self::filter_linked_capture_fresh(&channel, capture) {
+            let _ = channel.end_edit(capture.second_index);
+            let _ = channel.end_edit(capture.first_index);
+            return Err(stale());
+        }
+
+        let first_result = Self::perform_preserving_host(
+            &channel,
+            capture.first_index,
+            capture.first_revision,
+            first_normalized,
+        );
+        let second_result = if first_result == kResultOk {
+            Self::perform_preserving_host(
+                &channel,
+                capture.second_index,
+                capture.second_revision,
+                second_normalized,
+            )
+        } else {
+            kResultFalse
+        };
+        if first_result != kResultOk || second_result != kResultOk {
+            let _ = Self::perform_preserving_host(
+                &channel,
+                capture.first_index,
+                capture.first_revision,
+                capture.first_wire,
+            );
+            if first_result == kResultOk {
+                let _ = Self::perform_preserving_host(
+                    &channel,
+                    capture.second_index,
+                    capture.second_revision,
+                    capture.second_wire,
+                );
+            }
+            let _ = channel.end_edit(capture.second_index);
+            let _ = channel.end_edit(capture.first_index);
+            return Err(
+                "superseding filter cutoff automation interrupted the linked transpose".into(),
+            );
+        }
+
+        let second_end = channel.end_edit(capture.second_index);
+        let first_end = channel.end_edit(capture.first_index);
+        if first_end != kResultOk || second_end != kResultOk {
+            return Err("linked filter cutoff host gestures could not close".into());
+        }
+        Ok(true)
     }
 
     fn mutate_local_patch_detailed(

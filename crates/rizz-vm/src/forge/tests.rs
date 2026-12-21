@@ -3774,6 +3774,24 @@ fn patch_diff_vectors_cover_grouping_filtering_physical_values_and_nonmutation()
 }
 
 #[test]
+fn filter_span_vectors_cover_bounds_detune_atomic_rejection_and_nonmutation() {
+    let report = crate::forge::vectors::validate_filter_span_vectors(target()).unwrap();
+    assert_eq!(report.case_count, 11);
+    assert!(report.interval_exact);
+    assert!(report.bounds_exact);
+    assert!(report.limited_by_exact);
+    assert!(report.identity_and_empty_exact);
+    assert!(report.boundary_inclusive_exact);
+    assert!(report.edit_detune_preserved);
+    assert!(report.rejection_atomic);
+    assert!(report.invalid_inputs_unavailable);
+    assert!(report.bypass_inactive_explicit);
+    assert!(report.views_nonmutating);
+    assert!(report.accessibility_explicit);
+    assert!(report.contract.contains("never mutate the patch"));
+}
+
+#[test]
 fn draft_compare_rejects_cross_target_reuse() {
     use crate::forge::compare::DraftCompare;
 

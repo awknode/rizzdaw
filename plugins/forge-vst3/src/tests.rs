@@ -23265,6 +23265,85 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": pair_interval.measured_ratio_error.max(pair_interval.host_update_ratio_error)
         }));
 
+        let linked_transpose = validate_filter_linked_transpose_contract();
+        assert!(
+            linked_transpose.mounted_geometry_exact
+                && linked_transpose.concise_visible_exact
+                && linked_transpose.initial_span_exact
+                && linked_transpose.wheel_success_exact
+                && linked_transpose.wheel_gesture_events_exact
+                && linked_transpose.drag_success_exact
+                && linked_transpose.drag_gesture_events_exact
+                && linked_transpose.detune_preservation_exact
+                && linked_transpose.stale_rejection_exact
+                && linked_transpose.stale_nonmutation_exact
+                && linked_transpose.stale_gesture_events_exact
+                && linked_transpose.out_of_range_rejection_exact
+                && linked_transpose.patch_nonmutation_exact
+                && linked_transpose.automation_ids_unchanged_exact
+                && linked_transpose.host_parameter_event_count == 12,
+            "report linked filter transpose case failed: {linked_transpose:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "linked_filter_transpose_bounds_host_contract",
+            "queue_item": "PL-FILTERSPAN-107",
+            "interface_input": "IF-FILTERSPAN-71 consumed through input J",
+            "interface_pin": "5ed1d8384d8a2c89640ac37fe377ee5f8a9d7102",
+            "input_j_pin": "5c34abcd12a26609ee536f21752c46f3074a8cbe",
+            "consumable_vm_tree": "de112b6c9ae2bb7316b15af2127f41aa747c4940",
+            "reference_ui_tree_evidence_only": "81c6fe8dae3af2742a46d825360c5655197b1ce7",
+            "input_vectors_sha256": "7f3b457ed7f96fb9e12d6f74087828233639adb67d23e956fee9e2da503fdc19",
+            "filter_span_section_sha256": "da424db0ffcaf8befc91f4415fae3b11991b1826a086ec22248a997d5cf49a07",
+            "filter_span_vector_block_sha256": "88391d17ee150986f5c5933c12944ed36cf8d18f90ea2d1a07ca526a9bd39d35",
+            "filter_span_test_assertion_block_sha256": "e0692e888a5fe86c804b33974751927b16895b7e36f16a3819cc4944d4133395",
+            "filter_span_vector_object_sha256": "16503190d38edf45e24eb089d435b23c8b21d8a1a35c574f4f61b24e8c64926b",
+            "filter_span_vector_matches_input_j": true,
+            "shared_consumption": "selective byte-exact 12,267-byte shared linked-transpose section, byte-exact 11-case vector block and byte-exact test assertion block from input J; the exact serialized vector object matches input J, while LFO boundary enumeration, patch differences and unrelated future interface scope in the same tree remain consumed only where their own queue rows already consumed them",
+            "mounted_geometry_exact": linked_transpose.mounted_geometry_exact,
+            "concise_visible_exact": linked_transpose.concise_visible_exact,
+            "initial_span_exact": linked_transpose.initial_span_exact,
+            "wheel_success_exact": linked_transpose.wheel_success_exact,
+            "wheel_gesture_events_exact": linked_transpose.wheel_gesture_events_exact,
+            "drag_success_exact": linked_transpose.drag_success_exact,
+            "drag_gesture_events_exact": linked_transpose.drag_gesture_events_exact,
+            "detune_preservation_exact": linked_transpose.detune_preservation_exact,
+            "stale_rejection_exact": linked_transpose.stale_rejection_exact,
+            "stale_nonmutation_exact": linked_transpose.stale_nonmutation_exact,
+            "stale_gesture_events_exact": linked_transpose.stale_gesture_events_exact,
+            "out_of_range_rejection_exact": linked_transpose.out_of_range_rejection_exact,
+            "patch_nonmutation_exact": linked_transpose.patch_nonmutation_exact,
+            "automation_ids_unchanged_exact": linked_transpose.automation_ids_unchanged_exact,
+            "measured_host_parameter_event_count": linked_transpose.host_parameter_event_count,
+            "measured_detune_error_cents": linked_transpose.measured_detune_error_cents,
+            "wheel_first_hz_after": linked_transpose.wheel_first_hz_after,
+            "wheel_second_hz_after": linked_transpose.wheel_second_hz_after,
+            "fixtures": {
+                "initial": "filter1 440 Hz / filter2 1.76 kHz active; exact shared span F2/F1 +24 st · linked ≈-53.51 st..≈+42.08 st",
+                "wheel": "one wheel increment transposes both cutoffs by +1 st through nested begin/begin, perform/perform, end/end host gestures",
+                "drag": "horizontal drag on the mounted span commits one positive joint transpose on release",
+                "stale": "a real host write to filter1 at 733 Hz during the captured drag wins; release emits no begin, perform or end event and neither linked write occurs",
+                "out_of_range": "at 20 kHz/20 kHz one upward wheel increment is rejected before either host gesture or write"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the VST3 filter page mounts the exact shared linked-filter transpose bounds beside the existing interval readout, uses the shared atomic edit validator at commit, revalidates both normalized cutoff wires and host-write generations after capture and again after both gestures open, rejects stale host automation before either write, brackets a successful joint commit as begin(filter1)+begin(filter2), perform(filter1)+perform(filter2), end(filter2)+end(filter1), preserves the two-filter musical interval within representation error, rejects endpoint overflow before any host gesture, writes no structural patch JSON, and leaves the append-only 14-ID host automation table unchanged",
+            "passed": linked_transpose.mounted_geometry_exact
+                && linked_transpose.concise_visible_exact
+                && linked_transpose.initial_span_exact
+                && linked_transpose.wheel_success_exact
+                && linked_transpose.wheel_gesture_events_exact
+                && linked_transpose.drag_success_exact
+                && linked_transpose.drag_gesture_events_exact
+                && linked_transpose.detune_preservation_exact
+                && linked_transpose.stale_rejection_exact
+                && linked_transpose.stale_nonmutation_exact
+                && linked_transpose.stale_gesture_events_exact
+                && linked_transpose.out_of_range_rejection_exact
+                && linked_transpose.patch_nonmutation_exact
+                && linked_transpose.automation_ids_unchanged_exact
+                && linked_transpose.host_parameter_event_count == 12,
+            "max_abs_difference": linked_transpose.measured_detune_error_cents
+        }));
+
         let filter_cutoff_traversal = validate_filter_cutoff_traversal_contract();
         assert!(
             filter_cutoff_traversal.mounted_narrow_geometry_exact
@@ -29389,6 +29468,28 @@ struct FilterPairIntervalValidation {
 }
 
 #[derive(Debug)]
+struct FilterLinkedTransposeValidation {
+    mounted_geometry_exact: bool,
+    concise_visible_exact: bool,
+    initial_span_exact: bool,
+    wheel_success_exact: bool,
+    wheel_gesture_events_exact: bool,
+    drag_success_exact: bool,
+    drag_gesture_events_exact: bool,
+    detune_preservation_exact: bool,
+    stale_rejection_exact: bool,
+    stale_nonmutation_exact: bool,
+    stale_gesture_events_exact: bool,
+    out_of_range_rejection_exact: bool,
+    patch_nonmutation_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    measured_detune_error_cents: f64,
+    wheel_first_hz_after: f64,
+    wheel_second_hz_after: f64,
+}
+
+#[derive(Debug)]
 struct FilterCutoffTraversalValidation {
     mounted_narrow_geometry_exact: bool,
     reverse_filter1_to_filter2_exact: bool,
@@ -34662,6 +34763,332 @@ fn editor_composite_pitch_entry_host_contract() {
 }
 
 #[cfg(target_os = "linux")]
+#[cfg(all(test, any(target_os = "linux", windows)))]
+fn validate_filter_linked_transpose_contract() -> FilterLinkedTransposeValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_filter_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("filter1.mode", "low");
+        edit_scalar("filter2.mode", "low");
+        edit_scalar("filter1.cutoff", "440 Hz");
+        edit_scalar("filter2.cutoff", "1.76 kHz");
+        view.test_process_visual_timer();
+
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let host_parameter_events =
+            |events: &[(u8, ParamID, f64)]| events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let mut host_parameter_event_count = 0usize;
+        let plain_cutoffs = || {
+            (
+                edit.normalizedParamToPlain(
+                    ID_FILTER1_CUTOFF,
+                    edit.getParamNormalized(ID_FILTER1_CUTOFF),
+                ),
+                edit.normalizedParamToPlain(
+                    ID_FILTER2_CUTOFF,
+                    edit.getParamNormalized(ID_FILTER2_CUTOFF),
+                ),
+            )
+        };
+        let nested_gesture_exact = |events: &[(u8, ParamID, f64)], first: f64, second: f64| {
+            events.len() == 6
+                && events.iter().map(|(kind, _, _)| *kind).eq([0, 0, 1, 1, 2, 2])
+                && events
+                    .iter()
+                    .map(|(_, id, _)| *id)
+                    .eq([
+                        ID_FILTER1_CUTOFF,
+                        ID_FILTER2_CUTOFF,
+                        ID_FILTER1_CUTOFF,
+                        ID_FILTER2_CUTOFF,
+                        ID_FILTER2_CUTOFF,
+                        ID_FILTER1_CUTOFF,
+                    ])
+                && (events[2].2 - first).abs() < 1e-10
+                && (events[3].2 - second).abs() < 1e-10
+        };
+        let geometry = view.test_filter_geometry();
+        let initial = geometry
+            .linked_transpose
+            .clone()
+            .expect("linked filter transpose must be mounted");
+        let mounted_geometry_exact = geometry.linked_transpose_bounds.width >= 600.
+            && geometry.linked_transpose_bounds.height >= 18.
+            && initial.bounds == geometry.linked_transpose_bounds;
+        let concise_visible_exact = view
+            .test_paint_texts_containing("F2/F1")
+            .iter()
+            .any(|text| text.contains("linked ≈-53.51 st..≈+42.08 st"));
+        let initial_span_exact = initial.state
+            == rizz_vm::forge::filter::FilterLinkedTransposeState::Available
+            && initial.text == "F2/F1 +24 st · linked ≈-53.51 st..≈+42.08 st"
+            && initial.identity_included
+            && initial.admissible_nonempty
+            && initial.lower_limited_by.as_deref() == Some("filter 1")
+            && initial.upper_limited_by.as_deref() == Some("filter 2")
+            && initial
+                .min_semitones
+                .is_some_and(|min| (min + 53.51317942364757).abs() < 1e-5)
+            && initial
+                .max_semitones
+                .is_some_and(|max| (max - 42.07623199229748).abs() < 1e-5)
+            && initial.accessibility_text.contains("rejected before either edit is returned");
+
+        let patch_before_gestures = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let (opening_first, opening_second) = plain_cutoffs();
+        let expected_edit = rizz_vm::forge::filter::filter_linked_transpose_edit(
+            opening_first,
+            opening_second,
+            1.,
+        )
+        .expect("one-semitone linked transpose must be admissible");
+        let expected_first_normalized =
+            edit.plainParamToNormalized(ID_FILTER1_CUTOFF, expected_edit.first_new_hz);
+        let expected_second_normalized =
+            edit.plainParamToNormalized(ID_FILTER2_CUTOFF, expected_edit.second_new_hz);
+        rig.recorder.0.borrow_mut().clear();
+        let point = geometry.linked_transpose_bounds.center();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: point.x.round() as i32,
+            y: point.y.round() as i32,
+            button: 4,
+            state: 0,
+        });
+        view.test_process_visual_timer();
+        let wheel_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&wheel_events);
+        let (wheel_first_hz_after, wheel_second_hz_after) = plain_cutoffs();
+        let wheel_gesture_events_exact = nested_gesture_exact(
+            &wheel_events,
+            expected_first_normalized,
+            expected_second_normalized,
+        );
+        let wheel_success_exact = wheel_gesture_events_exact
+            && (edit.getParamNormalized(ID_FILTER1_CUTOFF) - expected_first_normalized).abs() < 1e-12
+            && (edit.getParamNormalized(ID_FILTER2_CUTOFF) - expected_second_normalized).abs()
+                < 1e-12
+            && (wheel_first_hz_after - expected_edit.first_new_hz).abs() < 1e-5
+            && (wheel_second_hz_after - expected_edit.second_new_hz).abs() < 1e-5;
+        let interval_cents = |first: f64, second: f64| 1_200. * (second / first).log2();
+        let measured_detune_error_cents = (interval_cents(
+            wheel_first_hz_after,
+            wheel_second_hz_after,
+        ) - interval_cents(opening_first, opening_second))
+        .abs();
+        let detune_preservation_exact = measured_detune_error_cents < 0.01;
+
+        let geometry_after_wheel = view.test_filter_geometry();
+        let drag_bounds = geometry_after_wheel.linked_transpose_bounds;
+        let drag_center = drag_bounds.center();
+        let (drag_opening_first, drag_opening_second) = plain_cutoffs();
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: drag_center.x.round() as i32,
+            y: drag_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let drag_capture_started = view.test_pointer_capture_active();
+        let drag_release_x = (drag_center.x + drag_bounds.width / 8.).round() as i32;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: drag_release_x,
+            y: drag_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.test_process_visual_timer();
+        let drag_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&drag_events);
+        let final_first_normalized = edit.getParamNormalized(ID_FILTER1_CUTOFF);
+        let final_second_normalized = edit.getParamNormalized(ID_FILTER2_CUTOFF);
+        let (drag_first_hz_after, drag_second_hz_after) = plain_cutoffs();
+        let drag_semitones = 12. * (drag_first_hz_after / drag_opening_first).log2();
+        let drag_detune_error = (interval_cents(drag_first_hz_after, drag_second_hz_after)
+            - interval_cents(drag_opening_first, drag_opening_second))
+        .abs();
+        let drag_gesture_events_exact = nested_gesture_exact(
+            &drag_events,
+            final_first_normalized,
+            final_second_normalized,
+        );
+        let drag_success_exact = drag_capture_started
+            && drag_gesture_events_exact
+            && drag_semitones > 0.5
+            && drag_semitones < 12.
+            && (drag_second_hz_after / drag_opening_second - drag_first_hz_after / drag_opening_first)
+                .abs()
+                < 1e-8
+            && drag_detune_error < 0.01
+            && !view.test_pointer_capture_active();
+
+        let (stale_opening_first, stale_opening_second) = plain_cutoffs();
+        let stale_first_normalized_before = edit.getParamNormalized(ID_FILTER1_CUTOFF);
+        let stale_second_normalized_before = edit.getParamNormalized(ID_FILTER2_CUTOFF);
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: drag_center.x.round() as i32,
+            y: drag_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(
+            view.test_pointer_capture_active(),
+            "linked transpose stale fixture must capture its pointer"
+        );
+        let stale_host_normalized = edit.plainParamToNormalized(ID_FILTER1_CUTOFF, 733.);
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER1_CUTOFF, stale_host_normalized),
+            kResultOk
+        );
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: drag_release_x,
+            y: drag_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.test_process_visual_timer();
+        let stale_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&stale_events);
+        let (stale_first_after, stale_second_after) = plain_cutoffs();
+        let stale_gesture_events_exact = stale_events.is_empty();
+        let stale_rejection_exact = stale_gesture_events_exact
+            && edit.getParamNormalized(ID_FILTER1_CUTOFF).to_bits()
+                == stale_host_normalized.to_bits();
+        let stale_nonmutation_exact = (stale_first_after - 733.).abs() < 1e-5
+            && (stale_second_after - stale_opening_second).abs() < 1e-5
+            && stale_second_normalized_before.to_bits()
+                == edit.getParamNormalized(ID_FILTER2_CUTOFF).to_bits()
+            && stale_first_normalized_before.to_bits() != stale_host_normalized.to_bits()
+            && stale_opening_first != stale_first_after
+            && !view.test_pointer_capture_active();
+
+        let upper_normalized = edit.plainParamToNormalized(ID_FILTER1_CUTOFF, 20_000.);
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER1_CUTOFF, upper_normalized),
+            kResultOk
+        );
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER2_CUTOFF, upper_normalized),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let upper_first_before = edit.getParamNormalized(ID_FILTER1_CUTOFF);
+        let upper_second_before = edit.getParamNormalized(ID_FILTER2_CUTOFF);
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: drag_center.x.round() as i32,
+            y: drag_center.y.round() as i32,
+            button: 4,
+            state: 0,
+        });
+        view.test_process_visual_timer();
+        let overflow_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&overflow_events);
+        let out_of_range_rejection_exact = overflow_events.is_empty()
+            && edit.getParamNormalized(ID_FILTER1_CUTOFF).to_bits() == upper_first_before.to_bits()
+            && edit.getParamNormalized(ID_FILTER2_CUTOFF).to_bits() == upper_second_before.to_bits();
+
+        let automation_ids_unchanged_exact = PARAM_IDS == exact_automation_ids
+            && edit.getParameterCount() == PARAM_COUNT as i32;
+        let patch_nonmutation_exact =
+            rig.plugin.control.lock().unwrap().patch_json == patch_before_gestures;
+        let validation = FilterLinkedTransposeValidation {
+            mounted_geometry_exact,
+            concise_visible_exact,
+            initial_span_exact,
+            wheel_success_exact,
+            wheel_gesture_events_exact,
+            drag_success_exact,
+            drag_gesture_events_exact,
+            detune_preservation_exact,
+            stale_rejection_exact,
+            stale_nonmutation_exact,
+            stale_gesture_events_exact,
+            out_of_range_rejection_exact,
+            patch_nonmutation_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            measured_detune_error_cents: measured_detune_error_cents.max(drag_detune_error),
+            wheel_first_hz_after,
+            wheel_second_hz_after,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+#[test]
+fn editor_filter_linked_transpose_host_contract() {
+    let validation = validate_filter_linked_transpose_contract();
+    assert!(
+        validation.mounted_geometry_exact
+            && validation.concise_visible_exact
+            && validation.initial_span_exact
+            && validation.wheel_success_exact
+            && validation.wheel_gesture_events_exact
+            && validation.drag_success_exact
+            && validation.drag_gesture_events_exact
+            && validation.detune_preservation_exact
+            && validation.stale_rejection_exact
+            && validation.stale_nonmutation_exact
+            && validation.stale_gesture_events_exact
+            && validation.out_of_range_rejection_exact
+            && validation.patch_nonmutation_exact
+            && validation.automation_ids_unchanged_exact,
+        "linked filter transpose validation failed: {validation:?}"
+    );
+}
+
+#[cfg(all(test, not(any(target_os = "linux", windows))))]
+#[test]
+fn editor_filter_linked_transpose_host_contract() {
+    // Native editor validation is Linux/Windows-only.
+}
+
 fn validate_filter_pair_interval_contract() -> FilterPairIntervalValidation {
     unsafe {
         let _native_window_serial = native_window_test_guard();

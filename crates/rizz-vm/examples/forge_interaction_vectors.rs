@@ -156,6 +156,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let filter_span = match vectors::validate_filter_span_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -253,6 +260,7 @@ fn main() {
             "keybed": keybed,
             "draft_compare": draft_compare,
             "patch_diff": patch_diff,
+            "filter_span": filter_span,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

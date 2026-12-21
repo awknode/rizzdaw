@@ -288,6 +288,22 @@ sets is permitted. The host-neutral `EnvelopeDrag` contract remains shared
 mechanics for a later direct-manipulation phase; it does not by itself
 authorize graph gestures in the plugin shell.
 
+The filter status row also mounts the shared linked two-filter transpose span
+from input J. The shared view owns the signed interval, admissible joint
+semitone bounds, inactive/unavailable state and accessibility text; the host
+does not rederive those bounds. Vertical wheel input over the mounted row
+commits one semitone (or one tenth with Shift), and horizontal drag captures
+the opening normalized cutoff wires and commits the resulting joint transpose
+on release. Capture itself writes nothing. At commit the adapter recomputes
+the shared `filter_linked_transpose_edit` result, revalidates both normalized
+cutoff wires and both host-write generations, and rejects stale host
+automation before either write. A successful commit opens both existing
+cutoff host gestures before either `performEdit`, writes filter 1 then filter
+2, and closes the gestures in reverse order. Endpoint overflow and invalid
+input are rejected before any host gesture. This is host automation on the
+existing `filter1.cutoff` and `filter2.cutoff` IDs only: it adds no parameter
+ID, structural patch rewrite or DSP fork.
+
 ## Editor-local audition playback
 
 The Audition page is host opt-in: it is exposed only because this adapter

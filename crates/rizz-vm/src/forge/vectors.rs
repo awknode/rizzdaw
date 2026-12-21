@@ -40,6 +40,7 @@ use super::filter::{
     FilterPairIntervalState, FilterResponseSectionView, FilterResponseTaper,
     FrequencyInspectionState, cutoff_note_entry_view, filter_cutoff_axis_x_at_hz,
     filter_cutoff_hz_at_axis_x, filter_cutoff_text_at_axis_x, filter_frequency_axis_travel,
+    filter_linked_transpose, filter_linked_transpose_edit, filter_linked_transpose_view,
     filter_pair_interval, filter_pair_interval_view, filter_response_frame,
     filter_response_required_height, filter_response_view, filter1_response_view,
     frequency_inspection,
@@ -13121,6 +13122,165 @@ pub fn validate_patch_diff_vectors(target: Target) -> Result<PatchDiffVectorRepo
         clean_text: clean.text,
         filtered_text: filtered.text,
         no_match_accessibility: no_match.accessibility_text,
+    })
+}
+
+/// Machine-readable evidence for the linked two-filter transpose span.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterSpanVectorReport {
+    pub case_count: usize,
+    pub interval_exact: bool,
+    pub bounds_exact: bool,
+    pub limited_by_exact: bool,
+    pub identity_and_empty_exact: bool,
+    pub boundary_inclusive_exact: bool,
+    pub edit_detune_preserved: bool,
+    pub rejection_atomic: bool,
+    pub invalid_inputs_unavailable: bool,
+    pub bypass_inactive_explicit: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub span_text: String,
+    pub rejection_reason: String,
+}
+
+/// Validate the admissible linked filter-cutoff transpose span: exact signed
+/// interval, admissible semitone bounds inside the canonical 20 Hz to 20 kHz
+/// descriptor range, detune preservation under one shared ratio, and atomic
+/// rejection that never returns a partial edit.
+pub fn validate_filter_span_vectors(target: Target) -> Result<FilterSpanVectorReport, String> {
+    use super::filter::FilterLinkedTransposeState;
+    let bounds = super::control::LogicalRect::new(0., 0., 320., 18.);
+    let close = |a: f64, b: f64| (a - b).abs() / b.abs().max(1.) < 1e-9;
+
+    // Canonical detuned pair 440/1760 Hz: the exact-input octave interval is
+    // +24 st bit-exactly, while the draft path honestly carries canonical
+    // wire roundtrip representation error (24.000000000000007).
+    let pure = filter_linked_transpose(440., 1_760., true, true, bounds);
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    draft.set_plain("filter1.cutoff", 440.)?;
+    draft.set_plain("filter2.cutoff", 1760.)?;
+    draft.set("filter1.mode", json!("low"))?;
+    draft.set("filter2.mode", json!("low"))?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let span = filter_linked_transpose_view(&draft, bounds)?;
+    let draft_patch_is = |draft: &Draft, before: &serde_json::Value| *draft.patch() == *before;
+    let interval_exact = pure.interval_semitones == Some(24.0)
+        && span.interval_semitones.is_some_and(|st| close(st, 24.0))
+        && span.state == super::filter::FilterLinkedTransposeState::Available;
+    let bounds_exact = span
+        .min_semitones
+        .is_some_and(|lo| close(lo, -53.51317942364757))
+        && span
+            .max_semitones
+            .is_some_and(|hi| close(hi, 42.07623199229748));
+    let limited_by_exact = span.lower_limited_by.as_deref() == Some("filter 1")
+        && span.upper_limited_by.as_deref() == Some("filter 2");
+    let mut views_nonmutating =
+        draft_patch_is(&draft, &before) && draft.edit_revision() == revision;
+    let span_text = span.text.clone();
+    let accessibility_explicit = span
+        .accessibility_text
+        .contains("rejected before either edit is returned")
+        && span.accessibility_text.contains("20 Hz to 20 kHz");
+
+    // Empty admissible span: stored cutoffs straddling opposite canonical
+    // edges leave no joint transpose; identity inclusion is exact.
+    let empty = filter_linked_transpose(10., 20_000., true, true, bounds);
+    let identity_and_empty_exact = !empty.admissible_nonempty
+        && !empty.identity_included
+        && empty.min_semitones.is_none()
+        && empty.text.contains("empty")
+        && span.identity_included
+        && span.admissible_nonempty;
+
+    // Inclusive boundaries: exact power-of-two transposes land bit-exactly
+    // on the descriptor endpoints and are admissible.
+    let upper_edge =
+        filter_linked_transpose_edit(5_000., 10_000., 12.).map_err(|rejection| rejection.reason)?;
+    let lower_edge =
+        filter_linked_transpose_edit(40., 80., -12.).map_err(|rejection| rejection.reason)?;
+    let boundary_inclusive_exact = upper_edge.second_new_hz == 20_000.
+        && upper_edge.first_new_hz == 10_000.
+        && lower_edge.first_new_hz == 20.
+        && lower_edge.second_new_hz == 40.;
+
+    // Detune preservation: one shared ratio; this pair keeps the interval
+    // bit-exactly and the general error stays at representation error.
+    let edit =
+        filter_linked_transpose_edit(440., 1_760., 7.).map_err(|rejection| rejection.reason)?;
+    let edit_detune_preserved = close(edit.ratio, 1.4983070768766815)
+        && close(edit.first_new_hz, 659.2551138257398)
+        && close(edit.second_new_hz, 2637.0204553029594)
+        && edit.interval_before_semitones == 24.
+        && edit.interval_after_semitones == 24.
+        && edit.detune_error_cents == 0.
+        && filter_linked_transpose_edit(440., 1_760., 0.).is_ok_and(|identity| {
+            identity.first_new_hz == 440. && identity.second_new_hz == 1_760.
+        });
+
+    // Atomic rejection: out-of-range outcomes never return either edit.
+    let overflow = filter_linked_transpose_edit(5_000., 10_000., 12.5)
+        .err()
+        .ok_or("filter span overflow must reject")?;
+    let both_out = filter_linked_transpose_edit(440., 1_760., 70.)
+        .err()
+        .ok_or("filter span double overflow must reject")?;
+    let rejection_reason = overflow.reason.clone();
+    let rejection_atomic = overflow.reason.contains("filter 2 would land")
+        && overflow.reason.contains("neither edit is returned")
+        && both_out.reason.contains("filter 1 would land")
+        && both_out.reason.contains("filter 2 would land")
+        && both_out.reason.contains("neither edit is returned")
+        && filter_linked_transpose_edit(440., 1_760., f64::NAN).is_err()
+        && filter_linked_transpose_edit(440., 1_760., f64::INFINITY).is_err()
+        && filter_linked_transpose_edit(0., 1_760., 1.).is_err()
+        && filter_linked_transpose_edit(440., -2., 1.).is_err();
+
+    // Invalid host input is explicitly unavailable, never approximated.
+    let nan_view = filter_linked_transpose(f64::NAN, 1_760., true, true, bounds);
+    let negative_view = filter_linked_transpose(440., -1., true, true, bounds);
+    let invalid_inputs_unavailable = nan_view.state == FilterLinkedTransposeState::Unavailable
+        && nan_view.min_semitones.is_none()
+        && nan_view.state_reason.as_deref() == Some("filter 1 cutoff is not finite")
+        && negative_view.state == FilterLinkedTransposeState::Unavailable
+        && negative_view.state_reason.as_deref() == Some("filter 2 cutoff is not positive");
+
+    // Bypassed filters keep the stored mathematical span but are inactive.
+    let mut bypassed = Draft::new(
+        target,
+        json!({"version":1,"set":{"filter1.cutoff":0.25,"filter2.mode":"off"}}),
+    )?;
+    bypassed.set_plain("filter2.cutoff", 1760.)?;
+    let bypassed_before = bypassed.patch().clone();
+    let bypassed_revision = bypassed.edit_revision();
+    let inactive = filter_linked_transpose_view(&bypassed, bounds)?;
+    let bypass_inactive_explicit = inactive.state == FilterLinkedTransposeState::Inactive
+        && inactive.state_reason.as_deref() == Some("filter 2 is bypassed")
+        && inactive.interval_semitones.is_some()
+        && inactive.text.contains("F2 bypassed");
+    views_nonmutating = views_nonmutating
+        && *bypassed.patch() == bypassed_before
+        && bypassed.edit_revision() == bypassed_revision;
+
+    Ok(FilterSpanVectorReport {
+        case_count: 11,
+        interval_exact,
+        bounds_exact,
+        limited_by_exact,
+        identity_and_empty_exact,
+        boundary_inclusive_exact,
+        edit_detune_preserved,
+        rejection_atomic,
+        invalid_inputs_unavailable,
+        bypass_inactive_explicit,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "linked filter transposes derive the signed pitch interval between the two canonical cutoffs and the admissible joint semitone bounds inside the canonical 20 Hz to 20 kHz descriptor range, preserve detuning through one shared exact ratio, validate edits atomically by recomputing exact resulting frequencies so an out-of-range outcome is rejected before either edit is returned, treat descriptor endpoints as inclusive, expose bypassed filters as inactive stored-value previews, make invalid inputs explicitly unavailable, and never mutate the patch",
+        span_text,
+        rejection_reason,
     })
 }
 

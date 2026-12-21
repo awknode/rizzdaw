@@ -4,8 +4,9 @@ use crate::{
     controller::same_c_string,
     native_view::{NativeInputEvent, NativeWindow, PaintCommand},
     scalar::{
-        ENV1_CONTINUOUS_LOCAL_COUNT, ENV1_LOCAL_KEYS, FILTER_LOCAL_KEYS, HeadlessScalarAdapter,
-        LFO_LOCAL_KEYS, OSCILLATOR_LOCAL_KEYS, VOICE_LOCAL_KEYS,
+        ENV1_CONTINUOUS_LOCAL_COUNT, ENV1_LOCAL_KEYS, FILTER_LOCAL_KEYS,
+        FilterLinkedTransposeCapture, HeadlessScalarAdapter, LFO_LOCAL_KEYS,
+        OSCILLATOR_LOCAL_KEYS, VOICE_LOCAL_KEYS,
     },
 };
 use rizz_dsp::forge::params::V1;
@@ -29,8 +30,9 @@ use rizz_vm::forge::{
     },
     filter::{
         FILTER_RESPONSE_MINIMUM_WIDTH, FilterFrequencyPitchStepUnit, FilterFrequencyRulerView,
-        FilterPairIntervalState, FilterPairIntervalView, FilterResponseSectionView, FrequencyInspectionState,
-        FrequencyInspectionView, filter_frequency_axis_travel, filter_pair_interval_view,
+        FilterLinkedTransposeView, FilterPairIntervalState, FilterPairIntervalView,
+        FilterResponseSectionView, FrequencyInspectionState, FrequencyInspectionView,
+        filter_frequency_axis_travel, filter_linked_transpose_view, filter_pair_interval_view,
         filter_response_required_height,
     },
     keybed::{
@@ -167,6 +169,7 @@ const FILTER_RULER_CONTROL_OFFSET: usize =
     LFO_SYNC_FREE_CONTROL_OFFSET + LFO_SYNC_FREE_SURFACE_COUNT;
 pub(crate) const COMPARE_FILTER_CONTROL: usize =
     FILTER_RULER_CONTROL_OFFSET + FILTER_RULER_SURFACE_COUNT;
+pub(crate) const FILTER_LINKED_TRANSPOSE_CONTROL: usize = COMPARE_FILTER_CONTROL + 1;
 const AUDITION_SECTION_SPACING: f32 = 8.;
 const AUDITION_SECTION_TITLE_HEIGHT: f32 = 22.;
 const AUDITION_MAX_CONTENT_WIDTH: f32 = 760.;
@@ -749,6 +752,12 @@ enum PointerDrag {
         filter: usize,
         width: f32,
     },
+    FilterLinkedTranspose {
+        start: LogicalPoint,
+        width: f32,
+        fine: bool,
+        capture: FilterLinkedTransposeCapture,
+    },
     Oscillator {
         start: LogicalPoint,
         oscillator: usize,
@@ -780,6 +789,7 @@ impl PointerDrag {
             Self::FilterFrequency { filter, .. } => {
                 filter_frequency_ruler_control_index(filter - 1)
             }
+            Self::FilterLinkedTranspose { .. } => FILTER_LINKED_TRANSPOSE_CONTROL,
             Self::Oscillator { oscillator, .. } => oscillator + 1,
             Self::Performance { mapping, .. } => performance_control_index(*mapping),
             Self::AuditionKey { .. } => audition_control_index(0),
@@ -879,6 +889,8 @@ struct EditorViewState {
     filter_frequency_inspections: [Option<FrequencyInspectionView>; 2],
     filter_pair_interval: Option<FilterPairIntervalView>,
     filter_pair_interval_bounds: LogicalRect,
+    filter_linked_transpose: Option<FilterLinkedTransposeView>,
+    filter_linked_transpose_bounds: LogicalRect,
     page: EditorPage,
     filter_selection: usize,
     oscillator_selection: usize,
@@ -1097,6 +1109,8 @@ struct PaintedVisualScene {
     filter_frequency_inspections: [Option<FrequencyInspectionView>; 2],
     filter_pair_interval: Option<FilterPairIntervalView>,
     filter_pair_interval_bounds: LogicalRect,
+    filter_linked_transpose: Option<FilterLinkedTransposeView>,
+    filter_linked_transpose_bounds: LogicalRect,
     filter_page_bounds: LogicalRect,
     oscillator_page_bounds: LogicalRect,
     output_page_bounds: LogicalRect,
@@ -1889,6 +1903,8 @@ pub(crate) struct FilterTestGeometry {
     pub(crate) frequency_inspections: Vec<FrequencyInspectionView>,
     pub(crate) pair_interval: Option<FilterPairIntervalView>,
     pub(crate) pair_interval_bounds: LogicalRect,
+    pub(crate) linked_transpose: Option<FilterLinkedTransposeView>,
+    pub(crate) linked_transpose_bounds: LogicalRect,
     pub(crate) frequency_rulers: Vec<FilterFrequencyRulerView>,
     pub(crate) frequency_ruler_bounds: Vec<LogicalRect>,
 }
@@ -2073,6 +2089,8 @@ impl EditorView {
                 filter_frequency_inspections: std::array::from_fn(|_| None),
                 filter_pair_interval: None,
                 filter_pair_interval_bounds: LogicalRect::new(0., 0., 0., 0.),
+                filter_linked_transpose: None,
+                filter_linked_transpose_bounds: LogicalRect::new(0., 0., 0., 0.),
                 page: EditorPage::Play,
                 filter_selection: 1,
                 oscillator_selection: 1,
@@ -6752,6 +6770,8 @@ impl EditorView {
         frequency_inspections: &mut [Option<FrequencyInspectionView>; 2],
         pair_interval_state: &mut Option<FilterPairIntervalView>,
         pair_interval_bounds_state: &mut LogicalRect,
+        linked_transpose_state: &mut Option<FilterLinkedTransposeView>,
+        linked_transpose_bounds_state: &mut LogicalRect,
         selector_bounds: &mut [LogicalRect; 2],
     ) -> Option<()> {
         let origin = geometry.origin;
@@ -6803,13 +6823,21 @@ impl EditorView {
 
         let status_bounds = logical_offset_rect(view.frame.status_bounds, origin);
         let pair_interval = filter_pair_interval_view(draft, status_bounds).ok()?;
+        let linked_transpose = filter_linked_transpose_view(draft, status_bounds).ok()?;
         let show_pair_interval = show_selector || view.number == 1;
         if show_pair_interval && pair_interval_state.is_none() {
             *pair_interval_state = Some(pair_interval.clone());
             *pair_interval_bounds_state = status_bounds;
         }
+        if show_pair_interval && linked_transpose_state.is_none() {
+            *linked_transpose_state = Some(linked_transpose.clone());
+            *linked_transpose_bounds_state = status_bounds;
+        }
         let base_status_text = if show_pair_interval {
-            format!("{} · {}", pair_interval.text, view.status_text)
+            format!(
+                "{} · {} · {}",
+                pair_interval.text, linked_transpose.text, view.status_text
+            )
         } else {
             view.status_text.clone()
         };
@@ -9628,6 +9656,8 @@ impl EditorView {
             std::array::from_fn(|_| None);
         let mut filter_pair_interval = None;
         let mut filter_pair_interval_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut filter_linked_transpose = None;
+        let mut filter_linked_transpose_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut filter_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut oscillator_hit_regions: [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT] =
             std::array::from_fn(|_| None);
@@ -10562,6 +10592,8 @@ impl EditorView {
                     &mut filter_frequency_inspections,
                     &mut filter_pair_interval,
                     &mut filter_pair_interval_bounds,
+                    &mut filter_linked_transpose,
+                    &mut filter_linked_transpose_bounds,
                     &mut filter_selector_bounds,
                 );
             }
@@ -11085,6 +11117,8 @@ impl EditorView {
             filter_frequency_inspections,
             filter_pair_interval,
             filter_pair_interval_bounds,
+            filter_linked_transpose,
+            filter_linked_transpose_bounds,
             filter_page_bounds,
             oscillator_page_bounds,
             output_page_bounds,
@@ -11311,6 +11345,8 @@ impl EditorView {
         state.filter_frequency_inspections = scene.filter_frequency_inspections;
         state.filter_pair_interval = scene.filter_pair_interval;
         state.filter_pair_interval_bounds = scene.filter_pair_interval_bounds;
+        state.filter_linked_transpose = scene.filter_linked_transpose;
+        state.filter_linked_transpose_bounds = scene.filter_linked_transpose_bounds;
         state.filter_page_bounds = scene.filter_page_bounds;
         state.oscillator_page_bounds = scene.oscillator_page_bounds;
         state.output_page_bounds = scene.output_page_bounds;
@@ -12999,6 +13035,31 @@ impl EditorView {
         true
     }
 
+    fn wheel_linked_transpose_at(&self, point: LogicalPoint, units: f64, fine: bool) -> bool {
+        let bounds = {
+            let state = self.state.lock().unwrap();
+            if state.page != EditorPage::Filters || state.filter_linked_transpose.is_none() {
+                return false;
+            }
+            state.filter_linked_transpose_bounds
+        };
+        if bounds.width <= 0. || !bounds.contains(point) {
+            return false;
+        }
+        let semitones = units * if fine { 0.1 } else { 1.0 };
+        let changed = {
+            let mut scalar = self.scalar.lock().unwrap();
+            scalar
+                .capture_filter_linked_transpose()
+                .and_then(|capture| scalar.commit_filter_linked_transpose(&capture, semitones))
+                .unwrap_or(false)
+        };
+        if changed {
+            self.refresh_visual();
+        }
+        true
+    }
+
     pub(crate) fn handle_native_event(&self, event: NativeInputEvent) {
         const LEFT_BUTTON: u32 = 1;
         const WHEEL_UP: u32 = 4;
@@ -13024,7 +13085,11 @@ impl EditorView {
                     return;
                 }
                 let units = if button == WHEEL_UP { 1. } else { -1. };
-                if self.scroll_compare_at(self.logical_point(x, y), units)
+                if self.wheel_linked_transpose_at(
+                    self.logical_point(x, y),
+                    f64::from(units),
+                    modifiers & SHIFT_MASK != 0,
+                ) || self.scroll_compare_at(self.logical_point(x, y), units)
                     || self.scroll_browser_at(self.logical_point(x, y), units)
                     || self.scroll_perform_at(self.logical_point(x, y), units)
                     || self.scroll_voice_at(self.logical_point(x, y), units)
@@ -13049,7 +13114,11 @@ impl EditorView {
                 if modifiers & HOST_RESERVED_MASK != 0 {
                     return;
                 }
-                if self.scroll_compare_at(self.logical_point(x, y), delta)
+                if self.wheel_linked_transpose_at(
+                    self.logical_point(x, y),
+                    f64::from(delta),
+                    modifiers & SHIFT_MASK != 0,
+                ) || self.scroll_compare_at(self.logical_point(x, y), delta)
                     || self.scroll_browser_at(self.logical_point(x, y), delta)
                     || self.scroll_perform_at(self.logical_point(x, y), delta)
                     || self.scroll_voice_at(self.logical_point(x, y), delta)
@@ -13622,6 +13691,40 @@ impl EditorView {
                     }
                     return;
                 }
+                let linked_transpose_press = {
+                    let state = self.state.lock().unwrap();
+                    (state.page == EditorPage::Filters
+                        && state.filter_linked_transpose.is_some()
+                        && state.filter_linked_transpose_bounds.width > 0.
+                        && state.filter_linked_transpose_bounds.contains(point))
+                    .then_some(state.filter_linked_transpose_bounds)
+                };
+                if let Some(bounds) = linked_transpose_press {
+                    let capture = self
+                        .scalar
+                        .lock()
+                        .unwrap()
+                        .capture_filter_linked_transpose();
+                    if let Ok(capture) = capture {
+                        let native = self.state.lock().unwrap().native.clone();
+                        if native.as_ref().is_some_and(|native| native.grab_pointer()) {
+                            let mut state = self.state.lock().unwrap();
+                            state.focused_control = FILTER_LINKED_TRANSPOSE_CONTROL;
+                            state.pointer_drag = Some(PointerDrag::FilterLinkedTranspose {
+                                start: point,
+                                width: bounds.width.max(1.),
+                                fine: modifiers & SHIFT_MASK != 0,
+                                capture,
+                            });
+                            state.pointer_grabbed = true;
+                            drop(state);
+                            self.refresh_visual();
+                        }
+                    } else {
+                        self.refresh_visual();
+                    }
+                    return;
+                }
                 let filter_frequency_ruler = {
                     let state = self.state.lock().unwrap();
                     state
@@ -13979,6 +14082,7 @@ impl EditorView {
                             Err(_) => kResultFalse,
                         }
                     }
+                    PointerDrag::FilterLinkedTranspose { .. } => kResultFalse,
                     PointerDrag::Oscillator {
                         start,
                         width,
@@ -14083,6 +14187,20 @@ impl EditorView {
                         let _ = self.scalar.lock().unwrap().drag_filter_frequency(travel);
                     }
                     let _ = self.scalar.lock().unwrap().commit_filter_frequency_drag();
+                } else if let Some(PointerDrag::FilterLinkedTranspose {
+                    start,
+                    width,
+                    fine,
+                    capture,
+                }) = drag
+                {
+                    let span = if fine { 4.8 } else { 48. };
+                    let semitones = f64::from((point.x - start.x) / width) * span;
+                    let _ = self
+                        .scalar
+                        .lock()
+                        .unwrap()
+                        .commit_filter_linked_transpose(&capture, semitones);
                 } else if let Some(PointerDrag::Oscillator {
                     start,
                     width,
@@ -14512,6 +14630,8 @@ impl EditorView {
                 .collect(),
             pair_interval: state.filter_pair_interval.clone(),
             pair_interval_bounds: state.filter_pair_interval_bounds,
+            linked_transpose: state.filter_linked_transpose.clone(),
+            linked_transpose_bounds: state.filter_linked_transpose_bounds,
             frequency_rulers: state
                 .filter_frequency_rulers
                 .iter()
@@ -14992,6 +15112,21 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_paint_texts_containing(&self, needle: &str) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        state.native.as_ref().map_or_else(Vec::new, |native| {
+            native
+                .last_paint_commands()
+                .iter()
+                .filter_map(|command| match command {
+                    PaintCommand::Text { text, .. } if text.contains(needle) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_choose_factory_match(
         &self,
         query: &str,
@@ -15224,6 +15359,8 @@ impl IPlugViewTrait for EditorView {
         state.filter_frequency_inspections = std::array::from_fn(|_| None);
         state.filter_pair_interval = None;
         state.filter_pair_interval_bounds = LogicalRect::new(0., 0., 0., 0.);
+        state.filter_linked_transpose = None;
+        state.filter_linked_transpose_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.audition_page_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.audition_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.keybed_control_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));

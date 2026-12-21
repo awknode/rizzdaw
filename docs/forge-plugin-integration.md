@@ -884,6 +884,24 @@ Implemented and covered by the embedded host harness:
   repainting writes no patch and emits no host automation. The append-only
   host automation table remains the existing 14 IDs. Native OS accessibility
   objects are not claimed;
+- linked filter transpose bounds: the VST3 Filters page consumes
+  IF-FILTERSPAN-71 through input J (`5c34abcd12a26609ee536f21752c46f3074a8cbe`,
+  consumable VM tree `de112b6c9ae2bb7316b15af2127f41aa747c4940`; reference UI
+  tree `81c6fe8dae3af2742a46d825360c5655197b1ce7` evidence-only). The selective
+  shared linked-transpose section is byte-exact at 12,267 bytes/SHA-256
+  `da424db0ffcaf8befc91f4415fae3b11991b1826a086ec22248a997d5cf49a07`; the exact
+  11-case vector object matches input J at canonical sorted-key UTF-8 SHA-256
+  `16503190d38edf45e24eb089d435b23c8b21d8a1a35c574f4f61b24e8c64926b`. The first
+  visible filter status row mounts exact shared text such as `F2/F1 +24 st ·
+  linked ≈-53.51 st..≈+42.08 st` beside the existing interval readout. Wheel
+  input commits fixed semitone steps and horizontal drag captures opening
+  cutoff wires for a release-time joint transpose. Commit always revalidates
+  both normalized cutoff wires and host-write generations and uses the shared
+  atomic edit validator; stale host automation or endpoint overflow rejects
+  before either write or host gesture. Success brackets both existing cutoff
+  automation gestures as begin/begin, perform/perform and reverse-order
+  end/end, preserves detune within representation error, writes no structural
+  patch JSON and adds no automation ID or DSP fork;
 - envelope time ruler: the VST3 ADSR preview reserves a bottom ruler strip
   inside the existing shared preview rectangle. Cumulative physical labels are
   derived from shared normalized attack/decay/release handle positions
