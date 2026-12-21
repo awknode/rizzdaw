@@ -205,14 +205,23 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 | IF-DELAYFADE-152 | DONE | E | LFO delay and fade interaction readout exact in bars, simultaneous delay-plus-fade ordering exact. Done at pin `f27a23b7`. | WI |
 | IF-LEGATOPHASE-153 | DONE | E | Legato phase continuity disclosure exact: oscillator phase behavior across retargeted notes in mono/legato. Done at pin `f27a23b7`. | Hosts |
 | IF-CHOICELABEL-154 | DONE | E | Choice parameter label integrity vectors: every canonical choice value renders its exact registered label across all selects. Done at pin `f27a23b7`. | Hosts |
-| IF-ATTACKCURVE-155 | READY | E | Envelope attack curve readout exact across -100..100 percent, linear at zero, bend direction disclosure. | Hosts |
-| IF-TABLESCAN-156 | READY | E | Wavetable position scan interaction exact: frame decomposition already covered—fill gaps on scan direction and endpoint wrapping honesty. | Plugin |
-| IF-RESPOLE-157 | READY | E | Resonance peak interaction with cutoff exact: damping derivation disclosed at extremes, self-oscillation honesty where canonical. | Hosts |
-| IF-MODWHEEL-158 | READY | E | Wheel/pressure host-input presentation exact: live controller state distinguished from patch content, unavailable host input never fabricated. | Hosts |
-| IF-BROWSERCOUNT-159 | READY | E | Browser match-count presentation exact across query refinement, already covered—fill gaps on zero-match guidance honesty. | WI |
-| IF-PRESETTAGS-160 | READY | E | Tag inheritance visibility exact: which factory tags a preset carries versus query-matched tags, custom presets absent. | WI |
-| IF-NONFINITE-161 | FALLBACK | E | Non-finite host input rejection vectors across all host-supplied evidence entry points, never propagated into presentation. | Hosts |
-| IF-UNDOENTRY-162 | FALLBACK | E | Undo-compatible transaction semantics verification across numeric entry paths: single undo step per committed entry, no intermediate states. | Hosts |
+| IF-ATTACKCURVE-155 | DONE | E | Envelope attack curve readout exact across -100..100 percent, linear at zero, bend direction disclosure. Done at pin `21ca8760`. | Hosts |
+| IF-TABLESCAN-156 | DONE | E | Wavetable position scan interaction exact: frame decomposition already covered—fill gaps on scan direction and endpoint wrapping honesty. Done at pin `21ca8760`. | Plugin |
+| IF-RESPOLE-157 | DONE | E | Resonance peak interaction with cutoff exact: damping derivation disclosed at extremes, self-oscillation honesty where canonical. Done at pin `21ca8760`. | Hosts |
+| IF-MODWHEEL-158 | DONE | E | Wheel/pressure host-input presentation exact: live controller state distinguished from patch content, unavailable host input never fabricated. Done at pin `21ca8760`. | Hosts |
+| IF-BROWSERCOUNT-159 | DONE | E | Browser match-count presentation exact across query refinement, already covered—fill gaps on zero-match guidance honesty. Done at pin `21ca8760`. | WI |
+| IF-PRESETTAGS-160 | DONE | E | Tag inheritance visibility exact: which factory tags a preset carries versus query-matched tags, custom presets absent. Done at pin `21ca8760`. | WI |
+| IF-NONFINITE-161 | DONE | E | Non-finite host input rejection vectors across all host-supplied evidence entry points, never propagated into presentation. Done at pin `21ca8760`. | Hosts |
+| IF-UNDOENTRY-162 | DONE | E | Undo-compatible transaction semantics verification across numeric entry paths: single undo step per committed entry, no intermediate states. Done at pin `21ca8760`. | Hosts |
+| IF-NOISECORE-163 | READY | E | Noise-table layering disclosure exact: factory expansion adds a quiet pitched osc2 core under noise-family tables, level exact, non-noise tables unaffected. | Hosts |
+| IF-STEPGLIDE-164 | READY | E | Per-step glide values exact in canonical ratio range, inactive for non-steps shapes. | Hosts |
+| IF-PHASEOFFSET-165 | READY | E | LFO phase offset readout exact in degrees across the canonical range, cycle fraction conversion exact. | Plugin |
+| IF-OSCSPREAD-166 | READY | E | Unison spread/stereo width readout exact per canonical parameter, zero mono exactness. | Hosts |
+| IF-ENV2ROLES-167 | READY | E | Second and third envelope independence exact: separate times/levels per envelope, cross-contamination absence. | Hosts |
+| IF-PRESETDIRT-168 | READY | E | Dirty-state presentation exact for consumer display: edited versus pristine factory states distinguishable, representation-only resets clean. | WI |
+| IF-HZENTRY-169 | READY | E | Frequency numeric entry roundtrip exact in Hz across cutoff range, unit suffix handling, invalid input rejection preserving prior value. | WI |
+| IF-MATRIXSORT-170 | FALLBACK | E | Matrix row presentation ordering exact: stable slot order regardless of insertion sequence. | Hosts |
+| IF-LFOCOUNT-171 | FALLBACK | E | LFO count clamping exact at 1 and 32 boundaries, integer taper exactness. | Hosts |
 
 ### Release Engineering · #9
 
