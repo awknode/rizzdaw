@@ -279,7 +279,7 @@ pub struct FactoryBrowserView {
 }
 
 fn browser_group_title(preset: &Preset) -> (String, bool) {
-    if let Some(factory) = rizz_dsp::forge::presets::find(&preset.name) {
+    if let Some(factory) = rizz_dsp::forge::presets::find(preset.name.as_str()) {
         (factory.bank.to_owned(), true)
     } else {
         ("Custom".to_owned(), false)
@@ -838,5 +838,47 @@ pub fn bank_partition_view() -> BankPartitionView {
         total,
         text,
         accessibility_text,
+    }
+}
+
+/// Host-neutral preset display-color verification. Canonical factory
+/// metadata carries name, bank, genre, character, tags and key range — no
+/// display color exists. The factory `Color` type is a sound-variation
+/// flavor internal to recipe expansion, not presentation metadata.
+/// Presentation must not invent per-preset colors; bank identity is the
+/// canonical grouping metadata.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PresetColorView {
+    pub preset: String,
+    /// Always true canonically: no display color metadata exists.
+    pub color_absent: bool,
+    /// Canonical grouping metadata that does exist.
+    pub bank: Option<String>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only color-absence verification exact per canonical metadata.
+pub fn preset_color_view(preset: &Preset, bounds: super::control::LogicalRect) -> PresetColorView {
+    let bank = rizz_dsp::forge::presets::find(&preset.name).map(|factory| factory.bank.to_owned());
+    let text = format!("{} · no display color metadata", preset.name);
+    let accessibility_text = match &bank {
+        Some(bank) => format!(
+            "{} carries no display color metadata: canonical factory metadata is name, bank, genre, character, tags and key range only. Group by bank {bank} instead of inventing colors.",
+            preset.name
+        ),
+        None => format!(
+            "{} is a custom preset with no display color metadata. Do not fabricate per-preset colors.",
+            preset.name
+        ),
+    };
+    PresetColorView {
+        preset: preset.name.to_owned(),
+        color_absent: true,
+        bank,
+        text,
+        accessibility_text,
+        bounds,
     }
 }

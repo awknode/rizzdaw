@@ -3214,3 +3214,85 @@ pub fn drive_saturation_view(
         bounds,
     })
 }
+
+/// Host-neutral cascade slope consequence readout. Canonical DSP: cascade
+/// mode runs the filter sections in series, doubling the low/high pass
+/// slope from 12 to 24 dB per octave. Comb, ladder and formant families do
+/// not cascade — cascade is inert there and presentation must say so
+/// rather than implying a doubled slope that does not exist.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterCascadeSlopeView {
+    pub filter: u8,
+    pub mode: String,
+    pub cascade: bool,
+    /// Exact slope in dB per octave when cascade is active; the base 12
+    /// otherwise. None when the mode family does not cascade.
+    pub slope_db_per_octave: Option<f64>,
+    /// True for comb/ladder/formant families where cascade is inert.
+    pub inert: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only cascade slope consequence exact per canonical DSP.
+pub fn filter_cascade_slope_view(
+    draft: &Draft,
+    filter: u8,
+    bounds: super::control::LogicalRect,
+) -> Result<FilterCascadeSlopeView, String> {
+    if !(1..=2).contains(&filter) {
+        return Err(format!("unknown filter {filter}"));
+    }
+    let mode = super::control::ScalarControl::bind(draft, &format!("filter{filter}.mode"))
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "low".to_owned());
+    let cascade = super::control::ScalarControl::bind(draft, &format!("filter{filter}.cascade"))
+        .and_then(|control| control.value().as_bool())
+        .unwrap_or(false);
+    // Canonical cascade runs a second identical section in series for the
+    // SVF family only. Low/high slopes double 12 to 24 dB per octave; band
+    // doubles 6 to 12 per side; notch/peak double order without a simple
+    // slope figure; off/ladder/comb/formant do not cascade at all.
+    let inert = matches!(mode.as_str(), "off" | "ladder" | "comb" | "formant");
+    let slope_db_per_octave = match mode.as_str() {
+        "low" | "high" => Some(if cascade { 24. } else { 12. }),
+        "band" => Some(if cascade { 12. } else { 6. }),
+        _ => None,
+    };
+    let text = match slope_db_per_octave {
+        Some(slope) => format!("cascade · {slope:.0} dB/oct"),
+        None => format!("cascade inert in {mode}"),
+    };
+    let accessibility_text = if inert {
+        format!(
+            "Cascade has no audible effect in {mode} mode: off, ladder, comb and formant do not run cascaded sections, so no doubled slope exists."
+        )
+    } else if matches!(mode.as_str(), "notch" | "peak") {
+        format!(
+            "In {mode} mode cascade runs a second identical section in series, doubling the filter order; there is no single slope figure for this shape."
+        )
+    } else if cascade {
+        format!(
+            "Cascade is active in {mode} mode: the two filter sections run in series and the slope doubles exactly to {:.0} dB per octave{}.",
+            slope_db_per_octave.unwrap_or(24.),
+            if mode == "band" { " per side" } else { "" }
+        )
+    } else {
+        format!(
+            "Cascade is off in {mode} mode: the filter slope is the base {:.0} dB per octave{}.",
+            slope_db_per_octave.unwrap_or(12.),
+            if mode == "band" { " per side" } else { "" }
+        )
+    };
+    Ok(FilterCascadeSlopeView {
+        filter,
+        mode,
+        cascade,
+        slope_db_per_octave,
+        inert,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

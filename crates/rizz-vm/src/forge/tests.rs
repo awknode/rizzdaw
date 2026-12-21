@@ -4652,6 +4652,39 @@ fn lfo_frequency_discloses_sync_inactive() {
 }
 
 #[test]
+fn cascade_slope_inert_in_ladder() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::filter::filter_cascade_slope_view;
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    draft.set("filter1.mode", json!("ladder")).expect("set");
+    draft.set("filter1.cascade", json!(true)).expect("set");
+    let view = filter_cascade_slope_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(view.inert);
+    assert_eq!(view.slope_db_per_octave, None);
+}
+
+#[test]
+fn voice_budget_mono_forces_one() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::envelope::voice_budget_view;
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    draft.set("mode", json!("mono")).expect("set");
+    draft.set("polyphony", json!(8u64)).expect("set");
+    let view = voice_budget_view(&draft, LogicalRect::default()).expect("view");
+    assert_eq!(view.effective_voices, 1);
+    assert!(view.cap_overridden);
+}
+
+#[test]
+fn macro_current_unavailable_is_not_zero() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::macro_base::macro_current_view;
+    let view = macro_current_view(1, None, LogicalRect::default()).expect("view");
+    assert!(view.evaluation_unavailable);
+    assert_eq!(view.value, None);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

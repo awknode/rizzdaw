@@ -1877,3 +1877,59 @@ pub fn envelope_segment_dominance(
         accessibility_text,
     })
 }
+
+/// Host-neutral effective voice budget readout: combines mode and the
+/// polyphony cap exactly as the canonical allocator clamps them — mono and
+/// legato force exactly one voice regardless of the cap, poly clamps the
+/// cap to 1..=32.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceBudgetView {
+    pub mode: String,
+    /// Polyphony cap as patched.
+    pub patched_cap: u64,
+    /// Effective voices the allocator will use.
+    pub effective_voices: u64,
+    /// True when the patched cap differs from the effective count.
+    pub cap_overridden: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only effective voice budget exact per canonical allocator.
+pub fn voice_budget_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<VoiceBudgetView, String> {
+    let mode = super::control::ScalarControl::bind(draft, "mode")
+        .and_then(|control| control.value().as_str().map(str::to_owned))
+        .unwrap_or_else(|| "poly".to_owned());
+    let patched_cap = super::control::ScalarControl::bind(draft, "polyphony")
+        .and_then(|control| control.value().as_u64())
+        .unwrap_or(32);
+    let effective_voices = if mode == "poly" {
+        patched_cap.clamp(1, 32)
+    } else {
+        1
+    };
+    let cap_overridden = patched_cap != effective_voices;
+    let text = format!("voice budget · {effective_voices} voices");
+    let accessibility_text = if cap_overridden {
+        format!(
+            "Patched polyphony {patched_cap} yields exactly {effective_voices} effective voices in {mode} mode: the allocator clamps the cap to 1-32 in poly and forces one voice in mono and legato."
+        )
+    } else {
+        format!(
+            "Voice budget is exactly {effective_voices} voices in {mode} mode, matching the patched cap."
+        )
+    };
+    Ok(VoiceBudgetView {
+        mode,
+        patched_cap,
+        effective_voices,
+        cap_overridden,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

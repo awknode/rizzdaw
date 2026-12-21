@@ -690,3 +690,56 @@ pub fn macro_slot_occupancy(
         accessibility_text,
     })
 }
+
+/// Host-neutral macro current-value presentation. Macros are live
+/// performance state: the patch stores no macro value, so the current
+/// position exists only when the host supplies evaluated evidence.
+/// Presentation distinguishes unavailable host evaluation from an exact
+/// zero rather than displaying a fabricated resting position.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MacroCurrentView {
+    pub macro_index: u8,
+    /// Host-evaluated macro position 0..1 when available.
+    pub value: Option<f64>,
+    /// True exactly when host evaluation evidence is absent.
+    pub evaluation_unavailable: bool,
+    pub value_text: String,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only macro current-value presentation from host-supplied evidence.
+pub fn macro_current_view(
+    macro_index: u8,
+    host_evaluated: Option<f64>,
+    bounds: super::control::LogicalRect,
+) -> Result<MacroCurrentView, String> {
+    if !(1..=8).contains(&macro_index) {
+        return Err(format!("unknown macro {macro_index}"));
+    }
+    let evaluation_unavailable = host_evaluated.is_none();
+    let value_text = match host_evaluated {
+        Some(value) => super::control::precision_label(value.clamp(0., 1.), 3),
+        None => "unavailable".to_owned(),
+    };
+    let text = format!("macro {macro_index} · {value_text}");
+    let accessibility_text = if evaluation_unavailable {
+        format!(
+            "Macro {macro_index} current value is unavailable: macros are live performance state the patch does not store, so the position exists only while the host supplies evaluated evidence. This is not zero."
+        )
+    } else {
+        format!(
+            "Macro {macro_index} reads {value_text} from host-evaluated evidence; an exact zero means the controller is fully down, distinct from unavailable evaluation."
+        )
+    };
+    Ok(MacroCurrentView {
+        macro_index,
+        value: host_evaluated,
+        evaluation_unavailable,
+        value_text,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

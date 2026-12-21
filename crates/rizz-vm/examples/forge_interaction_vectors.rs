@@ -633,6 +633,34 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let preset_color = match vectors::validate_preset_color_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let macro_cur = match vectors::validate_macro_cur_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let cascade_slope = match vectors::validate_cascade_slope_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let voice_total = match vectors::validate_voice_total_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -815,6 +843,10 @@ fn main() {
             "matrix_src": matrix_src,
             "drive_sat": drive_sat,
             "lfo_freq": lfo_freq,
+            "preset_color": preset_color,
+            "macro_cur": macro_cur,
+            "cascade_slope": cascade_slope,
+            "voice_total": voice_total,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
