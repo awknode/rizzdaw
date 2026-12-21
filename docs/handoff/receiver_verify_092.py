@@ -110,6 +110,20 @@ def verify_payload(root):
     return rows
 
 
+def verify_names_fingerprint(root, expect_fp=None):
+    names = []
+    for base, dirs, files in os.walk(root):
+        dirs.sort()
+        for f in sorted(files):
+            names.append(os.path.relpath(os.path.join(base, f), root).replace(os.sep, "/"))
+    names.sort()  # case-sensitive POSIX, files only, no directory entries
+    blob = "".join(n + "\n" for n in names).encode("utf-8")  # LF after each including last
+    fp = hashlib.sha256(blob).hexdigest()
+    print(f"INFO: names-fingerprint {fp} files {len(names)}")
+    if expect_fp:
+        check(fp == expect_fp, "names-fingerprint", f"got {fp}")
+
+
 def verify_provenance(root, args):
     path = os.path.join(root, "READ-ME-FIRST.md")
     if not os.path.isfile(path):
@@ -177,6 +191,7 @@ def main():
     ap.add_argument("--expect-variant", default="rc1")
     ap.add_argument("--checker")
     ap.add_argument("--zip-tool")
+    ap.add_argument("--expect-names-fp")
     args = ap.parse_args()
 
     print(f"receiver verification: {args.zip_path}")
@@ -186,6 +201,7 @@ def main():
         with zipfile.ZipFile(args.zip_path) as z:
             z.extractall(td)
         verify_payload(td)
+        verify_names_fingerprint(td, args.expect_names_fp)
         verify_provenance(td, args)
         verify_notices(td, args)
         verify_repack(td, args)
