@@ -13777,6 +13777,89 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for exact glide time readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GlideReadoutVectorReport {
+    pub case_count: usize,
+    pub zero_exact: bool,
+    pub endpoint_exact: bool,
+    pub sub_ms_never_zero: bool,
+    pub midrange_exact: bool,
+    pub cancellation_restores: bool,
+    pub seconds_threshold_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_readout: String,
+}
+
+/// Validate exact glide time readout in milliseconds across the canonical
+/// linear 0..2 s descriptor: exact zero, both endpoints, sub-millisecond
+/// values never displayed as zero, midrange exactness, the one-second
+/// threshold, cancellation restoration and read-only inspection.
+pub fn validate_glide_readout_vectors(target: Target) -> Result<GlideReadoutVectorReport, String> {
+    use super::control::ScalarControl;
+    let opening = || json!({"version":1,"set":{}});
+
+    let readout_for = |draft: &Draft| -> Result<String, String> {
+        ScalarControl::bind(draft, "glide.time")
+            .map(|control| control.readout())
+            .ok_or_else(|| "glide vector missing control".into())
+    };
+
+    // Implicit default zero is exactly zero — honest, not an error state.
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let zero_readout = readout_for(&draft)?;
+    let zero_exact = zero_readout == "0.0 ms";
+
+    // Both endpoints exact: 0 and 2 seconds; the top endpoint crosses the
+    // one-second threshold and reads in seconds.
+    let mut top = Draft::new(target, opening())?;
+    top.set_plain("glide.time", 2.)?;
+    let endpoint_exact = readout_for(&top)? == "2.00 s" && zero_readout == "0.0 ms";
+
+    // Sub-millisecond nonzero never displays as zero: 0.4 ms keeps its
+    // significant digits rather than rounding to 0.00.
+    let mut tiny = Draft::new(target, opening())?;
+    tiny.set_plain("glide.time", 0.0004)?;
+    let tiny_readout = readout_for(&tiny)?;
+    let sub_ms_never_zero = tiny_readout != "0.0 ms" && tiny_readout.contains("ms");
+
+    // Midrange exact: 250 ms.
+    let mut mid = Draft::new(target, opening())?;
+    mid.set_plain("glide.time", 0.25)?;
+    let midrange_exact = readout_for(&mid)? == "250.0 ms";
+
+    // Exactly one second sits at the threshold.
+    let mut one = Draft::new(target, opening())?;
+    one.set_plain("glide.time", 1.)?;
+    let one_readout = readout_for(&one)?;
+    let seconds_threshold_exact = one_readout == "1.00 s";
+
+    // Cancellation restores the exact baseline readout and patch.
+    let mut cancel = Draft::new(target, opening())?;
+    cancel.set_plain("glide.time", 0.75)?;
+    cancel.cancel();
+    let cancellation_restores =
+        readout_for(&cancel)? == zero_readout && cancel.patch() == draft.patch();
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(GlideReadoutVectorReport {
+        case_count: 8,
+        zero_exact,
+        endpoint_exact,
+        sub_ms_never_zero,
+        midrange_exact,
+        cancellation_restores,
+        seconds_threshold_exact,
+        views_nonmutating,
+        contract: "read out exact glide time across the canonical linear 0..2 second descriptor with honest zero, exact endpoints, sub-millisecond nonzero values never displayed as zero, exact midrange and one-second threshold presentation, cancellation restoring the exact baseline, and no mutation through inspection",
+        sample_readout: tiny_readout.clone(),
+    })
+}
+
 /// Machine-readable evidence for preset dirty-state presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PresetDirtyVectorReport {

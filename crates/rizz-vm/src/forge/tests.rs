@@ -3910,6 +3910,24 @@ fn measure_precision_vectors_cover_sub_ms_near_zero_and_integration() {
 }
 
 #[test]
+fn glide_readout_exact_across_range() {
+    use crate::forge::control::ScalarControl;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let readout = ScalarControl::bind(&draft, "glide.time")
+        .expect("control")
+        .readout();
+    assert_eq!(readout, "0.0 ms");
+    let mut top = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    top.set_plain("glide.time", 2.).expect("set");
+    assert_eq!(
+        ScalarControl::bind(&top, "glide.time")
+            .expect("control")
+            .readout(),
+        "2.00 s"
+    );
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
