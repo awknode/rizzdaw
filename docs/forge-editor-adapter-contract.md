@@ -824,6 +824,16 @@ publication cannot contaminate a pending preset or overwrite a control edit
 made on the replacement bank. Preset and program replacements do not opt in
 and keep their authored values.
 
+A zero-frame, bufferless `process` call is a bounded control-queue flush, not
+an audio render. Performance-input points are limited to the shared
+128-point-per-lane automation capacity even when the host supplies a denser
+same-sample queue; the last accepted in-scope point is authoritative and the
+overflow suffix is never scanned as automation. Program input captured by that
+flush is only a control-worker request: patch preparation and publication occur
+off the audio callback, adoption still waits for the next nonzero audio block
+boundary, and the replacement factory generation keeps its authored performance
+values rather than carrying dense bend writeback from the outgoing generation.
+
 Structural controls are not exposed as continuous host automation until their
 transition contract is reviewed. Factory preset selection is therefore not a
 begin/perform/end gesture and the program parameter is not continuous

@@ -245,7 +245,17 @@ zero-frame parameter flushes and a 4096-frame render. Each row counts
 same-thread allocator calls inside one actual VST3 `process` callback after
 setup/input construction and before teardown; the expected count is zero. A
 teardown test verifies the retired state remains queued during the callback and
-is reclaimed by control-thread termination. A dense irregular burst regression
+is reclaimed by control-thread termination. A zero-frame dense-bend regression
+flushes 160 same-sample bend points plus a factory program point through one
+bufferless callback. The harness proves that only the bounded first 128 bend
+points are scanned, the intentional point-127 value 0.75 reaches the outgoing
+generation bit-exactly, overflow suffix points cannot win, a following
+one-point-per-frame 0.75→0.875 bend ramp matches the shared control hook
+bit-exactly in the outgoing generation, program preparation is deferred to the
+gated control worker, the next nonzero block adopts exactly one Rain Chain
+generation, dense bend writeback does not carry into that factory replacement,
+and zero-frame flushing plus both pre/post-swap render callbacks perform zero
+allocator calls. A dense irregular burst regression
 additionally drives contiguous 17/127/512-frame blocks with 17, 127 and 128
 cutoff points respectively. The concatenated plugin output is bit-identical to
 the shared `ForgeNode` control-hook reference across those block boundaries,

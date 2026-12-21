@@ -14756,9 +14756,16 @@ fn changes(id: u32, points: &'static [(i32, f64)]) -> ComPtr<IParameterChanges> 
     changes_many(&[(id, points)])
 }
 
-fn owned_changes(id: u32, points: Vec<(i32, f64)>) -> ComPtr<IParameterChanges> {
-    let queues = vec![ComWrapper::new(Queue(id, points)).to_com_ptr().unwrap()];
+fn owned_changes_many(queues: Vec<(u32, Vec<(i32, f64)>)>) -> ComPtr<IParameterChanges> {
+    let queues = queues
+        .into_iter()
+        .map(|(id, points)| ComWrapper::new(Queue(id, points)).to_com_ptr().unwrap())
+        .collect();
     ComWrapper::new(Changes(queues)).to_com_ptr().unwrap()
+}
+
+fn owned_changes(id: u32, points: Vec<(i32, f64)>) -> ComPtr<IParameterChanges> {
+    owned_changes_many(vec![(id, points)])
 }
 
 unsafe fn flush_zero_frame_param(
@@ -23447,6 +23454,74 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && patch_diff.jump_nonmutating_exact
                 && patch_diff.automation_ids_unchanged_exact
                 && patch_diff.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
+        let zero_flush = validate_zero_flush_dense_bend_program_swap();
+        assert!(
+            zero_flush.input_bend_points == MAX_POINTS + 32
+                && zero_flush.bounded_bend_points == MAX_POINTS
+                && zero_flush.bend_after_zero_flush.to_bits() == 0.75f64.to_bits()
+                && zero_flush.bend_before_program_swap.to_bits() == 0.875f64.to_bits()
+                && zero_flush.program_deferred_until_worker
+                && zero_flush.pre_swap_audio_exact
+                && zero_flush.program_wait_exact
+                && zero_flush.program_generation_exact
+                && zero_flush.bend_reset_exact
+                && zero_flush.post_swap_audio_exact
+                && zero_flush.bend_sensitive_exact
+                && zero_flush.retirement_bounded_exact
+                && zero_flush.automation_ids_unchanged_exact
+                && zero_flush.zero_flush_allocation_count == 0
+                && zero_flush.pre_swap_audio_allocation_count == 0
+                && zero_flush.post_swap_audio_allocation_count == 0,
+            "report zero-flush dense bend case failed: {zero_flush:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "zero_frame_dense_bend_program_generation_swap_host_contract",
+            "queue_item": "PL-ZERO-79",
+            "input_f_pin": "c4399b3f339c0f1afb3e3800f036c222e4f2f160",
+            "shared_consumption": "adapter-local bounded regression harness over the existing shared Forge live runtime; no Interface pin, reference UI tree or DSP implementation was consumed",
+            "input_bend_points": zero_flush.input_bend_points,
+            "bounded_bend_points": zero_flush.bounded_bend_points,
+            "bend_after_zero_flush": zero_flush.bend_after_zero_flush,
+            "bend_before_program_swap": zero_flush.bend_before_program_swap,
+            "program_deferred_until_worker": zero_flush.program_deferred_until_worker,
+            "pre_swap_audio_exact": zero_flush.pre_swap_audio_exact,
+            "program_wait_exact": zero_flush.program_wait_exact,
+            "program_generation_exact": zero_flush.program_generation_exact,
+            "bend_reset_exact": zero_flush.bend_reset_exact,
+            "post_swap_audio_exact": zero_flush.post_swap_audio_exact,
+            "bend_sensitive_exact": zero_flush.bend_sensitive_exact,
+            "retirement_bounded_exact": zero_flush.retirement_bounded_exact,
+            "automation_ids_unchanged_exact": zero_flush.automation_ids_unchanged_exact,
+            "zero_flush_allocator_calls": zero_flush.zero_flush_allocation_count,
+            "pre_swap_audio_allocator_calls": zero_flush.pre_swap_audio_allocation_count,
+            "post_swap_audio_allocator_calls": zero_flush.post_swap_audio_allocation_count,
+            "fixtures": {
+                "zero_flush": "160 same-sample dense bend points plus a Rain Chain program point in one zero-frame bufferless process call; only the first 128 bend points are in bounded scope and point 127 is deliberately 0.75 while every overflow suffix point is 0.25",
+                "pre_swap": "with the program worker gated off, a 128-frame note render in the outgoing generation carries a one-point-per-frame bend ramp from 0.75 to 0.875 and is compared bit-exactly with the shared factory runtime",
+                "post_swap": "after worker preparation, the next 128-frame note render adopts Rain Chain once at the block boundary and is compared bit-exactly with the unbent shared target factory runtime",
+                "sensitivity": "the unbent and bent target references are proven distinct so accidental writeback carry is observable"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the VST3 audio callback accepts a zero-frame bufferless flush without allocation, bounds the dense bend queue at the shared 128-point automation capacity rather than reading the overflow suffix, applies the last accepted zero-flush point and the final point of a one-point-per-frame bend ramp in the outgoing generation, defers program preparation to the control worker, adopts exactly one prepared program generation at the next audio block boundary, resets bend to the replacement factory value rather than carrying stale writeback, retires exactly one outgoing generation off-callback and preserves the append-only automation IDs",
+            "passed": zero_flush.input_bend_points == MAX_POINTS + 32
+                && zero_flush.bounded_bend_points == MAX_POINTS
+                && zero_flush.bend_after_zero_flush.to_bits() == 0.75f64.to_bits()
+                && zero_flush.bend_before_program_swap.to_bits() == 0.875f64.to_bits()
+                && zero_flush.program_deferred_until_worker
+                && zero_flush.pre_swap_audio_exact
+                && zero_flush.program_wait_exact
+                && zero_flush.program_generation_exact
+                && zero_flush.bend_reset_exact
+                && zero_flush.post_swap_audio_exact
+                && zero_flush.bend_sensitive_exact
+                && zero_flush.retirement_bounded_exact
+                && zero_flush.automation_ids_unchanged_exact
+                && zero_flush.zero_flush_allocation_count == 0
+                && zero_flush.pre_swap_audio_allocation_count == 0
+                && zero_flush.post_swap_audio_allocation_count == 0,
             "max_abs_difference": 0.0
         }));
 
@@ -38746,6 +38821,258 @@ fn dense_irregular_host_queues_reach_final_point_without_callback_allocation() {
     );
     assert_eq!(validation.point_counts, [17, 127, 128]);
     assert_eq!(validation.total_frames, 656);
+}
+
+#[derive(Debug)]
+struct ZeroFlushDenseBendValidation {
+    input_bend_points: usize,
+    bounded_bend_points: usize,
+    bend_after_zero_flush: f64,
+    bend_before_program_swap: f64,
+    program_deferred_until_worker: bool,
+    pre_swap_audio_exact: bool,
+    program_wait_exact: bool,
+    program_generation_exact: bool,
+    bend_reset_exact: bool,
+    post_swap_audio_exact: bool,
+    bend_sensitive_exact: bool,
+    retirement_bounded_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    zero_flush_allocation_count: u64,
+    pre_swap_audio_allocation_count: u64,
+    post_swap_audio_allocation_count: u64,
+}
+
+fn validate_zero_flush_dense_bend_program_swap() -> ZeroFlushDenseBendValidation {
+    assert!(rizz_engine::alloc_guard::is_installed());
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let ctrl = plugin.to_com_ptr::<IEditController>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        prepare(&component, &processor, 128);
+        plugin.program_worker_gate.store(false, SeqCst);
+
+        let target = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        let target_normalized = normalized_program(target);
+        let input_bend_points = MAX_POINTS + 32;
+        let dense_bend: Vec<_> = (0..input_bend_points)
+            .map(|index| {
+                let value = if index == MAX_POINTS - 1 {
+                    0.75
+                } else if index >= MAX_POINTS {
+                    0.25
+                } else {
+                    0.5
+                };
+                (0, value)
+            })
+            .collect();
+        let automation = owned_changes_many(vec![
+            (ID_BEND, dense_bend),
+            (ID_PROGRAM_CHANGE, vec![(0, target_normalized)]),
+        ]);
+        let mut zero_data = ProcessData {
+            numSamples: 0,
+            numOutputs: 0,
+            outputs: null_mut(),
+            inputParameterChanges: automation.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        let ((), zero_flush_allocation_count) = rizz_engine::alloc_guard::count_allocations(|| {
+            assert_eq!(processor.process(&mut zero_data), kResultOk);
+        });
+        let bend_after_zero_flush = ctrl.getParamNormalized(ID_BEND);
+        let program_deferred_until_worker = !plugin.exchange.has_published()
+            && ctrl.getParamNormalized(ID_PROGRAM_CHANGE).to_bits()
+                != target_normalized.to_bits();
+
+        let first_on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut first_left = [0.; 128];
+        let mut first_right = [0.; 128];
+        let mut first_channels = [first_left.as_mut_ptr(), first_right.as_mut_ptr()];
+        let mut first_output = bus(&mut first_channels);
+        let first_dense_bend: Vec<_> = (0..128)
+            .map(|offset| {
+                (
+                    offset,
+                    0.75 + f64::from(offset) / 127. * 0.125,
+                )
+            })
+            .collect();
+        let first_dense_changes = owned_changes(ID_BEND, first_dense_bend.clone());
+        let mut first_data = ProcessData {
+            numSamples: 128,
+            numOutputs: 1,
+            outputs: &mut first_output,
+            inputEvents: first_on.as_ptr(),
+            inputParameterChanges: first_dense_changes.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        let ((), pre_swap_audio_allocation_count) =
+            rizz_engine::alloc_guard::count_allocations(|| {
+                assert_eq!(processor.process(&mut first_data), kResultOk);
+            });
+        let first_audio = (first_left.to_vec(), first_right.to_vec());
+        let bend_before_program_swap = ctrl.getParamNormalized(ID_BEND);
+        let factory_bent_direct = direct_forge_automated_patch_control(
+            &factory_patch(),
+            128,
+            BEND,
+            0.75,
+            &first_dense_bend,
+        );
+        let pre_swap_audio_exact =
+            stereo_bits(&first_audio) == stereo_bits(&factory_bent_direct);
+
+        plugin.program_worker_gate.store(true, SeqCst);
+        let program_wait_exact = wait_for_program(&ctrl, target_normalized);
+        let control_patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        let bend_reset_before_swap =
+            ctrl.getParamNormalized(ID_BEND).to_bits() == 0.5f64.to_bits();
+        let published_before_swap = plugin.exchange.has_published();
+
+        let second_on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut second_left = [0.; 128];
+        let mut second_right = [0.; 128];
+        let mut second_channels = [second_left.as_mut_ptr(), second_right.as_mut_ptr()];
+        let mut second_output = bus(&mut second_channels);
+        let mut second_data = ProcessData {
+            numSamples: 128,
+            numOutputs: 1,
+            outputs: &mut second_output,
+            inputEvents: second_on.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        let ((), post_swap_audio_allocation_count) =
+            rizz_engine::alloc_guard::count_allocations(|| {
+                assert_eq!(processor.process(&mut second_data), kResultOk);
+            });
+        let second_audio = (second_left.to_vec(), second_right.to_vec());
+        let target_patch = presets::ALL[target].patch_json();
+        let target_direct = direct_forge_patch_at(&target_patch, 128, 0);
+        let target_bent_direct =
+            direct_forge_automated_patch_control(&target_patch, 128, BEND, 0.75, &[]);
+        let post_swap_audio_exact =
+            stereo_bits(&second_audio) == stereo_bits(&target_direct);
+        let bend_sensitive_exact =
+            stereo_bits(&target_direct) != stereo_bits(&target_bent_direct);
+        let active_generation = &*plugin.exchange.generation_ptr();
+        let active_program = f64::from_bits(active_generation.params.values[PROGRAM].load(Relaxed));
+        let active_bend = f64::from_bits(active_generation.params.values[BEND].load(Relaxed));
+        let program_generation_exact = program_wait_exact
+            && published_before_swap
+            && !plugin.exchange.has_published()
+            && control_patch["preset"] == serde_json::json!("Rain Chain")
+            && active_program.to_bits() == target_normalized.to_bits();
+        let bend_reset_exact = bend_reset_before_swap && active_bend.to_bits() == 0.5f64.to_bits();
+        let retirement_bounded_exact = plugin.exchange.retired_count() == 1;
+        let automation_ids_unchanged_exact =
+            PARAM_IDS
+                == [
+                    0x4647_0001,
+                    0x4647_0002,
+                    0x4647_0003,
+                    0x4647_0004,
+                    0x4647_0005,
+                    0x4647_0006,
+                    0x4647_0007,
+                    0x4647_0101,
+                    0x4647_0102,
+                    0x4647_0103,
+                    0x4647_0104,
+                    0x4647_0105,
+                    0x4647_0106,
+                    0x4647_0107,
+                ]
+                && ctrl.getParameterCount() == PARAM_COUNT as i32;
+
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(component.terminate(), kResultOk);
+        ZeroFlushDenseBendValidation {
+            input_bend_points,
+            bounded_bend_points: MAX_POINTS,
+            bend_after_zero_flush,
+            bend_before_program_swap,
+            program_deferred_until_worker,
+            pre_swap_audio_exact,
+            program_wait_exact,
+            program_generation_exact,
+            bend_reset_exact,
+            post_swap_audio_exact,
+            bend_sensitive_exact,
+            retirement_bounded_exact,
+            automation_ids_unchanged_exact,
+            zero_flush_allocation_count,
+            pre_swap_audio_allocation_count,
+            post_swap_audio_allocation_count,
+        }
+    }
+}
+
+#[test]
+fn zero_frame_dense_bend_then_program_generation_swap_is_bounded_and_exact() {
+    let validation = validate_zero_flush_dense_bend_program_swap();
+    assert_eq!(validation.input_bend_points, MAX_POINTS + 32);
+    assert_eq!(validation.bounded_bend_points, MAX_POINTS);
+    assert_eq!(
+        validation.bend_after_zero_flush.to_bits(),
+        0.75f64.to_bits(),
+        "the bounded zero-frame flush must retain the last accepted dense bend point, not the overflow suffix"
+    );
+    assert!(
+        validation.program_deferred_until_worker,
+        "zero-frame program automation must be queued off audio rather than swapping the generation in the flush"
+    );
+    assert_eq!(
+        validation.bend_before_program_swap.to_bits(),
+        0.875f64.to_bits(),
+        "the dense one-point-per-frame bend ramp must reach its final in-range point before replacement"
+    );
+    assert!(
+        validation.pre_swap_audio_exact,
+        "the flushed and densely automated bend must reach the outgoing generation bit-exactly before the deferred program swap"
+    );
+    assert!(
+        validation.program_wait_exact,
+        "the gated control worker must prepare the queued program after release"
+    );
+    assert!(
+        validation.program_generation_exact,
+        "the worker-prepared target program must be adopted once at the next audio block boundary"
+    );
+    assert!(
+        validation.bend_reset_exact,
+        "factory program replacement must not carry the outgoing dense bend writeback"
+    );
+    assert!(
+        validation.post_swap_audio_exact && validation.bend_sensitive_exact,
+        "the post-swap render must match the target factory generation rather than a bent reference"
+    );
+    assert!(
+        validation.retirement_bounded_exact && validation.automation_ids_unchanged_exact,
+        "generation retirement and automation IDs must stay bounded and unchanged"
+    );
+    assert_eq!(
+        validation.zero_flush_allocation_count
+            + validation.pre_swap_audio_allocation_count
+            + validation.post_swap_audio_allocation_count,
+        0,
+        "zero-frame dense automation and generation adoption allocated in the audio callback"
+    );
 }
 
 #[test]
