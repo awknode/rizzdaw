@@ -261,6 +261,57 @@ fn tailcut_key_fan_exchanges_opposite_taps_in_one_handover() {
     }
 }
 
+#[test]
+fn tailcut_key_fan_return_to_original_tap_cannot_revive_its_old_envelope() {
+    assert!(alloc_guard::is_installed());
+    let frames = CUT + 640 + TAIL;
+    for late in [false, true] {
+        let running = fan(true, late, KEY);
+        let reference = fan(false, late, KEY);
+        let hot = reference.oracle(BLOCK).render(frames);
+        let active = running.plan(BLOCK);
+        let away = CUT + 96;
+        for (group, arrival) in [(0, if late { 256 } else { 128 }), (4, 384)] {
+            let muted = change_tap(&running, group);
+            let inactive = muted.plan(BLOCK);
+            let flat = change_tap(&reference, group).oracle(BLOCK).render(frames);
+            // Even one intervening frame invalidates the old detector. The
+            // main delay and the untouched plane must survive both changes.
+            for back in [away + 1, CUT + 255, CUT + 256] {
+                let start = if late { back - 256 } else { CUT };
+                let fresh = fan(false, late, start).oracle(BLOCK).render(frames);
+                let mut expected = hot.clone();
+                let (wet, dry, cold) = if group == 4 {
+                    (&mut expected.0, &flat.0, &fresh.0)
+                } else {
+                    (&mut expected.1, &flat.1, &fresh.1)
+                };
+                let off = away + 640 - arrival;
+                let on = back + 640 - arrival;
+                assert_ne!(wet[off], dry[off]);
+                assert_ne!(wet[CUT + 639], cold[CUT + 639]);
+                assert_eq!(
+                    cold.iter().zip(dry).position(|(a, b)| a != b),
+                    (start < CUT).then_some(start + 640)
+                );
+                wet[off..on].copy_from_slice(&dry[off..on]);
+                wet[on..].copy_from_slice(&cold[on..]);
+
+                let mut a = Drain::new(&running, &active, CUT as i64, TAIL).unwrap();
+                let mut b = Drain::new(&muted, &inactive, CUT as i64, TAIL).unwrap();
+                let mut c = Drain::new(&running, &active, CUT as i64, TAIL).unwrap();
+                let mut out = [vec![0.; frames], vec![0.; frames]];
+                append(&mut a, away, &mut out, &[193, 127]);
+                exchange(&mut a, &mut b);
+                append(&mut b, back, &mut out, &[1, 61]);
+                exchange(&mut b, &mut c);
+                append(&mut c, frames, &mut out, &[127, 193, 1]);
+                exact(&out[0], &out[1], &expected);
+            }
+        }
+    }
+}
+
 fn append(drain: &mut Drain<'_>, end: usize, out: &mut [Vec<f32>; 2], sizes: &[usize]) {
     let mut at = drain.graph.cursor as usize;
     for &size in sizes.iter().cycle() {
