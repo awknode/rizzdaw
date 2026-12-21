@@ -1,4 +1,20 @@
-# First run
+# First run: choose the right window
+
+For **Rune Studio** launch `studio.exe`. On the default Welcome screen,
+choose **Enter Studio →** for the bundled Night Market demo, then press
+**Space** to play. Use **Open project…** for an existing song or start an
+**Empty project**. In the editor, **File → Export / output…** (Ctrl+8)
+offers **Mix + stems**. If you see **Project → Export WAV…** instead,
+you opened the classic app. Save your work before switching windows.
+
+To keep edits to the demo, press Ctrl+S and choose a new sibling `.rizz`
+filename. Keep originals and media backed up. Studio stores preferences in
+your user profile. Use Settings to check the output device before playback.
+
+## Classic frontend (`rizzdaw.exe`) only
+
+The chooser, guided tour and command-line switches below apply to the
+classic frontend. The factory options depend on installed content.
 
 On the first interactive desktop launch, choose a starting point. Use Tab to
 focus a button and Enter to activate it.

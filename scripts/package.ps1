@@ -83,14 +83,6 @@ try {
         if ($runeText -notmatch 'Boost Software License') {
             throw 'Rune notices missing the full BSL-1.0 license text'
         }
-        # 0.9.2 MIDI I/O path (CR-draft-092-release): midir 0.11.2 must carry
-        # its MIT grant and the Reisert/RtMidi copyright, not just a crate row.
-        if ($runeText -notmatch 'midir 0\.') {
-            throw 'Rune notices missing the midir dependency row'
-        }
-        if ($runeText -notmatch 'Patrick Reisert') {
-            throw 'Rune notices missing the midir MIT copyright attribution'
-        }
         Copy-Item LICENSE-MIT,LICENSE-APACHE -Destination $tmp
         # READ-ME-FIRST.md is intentional package content, rendered from the
         # source-controlled template with the pin's own provenance. The commit
@@ -113,7 +105,7 @@ try {
         # package layout (pin 3610ffc5): root licenses, BSL-1.0 rows and full
         # text, and the Anomaly MIT attribution for every Rune workspace crate.
         # Packaging fails rather than shipping notices QA cannot certify.
-        & python (Join-Path $root 'docs/handoff/check_rune_notices.py') $tmp
+        & python (Join-Path $root 'docs/handoff/check_rune_notices.py') $tmp --desktop-092
         if ($LASTEXITCODE -ne 0) { throw 'Rune notices failed the independent verification checks' }
         if (!$NoticesOnly) {
             & cargo build @flags --target-dir $targetDir --release -p rizzdaw -p rizzdaw-cli
@@ -207,7 +199,7 @@ try {
         # License-notice compliance gate (Release Engineering's verifier, pin
         # 3610ffc5): the staged package must carry the full BSL-1.0 text and the
         # Anomaly-copyright Rune MIT crate rows before it may ship at all.
-        & python (Join-Path $root 'docs/handoff/check_rune_notices.py') $tmp
+        & python (Join-Path $root 'docs/handoff/check_rune_notices.py') $tmp --desktop-092
         if ($LASTEXITCODE -ne 0) { throw 'Rune license notices failed verification — see check output above' }
         [IO.Directory]::Move($tmp, $dest)
         Write-Host "Output: $dest ($triple)"

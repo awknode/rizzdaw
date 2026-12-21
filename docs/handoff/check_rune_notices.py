@@ -41,6 +41,28 @@ RUNE_MIT_CRATES = {
 
 RUNE_MIT_COPYRIGHT = "Copyright (c) 2026 Anomaly"
 
+# midir 0.11.2 LICENSE from the locked archive. Check the entire grant in
+# the Rune notice, not an unrelated MIT block or the classic app's graph.
+MIDIR_LICENSE = '''Copyright (c) 2015 Patrick Reisert and the RtMidi contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.'''
+
 
 BSL_TEXT = """Boost Software License - Version 1.0 - August 17th, 2003
 
@@ -116,7 +138,7 @@ def sections(text):
         yield match.group(2).strip(), text[match.end():end], has_child
 
 
-def check_notices(root, explicit=()):
+def check_notices(root, explicit=(), *, desktop_092=False):
     checks = []
     evidence = []
 
@@ -139,6 +161,7 @@ def check_notices(root, explicit=()):
 
     bsl_sections = []
     rune_mit_sections = []
+    midir_found = False
     for path in files:
         try:
             text = path.read_text(encoding="utf-8-sig")
@@ -156,6 +179,17 @@ def check_notices(root, explicit=()):
             heading_is_mit = re.search(r"\bmit\b", heading, re.I) is not None
             if heading_is_mit and not has_child and RUNE_MIT_COPYRIGHT in body:
                 rune_mit_sections.append((rel, heading, haystack))
+            if desktop_092 and rel == 'THIRD_PARTY_LICENSES_RUNE.md' and heading_is_mit and not has_child:
+                rows, fence, license_body = body.partition('~~~~')
+                text_block, end, _ = license_body.partition('~~~~')
+                if (fence and end and re.search(r'(?m)^- `midir 0\.11\.2`[ \t]*$', rows)
+                        and normalize(MIDIR_LICENSE) in normalize(text_block)):
+                    midir_found = True
+
+    if desktop_092:
+        add('rune-mit-crate:midir', 'passed' if midir_found else 'failed',
+            'midir 0.11.2 row and complete Reisert/RtMidi MIT grant in the same Rune notice section'
+            if midir_found else 'missing/mismatched midir 0.11.2 row or incomplete Reisert/RtMidi MIT in Rune notices')
 
     add("bsl-section-present", "passed" if bsl_sections else "failed",
         f"{len(bsl_sections)} Boost/BSL sections found" if bsl_sections else "no Boost/BSL license section found")
@@ -190,8 +224,8 @@ def check_notices(root, explicit=()):
     return checks, evidence
 
 
-def build_report(root, explicit=()):
-    checks, evidence = check_notices(root, explicit)
+def build_report(root, explicit=(), *, desktop_092=False):
+    checks, evidence = check_notices(root, explicit, desktop_092=desktop_092)
     failed = sum(check["status"] == "failed" for check in checks)
     return {
         "schema_version": 1,
@@ -209,6 +243,8 @@ def build_report(root, explicit=()):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="trusted extracted package root")
+    parser.add_argument("--desktop-092", action="store_true",
+                        help="require the exact midir version and full grant in Rune's 0.9.2 notice")
     parser.add_argument("--notice", action="append", type=Path,
                         help="explicit notice file, relative to root unless absolute; repeatable")
     parser.add_argument("--json", type=Path, help="write machine-readable report")
@@ -217,7 +253,7 @@ def main():
     if not root.is_dir():
         print(f"FAIL: not a directory: {root}", file=sys.stderr)
         return 2
-    report = build_report(root.resolve(), args.notice or ())
+    report = build_report(root.resolve(), args.notice or (), desktop_092=args.desktop_092)
     payload = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
