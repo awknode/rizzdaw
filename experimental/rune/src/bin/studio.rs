@@ -1558,6 +1558,7 @@ fn main() -> anyhow::Result<()> {
     // Space is a transport shortcut everywhere outside text entry. A capture hook is
     // necessary because focused controls otherwise consume Space before AppSpec::on_key.
     let mut app = app
+        .window_key("studio-main")
         .on_key_capture(studio_key_capture)
         .on_key_up_capture(|s, event, tx| {
             forge::keybed::physical_up(s, event, tx) || typing::up(s, event, tx)

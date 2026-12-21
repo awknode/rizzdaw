@@ -7,7 +7,7 @@ use rune::{El, FileDialogOptions, TextEdit, TextStyle, Tx, el, text_input};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Entry {
-    id: ProjectId,
+    pub(super) id: ProjectId,
     path: TextEdit,
     track: TrackId,
     revision: u64,
@@ -65,7 +65,13 @@ pub(crate) fn open(s: &mut Studio, tx: &mut Tx) {
     s.notice =
         "Select audio in Files or paste a full path · Enter imports at the playhead · Esc cancels"
             .into();
-    tx.focus_when_shown("import-path", true);
+    // The main Browser page always mounts the path field. A floating
+    // editor's Tx cannot transfer logical control focus across windows.
+    if crate::float::Panel::from_window_key(tx.window_key()).is_some() {
+        tx.focus_window("studio-main");
+    } else {
+        tx.focus_when_shown("import-path", true);
+    }
     tx.instant();
 }
 
@@ -177,6 +183,7 @@ pub(super) fn cancel_if_stale(s: &mut Studio) -> bool {
         return false;
     };
     if s.page == Page::Browser
+        && s.browser.mode == Mode::Files
         && entry.revision == s.song.ctl.document_revision()
         && Some(entry.track) == target(s)
         && !blocked(s)
@@ -241,6 +248,7 @@ pub(super) fn bar(s: &Studio, entry: &Entry, p: &Palette, w: f32) -> El {
         .child(
             text_input(&entry.path, TextStyle::new(14. * u, 500.))
                 .key("import-path")
+                .on_mount(|_: &mut Studio, tx| tx.focus("import-path", true))
                 .label("Full path to an audio file")
                 .single_line()
                 .placeholder("Full audio file path", p.dim)

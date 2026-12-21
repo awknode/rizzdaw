@@ -881,7 +881,12 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
             }
             if import::finish(s, true) {
                 s.switch(crate::Page::Arrange);
-                tx.focus_when_shown("arrangement", true);
+                if crate::float::Panel::from_window_key(tx.window_key()).is_some() {
+                    // Arrangement requests logical focus on mount in the main window.
+                    tx.focus_window("studio-main");
+                } else {
+                    tx.focus_when_shown("arrangement", true);
+                }
             }
             s.notice = format!(
                 "Imported {}{}",
@@ -1078,13 +1083,19 @@ fn sidebar(s: &Studio, p: &Palette, width: f32, height: f32) -> El {
             false,
             |_s| {},
         )
-        .on_press(|_s: &mut Studio, tx: &mut Tx| {
+        .on_press(|s: &mut Studio, tx: &mut Tx| {
+            let session = s.session_id;
+            let entry = s.browser.import.as_ref().map(|e| e.id);
             let options = FileDialogOptions {
                 title: "Add sample folder".into(),
                 ..Default::default()
             };
-            tx.open_folder(options, |s: &mut Studio, answer, _| match answer {
+            tx.open_folder(options, move |s: &mut Studio, answer, _| match answer {
+                _ if session != s.session_id
+                    || s.prompt.is_some()
+                    || entry != s.browser.import.as_ref().map(|e| e.id) => {}
                 Ok(Some(path)) => {
+                    import::dismiss(s);
                     s.browser.core.add_sample_root(path.clone());
                     s.browser.core.navigate_to(path);
                     s.browser.core.start_scan();
@@ -2130,6 +2141,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let bar = 68. * p.scale;
         return el()
             .size(w, h)
+            .on_key_preview(|s: &mut Studio, ev, tx| {
+                if ev.key != rune::Key::Escape || s.prompt.is_some() || s.menus.is_open() {
+                    return false;
+                }
+                s.switch(crate::Page::Arrange);
+                tx.focus_window("studio-main");
+                tx.instant();
+                true
+            })
             .child(import::bar(s, entry, p, w))
             .child(contents(s, p, w, (h - bar).max(1.)).absolute(0., bar));
     }
@@ -3371,7 +3391,7 @@ mod tests {
         rt.resolve_file_dialog(Some(audio.clone())).unwrap();
         rt.frame(0.016);
         assert!(!rt.state.song.ctl.browser_import_active());
-        for cancel in ["escape", "button", "retarget"] {
+        for cancel in ["escape", "button", "library", "retarget"] {
             rt.update(import::open);
             rt.frame(0.016);
             import::select(&mut rt.state, Some(&audio));
@@ -3387,6 +3407,7 @@ mod tests {
                 "button" => {
                     rt.click("cancel-import");
                 }
+                "library" => rt.state.browser.mode = Mode::Library,
                 _ => rt.state.track = 1,
             }
             rt.update(|s, tx| {
