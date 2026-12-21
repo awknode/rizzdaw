@@ -162,6 +162,7 @@ def check_notices(root, explicit=(), *, desktop_092=False):
     bsl_sections = []
     rune_mit_sections = []
     midir_found = False
+    classic_rows = set()
     for path in files:
         try:
             text = path.read_text(encoding="utf-8-sig")
@@ -170,6 +171,10 @@ def check_notices(root, explicit=(), *, desktop_092=False):
             continue
         rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
         evidence.append({"path": rel, "bytes": path.stat().st_size})
+        if desktop_092 and rel == 'THIRD_PARTY_LICENSES.md':
+            classic_rows.update(re.findall(r'(?m)^- `([\w-]+) [0-9][^`\n]*`[ \t]*$', text))
+        if desktop_092 and rel != 'THIRD_PARTY_LICENSES_RUNE.md':
+            continue
         for heading, body, has_child in sections(text):
             haystack = f"{heading}\n{body}"
             heading_is_bsl = ("boost software license" in heading.lower()
@@ -187,6 +192,10 @@ def check_notices(root, explicit=(), *, desktop_092=False):
                     midir_found = True
 
     if desktop_092:
+        missing = sorted({'egui', 'symphonia', 'midir', 'midly'} - classic_rows)
+        add('classic-notice', 'failed' if missing else 'passed',
+            'THIRD_PARTY_LICENSES.md missing rows: ' + ', '.join(missing)
+            if missing else 'classic dependency rows present')
         add('rune-mit-crate:midir', 'passed' if midir_found else 'failed',
             'midir 0.11.2 row and complete Reisert/RtMidi MIT grant in the same Rune notice section'
             if midir_found else 'missing/mismatched midir 0.11.2 row or incomplete Reisert/RtMidi MIT in Rune notices')
