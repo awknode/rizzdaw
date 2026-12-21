@@ -213,15 +213,23 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 | IF-PRESETTAGS-160 | DONE | E | Tag inheritance visibility exact: which factory tags a preset carries versus query-matched tags, custom presets absent. Done at pin `21ca8760`. | WI |
 | IF-NONFINITE-161 | DONE | E | Non-finite host input rejection vectors across all host-supplied evidence entry points, never propagated into presentation. Done at pin `21ca8760`. | Hosts |
 | IF-UNDOENTRY-162 | DONE | E | Undo-compatible transaction semantics verification across numeric entry paths: single undo step per committed entry, no intermediate states. Done at pin `21ca8760`. | Hosts |
-| IF-NOISECORE-163 | READY | E | Noise-table layering disclosure exact: factory expansion adds a quiet pitched osc2 core under noise-family tables, level exact, non-noise tables unaffected. | Hosts |
-| IF-STEPGLIDE-164 | READY | E | Per-step glide values exact in canonical ratio range, inactive for non-steps shapes. | Hosts |
-| IF-PHASEOFFSET-165 | READY | E | LFO phase offset readout exact in degrees across the canonical range, cycle fraction conversion exact. | Plugin |
-| IF-OSCSPREAD-166 | READY | E | Unison spread/stereo width readout exact per canonical parameter, zero mono exactness. | Hosts |
+| IF-NOISECORE-163 | DONE | E | Noise-table layering disclosure exact: factory expansion adds a quiet pitched osc2 core under noise-family tables, level exact, non-noise tables unaffected. Done at pin `741833ef`. | Hosts |
+| IF-STEPGLIDE-164 | DONE | E | Per-step glide values exact in canonical ratio range, inactive for non-steps shapes. Done at pin `741833ef`. | Hosts |
+| IF-PHASEOFFSET-165 | DONE | E | LFO phase offset readout exact in degrees across the canonical range, cycle fraction conversion exact. Done at pin `741833ef`. | Plugin |
+| IF-OSCSPREAD-166 | DONE | E | Unison spread/stereo width readout exact per canonical parameter, zero mono exactness. Done at pin `741833ef`. | Hosts |
 | IF-ENV2ROLES-167 | READY | E | Second and third envelope independence exact: separate times/levels per envelope, cross-contamination absence. | Hosts |
-| IF-PRESETDIRT-168 | READY | E | Dirty-state presentation exact for consumer display: edited versus pristine factory states distinguishable, representation-only resets clean. | WI |
-| IF-HZENTRY-169 | READY | E | Frequency numeric entry roundtrip exact in Hz across cutoff range, unit suffix handling, invalid input rejection preserving prior value. | WI |
-| IF-MATRIXSORT-170 | FALLBACK | E | Matrix row presentation ordering exact: stable slot order regardless of insertion sequence. | Hosts |
-| IF-LFOCOUNT-171 | FALLBACK | E | LFO count clamping exact at 1 and 32 boundaries, integer taper exactness. | Hosts |
+| IF-PRESETDIRT-168 | DONE | E | Dirty-state presentation exact for consumer display: edited versus pristine factory states distinguishable, representation-only resets clean. Done at pin `741833ef`. | WI |
+| IF-HZENTRY-169 | DONE | E | Frequency numeric entry roundtrip exact in Hz across cutoff range, unit suffix handling, invalid input rejection preserving prior value. Done at pin `741833ef`. | WI |
+| IF-MATRIXSORT-170 | DONE | E | Matrix row presentation ordering exact: stable slot order regardless of insertion sequence. Done at pin `741833ef`. | Hosts |
+| IF-LFOCOUNT-171 | DONE | E | LFO count clamping exact at 1 and 32 boundaries, integer taper exactness. Done at pin `741833ef`. | Hosts |
+| IF-PAN-172 | READY | E | Oscillator pan readout exact in canonical bipolar range, center exactness, full-left/full-right endpoints. | Hosts |
+| IF-ENVLOOP-173 | READY | E | Envelope sustain level exactness across canonical range, zero-to-full endpoints exact. | Hosts |
+| IF-MACROMAP-174 | READY | E | Macro-to-parameter mapping visibility exact per canonical matrix rows, unmapped macro disclosure. | Plugin |
+| IF-VELOCITYCURVE-175 | READY | E | Velocity response curve presentation exact per canonical taper, disabling zero amount exact. | Hosts |
+| IF-GRIDSNAP-176 | READY | E | Envelope point grid snap presentation exact in milliseconds across canonical segment ranges. | Hosts |
+| IF-PRESETBANKNAV-177 | READY | E | Bank navigation exactness: bank boundaries, cross-bank movement, count per bank exact. | WI |
+| IF-SYNCORIGIN-178 | FALLBACK | E | LFO sync origin presentation exact per canonical choice, transport versus free disclosure. | Hosts |
+| IF-FILTERMIX-179 | FALLBACK | E | Filter mix/blend exactness where canonical parameters exist, absence honest where absent. | Hosts |
 
 ### Release Engineering · #9
 
