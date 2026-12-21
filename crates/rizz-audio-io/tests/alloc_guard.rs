@@ -29,7 +29,10 @@ impl AudioRenderer for Sine {
 
 #[test]
 fn guard_detects_allocation() {
-    let r = std::panic::catch_unwind(|| assert_no_alloc(|| Vec::<u8>::with_capacity(16).len()));
+    // Observing only len() lets release builds remove the whole allocation.
+    let r = std::panic::catch_unwind(|| {
+        assert_no_alloc(|| std::hint::black_box(Vec::<u8>::with_capacity(16)).len())
+    });
     assert!(r.is_err());
 }
 

@@ -63,9 +63,14 @@ fn poll(inst: &mut ClapInstance) -> HostRequests {
 
 #[test]
 fn alloc_guard_detects_allocations() {
-    assert_eq!(count_allocs(|| drop(vec![1u8; 16])), 2);
+    assert_eq!(
+        count_allocs(|| drop(std::hint::black_box(vec![1u8; 16]))),
+        2
+    );
     assert_eq!(count_allocs(|| ()), 0);
-    let r = std::panic::catch_unwind(|| assert_no_alloc(|| drop(Box::new(5)))).is_err();
+    let r =
+        std::panic::catch_unwind(|| assert_no_alloc(|| drop(std::hint::black_box(Box::new(5)))))
+            .is_err();
     assert!(r, "guard must panic on allocation");
 }
 
