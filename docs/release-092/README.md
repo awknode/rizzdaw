@@ -2,13 +2,13 @@
 
 **Feature freeze · publication hold · 21 December 2026.** The sole convergence branch is `task/092-integration`. This replaces all rolling queues, automatic pickup and 0.9.1 convergence. Preserve historical evidence. Only correct demonstrated exit-gate failures; record other limitations for the next cycle. No main merge, public build, download change or site deployment without owner authorization.
 
-## RC1 decision · 2026-12-21 15:40:41 UTC
+## RC1 · pre-assembly correction
 
-**[Source admitted for one private assembly](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7917595760)**: detached `98411874427c608922ab8bd86458a50713a3e79d`, tree `2f93e242d104e2398c343412a2aa66e6e8af5408`. This decision supersedes the earlier admission notes. Use the pin, never the moving branch tip. `c7c8ae2c` is a stricter **external** extraction verifier. Subsequent documentation and verifier changes are not package inputs. All three performance experiments remain isolated.
+**[Original designation](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7917595760) suspended at the native gate.** No packaging on `98411874`. The successor must be a direct child with just the four approved local test-instrumentation annotations. Use only a formally designated detached commit and tree, never the moving branch tip. `c7c8ae2c` remains the external extraction verifier. All three performance experiments remain isolated.
 
-1. **Source admitted.** No open source defect or demonstrated packaging failure. [Linux golden comparison and relocation](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7920564521) and [private website delivery](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7917838488) are accepted. No further musician or preview assignment.
-2. **Windows artifact and private acceptance pending.** The owner confirms [Windows Integrator](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7920653582) is active and is the sole producer. [Release Engineering confirmed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7920678951) the roles, authenticated attachment access and [verification procedure](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7917738074). WI's sending route, ZIP identity, receipt and device results are outstanding.
-3. **Public release on hold.** Only Windows QA is suspended. Explicit owner authorization is required to resume QA or publish.
+1. **[Correction authorized](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7923533594).** The original pin failed the mandatory Clippy gate. WI owns the single corrective child. Never package the parent. [Linux golden comparison and relocation](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7920564521) remain accepted on the original pin.
+2. **Private assembly:** WI alone runs the native gates and assembles the one ZIP after all pass. [RE](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7920678951) independently verifies the original bytes. Record the new commit, tree and exact `git show -s --format=%cI HEAD` date in `READ-ME-FIRST.md`. Regenerate `SHA256SUMS.txt` including the new README digest, then measure the original ZIP and all three executable hashes. Do not reuse parent metadata or predict binary hashes.
+3. **Binary publication on hold.** Windows QA remains suspended. The owner authorized the website and README only.
 
 ### Final owner acceptance checklist
 
@@ -16,7 +16,14 @@
 - [ ] **WI → RE — custody:** WI initiates an access-controlled private attachment to RE. If the two sessions cannot share access, owner relays the same unopened ZIP privately. RE matches byte count and raw SHA-256 against WI before extraction. Preserve original bytes; stop on mismatch. No public links or files.
 - [ ] **RE — independent verification:** check CRC, timestamps, paths, 517-file inventory, all 516 manifest rows, labels, provenance, both notices, raw PE hashes and repack evidence. Record the verdict against the same ZIP digest. Structural repack equivalence alone does not prove byte reproducibility.
 - [ ] **WI — native acceptance:** clean extraction, Rune and CLI versions, launch/relaunch, save/reopen/export, recovery and rollback. Record physical playback, capture/replay, MIDI Stop/blur/CC121, alternate rate, output persistence and reconnect/Retry. For full-song playback report actual rate and device period, callback median/mean/p95/p99/max, misses and longest burst, driver underruns and listening verdict. Disclose any unavailable hardware or fixture access.
-- [ ] **Owner — private decision:** review WI and RE evidence for the same artifact, and the delivered preview with final Windows metadata. Public release, download replacement and deployment require a separate decision.
+- [ ] **Owner — private decision:** review WI and RE evidence for the same artifact. [Website and README publication](https://github.com/mojomast/rizzdaw/pull/10) covered documentation only. The Windows download remains 0.9.0. Final binary release and link changes are separate.
+
+### Evidence applicability · pre-assembly parent `98411874`
+
+- [Native failure](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7921445178): five Clippy diagnostics in test instrumentation. The gate failed. No package was staged and no archive or artifact checksum exists for this parent.
+- [Native rerun](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7922819103): the serialized workspace run resolved the MSVC linker memory failure (2,400 passed, 75 ignored). Rune release tests passed 327 library + 498 Studio. Retain those results, fmt, perf, journeys, cleanroom, fault injection, both deny checks and 27/27 notice preflight as parent evidence. The extracted package still needs its own checks.
+- [Physical evidence](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7923375813): parent release Studio on Realtek at 48 kHz / 480 frames played Night Market for 60 seconds with zero xruns, missed plans or clipping. Speaker/microphone verification, a committed 5.49 s take and 44.1 kHz device/rate persistence across restart passed. MIDI enumeration and connect/disconnect passed; Automap did not convey notes. A usable loopback or physical source is needed for note events and controller checks. The header stayed at `001.1` while the engine and cursor advanced; recheck on extraction. The one-minute demo does not qualify full-song playback or endpoint reconnect.
+- Preserve the independent R8 score, Linux golden comparison, historical migration, Forge, tutorial and website evidence on their recorded revisions. No repeat studies. Do not report earlier tests as successor executions or assume equal executable hashes.
 
 ## Composition
 
@@ -35,7 +42,7 @@
 | MIDI queue fence and cold expression ownership | `8131f4e213b95f4244a187a07ea673404c3af590` | `7e94be817d1b91a6b9e486d89eb4be794c61220e` |
 | Launch guides and extracted payload gate | `a8cf7d4f9e88db72404b3806695887109be8b67c` | `ea8c271abf567b4c0f9be98aa83e796e734f6db7` |
 | Studio version probe and native assembly instructions | `466fa76cde9a7d039190fb9fcac9e9a37debce07` | `ea8b6f6641c5eed1c184a020f57f3559f1cc53da` |
-| RC1 source admission: live Forge assignment and Browser guidance | `98411874427c608922ab8bd86458a50713a3e79d` | `2f93e242d104e2398c343412a2aa66e6e8af5408` |
+| RC1 pre-assembly parent: live Forge assignment and Browser guidance | `98411874427c608922ab8bd86458a50713a3e79d` | `2f93e242d104e2398c343412a2aa66e6e8af5408` |
 | Two-document extracted notice gate | `c7c8ae2c4c8ac9bcd9d8ffe386de62b56644f50a` | `f9308f60fb7782e7224ee0edc2c935b509c46618` |
 
 Historical `rizzdaw-0.9.1-rc4-final-windows-x64.zip`: 88,154,251 bytes, recorded SHA-256 `f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5`. Preserve as-is. A distributable 0.9.2 archive has not been designated. The musician pin is a stable source exercise; the combined build adds the recovered device, session and packaging changes. Carry only compatible evidence across that boundary.
@@ -93,7 +100,7 @@ R8 lacked 30 historical commits. Merge parent `fadfa7ee` restores those plus two
 | `rune-musician-flow` `a3169869` and `forge-studio-playable` `d505935b` selected changes | I | Keep grouped editing, chooser ownership, draft controls, step/chord timing, exact fade units and guarded rename. Verify Ctrl-arrow on combined build; reject wholesale replacement by earlier Windows lineage. |
 | Welcome modal, device default/fallback, picker, UI density, project home, session rebuild and guarded Save As `fadfa7ee` | I | Retest keyboard isolation, dismissal without writes, actual recovery, Cancel/New/Open races, remembered hardware vs deliberate silence, missing device and Retry. Test reordering by identity. |
 | Verified source bindings, bank portability, preset recall and stem rendering | V | RC1 Linux comparison retained five Forge identities, 945 notes, 1,088 drum hits, 176 clips, six automation points and the fixed PCM with fades. All eight outputs matched. |
-| Windows hardware, installation and performance | B | [Round 7 native scope](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7898122489) lacks real device coverage. Record hardware results before signoff. |
+| Windows hardware, installation and performance | B | [Parent physical run](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7923375813) covers Realtek playback, recording and rate persistence. See applicability above for remaining device and extracted-package checks. |
 | Integrated shared Forge controls and synthesis | I | Compare old sounds and bank round trips at common rates; isolate known cross-platform reference differences. `forge-plugin` `3313ec0d` and `forge-shared-ui` `bbb079b3` are audit references, not production imports. |
 | Independent plugin UI, VST3 packaging, MSVC fixture work `583611e5`, new matrix, pressure, tuning and performance controls | D | No Desktop dependency demonstrated. Do not awaken QA for isolated plugin work. |
 | Additional Windows editor/arrangement features, new studies and CLI recipes, `nl-rack-print-guard` `0e64de3e` expansions | D | Keep existing fail-closed unmapped-rack handling. Test unsafe replacement before adopting any new conversion path; demonstrated silent loss reopens gate 4. |
@@ -126,11 +133,11 @@ The workspace lockfile is unchanged from the historical candidate. Comparing par
 5. Document CPU, OS, interface, backend, sample rate, buffer, track load, callback timing and underruns during dense full-song playback. Require stable playback without audible dropouts at the supported configuration.
 6. Windows native build, physical acceptance and consolidated independent package verification.
 7. Both package roots locked; versions, dependencies, advisories, notices, integrity, reproducibility and install/rollback verified.
-8. **Beginner export and integrated private preview accepted.** Final artifact metadata depends on verified Windows results.
+8. **Beginner export accepted; documentation published.** The 0.9.2 download remains on hold pending final binary acceptance.
 
 ## Single private Windows assembly — only after pin designation
 
-The pin above is designated. The source recipe projects **517 files including SHA256SUMS.txt**, 516 hash rows: 510 tracked inputs plus three executables, two notices and the rendered README. Expected SHA-256 of sorted file names only (case-sensitive, UTF-8, `/`, one LF after each, no directory entries) is `5a10e4d12fd7678944da7ad1130103415947dcc595a9849ffdea1b1854a8146d`. Compare with the actual extraction; this is not the ZIP digest. For the extra notice gate run `python -B <external-verifier> <clean-extraction> --desktop-092` using `docs/handoff/check_rune_notices.py` from `c7c8ae2c` outside the build tree.
+The source recipe projects **517 files including SHA256SUMS.txt**, 516 hash rows: 510 tracked inputs plus three executables, two notices and the rendered README. Expected SHA-256 of sorted file names only (case-sensitive, UTF-8, `/`, one LF after each, no directory entries) is `5a10e4d12fd7678944da7ad1130103415947dcc595a9849ffdea1b1854a8146d`. Compare with the actual extraction; this is not the ZIP digest. For the extra notice gate run `python -B <external-verifier> <clean-extraction> --desktop-092` using `docs/handoff/check_rune_notices.py` from `c7c8ae2c` outside the build tree.
 
 Use a clean full native x64 MSVC checkout, Rust 1.100.1, Python 3.12+, cargo-deny and cargo-about 0.9.3. Set `RC_COMMIT` and `RC_TREE` externally to the designated full hashes; never infer approval from a branch tip. Set `RC_DIR` to a **new**, absolute, private folder outside the checkout on the same volume. No existing ZIP path. Record the tool versions. Run from repository root in PowerShell. Retain passing gate results for the identical pin; `check.ps1` already includes debug fault injection. The separate Rune workspace needs its own coverage.
 
@@ -194,4 +201,4 @@ Record process path, Welcome version, **File → Export / output… → Mix + st
 
 ## Verification constraints
 
-Local Linux admission deferred with 5.1 GiB free (6 GiB quick, 11 GiB heavy, 4 GiB running reserve). Use the admitted independent slot. Native `scripts/check.ps1` remains open; PowerShell was unavailable locally. RE ran the debug persistence gate at the staged version pin. No new dependencies requested. Clean-room attestation: I did not access forbidden sources (§0.2).
+Windows Integrator owns native `scripts/check.ps1` and the separate Rune gates. Keep existing build caches and bounded parallelism; use `CARGO_BUILD_JOBS=1` for the memory-constrained native run. The full workspace Clippy invocation remains `cargo clippy --workspace --all-targets -- -D warnings`. No step selection, policy change or warning waiver. Linux source review is separate from the native gate. No new dependencies requested. Clean-room attestation: I did not access forbidden sources (§0.2).
