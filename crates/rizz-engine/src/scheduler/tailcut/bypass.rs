@@ -59,16 +59,31 @@ fn fan(following: bool, late: bool, key_start: usize) -> Fixture {
         chain.insert(0, super::super::super::device(BuiltinKind::Limiter));
     }
     let media = tracks[2].clips()[0].media();
-    let clip = Clip::new(ClipId::new(), media, Ticks(0), Ticks(800))
-        .unwrap()
-        .with_source_offset(Samples(12_000))
-        .unwrap();
+    // All three source windows share one file. The continuous references
+    // render beyond 12,000 frames: stop each clip at 10,000 frames, after
+    // the last deliberate following sample but before the next window.
+    let window = |offset| {
+        Arc::new(
+            Clip::new(ClipId::new(), media, Ticks(0), Ticks(400))
+                .unwrap()
+                .with_source_offset(Samples(offset))
+                .unwrap(),
+        )
+    };
+    for (index, offset) in [(3, 0), (2, 24_000)] {
+        tracks[index] = Arc::new(
+            tracks[index]
+                .as_ref()
+                .clone()
+                .with_clips(vec![window(offset)]),
+        );
+    }
     tracks.push(Arc::new(route.apply(group).unwrap().with_devices(chain)));
     tracks.push(Arc::new(
         extra.doc.tracks()[2]
             .as_ref()
             .clone()
-            .with_clips(vec![Arc::new(clip)]),
+            .with_clips(vec![window(12_000)]),
     ));
     score.doc = score.doc.with_tracks(tracks);
     let mut left = vec![0.; 48_000];
