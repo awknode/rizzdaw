@@ -28,9 +28,9 @@ fn open_copy(dir: &Path) -> Session {
         }
     }
 
-    // Probe only our fixture. Defer installing the CLI in the session until
-    // after startup, which would otherwise scan system plugin directories.
-    let cli = PathBuf::from(env::var_os("RIZZ_FLOW_BIN").unwrap()).join("rizzdaw-cli");
+    // Seed the isolated cache for restore before the startup worker finishes.
+    let cli = PathBuf::from(env::var_os("RIZZ_FLOW_BIN").unwrap())
+        .join(format!("rizzdaw-cli{}", env::consts::EXE_SUFFIX));
     let matrix = PathBuf::from(env::var_os("RIZZ_CLAP_MATRIX").unwrap());
     let module = dir.join("key.clap");
     fs::copy(matrix.join("key.clap"), &module).unwrap();
@@ -43,16 +43,23 @@ fn open_copy(dir: &Path) -> Session {
     assert_eq!(plugins.len(), 1, "{cache:?}");
     assert_eq!(plugins[0].id, KEY);
     assert!(plugins[0].features.iter().any(|f| f == "rizz:main-only"));
-    cache.save(&dir.join("plugins/clap-cache.json")).unwrap();
+    cache
+        .save(&dir.join("plugins/isolated-clap-cache.json"))
+        .unwrap();
     let mut session = Session::new(&AppOptions {
         null_audio: true,
-        scanner: Some(dir.join("no-startup-scan")),
+        scanner: Some(cli),
+        isolated_clap_files: Some(vec![module.clone()]),
         paths: Some(AppPaths::under(dir)),
         project: Some(dir.join(SONG)),
         ..Default::default()
     })
     .unwrap();
-    session.plugins.scanner = cli;
+    // The project may need to restore before the first scan is collected.
+    let restored = session.host().registry().plugins();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].id, KEY);
+    assert_eq!(restored[0].path, module);
     settle(&mut session);
     assert_eq!(session.audio.rate(), 48_000);
     assert_eq!(session.document().media().len(), 38);

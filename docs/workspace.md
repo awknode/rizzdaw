@@ -1,5 +1,8 @@
 # A song and its editors in one window
 
+These screenshots and controls are for the classic app (`rizzdaw.exe`).
+For Rune Studio (`studio.exe`), see [First run](first-run.md).
+
 Change a note in [Afterglow](../examples/afterglow/README.md), hear it
 against the drums, then turn a drum recording into playable slices. You
 can do both with the mouse. Keep the example folder and its WAVs together.

@@ -3,8 +3,10 @@
 //! No change to the live plan or callback. A track is locked as a unit.
 
 use crate::synth::SynthBudget;
-use rizz_core::{Clip, ConstantTempoMap, Passthrough, Track};
+use rizz_core::validate::{Issue, IssueKind, Location, Severity};
+use rizz_core::{Clip, ClipId, ConstantTempoMap, Document, Passthrough, TimeMap, Track};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 const LIVE: &str = "org.rizzdaw.pattern";
 const FROZEN: &str = "org.rizzdaw.freeze";
@@ -41,6 +43,72 @@ pub fn ensure_editable(track: &Track) -> Result<(), String> {
 #[must_use]
 pub fn has_pattern(clip: &Clip) -> bool {
     has(clip, LIVE)
+}
+
+/// Load-time diagnostics arrive before persistence attaches clip recipes.
+/// Disregard only range warnings for a supported generated source that can
+/// cover the whole requested interval. Resolve once, lazily, without reading
+/// audio, rendering, or loading plug-ins. The plan checks its actual sources
+/// separately, at the runtime sample rate.
+pub fn fallback_range_warning(doc: &Document) -> impl FnMut(&Issue) -> bool + '_ {
+    let mut generated = None;
+    move |issue| {
+        issue.severity == Severity::Warning
+            && issue.kind == IssueKind::SourceRangeExceedsMedia
+            && matches!(issue.location, Location::Clip(_, id) if generated
+                .get_or_insert_with(|| generated_ranges(doc)).contains(&id))
+    }
+}
+
+fn generated_ranges(doc: &Document) -> BTreeSet<ClipId> {
+    let mut ids = BTreeSet::new();
+    let rate = doc.sample_rate_hint();
+    if !crate::EngineConfig::new(rate, 4096).is_valid() {
+        return ids;
+    }
+    let (Ok(map), Ok(graph)) = (
+        ConstantTempoMap::new(doc.tempo(), rate),
+        crate::mix::Graph::build(doc),
+    ) else {
+        return ids;
+    };
+    // Preserve the compiler's shared lane/note budget and order. A valid but
+    // over-budget recipe can still fall back to fixed audio.
+    let mut budget = SynthBudget::default();
+    for route in graph.routes {
+        let track = &doc.tracks()[route.document_index];
+        let direct = track.native_instrument().is_some() && crate::forge_score::live_midi(track);
+        for clip in track.clips() {
+            let Some(media) = doc.media().get(&clip.media()) else {
+                continue;
+            };
+            if clip
+                .start()
+                .get()
+                .checked_add(clip.length().get())
+                .is_none()
+                || (direct && clip.source_offset().get() as u64 > media.length_frames())
+            {
+                continue;
+            }
+            let src = crate::plan::rescale(clip.source_offset().get(), rate, media.native_rate());
+            let frames = if direct {
+                SynthBudget::parse(clip, &map, src).map(|(frames, _, _)| frames)
+            } else {
+                budget
+                    .compile(clip, &map, src)
+                    .ok()
+                    .flatten()
+                    .map(|s| s.frames)
+            };
+            let span =
+                map.ticks_to_samples(clip.end()).get() - map.ticks_to_samples(clip.start()).get();
+            if span > 0 && frames.is_some_and(|n| n - src >= span) {
+                ids.insert(clip.id());
+            }
+        }
+    }
+    ids
 }
 
 fn swap(clip: &Clip, from: &str, to: &str) -> Result<Clip, String> {

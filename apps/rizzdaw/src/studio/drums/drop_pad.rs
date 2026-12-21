@@ -4,6 +4,7 @@ use super::{Arc, Drums, JoinHandle, PathBuf, Sample, load_sample};
 use crate::studio::Studio;
 
 pub(super) struct Job {
+    browser_path: Option<PathBuf>,
     revision: u64,
     row: usize,
     slot: usize,
@@ -35,11 +36,16 @@ fn pack(
 }
 
 impl Studio {
+    #[cfg(test)]
+    pub(crate) fn pad_loading(&self) -> bool {
+        self.drums.pad_job.is_some()
+    }
+
     pub(crate) fn pad_target(&self) -> Option<(egui::Rect, usize)> {
         self.drums.drop_target
     }
 
-    pub(crate) fn load_pad(&mut self, path: PathBuf, rate: u32, row: usize) {
+    pub(crate) fn load_pad(&mut self, path: PathBuf, rate: u32, row: usize, browser: bool) {
         let drums = &mut self.drums;
         if drums.loading.is_some()
             || drums.pad_job.is_some()
@@ -64,6 +70,7 @@ impl Studio {
             return;
         }
         let old = previous.clone();
+        let browser_path = browser.then(|| path.clone());
         let worker = std::thread::Builder::new()
             .name("pad-wav".into())
             .spawn(move || {
@@ -81,6 +88,7 @@ impl Studio {
         match worker {
             Ok(worker) => {
                 drums.pad_job = Some(Job {
+                    browser_path,
                     revision: drums.revision,
                     row,
                     slot,
@@ -126,6 +134,7 @@ impl Drums {
         {
             Ok(sample) => {
                 self.replace_bank(sample, Some((job.row, job.slot)));
+                self.accepted_browser = job.browser_path;
             }
             Err(error) => self.load_error = Some(error),
         }

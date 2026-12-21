@@ -355,7 +355,9 @@ impl Plan {
                 }
             } else {
                 DeviceKind::Builtin(
-                    BuiltinKind::from_type_str(&p.device_type).ok_or("Unknown effect")?,
+                    BuiltinKind::from_type_str(&p.device_type)
+                        .filter(|&kind| !rizz_dsp::builtin_params(kind).is_empty())
+                        .ok_or("Unknown or unavailable effect")?,
                 )
             };
             snap.validate(&DeviceSlot::new(id, kind.clone()))?;

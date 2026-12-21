@@ -7,24 +7,55 @@ use egui::{
 };
 
 use super::InteractState;
-use super::value_field::{begin_exact_entry, exact_entry, exact_entry_active};
+use super::value_field::{begin_exact_entry, entry_with, exact_entry_active};
 use crate::theme::paint_gradient_polyline;
 use crate::theme::{self, ACCENT_A, BG, RAISED, STROKE, TEXT, TEXT_DIM, lerp_color};
+use rizz_core::params::ParamUnit;
+
+fn drag_step(y: f32, span: f32, shift: bool) -> f32 {
+    -y / 200. * span * if shift { 0.1 } else { 1. }
+}
+
+/// Consume vertical wheel input once per event, not once per smoothing frame.
+pub fn wheel(ui: &Ui, response: &Response) -> f32 {
+    if !response.hovered() || !response.enabled() || ui.ctx().text_edit_focused() {
+        return 0.;
+    }
+    ui.input_mut(|i| {
+        if i.modifiers.command || i.modifiers.alt || i.modifiers.shift {
+            return 0.;
+        }
+        let mut steps = 0.;
+        for event in &i.events {
+            if let egui::Event::MouseWheel { delta, .. } = event
+                && delta.y.abs() > delta.x.abs()
+            {
+                steps += delta.y.signum();
+            }
+        }
+        if steps != 0. {
+            i.smooth_scroll_delta.y = 0.;
+        }
+        steps
+    })
+}
 
 /// What a double-click does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DoubleClick {
     /// Type an exact value (device parameters, R-UI-04).
-    #[default]
     ExactEntry,
     /// Reset to the default (mixer pan, R-UI-03).
+    #[default]
     Reset,
 }
+
+type ExactParser<'a> = Box<dyn Fn(&str) -> Option<f64> + 'a>;
 
 /// A rotary knob.
 ///
 /// - Drag vertically to change it (hold Shift for fine control).
-/// - Ctrl+click resets it to the default.
+/// - Ctrl+click or Enter opens exact entry; wheel steps while hovered.
 /// - A double-click types an exact value or resets, see [`DoubleClick`].
 /// - When focused, the arrow keys step it and Home resets it.
 #[must_use = "add it with `ui.add(...)`"]
@@ -35,11 +66,16 @@ pub struct Knob<'a> {
     label: String,
     caption: Option<&'a str>,
     format: Box<dyn Fn(f32) -> String + 'a>,
+    exact_parser: Option<ExactParser<'a>>,
+    exact_entry_value: Option<Box<dyn Fn(f32) -> f64 + 'a>>,
     diameter: f32,
     inline: bool,
     bipolar: bool,
     double_click: DoubleClick,
+    unit: Option<ParamUnit>,
+    travel: Option<[f32; 3]>,
     enabled: bool,
+    step_size: Option<f32>,
 }
 
 impl<'a> Knob<'a> {
@@ -53,16 +89,32 @@ impl<'a> Knob<'a> {
             label: label.into(),
             caption: None,
             format: Box::new(|v| format!("{v:.2}")),
+            exact_parser: None,
+            exact_entry_value: None,
             diameter: 40.0,
             inline: false,
             bipolar: false,
-            double_click: DoubleClick::ExactEntry,
+            double_click: DoubleClick::Reset,
+            unit: None,
+            travel: None,
             enabled: true,
+            step_size: None,
         }
     }
+    /// Restrict typed suffixes to the value's dimension.
+    pub fn unit(mut self, unit: ParamUnit) -> Self {
+        self.unit = Some(unit);
+        self
+    }
     /// Short visual caption; keep the full label for hover and AccessKit.
-    pub(crate) fn caption(mut self, caption: &'a str) -> Self {
+    pub fn caption(mut self, caption: &'a str) -> Self {
         self.caption = Some(caption);
+        self
+    }
+    /// Applied normalized low, base and high, independent of a pending edit.
+    pub fn travel(mut self, range: Option<[f32; 3]>) -> Self {
+        self.travel =
+            range.filter(|&[lo, base, hi]| 0. <= lo && lo <= base && base <= hi && hi <= 1.);
         self
     }
     /// Default value (reset target).
@@ -73,6 +125,17 @@ impl<'a> Knob<'a> {
     /// Readout formatter.
     pub fn format(mut self, f: impl Fn(f32) -> String + 'a) -> Self {
         self.format = Box::new(f);
+        self
+    }
+    /// Exact-entry parser in the knob's physical units.
+    pub fn exact_parser(mut self, f: impl Fn(&str) -> Option<f64> + 'a) -> Self {
+        self.exact_parser = Some(Box::new(f));
+        self
+    }
+    /// Convert the knob's internal value to the physical text shown when exact
+    /// entry opens. The parser still returns internal units.
+    pub fn exact_entry_value(mut self, f: impl Fn(f32) -> f64 + 'a) -> Self {
+        self.exact_entry_value = Some(Box::new(f));
         self
     }
     /// Knob diameter in points.
@@ -96,6 +159,12 @@ impl<'a> Knob<'a> {
         self.double_click = d;
         self
     }
+    /// Coarse keyboard, wheel and accessibility increment in value units.
+    /// Shift-arrow input uses one tenth of this step.
+    pub fn step_size(mut self, step: f32) -> Self {
+        self.step_size = step.is_finite().then(|| step.abs().max(f32::EPSILON));
+        self
+    }
     /// Enables or disables the knob.
     pub fn enabled(mut self, e: bool) -> Self {
         self.enabled = e;
@@ -105,6 +174,22 @@ impl<'a> Knob<'a> {
 
 const START: f32 = std::f32::consts::PI * 0.75;
 const SWEEP: f32 = std::f32::consts::PI * 1.5;
+
+/// A narrow outer travel arc; the dot is the exact pre-modulation base,
+/// even when automation moves it away from the manual knob's position.
+pub(crate) fn paint_range(ui: &Ui, center: Pos2, diameter: f32, [lo, base, hi]: [f32; 3]) {
+    let point = |v| center + Vec2::angled(START + SWEEP * v) * (diameter * 0.5 + 1.5);
+    if hi > lo {
+        let points = (0..=32)
+            .map(|n| point(lo + (hi - lo) * n as f32 / 32.))
+            .collect();
+        ui.painter().add(egui::Shape::line(
+            points,
+            Stroke::new(1.5, theme::signal::AQUA),
+        ));
+    }
+    ui.painter().circle_filled(point(base), 1.8, TEXT);
+}
 
 impl Widget for Knob<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
@@ -122,8 +207,14 @@ impl Widget for Knob<'_> {
         let (rect, mut response) = ui.allocate_exact_size(size, sense);
         let id = response.id;
         let (lo, hi) = (*self.range.start(), *self.range.end());
+        let exact_value = |value: f32| {
+            self.exact_entry_value
+                .as_ref()
+                .map_or(f64::from(value), |to_text| to_text(value))
+        };
         let old = *self.value;
         let span = (hi - lo).max(f32::EPSILON);
+        let step = self.step_size.unwrap_or(span / 50.).min(span);
         let readout_rect = if self.inline {
             Rect::from_center_size(
                 rect.right_center() - Vec2::new(16.0, 0.0),
@@ -143,45 +234,57 @@ impl Widget for Knob<'_> {
             } else {
                 readout_rect.expand2(Vec2::new(0.0, 2.0))
             };
-            if let Some(v) = exact_entry(ui, id, entry, &r) {
+            let unit = self
+                .unit
+                .or_else(|| (self.bipolar && lo == -1. && hi == 1.).then_some(ParamUnit::Pan));
+            let custom = self.exact_parser.as_deref();
+            if let Some(v) = entry_with(ui, id, entry, &r, |s| {
+                custom.map_or_else(|| super::units::number(s, unit), |parse| parse(s))
+            }) {
                 *self.value = v as f32;
             }
         } else if self.enabled {
             let ctrl = ui.input(|i| i.modifiers.command);
-            if response.double_clicked() {
-                match self.double_click {
-                    DoubleClick::Reset => *self.value = self.default,
-                    DoubleClick::ExactEntry => {
-                        begin_exact_entry(ui, id, f64::from(*self.value), 2);
-                        ui.ctx().request_repaint();
-                    }
-                }
-            } else if response.clicked() && ctrl {
+            if response.double_clicked() && self.double_click == DoubleClick::Reset {
                 *self.value = self.default;
+            } else if response.double_clicked() || (response.clicked() && ctrl) {
+                begin_exact_entry(ui, id, exact_value(*self.value), 6);
+                ui.ctx().request_repaint();
             } else if response.dragged() {
-                let fine = if ui.input(|i| i.modifiers.shift) {
-                    0.1
-                } else {
-                    1.0
-                };
-                *self.value -= response.drag_delta().y / 200.0 * span * fine;
+                *self.value += drag_step(
+                    response.drag_delta().y,
+                    span,
+                    ui.input(|i| i.modifiers.shift),
+                );
+            } else {
+                *self.value += wheel(ui, &response) * step;
             }
             if response.has_focus() {
                 super::lock_arrows(ui, id);
                 ui.input(|i| {
-                    let step = span / 50.0;
-                    if i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowRight) {
-                        *self.value += step;
+                    let key_step = if self.step_size.is_some() && i.modifiers.shift {
+                        step * 0.1
+                    } else {
+                        step
+                    };
+                    let reserve_for_host =
+                        self.step_size.is_some() && (i.modifiers.command || i.modifiers.ctrl);
+                    if !reserve_for_host
+                        && (i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowRight))
+                    {
+                        *self.value += key_step;
                     }
-                    if i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowLeft) {
-                        *self.value -= step;
+                    if !reserve_for_host
+                        && (i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowLeft))
+                    {
+                        *self.value -= key_step;
                     }
                     if i.key_pressed(Key::Home) {
                         *self.value = self.default;
                     }
                 });
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    begin_exact_entry(ui, id, f64::from(*self.value), 2);
+                    begin_exact_entry(ui, id, exact_value(*self.value), 6);
                 }
             }
             response = response.on_hover_cursor(CursorIcon::ResizeVertical);
@@ -199,6 +302,11 @@ impl Widget for Knob<'_> {
             i.current_text_value = Some(text.clone());
             i
         });
+        ui.ctx().accesskit_node_builder(response.id, |builder| {
+            builder.set_min_numeric_value(f64::from(lo));
+            builder.set_max_numeric_value(f64::from(hi));
+            builder.set_numeric_value_step(f64::from(step));
+        });
 
         if self.inline || self.caption.is_some() {
             response = response.on_hover_text(&self.label);
@@ -213,6 +321,9 @@ impl Widget for Knob<'_> {
                 Pos2::new(rect.center().x, rect.top() + 14.0 + d * 0.5)
             };
             paint_knob(ui, center, d, anim_t, self.bipolar, &st);
+            if let Some(range) = self.travel {
+                paint_range(ui, center, d, range);
+            }
             let p = ui.painter();
             if !self.inline {
                 p.text(
@@ -314,4 +425,35 @@ pub fn paint_knob(ui: &Ui, center: Pos2, d: f32, t: f32, bipolar: bool, st: &Int
         ],
         Stroke::new(2.0, col),
     );
+}
+
+#[cfg(test)]
+mod ergonomics {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    #[test]
+    fn fine_drag_is_one_tenth() {
+        assert_eq!(drag_step(-50., 2., false), 0.5);
+        assert_eq!(drag_step(50., 2., true), -0.05);
+    }
+    #[test]
+    fn double_click_resets_to_declared_default() {
+        let mut h = Harness::builder()
+            // Three default 250 ms steps would simulate two separate clicks.
+            .with_step_dt(1.0 / 60.0)
+            .with_size(egui::vec2(240., 180.))
+            .with_context_setup(crate::theme::install)
+            .build_ui_state(
+                |ui, v| {
+                    ui.add(Knob::new(v, -1.0..=1., "Balance").default_value(0.));
+                },
+                0.75,
+            );
+        h.run_steps(3);
+        for _ in 0..2 {
+            h.get_by_label("Balance").click();
+            h.run_steps(3);
+        }
+        assert_eq!(*h.state(), 0.);
+    }
 }

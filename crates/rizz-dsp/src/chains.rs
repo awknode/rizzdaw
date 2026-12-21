@@ -303,7 +303,159 @@ pub const FACTORY: &[Chain] = &[
             (K::Limiter, &[("drive_db", 1.)]),
         ],
     ),
+    (
+        "Bass motion",
+        "Canal Teeth",
+        &[
+            (
+                K::AutoFilter,
+                &[("cutoff_hz", 680.), ("lfo_sync", 10.), ("lfo_depth", 61.)],
+            ),
+            (K::Shaper, &[("drive_db", 9.), ("output_db", -6.)]),
+            (K::Squash, &[("depth", 37.)]),
+        ],
+    ),
+    (
+        "Bass motion",
+        "Split Reed",
+        &[
+            (
+                K::AutoFilter,
+                &[("mode", 4.), ("vowel", 62.), ("follower_amount", 24.)],
+            ),
+            (K::Shaper, &[("curve", 3.), ("bias", 0.2), ("mix", 48.)]),
+        ],
+    ),
+    (
+        "Bass motion",
+        "Latch Gate",
+        &[
+            (
+                K::Pump,
+                &[("curve", 1.), ("depth", 92.), ("smoothing_ms", 3.)],
+            ),
+            (K::Crush, &[("bits", 7.), ("mix", 26.)]),
+        ],
+    ),
+    (
+        "Bass motion",
+        "Riverbed",
+        &[
+            (K::Squash, &[("depth", 24.), ("low_gain_db", -2.)]),
+            (K::Limiter, &[("ceiling_db", -1.3)]),
+        ],
+    ),
+    (
+        "Bass motion",
+        "Quartz Steps",
+        &[
+            (
+                K::Crush,
+                &[("bits", 5.), ("rate_hz", 8400.), ("jitter", 8.)],
+            ),
+            (K::Squash, &[("depth", 44.), ("high_gain_db", -3.)]),
+        ],
+    ),
+    (
+        "Bass motion",
+        "Under Current",
+        &[
+            (K::Pump, &[("curve", 0.), ("depth", 67.), ("offset", 8.)]),
+            (K::Chorus, &[("rate_hz", 0.32), ("mix", 16.)]),
+        ],
+    ),
+    (
+        "Bass motion",
+        "Ink Bloom",
+        &[
+            (
+                K::AutoFilter,
+                &[
+                    ("cutoff_hz", 410.),
+                    ("lfo_depth", 0.),
+                    ("follower_amount", 72.),
+                ],
+            ),
+            (K::Squash, &[("depth", 29.), ("time", 180.)]),
+        ],
+    ),
+    (
+        "Bass motion",
+        "Slipstream",
+        &[
+            (K::Shaper, &[("curve", 2.), ("drive_db", 13.), ("mix", 29.)]),
+            (
+                K::AutoFilter,
+                &[("mode", 3.), ("lfo_shape", 1.), ("lfo_sync", 7.)],
+            ),
+        ],
+    ),
+    (
+        "Bass motion",
+        "Paper Rotor",
+        &[
+            (
+                K::Crush,
+                &[
+                    ("rate_hz", 12500.),
+                    ("anti_alias", 1.),
+                    ("jitter", 41.),
+                    ("mix", 43.),
+                ],
+            ),
+            (K::Pump, &[("curve", 2.), ("depth", 51.)]),
+        ],
+    ),
+    (
+        "Bass motion",
+        "Cross Hatch",
+        &[
+            (
+                K::AutoFilter,
+                &[("mode", 1.), ("lfo_sync", 12.), ("resonance", 38.)],
+            ),
+            (K::Crush, &[("bits", 9.), ("rate_hz", 16000.)]),
+        ],
+    ),
+    (
+        "Bass motion",
+        "Slate Punch",
+        &[
+            (
+                K::Shaper,
+                &[("curve", 1.), ("drive_db", 8.), ("output_db", -5.)],
+            ),
+            (
+                K::Pump,
+                &[("curve", 0.), ("depth", 33.), ("smoothing_ms", 7.)],
+            ),
+        ],
+    ),
+    (
+        "Bass motion",
+        "Cinder Halo",
+        &[
+            (K::Crush, &[("bits", 6.), ("mix", 19.)]),
+            (K::Shaper, &[("curve", 6.), ("mix", 23.)]),
+            (K::Squash, &[("depth", 18.), ("time", 240.)]),
+        ],
+    ),
 ];
+
+#[test]
+fn bass_bank_covers_the_five_editors_and_distinct_paths() {
+    let mut paths = Vec::new();
+    for &(_, _, stages) in FACTORY.iter().filter(|c| c.0 == "Bass motion") {
+        assert!(stages.len() >= 2);
+        let order: Vec<_> = stages.iter().map(|s| s.0).collect();
+        assert!(!paths.contains(&order));
+        paths.push(order);
+    }
+    assert!(paths.len() >= 12);
+    for kind in [K::Crush, K::Shaper, K::Squash, K::AutoFilter, K::Pump] {
+        assert!(paths.iter().flatten().any(|k| *k == kind));
+    }
+}
 
 #[test]
 fn every_factory_chain_uses_valid_native_settings() {

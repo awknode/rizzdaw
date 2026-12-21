@@ -90,6 +90,12 @@ pub enum EditError {
     /// A new id is already used in the document, or appears twice in the command.
     #[error("id {0} is already in use")]
     DuplicateId(Uuid),
+    /// An in-place instrument edit must preserve its device identity.
+    #[error("native instrument edit must retain device id {0}")]
+    NativeIdentity(DeviceId),
+    /// Opaque source data is bounded on the control thread before decoding.
+    #[error("native patch must contain 1 to 131072 UTF-8 bytes")]
+    NativePatchSize,
     /// An insert or move index is past the end of the list.
     #[error("index {index} is out of range (len {len})")]
     IndexOutOfRange {
@@ -307,6 +313,13 @@ pub enum EditCommand {
         /// Fade curve.
         shape: FadeShape,
     },
+    /// Adds, edits or clears the single native source before the track inserts.
+    SetNativeInstrument {
+        /// Owning track. The master cannot have an instrument.
+        track: TrackId,
+        /// New state with the same id for an edit, or `None` to remove.
+        slot: Option<crate::NativeInstrumentSlot>,
+    },
     /// Inserts a new enabled device with default parameters into a chain.
     AddDevice {
         /// Chain owner.
@@ -420,6 +433,8 @@ impl EditCommand {
             Self::SetClipGain { .. } => "Clip Gain",
             Self::SetFade { .. } => "Clip Fade",
             Self::AddDevice { .. } => "Add Device",
+            Self::SetNativeInstrument { slot: Some(_), .. } => "Set Instrument",
+            Self::SetNativeInstrument { slot: None, .. } => "Remove Instrument",
             Self::RemoveDevice { .. } => "Remove Device",
             Self::MoveDevice { .. } => "Move Device",
             Self::SetDeviceEnabled { .. } => "Toggle Device",
@@ -485,6 +500,22 @@ pub fn apply(doc: &Arc<Document>, cmd: &EditCommand) -> Result<Arc<Document>, Ed
 
 fn apply_mut(d: &mut Document, cmd: &EditCommand) -> Result<(), EditError> {
     match cmd {
+        EditCommand::SetNativeInstrument { track, slot } => {
+            let i = track_index(d, *track)?;
+            if let Some(new) = slot {
+                if !new.bounded() {
+                    return Err(EditError::NativePatchSize);
+                }
+                if let Some(old) = d.tracks[i].native_instrument() {
+                    if old.id != new.id {
+                        return Err(EditError::NativeIdentity(old.id));
+                    }
+                } else {
+                    ensure_unused(d, new.id.as_uuid())?;
+                }
+            }
+            Arc::make_mut(&mut d.tracks[i]).native_instrument = slot.clone().map(Arc::new);
+        }
         EditCommand::AddTrack {
             id,
             name,
@@ -830,6 +861,8 @@ fn id_in_use(d: &Document, id: Uuid) -> bool {
         || chain_has(&d.master.devices)
         || d.tracks.iter().any(|t| {
             t.id.as_uuid() == id
+                || t.native_instrument()
+                    .is_some_and(|slot| slot.id.as_uuid() == id)
                 || t.clips.iter().any(|c| c.id.as_uuid() == id)
                 || chain_has(&t.devices)
         })

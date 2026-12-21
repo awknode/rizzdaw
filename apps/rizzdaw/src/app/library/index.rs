@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use rizz_ui::app_shell::docks::{Sample, SoundKind};
+use rizz_vm::browser::catalog::kind;
 
 const MAX_DEPTH: usize = 12;
 const MAX_FILES: usize = 10_000;
@@ -22,6 +23,8 @@ struct Row {
     path: String,
     name: String,
     tags: String,
+    genre: Option<String>,
+    character: Option<String>,
     bpm: Option<f64>,
     key: Option<String>,
     category: String,
@@ -61,65 +64,88 @@ pub(super) fn combined(user: Option<&Path>, cancel: &AtomicBool) -> Result<Index
             Err(e) => index.notice = e,
         }
     }
+    add_native(&mut index.samples);
     Ok(index)
 }
 
-fn kind(relative: &str) -> Option<SoundKind> {
-    let lower = relative.to_lowercase();
-    match lower.rsplit_once('.')?.1 {
-        "wav" | "flac" | "mp3" | "ogg" => Some(SoundKind::Audio),
-        "mid" | "midi" => Some(SoundKind::Midi),
-        "rizz" | "json" => Some(SoundKind::Project),
-        _ => None,
+fn add_native(items: &mut Vec<Sample>) {
+    let mut add = |kind: SoundKind, category: &str, name: &str, tags: &str| {
+        let mut s = Sample::new(format!("rizz://{category}/{name}"), name);
+        s.kind = kind;
+        s.name = name.into();
+        s.category = category.into();
+        s.tags = tags.into();
+        s.factory = true;
+        if let SoundKind::Style(id) = kind {
+            let (keys, bpm) = match id {
+                "dubstep" => ("Fm Em Gm", 140.),
+                _ => ("Dm Am", 114.),
+            };
+            s.key = keys.into();
+            s.bpm = Some(bpm);
+        }
+        s.index_metadata();
+        items.push(s);
+    };
+    for kind in rizz_dsp::available_builtins() {
+        add(
+            SoundKind::Device(kind),
+            "Devices",
+            kind.label(),
+            "native effect",
+        );
     }
+    for &(group, name, _) in rizz_dsp::chains::FACTORY {
+        add(SoundKind::Chain(name), "Chains", name, group);
+    }
+    for &name in &crate::session::rack::factory::NAMES {
+        if let Ok(rack) = super::racks::music(name) {
+            add(
+                SoundKind::MusicRack(name),
+                "Racks",
+                name,
+                if rack.instrument {
+                    "instrument layered"
+                } else {
+                    "parallel FX"
+                },
+            );
+        }
+    }
+    for &(name, title) in super::racks::KITS {
+        if super::racks::kit(name).is_ok() {
+            add(SoundKind::DrumKit(name), "Kits", title, "drum pattern");
+        }
+    }
+    for tone in crate::midi::Tone::presets() {
+        add(
+            SoundKind::Inspire(tone.name()),
+            "Inspire",
+            tone.name(),
+            tone.bank(),
+        );
+    }
+    add(
+        SoundKind::Style("minimal"),
+        "Styles",
+        "Glass Orchard",
+        "study light · Dm Am · 114 BPM · new song",
+    );
+    add(
+        SoundKind::Style("dubstep"),
+        "Styles",
+        "Dubstep · Pressure Lock",
+        "dubstep half-time wobble · Fm Em Gm · 140 BPM · 64 bars · new song",
+    );
+    items.extend(rizz_dsp::forge::presets::ALL.iter().map(Sample::forge));
 }
 
 fn user_item(path: &str, relative: &str) -> Option<Sample> {
-    let mut sample = Sample::new(path.to_owned(), relative);
-    sample.kind = kind(relative)?;
-    if relative.to_lowercase().ends_with(".json")
-        && !relative.to_lowercase().ends_with(".rizz.json")
-        && crate::studio::read_kit(Path::new(path)).is_ok()
-    {
-        sample.kind = SoundKind::Rack;
-    }
-    let parts: Vec<_> = relative
-        .split(|c: char| !c.is_alphanumeric() && c != '#')
-        .collect();
-    let has = |tag| parts.iter().any(|p| p.eq_ignore_ascii_case(tag));
-    sample.category = match sample.kind {
-        SoundKind::Rack => "Kits",
-        _ if has("kit") || has("kits") => "Kits",
-        SoundKind::Midi => "MIDI",
-        SoundKind::Audio if has("loop") || has("loops") => "Loops",
-        SoundKind::Audio => "Samples",
-        SoundKind::Project if has("template") || has("templates") => "Templates",
-        SoundKind::Project
-            if relative.to_lowercase().ends_with(".json") && !has("rizz") && !has("songs") =>
-        {
-            return None;
-        }
-        SoundKind::Project => "Songs",
-    }
-    .into();
-    for token in parts {
-        let lower = token.to_lowercase();
-        if let Ok(bpm) = lower.trim_end_matches("bpm").parse::<u16>()
-            && (20..=999).contains(&bpm)
-        {
-            sample.bpm = Some(f64::from(bpm));
-        }
-        if matches!(lower.as_bytes().first(), Some(b'a'..=b'g'))
-            && matches!(
-                &lower[1..],
-                "" | "m" | "#" | "#m" | "b" | "bm" | "min" | "maj"
-            )
-        {
-            sample.key = token.into();
-        }
-    }
-    sample.index_metadata();
-    Some(sample)
+    let lower = relative.to_lowercase();
+    let kit = lower.ends_with(".json")
+        && !lower.ends_with(".rizz.json")
+        && crate::studio::read_kit(Path::new(path)).is_ok();
+    rizz_vm::browser::catalog::file(path, relative, kit)
 }
 
 pub(super) fn scan(root: &Path, cancel: &AtomicBool) -> Result<Index, String> {
@@ -200,9 +226,15 @@ impl Index {
         };
         sample.name = row.name;
         sample.tags = row.tags;
+        sample.genre = row.genre.unwrap_or_default();
+        sample.character = row.character.unwrap_or_default();
         sample.category = row.category;
         sample.bpm = row.bpm.filter(|b| (20.0..=999.0).contains(b));
-        sample.key = row.key.unwrap_or_default();
+        sample.key = row
+            .key
+            .unwrap_or_default()
+            .replace('♯', "#")
+            .replace('♭', "b");
         sample.index_metadata();
         Some(sample)
     }

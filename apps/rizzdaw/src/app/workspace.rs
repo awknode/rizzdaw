@@ -74,6 +74,7 @@ impl RizzApp {
                 ui,
                 Workspace {
                     editor_focus: blocked,
+                    host_blocked: blocked,
                     ..Workspace::default()
                 },
             );
@@ -117,6 +118,7 @@ impl RizzApp {
         let policy = Workspace {
             replace_dock: docked,
             editor_focus: focused || blocked,
+            host_blocked: blocked,
             locked,
         };
         scoped_keys(&ctx, !focused, || self.arrangement(ui, policy));

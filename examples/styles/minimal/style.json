@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "meta": {
+    "name": "Glass Orchard",
+    "description": "A skipping figure opens into a two-part answer.",
+    "bpm": {"min": 108, "default": 114, "max": 120},
+    "feel": "swing:56", "keys": ["Dm", "Am"], "tags": ["study", "light"]
+  },
+  "tracks": [
+    {"role": "lead", "source": {"compose": {"style": "arp", "tone": "Prism", "root": 62, "scale": "minor", "progression": [1, 3, 6, 4]}},
+     "chain": [], "mix": {"gain_db": -12, "pan": 0.12, "bus": "Garden"}},
+    {"role": "bass", "source": {"compose": {"style": "bass", "tone": "Hollow", "root": 38, "scale": "minor", "progression": [1, 3, 6, 4]}},
+     "chain": [], "mix": {"gain_db": -10, "pan": 0, "bus": "Garden"}}
+  ],
+  "sections": [
+    {"name": "Call", "bars": 2, "energy": 0.4, "active": ["lead"], "variations": [0]},
+    {"name": "Answer", "bars": 2, "energy": 0.9, "active": ["lead", "bass"], "variations": [2, 3]}
+  ],
+  "mix": {
+    "buses": [{"name": "Garden", "role": "group"}], "sends": [],
+    "ducks": [{"track": "bass", "duck_from": "lead", "duck_db": 2}],
+    "master": [{"type": "builtin.limiter", "enabled": true, "params": {}}],
+    "targets": {"integrated_lufs": [-22, -14], "true_peak_estimate_dbtp": -1,
+                "sub_mono_below_hz": 100, "tilt_db_per_octave": [-6, -2], "sidechain_dip_db": [0, 3]}
+  },
+  "agent": [{"request": "Pull the answer back", "actions": [{"op": "mix", "track": "bass", "volume_db": -14}]}]
+}

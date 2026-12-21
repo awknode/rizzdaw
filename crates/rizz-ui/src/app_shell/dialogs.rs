@@ -25,6 +25,8 @@ pub enum GuardedAction {
     Open,
     /// Open a specific recent file.
     OpenRecent(String),
+    /// Keep Files origin through Save, Don't Save and asynchronous resume.
+    OpenBrowserSong(String),
     /// Close the window.
     Close,
 }
@@ -81,7 +83,9 @@ impl UnsavedDialog {
         let verb = match action {
             GuardedAction::Close => "closing",
             GuardedAction::New => "creating a new project",
-            GuardedAction::Open | GuardedAction::OpenRecent(_) => "opening another project",
+            GuardedAction::Open
+            | GuardedAction::OpenRecent(_)
+            | GuardedAction::OpenBrowserSong(_) => "opening another project",
         };
         let modal = egui::Modal::new(Id::unique("rizz-unsaved"))
             .backdrop_color(Color32::from_black_alpha(150))
@@ -151,10 +155,9 @@ pub fn shortcuts_window(ctx: &Context) -> bool {
         .frame(egui::Frame::NONE);
     let resp = modal.show(ctx, |ui| {
         let screen = ui.ctx().content_rect();
-        let size = Vec2::new(
-            760.0f32.min(screen.width() - 40.0),
-            520.0f32.min(screen.height() - 40.0),
-        );
+        let size = (screen.size() - Vec2::splat(40.0))
+            .min(Vec2::new(760.0, 600.0))
+            .max(Vec2::splat(1.0));
         ui.set_min_size(size);
         ui.set_max_size(size);
         let rect = ui.max_rect();
@@ -184,59 +187,81 @@ pub fn shortcuts_window(ctx: &Context) -> bool {
         {
             keep = false;
         }
-        let groups = [
-            Group::Transport,
-            Group::Edit,
-            Group::File,
-            Group::View,
-            Group::Help,
-        ];
-        let col_w = (rect.width() - 48.0 - 24.0) / 2.0;
-        let mut cols = [rect.top() + 64.0; 2];
-        for g in groups {
-            let rows: Vec<_> = COMMANDS
-                .iter()
-                .filter(|c| c.group == g && c.shortcut.is_some() && !native::TOOLS.contains(&c.id))
-                .collect();
-            if rows.is_empty() {
-                continue;
-            }
-            let col = usize::from(cols[1] < cols[0]);
-            let x = rect.left() + 24.0 + col as f32 * (col_w + 24.0);
-            let mut y = cols[col];
-            p.text(
-                Pos2::new(x, y),
-                Align2::LEFT_TOP,
-                g.label().to_uppercase(),
-                theme::semibold(theme::FONT_SMALL),
-                TEXT_DIM,
-            );
-            y += 22.0;
-            for c in rows {
-                p.text(
-                    Pos2::new(x, y + 11.0),
-                    Align2::LEFT_CENTER,
-                    c.label,
-                    theme::body(theme::FONT_BODY),
-                    TEXT,
-                );
-                if let Some(sc) = c.shortcut {
-                    key_caps(
-                        ui,
-                        &p,
-                        Pos2::new(x + col_w, y + 11.0),
-                        &format_shortcut(&sc),
-                    );
-                }
-                y += 26.0;
-            }
-            cols[col] = y + 14.0;
-        }
+        // Keep the heading and close button visible while the list scrolls.
+        // The painter alone does not reserve space for the final shortcut.
+        let body = Rect::from_min_size(
+            rect.min + Vec2::new(24.0, 64.0),
+            (size - Vec2::new(48.0, 80.0)).max(Vec2::splat(1.0)),
+        );
+        let mut list = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        egui::ScrollArea::vertical()
+            .min_scrolled_height(0.0)
+            .auto_shrink([false, false])
+            .show(&mut list, shortcut_rows);
     });
     if resp.should_close() {
         keep = false;
     }
     keep
+}
+
+fn shortcut_rows(ui: &mut Ui) {
+    let groups = [
+        Group::Transport,
+        Group::Edit,
+        Group::File,
+        Group::View,
+        Group::Help,
+    ];
+    let p = ui.painter().clone();
+    let rect = ui.available_rect_before_wrap();
+    let two_columns = rect.width() >= 650.0;
+    let col_w = if two_columns {
+        (rect.width() - 24.0) / 2.0
+    } else {
+        rect.width()
+    };
+    let mut cols = [rect.top(); 2];
+    for g in groups {
+        let rows: Vec<_> = COMMANDS
+            .iter()
+            .filter(|c| c.group == g && c.shortcut.is_some() && !native::TOOLS.contains(&c.id))
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        let col = usize::from(two_columns && cols[1] < cols[0]);
+        let x = rect.left() + col as f32 * (col_w + 24.0);
+        let mut y = cols[col];
+        p.text(
+            Pos2::new(x, y),
+            Align2::LEFT_TOP,
+            g.label().to_uppercase(),
+            theme::semibold(theme::FONT_SMALL),
+            TEXT_DIM,
+        );
+        y += 22.0;
+        for c in rows {
+            p.text(
+                Pos2::new(x, y + 11.0),
+                Align2::LEFT_CENTER,
+                c.label,
+                theme::body(theme::FONT_BODY),
+                TEXT,
+            );
+            if let Some(sc) = c.shortcut {
+                key_caps(
+                    ui,
+                    &p,
+                    Pos2::new(x + col_w, y + 11.0),
+                    &format_shortcut(&sc),
+                );
+            }
+            y += 26.0;
+        }
+        cols[col] = y + 14.0;
+    }
+    ui.set_min_height(cols[0].max(cols[1]) - rect.top() - 14.0);
 }
 
 /// Paints `Ctrl+Shift+S` as key caps, right-aligned at `right_center`.

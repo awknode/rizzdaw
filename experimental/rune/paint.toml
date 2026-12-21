@@ -1,0 +1,4 @@
+# Opt in with cargo --config experimental/rune/paint.toml from the checkout root.
+# Preserve dev assertions (including Rune's paint reuse verification).
+[profile.dev.package.rune]
+opt-level = 2

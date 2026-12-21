@@ -1,5 +1,4 @@
-# Standalone measurement tool. Seed its private resolution from the repository
-# lockfile as described in docs/evidence/T-31.md. No change to the product graph.
+# Standalone measurement tool with a committed private lock. No change to the product graph.
 [workspace]
 resolver = "3"
 

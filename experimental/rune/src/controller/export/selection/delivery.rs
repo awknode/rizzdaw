@@ -1,0 +1,523 @@
+//! Drive a real selection worker and two independent device renderers. The
+//! control device never receives a preview packet or a monitor override.
+use super::*;
+use crate::controller::Audio;
+use rizz_audio_io::fake::{FakeBackend, FakeDevice};
+use rizz_core::engine_api::TransportCmd;
+use rizz_engine::alloc_guard;
+
+fn device() -> FakeBackend {
+    let backend = FakeBackend::new();
+    backend.add_device(FakeDevice::new("trial", "Trial"));
+    backend.set_default(Some("trial"));
+    backend
+}
+
+fn callback(backend: &FakeBackend) -> [f32; 1024] {
+    let cb = backend.callbacks().expect("running trial device");
+    let mut out = [f32::NAN; 1024];
+    alloc_guard::assert_no_alloc(|| cb.render(&mut out, 2));
+    assert!(out.iter().all(|x| x.is_finite()));
+    out
+}
+
+#[test]
+fn selected_mix_cue_blur_revokes_inflight_replacement_and_audible_release() -> Result<()> {
+    use std::{sync::mpsc::sync_channel, time::Duration};
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Focus.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip(&ctl), 0, 60, 960, 96)?;
+    let source = clip(&ctl);
+    let doc = ctl.project().clone();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+
+    let timeout = Duration::from_secs(30);
+    let (started, entered) = sync_channel(1);
+    let (resume, gate) = sync_channel(1);
+    let mut first = true;
+    let (mut q, worker) = queue::Queue::worker(
+        &sender,
+        move |_| {
+            if std::mem::take(&mut first) {
+                started.send(()).unwrap();
+                gate.recv_timeout(timeout).unwrap();
+            }
+        },
+        true,
+    )?;
+    let rendering = q.request(&sender, &ctl, &source, &[0])?;
+    entered.recv_timeout(timeout)?;
+    q.blur(&sender);
+    assert!(rendering.cancelled());
+    assert!(q.press(&sender, &ctl, &source, &[0]).is_err());
+    q.refocus(&sender);
+    let pending = q.request(&sender, &ctl, &source, &[0])?;
+    q.blur(&sender);
+    assert!(pending.cancelled());
+    resume.send(())?;
+    q.refocus(&sender);
+    let stale = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    // Already published but no attack yet. Blur must not grant a second
+    // credit, even if a new request finishes before the renderer returns.
+    q.blur(&sender);
+    q.refocus(&sender);
+    let waiting = q.request(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(q.poll(&mut sender, &ctl)?, None);
+    q.blur(&sender);
+    assert!(waiting.cancelled());
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert_eq!(q.poll(&mut sender, &ctl)?, None);
+    q.refocus(&sender);
+    let held = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    stale.release(&mut sender);
+    let attack = callback(&trial);
+    assert!(attack.iter().any(|x| x.abs() > 1e-5));
+    held.release(&mut sender);
+    let cb = trial.callbacks().unwrap();
+    let mut prefix = [0_f32; 128];
+    alloc_guard::assert_no_alloc(|| cb.render(&mut prefix, 2));
+    assert!(prefix.iter().any(|&x| x.abs() > 1e-5));
+    // A session switch 64 frames into the 240-frame release supersedes
+    // the fade. A new window's first attack must be independent of it.
+    q.blur(&sender);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(sender.returned());
+    let next = device();
+    let (mut fresh, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), next.clone(), 48_000, Some(bridge))?;
+    fresh.observe(&mut ctl);
+    assert!(q.replace(&sender, &fresh));
+    q.refocus(&sender);
+    assert!(q.request(&fresh, &ctl, &source, &[0]).is_err());
+    q.refocus(&fresh);
+    assert_eq!(callback(&next), [0.; 1024]);
+    q.request(&fresh, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(q.poll(&mut fresh, &ctl)?, Some(true));
+    assert_eq!(callback(&next), attack);
+    q.blur(&fresh);
+    assert_eq!(callback(&next), [0.; 1024]);
+    assert!(fresh.returned());
+    drop(q);
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn selected_mix_cue_blur_from_old_device_cannot_take_new_credit() -> Result<()> {
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Reattach.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip(&ctl), 0, 60, 960, 96)?;
+    let source = clip(&ctl);
+    let doc = ctl.project().clone();
+    let first = device();
+    let (mut old, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), first.clone(), 48_000, Some(bridge))?;
+    old.observe(&mut ctl);
+    assert_eq!(callback(&first), [0.; 1024]);
+    let (mut q, worker) = queue::Queue::worker(&old, |_| {}, true)?;
+    let key = q.press(&old, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(q.poll(&mut old, &ctl)?, Some(true));
+    let attack = callback(&first);
+    assert!(attack.iter().any(|x| x.abs() > 1e-5));
+
+    let second = device();
+    let (mut next, bridge) = player::bridge();
+    let audio = Audio::cue_trial(&doc, ctl.source(), second.clone(), 48_000, Some(bridge))?;
+    // Keep the old callback alive and deliberately withhold its retirement.
+    let previous = std::mem::replace(&mut ctl.audio, audio);
+    next.observe(&mut ctl);
+    assert_eq!(callback(&second), [0.; 1024]);
+    assert!(q.replace(&old, &next));
+    assert!(!q.replace(&old, &next));
+    q.refocus(&old);
+    assert!(q.press(&next, &ctl, &source, &[0]).is_err());
+    q.refocus(&next);
+    let pending = q.request(&next, &ctl, &source, &[0])?;
+    q.wait_ready();
+    q.blur(&old);
+    assert!(q.press(&old, &ctl, &source, &[0]).is_err());
+    assert_eq!(q.poll(&mut old, &ctl)?, None);
+    assert!(!pending.cancelled());
+    assert_eq!(q.poll(&mut next, &ctl)?, Some(true));
+    // Both first key presses had the same request number. A delayed key-up
+    // or blur must neither release the new attack nor disable the editor.
+    key.release(&mut next);
+    q.blur(&old);
+    assert_eq!(callback(&second), attack);
+    let replay = q.request(&next, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(callback(&first), [0.; 1024]);
+    assert_eq!(q.poll(&mut old, &ctl)?, None);
+    assert!(old.returned());
+    assert_eq!(q.poll(&mut next, &ctl)?, None);
+    assert!(!replay.cancelled());
+    assert_eq!(callback(&second), [0.; 1024]);
+    assert_eq!(q.poll(&mut next, &ctl)?, Some(true));
+    drop(previous);
+    drop(q);
+    assert_eq!(callback(&second), [0.; 1024]);
+    assert!(next.returned());
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn selected_mix_cue_press_releases_waiting_and_audible_replays() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Hold.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip(&ctl), 0, 60, 960, 96)?;
+    let source = clip(&ctl);
+    let doc = ctl.project().clone();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    let blocks = Arc::new(AtomicUsize::new(0));
+    let counter = blocks.clone();
+    let (mut q, worker) = queue::Queue::worker(
+        &sender,
+        move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        },
+        true,
+    )?;
+    let old = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert!(blocks.swap(0, Ordering::Relaxed) > 0);
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    let first = callback(&trial);
+    let second = callback(&trial);
+    assert!(first.iter().any(|x| x.abs() > 1e-5));
+    assert!(second[..480].iter().any(|x| x.abs() > 1e-5));
+    let waiting = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(blocks.load(Ordering::Relaxed), 0);
+    assert_eq!(q.poll(&mut sender, &ctl)?, None);
+    waiting.release(&mut sender);
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(false));
+    assert!(!sender.has_credit());
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(sender.returned());
+
+    // The cancelled cache hit cannot authorize the next generation. A late
+    // key-up from the old packet must not shorten its replacement either.
+    let held = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert!(blocks.swap(0, Ordering::Relaxed) > 0);
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    old.release(&mut sender);
+    assert_eq!(callback(&trial), first);
+    held.release(&mut sender);
+    let release = callback(&trial);
+    for (frame, gain) in [(0, 1.), (60, 0.84375), (120, 0.5), (180, 0.15625)] {
+        for ch in 0..2 {
+            let i = frame * 2 + ch;
+            assert_eq!(release[i], second[i] * gain);
+        }
+    }
+    assert!(release[480..].iter().all(|&x| x == 0.));
+    assert!(sender.returned());
+    let queued = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(blocks.load(Ordering::Relaxed), 0);
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    queued.release(&mut sender);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(sender.returned());
+    drop(q);
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn selected_mix_cue_cached_retrigger_preserves_pcm_and_invalidates_on_transport() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Replay.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip(&ctl), 960, 60, 120, 107)?;
+    ctl.insert_note(&clip(&ctl), 1920, 64, 120, 102)?;
+    let source = clip(&ctl);
+    let doc = ctl.project().clone();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    let blocks = Arc::new(AtomicUsize::new(0));
+    let counter = blocks.clone();
+    let (mut q, worker) = queue::Queue::worker(
+        &sender,
+        move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        },
+        true,
+    )?;
+    let mut hear = |ctl: &DocumentController, index, hit| -> Result<Vec<f32>> {
+        let progress = q.request(&sender, ctl, &source, &[index])?;
+        q.wait_ready();
+        assert_eq!(blocks.swap(0, Ordering::Relaxed) == 0, hit);
+        assert_eq!(q.poll(&mut sender, ctl)?, Some(true));
+        assert!(progress.completed_phases().is_some());
+        let pcm: Vec<_> = (0..6).flat_map(|_| callback(&trial)).collect();
+        assert!(pcm[..6000].iter().any(|x| x.abs() > 1e-5));
+        assert!(pcm[6000..].iter().all(|&x| x == 0.));
+        assert!(sender.returned());
+        Ok(pcm)
+    };
+    let first = hear(&ctl, 0, false)?;
+    assert_eq!(hear(&ctl, 0, true)?, first);
+    assert_eq!(hear(&ctl, 0, true)?, first);
+    ctl.seek(0)?;
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert_eq!(hear(&ctl, 0, false)?, first);
+    ctl.set_pan(id, 0.25)?;
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    assert_eq!(hear(&ctl, 0, false)?, first);
+    assert_ne!(hear(&ctl, 1, false)?, first);
+    assert_eq!(hear(&ctl, 0, false)?, first);
+    drop(q);
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn selected_mix_cue_queue_replaces_an_audible_packet_on_the_next_credit() -> Result<()> {
+    use rizz_core::{BuiltinKind, edit::DeviceTarget};
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Replacement.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    for (start, key, duration) in [(0, 48, 1440), (241, 64, 360), (721, 67, 194)] {
+        ctl.insert_note(&clip(&ctl), start, key, duration, 96)?;
+    }
+    let shaper = ctl.insert_builtin(DeviceTarget::Master, 0, BuiltinKind::Shaper)?;
+    ctl.set_builtin_param(DeviceTarget::Master, shaper, "mix", 0.)?;
+    let doc = ctl.project().clone();
+    let source = clip(&ctl);
+    let (mut sender, bridge) = player::bridge();
+    let trial = device();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    let rendered = ctl.export_wav_with(WavRange::Ticks(0, 960), WavDepth::Float32)?;
+    let reference = rizz_media::decode_file(&rendered)?.buffer;
+    let (mut queue, worker) = queue::Queue::start(&sender, |_| {})?;
+    queue.request(&sender, &ctl, &source, &[0])?;
+    queue.wait_ready();
+    assert_eq!(queue.poll(&mut sender, &ctl)?, Some(true));
+    assert!(callback(&trial).iter().any(|x| x.abs() > 1e-5));
+    // The old cue is still in the renderer. Even a fully prepared
+    // replacement must not consume a second credit or displace its owner.
+    let skipped = queue.request(&sender, &ctl, &source, &[1])?;
+    queue.wait_ready();
+    assert_eq!(queue.poll(&mut sender, &ctl)?, None);
+    let latest = queue.request(&sender, &ctl, &source, &[2, 1])?;
+    assert!(skipped.cancelled());
+    queue.wait_ready();
+    assert_eq!(queue.poll(&mut sender, &ctl)?, None);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert_eq!(queue.poll(&mut sender, &ctl)?, Some(true));
+    assert!(!latest.cancel());
+    // Compare the entire compensated master, including linked cuts and
+    // the silent remainder of the last callback. No seek or retrigger.
+    for at in (0..16850).step_by(512) {
+        let block = callback(&trial);
+        for (i, actual) in block.into_iter().enumerate() {
+            let frame = at + i / 2;
+            let expected = if frame < 16850 {
+                let distance = frame.min(16849 - frame);
+                let t = distance.min(240) as f32 / 240.;
+                let gain = t * t * (3. - 2. * t);
+                reference.channel(i % 2)[6145 + frame] * gain
+            } else {
+                0.
+            };
+            assert_eq!(actual, expected, "frame={frame} channel={}", i % 2);
+        }
+    }
+    assert!(sender.returned());
+    assert_eq!(callback(&trial), [0.; 1024]);
+    // Replace the whole device and sender. Its epoch can match the old
+    // one, but its publication authority must not.
+    let stale = queue.request(&sender, &ctl, &source, &[1])?;
+    queue.wait_ready();
+    let replacement = device();
+    let (mut next, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(
+        &doc,
+        ctl.source(),
+        replacement.clone(),
+        48_000,
+        Some(bridge),
+    )?;
+    next.observe(&mut ctl);
+    assert_eq!(callback(&replacement), [0.; 1024]);
+    assert_eq!(queue.poll(&mut next, &ctl)?, None);
+    assert!(!stale.cancelled());
+    assert!(queue.replace(&sender, &next));
+    assert!(stale.cancelled());
+    queue.refocus(&next);
+    assert_eq!(callback(&replacement), [0.; 1024]);
+    queue.request(&next, &ctl, &source, &[1])?;
+    queue.wait_ready();
+    assert_eq!(queue.poll(&mut next, &ctl)?, Some(true));
+    assert!(callback(&replacement).iter().any(|x| x.abs() > 1e-5));
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    drop(queue);
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn selected_mix_cue_worker_to_device_keeps_ticket_and_audible_stop() -> Result<()> {
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    for (rate, fade) in [(44_100, 221usize), (48_000, 240)] {
+        let file = DocumentController::create(&folder.0.join(format!("Device-{rate}.rizz")))?;
+        let mut ctl = DocumentController::open(file, true)?;
+        ctl.set_tempo(120.)?;
+        let id = ctl.add_forge_track("Gold Finch")?;
+        let source = ctl.project().track(id).unwrap().clips()[0].clone();
+        ctl.insert_note(&source, 0, 60, 1920, 112)?;
+        let doc = ctl.project().clone();
+        let source = doc.track(id).unwrap().clips()[0].clone();
+        let (mut sender, bridge) = player::bridge();
+        let trial = device();
+        let control = device();
+        ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), rate, Some(bridge))?;
+        sender.observe(&mut ctl);
+        let mut reference = Audio::cue_trial(&doc, ctl.source(), control.clone(), rate, None)?;
+        for backend in [&trial, &control] {
+            let (_, format, playing) = backend.active_stream().unwrap();
+            assert!(playing);
+            assert_eq!(
+                (format.sample_rate, format.buffer_size, format.channels),
+                (rate, 512, 2)
+            );
+        }
+        assert_eq!(ctl.render_rate(), rate);
+        assert_eq!(callback(&trial), [0.; 1024]);
+        assert_eq!(callback(&control), [0.; 1024]);
+
+        // Edit and Undo while the result is outstanding. Matching the same
+        // document Arc again does not authorize relabeling the old packet.
+        let ticket = sender.request(&ctl);
+        let worker = prepare(&ctl, &source, &[0], ExportProgress::default())?;
+        ctl.set_pan(id, 0.25)?;
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&doc, ctl.project()));
+        assert!(!sender.publish(&ctl, ticket, worker.join().unwrap()?));
+        assert_eq!(callback(&trial), [0.; 1024]);
+
+        let render = |sender: &player::Sender, ctl: &DocumentController| -> Result<_> {
+            let ticket = sender.request(ctl);
+            let cue = prepare(ctl, &source, &[0], ExportProgress::default())?
+                .join()
+                .unwrap()?;
+            assert_eq!(cue.rate, rate);
+            assert_eq!(cue.samples[0].len(), rate as usize);
+            Ok((ticket, cue))
+        };
+        // A fast fader edit changes the document without submitting a new
+        // graph. The history observer must also revoke already published PCM.
+        let (ticket, cue) = render(&sender, &ctl)?;
+        let plan = ctl.audio.plan.generation();
+        assert!(sender.publish(&ctl, ticket, cue));
+        ctl.set_volume(id, -6.)?;
+        assert_eq!(plan, ctl.audio.plan.generation());
+        assert_eq!(callback(&trial), [0.; 1024]);
+        assert!(sender.returned());
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&doc, ctl.project()));
+        assert_eq!(callback(&trial), [0.; 1024]);
+
+        // A real command can arrive even before publication. Processing
+        // it must also revoke the outstanding (not yet queued) ticket.
+        let (ticket, cue) = render(&sender, &ctl)?;
+        ctl.seek(0)?;
+        assert_eq!(callback(&trial), [0.; 1024]);
+        assert!(!sender.publish(&ctl, ticket, cue));
+        assert!(!sender.returned());
+        // A stopped seek, an idempotent stop, and a play/stop pair can all
+        // leave zero played frames. Each must revoke pending delivery.
+        for action in 0..3 {
+            let (ticket, cue) = render(&sender, &ctl)?;
+            assert!(sender.publish(&ctl, ticket, cue));
+            match action {
+                0 => ctl.seek(0)?,
+                1 => ctl.stop()?,
+                _ => {
+                    ctl.play()?;
+                    ctl.stop()?;
+                }
+            }
+            assert_eq!(callback(&trial), [0.; 1024]);
+            assert!(sender.returned());
+        }
+        let (ticket, cue) = render(&sender, &ctl)?;
+        let first: [f32; 1024] = std::array::from_fn(|i| cue.samples[i % 2][i / 2]);
+        assert!(first.iter().any(|x| x.abs() > 1e-5));
+        assert!(sender.publish(&ctl, ticket, cue));
+        assert_eq!(callback(&trial), first);
+        ctl.play()?;
+        reference.send(TransportCmd::Play)?;
+        for _ in 0..8 {
+            assert_eq!(callback(&trial), callback(&control));
+        }
+        assert!(sender.returned());
+        let (ticket, cue) = render(&sender, &ctl)?;
+        assert!(sender.publish(&ctl, ticket, cue));
+        ctl.stop()?;
+        reference.send(TransportCmd::Stop)?;
+        let expected = callback(&control);
+        assert!(expected[..2 * fade].iter().any(|x| *x > 1e-5));
+        assert!(expected[..2 * fade].iter().any(|x| *x < -1e-5));
+        // The last ramp sample reaches zero, not the one before it.
+        assert!(
+            expected[2 * (fade - 2)..2 * (fade - 1)]
+                .iter()
+                .any(|&x| x != 0.)
+        );
+        assert!(expected[2 * (fade - 1)..].iter().all(|&x| x == 0.));
+        assert_eq!(callback(&trial), expected);
+        assert!(sender.returned());
+        assert_eq!(callback(&trial), [0.; 1024]);
+    }
+    Ok(())
+}

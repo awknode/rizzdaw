@@ -4,6 +4,12 @@ pub(crate) mod comparison;
 mod device;
 mod guide;
 mod input;
+#[cfg(feature = "journey-capture")]
+mod journey;
+#[cfg(feature = "journey-capture")]
+pub use crate::studio::JourneyCapture;
+#[cfg(feature = "journey-capture")]
+pub use journey::JourneyInput;
 pub(crate) mod keyboard;
 mod meter;
 mod metronome;
@@ -110,6 +116,9 @@ impl Batch {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Preferences {
+    #[cfg(feature = "journey-capture")]
+    #[serde(skip)]
+    journey: Option<JourneyInput>,
     device: Option<String>,
     channel: u16, // zero-based first input
     stereo: bool,
@@ -164,6 +173,10 @@ const CANCELLED: u8 = 2;
 #[derive(Default)]
 struct Live {
     armed: AtomicBool,
+    // `armed` is set before play; the Windows lifecycle probe needs to
+    // distinguish an opened stream from a successfully issued play.
+    #[cfg(all(test, windows))]
+    play_ack: AtomicBool,
     phase: AtomicU8,
     received: AtomicU64,
     packet: AtomicU64,

@@ -1,0 +1,1025 @@
+//! Session-local external plugins. Opening a project never loads native code.
+use super::*;
+use rizz_core::{
+    DeviceId, DeviceKind, DeviceSlot, PluginInstanceId as Id, document::Blob, edit::DeviceTarget,
+};
+use rizz_plugin::{FileKey, PluginDescriptor, ScanCache};
+use rizz_plugin_clap::host_service::{PluginHostEvent, PluginHostService, RestoreOutcome};
+use std::collections::{HashMap, HashSet};
+
+pub(super) fn slots(doc: &Document) -> impl Iterator<Item = &DeviceSlot> {
+    doc.tracks()
+        .iter()
+        .flat_map(|t| t.devices())
+        .chain(doc.master().devices())
+        .map(AsRef::as_ref)
+}
+
+pub(super) struct Rack {
+    pub host: PluginHostService,
+    // The user authorizes a particular instance from a particular scan,
+    // never an arbitrary binary path embedded in a project.
+    grants: HashMap<Id, Grant>,
+    loaded: HashMap<Id, DeviceKind>,
+    retiring: HashSet<Id>,
+    restart: HashSet<Id>,
+    dirty: HashMap<Id, std::time::Instant>,
+}
+impl Default for Rack {
+    fn default() -> Self {
+        Self {
+            host: PluginHostService::new_with_clap(ScanCache::new()),
+            grants: HashMap::new(),
+            loaded: HashMap::new(),
+            retiring: HashSet::new(),
+            restart: HashSet::new(),
+            dirty: HashMap::new(),
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Grant {
+    plugin: String,
+    key: FileKey,
+    instrument: bool,
+}
+
+fn check(cache: &ScanCache, id: &str) -> Result<Grant> {
+    let mut matches = cache.plugins().filter(|d| d.id == id);
+    let desc = matches
+        .next()
+        .context("Scan the folder containing this plugin first")?;
+    ensure!(matches.next().is_none(), "Ambiguous plugin ID");
+    ensure!(desc.is_supported(), "Requires a supported stereo plugin");
+    let key = if desc.is_instrument {
+        cache
+            .trusted_instrument(id)
+            .map_err(anyhow::Error::msg)?
+            .clone()
+    } else {
+        let key = FileKey::from_file(&desc.path)?;
+        ensure!(
+            cache.lookup(&key).is_some_and(|entry| entry.is_current()),
+            "Module changed; rescan first"
+        );
+        key
+    };
+    Ok(Grant {
+        plugin: id.to_owned(),
+        key,
+        instrument: desc.is_instrument,
+    })
+}
+
+impl Rack {
+    // Only explicit Insert / Activate actions establish main-host consent.
+    // Keep the same instance and authorization through history transitions.
+    fn approve(&mut self, instance: Id, grant: Grant) -> Result<()> {
+        if grant.instrument {
+            self.host
+                .authorize_instrument(instance, &grant.plugin)
+                .map_err(anyhow::Error::msg)?;
+        }
+        self.grants.insert(instance, grant);
+        Ok(())
+    }
+
+    fn verify(&self, instance: Id, plugin: &str) -> Result<bool> {
+        let grant = self
+            .grants
+            .get(&instance)
+            .context("Plugin authorization expired")?;
+        ensure!(
+            &check(self.host.cache(), plugin)? == grant,
+            "Plugin module changed"
+        );
+        if grant.instrument {
+            ensure!(
+                self.host.instrument_authorized(instance, plugin),
+                "Instrument authorization expired"
+            );
+        }
+        Ok(grant.instrument)
+    }
+
+    // Processor continuity is keyed by instance, not by its saved state. For
+    // undo/redo of a blob, first submit a plan without the old processor. Only
+    // reinstantiate from the new snapshot after the collector releases it.
+    pub fn transition(&self, doc: &Document) -> Option<Document> {
+        if self.retiring.is_empty() && self.loaded.is_empty() {
+            return None;
+        }
+        let skip: Vec<_> = slots(doc)
+            .filter_map(|d| {
+                let DeviceKind::Clap { instance, .. } = d.kind() else {
+                    return None;
+                };
+                (self.retiring.contains(instance)
+                    || self.restart.contains(instance)
+                    || self
+                        .loaded
+                        .get(instance)
+                        .is_some_and(|kind| kind != d.kind()))
+                .then_some(*instance)
+            })
+            .collect();
+        (!skip.is_empty()).then(|| rizz_engine::plugin_node::without_plugin_instances(doc, skip))
+    }
+
+    fn release(&mut self, id: Id) {
+        self.loaded.remove(&id);
+        self.restart.remove(&id);
+        self.dirty.remove(&id);
+        self.host.remove_instance(id);
+        self.retiring.insert(id);
+    }
+
+    pub fn checkpoint(&self) -> HashSet<Id> {
+        self.loaded.keys().copied().collect()
+    }
+    pub fn rollback(&mut self, previous: &HashSet<Id>) {
+        let added: Vec<_> = self
+            .loaded
+            .keys()
+            .copied()
+            .filter(|id| !previous.contains(id))
+            .collect();
+        for id in added {
+            self.release(id);
+        }
+    }
+    pub fn prepare(&mut self, doc: &Document) -> Result<()> {
+        for slot in slots(doc) {
+            let DeviceKind::Clap {
+                plugin_id,
+                plugin_name,
+                instance,
+                state,
+            } = slot.kind()
+            else {
+                continue;
+            };
+            let Some(grant) = self.grants.get(instance) else {
+                continue;
+            };
+            ensure!(grant.plugin == *plugin_id, "Plugin identity changed");
+            if self.loaded.contains_key(instance) {
+                continue;
+            }
+            self.verify(*instance, plugin_id)?;
+            let outcome = self.host.restore_instance(
+                plugin_id,
+                plugin_name,
+                *instance,
+                state.as_ref().map(Blob::as_bytes),
+            );
+            if outcome != RestoreOutcome::Restored {
+                self.host.remove_instance(*instance);
+                anyhow::bail!("Could not restore {plugin_name}: {outcome:?}");
+            }
+            self.loaded.insert(*instance, slot.kind().clone());
+        }
+        Ok(())
+    }
+    pub fn validate(&self, doc: &Document, plan: &rizz_engine::RenderPlan) -> Result<()> {
+        for slot in slots(doc) {
+            if let DeviceKind::Clap {
+                instance,
+                plugin_name,
+                ..
+            } = slot.kind()
+                && self.loaded.contains_key(instance)
+            {
+                ensure!(
+                    plan.device_available(slot.id()) == Some(true),
+                    "Cannot activate {plugin_name}"
+                );
+            }
+        }
+        Ok(())
+    }
+    pub fn retire(&mut self, doc: &Document) {
+        let gone: Vec<_> = self
+            .loaded
+            .keys()
+            .copied()
+            .filter(|id| {
+                !slots(doc)
+                    .any(|d| matches!(d.kind(),DeviceKind::Clap{instance,..} if instance==id))
+            })
+            .collect();
+        for id in gone {
+            self.release(id);
+        }
+    }
+}
+
+impl DocumentController {
+    pub fn plugin_cache(&self) -> &ScanCache {
+        self.audio.plugins.host.cache()
+    }
+    pub fn adopt_scan(&mut self, cache: ScanCache) {
+        self.audio.plugins.host.adopt_cache(cache);
+    }
+    pub fn catalog(&self) -> Vec<&PluginDescriptor> {
+        self.plugin_cache().plugins().collect()
+    }
+    pub fn plugin_live(&self, id: Id) -> bool {
+        self.audio.plugins.loaded.contains_key(&id)
+    }
+    pub fn offline_inserts(&self) -> usize {
+        slots(self.project()).filter(|s|matches!(s.kind(),DeviceKind::Clap{instance,..} if !self.plugin_live(*instance))).count()
+    }
+    pub fn poll_plugins(&mut self) -> Option<String> {
+        let rack = &mut self.audio.plugins;
+        let now = std::time::Instant::now();
+        let mut closed = false;
+        for event in rack.host.poll() {
+            match event {
+                PluginHostEvent::EditorClosed { instance }
+                    if rack.loaded.contains_key(&instance) =>
+                {
+                    // Runtime counters may change without a user edit. Only
+                    // parameter/state notifications should invalidate redo.
+                    closed = true;
+                }
+                PluginHostEvent::RestartRequested { instance }
+                | PluginHostEvent::LatencyChanged { instance, .. }
+                    if rack.loaded.contains_key(&instance) =>
+                {
+                    rack.restart.insert(instance);
+                }
+                PluginHostEvent::StateDirty { instance }
+                | PluginHostEvent::ParamValueChanged { instance, .. }
+                    if rack.loaded.contains_key(&instance) =>
+                {
+                    rack.dirty.insert(instance, now);
+                }
+                _ => {}
+            }
+        }
+        let pending = !rack.dirty.is_empty();
+        if pending
+            && !self.history.in_gesture()
+            && rack
+                .dirty
+                .values()
+                .all(|at| now.duration_since(*at) >= std::time::Duration::from_millis(500))
+            && let Err(e) = self.commit_plugin_changes()
+        {
+            return Some(format!("Plugin state pending: {e}"));
+        }
+        let rack = &mut self.audio.plugins;
+        let mut refresh = !rack.restart.is_empty() && rack.dirty.is_empty();
+        rack.retiring.retain(|id| {
+            if rack.host.instance_plugin_id(*id).is_some() {
+                return true;
+            }
+            refresh |= slots(self.history.current())
+                .any(|d| matches!(d.kind(),DeviceKind::Clap{instance,..} if instance==id));
+            false
+        });
+        if refresh {
+            if let Err(e) = self.audio.rebuild(self.history.current()) {
+                return Some(format!("Plugin offline: {e}"));
+            }
+            return Some(
+                if self.offline_inserts() == 0 {
+                    "External plugins ready"
+                } else {
+                    "Waiting for external plugins"
+                }
+                .into(),
+            );
+        }
+        if pending && self.audio.plugins.dirty.is_empty() {
+            return Some("Plugin changes committed".into());
+        }
+        closed.then(|| "Editor closed · checking plugin state".into())
+    }
+
+    pub fn plugin_editor(&self, instance: Id) -> Option<bool> {
+        let host = &self.audio.plugins.host;
+        (self.plugin_live(instance) && host.has_editor(instance))
+            .then(|| host.is_editor_open(instance))
+    }
+
+    pub fn set_plugin_editor(
+        &mut self,
+        target: DeviceTarget,
+        id: DeviceId,
+        open: bool,
+    ) -> Result<()> {
+        let device = slots(self.project())
+            .find(|d| d.id() == id)
+            .context("Missing device")?;
+        let DeviceKind::Clap { instance, .. } = device.kind() else {
+            anyhow::bail!("Select a plugin");
+        };
+        let instance = *instance;
+        let current = self
+            .plugin_editor(instance)
+            .context("No native editor available")?;
+        if current == open {
+            return Ok(());
+        }
+        if !open {
+            self.audio.plugins.host.close_editor(instance);
+            return Ok(());
+        }
+        self.audio.ensure_ready()?;
+        ensure!(
+            self.editable_chain(target)?.iter().any(|d| d.id() == id),
+            "Plugin chain changed"
+        );
+        let name = match target {
+            DeviceTarget::Master => "Master",
+            DeviceTarget::Track(track) => {
+                self.project().track(track).context("Track removed")?.name()
+            }
+        };
+        // Use the desktop's service-owned top-level. No borrowed Rune handle
+        // escapes an event and all native GUI calls stay on the owner thread.
+        self.audio.plugins.host.open_editor(instance, name, None)?;
+        Ok(())
+    }
+
+    pub fn plugin_editor_open(&self) -> bool {
+        self.audio
+            .plugins
+            .loaded
+            .keys()
+            .any(|id| self.audio.plugins.host.is_editor_open(*id))
+    }
+    pub fn needs_plugin_poll(&self) -> bool {
+        self.plugins_active() || !self.audio.plugins.retiring.is_empty()
+    }
+    pub fn plugin_changes_pending(&self) -> bool {
+        !self.audio.plugins.dirty.is_empty()
+    }
+    pub fn commit_plugin_changes(&mut self) -> Result<()> {
+        if !self.plugin_changes_pending() {
+            return Ok(());
+        }
+        ensure!(!self.history.in_gesture(), "Finish the current edit");
+        let mut next = self.project().clone();
+        let mut updates = Vec::new();
+        for d in slots(self.project()) {
+            let DeviceKind::Clap {
+                instance, state, ..
+            } = d.kind()
+            else {
+                continue;
+            };
+            if !self.audio.plugins.dirty.contains_key(instance) {
+                continue;
+            }
+            let bytes = self
+                .audio
+                .plugins
+                .host
+                .capture_state(*instance)?
+                .context("Plugin cannot save its current state")?;
+            let revised = Some(Blob::new(bytes));
+            if *state != revised {
+                next = apply(
+                    &next,
+                    &EditCommand::SetPluginState {
+                        device: d.id(),
+                        state: revised,
+                    },
+                )?;
+                updates.push(*instance);
+            }
+        }
+        if !updates.is_empty() {
+            for d in slots(&next) {
+                if let DeviceKind::Clap { instance, .. } = d.kind()
+                    && updates.contains(instance)
+                {
+                    self.audio
+                        .plugins
+                        .loaded
+                        .insert(*instance, d.kind().clone());
+                }
+            }
+            // The active processor already owns this value. Only history needs
+            // a new immutable snapshot; no second checkout is required.
+            self.history.push("Plugin Change", next);
+        }
+        self.audio.plugins.dirty.clear();
+        Ok(())
+    }
+    pub fn plugins_active(&self) -> bool {
+        !self.audio.plugins.loaded.is_empty()
+    }
+
+    // The engine routes v1 MIDI patterns to the first device only. Leave all
+    // other clips intact and keep the existing effects behind the instrument.
+    fn check_instrument_track(&self, target: DeviceTarget) -> Result<&[Arc<DeviceSlot>]> {
+        use super::routing::map_fields;
+        use rizz_engine::mix::{Role, v2};
+        let DeviceTarget::Track(id) = target else {
+            anyhow::bail!("Select a track, not Master")
+        };
+        let chain = self.editable_chain(target)?;
+        let track = self.project().track(id).context("Track missing")?;
+        ensure!(
+            map_fields(&v2::Patch::read(track).map_err(anyhow::Error::msg)?).role == Role::Track,
+            "Select a track, not a bus"
+        );
+        let fields: serde_json::Value =
+            serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;
+        ensure!(
+            fields.is_object() && fields["locked"] != true && fields["org.rizzdaw.locked"] != true,
+            "Track is locked"
+        );
+        Ok(chain)
+    }
+
+    pub fn instrument_target(&self, target: DeviceTarget) -> Result<()> {
+        for d in self.check_instrument_track(target)? {
+            if let DeviceKind::Clap {
+                instance,
+                plugin_id,
+                ..
+            } = d.kind()
+            {
+                ensure!(
+                    !self.audio.plugins.host.is_instrument(*instance)
+                        && !self
+                            .plugin_cache()
+                            .plugins()
+                            .any(|p| p.id == *plugin_id && p.is_instrument),
+                    "Only one instrument per track"
+                );
+                ensure!(
+                    self.plugin_live(*instance)
+                        || self
+                            .plugin_cache()
+                            .plugins()
+                            .any(|p| p.id == *plugin_id && p.is_effect),
+                    "Scan existing inserts first"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn activate_effect(&mut self, id: DeviceId) -> Result<()> {
+        let slot = slots(self.project())
+            .find(|s| s.id() == id)
+            .context("Select a plugin")?;
+        let DeviceKind::Clap {
+            instance,
+            plugin_id,
+            ..
+        } = slot.kind()
+        else {
+            anyhow::bail!("Not an external insert")
+        };
+        let instance = *instance;
+        ensure!(!self.plugin_live(instance), "Already loaded");
+        ensure!(
+            !self.audio.plugins.retiring.contains(&instance),
+            "Waiting for plugin retirement"
+        );
+        let grant = check(self.plugin_cache(), plugin_id)?;
+        if grant.instrument {
+            let track = self
+                .project()
+                .tracks()
+                .iter()
+                .find(|t| t.devices().first().is_some_and(|d| d.id() == id))
+                .context("An instrument must be first on a track")?;
+            self.check_instrument_track(DeviceTarget::Track(track.id()))?;
+        }
+        self.audio.plugins.approve(instance, grant)?;
+        if let Err(err) = self.audio.rebuild(self.history.current()) {
+            self.audio.plugins.grants.remove(&instance);
+            return Err(err);
+        }
+        Ok(())
+    }
+    pub fn add_effect(&mut self, target: DeviceTarget, plugin_id: &str) -> Result<DeviceId> {
+        let index = self.editable_chain(target)?.len();
+        let grant = check(self.plugin_cache(), plugin_id)?;
+        ensure!(!grant.instrument, "Use Load for instruments");
+        self.insert_plugin(target, index, grant)
+    }
+
+    pub fn add_instrument(&mut self, target: DeviceTarget, plugin_id: &str) -> Result<DeviceId> {
+        self.instrument_target(target)?;
+        let grant = check(self.plugin_cache(), plugin_id)?;
+        ensure!(grant.instrument, "Select an instrument");
+        self.insert_plugin(target, 0, grant)
+    }
+
+    fn insert_plugin(
+        &mut self,
+        target: DeviceTarget,
+        index: usize,
+        grant: Grant,
+    ) -> Result<DeviceId> {
+        let plugin_id = grant.plugin.clone();
+        let instance = Id::new();
+        self.audio.plugins.approve(instance, grant)?;
+        let id = DeviceId::new();
+        let result = (|| {
+            self.audio
+                .plugins
+                .host
+                .instantiate_with_id(&plugin_id, instance)?;
+            let state = self
+                .audio
+                .plugins
+                .host
+                .capture_state(instance)?
+                .context("No serializable plugin state")?;
+            let plugin_name = self
+                .audio
+                .plugins
+                .host
+                .instance_name(instance)
+                .context("Missing plugin name")?;
+            let kind = DeviceKind::Clap {
+                plugin_id,
+                plugin_name,
+                instance,
+                state: Some(Blob::new(state)),
+            };
+            self.audio.plugins.loaded.insert(instance, kind.clone());
+            self.edit(EditCommand::AddDevice {
+                target,
+                index,
+                id,
+                kind,
+            })
+        })();
+        if let Err(err) = result {
+            self.audio.plugins.grants.remove(&instance);
+            self.audio.plugins.release(instance);
+            return Err(err);
+        }
+        Ok(id)
+    }
+    pub fn change_effect(
+        &mut self,
+        target: DeviceTarget,
+        id: DeviceId,
+        enabled: Option<bool>,
+    ) -> Result<()> {
+        self.commit_plugin_changes()?;
+        let device = self
+            .editable_chain(target)?
+            .iter()
+            .find(|d| d.id() == id)
+            .context("Missing insert")?;
+        ensure!(
+            matches!(device.kind(), DeviceKind::Clap { .. }),
+            "Select an external plugin"
+        );
+        if let Some(enabled) = enabled {
+            if device.enabled() == enabled {
+                return Ok(());
+            }
+            return self.edit(EditCommand::SetDeviceEnabled {
+                device: id,
+                enabled,
+            });
+        }
+        ensure!(
+            device.passthrough().is_empty()
+                && device.params().iter().next().is_none()
+                && !self.extensions.params.contains_key(&id),
+            "Opaque fields present; use bypass"
+        );
+        for track in self.project().tracks() {
+            let lanes = rizz_engine::automation::Lanes::read(track).map_err(anyhow::Error::msg)?;
+            ensure!(
+                !lanes.lanes.iter().any(|l| l.device == id),
+                "Plugin has automation; use bypass"
+            );
+        }
+        self.edit(EditCommand::RemoveDevice { device: id })
+    }
+    pub fn effect_params(
+        &self,
+        instance: Id,
+    ) -> Result<Vec<rizz_plugin_clap::param_ui::GenericParam>> {
+        Ok(self.audio.plugins.host.generic_params(instance)?)
+    }
+
+    pub fn set_effect_param(
+        &mut self,
+        target: DeviceTarget,
+        id: DeviceId,
+        param: u32,
+        normalized: f64,
+    ) -> Result<()> {
+        self.audio.ensure_ready()?;
+        let device = self
+            .editable_chain(target)?
+            .iter()
+            .find(|d| d.id() == id)
+            .context("Missing plugin")?;
+        ensure!(device.enabled(), "Enable this insert to edit it");
+        let DeviceKind::Clap { instance, .. } = device.kind() else {
+            anyhow::bail!("Select an external plugin")
+        };
+        let instance = *instance;
+        ensure!(
+            self.plugin_live(instance) && !self.audio.plugins.restart.contains(&instance),
+            "Wait for the plugin to become active"
+        );
+        ensure!(
+            (0.0..=1.0).contains(&normalized),
+            "Invalid parameter position"
+        );
+        let params = self.effect_params(instance)?;
+        ensure!(
+            params.iter().any(|p| p.info.id == param
+                && p.is_editable()
+                && !p.info.is_hidden
+                && p.normalized.is_some()),
+            "Parameter is unavailable"
+        );
+        self.audio
+            .plugins
+            .host
+            .set_param_normalized(instance, param, normalized)?;
+        self.audio
+            .plugins
+            .dirty
+            .insert(instance, std::time::Instant::now());
+        Ok(())
+    }
+
+    // Explicit save and export require a fresh snapshot even for native
+    // editors that don't post state notifications. Runtime-only changes
+    // must not create history entries or invalidate redo. Skip offline slots.
+    pub(super) fn captured_project(&self) -> Result<Arc<Document>> {
+        ensure!(
+            !self.plugin_changes_pending() && self.audio.plugins.restart.is_empty(),
+            "Wait for plugin changes before taking a snapshot"
+        );
+        let mut snapshot = self.project().clone();
+        for d in slots(self.project()) {
+            if let DeviceKind::Clap {
+                instance, state, ..
+            } = d.kind()
+                && self.plugin_live(*instance)
+            {
+                let bytes = self
+                    .audio
+                    .plugins
+                    .host
+                    .capture_state(*instance)?
+                    .context("Cannot save live plugin state")?;
+                let updated = Some(Blob::new(bytes));
+                if *state != updated {
+                    snapshot = apply(
+                        &snapshot,
+                        &EditCommand::SetPluginState {
+                            device: d.id(),
+                            state: updated,
+                        },
+                    )?;
+                }
+            }
+        }
+        Ok(snapshot)
+    }
+
+    pub(super) fn export_host(&self, snapshot: &Document) -> Result<PluginHostService> {
+        ensure!(
+            !self.plugin_changes_pending() && self.audio.plugins.restart.is_empty(),
+            "Wait for plugin changes before exporting"
+        );
+        ensure!(
+            self.offline_inserts() == 0,
+            "Activate offline plugins before rendering"
+        );
+        let mut host = PluginHostService::new_with_clap(self.plugin_cache().clone());
+        for slot in slots(self.project()) {
+            if let DeviceKind::Clap {
+                plugin_id,
+                instance,
+                ..
+            } = slot.kind()
+                && self.audio.plugins.verify(*instance, plugin_id)?
+            {
+                ensure!(
+                    self.audio.plugins.host.is_instrument(*instance),
+                    "Instrument not active"
+                );
+                host.authorize_instrument(*instance, plugin_id)
+                    .map_err(anyhow::Error::msg)?;
+            }
+        }
+        for report in host.restore_instances_from_document(snapshot) {
+            ensure!(
+                report.outcome == RestoreOutcome::Restored,
+                "Plugin restore failed: {:?}",
+                report.outcome
+            );
+        }
+        Ok(host)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_plugin::{CacheEntry, EntryStatus};
+    use std::fs;
+    struct Dir(PathBuf);
+    fn settle(ctl: &mut Controller) -> Result<()> {
+        let start = std::time::Instant::now();
+        loop {
+            let message = ctl.poll_plugins();
+            if ctl.offline_inserts() == 0 && !ctl.plugin_changes_pending() {
+                return Ok(());
+            }
+            ensure!(
+                start.elapsed().as_secs() < 4,
+                "Plugin did not settle: {message:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires RIZZ_TEST_INSTRUMENT pointing to rizz-test-plugin --features instrument"]
+    fn approved_instrument_plays_midi_and_requires_fresh_consent() -> Result<()> {
+        let root = Dir(std::env::temp_dir().join(format!("rune-pulse-{}", Id::new())));
+        fs::create_dir(&root.0)?;
+        let path = root.0.join("pulse.clap");
+        fs::copy(
+            std::env::var_os("RIZZ_TEST_INSTRUMENT").context("RIZZ_TEST_INSTRUMENT")?,
+            &path,
+        )?;
+        let scan = |path: &Path| -> Result<ScanCache> {
+            let mut cache = ScanCache::new();
+            cache.upsert(CacheEntry {
+                key: FileKey::from_file(path)?,
+                status: EntryStatus::Ok {
+                    plugins: rizz_plugin_clap::scan_one(path)?,
+                },
+            });
+            Ok(cache)
+        };
+        let cache = scan(&path)?;
+        let source = Controller::create(&root.0.join("Keys.rizz"))?;
+        let mut ctl = Controller::open(&source, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let target = DeviceTarget::Track(track);
+        let plugin = "org.rizzdaw.test-pulse";
+        assert!(ctl.add_instrument(target, plugin).is_err());
+        ctl.adopt_scan(cache.clone());
+        let bus = ctl.add_mix_bus(rizz_engine::mix::Role::Group)?;
+        assert!(
+            ctl.add_instrument(DeviceTarget::Track(bus), plugin)
+                .is_err()
+        );
+        assert!(ctl.add_instrument(DeviceTarget::Master, plugin).is_err());
+        assert!(ctl.add_effect(target, plugin).is_err());
+        let id = ctl.add_instrument(target, plugin)?;
+        assert!(ctl.add_instrument(target, plugin).is_err());
+        let slot = ctl.project().tracks()[0].devices()[0].clone();
+        let DeviceKind::Clap {
+            instance,
+            state: Some(_),
+            ..
+        } = slot.kind()
+        else {
+            anyhow::bail!("Missing pulse state")
+        };
+        assert!(
+            ctl.audio
+                .plugins
+                .host
+                .instrument_authorized(*instance, plugin)
+        );
+        assert!(ctl.undo()?);
+        assert!(!ctl.plugin_live(*instance));
+        assert!(ctl.redo()?);
+        settle(&mut ctl)?;
+        ctl.append_midi(track)?;
+        let clip = ctl.project().tracks()[0].clips()[0].clone();
+        ctl.add_note(&clip, 0, 60, 100)?;
+        ctl.play()?;
+        let start = std::time::Instant::now();
+        while !ctl
+            .telemetry()
+            .master
+            .is_some_and(|m| m.peak_l > 0.05 && m.peak_r > 0.05)
+        {
+            ensure!(
+                start.elapsed().as_secs() < 4,
+                "No live note reached the master"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        ctl.stop()?;
+        let saved = ctl.save_copy()?;
+        drop(ctl);
+        let mut ctl = Controller::open_preserving(&saved, true)?;
+        ctl.adopt_scan(cache);
+        assert!(
+            !ctl.audio
+                .plugins
+                .host
+                .instrument_authorized(*instance, plugin)
+        );
+        assert!(!ctl.plugin_live(*instance));
+        assert!(ctl.export_wav().is_err());
+        ctl.activate_effect(id)?;
+        assert_eq!(slot.kind(), ctl.project().tracks()[0].devices()[0].kind());
+        // Pulse is a constant, opposite-polarity stereo gate, unlike the
+        // built-in synth fallback. Check note-on, sustain and note-off.
+        let mut wav = hound::WavReader::open(ctl.export_wav()?)?;
+        let samples = wav.samples::<f32>().collect::<hound::Result<Vec<_>>>()?;
+        assert!(samples[512] > 0.05);
+        assert!((samples[512] + samples[513]).abs() < 1e-5);
+        assert_eq!(samples[512], samples[1024]);
+        assert_eq!(samples[samples.len() / 2], 0.);
+
+        // A rescan under the same plugin ID cannot transfer consent to a
+        // different module, even while the old processor is still live.
+        let other = root.0.join("replacement.clap");
+        fs::copy(path, &other)?;
+        ctl.adopt_scan(scan(&other)?);
+        assert!(
+            !ctl.audio
+                .plugins
+                .host
+                .instrument_authorized(*instance, plugin)
+        );
+        assert!(ctl.export_wav().is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires RIZZ_TEST_PLUGIN pointing to the built project-owned CLAP fixture"]
+    fn approved_effect_survives_reopen_and_reactivation() -> Result<()> {
+        let root = Dir(std::env::temp_dir().join(format!("rune-host-{}", Id::new())));
+        fs::create_dir(&root.0)?;
+        let path = root.0.join("effect.clap");
+        fs::copy(
+            std::env::var_os("RIZZ_TEST_PLUGIN").context("RIZZ_TEST_PLUGIN")?,
+            &path,
+        )?;
+        let plugins = rizz_plugin_clap::scan_one(&path)?;
+        let mut cache = ScanCache::new();
+        cache.upsert(CacheEntry {
+            key: FileKey::from_file(&path)?,
+            status: EntryStatus::Ok { plugins },
+        });
+        let source = Controller::create(&root.0.join("Fixture.rizz"))?;
+        let mut ctl = Controller::open(&source, true)?;
+        let track = ctl.project().tracks()[0].id();
+        ctl.import_audio(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow/break.wav"),
+            track,
+            0,
+        )?;
+        let target = DeviceTarget::Track(track);
+        let plugin = "org.rizzdaw.test-plugin";
+        assert!(ctl.add_effect(target, plugin).is_err());
+        ctl.adopt_scan(cache.clone());
+        let id = ctl.add_effect(target, plugin)?;
+        let slot = ctl.project().tracks()[0].devices()[0].clone();
+        let DeviceKind::Clap { instance, .. } = slot.kind() else {
+            unreachable!()
+        };
+        assert!(ctl.plugin_live(*instance));
+        assert!(!ctl.effect_params(*instance)?.is_empty());
+        if std::env::var_os("RIZZ_TEST_EDITOR").is_some() {
+            assert_eq!(ctl.plugin_editor(*instance), Some(false));
+            ctl.set_plugin_editor(target, id, true)?;
+            assert_eq!(ctl.plugin_editor(*instance), Some(true));
+            ctl.set_plugin_editor(target, id, false)?;
+            assert_eq!(ctl.plugin_editor(*instance), Some(false));
+            settle(&mut ctl)?;
+            assert_eq!(slot.kind(), ctl.project().tracks()[0].devices()[0].kind());
+        }
+        ctl.change_effect(target, id, Some(false))?;
+        ctl.undo()?;
+        assert!(ctl.project().tracks()[0].devices()[0].enabled());
+        let saved = ctl.save_copy()?;
+        drop(ctl);
+        let mut ctl = Controller::open_preserving(&saved, true)?;
+        assert_eq!(ctl.offline_inserts(), 1);
+        assert!(ctl.activate_effect(id).is_err());
+        assert!(ctl.export_wav().is_err());
+        ctl.adopt_scan(cache);
+        ctl.activate_effect(id)?;
+        assert_eq!(ctl.offline_inserts(), 0);
+        assert_eq!(slot.kind(), ctl.project().tracks()[0].devices()[0].kind());
+        assert!(ctl.export_wav()?.metadata()?.len() > 44);
+        ctl.change_effect(target, id, None)?;
+        assert!(ctl.project().tracks()[0].devices().is_empty());
+        assert!(ctl.undo()?);
+        settle(&mut ctl)?;
+        assert!(ctl.plugin_live(*instance));
+        assert!(ctl.redo()?);
+        assert!(ctl.undo()?);
+        settle(&mut ctl)?;
+        ctl.play()?;
+        ctl.set_effect_param(target, id, 1, 0.125)?;
+        assert!(ctl.save_copy().is_err());
+        settle(&mut ctl)?;
+        let gain = |ctl: &Controller| {
+            ctl.effect_params(*instance)
+                .unwrap()
+                .into_iter()
+                .find(|p| p.info.id == 1)
+                .unwrap()
+                .value
+        };
+        assert_eq!(gain(&ctl), Some(0.25));
+        assert!(ctl.undo()?);
+        settle(&mut ctl)?;
+        assert_eq!(gain(&ctl), Some(1.));
+        assert!(ctl.redo()?);
+        settle(&mut ctl)?;
+        assert_eq!(gain(&ctl), Some(0.25));
+        let updated = ctl.save_copy()?;
+        let cache = ctl.plugin_cache().clone();
+        drop(ctl);
+        let mut ctl = Controller::open_preserving(&updated, true)?;
+        ctl.adopt_scan(cache);
+        ctl.activate_effect(id)?;
+        assert_eq!(gain(&ctl), Some(0.25));
+        Ok(())
+    }
+
+    // Commercial matrix probe: point RIZZ_TEST_VST3_EFFECT at an installed
+    // supported stereo VST3 (the Windows verification machine uses TDR Nova).
+    // Exercises scan, insert, live render params, reopen and reactivation
+    // through the same controller path as the project-owned fixture.
+    #[test]
+    #[ignore = "requires RIZZ_TEST_VST3_EFFECT pointing to an installed commercial VST3"]
+    fn commercial_vst3_effect_activates_and_reopens() -> Result<()> {
+        let module = PathBuf::from(
+            std::env::var_os("RIZZ_TEST_VST3_EFFECT").context("RIZZ_TEST_VST3_EFFECT")?,
+        );
+        let plugins = rizz_plugin_clap::scan_one(&module)?;
+        let desc = plugins
+            .iter()
+            .find(|d| !d.is_instrument && d.is_supported())
+            .context("no supported effect in module")?;
+        let plugin = desc.id.clone();
+        let mut cache = ScanCache::new();
+        cache.upsert(CacheEntry {
+            key: FileKey::from_file(&module)?,
+            status: EntryStatus::Ok { plugins },
+        });
+        let root = Dir(std::env::temp_dir().join(format!("rune-comm-{}", Id::new())));
+        fs::create_dir(&root.0)?;
+        let source = Controller::create(&root.0.join("Commercial.rizz"))?;
+        let mut ctl = Controller::open(&source, true)?;
+        let track = ctl.project().tracks()[0].id();
+        ctl.import_audio(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow/break.wav"),
+            track,
+            0,
+        )?;
+        let target = DeviceTarget::Track(track);
+        ctl.adopt_scan(cache.clone());
+        let id = ctl.add_effect(target, &plugin)?;
+        let slot = ctl.project().tracks()[0].devices()[0].clone();
+        let DeviceKind::Clap { instance, .. } = slot.kind() else {
+            unreachable!()
+        };
+        assert!(ctl.plugin_live(*instance));
+        assert!(!ctl.effect_params(*instance)?.is_empty());
+        ctl.play()?;
+        settle(&mut ctl)?;
+        let saved = ctl.save_copy()?;
+        let cache = ctl.plugin_cache().clone();
+        drop(ctl);
+        let mut ctl = Controller::open_preserving(&saved, true)?;
+        assert_eq!(ctl.offline_inserts(), 1);
+        ctl.adopt_scan(cache);
+        ctl.activate_effect(id)?;
+        assert_eq!(ctl.offline_inserts(), 0);
+        assert!(ctl.plugin_live(*instance));
+        assert!(ctl.export_wav()?.metadata()?.len() > 44);
+        if std::env::var_os("RIZZ_TEST_EDITOR").is_some() {
+            ctl.set_plugin_editor(target, id, true)?;
+            assert_eq!(ctl.plugin_editor(*instance), Some(true));
+            settle(&mut ctl)?;
+            ctl.set_plugin_editor(target, id, false)?;
+            assert_eq!(ctl.plugin_editor(*instance), Some(false));
+        }
+        Ok(())
+    }
+}

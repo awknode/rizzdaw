@@ -136,6 +136,11 @@ impl MusicRack {
                 return Err("Invalid rack zone, level or chain length".into());
             }
             for stage in &chain.stages {
+                // The wire enum includes reserved CR-016 kinds. An empty
+                // params object must not bypass processor admission.
+                if rizz_dsp::builtin_params(stage.kind).is_empty() {
+                    return Err(format!("Unavailable rack effect: {}", stage.kind.label()));
+                }
                 for (key, c) in &stage.params {
                     let d = stage
                         .descriptors()
@@ -237,12 +242,25 @@ fn virtual_id(owner: u128, lane: usize, slot: usize) -> u128 {
         ^ slot as u128
 }
 
-fn expand(doc: &Document, config: EngineConfig) -> Result<Cow<'_, Document>, String> {
+/// Compiler-only provenance. Never infer an owner from a track name, saved
+/// extension or a document ID that happens to match a generated lane ID.
+pub(crate) type Layers = BTreeMap<TrackId, (TrackId, RackChain)>;
+
+fn expand<'a>(
+    doc: &'a Document,
+    config: EngineConfig,
+    layers_by_id: &mut Layers,
+) -> Result<Cow<'a, Document>, String> {
     let mut tracks = Vec::new();
     let mut slots = 0;
     let mut copies = 0;
     let mut layers = 0;
     for (index, track) in doc.tracks().iter().enumerate() {
+        // A direct Forge track owns its MIDI. Its rack is the macro bank,
+        // not a second instrument. Validate its shape in BoundSource.
+        if track.native_instrument().is_some() && crate::forge_score::live_midi(track) {
+            continue;
+        }
         // Unknown versions remain opaque, playing the original track.
         let Ok(Some(rack)) = MusicRack::read(track) else {
             continue;
@@ -336,6 +354,7 @@ fn expand(doc: &Document, config: EngineConfig) -> Result<Cow<'_, Document>, Str
             .map_err(|e| e.to_string())?
             .with_pan(chain.pan)
             .map_err(|e| e.to_string())?;
+            layers_by_id.insert(lane.id(), (track.id(), chain.clone()));
             tracks.push(Arc::new(patch.apply(&lane)?));
         }
     }
@@ -382,8 +401,15 @@ pub fn compile(
     plugins: &dyn PluginProvider,
     config: EngineConfig,
 ) -> Result<RenderPlan, CompileReport> {
-    let expanded = expand(doc, config).map_err(failure)?;
-    let plan = plan::compile(&expanded, media, processors, plugins, config)?;
+    let mut layers = Layers::new();
+    let expanded = expand(doc, config, &mut layers).map_err(failure)?;
+    let plan = plan::compile(
+        (&expanded, doc, &layers),
+        media,
+        processors,
+        plugins,
+        config,
+    )?;
     check_budget(matches!(expanded, Cow::Owned(_)), plan)
 }
 
@@ -397,7 +423,15 @@ pub fn recompile(
     config: EngineConfig,
     previous: &RenderPlan,
 ) -> Result<RenderPlan, CompileReport> {
-    let expanded = expand(doc, config).map_err(failure)?;
-    let plan = plan::recompile(&expanded, media, processors, plugins, config, previous)?;
+    let mut layers = Layers::new();
+    let expanded = expand(doc, config, &mut layers).map_err(failure)?;
+    let plan = plan::recompile(
+        (&expanded, doc, &layers),
+        media,
+        processors,
+        plugins,
+        config,
+        previous,
+    )?;
     check_budget(matches!(expanded, Cow::Owned(_)), plan)
 }

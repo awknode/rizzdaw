@@ -129,16 +129,27 @@ pub fn fuzzy_score(query: &str, text: &str, positions: &mut Vec<usize>) -> Optio
 }
 
 /// Ranks `entries` for `query`: the best matches first, ties in registry
-/// order. Each label is matched first; keywords are matched with a penalty.
+/// order. An exact label word beats an exact keyword, which in turn beats
+/// a scattered subsequence. Fuzzy keywords still incur a penalty.
 #[must_use]
 pub fn rank(query: &str, entries: &[PaletteEntry]) -> Vec<(usize, Vec<usize>)> {
-    let mut scored: Vec<(i32, usize, Vec<usize>)> = Vec::new();
+    let mut scored = Vec::new();
+    let query = query.trim();
+    let whole_word = |s: &str| {
+        s.split_whitespace()
+            .any(|word| word.eq_ignore_ascii_case(query))
+    };
     let mut pos = Vec::new();
     for (i, e) in entries.iter().enumerate() {
-        if let Some(s) = fuzzy_score(query, &e.label, &mut pos) {
-            scored.push((s, i, pos.clone()));
+        let label = fuzzy_score(query, &e.label, &mut pos);
+        if let Some(s) = label.filter(|_| whole_word(&e.label)) {
+            scored.push(((2, s), i, pos.clone()));
+        } else if whole_word(&e.keywords) {
+            scored.push(((1, 0), i, Vec::new()));
+        } else if let Some(s) = label {
+            scored.push(((0, s), i, pos.clone()));
         } else if let Some(s) = fuzzy_score(query, &e.keywords, &mut pos) {
-            scored.push((s - 40, i, Vec::new()));
+            scored.push(((0, s - 40), i, Vec::new()));
         }
     }
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -428,6 +439,24 @@ mod tests {
         assert_eq!(
             e[r[0].0].item,
             PaletteItem::Command(CommandId::ReturnToStart)
+        );
+    }
+
+    #[test]
+    fn direct_label_then_alias_then_scattered_mixer_match() {
+        let e = entries(&[], &["Rewind".to_owned()]);
+        let r = rank("  ReWind  ", &e);
+        assert_eq!(e[r[0].0].item, PaletteItem::Device("Rewind".into()));
+        assert_eq!(r[0].1, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(
+            e[r[1].0].item,
+            PaletteItem::Command(CommandId::ReturnToStart)
+        );
+        assert!(r[1].1.is_empty());
+        let r = rank("detach", &e);
+        assert_eq!(
+            e[r[0].0].item,
+            PaletteItem::Command(CommandId::ToggleMixerWindow)
         );
     }
 

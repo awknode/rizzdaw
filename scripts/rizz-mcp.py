@@ -1,5 +1,6 @@
 """Local RizzDAW MCP stdio server (Python 3.10+). See docs/mcp.md."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 # Windows consoles commonly use a legacy code page; never let a non-ASCII
 # status glyph crash the report.
@@ -128,7 +130,7 @@ def rack_schema():
     return {'oneOf': [{'type': 'string', 'enum': PRESETS}, rack]}
 
 
-def tools(write, live, transport):
+def tools(write, live, transport, review=False):
     song = {'type': 'string', 'description': 'Project from rizz_songs, e.g. Idea/Song.rizz'}
     wav = {'type': 'string', 'description': 'Workshop WAV from rizz_wavs, e.g. Idea/Drums.wav'}
     recipe = object_schema(
@@ -145,6 +147,7 @@ def tools(write, live, transport):
 
     catalog = [
         tool('rizz_actions', 'Discover supported recipe actions, limits and examples.'),
+        tool('rizz_style', 'List installed style IDs, names and BPM ranges for style recipes.'),
         tool('rizz_songs', 'List projects here and one folder deep.'),
         tool('rizz_wavs', 'List WAV files here and one folder deep.'),
         tool('rizz_analyze', 'Measure WAV sample peak, clipping, RMS, correlation and loudness.', wav=wav),
@@ -153,6 +156,18 @@ def tools(write, live, transport):
         tool('rizz_inspect', 'Read tracks, clips, IDs and source revision.', song=song),
         tool('rizz_plan', 'Preview all edits without saving.', song=song, recipe=recipe),
     ]
+    if review:
+        saved = {'type': 'string', 'description': 'Saved .rizz in the workshop, e.g. Idea/Song.rizz'}
+        bars = {'type': 'string', 'pattern': '^[1-9][0-9]{0,8}:[1-9][0-9]{0,8}$',
+                'description': 'Inclusive first:last bar, e.g. 1:4'}
+        catalog.extend([
+            tool('rizz_listen', 'Measure the saved mix or a unique post-fader track.',
+                 optional=('range', 'track'), song=saved, range=bars,
+                 track={'type': 'string', 'minLength': 1, 'maxLength': 128}),
+            tool('rizz_critique', 'Compare a saved mix with an installed style from rizz_style.',
+                 optional=('range',), song=saved, range=bars,
+                 style={'type': 'string', 'pattern': '^[a-z0-9][a-z0-9_-]{0,31}$'}),
+        ])
     if live:
         catalog.append(tool('rizz_live_status', 'Read the paired desktop transport snapshot (960 ticks per quarter).'))
     if transport:
@@ -294,6 +309,129 @@ def invoke(command, data=b''):
     return result
 
 
+def review_input(path, limit, deadline, dest=None):
+    """Read only a pinned regular file; check names again after copying."""
+    def checked():
+        if not all(ordinary(p, directory=True) for p in reversed(path.parents)) or not ordinary(path):
+            raise ValueError('unavailable review source')
+        return path.lstat()
+
+    def stamp(info):
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_ino:
+            raise ValueError('not an ordinary file')
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    before = checked()
+    if not 0 < before.st_size <= limit:
+        raise ValueError('invalid review source size')
+    flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+             | getattr(os, 'O_NONBLOCK', 0))
+    digest = hashlib.sha256()
+    with os.fdopen(os.open(path, flags), 'rb') as src:
+        if stamp(os.fstat(src.fileno())) != stamp(before) or stamp(checked()) != stamp(before):
+            raise ValueError('review input changed')
+        remaining = before.st_size
+        while remaining:
+            if time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired('review', TIMEOUT)
+            chunk = src.read(min(remaining, 65536))
+            if not chunk:
+                raise ValueError('short review read')
+            if dest is not None:
+                dest.write(chunk)
+            digest.update(chunk)
+            remaining -= len(chunk)
+        if (src.read(1) or stamp(os.fstat(src.fileno())) != stamp(before)
+                or stamp(checked()) != stamp(before)):
+            raise ValueError('review input changed')
+    return before.st_size, stamp(before), digest.digest()
+
+
+def review(config, name, args):
+    """Private, revision-bound copy for the no-plugin review CLI."""
+    song = workshop_path(config.folder, args['song'], project_name)
+    if song is None or song.suffix.lower() != '.rizz' or not ordinary(song):
+        return failure('invalid_song', 'Choose a regular .rizz from rizz_songs.')
+    options = []
+    if 'range' in args:
+        bars = args['range']
+        if (not isinstance(bars, str) or not re.fullmatch('[1-9][0-9]{0,8}:[1-9][0-9]{0,8}', bars)
+                or int(bars.split(':')[0]) > int(bars.split(':')[1])):
+            return failure('invalid_range', 'Use an inclusive first:last bar range.')
+        options.extend(['--range', bars])
+    if name == 'rizz_critique':
+        style = args['style']
+        if not isinstance(style, str) or not re.fullmatch('[a-z0-9][a-z0-9_-]{0,31}', style):
+            return failure('invalid_style', 'Use an installed ID from rizz_style.')
+        options.extend(['--style', style])
+    if 'track' in args:
+        track = args['track']
+        if (not isinstance(track, str) or not track.isprintable() or not track.strip()
+                or len(track) > 128 or track.startswith('--')):
+            return failure('invalid_track', 'Choose one exact track name.')
+        options.extend(['--track', track])
+
+    deadline = time.monotonic() + TIMEOUT
+    def query(*argv, limit):
+        # Do not send path-bearing diagnostics or arbitrary inspect fields to MCP.
+        with tempfile.TemporaryFile() as output:
+            child = subprocess.run([config.cli, *argv], stdin=subprocess.DEVNULL,
+                                   stdout=output, stderr=subprocess.DEVNULL,
+                                   timeout=max(0, deadline - time.monotonic()))
+            if child.returncode or not 0 < output.tell() <= limit:
+                raise ValueError('review refused')
+            output.seek(0)
+            obj = json.loads(output.read().decode('utf-8'), object_pairs_hook=unique_object)
+        if (not isinstance(obj, dict) or obj.get('ok') is not True
+                or type(obj.get('version')) is not int or obj['version'] != 1):
+            raise ValueError('invalid review receipt')
+        return obj
+
+    try:
+        with tempfile.TemporaryDirectory(prefix='rizz-review-') as folder:
+            copy = Path(folder) / 'snapshot.rizz'
+            with copy.open('xb') as out:
+                sources = [(song, review_input(song, 2 << 20, deadline, out))]
+            inspection = query('inspect', copy, limit=8 << 20)
+            revision = inspection['revision']
+            if (not re.fullmatch('[0-9a-f]{64}', revision) or inspection['read_only']
+                    or inspection['warnings'] or len(inspection['media']) > MAX_ENTRIES):
+                raise ValueError('invalid project')
+            remaining = 96 << 20
+            for row in inspection['media']:
+                rel = row['path_relative']
+                if not isinstance(rel, str):
+                    raise ValueError('no relative media')
+                # Enforce workshop depth including the song's own directory.
+                prefix = args['song'].rpartition('/')[0]
+                source = input_wav(config.folder, prefix + '/' + rel if prefix else rel)
+                if source is None or row['path_absolute'] not in (rel, str(source)):
+                    raise ValueError('nonportable media')
+                target = copy.parent / rel
+                target.parent.mkdir(exist_ok=True)
+                with target.open('xb') as out:
+                    identity = review_input(source, remaining, deadline, out)
+                remaining -= identity[0]
+                sources.append((source, identity))
+            result = query('workshop-report', copy, '--revision', revision, *options, limit=400 << 10)
+            report = result['report']
+            if (result['revision'] != revision or not isinstance(report, dict) or 'frames' in report
+                    or ('findings' if name == 'rizz_critique' else 'summary') not in report):
+                raise ValueError('wrong report')
+            result = dict(ok=True, version=1, revision=revision, report=report)
+            if len(json.dumps(result, separators=(',', ':'))) > 400 << 10:
+                raise ValueError('large report')
+            # Verify the selected project last, including every inactive WAV.
+            for source, identity in reversed(sources):
+                if review_input(source, identity[0], deadline) != identity:
+                    raise ValueError('stale source')
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired('review', TIMEOUT)
+        return result
+    except (KeyError, OSError, TypeError, ValueError, RecursionError):
+        return failure('review_refused', 'Check the saved revision, local media, style and range.')
+
+
 def analyze(config, name):
     path = input_wav(config.folder, name)
     if path is None:
@@ -385,8 +523,14 @@ def execute(config, name, args):
     folder = config.folder
     if not ordinary(folder, directory=True):
         return failure('io', 'Workshop unavailable.')
+    if name in ('rizz_listen', 'rizz_critique'):
+        if not getattr(config, 'allow_review', False):
+            return failure('disabled', 'Saved project review is disabled.')
+        return review(config, name, args)
     if name == 'rizz_songs':
         return list_files(folder, 'songs', project_name)
+    if name == 'rizz_style':
+        return invoke([config.cli, 'style', 'list'])
     if name == 'rizz_wavs':
         return list_files(folder, 'wavs', wav_name)
     if name == 'rizz_analyze':
@@ -463,7 +607,8 @@ class Server:
     def __init__(self, config):
         self.config = config
         config.pair = pairing(config.live_session) if config.live_session else None
-        self.catalog = tools(config.allow_write, bool(config.live_session), config.allow_transport)
+        self.catalog = tools(config.allow_write, bool(config.live_session), config.allow_transport,
+                             getattr(config, 'allow_review', False))
         self.phase = 'new'
 
     def handle(self, request):
@@ -524,7 +669,12 @@ def serve(server):
             except (ValueError, RecursionError):
                 reply = error(-32700, 'Invalid JSON')
         if reply is not None:
-            sys.stdout.buffer.write(json.dumps(reply, separators=(',', ':')).encode('ascii') + b'\n')
+            wire = json.dumps(reply, separators=(',', ':')).encode('ascii') + b'\n'
+            if len(wire) > MAX_LINE:
+                wire = encode(error(-32603, 'Response too large', reply['id'])).encode('utf-8') + b'\n'
+                if len(wire) > MAX_LINE:  # Even the id alone is too large to echo safely.
+                    wire = encode(error(-32603, 'Response too large')).encode('utf-8') + b'\n'
+            sys.stdout.buffer.write(wire)
             sys.stdout.buffer.flush()
 
 
@@ -533,6 +683,7 @@ if __name__ == '__main__':
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--folder', type=Path, required=True)
     parser.add_argument('--allow-write', action='store_true', help='Enable new songs, beat WAVs and project copies')
+    parser.add_argument('--allow-review', action='store_true', help='Enable read-only listening and critique of saved workshop projects')
     parser.add_argument('--live-session', type=Path, help='Read desktop status via this private Agent Link pairing file')
     parser.add_argument('--allow-transport', action='store_true', help='Enable live play, pause, stop and seek requests')
     options = parser.parse_args()

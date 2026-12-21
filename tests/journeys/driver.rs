@@ -10,6 +10,11 @@ use rizz_core::ProjectId;
 use serde_json::Value;
 
 fn target() -> PathBuf {
+    if let Some(dir) = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from)
+        && dir.is_absolute()
+    {
+        return dir;
+    }
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
@@ -31,8 +36,15 @@ pub struct Case {
 
 impl Case {
     pub fn new(name: &str) -> Self {
-        let root = case_root();
-        fs::create_dir_all(&root).unwrap();
+        Self::under(&case_root(), name)
+    }
+
+    fn under(root: &Path, name: &str) -> Self {
+        fs::create_dir_all(root).unwrap();
+        // Imports and the desktop media worker resolve paths before saving.
+        // Start the fixture with that spelling too, even when Cargo supplied
+        // C:/... or a symlink. Keep the document comparisons byte-sensitive.
+        let root = rizz_persist::paths::canonical_path(root).unwrap();
         let dir = root.join(format!("{name} {}", ProjectId::new()));
         fs::create_dir(&dir).unwrap();
         Self { dir }
@@ -48,8 +60,7 @@ impl Case {
         cmd.current_dir(&self.dir)
             .env("APPDATA", self.dir.join("roaming"))
             .env("LOCALAPPDATA", self.dir.join("local"))
-            .env("COMMONPROGRAMFILES", self.dir.join("common"))
-            .env("CLAP_PATH", self.dir.join("plugins"));
+            .env("CLAP_PATH", self.dir.join("unrelated"));
         cmd
     }
 
@@ -65,12 +76,14 @@ impl Case {
     pub fn render(&self, project: &Path, name: &str, block: usize, frames: usize) -> Vec<f32> {
         let out = self.dir.join(name);
         assert!(!out.exists());
-        run(self.cli().arg("render").arg(project).arg(&out).args([
-            "--rate",
-            "48000",
-            "--block",
-            &block.to_string(),
-        ]));
+        run(self
+            .cli()
+            .arg("render")
+            .arg(project)
+            .arg(&out)
+            .arg("--plugin-cache")
+            .arg(self.dir.join("private.json"))
+            .args(["--rate", "48000", "--block", &block.to_string()]));
         let mut wav = hound::WavReader::open(out).unwrap();
         assert_eq!(
             wav.spec(),
@@ -87,6 +100,22 @@ impl Case {
         assert!(samples.iter().any(|s| s.abs() > 0.01), "silent {name}");
         samples
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_windows_root_produces_native_fixture_paths() {
+    let parent = Case::new("path spelling");
+    let mixed = parent.dir.to_str().unwrap().replace('\\', "/");
+    let child = Case::under(Path::new(&mixed), "mixed target");
+    // Path equality on Windows treats both separators as equivalent. The
+    // media path inside the saved Document is a string, so compare spelling.
+    let actual = child.song();
+    let expected = parent
+        .dir
+        .join(child.dir.file_name().unwrap())
+        .join("MySong.rizz");
+    assert_eq!(actual.as_os_str(), expected.as_os_str());
 }
 
 pub fn run(cmd: &mut Command) -> String {

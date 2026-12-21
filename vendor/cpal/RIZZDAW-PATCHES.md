@@ -47,12 +47,20 @@ does not authenticate this path dependency.
   leaked one kernel handle (measured natively: exactly one handle per
   open/close cycle, gone after the fix). `AvRevertMmThreadCharacteristics`
   is the only close path and runs once per thread at teardown, never in the
-  audio callback. Local; upstream candidate.
+  audio callback. This is a backport of upstream cpal `68f6f75` (2026-10-19,
+  "fix(wasapi): revert MMCSS registration when the audio thread exits"),
+  not an upstream candidate.
+- T-212, `src/host/wasapi/stream.rs`: when MMCSS promotion and the
+  `SetThreadPriority` fallback both fail, `boost_current_thread_priority`
+  returns `ErrorKind::RealtimeDenied` with both causes in the message
+  instead of the `BackendError` produced by the generic Windows error
+  conversion. A successful `SetThreadPriority` fallback still returns
+  `Ok(None)`. Local; not upstream.
 - Packaging: omit the crate's `Cargo.lock`; retain Cargo's `.cargo-ok` marker
   (`{"v":1}` without newline); add this register. All remaining 74 files match.
 - MMCSS is an upstream `realtime` feature selected by the workspace; the
-  handle-lifetime correction above is a source delta. No dependency or
-  manifest edits inside the crate.
+  handle-lifetime correction above is a source backport of upstream
+  `68f6f75`. No dependency or manifest edits inside the crate.
 
 See [independent review](../../docs/evidence/T-158-cpal-review.md) for hunk map,
 risks and native acceptance criteria; [drafts](../../docs/upstream/cpal/) target

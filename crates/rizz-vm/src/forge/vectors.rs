@@ -1,0 +1,6509 @@
+//! Paired interaction vectors shared by Forge host adapters.
+//!
+//! These are deterministic, host-neutral scalar, direct-visual and structural
+//! input scenarios. Plugin and Rune can replay the same vectors against their
+//! native input plumbing and compare the canonical result instead of
+//! duplicating expectations. The replay harness in this module uses only
+//! editor drafts: focus routing, native event delivery, document ownership,
+//! undo and publication remain host responsibilities.
+
+use super::browser::{
+    factory_browser_frame, factory_browser_view, factory_session_status,
+    scoped_factory_metadata_query,
+};
+use super::compare::{DraftCompare, DraftComparePhase};
+use super::control::{
+    ControlSection, DiscreteStepAccumulator, Gesture, LogicalPoint, LogicalRect,
+    ROTARY_CONTROL_COMPACT_SIZE, ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE,
+    ROTARY_HOST_BACKED_KEYS, Role, RotaryControlFlowLayout, RotaryControlLayout,
+    RotaryPlayableFlowLayout, ScalarControl, ScalarGestureEnd, ScalarSnapshot, ScalarTransaction,
+    control_section, knob_position_delta, rotary_control_begin, rotary_control_caption,
+    rotary_control_drag, rotary_control_drag_begin, rotary_control_drag_input,
+    rotary_control_flow_layout, rotary_control_reset, rotary_control_step, rotary_control_type,
+    rotary_control_view, rotary_input_modifiers, rotary_playable_flow_layout,
+    rotary_playable_flow_layout_auto,
+};
+use super::editor::SlotEditor;
+use super::embedding::physical_to_logical_points;
+use super::envelope::{
+    EnvelopeAdsrSectionView, EnvelopeAdsrTaper, env1_adsr_view, envelope_adsr_required_height,
+    envelope_adsr_view,
+};
+use super::filter::{
+    FilterResponseSectionView, FilterResponseTaper, filter_response_frame,
+    filter_response_required_height, filter1_response_view,
+};
+use super::keybed::{
+    Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedOwner, KeybedPhysicalKey,
+    KeybedPointerButton, keybed_focus_order_valid, keybed_frame, keybed_hit_geometry_valid,
+    keybed_hit_key, keybed_required_height, keybed_view,
+};
+use super::lfo::{
+    LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView, lfo_section_frame,
+    lfo_section_required_height, lfo_section_view, lfo1_section_view,
+};
+use super::macro_strip::{
+    MACRO_KEYS, MacroStripView, macro_strip_focus_order_valid, macro_strip_hit_geometry_valid,
+    macro_strip_layout, macro_strip_required_height, macro_strip_view,
+};
+use super::oscillator::{
+    OscillatorScalarTaper, OscillatorSectionView, osc1_section_view, oscillator_section_frame,
+    oscillator_section_required_height, oscillator_section_view,
+};
+use super::peak::{PeakIndicatorStatus, PeakIndicatorView};
+use super::performance::{
+    PerformanceMappingKind, PerformanceMappingView, performance_mapping_position,
+    performance_mapping_set_position, performance_mapping_step,
+    performance_mapping_transaction_begin, performance_mapping_transaction_set_position,
+    performance_mapping_type, performance_mapping_view,
+};
+use super::touch::{
+    AUDITION_DEFAULT_KEY, AUDITION_DEFAULT_VELOCITY, AUDITION_HARD_VELOCITY,
+    AUDITION_SOFT_VELOCITY, AuditionHoldToken, AuditionIntent, AuditionTouch, audition_note_name,
+    audition_touch_focus_order_valid, audition_touch_frame, audition_touch_hit_geometry_valid,
+    audition_touch_required_height, audition_touch_view,
+};
+use super::voice::{
+    VoiceSectionView, voice_section_frame, voice_section_required_height, voice_section_view,
+};
+use super::{Draft, Preset, Target, json};
+use rizz_core::{DeviceId, NativeInstrumentSlot, Rgb, Track};
+use serde::Serialize;
+use serde_json::Value;
+
+/// Relative floating-point tolerance for vector normalized positions.
+pub const VECTOR_EPSILON: f64 = 1e-12;
+
+/// Scalar state before the transaction under test begins.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum VectorOpening {
+    /// Start from the canonical empty patch, so the control uses its implicit
+    /// descriptor default and cancellation must restore an absent override.
+    ImplicitDefault,
+    /// Commit one normalized-position opening value before the test gesture.
+    Position(f64),
+    /// Commit one typed opening value before the test gesture.
+    Typed(&'static str),
+}
+
+/// One host-neutral input while a scalar transaction is active.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum ScalarVectorInput {
+    /// Cumulative pointer travel from pointer-down, measured in physical
+    /// pixels before conversion through the host scale. This is not an
+    /// incremental event delta: hosts accumulate physical travel, convert to
+    /// logical points and pass the cumulative position for every update.
+    PointerCumulative {
+        dx: f32,
+        dy: f32,
+        host_scale: Option<f32>,
+        fine: bool,
+    },
+    /// Mouse-wheel detents or fractional detents after the host's canonical
+    /// wheel-unit conversion. Continuous controls consume fractions directly;
+    /// discrete controls replay through `DiscreteStepAccumulator` so sub-detent
+    /// movement survives independent wheel transactions.
+    Wheel { detents: f64, fine: bool },
+    /// Keyboard step count after the host filters focus and reserved chords.
+    Key { steps: f64, fine: bool },
+    /// A host-reserved keyboard chord. The host must swallow it before the
+    /// canonical control sees it, so replay intentionally applies no input.
+    HostReservedKey { steps: f64, fine: bool },
+    /// Direct numeric or exact-choice entry.
+    Type(&'static str),
+    /// Reset to the descriptor default.
+    Reset,
+    /// Host automation/session/preset state replaced the scalar outside the
+    /// active editor transaction. Later transaction input and cancellation
+    /// must not overwrite this newer value.
+    SupersedePosition(f64),
+}
+
+/// How the host ends the active scalar transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum ScalarVectorEnd {
+    Commit,
+    Cancel,
+    /// Focus loss is host-routed cancellation. It uses the same canonical
+    /// transaction restoration as an explicit cancel.
+    FocusLost,
+}
+
+/// Expected terminal result of a vector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum ScalarTerminalExpectation {
+    Commit {
+        changed: bool,
+    },
+    Cancel {
+        restored: bool,
+    },
+    /// A host supersession invalidated the transaction; the terminal operation
+    /// must fail stale validation and leave the newer host value untouched.
+    Superseded,
+}
+
+/// Expected scalar state after replaying the vector.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct ScalarVectorExpectation {
+    pub normalized: f64,
+    /// Whether the canonical patch has an explicit `set` entry for the key.
+    pub explicit: bool,
+    pub terminal: ScalarTerminalExpectation,
+    /// Canonical input error expected before the terminal operation. Hosts
+    /// must reject malformed input without mutating the draft or poisoning
+    /// the still-fresh transaction.
+    pub input_error: Option<&'static str>,
+}
+
+/// One complete scalar vector. Every vector starts with the canonical empty
+/// Forge patch plus its declared opening state, so Plugin and Rune compare the
+/// same wire representation rather than screenshots or host-specific events.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct ScalarInteractionVector {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub key: &'static str,
+    pub opening: VectorOpening,
+    pub inputs: &'static [ScalarVectorInput],
+    pub end: ScalarVectorEnd,
+    pub expect: ScalarVectorExpectation,
+}
+
+use ScalarVectorInput as I;
+
+const POINTER_DPI_100: &[ScalarVectorInput] = &[
+    I::PointerCumulative {
+        dx: 90.,
+        dy: 0.,
+        host_scale: Some(1.),
+        fine: false,
+    },
+    I::PointerCumulative {
+        dx: 45.,
+        dy: 0.,
+        host_scale: Some(1.),
+        fine: false,
+    },
+];
+const POINTER_DPI_125: &[ScalarVectorInput] = &[
+    I::PointerCumulative {
+        dx: 112.5,
+        dy: 0.,
+        host_scale: Some(1.25),
+        fine: false,
+    },
+    I::PointerCumulative {
+        dx: 56.25,
+        dy: 0.,
+        host_scale: Some(1.25),
+        fine: false,
+    },
+];
+const POINTER_DPI_FALLBACK: &[ScalarVectorInput] = &[
+    I::PointerCumulative {
+        dx: 90.,
+        dy: 0.,
+        host_scale: Some(0.),
+        fine: false,
+    },
+    I::PointerCumulative {
+        dx: 45.,
+        dy: 0.,
+        host_scale: Some(0.),
+        fine: false,
+    },
+];
+const POINTER_NONFINITE_OUTPUT: &[ScalarVectorInput] = &[I::PointerCumulative {
+    dx: 100.,
+    dy: 0.,
+    host_scale: Some(f32::MIN_POSITIVE),
+    fine: false,
+}];
+const KEYBOARD: &[ScalarVectorInput] = &[
+    I::Key {
+        steps: 1.,
+        fine: false,
+    },
+    I::Key {
+        steps: 1.,
+        fine: true,
+    },
+    I::HostReservedKey {
+        steps: 3.,
+        fine: false,
+    },
+    I::Key {
+        steps: -1.,
+        fine: false,
+    },
+];
+const WHEEL: &[ScalarVectorInput] = &[
+    I::Wheel {
+        detents: 0.5,
+        fine: false,
+    },
+    I::Wheel {
+        detents: -0.25,
+        fine: false,
+    },
+    I::Wheel {
+        detents: 2.,
+        fine: true,
+    },
+];
+const TYPED: &[ScalarVectorInput] = &[I::Type("0,625")];
+const TYPED_UNIT: &[ScalarVectorInput] = &[I::Type("2 kHz")];
+const TYPED_INTEGER: &[ScalarVectorInput] = &[I::Type("7")];
+const TYPED_INTEGER_RANGE: &[ScalarVectorInput] = &[I::Type("99")];
+const TYPED_CHOICE_RETRY: &[ScalarVectorInput] = &[I::Type("bright"), I::Type("band")];
+const RESET: &[ScalarVectorInput] = &[I::Reset];
+const FOCUS_CANCEL: &[ScalarVectorInput] = &[I::Key {
+    steps: 5.,
+    fine: false,
+}];
+const CANCEL_EXPLICIT: &[ScalarVectorInput] = &[I::Wheel {
+    detents: 2.,
+    fine: false,
+}];
+const SUPERSESSION: &[ScalarVectorInput] = &[
+    I::Key {
+        steps: 1.,
+        fine: false,
+    },
+    I::SupersedePosition(0.7),
+    I::Key {
+        steps: 1.,
+        fine: false,
+    },
+];
+const DISCRETE: &[ScalarVectorInput] = &[
+    I::Key {
+        steps: 1.,
+        fine: true,
+    },
+    I::Key {
+        steps: -2.,
+        fine: false,
+    },
+];
+const DISCRETE_WHEEL: &[ScalarVectorInput] = &[
+    I::Wheel {
+        detents: 0.25,
+        fine: false,
+    },
+    I::Wheel {
+        detents: 0.25,
+        fine: false,
+    },
+    I::Wheel {
+        detents: 0.25,
+        fine: false,
+    },
+    I::Wheel {
+        detents: 0.25,
+        fine: false,
+    },
+];
+const DISCRETE_WHEEL_BOUNDARY: &[ScalarVectorInput] = &[
+    I::Wheel {
+        detents: 0.75,
+        fine: false,
+    },
+    I::Wheel {
+        detents: -1.,
+        fine: false,
+    },
+];
+
+/// Canonical scalar vectors consumed by both Plugin and Rune test harnesses.
+pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
+    &[
+        ScalarInteractionVector {
+            id: "scalar-pointer-dpi-100",
+            title: "cumulative logical knob drag at 100% scale",
+            key: "osc1.pos",
+            opening: VectorOpening::Position(0.25),
+            inputs: POINTER_DPI_100,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 0.5,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-pointer-dpi-125",
+            title: "same logical knob travel through 125% physical pixels",
+            key: "osc1.pos",
+            opening: VectorOpening::Position(0.25),
+            inputs: POINTER_DPI_125,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 0.5,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-pointer-dpi-fallback",
+            title: "same knob travel when malformed host scale falls back to one",
+            key: "osc1.pos",
+            opening: VectorOpening::Position(0.25),
+            inputs: POINTER_DPI_FALLBACK,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 0.5,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-pointer-rejects-nonfinite-dpi-output",
+            title: "overflowing DPI conversion is rejected without editing or poisoning the transaction",
+            key: "osc1.pos",
+            opening: VectorOpening::Position(0.25),
+            inputs: POINTER_NONFINITE_OUTPUT,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 0.25,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: false },
+                input_error: Some("Non-finite vector pointer"),
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-keyboard-fine-and-reserved",
+            title: "keyboard coarse and fine steps while host-reserved chords do not edit",
+            key: "osc1.pos",
+            opening: VectorOpening::Typed("0.5"),
+            inputs: KEYBOARD,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 0.501,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-wheel-fractional-fine",
+            title: "fractional wheel detents and fine movement",
+            key: "osc1.pos",
+            opening: VectorOpening::Position(0.25),
+            inputs: WHEEL,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 0.2545,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-typed-decimal-comma",
+            title: "typed exact decimal-comma value",
+            key: "osc1.pos",
+            opening: VectorOpening::ImplicitDefault,
+            inputs: TYPED,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 0.625,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-typed-unit-scaled",
+            title: "typed exact value with a scaled physical unit",
+            key: "filter1.cutoff",
+            opening: VectorOpening::ImplicitDefault,
+            inputs: TYPED_UNIT,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 2. / 3.,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-typed-integer",
+            title: "typed exact integer item",
+            key: "osc1.unison",
+            opening: VectorOpening::ImplicitDefault,
+            inputs: TYPED_INTEGER,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 6. / 15.,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-typed-integer-out-of-range",
+            title: "out-of-range typed integer is rejected without mutation",
+            key: "osc1.unison",
+            opening: VectorOpening::ImplicitDefault,
+            inputs: TYPED_INTEGER_RANGE,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 0.,
+                explicit: false,
+                terminal: ScalarTerminalExpectation::Commit { changed: false },
+                input_error: Some("Outside control range"),
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-typed-choice-retry",
+            title: "invalid typed choice is rejected and a corrected choice still commits",
+            key: "filter1.mode",
+            opening: VectorOpening::ImplicitDefault,
+            inputs: TYPED_CHOICE_RETRY,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 2. / 8.,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: Some("Choose a listed value"),
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-reset-explicit",
+            title: "reset an explicit continuous value",
+            key: "osc1.pos",
+            opening: VectorOpening::Position(0.625),
+            inputs: RESET,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 0.,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-focus-cancel-implicit",
+            title: "focus-loss cancellation restores absent override representation",
+            key: "osc1.pos",
+            opening: VectorOpening::ImplicitDefault,
+            inputs: FOCUS_CANCEL,
+            end: ScalarVectorEnd::FocusLost,
+            expect: ScalarVectorExpectation {
+                normalized: 0.,
+                explicit: false,
+                terminal: ScalarTerminalExpectation::Cancel { restored: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-cancel-explicit",
+            title: "explicit cancellation restores the opening wire representation",
+            key: "osc1.pos",
+            opening: VectorOpening::Typed("0.625"),
+            inputs: CANCEL_EXPLICIT,
+            end: ScalarVectorEnd::Cancel,
+            expect: ScalarVectorExpectation {
+                normalized: 0.625,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Cancel { restored: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-host-supersession-wins",
+            title: "newer host scalar state wins over a stale edit and cancellation",
+            key: "osc1.pos",
+            opening: VectorOpening::Position(0.25),
+            inputs: SUPERSESSION,
+            end: ScalarVectorEnd::Cancel,
+            expect: ScalarVectorExpectation {
+                normalized: 0.7,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Superseded,
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-discrete-fine-step",
+            title: "fine mode still moves a discrete control one whole item",
+            key: "osc1.unison",
+            opening: VectorOpening::Typed("4"),
+            inputs: DISCRETE,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 2. / 15.,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-discrete-wheel-accumulates",
+            title: "fractional wheel detents accumulate across discrete control items",
+            key: "osc1.unison",
+            opening: VectorOpening::Typed("4"),
+            inputs: DISCRETE_WHEEL,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 4. / 15.,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-discrete-wheel-boundary",
+            title: "outward fractional wheel input at a bound does not swallow reverse movement",
+            key: "osc1.unison",
+            opening: VectorOpening::Typed("16"),
+            inputs: DISCRETE_WHEEL_BOUNDARY,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 14. / 15.,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+    ]
+}
+
+/// Result of replaying one scalar vector through canonical draft semantics.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ScalarVectorReport {
+    pub vector_id: &'static str,
+    pub key: &'static str,
+    pub wire: Option<Value>,
+    pub normalized: Option<f64>,
+    pub explicit: bool,
+    /// Canonical physical/exact value text after opening setup and after the
+    /// terminal operation. Consumers derive editable value announcements from
+    /// these strings instead of formatting duplicate units or choice labels.
+    pub readout_before: String,
+    pub readout_after: String,
+    pub end: Option<ScalarGestureEnd>,
+    pub errors: Vec<String>,
+}
+
+fn apply_opening(draft: &mut Draft, key: &str, opening: VectorOpening) -> Result<(), String> {
+    let gesture = match opening {
+        VectorOpening::ImplicitDefault => return Ok(()),
+        VectorOpening::Position(x) => Gesture::SetPosition(x),
+        VectorOpening::Typed(text) => Gesture::Type(text.into()),
+    };
+    let control = ScalarControl::bind(draft, key).ok_or("Missing vector control")?;
+    control.apply(draft, gesture)?;
+    Ok(())
+}
+
+fn pointer_gesture(
+    tx: &ScalarTransaction,
+    dx: f32,
+    dy: f32,
+    host_scale: Option<f32>,
+    fine: bool,
+) -> Result<Gesture, String> {
+    let logical_dx =
+        physical_to_logical_points(dx, host_scale).ok_or("Non-finite vector pointer dx")?;
+    let logical_dy =
+        physical_to_logical_points(dy, host_scale).ok_or("Non-finite vector pointer dy")?;
+    let delta = knob_position_delta(logical_dx, logical_dy, fine)
+        .ok_or("Non-finite vector pointer delta")?;
+    Ok(Gesture::SetPosition(
+        (tx.baseline_normalized() + delta).clamp(0., 1.),
+    ))
+}
+
+/// Replay a vector against a fresh canonical empty patch. The report is data;
+/// use [`validate_scalar_vector`] for the paired pass/fail comparison.
+pub fn replay_scalar_vector(
+    vector: &ScalarInteractionVector,
+    target: Target,
+) -> Result<ScalarVectorReport, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    apply_opening(&mut draft, vector.key, vector.opening)?;
+    let readout_before = ScalarControl::bind(&draft, vector.key)
+        .ok_or("Missing vector control")?
+        .readout();
+    let mut tx = ScalarTransaction::begin(&draft, vector.key).ok_or("Missing vector control")?;
+    let mut discrete_wheel = DiscreteStepAccumulator::default();
+    let mut errors = Vec::new();
+    fn record(errors: &mut Vec<String>, result: Result<bool, String>) {
+        if let Err(error) = result {
+            errors.push(error);
+        }
+    }
+
+    for input in vector.inputs {
+        match *input {
+            I::PointerCumulative {
+                dx,
+                dy,
+                host_scale,
+                fine,
+            } => match pointer_gesture(&tx, dx, dy, host_scale, fine) {
+                Ok(gesture) => record(&mut errors, tx.change(&mut draft, gesture)),
+                Err(error) => errors.push(error),
+            },
+            I::Wheel { detents, fine } => {
+                let discrete = !matches!(tx.control().role(), Role::Slider);
+                let units = if discrete {
+                    match discrete_wheel.push(tx.control(), detents) {
+                        Ok(units) => units,
+                        Err(error) => {
+                            errors.push(error);
+                            0.
+                        }
+                    }
+                } else {
+                    detents
+                };
+                if units != 0. {
+                    let gesture = tx.control().step_gesture(units, fine);
+                    record(&mut errors, tx.change(&mut draft, gesture));
+                }
+            }
+            I::Key { steps, fine } => {
+                let gesture = tx.control().step_gesture(steps, fine);
+                record(&mut errors, tx.change(&mut draft, gesture));
+            }
+            I::HostReservedKey { .. } => {}
+            I::Type(text) => record(
+                &mut errors,
+                tx.change(&mut draft, Gesture::Type(text.into())),
+            ),
+            I::Reset => record(&mut errors, tx.change(&mut draft, Gesture::Reset)),
+            I::SupersedePosition(position) => {
+                let control =
+                    ScalarControl::bind(&draft, vector.key).ok_or("Missing vector control")?;
+                record(
+                    &mut errors,
+                    control.apply(&mut draft, Gesture::SetPosition(position)),
+                );
+            }
+        }
+    }
+
+    let end = match vector.end {
+        ScalarVectorEnd::Commit => tx.commit(&mut draft),
+        ScalarVectorEnd::Cancel | ScalarVectorEnd::FocusLost => tx.cancel(&mut draft),
+    };
+    let end = match end {
+        Ok(end) => Some(end),
+        Err(error) => {
+            errors.push(error);
+            None
+        }
+    };
+
+    let wire = draft.patch()["set"].get(vector.key).cloned();
+    let explicit = wire.is_some();
+    let normalized = ScalarControl::bind(&draft, vector.key).map(|control| control.normalized());
+    let readout_after = ScalarControl::bind(&draft, vector.key)
+        .ok_or("Missing vector control")?
+        .readout();
+    Ok(ScalarVectorReport {
+        vector_id: vector.id,
+        key: vector.key,
+        wire,
+        normalized,
+        explicit,
+        readout_before,
+        readout_after,
+        end,
+        errors,
+    })
+}
+
+/// Replay and compare one vector with its canonical expectation.
+pub fn validate_scalar_vector(
+    vector: &ScalarInteractionVector,
+    target: Target,
+) -> Result<ScalarVectorReport, String> {
+    let report = replay_scalar_vector(vector, target)?;
+    let close = report
+        .normalized
+        .is_some_and(|x| (x - vector.expect.normalized).abs() <= VECTOR_EPSILON);
+    if !close {
+        return Err(format!(
+            "{} normalized mismatch: got {:?}, expected {}",
+            vector.id, report.normalized, vector.expect.normalized
+        ));
+    }
+    if report.explicit != vector.expect.explicit {
+        return Err(format!(
+            "{} representation mismatch: explicit={}, expected {}",
+            vector.id, report.explicit, vector.expect.explicit
+        ));
+    }
+    let terminal_matches = match (vector.expect.terminal, report.end) {
+        (
+            ScalarTerminalExpectation::Commit { changed },
+            Some(ScalarGestureEnd::Commit { changed: actual }),
+        ) => changed == actual,
+        (
+            ScalarTerminalExpectation::Cancel { restored },
+            Some(ScalarGestureEnd::Cancel { restored: actual }),
+        ) => restored == actual,
+        (ScalarTerminalExpectation::Superseded, None) => report
+            .errors
+            .iter()
+            .any(|error| error.contains("Stale Forge scalar")),
+        _ => false,
+    };
+    if !terminal_matches {
+        return Err(format!(
+            "{} terminal mismatch: got {:?}, errors {:?}, expected {:?}",
+            vector.id, report.end, report.errors, vector.expect.terminal
+        ));
+    }
+    match vector.expect.input_error {
+        Some(expected) if !report.errors.iter().any(|error| error.contains(expected)) => {
+            return Err(format!(
+                "{} missing expected input error {expected:?}: {:?}",
+                vector.id, report.errors
+            ));
+        }
+        None if vector.expect.terminal != ScalarTerminalExpectation::Superseded
+            && !report.errors.is_empty() =>
+        {
+            return Err(format!(
+                "{} unexpected input errors: {:?}",
+                vector.id, report.errors
+            ));
+        }
+        _ => {}
+    }
+    Ok(report)
+}
+
+// ---------- Production rotary-control reference vectors ----------
+
+fn rotary_typed_entry(key: &str) -> Option<&'static str> {
+    match key {
+        "filter1.cutoff" | "filter2.cutoff" => Some("1.25 kHz"),
+        "osc1.pos" | "osc2.pos" => Some("0.625"),
+        "osc1.level" => Some("0.75"),
+        "osc2.level" => Some("0.5"),
+        "glide.time" => Some("250 ms"),
+        "macro1" => Some("0.75"),
+        "env1.decay" => Some("0.5"),
+        "env1.attack_curve" => Some("25"),
+        "lfo1.rate" => Some("2.5"),
+        "lfo1.phase" => Some("90"),
+        "lfo1.step.1.value" => Some("0.25"),
+        _ => None,
+    }
+}
+
+/// Deterministic logical layout evidence for one size variant.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryControlGeometryVector {
+    pub size_name: &'static str,
+    pub bounds: LogicalRect,
+    pub layout: RotaryControlLayout,
+}
+
+/// Canonical metadata and terminal readouts for one production rotary control.
+/// The interaction scenarios are intentionally terminal-value evidence rather
+/// than platform event replays: native routing remains consumer-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryControlVector {
+    pub key: &'static str,
+    pub caption: &'static str,
+    pub default_readout: String,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
+    pub numeric_step: f64,
+    pub typed_input: &'static str,
+    pub compact: RotaryControlGeometryVector,
+    pub minimum: RotaryControlGeometryVector,
+    pub expanded: RotaryControlGeometryVector,
+    pub keyboard_direction: f64,
+    pub keyboard_changed: bool,
+    pub keyboard_readout: String,
+    pub drag_direction_logical_points: f32,
+    pub drag_changed: bool,
+    pub drag_readout: String,
+    pub typed_changed: bool,
+    pub typed_readout: String,
+    pub cancel_restored: bool,
+    pub cancel_readout: String,
+    pub supersede_rejected: bool,
+    pub superseded_readout: String,
+}
+
+/// Matrix-depth rotary evidence for the virtual implicit route representation.
+/// This is the one continuous control whose opening canonical value can exist
+/// without an explicit `set` entry, so cancellation representation matters to
+/// every consumer rather than only to the reference harness.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryMatrixDepthVector {
+    pub key: &'static str,
+    pub caption: &'static str,
+    pub opening_route_depth: f64,
+    pub typed_input: &'static str,
+    pub typed_changed: bool,
+    pub explicit_representation_while_typed: bool,
+    pub cancel_restored: bool,
+    pub implicit_representation_restored: bool,
+    pub restored_depth: f64,
+    pub restored_readout: String,
+}
+
+/// Seven independent overlapping transactions over the same canonical draft.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotarySimultaneousGestureVector {
+    pub keys: Vec<&'static str>,
+    pub committed_changed: Vec<bool>,
+    pub final_readouts: Vec<String>,
+}
+
+/// Same-key transactions in two independent editor instances.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryIndependentGestureVector {
+    pub key: &'static str,
+    pub first_normalized: f64,
+    pub second_normalized: f64,
+    pub both_committed_changed: bool,
+}
+
+/// Responsive row-major compact/expanded flow evidence at representative
+/// logical widths. `compact_too_narrow` intentionally exceeds its 50pt input
+/// width; hosts scroll instead of shrinking below the hit-target minimum.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryFlowVector {
+    pub compact_wide: RotaryControlFlowLayout,
+    pub compact_narrow: RotaryControlFlowLayout,
+    pub compact_too_narrow: RotaryControlFlowLayout,
+    pub expanded_wide: RotaryControlFlowLayout,
+    pub playable_compact_narrow: RotaryPlayableFlowLayout,
+    pub playable_expanded_wide: RotaryPlayableFlowLayout,
+    pub playable_auto_compact_short: RotaryPlayableFlowLayout,
+    pub playable_auto_expanded_wide: RotaryPlayableFlowLayout,
+}
+
+/// Dynamic fine/host-reserved drag continuity evidence. Positions are exact
+/// normalized terminal states after each input boundary; the validation fails
+/// if toggling Shift or resuming after reserved modifier noise applies skipped
+/// travel retroactively.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryDragContinuityVector {
+    pub key: &'static str,
+    pub coarse_after_first_move: f64,
+    pub shift_press_position: f64,
+    pub fine_after_continued_move: f64,
+    pub reserved_noise_position: f64,
+    pub unreserved_resume_position: f64,
+    pub coarse_after_final_move: f64,
+    pub cancel_restored: bool,
+    pub restored_position: f64,
+}
+
+/// Canonical rotary modifier classification evidence. Hosts map their native
+/// bits onto the booleans and must preserve this split.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryModifierVector {
+    pub unmodified: super::control::RotaryInputModifiers,
+    pub shift: super::control::RotaryInputModifiers,
+    pub control: super::control::RotaryInputModifiers,
+    pub alternate: super::control::RotaryInputModifiers,
+    pub command: super::control::RotaryInputModifiers,
+}
+
+/// Machine-readable production rotary-control evidence shared by consumers.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryVectorReport {
+    pub host_backed_keys: Vec<&'static str>,
+    pub controls: Vec<RotaryControlVector>,
+    /// Additional representative continuous coverage beyond the seven host-
+    /// backed playable keys. This is evidence for the generalized production
+    /// rotary family; it is not a list of host automation parameters.
+    pub extended_reference_controls: Vec<RotaryControlVector>,
+    pub matrix_depth_cancellation: RotaryMatrixDepthVector,
+    pub modifiers: RotaryModifierVector,
+    pub drag_continuity: RotaryDragContinuityVector,
+    pub simultaneous: RotarySimultaneousGestureVector,
+    pub independent_instances: RotaryIndependentGestureVector,
+    pub flow: RotaryFlowVector,
+}
+
+const ROTARY_EXTENDED_REFERENCE_KEYS: &[&str] = &[
+    "macro1",
+    "env1.decay",
+    "env1.attack_curve",
+    "lfo1.rate",
+    "lfo1.phase",
+    "lfo1.step.1.value",
+];
+
+fn fresh_vector_draft(target: Target) -> Result<Draft, String> {
+    Draft::new(target, json!({"version":1,"set":{}}))
+}
+
+fn rotary_readout(draft: &Draft, key: &str) -> Result<String, String> {
+    ScalarControl::bind(draft, key)
+        .ok_or_else(|| format!("missing rotary vector control {key}"))
+        .map(|control| control.readout())
+}
+
+fn rotary_commit_readout(
+    target: Target,
+    key: &'static str,
+    mutate: impl FnOnce(&mut ScalarTransaction, &mut Draft) -> Result<bool, String>,
+) -> Result<(bool, String), String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let mut transaction = rotary_control_begin(&draft, key)
+        .ok_or_else(|| format!("missing rotary transaction {key}"))?;
+    mutate(&mut transaction, &mut draft)?;
+    let changed = matches!(
+        transaction.commit(&mut draft)?,
+        ScalarGestureEnd::Commit { changed: true }
+    );
+    Ok((changed, rotary_readout(&draft, key)?))
+}
+
+fn rotary_geometry_vector(
+    size_name: &'static str,
+    size: super::embedding::LogicalSize,
+    snapshot: &ScalarSnapshot,
+) -> Result<RotaryControlGeometryVector, String> {
+    let bounds = LogicalRect::new(0., 0., size.width, size.height);
+    let view = rotary_control_view(
+        bounds,
+        snapshot,
+        false,
+        super::control::ScalarGestureVisualState::Idle,
+    )?;
+    Ok(RotaryControlGeometryVector {
+        size_name,
+        bounds,
+        layout: view.layout,
+    })
+}
+
+fn validate_one_rotary_control(
+    target: Target,
+    key: &'static str,
+) -> Result<RotaryControlVector, String> {
+    let draft = fresh_vector_draft(target)?;
+    let snapshot = ScalarSnapshot::bind(&draft, key)
+        .ok_or_else(|| format!("missing rotary snapshot {key}"))?;
+    let caption = rotary_control_caption(key)
+        .ok_or_else(|| format!("missing canonical rotary caption {key}"))?;
+    let compact = rotary_geometry_vector("compact", ROTARY_CONTROL_COMPACT_SIZE, &snapshot)?;
+    let minimum = rotary_geometry_vector("minimum", ROTARY_CONTROL_MINIMUM_SIZE, &snapshot)?;
+    let expanded = rotary_geometry_vector("expanded", ROTARY_CONTROL_EXPANDED_SIZE, &snapshot)?;
+    let view = rotary_control_view(
+        compact.bounds,
+        &snapshot,
+        true,
+        super::control::ScalarGestureVisualState::Idle,
+    )?;
+    if view.text.caption != caption
+        || !view.accessibility.label.starts_with(caption)
+        || !view.accessibility.numeric_step.is_finite()
+        || view.accessibility.numeric_step <= 0.
+        || view.paint.focus_rect.is_none()
+    {
+        return Err(format!("invalid canonical rotary metadata for {key}"));
+    }
+    if !super::control::rotary_control_hit(&compact.layout, compact.layout.center) {
+        return Err(format!("rotary center misses its hit region for {key}"));
+    }
+
+    let initial = ScalarControl::bind(&draft, key)
+        .ok_or_else(|| format!("missing rotary control {key}"))?
+        .normalized();
+    let step_direction = if initial > 0.5 { -1. } else { 1. };
+    let drag_direction = if initial > 0.5 { -36. } else { 36. };
+    let (keyboard_changed, keyboard_readout) =
+        rotary_commit_readout(target, key, |transaction, draft| {
+            rotary_control_step(transaction, draft, step_direction, false)
+        })?;
+    let (drag_changed, drag_readout) = rotary_commit_readout(target, key, |transaction, draft| {
+        rotary_control_drag(transaction, draft, drag_direction, 0., false)
+    })?;
+    let typed_input = rotary_typed_entry(key)
+        .ok_or_else(|| format!("missing canonical rotary typed entry {key}"))?;
+    let (typed_changed, typed_readout) =
+        rotary_commit_readout(target, key, |transaction, draft| {
+            rotary_control_type(transaction, draft, typed_input)
+        })?;
+    if !keyboard_changed || !drag_changed || !typed_changed {
+        return Err(format!("rotary interaction did not mutate {key}"));
+    }
+
+    let mut cancel_draft = fresh_vector_draft(target)?;
+    let cancel_before = rotary_readout(&cancel_draft, key)?;
+    let mut cancel_transaction = rotary_control_begin(&cancel_draft, key)
+        .ok_or_else(|| format!("missing rotary transaction {key}"))?;
+    rotary_control_drag(
+        &mut cancel_transaction,
+        &mut cancel_draft,
+        drag_direction,
+        0.,
+        false,
+    )?;
+    let cancel_end = cancel_transaction.cancel(&mut cancel_draft)?;
+    let cancel_readout = rotary_readout(&cancel_draft, key)?;
+    let cancel_restored = matches!(cancel_end, ScalarGestureEnd::Cancel { restored: true })
+        && cancel_readout == cancel_before
+        && cancel_draft.patch()["set"].get(key).is_none();
+    if !cancel_restored {
+        return Err(format!("rotary cancellation did not restore {key}"));
+    }
+
+    let mut superseded_draft = fresh_vector_draft(target)?;
+    let mut superseded_transaction = rotary_control_begin(&superseded_draft, key)
+        .ok_or_else(|| format!("missing rotary transaction {key}"))?;
+    rotary_control_step(
+        &mut superseded_transaction,
+        &mut superseded_draft,
+        step_direction,
+        false,
+    )?;
+    let external_position = if initial < 0.65 { 0.7 } else { 0.3 };
+    ScalarControl::bind(&superseded_draft, key)
+        .ok_or_else(|| format!("missing rotary control {key}"))?
+        .apply(
+            &mut superseded_draft,
+            Gesture::SetPosition(external_position),
+        )?;
+    let stale_input = rotary_control_step(
+        &mut superseded_transaction,
+        &mut superseded_draft,
+        step_direction,
+        false,
+    )
+    .is_err();
+    let stale_commit = superseded_transaction
+        .commit(&mut superseded_draft)
+        .is_err();
+    let superseded_readout = rotary_readout(&superseded_draft, key)?;
+    let supersede_rejected = stale_input && stale_commit;
+    if !supersede_rejected {
+        return Err(format!(
+            "superseded rotary transaction was not rejected for {key}"
+        ));
+    }
+
+    Ok(RotaryControlVector {
+        key,
+        caption,
+        default_readout: rotary_readout(&draft, key)?,
+        accessibility_label: view.accessibility.label,
+        accessibility_help: view.accessibility.help,
+        numeric_step: view.accessibility.numeric_step,
+        typed_input,
+        compact,
+        minimum,
+        expanded,
+        keyboard_direction: step_direction,
+        keyboard_changed,
+        keyboard_readout,
+        drag_direction_logical_points: drag_direction,
+        drag_changed,
+        drag_readout,
+        typed_changed,
+        typed_readout,
+        cancel_restored,
+        cancel_readout,
+        supersede_rejected,
+        superseded_readout,
+    })
+}
+
+fn validate_matrix_depth_rotary_cancellation(
+    target: Target,
+) -> Result<RotaryMatrixDepthVector, String> {
+    let key = "matrix.1.depth";
+    let opening_route_depth = 0.32;
+    let mut draft = Draft::new(
+        target,
+        json!({
+            "version":1,
+            "set":{},
+            "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":opening_route_depth}],
+        }),
+    )?;
+    if draft.patch()["set"].get(key).is_some() {
+        return Err("matrix depth vector unexpectedly starts explicit".into());
+    }
+    let mut transaction =
+        rotary_control_begin(&draft, key).ok_or("missing matrix depth rotary transaction")?;
+    let typed_input = "-0.25";
+    let typed_changed = rotary_control_type(&mut transaction, &mut draft, typed_input)?;
+    let explicit_representation_while_typed = draft.patch()["set"].get(key).is_some();
+    let end = transaction.cancel(&mut draft)?;
+    let cancel_restored = matches!(end, ScalarGestureEnd::Cancel { restored: true });
+    let implicit_representation_restored = draft.patch()["set"].get(key).is_none();
+    let restored_depth = draft
+        .plain(key)
+        .ok_or("missing restored matrix depth value")?;
+    if !typed_changed
+        || !explicit_representation_while_typed
+        || !cancel_restored
+        || !implicit_representation_restored
+        || (restored_depth - opening_route_depth).abs() > VECTOR_EPSILON
+    {
+        return Err("matrix depth cancellation representation mismatch".into());
+    }
+    Ok(RotaryMatrixDepthVector {
+        key,
+        caption: rotary_control_caption(key).ok_or("missing matrix depth caption")?,
+        opening_route_depth,
+        typed_input,
+        typed_changed,
+        explicit_representation_while_typed,
+        cancel_restored,
+        implicit_representation_restored,
+        restored_depth,
+        restored_readout: rotary_readout(&draft, key)?,
+    })
+}
+
+fn validate_simultaneous_rotary_gestures(
+    target: Target,
+) -> Result<RotarySimultaneousGestureVector, String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let mut transactions = ROTARY_HOST_BACKED_KEYS
+        .iter()
+        .map(|key| {
+            rotary_control_begin(&draft, key)
+                .ok_or_else(|| format!("missing simultaneous rotary transaction {key}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for (index, transaction) in transactions.iter_mut().enumerate() {
+        let key = transaction.control().key();
+        let initial = transaction.control().normalized();
+        let direction = if initial > 0.5 { -1. } else { 1. };
+        rotary_control_drag(
+            transaction,
+            &mut draft,
+            direction * (18. + index as f32),
+            0.,
+            false,
+        )
+        .map_err(|error| format!("simultaneous rotary drag {key}: {error}"))?;
+    }
+    let mut committed_changed = Vec::new();
+    let mut final_readouts = Vec::new();
+    for transaction in transactions.into_iter().rev() {
+        let key = transaction.control().key();
+        let end = transaction
+            .commit(&mut draft)
+            .map_err(|error| format!("simultaneous rotary commit {key}: {error}"))?;
+        committed_changed.push(matches!(end, ScalarGestureEnd::Commit { changed: true }));
+        final_readouts.push(rotary_readout(&draft, key)?);
+    }
+    committed_changed.reverse();
+    final_readouts.reverse();
+    if committed_changed.iter().any(|changed| !changed) {
+        return Err("simultaneous rotary vector contained a no-op commit".into());
+    }
+    Ok(RotarySimultaneousGestureVector {
+        keys: ROTARY_HOST_BACKED_KEYS.to_vec(),
+        committed_changed,
+        final_readouts,
+    })
+}
+
+fn validate_independent_rotary_instances(
+    target: Target,
+) -> Result<RotaryIndependentGestureVector, String> {
+    let key = "osc1.pos";
+    let mut first_draft = fresh_vector_draft(target)?;
+    let mut second_draft = fresh_vector_draft(target)?;
+    let mut first = rotary_control_begin(&first_draft, key)
+        .ok_or("missing first independent rotary transaction")?;
+    let mut second = rotary_control_begin(&second_draft, key)
+        .ok_or("missing second independent rotary transaction")?;
+    rotary_control_drag(&mut first, &mut first_draft, 36., 0., false)?;
+    rotary_control_drag(&mut second, &mut second_draft, 54., 0., false)?;
+    let first_changed = matches!(
+        first.commit(&mut first_draft)?,
+        ScalarGestureEnd::Commit { changed: true }
+    );
+    let second_changed = matches!(
+        second.commit(&mut second_draft)?,
+        ScalarGestureEnd::Commit { changed: true }
+    );
+    let first_normalized = ScalarControl::bind(&first_draft, key)
+        .ok_or("missing first independent rotary control")?
+        .normalized();
+    let second_normalized = ScalarControl::bind(&second_draft, key)
+        .ok_or("missing second independent rotary control")?
+        .normalized();
+    if !first_changed
+        || !second_changed
+        || (first_normalized - second_normalized).abs() <= VECTOR_EPSILON
+    {
+        return Err(format!(
+            "independent rotary instances interfered: first_changed={first_changed}, second_changed={second_changed}, first={first_normalized}, second={second_normalized}"
+        ));
+    }
+    Ok(RotaryIndependentGestureVector {
+        key,
+        first_normalized,
+        second_normalized,
+        both_committed_changed: first_changed && second_changed,
+    })
+}
+
+fn validate_rotary_flow() -> Result<RotaryFlowVector, String> {
+    let flow = RotaryFlowVector {
+        compact_wide: rotary_control_flow_layout(1280., 7, true)?,
+        compact_narrow: rotary_control_flow_layout(300., 7, true)?,
+        compact_too_narrow: rotary_control_flow_layout(50., 7, true)?,
+        expanded_wide: rotary_control_flow_layout(1280., 7, false)?,
+        playable_compact_narrow: rotary_playable_flow_layout(300., true)?,
+        playable_expanded_wide: rotary_playable_flow_layout(1280., false)?,
+        playable_auto_compact_short: rotary_playable_flow_layout_auto(600., 110.)?,
+        playable_auto_expanded_wide: rotary_playable_flow_layout_auto(600., 448.)?,
+    };
+    if flow.compact_wide.columns != 7
+        || flow.compact_wide.rows != 1
+        || flow.compact_wide.required_width != 468.
+        || flow.compact_narrow.columns != 4
+        || flow.compact_narrow.rows != 2
+        || flow.compact_too_narrow.columns != 1
+        || flow.compact_too_narrow.required_width <= 50.
+        || flow.expanded_wide.columns != 7
+        || flow.expanded_wide.required_width != 580.
+        || flow.playable_compact_narrow.required_height != 220.
+        || flow.playable_compact_narrow.controls[4].bounds.y != 114.
+        || flow.playable_compact_narrow.controls[0].section_caption != "Filter 1"
+        || flow.playable_expanded_wide.required_height != 122.
+        || flow.playable_expanded_wide.controls[6].section_caption != "Voice"
+        || !flow.playable_auto_compact_short.flow.compact
+        || flow.playable_auto_expanded_wide.flow.compact
+        || flow.playable_auto_expanded_wide.flow.rows != 1
+    {
+        return Err("rotary flow layout mismatch".into());
+    }
+    Ok(flow)
+}
+
+fn validate_rotary_drag_continuity(target: Target) -> Result<RotaryDragContinuityVector, String> {
+    let key = "osc1.pos";
+    let mut draft = fresh_vector_draft(target)?;
+    let mut transaction =
+        rotary_control_begin(&draft, key).ok_or("missing rotary drag continuity transaction")?;
+    let plain = rotary_input_modifiers(false, false, false, false);
+    let fine = rotary_input_modifiers(true, false, false, false);
+    let reserved = rotary_input_modifiers(false, true, false, false);
+    let mut drag = rotary_control_drag_begin(&transaction, plain);
+    let position = |draft: &Draft| {
+        ScalarControl::bind(draft, key)
+            .map(|control| control.normalized())
+            .ok_or_else(|| format!("missing rotary drag continuity control {key}"))
+    };
+
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 18., 0., plain)?;
+    let coarse_first = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 18., 0., fine)?;
+    let shift_press = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 36., 0., fine)?;
+    let fine_move = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 72., 0., reserved)?;
+    let reserved_noise = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 72., 0., plain)?;
+    let resume = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 90., 0., plain)?;
+    let final_move = position(&draft)?;
+    let cancel = transaction.cancel(&mut draft)?;
+    let restored = position(&draft)?;
+    let expected = [0.1, 0.1, 0.11, 0.11, 0.11, 0.21000000000000002, 0.];
+    let actual = [
+        coarse_first,
+        shift_press,
+        fine_move,
+        reserved_noise,
+        resume,
+        final_move,
+        restored,
+    ];
+    if actual
+        .iter()
+        .zip(expected)
+        .any(|(actual, expected)| (*actual - expected).abs() > VECTOR_EPSILON)
+        || cancel != (ScalarGestureEnd::Cancel { restored: true })
+    {
+        return Err(format!(
+            "rotary drag continuity mismatch: {actual:?}, cancel {cancel:?}"
+        ));
+    }
+    Ok(RotaryDragContinuityVector {
+        key,
+        coarse_after_first_move: coarse_first,
+        shift_press_position: shift_press,
+        fine_after_continued_move: fine_move,
+        reserved_noise_position: reserved_noise,
+        unreserved_resume_position: resume,
+        coarse_after_final_move: final_move,
+        cancel_restored: true,
+        restored_position: restored,
+    })
+}
+
+fn validate_rotary_modifiers() -> Result<RotaryModifierVector, String> {
+    let vector = RotaryModifierVector {
+        unmodified: rotary_input_modifiers(false, false, false, false),
+        shift: rotary_input_modifiers(true, false, false, false),
+        control: rotary_input_modifiers(false, true, false, false),
+        alternate: rotary_input_modifiers(false, false, true, false),
+        command: rotary_input_modifiers(false, false, false, true),
+    };
+    if vector.unmodified.fine
+        || vector.unmodified.host_reserved
+        || !vector.shift.fine
+        || vector.shift.host_reserved
+        || !vector.control.host_reserved
+        || !vector.alternate.host_reserved
+        || !vector.command.host_reserved
+    {
+        return Err("rotary modifier classification mismatch".into());
+    }
+    Ok(vector)
+}
+
+/// Validate production rotary-control geometry, metadata, keyboard/pointer/
+/// typed input, cancellation, external supersession, simultaneous independent
+/// transactions and responsive compact/expanded flow. Native focus/event
+/// routing remains consumer-owned, but these are the exact shared semantics
+/// consumers compare rather than duplicating expectations.
+pub fn validate_rotary_control_vectors(target: Target) -> Result<RotaryVectorReport, String> {
+    let controls = ROTARY_HOST_BACKED_KEYS
+        .iter()
+        .map(|key| validate_one_rotary_control(target, key))
+        .collect::<Result<Vec<_>, _>>()?;
+    let extended_reference_controls = ROTARY_EXTENDED_REFERENCE_KEYS
+        .iter()
+        .map(|key| validate_one_rotary_control(target, key))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(RotaryVectorReport {
+        host_backed_keys: ROTARY_HOST_BACKED_KEYS.to_vec(),
+        matrix_depth_cancellation: validate_matrix_depth_rotary_cancellation(target)?,
+        modifiers: validate_rotary_modifiers()?,
+        drag_continuity: validate_rotary_drag_continuity(target)?,
+        simultaneous: validate_simultaneous_rotary_gestures(target)?,
+        independent_instances: validate_independent_rotary_instances(target)?,
+        flow: validate_rotary_flow()?,
+        controls,
+        extended_reference_controls,
+    })
+}
+
+// ---------- Factory preset/session workflow witness ----------
+
+/// Deterministic compact or expanded browser geometry summary. Full row
+/// content remains available through `factory_browser_view`; this vector keeps
+/// only the dimensions and edge rows needed for byte-stable host comparison.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FactoryBrowserResizeVector {
+    pub width: f32,
+    pub height: f32,
+    pub compact: bool,
+    pub row_height: f32,
+    pub search_bounds: LogicalRect,
+    pub clear_bounds: LogicalRect,
+    pub list_bounds: LogicalRect,
+    pub status_bounds: LogicalRect,
+    pub list_content_height: f32,
+    pub row_count: usize,
+    pub group_count: usize,
+    pub first_row_bounds: LogicalRect,
+    pub last_row_bounds: LogicalRect,
+    pub first_row_focus_order: usize,
+    pub status_text: String,
+}
+
+fn browser_resize_vector(
+    width: f32,
+    height: f32,
+    browser: &super::browser::PresetBrowser,
+    presets: &[Preset],
+    draft: &Draft,
+) -> Result<FactoryBrowserResizeVector, String> {
+    let frame = factory_browser_frame(width, height)?;
+    let view = factory_browser_view(browser, presets, draft, frame);
+    let first = view
+        .rows
+        .first()
+        .ok_or("factory browser vector expected a first row")?;
+    let last = view
+        .rows
+        .last()
+        .ok_or("factory browser vector expected a last row")?;
+    if view.rows.windows(2).any(|pair| {
+        pair[0].focus_order >= pair[1].focus_order || pair[0].bounds.y > pair[1].bounds.y
+    }) {
+        return Err("factory browser rows are not in deterministic focus/paint order".into());
+    }
+    if view.groups.iter().any(|group| group.row_count == 0) {
+        return Err("factory browser emitted an empty hierarchy group".into());
+    }
+    Ok(FactoryBrowserResizeVector {
+        width,
+        height,
+        compact: frame.compact,
+        row_height: frame.row_height,
+        search_bounds: frame.search_bounds,
+        clear_bounds: frame.clear_bounds,
+        list_bounds: frame.list_bounds,
+        status_bounds: frame.status_bounds,
+        list_content_height: view.list_content_height,
+        row_count: view.rows.len(),
+        group_count: view.groups.len(),
+        first_row_bounds: first.bounds,
+        last_row_bounds: last.bounds,
+        first_row_focus_order: first.focus_order,
+        status_text: view.status_text,
+    })
+}
+
+/// Deterministic factory-browser selection, edited-state, cancellation and
+/// resize evidence. It intentionally uses a three-preset library slice so
+/// consumers can replay the same vectors without needing host program IDs.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FactoryBrowserVectorReport {
+    pub compact: FactoryBrowserResizeVector,
+    pub expanded: FactoryBrowserResizeVector,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub scoped_query: String,
+    pub scoped_match_names: Vec<String>,
+    pub previewed_name: String,
+    pub previewed_status: String,
+    pub explicit_choice_cleared_query: bool,
+    pub explicit_choice_cleared_cursor: bool,
+    pub clear_restore_match_index: usize,
+    pub clear_restored_selected_cursor: bool,
+    pub clear_kept_draft_patch: bool,
+    pub stale_out_of_range_rejected: bool,
+    pub stale_mismatched_in_range_rejected: bool,
+    pub stale_rejection_preserved_patch: bool,
+    pub edited_status: String,
+    pub cancel_restored_opening_patch: bool,
+    pub canceled_status: String,
+    pub focus_order: Vec<usize>,
+    pub hierarchy: Vec<String>,
+    pub preview_contract: &'static str,
+    pub row_activation_contract: &'static str,
+}
+
+pub fn validate_factory_browser_vectors(
+    target: Target,
+) -> Result<FactoryBrowserVectorReport, String> {
+    let names = ["Wobble 1/8T", "Deep Diction", "Cloud Map"];
+    let presets = names
+        .into_iter()
+        .map(|name| {
+            rizz_dsp::forge::presets::find(name)
+                .ok_or_else(|| format!("factory browser fixture missing {name}"))
+                .and_then(Preset::from_factory)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let opening_patch: Value = serde_json::from_str(
+        &rizz_dsp::forge::presets::find("Wobble 1/8T")
+            .ok_or("factory browser fixture missing Wobble 1/8T")?
+            .patch_json(),
+    )
+    .map_err(|error| format!("factory browser opening patch JSON: {error}"))?;
+    let mut draft = Draft::new(target, opening_patch.clone())?;
+    let mut browser = super::browser::PresetBrowser::new();
+    if browser.move_cursor(3, 1) != Some(0) {
+        return Err("factory browser opening cursor mismatch".into());
+    }
+
+    let compact = browser_resize_vector(300., 180., &browser, &presets, &draft)?;
+    let expanded = browser_resize_vector(640., 360., &browser, &presets, &draft)?;
+    if !compact.compact
+        || compact.row_height != super::browser::FACTORY_BROWSER_COMPACT_ROW_HEIGHT
+        || compact.status_bounds.bottom() != 180.
+        || compact.list_content_height <= compact.list_bounds.height
+    {
+        return Err("compact factory browser geometry mismatch".into());
+    }
+    if expanded.compact
+        || expanded.row_height != super::browser::FACTORY_BROWSER_ROW_HEIGHT
+        || expanded.status_bounds.bottom() != 360.
+        || expanded.list_content_height >= expanded.list_bounds.height
+    {
+        return Err("expanded factory browser geometry mismatch".into());
+    }
+
+    let frame = factory_browser_frame(300., 180.)?;
+    let view = factory_browser_view(&browser, &presets, &draft, frame);
+    let focus_order = view
+        .rows
+        .iter()
+        .map(|row| row.focus_order)
+        .collect::<Vec<_>>();
+    let hierarchy = view
+        .rows
+        .iter()
+        .map(|row| row.hierarchy.clone())
+        .collect::<Vec<_>>();
+    if focus_order != [2, 3, 4] || hierarchy.iter().any(|path| !path.contains('/')) {
+        return Err("factory browser hierarchy/focus vector mismatch".into());
+    }
+
+    let factory = rizz_dsp::forge::presets::find("Wobble 1/8T")
+        .ok_or("factory browser fixture missing Wobble 1/8T")?;
+    let scoped_query = scoped_factory_metadata_query("bank", factory.bank);
+    browser.set_query(scoped_query.clone());
+    let scoped_matches = browser.matching_indices(&presets);
+    if scoped_matches.is_empty() {
+        return Err("scoped factory metadata query matched no preset".into());
+    }
+    let scoped_match_names = scoped_matches
+        .iter()
+        .map(|index| presets[*index].name.clone())
+        .collect::<Vec<_>>();
+    if !scoped_match_names.iter().any(|name| name == "Wobble 1/8T") {
+        return Err("scoped factory metadata query missed its source preset".into());
+    }
+    let previewed = browser
+        .preview_key(
+            &mut draft,
+            &presets,
+            super::browser::PresetBrowseKey::Submit,
+        )?
+        .ok_or("factory browser scoped preview missing")?;
+    let previewed_name = previewed.name.clone();
+    if previewed_name != scoped_match_names[0] {
+        return Err("factory browser scoped preview order mismatch".into());
+    }
+    let previewed_status = factory_session_status(&draft).accessibility_text;
+    if !previewed_status.contains("local changes") {
+        return Err("factory browser preview did not remain local-edit state".into());
+    }
+    let chosen = browser.choose_match_named(&mut draft, &presets, 0, &scoped_match_names[0])?;
+    if chosen.name != scoped_match_names[0] {
+        return Err("factory browser explicit row choice mismatch".into());
+    }
+    let explicit_choice_cleared_query = browser.query().is_empty();
+    let explicit_choice_cleared_cursor = browser.cursor().is_none();
+    if !explicit_choice_cleared_query || !explicit_choice_cleared_cursor {
+        return Err("factory browser explicit choice did not clear query/cursor".into());
+    }
+
+    browser.set_query("deep");
+    if browser.matching_indices(&presets) != [1] {
+        return Err("factory browser clear fixture query mismatch".into());
+    }
+    let patch_before_clear = draft.patch().clone();
+    let clear_restore_match_index = browser
+        .clear_query_to_selection(&presets, draft.name())
+        .ok_or("factory browser clear did not restore selected identity")?;
+    let clear_kept_draft_patch = draft.patch() == &patch_before_clear;
+    let clear_view = factory_browser_view(&browser, &presets, &draft, frame);
+    let clear_restored_selected_cursor = clear_view
+        .rows
+        .get(clear_restore_match_index)
+        .is_some_and(|row| row.selected && row.cursor && row.name == draft.name());
+    if !browser.query().is_empty() || !clear_kept_draft_patch || !clear_restored_selected_cursor {
+        return Err("factory browser clear did not restore selection without mutation".into());
+    }
+
+    browser.set_query("deep");
+    let stale_patch = draft.patch().clone();
+    let stale_out_of_range_rejected = browser
+        .choose_match_named(&mut draft, &presets, 1, "Deep Diction")
+        .is_err();
+    browser.set_query("cloud");
+    let stale_mismatched_in_range_rejected = browser
+        .choose_match_named(&mut draft, &presets, 0, "Deep Diction")
+        .is_err();
+    let stale_rejection_preserved_patch = draft.patch() == &stale_patch;
+    if !stale_out_of_range_rejected
+        || !stale_mismatched_in_range_rejected
+        || !stale_rejection_preserved_patch
+    {
+        return Err("factory browser stale row activation was not rejected safely".into());
+    }
+
+    draft.set_plain("osc1.pos", 0.625)?;
+    let edited_status = factory_session_status(&draft).accessibility_text;
+    if !edited_status.contains("modified from factory") {
+        return Err("factory browser edit did not mark factory modification".into());
+    }
+    draft.cancel();
+    let cancel_restored_opening_patch = draft.patch() == &opening_patch;
+    let canceled_status = factory_session_status(&draft).accessibility_text;
+    if !cancel_restored_opening_patch || !canceled_status.contains("factory unmodified") {
+        return Err("factory browser cancellation did not restore opening state".into());
+    }
+
+    Ok(FactoryBrowserVectorReport {
+        compact,
+        expanded,
+        narrow_width_rejected: factory_browser_frame(239., 180.).is_err(),
+        short_height_rejected: factory_browser_frame(300., 95.).is_err(),
+        scoped_query,
+        scoped_match_names,
+        previewed_name,
+        previewed_status,
+        explicit_choice_cleared_query,
+        explicit_choice_cleared_cursor,
+        clear_restore_match_index,
+        clear_restored_selected_cursor,
+        clear_kept_draft_patch,
+        stale_out_of_range_rejected,
+        stale_mismatched_in_range_rejected,
+        stale_rejection_preserved_patch,
+        edited_status,
+        cancel_restored_opening_patch,
+        canceled_status,
+        focus_order,
+        hierarchy,
+        preview_contract: "keyboard preview_move/preview_key preview locally; explicit choose/choose_match_named commits the editor selection",
+        row_activation_contract: "row activation is immediate explicit choose_match_named selection with row identity validation, not hover preview",
+    })
+}
+
+/// Deterministic cohesive ENV1 ADSR section evidence. The compact and
+/// expanded views pin geometry, canonical tapers, editable readouts, preview
+/// landmarks, retrigger/sustain feedback and stable keyboard focus order.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeAdsrVectorReport {
+    pub compact: EnvelopeAdsrSectionView,
+    pub expanded: EnvelopeAdsrSectionView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order: Vec<usize>,
+    pub focus_keys: Vec<String>,
+    pub typed_attack_wire: Value,
+    pub typed_attack_normalized: f64,
+    pub fine_attack_wire: Value,
+    pub fine_attack_delta: f64,
+    pub sustain_cancel_restored_opening_patch: bool,
+    pub retrigger_wire: Value,
+    pub retrigger_mode: String,
+    pub retrigger_feedback: String,
+    pub sustain_feedback: String,
+    pub preview_sample_count: usize,
+    pub preview_peak: f32,
+    pub preview_contract: &'static str,
+    pub entry_contract: &'static str,
+}
+
+/// Validate the host-neutral ENV1 ADSR vectors. Exact entry and fine keyboard
+/// movement replay through the same `ScalarTransaction` semantics used by all
+/// scalar controls; no ADSR-specific parser or host parameter ID is involved.
+pub fn validate_envelope_adsr_vectors(target: Target) -> Result<EnvelopeAdsrVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target, empty.clone())?;
+    let compact_height = envelope_adsr_required_height(true);
+    let expanded_height = envelope_adsr_required_height(false);
+    let compact = env1_adsr_view(&draft, 300., compact_height)?;
+    let expanded = env1_adsr_view(&draft, 640., expanded_height)?;
+    if !compact.frame.compact
+        || compact.adsr_controls.len() != 4
+        || compact.curve_controls.len() != 3
+        || compact.preview.samples.len() != super::envelope::ENVELOPE_ADSR_PREVIEW_POINTS
+    {
+        return Err("compact ENV1 ADSR section shape mismatch".into());
+    }
+    if expanded.frame.compact
+        || expanded.frame.preview_bounds.height <= compact.frame.preview_bounds.height
+        || expanded.adsr_controls[0].bounds.width <= compact.adsr_controls[0].bounds.width
+    {
+        return Err("expanded ENV1 ADSR resize geometry mismatch".into());
+    }
+    if compact.adsr_controls[0].taper != EnvelopeAdsrTaper::Linear
+        || compact.adsr_controls[1].taper != EnvelopeAdsrTaper::Log
+        || compact.adsr_controls[3].taper != EnvelopeAdsrTaper::Log
+        || compact
+            .curve_controls
+            .iter()
+            .any(|control| control.taper != EnvelopeAdsrTaper::Linear)
+    {
+        return Err("ENV1 ADSR canonical taper mismatch".into());
+    }
+
+    let focus_keys = compact
+        .adsr_controls
+        .iter()
+        .chain(compact.curve_controls.iter())
+        .map(|control| control.key.clone())
+        .chain(std::iter::once(compact.retrigger.key.clone()))
+        .collect::<Vec<_>>();
+    let focus_order = compact
+        .adsr_controls
+        .iter()
+        .chain(compact.curve_controls.iter())
+        .map(|control| control.focus_order)
+        .chain(std::iter::once(compact.retrigger.focus_order))
+        .collect::<Vec<_>>();
+    let expected_keys = [
+        "env1.attack",
+        "env1.decay",
+        "env1.sustain",
+        "env1.release",
+        "env1.attack_curve",
+        "env1.decay_curve",
+        "env1.release_curve",
+        "env1.retrigger",
+    ];
+    if focus_order != [1, 2, 3, 4, 5, 6, 7, 8]
+        || focus_keys.iter().map(String::as_str).ne(expected_keys)
+    {
+        return Err("ENV1 ADSR compact focus vector mismatch".into());
+    }
+    if compact
+        .adsr_controls
+        .iter()
+        .any(|control| (control.keyboard_step - 0.01).abs() > VECTOR_EPSILON)
+        || compact
+            .adsr_controls
+            .iter()
+            .any(|control| (control.keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON)
+    {
+        return Err("ENV1 ADSR keyboard precision vector mismatch".into());
+    }
+
+    let mut typed = rotary_control_begin(&draft, "env1.attack")
+        .ok_or("ENV1 ADSR vector missing attack control")?;
+    rotary_control_type(&mut typed, &mut draft, "0.25")?;
+    typed.commit(&mut draft)?;
+    let typed_attack_wire = draft.patch()["set"]
+        .get("env1.attack")
+        .cloned()
+        .ok_or("ENV1 ADSR typed attack did not write canonical wire state")?;
+    let typed_attack_normalized = ScalarControl::bind(&draft, "env1.attack")
+        .ok_or("ENV1 ADSR typed attack control missing")?
+        .normalized();
+    if (typed_attack_normalized - 0.025).abs() > VECTOR_EPSILON {
+        return Err(format!(
+            "ENV1 ADSR typed attack mismatch: {typed_attack_normalized}"
+        ));
+    }
+
+    let mut fine = rotary_control_begin(&draft, "env1.attack")
+        .ok_or("ENV1 ADSR vector missing fine attack control")?;
+    let gesture = fine.control().step_gesture(1., true);
+    fine.change(&mut draft, gesture)?;
+    fine.commit(&mut draft)?;
+    let fine_attack_wire = draft.patch()["set"]
+        .get("env1.attack")
+        .cloned()
+        .ok_or("ENV1 ADSR fine attack did not write canonical wire state")?;
+    let fine_attack_normalized = ScalarControl::bind(&draft, "env1.attack")
+        .ok_or("ENV1 ADSR fine attack control missing")?
+        .normalized();
+    let fine_attack_delta = fine_attack_normalized - typed_attack_normalized;
+    if (fine_attack_delta - 0.001).abs() > VECTOR_EPSILON {
+        return Err(format!(
+            "ENV1 ADSR fine keyboard delta mismatch: {fine_attack_delta}"
+        ));
+    }
+
+    let opening_after_attack = draft.patch().clone();
+    let mut sustain_cancel = rotary_control_begin(&draft, "env1.sustain")
+        .ok_or("ENV1 ADSR vector missing sustain control")?;
+    let gesture = sustain_cancel.control().step_gesture(2., false);
+    sustain_cancel.change(&mut draft, gesture)?;
+    let end = sustain_cancel.cancel(&mut draft)?;
+    let sustain_cancel_restored_opening_patch = draft.patch() == &opening_after_attack;
+    if end != (ScalarGestureEnd::Cancel { restored: true })
+        || !sustain_cancel_restored_opening_patch
+    {
+        return Err("ENV1 ADSR sustain cancellation did not restore exact state".into());
+    }
+
+    let mut retrigger = ScalarTransaction::begin(&draft, "env1.retrigger")
+        .ok_or("ENV1 ADSR vector missing retrigger control")?;
+    retrigger.change(&mut draft, Gesture::Type("legato".into()))?;
+    retrigger.commit(&mut draft)?;
+    let retrigger_wire = draft.patch()["set"]
+        .get("env1.retrigger")
+        .cloned()
+        .ok_or("ENV1 ADSR retrigger did not write canonical wire state")?;
+    let updated = env1_adsr_view(&draft, 300., compact_height)?;
+    if updated.retrigger.value != "legato"
+        || updated.preview.retrigger_mode != "legato"
+        || !updated.retrigger_text.contains("continue attack progress")
+    {
+        return Err("ENV1 ADSR retrigger feedback mismatch".into());
+    }
+    let preview_peak = updated.preview.samples.iter().copied().fold(0., f32::max);
+    if preview_peak < 0.95
+        || updated.preview.sustain_start_x >= updated.preview.sustain_end_x
+        || updated.preview.sustain_end_x > updated.preview.gate_off_x + 1e-6
+    {
+        return Err("ENV1 ADSR preview landmarks mismatch".into());
+    }
+
+    Ok(EnvelopeAdsrVectorReport {
+        compact,
+        expanded,
+        narrow_width_rejected: super::envelope::envelope_adsr_frame(279., compact_height).is_err(),
+        short_height_rejected: super::envelope::envelope_adsr_frame(300., compact_height - 1.)
+            .is_err(),
+        focus_order,
+        focus_keys,
+        typed_attack_wire,
+        typed_attack_normalized,
+        fine_attack_wire,
+        fine_attack_delta,
+        sustain_cancel_restored_opening_patch,
+        retrigger_wire,
+        retrigger_mode: updated.retrigger.value,
+        retrigger_feedback: updated.retrigger_text,
+        sustain_feedback: updated.sustain_text,
+        preview_sample_count: updated.preview.samples.len(),
+        preview_peak,
+        preview_contract: "samples come from the canonical Forge envelope processor over gate-on/hold/gate-off; sustain markers and handles share normalized preview time",
+        entry_contract: "exact entry is physical-unit canonical scalar input; coarse keyboard movement is 0.01 normalized and fine movement is exactly 0.001 normalized",
+    })
+}
+
+/// Deterministic auxiliary ENV2/ENV3 section evidence. This pins independent
+/// per-envelope state, target-assignment visualization (including via use),
+/// and the scope/exactness of the current-envelope reset action.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AuxiliaryEnvelopeVectorReport {
+    pub target_selection: super::envelope::EnvelopeTargetSelectionView,
+    pub env2: EnvelopeAdsrSectionView,
+    pub env3: EnvelopeAdsrSectionView,
+    pub independent_focus_keys: [String; 2],
+    pub independent_previews_differ: bool,
+    pub env2_assigned_slots: Vec<u64>,
+    pub env3_assigned_slots: Vec<u64>,
+    pub via_assignment_visualized: bool,
+    pub reset_changed: bool,
+    pub reset_revision_delta: u64,
+    pub reset_changed_control_count: usize,
+    pub reset_only_current_envelope: bool,
+    pub reset_preserves_routes_and_depth_overrides: bool,
+    pub second_reset_disabled_and_nonmutating: bool,
+}
+
+fn envelope_assigned_routes_len_for_vector(draft: &Draft, n: usize) -> usize {
+    let source = format!("env{n}");
+    draft.routes_from(&source).len() + draft.routes_via(&source).len()
+}
+
+/// Validate host-neutral auxiliary envelope behavior. Route creation remains
+/// matrix-owned here; this evidence only proves that the envelope section
+/// independently inspects ENV2/ENV3, exposes their already assigned targets,
+/// and resets no more than the selected envelope's eight scalar controls.
+pub fn validate_auxiliary_envelope_vectors(
+    target: Target,
+) -> Result<AuxiliaryEnvelopeVectorReport, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    draft.set_plain("env1.attack", 0.75)?;
+    draft.set_plain("env2.attack", 0.5)?;
+    draft.set_plain("env2.sustain", 0.4)?;
+    draft.set_plain("env3.release", 2.0)?;
+    draft.route(
+        2,
+        Some(json!({"slot":2,"source":"env2","dest":"osc1.pos","depth":0.35})),
+    )?;
+    draft.route(
+        3,
+        Some(json!({"slot":3,"source":"lfo1","via":"env2","dest":"filter1.cutoff","depth":-0.25})),
+    )?;
+    draft.route(
+        4,
+        Some(json!({"slot":4,"source":"env3","dest":"osc2.level","depth":0.2})),
+    )?;
+    draft.set_plain("matrix.3.depth", -0.5)?;
+
+    let height = envelope_adsr_required_height(true);
+    let target_selection = super::envelope::envelope_target_selection_view(&draft, 2)?;
+    if target_selection.targets.len() != 3
+        || !target_selection.targets[1].selected
+        || target_selection.targets[0].assigned_target_count != 0
+        || target_selection.targets[1].assigned_target_count != 2
+        || target_selection.targets[2].assigned_target_count != 1
+        || target_selection.targets[1].changed_control_count != 2
+    {
+        return Err("auxiliary envelope independent target selection mismatch".into());
+    }
+    let env2 = envelope_adsr_view(&draft, 2, 300., height)?;
+    let env3 = envelope_adsr_view(&draft, 3, 300., height)?;
+    if env2.adsr_controls[0].key != "env2.attack"
+        || env2.retrigger.key != "env2.retrigger"
+        || env3.adsr_controls[0].key != "env3.attack"
+        || env3.retrigger.key != "env3.retrigger"
+        || env2.reset.focus_order != 9
+        || env3.reset.focus_order != 9
+    {
+        return Err("auxiliary envelope canonical keys or reset focus mismatch".into());
+    }
+    if env2.assigned_routes.len() != 2
+        || env2.assigned_routes[0].slot != 2
+        || env2.assigned_routes[1].slot != 3
+        || env3.assigned_routes.len() != 1
+        || env3.assigned_routes[0].slot != 4
+    {
+        return Err("auxiliary envelope assigned-route rows mismatch".into());
+    }
+    let via_assignment_visualized = env2.assigned_routes.iter().any(|row| {
+        row.role == super::envelope::EnvelopeRouteRole::Via
+            && row.summary.contains("env2 scales lfo1 → filter1.cutoff")
+            && row.depth_overridden
+    });
+    if !via_assignment_visualized
+        || env2.assigned_routes[0].destination != "osc1.pos"
+        || env3.assigned_routes[0].destination != "osc2.level"
+    {
+        return Err("auxiliary envelope target visualization mismatch".into());
+    }
+    if env2.routes_text != "env2 assigned to 2 targets"
+        || env3.routes_text != "env3 assigned to 1 target"
+        || !env2.reset.enabled
+        || env2.reset.changed_control_count != 2
+        || !env3.reset.enabled
+    {
+        return Err("auxiliary envelope route/reset status mismatch".into());
+    }
+
+    let before = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let reset_changed = super::envelope::reset_envelope(&mut draft, 2)?;
+    let reset_revision_delta = draft.edit_revision().wrapping_sub(before_revision);
+    if !reset_changed || reset_revision_delta != 1 {
+        return Err("auxiliary envelope reset was not one mutating semantic edit".into());
+    }
+    let reset_only_current_envelope = (draft.plain("env1.attack").unwrap_or_default() - 0.75).abs()
+        < 1e-6
+        && (draft.plain("env3.release").unwrap_or_default() - 2.0).abs() < 1e-6
+        && (draft.plain("env2.attack").unwrap_or_default() - 0.005).abs() < 1e-6
+        && (draft.plain("env2.sustain").unwrap_or_default() - 0.8).abs() < 1e-6;
+    if !reset_only_current_envelope {
+        return Err(format!(
+            "auxiliary envelope reset did not preserve the other envelopes: env1={:?} env3={:?} env2a={:?} env2s={:?}",
+            draft.plain("env1.attack"),
+            draft.plain("env3.release"),
+            draft.plain("env2.attack"),
+            draft.plain("env2.sustain")
+        ));
+    }
+    let reset_preserves_routes_and_depth_overrides = draft.patch()["route"] == before["route"]
+        && draft.patch()["set"].get("matrix.3.depth") == before["set"].get("matrix.3.depth")
+        && envelope_assigned_routes_len_for_vector(&draft, 2) == 2
+        && envelope_assigned_routes_len_for_vector(&draft, 3) == 1;
+    if !reset_preserves_routes_and_depth_overrides {
+        return Err("auxiliary envelope reset mutated matrix assignments".into());
+    }
+    let after_reset_view = envelope_adsr_view(&draft, 2, 300., height)?;
+    let revision_before_second = draft.edit_revision();
+    let second_reset_changed = super::envelope::reset_envelope(&mut draft, 2)?;
+    let second_reset_disabled_and_nonmutating = !after_reset_view.reset.enabled
+        && after_reset_view.reset.changed_control_count == 0
+        && !second_reset_changed
+        && draft.edit_revision() == revision_before_second;
+    if !second_reset_disabled_and_nonmutating {
+        return Err("auxiliary envelope second reset was not disabled/nonmutating".into());
+    }
+
+    Ok(AuxiliaryEnvelopeVectorReport {
+        target_selection,
+        independent_previews_differ: env2.preview.samples != env3.preview.samples,
+        env2: env2.clone(),
+        env3: env3.clone(),
+        independent_focus_keys: [
+            env2.adsr_controls[0].key.clone(),
+            env2.retrigger.key.clone(),
+        ],
+        env2_assigned_slots: env2.assigned_routes.iter().map(|row| row.slot).collect(),
+        env3_assigned_slots: env3.assigned_routes.iter().map(|row| row.slot).collect(),
+        via_assignment_visualized,
+        reset_changed,
+        reset_revision_delta,
+        reset_changed_control_count: 2,
+        reset_only_current_envelope,
+        reset_preserves_routes_and_depth_overrides,
+        second_reset_disabled_and_nonmutating,
+    })
+}
+
+/// Canonical machine-readable result of the cohesive filter-response section
+/// vectors. The views are serializable host-neutral state; native painting,
+/// scrolling, focus delivery, undo and publication remain consumer-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterResponseVectorReport {
+    pub compact: FilterResponseSectionView,
+    pub expanded: FilterResponseSectionView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order: Vec<usize>,
+    pub focus_keys: Vec<String>,
+    pub typed_min_cutoff_wire: Value,
+    pub typed_min_cutoff_normalized: f64,
+    pub typed_max_cutoff_wire: Value,
+    pub typed_max_cutoff_normalized: f64,
+    pub min_cutoff_x: f32,
+    pub max_cutoff_x: f32,
+    pub fine_cutoff_delta: f64,
+    pub typed_max_resonance_wire: Value,
+    pub typed_max_resonance_normalized: f64,
+    pub max_resonance_handle: f32,
+    pub reset_cutoff_normalized: f64,
+    pub reset_cutoff_text: String,
+    pub reset_resonance_normalized: f64,
+    pub reset_preserved_mode: String,
+    pub reset_preserved_cascade: bool,
+    pub resonance_cancel_restored_opening_patch: bool,
+    pub off_preview_flat: bool,
+    pub off_direct_manipulation_enabled: bool,
+    pub stock_resonance_peak_db: f32,
+    pub cascade_peak_db: f32,
+    pub cascade_peak_delta_db: f32,
+    pub extreme_peak_db: f32,
+    pub extreme_peak_x: f32,
+    pub extreme_positive_peak_clamped: bool,
+    pub extreme_feedback: String,
+    pub preview_sample_count: usize,
+    pub preview_matches_canonical_analysis: bool,
+    pub preview_contract: &'static str,
+    pub entry_contract: &'static str,
+}
+
+fn commit_rotary_type(draft: &mut Draft, key: &str, text: &str) -> Result<f64, String> {
+    let mut transaction = rotary_control_begin(draft, key)
+        .ok_or_else(|| format!("filter response vector missing control {key}"))?;
+    rotary_control_type(&mut transaction, draft, text)?;
+    transaction.commit(draft)?;
+    ScalarControl::bind(draft, key)
+        .map(|control| control.normalized())
+        .ok_or_else(|| format!("filter response vector missing committed control {key}"))
+}
+
+fn commit_rotary_reset(draft: &mut Draft, key: &str) -> Result<f64, String> {
+    let mut transaction = rotary_control_begin(draft, key)
+        .ok_or_else(|| format!("filter response vector missing control {key}"))?;
+    transaction.change(draft, Gesture::Reset)?;
+    transaction.commit(draft)?;
+    ScalarControl::bind(draft, key)
+        .map(|control| control.normalized())
+        .ok_or_else(|| format!("filter response vector missing reset control {key}"))
+}
+
+fn commit_scalar_type(draft: &mut Draft, key: &str, text: &str) -> Result<(), String> {
+    let mut transaction = ScalarTransaction::begin(draft, key)
+        .ok_or_else(|| format!("filter response vector missing control {key}"))?;
+    transaction.change(draft, Gesture::Type(text.into()))?;
+    transaction.commit(draft)?;
+    Ok(())
+}
+
+/// Validate compact/expanded geometry, focus order, canonical tapers, physical
+/// endpoints, fine keyboard precision, safe reset/cancellation, off-state
+/// preview truthfulness and unclamped cascade peak feedback for Filter 1.
+pub fn validate_filter_response_vectors(
+    target: Target,
+) -> Result<FilterResponseVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target, empty)?;
+    let compact_height = filter_response_required_height(true);
+    let expanded_height = filter_response_required_height(false);
+    let compact = filter1_response_view(&draft, 300., compact_height)?;
+    let expanded = filter1_response_view(&draft, 640., expanded_height)?;
+    if !compact.frame.compact
+        || compact.preview.samples.len() != super::analysis::Response::POINTS
+        || compact.mode.choices.len() != 9
+    {
+        return Err("compact filter response section shape mismatch".into());
+    }
+    if expanded.frame.compact
+        || expanded.frame.preview_bounds.height <= compact.frame.preview_bounds.height
+        || expanded.cutoff.bounds.width <= compact.cutoff.bounds.width
+        || (expanded.mode.bounds.y - expanded.cascade.bounds.y).abs() > 1e-6
+        || (compact.mode.bounds.y - compact.cascade.bounds.y).abs() < 1.
+        || compact.frame.axis_bounds.y < compact.frame.preview_bounds.bottom()
+        || compact.frame.feedback_bounds.y < compact.frame.axis_bounds.bottom()
+        || compact.frame.cutoff_control_bounds.y < compact.frame.feedback_bounds.bottom()
+    {
+        return Err("expanded filter response resize geometry mismatch".into());
+    }
+    if compact.cutoff.taper != FilterResponseTaper::Log
+        || compact.resonance.taper != FilterResponseTaper::Linear
+        || compact.cutoff.unit != "Hz"
+        || compact.resonance.unit != "r"
+    {
+        return Err("filter response canonical taper/unit mismatch".into());
+    }
+    let focus_keys = [
+        compact.cutoff.key.clone(),
+        compact.resonance.key.clone(),
+        compact.mode.key.clone(),
+        compact.cascade.key.clone(),
+        compact.negative.key.clone(),
+    ]
+    .into_iter()
+    .collect::<Vec<_>>();
+    let focus_order = [
+        compact.cutoff.focus_order,
+        compact.resonance.focus_order,
+        compact.mode.focus_order,
+        compact.cascade.focus_order,
+        compact.negative.focus_order,
+    ]
+    .into_iter()
+    .collect::<Vec<_>>();
+    if focus_keys
+        != [
+            "filter1.cutoff",
+            "filter1.resonance",
+            "filter1.mode",
+            "filter1.cascade",
+            "filter1.negative",
+        ]
+        || focus_order != [1, 2, 3, 4, 5]
+    {
+        return Err("filter response compact focus vector mismatch".into());
+    }
+    if (compact.cutoff.keyboard_step - 0.01).abs() > VECTOR_EPSILON
+        || (compact.cutoff.keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON
+        || (compact.resonance.keyboard_step - 0.01).abs() > VECTOR_EPSILON
+        || (compact.resonance.keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON
+    {
+        return Err("filter response keyboard precision vector mismatch".into());
+    }
+
+    let default_cutoff = compact.cutoff.normalized;
+    let mut fine = rotary_control_begin(&draft, "filter1.cutoff")
+        .ok_or("filter response vector missing fine cutoff control")?;
+    let gesture = fine.control().step_gesture(1., true);
+    fine.change(&mut draft, gesture)?;
+    fine.commit(&mut draft)?;
+    let fine_cutoff_delta = ScalarControl::bind(&draft, "filter1.cutoff")
+        .ok_or("filter response vector missing fine cutoff result")?
+        .normalized()
+        - default_cutoff;
+    if (fine_cutoff_delta - 0.001).abs() > VECTOR_EPSILON {
+        return Err(format!(
+            "filter response fine cutoff delta mismatch: {fine_cutoff_delta}"
+        ));
+    }
+    commit_rotary_reset(&mut draft, "filter1.cutoff")?;
+
+    let typed_min_cutoff_normalized = commit_rotary_type(&mut draft, "filter1.cutoff", "20 Hz")?;
+    let typed_min_cutoff_wire = draft.patch()["set"]
+        .get("filter1.cutoff")
+        .cloned()
+        .ok_or("filter response minimum cutoff did not write canonical wire state")?;
+    let min_view = filter1_response_view(&draft, 300., compact_height)?;
+    let min_cutoff_x = min_view.preview.cutoff_x;
+    if typed_min_cutoff_normalized != 0. || min_cutoff_x != 0. {
+        return Err("filter response minimum cutoff endpoint mismatch".into());
+    }
+
+    let typed_max_cutoff_normalized = commit_rotary_type(&mut draft, "filter1.cutoff", "20 kHz")?;
+    let typed_max_cutoff_wire = draft.patch()["set"]
+        .get("filter1.cutoff")
+        .cloned()
+        .ok_or("filter response maximum cutoff did not write canonical wire state")?;
+    let max_view = filter1_response_view(&draft, 300., compact_height)?;
+    let max_cutoff_x = max_view.preview.cutoff_x;
+    if typed_max_cutoff_normalized != 1. || max_cutoff_x != 1. {
+        return Err("filter response maximum cutoff endpoint mismatch".into());
+    }
+    commit_rotary_reset(&mut draft, "filter1.cutoff")?;
+
+    let typed_max_resonance_normalized = commit_rotary_type(&mut draft, "filter1.resonance", "1")?;
+    let typed_max_resonance_wire = draft.patch()["set"]
+        .get("filter1.resonance")
+        .cloned()
+        .ok_or("filter response maximum resonance did not write canonical wire state")?;
+    let resonance_view = filter1_response_view(&draft, 300., compact_height)?;
+    let max_resonance_handle = resonance_view.preview.resonance;
+    if typed_max_resonance_normalized != 1. || max_resonance_handle != 1. {
+        return Err("filter response maximum resonance endpoint mismatch".into());
+    }
+
+    let opening_after_endpoints = draft.patch().clone();
+    let mut cancel = rotary_control_begin(&draft, "filter1.resonance")
+        .ok_or("filter response vector missing resonance cancellation control")?;
+    let gesture = cancel.control().step_gesture(-2., false);
+    cancel.change(&mut draft, gesture)?;
+    let end = cancel.cancel(&mut draft)?;
+    let resonance_cancel_restored_opening_patch = draft.patch() == &opening_after_endpoints;
+    if end != (ScalarGestureEnd::Cancel { restored: true })
+        || !resonance_cancel_restored_opening_patch
+    {
+        return Err("filter response resonance cancellation did not restore exact state".into());
+    }
+
+    commit_scalar_type(&mut draft, "filter1.mode", "off")?;
+    let off_view = filter1_response_view(&draft, 300., compact_height)?;
+    let off_preview_flat = off_view.preview.samples.iter().all(|sample| *sample == 0.);
+    if !off_preview_flat
+        || off_view.preview.direct_manipulation_enabled
+        || off_view.preview.peak_db.is_some()
+    {
+        return Err("filter response off preview is not truthful".into());
+    }
+    commit_scalar_type(&mut draft, "filter1.mode", "low")?;
+
+    commit_rotary_type(&mut draft, "filter1.resonance", "0.47")?;
+    let stock_view = filter1_response_view(&draft, 300., compact_height)?;
+    let stock_resonance_peak_db = stock_view
+        .preview
+        .peak_db
+        .ok_or("filter response stock resonance peak missing")?;
+
+    let mut cascade = ScalarTransaction::begin(&draft, "filter1.cascade")
+        .ok_or("filter response vector missing cascade control")?;
+    cascade.change(&mut draft, Gesture::SetPosition(1.))?;
+    cascade.commit(&mut draft)?;
+    let cascade_view = filter1_response_view(&draft, 300., compact_height)?;
+    let cascade_peak_db = cascade_view
+        .preview
+        .peak_db
+        .ok_or("filter response cascade peak missing")?;
+    let cascade_peak_delta_db = cascade_peak_db - stock_resonance_peak_db;
+    if cascade_peak_db < stock_resonance_peak_db * 1.9
+        || cascade_peak_db > stock_resonance_peak_db * 2.1
+    {
+        return Err(format!(
+            "filter response cascade peak mismatch: {stock_resonance_peak_db} -> {cascade_peak_db}"
+        ));
+    }
+
+    commit_rotary_type(&mut draft, "filter1.resonance", "1")?;
+    let extreme_view = filter1_response_view(&draft, 300., compact_height)?;
+    let extreme_peak_db = extreme_view
+        .preview
+        .peak_db
+        .ok_or("filter response extreme peak missing")?;
+    let extreme_peak_x = extreme_view
+        .preview
+        .peak_x
+        .ok_or("filter response extreme peak position missing")?;
+    if extreme_peak_db <= super::analysis::Response::RANGE_DB as f32
+        || !extreme_view.preview.positive_peak_clamped
+        || !extreme_view
+            .gain_text
+            .contains("display clamps above +36 dB")
+    {
+        return Err("filter response extreme cascade peak feedback mismatch".into());
+    }
+    let canonical = super::analysis::Response::read(&draft, 1).curve();
+    let preview_matches_canonical_analysis = extreme_view.preview.samples == canonical;
+    if !preview_matches_canonical_analysis {
+        return Err("filter response preview diverged from canonical analysis".into());
+    }
+
+    let reset_cutoff_normalized = commit_rotary_reset(&mut draft, "filter1.cutoff")?;
+    let reset_resonance_normalized = commit_rotary_reset(&mut draft, "filter1.resonance")?;
+    let reset_view = filter1_response_view(&draft, 300., compact_height)?;
+    if (reset_cutoff_normalized - default_cutoff).abs() > VECTOR_EPSILON
+        || reset_resonance_normalized != 0.
+        || reset_view.mode.value != "low"
+        || !reset_view.cascade.value
+    {
+        return Err("filter response safe reset did not preserve independent state".into());
+    }
+
+    Ok(FilterResponseVectorReport {
+        compact,
+        expanded,
+        narrow_width_rejected: filter_response_frame(279., compact_height).is_err(),
+        short_height_rejected: filter_response_frame(300., compact_height - 1.).is_err(),
+        focus_order,
+        focus_keys,
+        typed_min_cutoff_wire,
+        typed_min_cutoff_normalized,
+        typed_max_cutoff_wire,
+        typed_max_cutoff_normalized,
+        min_cutoff_x,
+        max_cutoff_x,
+        fine_cutoff_delta,
+        typed_max_resonance_wire,
+        typed_max_resonance_normalized,
+        max_resonance_handle,
+        reset_cutoff_normalized,
+        reset_cutoff_text: reset_view.cutoff.value_text,
+        reset_resonance_normalized,
+        reset_preserved_mode: reset_view.mode.value,
+        reset_preserved_cascade: reset_view.cascade.value,
+        resonance_cancel_restored_opening_patch,
+        off_preview_flat,
+        off_direct_manipulation_enabled: off_view.preview.direct_manipulation_enabled,
+        stock_resonance_peak_db,
+        cascade_peak_db,
+        cascade_peak_delta_db,
+        extreme_peak_db,
+        extreme_peak_x,
+        extreme_positive_peak_clamped: extreme_view.preview.positive_peak_clamped,
+        extreme_feedback: extreme_view.gain_text,
+        preview_sample_count: extreme_view.preview.samples.len(),
+        preview_matches_canonical_analysis,
+        preview_contract: "samples come from the canonical Forge filter analysis at 48 kHz over a 20 Hz–20 kHz log axis; samples are normalized to ±36 dB while peak_db/peak_x remain unclamped truthful gain feedback",
+        entry_contract: "exact entry is physical-unit canonical scalar input; coarse keyboard movement is 0.01 normalized and fine movement is exactly 0.001 normalized",
+    })
+}
+
+/// Canonical machine-readable result of the cohesive oscillator section
+/// vectors. The views are serializable host-neutral state; native painting,
+/// scrolling, focus delivery, undo and publication remain consumer-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscillatorSectionVectorReport {
+    pub compact: OscillatorSectionView,
+    pub expanded: OscillatorSectionView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order: Vec<usize>,
+    pub focus_keys: Vec<String>,
+    pub table_choice_count: usize,
+    pub default_status: String,
+    pub default_osc1_level: String,
+    pub default_osc2_level: String,
+    pub typed_min_position_wire: Value,
+    pub typed_min_position_normalized: f64,
+    pub typed_max_position_wire: Value,
+    pub typed_max_position_normalized: f64,
+    pub fine_position_delta: f64,
+    pub typed_min_detune_normalized: f64,
+    pub typed_max_detune_normalized: f64,
+    pub typed_min_curve_normalized: f64,
+    pub typed_max_curve_normalized: f64,
+    pub typed_max_unison_wire: Value,
+    pub typed_max_unison_normalized: f64,
+    pub independent_positions: [f64; 2],
+    pub independent_levels: [f64; 2],
+    pub active_frames_follow_independent_positions: bool,
+    pub preview_matches_canonical_analysis: bool,
+    pub preview_sample_count: usize,
+    pub preview_frame_count: usize,
+    pub position_cancel_restored_opening_patch: bool,
+    pub reset_position_normalized: f64,
+    pub reset_detune_normalized: f64,
+    pub reset_detune_text: String,
+    pub reset_preserved_table: String,
+    pub reset_preserved_warp_mode: String,
+    pub reset_preserved_curve_normalized: f64,
+    pub pitch_feedback: String,
+    pub pitch_detune_normalized: f64,
+    pub pitch_curve_normalized: f64,
+    pub stale_frame_bank_rejected: bool,
+    pub default_stack_lane_count: usize,
+    pub default_stack_single_centered: bool,
+    pub max_stack_lane_count: usize,
+    pub max_stack_outer_tuning: [f32; 2],
+    pub max_stack_outer_pan: [f32; 2],
+    pub max_stack_inner_tuning: f32,
+    pub max_stack_center_lane_count: usize,
+    pub zero_detune_all_centered: bool,
+    pub zero_detune_spread_positions_distinct: bool,
+    pub stack_accessibility_lists_all_lanes: bool,
+    pub stack_geometry_valid: bool,
+    pub stack_contract: &'static str,
+    pub preview_contract: &'static str,
+    pub entry_contract: &'static str,
+}
+
+fn commit_type_normalized(draft: &mut Draft, key: &str, text: &str) -> Result<f64, String> {
+    commit_scalar_type(draft, key, text)?;
+    ScalarControl::bind(draft, key)
+        .map(|control| control.normalized())
+        .ok_or_else(|| format!("oscillator vector missing committed control {key}"))
+}
+
+fn commit_scalar_reset(draft: &mut Draft, key: &str) -> Result<f64, String> {
+    let mut transaction = ScalarTransaction::begin(draft, key)
+        .ok_or_else(|| format!("oscillator vector missing control {key}"))?;
+    transaction.change(draft, Gesture::Reset)?;
+    transaction.commit(draft)?;
+    ScalarControl::bind(draft, key)
+        .map(|control| control.normalized())
+        .ok_or_else(|| format!("oscillator vector missing reset control {key}"))
+}
+
+/// Validate compact/expanded geometry, focus order, canonical source/tuning
+/// metadata, exact endpoints, independent Osc 1/Osc 2 state, active-frame
+/// analysis, safe reset/cancellation and pitch-unit feedback.
+pub fn validate_oscillator_section_vectors(
+    target: Target,
+) -> Result<OscillatorSectionVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target, empty)?;
+    let compact_height = oscillator_section_required_height(true);
+    let expanded_height = oscillator_section_required_height(false);
+    let compact = osc1_section_view(&draft, 300., compact_height)?;
+    let expanded = osc1_section_view(&draft, 640., expanded_height)?;
+    if !compact.frame.compact
+        || expanded.frame.compact
+        || compact.preview.samples.len() != rizz_dsp::forge::tables::CYCLE
+        || compact.table.choices.len() != rizz_dsp::forge::recipes::ALL.len()
+    {
+        return Err("compact oscillator section shape mismatch".into());
+    }
+    let compact_tuning_rows = {
+        let mut rows = compact
+            .frame
+            .tuning_control_bounds
+            .iter()
+            .map(|bounds| bounds.y.to_bits())
+            .collect::<Vec<_>>();
+        rows.sort_unstable();
+        rows.dedup();
+        rows.len()
+    };
+    if compact_tuning_rows < 2 {
+        return Err("compact oscillator tuning rows did not wrap".into());
+    }
+    if expanded
+        .frame
+        .tuning_control_bounds
+        .iter()
+        .any(|bounds| bounds.y != expanded.frame.tuning_control_bounds[0].y)
+    {
+        return Err("expanded oscillator tuning controls should share one row".into());
+    }
+    let hit_bounds = Vec::from_iter(
+        [
+            compact.table.bounds,
+            compact.warp_mode.bounds,
+            compact.preview.bounds,
+        ]
+        .into_iter()
+        .chain(
+            compact
+                .primary_controls
+                .iter()
+                .map(|control| control.bounds),
+        )
+        .chain(compact.tuning_controls.iter().map(|control| control.bounds)),
+    );
+    let overlaps = |a: LogicalRect, b: LogicalRect| {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    };
+    if hit_bounds.iter().any(|bounds| {
+        bounds.width < ROTARY_CONTROL_MINIMUM_SIZE.width
+            || bounds.right() > compact.frame.width
+            || bounds.bottom() > compact.frame.required_height
+    }) || hit_bounds.iter().enumerate().any(|(index, bounds)| {
+        hit_bounds
+            .iter()
+            .skip(index + 1)
+            .any(|other| overlaps(*bounds, *other))
+    }) {
+        return Err("compact oscillator logical hit geometry mismatch".into());
+    }
+    let stack_geometry_contains = |view: &OscillatorSectionView| {
+        view.frame.stack_bounds.width > 0.
+            && view.frame.stack_bounds.height > 0.
+            && view.frame.stack_bounds.right() <= view.frame.width
+            && view.frame.stack_bounds.bottom() <= view.frame.required_height
+            && view.frame.stack_plot_bounds.x >= view.frame.stack_bounds.x
+            && view.frame.stack_plot_bounds.right() <= view.frame.stack_bounds.right()
+            && view.frame.stack_plot_bounds.y >= view.frame.stack_bounds.y
+            && view.frame.stack_plot_bounds.bottom() <= view.frame.stack_bounds.bottom()
+            && view
+                .frame
+                .primary_control_bounds
+                .iter()
+                .chain(view.frame.tuning_control_bounds.iter())
+                .all(|bounds| !overlaps(*bounds, view.frame.stack_bounds))
+            && view.stack.lanes.iter().all(|lane| {
+                lane.center.x >= view.frame.stack_plot_bounds.x
+                    && lane.center.x <= view.frame.stack_plot_bounds.right()
+                    && lane.center.y >= view.frame.stack_plot_bounds.y
+                    && lane.center.y <= view.frame.stack_plot_bounds.bottom()
+            })
+    };
+    let stack_geometry_valid = compact.frame.stack_bounds.width == compact.frame.width
+        && expanded.frame.stack_bounds.x > expanded.frame.primary_control_bounds[2].right()
+        && expanded.frame.stack_bounds.y == expanded.frame.primary_control_bounds[0].y
+        && stack_geometry_contains(&compact)
+        && stack_geometry_contains(&expanded);
+    if !stack_geometry_valid {
+        return Err("oscillator stack display geometry mismatch".into());
+    }
+    if compact.primary_controls[0].taper != OscillatorScalarTaper::Linear
+        || compact.tuning_controls[0].taper != OscillatorScalarTaper::Integer
+        || compact.tuning_controls[2].taper != OscillatorScalarTaper::Log
+        || compact.tuning_controls[1].unit != "cents"
+        || compact.tuning_controls[2].unit != "r"
+    {
+        return Err("oscillator canonical taper/unit mismatch".into());
+    }
+    let focus_keys = vec![
+        compact.table.key.clone(),
+        compact.warp_mode.key.clone(),
+        compact.primary_controls[0].key.clone(),
+        compact.primary_controls[1].key.clone(),
+        compact.primary_controls[2].key.clone(),
+        compact.tuning_controls[0].key.clone(),
+        compact.tuning_controls[1].key.clone(),
+        compact.tuning_controls[2].key.clone(),
+        compact.tuning_controls[3].key.clone(),
+        compact.tuning_controls[4].key.clone(),
+        compact.tuning_controls[5].key.clone(),
+    ];
+    let focus_order = vec![
+        compact.table.focus_order,
+        compact.warp_mode.focus_order,
+        compact.primary_controls[0].focus_order,
+        compact.primary_controls[1].focus_order,
+        compact.primary_controls[2].focus_order,
+        compact.tuning_controls[0].focus_order,
+        compact.tuning_controls[1].focus_order,
+        compact.tuning_controls[2].focus_order,
+        compact.tuning_controls[3].focus_order,
+        compact.tuning_controls[4].focus_order,
+        compact.tuning_controls[5].focus_order,
+    ];
+    if focus_keys
+        != [
+            "osc1.table",
+            "osc1.warp.mode",
+            "osc1.pos",
+            "osc1.level",
+            "osc1.warp.amount",
+            "osc1.unison",
+            "osc1.detune",
+            "osc1.curve",
+            "osc1.spread",
+            "osc1.blend",
+            "osc1.random",
+        ]
+        || focus_order != (1..=11).collect::<Vec<_>>()
+    {
+        return Err("oscillator focus vector mismatch".into());
+    }
+    if (compact.primary_controls[0].keyboard_step - 0.01).abs() > VECTOR_EPSILON
+        || (compact.primary_controls[0].keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON
+    {
+        return Err("oscillator keyboard precision vector mismatch".into());
+    }
+    let default_status = compact.status_text.clone();
+    let default_osc1_level = compact.primary_controls[1].value_text.clone();
+    let default_osc2_level = oscillator_section_view(&draft, 2, 300., compact_height)?
+        .primary_controls[1]
+        .value_text
+        .clone();
+
+    let default_stack_lane_count = compact.stack.lanes.len();
+    let default_stack_single_centered = default_stack_lane_count == 1
+        && compact.stack.lane_count_text == "1 lane"
+        && compact.stack.lanes[0].centre
+        && compact.stack.lanes[0].detune_cents == 0.
+        && compact.stack.lanes[0].pan == 0.
+        && compact.stack.lanes[0].gain == 1.
+        && compact.stack.lanes[0].tuning_text == "+0.00 ct"
+        && compact.stack.lanes[0].pan_text == "centre";
+    if !default_stack_single_centered {
+        return Err("single-lane oscillator stack is not centered".into());
+    }
+    commit_type_normalized(&mut draft, "osc1.blend", "1")?;
+    let single_full_blend = osc1_section_view(&draft, 300., compact_height)?;
+    if single_full_blend.stack.lanes[0].gain != 1. {
+        return Err("single-lane oscillator stack display lost canonical unity gain".into());
+    }
+    commit_scalar_reset(&mut draft, "osc1.blend")?;
+
+    let default_position = compact.primary_controls[0].normalized;
+    let mut fine = rotary_control_begin(&draft, "osc1.pos")
+        .ok_or("oscillator vector missing fine position control")?;
+    let gesture = fine.control().step_gesture(1., true);
+    fine.change(&mut draft, gesture)?;
+    fine.commit(&mut draft)?;
+    let fine_position_delta = ScalarControl::bind(&draft, "osc1.pos")
+        .ok_or("oscillator vector missing fine position result")?
+        .normalized()
+        - default_position;
+    if (fine_position_delta - 0.001).abs() > VECTOR_EPSILON {
+        return Err(format!(
+            "oscillator fine position delta mismatch: {fine_position_delta}"
+        ));
+    }
+    commit_scalar_reset(&mut draft, "osc1.pos")?;
+
+    let typed_min_position_normalized = commit_type_normalized(&mut draft, "osc1.pos", "0")?;
+    let typed_min_position_wire = draft.patch()["set"]
+        .get("osc1.pos")
+        .cloned()
+        .ok_or("oscillator minimum position did not write canonical wire state")?;
+    let typed_max_position_normalized = commit_type_normalized(&mut draft, "osc1.pos", "1")?;
+    let typed_max_position_wire = draft.patch()["set"]
+        .get("osc1.pos")
+        .cloned()
+        .ok_or("oscillator maximum position did not write canonical wire state")?;
+    if typed_min_position_normalized != 0. || typed_max_position_normalized != 1. {
+        return Err("oscillator position endpoint mismatch".into());
+    }
+
+    let typed_min_detune_normalized = commit_type_normalized(&mut draft, "osc1.detune", "0 cents")?;
+    let typed_max_detune_normalized =
+        commit_type_normalized(&mut draft, "osc1.detune", "100 cents")?;
+    let typed_min_curve_normalized = commit_type_normalized(&mut draft, "osc1.curve", "0.25 r")?;
+    let typed_max_curve_normalized = commit_type_normalized(&mut draft, "osc1.curve", "4 r")?;
+    commit_scalar_type(&mut draft, "osc1.unison", "16")?;
+    let typed_max_unison_wire = draft.patch()["set"]
+        .get("osc1.unison")
+        .cloned()
+        .ok_or("oscillator maximum unison did not write canonical wire state")?;
+    let typed_max_unison_normalized = ScalarControl::bind(&draft, "osc1.unison")
+        .ok_or("oscillator vector missing maximum unison")?
+        .normalized();
+    if typed_min_detune_normalized != 0.
+        || typed_max_detune_normalized != 1.
+        || typed_min_curve_normalized != 0.
+        || typed_max_curve_normalized != 1.
+        || typed_max_unison_normalized != 1.
+    {
+        return Err("oscillator tuning endpoint mismatch".into());
+    }
+
+    commit_type_normalized(&mut draft, "osc1.pos", "0.75")?;
+    commit_type_normalized(&mut draft, "osc2.pos", "0.25")?;
+    commit_type_normalized(&mut draft, "osc1.level", "0.8")?;
+    commit_type_normalized(&mut draft, "osc2.level", "0.2")?;
+    let osc1_view = oscillator_section_view(&draft, 1, 300., compact_height)?;
+    let osc2_view = oscillator_section_view(&draft, 2, 300., compact_height)?;
+    let independent_positions = [
+        osc1_view.primary_controls[0].normalized,
+        osc2_view.primary_controls[0].normalized,
+    ];
+    let independent_levels = [
+        osc1_view.primary_controls[1].normalized,
+        osc2_view.primary_controls[1].normalized,
+    ];
+    if (independent_positions[0] - 0.75).abs() > VECTOR_EPSILON
+        || (independent_positions[1] - 0.25).abs() > VECTOR_EPSILON
+        || (independent_levels[0] - 0.8).abs() > VECTOR_EPSILON
+        || (independent_levels[1] - 0.2).abs() > VECTOR_EPSILON
+    {
+        return Err("oscillator independent A/B state mismatch".into());
+    }
+    let active_frames_follow_independent_positions = osc1_view.preview.position == 0.75
+        && osc2_view.preview.position == 0.25
+        && osc1_view.preview.samples != osc2_view.preview.samples;
+    if !active_frames_follow_independent_positions {
+        return Err("oscillator active frames do not follow independent positions".into());
+    }
+    let recipe = rizz_dsp::forge::recipes::find(&osc1_view.table.value)
+        .ok_or("oscillator vector missing canonical table recipe")?;
+    let canonical_frames = super::analysis::Frames::build(recipe);
+    let canonical_samples = canonical_frames.samples(osc1_view.preview.position);
+    let preview_matches_canonical_analysis = osc1_view.preview.samples == canonical_samples
+        && osc1_view.preview.frame_count == canonical_frames.frame_count();
+    if !preview_matches_canonical_analysis {
+        return Err("oscillator active frame diverged from canonical analysis".into());
+    }
+
+    let opening_after_independent = draft.patch().clone();
+    let mut cancel = rotary_control_begin(&draft, "osc1.pos")
+        .ok_or("oscillator vector missing cancellation control")?;
+    let gesture = cancel.control().step_gesture(-2., false);
+    cancel.change(&mut draft, gesture)?;
+    let end = cancel.cancel(&mut draft)?;
+    let position_cancel_restored_opening_patch = draft.patch() == &opening_after_independent;
+    if end != (ScalarGestureEnd::Cancel { restored: true })
+        || !position_cancel_restored_opening_patch
+    {
+        return Err("oscillator cancellation did not restore exact state".into());
+    }
+
+    commit_scalar_type(&mut draft, "osc1.table", "Felt Tooth")?;
+    commit_scalar_type(&mut draft, "osc1.warp.mode", "bend")?;
+    commit_type_normalized(&mut draft, "osc1.detune", "25 cents")?;
+    let pitch_curve_normalized = commit_type_normalized(&mut draft, "osc1.curve", "2 r")?;
+    let pitch_view = oscillator_section_view(&draft, 1, 300., compact_height)?;
+    let pitch_detune_normalized = pitch_view.tuning_controls[1].normalized;
+    let pitch_feedback = pitch_view.tuning_text.clone();
+    if (pitch_detune_normalized - 0.25).abs() > VECTOR_EPSILON
+        || (pitch_curve_normalized - 0.75).abs() > VECTOR_EPSILON
+        || !pitch_feedback.contains("detune 25.00 cents")
+        || !pitch_feedback.contains("curve 2.000 r")
+    {
+        return Err("oscillator pitch-unit feedback mismatch".into());
+    }
+
+    let max_stack_outer_tuning = [
+        pitch_view.stack.lanes[0].detune_cents,
+        pitch_view.stack.lanes[15].detune_cents,
+    ];
+    let max_stack_outer_pan = [
+        pitch_view.stack.lanes[0].pan,
+        pitch_view.stack.lanes[15].pan,
+    ];
+    let max_stack_inner_tuning = pitch_view.stack.lanes[7].detune_cents;
+    let max_stack_center_lane_count = pitch_view
+        .stack
+        .lanes
+        .iter()
+        .filter(|lane| lane.centre)
+        .count();
+    let expected_inner = -((1. / 15.0_f32).powi(2)) * 25.;
+    if pitch_view.stack.lanes.len() != 16
+        || pitch_view.stack.lane_count_text != "16 lanes"
+        || (max_stack_outer_tuning[0] + 25.).abs() > 0.0001
+        || (max_stack_outer_tuning[1] - 25.).abs() > 0.0001
+        || (max_stack_outer_pan[0] + 0.5).abs() > 0.0001
+        || (max_stack_outer_pan[1] - 0.5).abs() > 0.0001
+        || (max_stack_inner_tuning - expected_inner).abs() > 0.0001
+        || max_stack_center_lane_count != 2
+    {
+        return Err("oscillator per-lane tuning/spread vector mismatch".into());
+    }
+    let stack_accessibility_lists_all_lanes = pitch_view
+        .stack
+        .accessibility_help
+        .contains("lane 1: -25.00 ct, L 50%")
+        && pitch_view
+            .stack
+            .accessibility_help
+            .contains("lane 16: +25.00 ct, R 50%")
+        && pitch_view
+            .stack
+            .accessibility_help
+            .contains("base patch values before time-varying modulation");
+    if !stack_accessibility_lists_all_lanes {
+        return Err("oscillator stack accessibility does not describe canonical lanes".into());
+    }
+
+    commit_type_normalized(&mut draft, "osc1.detune", "0 cents")?;
+    let zero_detune_view = oscillator_section_view(&draft, 1, 300., compact_height)?;
+    let zero_detune_all_centered = zero_detune_view.stack.lanes.iter().all(|lane| {
+        lane.detune_cents == 0.
+            && lane.tuning_text == "+0.00 ct"
+            && (lane.center.y - zero_detune_view.frame.stack_plot_bounds.center().y).abs()
+                < VECTOR_EPSILON as f32
+    });
+    let zero_detune_spread_positions_distinct = zero_detune_view.stack.lanes[0].center.x
+        < zero_detune_view.stack.lanes[7].center.x
+        && zero_detune_view.stack.lanes[7].center.x < zero_detune_view.stack.lanes[15].center.x;
+    if !zero_detune_all_centered || !zero_detune_spread_positions_distinct {
+        return Err("zero-detune oscillator stack display mismatch".into());
+    }
+
+    let reset_position_normalized = commit_scalar_reset(&mut draft, "osc1.pos")?;
+    let reset_detune_normalized = commit_scalar_reset(&mut draft, "osc1.detune")?;
+    let reset_view = oscillator_section_view(&draft, 1, 300., compact_height)?;
+    let reset_preserved_curve_normalized = reset_view.tuning_controls[2].normalized;
+    let reset_preserved_table = reset_view.table.value.clone();
+    let reset_preserved_warp_mode = reset_view.warp_mode.value.clone();
+    if reset_position_normalized != 0.
+        || (reset_detune_normalized - 0.1).abs() > VECTOR_EPSILON
+        || reset_view.tuning_controls[1].value_text != "10.00 cents"
+        || reset_preserved_table != "Felt Tooth"
+        || reset_preserved_warp_mode != "bend"
+        || (reset_preserved_curve_normalized - 0.75).abs() > VECTOR_EPSILON
+    {
+        return Err("oscillator safe reset did not preserve independent state".into());
+    }
+    let stale_frame_bank_rejected = super::oscillator::oscillator_section_view_with_frames(
+        &draft,
+        1,
+        300.,
+        compact_height,
+        &canonical_frames,
+    )
+    .is_err();
+
+    Ok(OscillatorSectionVectorReport {
+        compact,
+        expanded,
+        narrow_width_rejected: oscillator_section_frame(279., compact_height).is_err(),
+        short_height_rejected: oscillator_section_frame(300., compact_height - 1.).is_err(),
+        focus_order,
+        focus_keys,
+        table_choice_count: rizz_dsp::forge::recipes::ALL.len(),
+        default_status,
+        default_osc1_level,
+        default_osc2_level,
+        typed_min_position_wire,
+        typed_min_position_normalized,
+        typed_max_position_wire,
+        typed_max_position_normalized,
+        fine_position_delta,
+        typed_min_detune_normalized,
+        typed_max_detune_normalized,
+        typed_min_curve_normalized,
+        typed_max_curve_normalized,
+        typed_max_unison_wire,
+        typed_max_unison_normalized,
+        independent_positions,
+        independent_levels,
+        active_frames_follow_independent_positions,
+        preview_matches_canonical_analysis,
+        preview_sample_count: osc1_view.preview.samples.len(),
+        preview_frame_count: osc1_view.preview.frame_count,
+        position_cancel_restored_opening_patch,
+        reset_position_normalized,
+        reset_detune_normalized,
+        reset_detune_text: reset_view.tuning_controls[1].value_text.clone(),
+        reset_preserved_table,
+        reset_preserved_warp_mode,
+        reset_preserved_curve_normalized,
+        pitch_feedback,
+        pitch_detune_normalized,
+        pitch_curve_normalized,
+        stale_frame_bank_rejected,
+        default_stack_lane_count,
+        default_stack_single_centered,
+        max_stack_lane_count: pitch_view.stack.lanes.len(),
+        max_stack_outer_tuning,
+        max_stack_outer_pan,
+        max_stack_inner_tuning,
+        max_stack_center_lane_count,
+        zero_detune_all_centered,
+        zero_detune_spread_positions_distinct,
+        stack_accessibility_lists_all_lanes,
+        stack_geometry_valid,
+        stack_contract: "per-lane points use base canonical unison/detune/curve/spread/blend values before time-varying modulation; horizontal position is stereo pan and vertical position is signed tuning on the fixed ±100 cent scale; presentation performs no audio processing",
+        preview_contract: "samples are the canonical interpolated wavetable frame for the selected table and position; horizontal direct manipulation edits oscN.pos through the canonical scalar transaction",
+        entry_contract: "exact entry is physical-unit canonical scalar input; continuous coarse keyboard movement is 0.01 normalized and fine movement is exactly 0.001 normalized",
+    })
+}
+
+/// Canonical machine-readable result of the factory preset/session journey.
+/// This witness uses the same editor binding hosts use, but document mutation,
+/// undo publication, focus routing, persistence and native presentation remain
+/// consumer-owned. The exact strings are semantic evidence, not localized UI
+/// copy requirements.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SessionWorkflowReport {
+    pub opening_name: String,
+    pub opening_status: String,
+    pub opening_factory_status: String,
+    pub edited_status: String,
+    pub edited_factory_status: String,
+    pub edited_scalar_normalized: f64,
+    pub switched_name: String,
+    pub switched_status: String,
+    pub switched_factory_status: String,
+    pub cancel_restored_opening_patch: bool,
+    pub canceled_status: String,
+    pub canceled_factory_status: String,
+    pub apply_replaced_patch: bool,
+    pub apply_preset_token: String,
+    pub apply_scalar_normalized: f64,
+    pub reopened_name: String,
+    pub reopened_status: String,
+    pub reopened_factory_status: String,
+    pub reopened_scalar_normalized: f64,
+    pub reopened_revision: u64,
+    pub stale_editor_apply_rejected: bool,
+}
+
+fn workflow_factory_preset(name: &str) -> Result<Preset, String> {
+    let factory = rizz_dsp::forge::presets::find(name)
+        .ok_or_else(|| format!("missing workflow factory preset {name}"))?;
+    Ok(Preset {
+        name: factory.name.into(),
+        patch: serde_json::from_str(&factory.patch_json())
+            .map_err(|error| format!("invalid workflow factory patch {name}: {error}"))?,
+        mappings: Vec::new(),
+    })
+}
+
+fn workflow_track(target: Target, patch_json: String) -> Track {
+    Track::new(target.track, "Forge bass", Rgb::new(30, 180, 200)).with_native_instrument(Some(
+        NativeInstrumentSlot {
+            id: target.slot,
+            enabled: true,
+            patch_json,
+        },
+    ))
+}
+
+fn type_scalar_position(draft: &mut Draft, key: &str, text: &str) -> Result<f64, String> {
+    let mut transaction = rotary_control_begin(draft, key)
+        .ok_or_else(|| format!("missing workflow rotary control {key}"))?;
+    rotary_control_type(&mut transaction, draft, text)?;
+    transaction.commit(draft)?;
+    ScalarControl::bind(draft, key)
+        .map(|control| control.normalized())
+        .ok_or_else(|| format!("missing workflow scalar after commit {key}"))
+}
+
+/// Validate the compact factory preset/session journey: open a factory sound,
+/// expose its clean name/state, adjust one scalar, switch sounds, prove cancel
+/// is local and lossless, then apply and reopen the committed session state.
+/// `opening`/`edited`/`reopened` statuses are the canonical accessible state
+/// pairs hosts should expose; actual focus order and platform focus delivery
+/// remain consumer-owned and are covered by the accessibility focus contract.
+pub fn validate_session_workflow(target: Target) -> Result<SessionWorkflowReport, String> {
+    let opening = workflow_factory_preset("Wobble 1/8T")?;
+    let switched = workflow_factory_preset("Deep Diction")?;
+    let mut track = workflow_track(target, opening.patch.to_string());
+    let mut editor = SlotEditor::open(&track, target.revision)?;
+
+    let opening_name = editor.draft().name().to_owned();
+    let opening_status = editor.draft().accessibility_status();
+    let opening_factory_status = editor.draft().factory_accessibility_status();
+    if opening_name != "Wobble 1/8T"
+        || opening_status != "Wobble 1/8T · saved patch"
+        || opening_factory_status != "Wobble 1/8T · factory unmodified"
+    {
+        return Err("session workflow opening state mismatch".into());
+    }
+
+    let edited_scalar = type_scalar_position(editor.draft_mut(), "osc1.pos", "0.75")?;
+    let edited_status = editor.draft().accessibility_status();
+    let edited_factory_status = editor.draft().factory_accessibility_status();
+    if (edited_scalar - 0.75).abs() > VECTOR_EPSILON
+        || edited_status != "Wobble 1/8T · local changes"
+        || edited_factory_status != "Wobble 1/8T · modified from factory"
+    {
+        return Err("session workflow scalar edit state mismatch".into());
+    }
+
+    editor.draft_mut().select(&switched)?;
+    let switched_name = editor.draft().name().to_owned();
+    let switched_status = editor.draft().accessibility_status();
+    let switched_factory_status = editor.draft().factory_accessibility_status();
+    if switched_name != "Deep Diction"
+        || switched_status != "Deep Diction · local changes"
+        || switched_factory_status != "Deep Diction · factory unmodified"
+    {
+        return Err("session workflow switched preset state mismatch".into());
+    }
+
+    editor.cancel()?;
+    let canceled_status = editor.draft().accessibility_status();
+    let canceled_factory_status = editor.draft().factory_accessibility_status();
+    let cancel_restored = editor.draft().patch() == &opening.patch;
+    if !cancel_restored
+        || canceled_status != opening_status
+        || canceled_factory_status != opening_factory_status
+    {
+        return Err("session workflow cancellation did not restore opening sound".into());
+    }
+
+    editor.draft_mut().select(&switched)?;
+    let apply_scalar = type_scalar_position(editor.draft_mut(), "osc1.pos", "0.625")?;
+    let request = editor
+        .apply_request(&track, target.revision)?
+        .ok_or("session workflow edit produced no apply request")?;
+    if !request.replace
+        || request.body["preset"] != json!("Deep Diction")
+        || (apply_scalar - 0.625).abs() > VECTOR_EPSILON
+    {
+        return Err("session workflow apply request mismatch".into());
+    }
+
+    let reopen_revision = target.revision + 1;
+    let mut slot = track.native_instrument().unwrap().clone();
+    slot.patch_json = request.body.to_string();
+    track = track.with_native_instrument(Some(slot));
+    let reopened_editor = SlotEditor::open(&track, reopen_revision)?;
+    let reopened_name = reopened_editor.draft().name().to_owned();
+    let reopened_status = reopened_editor.draft().accessibility_status();
+    let reopened_factory_status = reopened_editor.draft().factory_accessibility_status();
+    let reopened_scalar = ScalarControl::bind(reopened_editor.draft(), "osc1.pos")
+        .map(|control| control.normalized())
+        .ok_or("missing reopened workflow scalar")?;
+    if reopened_name != "Deep Diction"
+        || reopened_status != "Deep Diction · saved patch"
+        || reopened_factory_status != "Deep Diction · modified from factory"
+        || (reopened_scalar - 0.625).abs() > VECTOR_EPSILON
+    {
+        return Err("session workflow reopened state mismatch".into());
+    }
+    let stale_rejected = editor
+        .apply_request(&track, reopen_revision)
+        .is_err_and(|error| error.contains("revision"));
+    if !stale_rejected {
+        return Err("session workflow stale editor was not rejected".into());
+    }
+
+    Ok(SessionWorkflowReport {
+        opening_name,
+        opening_status,
+        opening_factory_status,
+        edited_status,
+        edited_factory_status,
+        edited_scalar_normalized: edited_scalar,
+        switched_name,
+        switched_status,
+        switched_factory_status,
+        cancel_restored_opening_patch: cancel_restored,
+        canceled_status,
+        canceled_factory_status,
+        apply_replaced_patch: request.replace,
+        apply_preset_token: request.body["preset"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        apply_scalar_normalized: apply_scalar,
+        reopened_name,
+        reopened_status,
+        reopened_factory_status,
+        reopened_scalar_normalized: reopened_scalar,
+        reopened_revision: reopen_revision,
+        stale_editor_apply_rejected: stale_rejected,
+    })
+}
+
+// ---------- Accessibility reference vectors ----------
+
+/// Canonical keyboard-roving membership for one deep-editor section. Visual
+/// layout remains responsive and host-owned; this is the semantic order a
+/// host exposes to keyboard and assistive-technology navigation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccessibilitySectionVector {
+    pub index: usize,
+    pub title: &'static str,
+    pub caption: &'static str,
+    pub control_keys: Vec<&'static str>,
+}
+
+/// Representative accessibility metadata for one scalar flavor. The values
+/// are validated against canonical descriptors instead of copied into host
+/// harnesses by hand.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccessibilityControlVector {
+    pub key: &'static str,
+    pub section_caption: Option<&'static str>,
+    pub role: &'static str,
+    pub fallback_label: String,
+    pub help: &'static str,
+    pub default_readout: String,
+    pub default_normalized: f64,
+    pub normalized_step: f64,
+}
+
+/// Before/after editable value text for one successful scalar interaction.
+/// `value_announcement` is intentionally the canonical readout after the
+/// terminal mutation; consumers must not reformat physical units or labels.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccessibilityEditableValueVector {
+    pub vector_id: &'static str,
+    pub key: &'static str,
+    pub fallback_label: String,
+    pub before_readout: String,
+    pub after_readout: String,
+    pub value_announcement: String,
+}
+
+/// Canonical keyboard, precision, exact-entry and announcement evidence for
+/// one control in the seven-control playable rotary surface. The vector uses
+/// logical host-neutral operations; native key delivery and focus objects are
+/// still consumer-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryAccessibilityVector {
+    pub key: &'static str,
+    pub caption: &'static str,
+    pub focus_index: usize,
+    pub previous_focus_key: &'static str,
+    pub next_focus_key: &'static str,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
+    pub normalized_step: f64,
+    pub default_readout: String,
+    pub typed_input: &'static str,
+    pub typed_readout: String,
+    pub value_announcement: String,
+    pub invalid_input: &'static str,
+    pub invalid_rejected: bool,
+    pub invalid_error: String,
+    pub invalid_readout: String,
+    pub invalid_retry_committed: bool,
+    pub invalid_retry_readout: String,
+    pub coarse_step_delta: f64,
+    pub coarse_step_readout: String,
+    pub fine_step_delta: f64,
+    pub fine_step_readout: String,
+    pub fine_step_is_tighter: bool,
+    pub escape_cancel_restored: bool,
+    pub escape_restored_readout: String,
+    pub reset_committed: bool,
+    pub reset_readout: String,
+    pub reset_restored_default: bool,
+}
+
+/// Canonical cyclic traversal order for the seven-control playable rotary
+/// surface. Hosts construct native tab chains, but must preserve this order
+/// and wrap at both ends.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryAccessibilitySurfaceVector {
+    pub ordered_keys: Vec<&'static str>,
+    pub tab_order: &'static str,
+    pub controls: Vec<RotaryAccessibilityVector>,
+}
+
+/// Boundary statement for host navigation implementations.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccessibilityFocusContract {
+    pub section_order: &'static str,
+    pub within_section_order: &'static str,
+    pub matrix_slots: &'static str,
+    pub host_owned: &'static [&'static str],
+}
+
+/// Canonical assistive-technology action semantics. Platform bridge exposure
+/// remains host-owned, but the value domain and mutation behavior are shared.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccessibilityActionContract {
+    pub range_value: &'static str,
+    pub increment_decrement: &'static str,
+    pub exact_entry: &'static str,
+    pub reset: &'static str,
+    pub editable_value: &'static str,
+}
+
+/// Machine-readable accessibility evidence shared by consumer probes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccessibilityVectorReport {
+    pub sections: Vec<AccessibilitySectionVector>,
+    pub controls: Vec<AccessibilityControlVector>,
+    pub typed_entry_vectors: Vec<&'static str>,
+    pub editable_value_vectors: Vec<AccessibilityEditableValueVector>,
+    pub rotary_surface: RotaryAccessibilitySurfaceVector,
+    pub focus_contract: AccessibilityFocusContract,
+    pub action_contract: AccessibilityActionContract,
+    pub patch_fixture: &'static str,
+}
+
+fn accessibility_role(role: Role) -> &'static str {
+    match role {
+        Role::Slider => "slider",
+        Role::SpinButton => "spin-button",
+        Role::CheckBox => "check-box",
+        Role::Choice => "choice",
+    }
+}
+
+const ACCESSIBILITY_REPRESENTATIVES: &[(&str, Role, &str)] = &[
+    ("osc1.pos", Role::Slider, "Oscillator 1 · osc1.pos"),
+    ("filter1.cutoff", Role::Slider, "Filter 1 · filter1.cutoff"),
+    ("env1.decay", Role::Slider, "Envelope 1 · env1.decay"),
+    (
+        "osc1.unison",
+        Role::SpinButton,
+        "Oscillator 1 · osc1.unison",
+    ),
+    ("filter1.mode", Role::Choice, "Filter 1 · filter1.mode"),
+    ("lfo1.global", Role::CheckBox, "LFO 1 · lfo1.global"),
+    ("macro1", Role::Slider, "Performance macros · macro1"),
+    (
+        "matrix.1.depth",
+        Role::Slider,
+        "Modulation matrix · matrix.1.depth",
+    ),
+];
+
+const TYPED_ENTRY_VECTOR_IDS: &[&str] = &[
+    "scalar-typed-decimal-comma",
+    "scalar-typed-unit-scaled",
+    "scalar-typed-integer",
+    "scalar-typed-integer-out-of-range",
+    "scalar-typed-choice-retry",
+];
+
+const EDITABLE_VALUE_VECTOR_IDS: &[&str] = &[
+    "scalar-keyboard-fine-and-reserved",
+    "scalar-typed-unit-scaled",
+    "scalar-typed-integer",
+    "scalar-typed-choice-retry",
+    "scalar-reset-explicit",
+];
+
+fn rotary_step_accessibility_state(
+    target: Target,
+    key: &'static str,
+    steps: f64,
+    fine: bool,
+) -> Result<(bool, String, f64), String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let before = ScalarControl::bind(&draft, key)
+        .ok_or_else(|| format!("missing rotary accessibility control {key}"))?
+        .normalized();
+    let mut transaction = rotary_control_begin(&draft, key)
+        .ok_or_else(|| format!("missing rotary accessibility transaction {key}"))?;
+    rotary_control_step(&mut transaction, &mut draft, steps, fine)?;
+    let changed = matches!(
+        transaction.commit(&mut draft)?,
+        ScalarGestureEnd::Commit { changed: true }
+    );
+    let control = ScalarControl::bind(&draft, key)
+        .ok_or_else(|| format!("missing rotary accessibility control {key}"))?;
+    Ok((
+        changed,
+        control.readout(),
+        (control.normalized() - before).abs(),
+    ))
+}
+
+fn validate_rotary_accessibility_surface(
+    target: Target,
+) -> Result<RotaryAccessibilitySurfaceVector, String> {
+    let keys = ROTARY_HOST_BACKED_KEYS;
+    let mut controls = Vec::with_capacity(keys.len());
+    for (index, &key) in keys.iter().enumerate() {
+        let draft = fresh_vector_draft(target)?;
+        let control = ScalarControl::bind(&draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility control {key}"))?;
+        let caption = rotary_control_caption(key)
+            .ok_or_else(|| format!("missing rotary accessibility caption {key}"))?;
+        let default_readout = control.readout();
+        let default_normalized = control.normalized();
+        let snapshot = ScalarSnapshot::bind(&draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility snapshot {key}"))?;
+        let view = rotary_control_view(
+            LogicalRect::new(
+                0.,
+                0.,
+                ROTARY_CONTROL_COMPACT_SIZE.width,
+                ROTARY_CONTROL_COMPACT_SIZE.height,
+            ),
+            &snapshot,
+            true,
+            super::control::ScalarGestureVisualState::Idle,
+        )?;
+        if view.text.caption != caption || !view.accessibility.label.starts_with(caption) {
+            return Err(format!("invalid rotary accessibility metadata for {key}"));
+        }
+
+        let typed_input = rotary_typed_entry(key)
+            .ok_or_else(|| format!("missing rotary accessibility typed input {key}"))?;
+        let (typed_changed, typed_readout) =
+            rotary_commit_readout(target, key, |transaction, draft| {
+                rotary_control_type(transaction, draft, typed_input)
+            })?;
+        if !typed_changed {
+            return Err(format!(
+                "rotary accessibility typed input did not mutate {key}"
+            ));
+        }
+
+        let invalid_input = "not a number";
+        let mut invalid_draft = fresh_vector_draft(target)?;
+        let mut invalid_transaction = rotary_control_begin(&invalid_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility transaction {key}"))?;
+        let invalid_result =
+            rotary_control_type(&mut invalid_transaction, &mut invalid_draft, invalid_input);
+        let invalid_error = match invalid_result {
+            Ok(_) => String::new(),
+            Err(error) => error,
+        };
+        let invalid_control = ScalarControl::bind(&invalid_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility control {key}"))?;
+        let invalid_readout = invalid_control.readout();
+        let invalid_rejected = !invalid_error.is_empty()
+            && invalid_readout == default_readout
+            && (invalid_control.normalized() - default_normalized).abs() < VECTOR_EPSILON;
+        if !invalid_rejected {
+            return Err(format!(
+                "rotary accessibility invalid input was not rejected without mutation for {key}"
+            ));
+        }
+        let retry_mutated =
+            rotary_control_type(&mut invalid_transaction, &mut invalid_draft, typed_input)?;
+        let retry_end = invalid_transaction.commit(&mut invalid_draft)?;
+        let invalid_retry_readout = rotary_readout(&invalid_draft, key)?;
+        let invalid_retry_committed = retry_mutated
+            && matches!(retry_end, ScalarGestureEnd::Commit { changed: true })
+            && invalid_retry_readout == typed_readout;
+        if !invalid_retry_committed {
+            return Err(format!(
+                "rotary accessibility invalid input was not retryable for {key}"
+            ));
+        }
+
+        let step_direction = if default_normalized > 0.5 { -1. } else { 1. };
+        let (coarse_changed, coarse_step_readout, coarse_step_delta) =
+            rotary_step_accessibility_state(target, key, step_direction, false)?;
+        let (fine_changed, fine_step_readout, fine_step_delta) =
+            rotary_step_accessibility_state(target, key, step_direction, true)?;
+        let fine_step_is_tighter = fine_step_delta < coarse_step_delta;
+        if !coarse_changed || !fine_changed || !fine_step_is_tighter {
+            return Err(format!(
+                "rotary accessibility coarse/fine keyboard steps invalid for {key}"
+            ));
+        }
+
+        let mut escape_draft = fresh_vector_draft(target)?;
+        let mut escape_transaction = rotary_control_begin(&escape_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility transaction {key}"))?;
+        rotary_control_type(&mut escape_transaction, &mut escape_draft, typed_input)?;
+        let escape_end = escape_transaction.cancel(&mut escape_draft)?;
+        let escape_control = ScalarControl::bind(&escape_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility control {key}"))?;
+        let escape_restored_readout = escape_control.readout();
+        let escape_cancel_restored =
+            matches!(escape_end, ScalarGestureEnd::Cancel { restored: true })
+                && escape_restored_readout == default_readout
+                && escape_draft.patch()["set"].get(key).is_none();
+        if !escape_cancel_restored {
+            return Err(format!(
+                "rotary accessibility Escape cancellation did not restore {key}"
+            ));
+        }
+
+        let mut reset_draft = fresh_vector_draft(target)?;
+        let mut typed_transaction = rotary_control_begin(&reset_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility transaction {key}"))?;
+        rotary_control_type(&mut typed_transaction, &mut reset_draft, typed_input)?;
+        typed_transaction.commit(&mut reset_draft)?;
+        let mut reset_transaction = rotary_control_begin(&reset_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility transaction {key}"))?;
+        rotary_control_reset(&mut reset_transaction, &mut reset_draft)?;
+        let reset_end = reset_transaction.commit(&mut reset_draft)?;
+        let reset_control = ScalarControl::bind(&reset_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility control {key}"))?;
+        let reset_readout = reset_control.readout();
+        let reset_committed = matches!(reset_end, ScalarGestureEnd::Commit { changed: true });
+        let reset_restored_default = reset_readout == default_readout
+            && (reset_control.normalized() - default_normalized).abs() < VECTOR_EPSILON;
+        if !reset_committed || !reset_restored_default {
+            return Err(format!(
+                "rotary accessibility reset did not restore the canonical default for {key}"
+            ));
+        }
+
+        controls.push(RotaryAccessibilityVector {
+            key,
+            caption,
+            focus_index: index,
+            previous_focus_key: keys[(index + keys.len() - 1) % keys.len()],
+            next_focus_key: keys[(index + 1) % keys.len()],
+            accessibility_label: view.accessibility.label,
+            accessibility_help: view.accessibility.help,
+            normalized_step: view.accessibility.numeric_step,
+            default_readout,
+            typed_input,
+            value_announcement: typed_readout.clone(),
+            typed_readout,
+            invalid_input,
+            invalid_rejected,
+            invalid_error,
+            invalid_readout,
+            invalid_retry_committed,
+            invalid_retry_readout,
+            coarse_step_delta,
+            coarse_step_readout,
+            fine_step_delta,
+            fine_step_readout,
+            fine_step_is_tighter,
+            escape_cancel_restored,
+            escape_restored_readout,
+            reset_committed,
+            reset_readout,
+            reset_restored_default,
+        });
+    }
+    Ok(RotaryAccessibilitySurfaceVector {
+        ordered_keys: keys.to_vec(),
+        tab_order: "ROTARY_HOST_BACKED_KEYS ascending; reverse traversal uses the reverse order; both directions wrap at the ends; Escape leaves the surface when no edit is active",
+        controls,
+    })
+}
+
+/// Validate and emit canonical accessibility vectors. This covers fallback
+/// labels, semantic focus membership/order and the typed-entry scalar vector
+/// ids; native focus delivery, tab-chain construction, platform events and
+/// visual placement remain host-owned.
+pub fn validate_accessibility_vectors(target: Target) -> Result<AccessibilityVectorReport, String> {
+    let draft = Draft::new(
+        target,
+        json!({"version":1,"set":{},"route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.0}]}),
+    )?;
+    let mut sections = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, section) in ControlSection::ALL.into_iter().enumerate() {
+        let control_keys: Vec<_> = section
+            .controls()
+            .map(|descriptor| descriptor.key)
+            .collect();
+        if control_keys.is_empty() {
+            return Err(format!("{} has no scalar controls", section.title()));
+        }
+        for key in &control_keys {
+            if key.starts_with("matrix.") {
+                return Err(format!("matrix slot {key} leaked into deep-section roving"));
+            }
+            if !seen.insert(*key) {
+                return Err(format!("duplicate deep-section roving key {key}"));
+            }
+        }
+        sections.push(AccessibilitySectionVector {
+            index,
+            title: section.title(),
+            caption: section.accessibility_caption(),
+            control_keys,
+        });
+    }
+
+    let mut controls = Vec::new();
+    for &(key, expected_role, expected_label) in ACCESSIBILITY_REPRESENTATIVES {
+        let control = ScalarControl::bind(&draft, key)
+            .ok_or_else(|| format!("missing accessibility vector control {key}"))?;
+        if control.role() != expected_role {
+            return Err(format!(
+                "{key} role mismatch: got {:?}, expected {expected_role:?}",
+                control.role()
+            ));
+        }
+        let fallback_label = control.accessibility_fallback_label();
+        if fallback_label != expected_label {
+            return Err(format!(
+                "{key} fallback label mismatch: got {fallback_label:?}, expected {expected_label:?}"
+            ));
+        }
+        controls.push(AccessibilityControlVector {
+            key,
+            section_caption: control_section(key).map(|section| section.accessibility_caption()),
+            role: accessibility_role(control.role()),
+            fallback_label,
+            help: control.accessibility_help(),
+            default_readout: control.readout(),
+            default_normalized: control.normalized(),
+            normalized_step: control.normalized_step(),
+        });
+    }
+
+    let typed_entry_vectors: Vec<_> = scalar_vectors()
+        .iter()
+        .filter(|vector| {
+            vector
+                .inputs
+                .iter()
+                .any(|input| matches!(input, ScalarVectorInput::Type(_)))
+        })
+        .map(|vector| vector.id)
+        .collect();
+    if typed_entry_vectors != TYPED_ENTRY_VECTOR_IDS {
+        return Err(format!(
+            "typed-entry vector ids mismatch: got {typed_entry_vectors:?}, expected {TYPED_ENTRY_VECTOR_IDS:?}"
+        ));
+    }
+
+    let mut editable_value_vectors = Vec::new();
+    for id in EDITABLE_VALUE_VECTOR_IDS {
+        let vector = scalar_vectors()
+            .iter()
+            .find(|vector| vector.id == *id)
+            .ok_or_else(|| format!("missing editable-value scalar vector {id}"))?;
+        let report = validate_scalar_vector(vector, target)?;
+        let control = ScalarControl::bind(&draft, vector.key)
+            .ok_or_else(|| format!("missing editable-value control {}", vector.key))?;
+        if report.readout_before == report.readout_after {
+            return Err(format!(
+                "{id} readout did not change: {:?}",
+                report.readout_after
+            ));
+        }
+        editable_value_vectors.push(AccessibilityEditableValueVector {
+            vector_id: vector.id,
+            key: vector.key,
+            fallback_label: control.accessibility_fallback_label(),
+            before_readout: report.readout_before,
+            after_readout: report.readout_after.clone(),
+            value_announcement: report.readout_after,
+        });
+    }
+
+    Ok(AccessibilityVectorReport {
+        sections,
+        controls,
+        typed_entry_vectors,
+        editable_value_vectors,
+        rotary_surface: validate_rotary_accessibility_surface(target)?,
+        focus_contract: AccessibilityFocusContract {
+            section_order: "ControlSection::ALL ascending",
+            within_section_order: "canonical descriptor registry order",
+            matrix_slots: "excluded from deep-section roving; matrix surface order is host-owned",
+            host_owned: &[
+                "native focus delivery and visual focus indication",
+                "tab-chain construction and platform key routing",
+                "screen-reader/braille bridge implementation",
+                "responsive visual layout and hit testing",
+            ],
+        },
+        action_contract: AccessibilityActionContract {
+            range_value: concat!(
+                "programmatic SetValue uses normalized wire position 0..=1; ",
+                "readout carries the physical or exact discrete value"
+            ),
+            increment_decrement: concat!(
+                "Increment/Decrement move by normalized_step; continuous fine input uses ",
+                "FINE_STEP_RATIO while discrete controls move one item"
+            ),
+            exact_entry: concat!(
+                "typed entry uses canonical physical units or exact discrete labels; ",
+                "malformed input is non-mutating and retryable"
+            ),
+            reset: concat!(
+                "reset uses the descriptor default through the same scalar ",
+                "transaction semantics"
+            ),
+            editable_value: concat!(
+                "editable value announcements derive from canonical readout text ",
+                "after successful mutation; malformed or superseded input leaves ",
+                "the prior value and must not be announced as a change"
+            ),
+        },
+        patch_fixture: concat!(
+            "canonical empty scalar patch plus occupied slot 1 ",
+            "lfo1→filter1.cutoff at zero depth so the matrix-depth control exists"
+        ),
+    })
+}
+
+// ---------- Playable direct-manipulation vectors ----------
+
+/// Direct-visual normalized comparison tolerance. Physical/log-taper visual
+/// witnesses use canonical descriptors and can differ at the last few ulps.
+pub const DIRECT_VECTOR_EPSILON: f64 = 1e-9;
+
+/// Which playable visualization a direct-manipulation vector exercises.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum DirectVectorKind {
+    /// Horizontal travel on the oscillator waveform/table preview moves the
+    /// canonical `oscN.pos` wire position.
+    OscillatorPosition { n: usize },
+    /// Direct manipulation of one canonical envelope junction.
+    EnvelopeHandle {
+        n: usize,
+        handle: super::envelope::EnvelopeHandle,
+    },
+    /// Horizontal/vertical travel on the canonical filter response moves
+    /// cutoff and resonance together.
+    FilterResponse { n: usize },
+}
+
+/// Patch topology needed by a direct vector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum DirectPatchSetup {
+    Empty,
+    /// Slot 1 routes LFO 1 to filter 1 cutoff with depth +0.4.
+    RoutedFilterCutoff,
+}
+
+/// One cumulative direct-manipulation input. As with scalar pointer input,
+/// deltas are measured from pointer-down, not incrementally from the previous
+/// event; hosts convert their pixels/geometry into these canonical units.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum DirectVectorInput {
+    /// Cumulative normalized oscillator-position travel.
+    OscillatorPositionDelta(f64),
+    /// Cumulative envelope time seconds and normalized amplitude travel.
+    EnvelopeDelta { seconds: f64, level: f64 },
+    /// Cumulative normalized filter cutoff-axis and resonance travel.
+    FilterDelta { cutoff: f64, resonance: f64 },
+    /// Physical-pointer witness for an envelope graph in a fixture geometry.
+    /// `dy_physical` is positive downward, the fixture width/height are logical
+    /// points, and host scale conversion happens before dividing by geometry.
+    /// Horizontal travel uses the opening canonical preview time span.
+    EnvelopePhysicalDelta {
+        dx_physical: f32,
+        dy_physical: f32,
+        host_scale: Option<f32>,
+        width_logical: f32,
+        height_logical: f32,
+    },
+    /// Physical-pointer witness for a filter response in a fixture geometry.
+    /// Horizontal logical travel is divided by width for normalized cutoff
+    /// travel; upward vertical logical travel is divided by height for
+    /// normalized resonance. The geometry is conformance-only, not a layout.
+    FilterPhysicalDelta {
+        dx_physical: f32,
+        dy_physical: f32,
+        host_scale: Option<f32>,
+        width_logical: f32,
+        height_logical: f32,
+    },
+    /// Newer host/session state replaced one scalar outside the active direct
+    /// drag. Later drag input or cancellation must fail stale validation and
+    /// must not overwrite this value.
+    ExternalSetPosition { key: &'static str, normalized: f64 },
+}
+
+/// Expected route feedback visible while or after a vector runs.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct ModulationExpectation {
+    pub destination: &'static str,
+    pub source: &'static str,
+    pub depth: f64,
+}
+
+/// Expected direct-vector result. Wire positions are normalized canonical
+/// control positions; physical units can be derived through descriptors.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct DirectVectorExpectation {
+    pub normalized: &'static [(&'static str, f64)],
+    pub terminal: ScalarTerminalExpectation,
+    pub last_touched: Option<&'static str>,
+    pub modulation: Option<ModulationExpectation>,
+    /// True means the canonical visual witness must differ from opening state;
+    /// false means exact cancellation must make it identical again.
+    pub visual_change: bool,
+}
+
+/// One playable direct-manipulation vector shared by Plugin and Rune.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct DirectInteractionVector {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub kind: DirectVectorKind,
+    pub patch: DirectPatchSetup,
+    pub inputs: &'static [DirectVectorInput],
+    pub end: ScalarVectorEnd,
+    pub expect: DirectVectorExpectation,
+}
+
+use DirectVectorInput as D;
+
+const OSC_DRAG: &[DirectVectorInput] = &[D::OscillatorPositionDelta(0.625)];
+const ENV_DRAG: &[DirectVectorInput] = &[D::EnvelopeDelta {
+    seconds: 0.3,
+    level: -0.2,
+}];
+const FILTER_DRAG: &[DirectVectorInput] = &[D::FilterDelta {
+    cutoff: 0.1,
+    resonance: 0.35,
+}];
+const ENV_PHYSICAL_DRAG: &[DirectVectorInput] = &[D::EnvelopePhysicalDelta {
+    dx_physical: 375.,
+    dy_physical: 40.,
+    host_scale: Some(1.25),
+    width_logical: 655.,
+    height_logical: 160.,
+}];
+const FILTER_PHYSICAL_DRAG: &[DirectVectorInput] = &[D::FilterPhysicalDelta {
+    dx_physical: 40.,
+    dy_physical: -70.,
+    host_scale: Some(1.25),
+    width_logical: 320.,
+    height_logical: 160.,
+}];
+const FILTER_STALE_OWNER: &[DirectVectorInput] = &[
+    D::FilterDelta {
+        cutoff: 0.1,
+        resonance: 0.35,
+    },
+    D::ExternalSetPosition {
+        key: "filter1.cutoff",
+        normalized: 0.8,
+    },
+    D::ExternalSetPosition {
+        key: "filter1.resonance",
+        normalized: 0.1,
+    },
+    D::FilterDelta {
+        cutoff: 0.2,
+        resonance: 0.1,
+    },
+];
+const ENV_STALE_OWNER: &[DirectVectorInput] = &[
+    D::EnvelopeDelta {
+        seconds: 0.3,
+        level: -0.2,
+    },
+    D::ExternalSetPosition {
+        key: "env1.decay",
+        normalized: 0.7,
+    },
+    D::ExternalSetPosition {
+        key: "env1.sustain",
+        normalized: 0.3,
+    },
+    D::EnvelopeDelta {
+        seconds: 0.1,
+        level: 0.1,
+    },
+];
+
+/// Canonical playable drag vectors. The scalar vector catalog covers generic
+/// focus/DPI/typing/host-supersession semantics; these vectors pin the visual
+/// direct-manipulation mappings and modulation feedback witnesses.
+pub fn direct_vectors() -> &'static [DirectInteractionVector] {
+    &[
+        DirectInteractionVector {
+            id: "direct-osc1-waveform-drag",
+            title: "oscillator waveform drag moves the canonical table position",
+            kind: DirectVectorKind::OscillatorPosition { n: 1 },
+            patch: DirectPatchSetup::Empty,
+            inputs: OSC_DRAG,
+            end: ScalarVectorEnd::Commit,
+            expect: DirectVectorExpectation {
+                normalized: &[("osc1.pos", 0.625)],
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                last_touched: Some("osc1.pos"),
+                modulation: None,
+                visual_change: true,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-env1-decay-sustain-drag",
+            title: "envelope decay junction atomically drags time and sustain",
+            kind: DirectVectorKind::EnvelopeHandle {
+                n: 1,
+                handle: super::envelope::EnvelopeHandle::DecayEnd,
+            },
+            patch: DirectPatchSetup::Empty,
+            inputs: ENV_DRAG,
+            end: ScalarVectorEnd::Commit,
+            expect: DirectVectorExpectation {
+                normalized: &[
+                    ("env1.decay", 0.62751713),
+                    ("env1.sustain", 0.600000011920929),
+                ],
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                last_touched: None,
+                modulation: None,
+                visual_change: true,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-filter1-response-drag-routed",
+            title: "filter response drag moves cutoff and resonance with route feedback",
+            kind: DirectVectorKind::FilterResponse { n: 1 },
+            patch: DirectPatchSetup::RoutedFilterCutoff,
+            inputs: FILTER_DRAG,
+            end: ScalarVectorEnd::Commit,
+            expect: DirectVectorExpectation {
+                normalized: &[
+                    ("filter1.cutoff", 0.6663233347786729),
+                    ("filter1.resonance", 0.35),
+                ],
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                last_touched: Some("filter1.cutoff"),
+                modulation: Some(ModulationExpectation {
+                    destination: "filter1.cutoff",
+                    source: "lfo1",
+                    depth: 0.4,
+                }),
+                visual_change: true,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-filter1-response-cancel-routed",
+            title: "filter response cancellation restores patch, visual and feedback state",
+            kind: DirectVectorKind::FilterResponse { n: 1 },
+            patch: DirectPatchSetup::RoutedFilterCutoff,
+            inputs: FILTER_DRAG,
+            end: ScalarVectorEnd::Cancel,
+            expect: DirectVectorExpectation {
+                normalized: &[
+                    ("filter1.cutoff", 0.5663233347786729),
+                    ("filter1.resonance", 0.),
+                ],
+                terminal: ScalarTerminalExpectation::Cancel { restored: true },
+                last_touched: None,
+                modulation: Some(ModulationExpectation {
+                    destination: "filter1.cutoff",
+                    source: "lfo1",
+                    depth: 0.4,
+                }),
+                visual_change: false,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-env1-decay-sustain-cancel",
+            title: "envelope decay/sustain cancellation restores patch and visual state",
+            kind: DirectVectorKind::EnvelopeHandle {
+                n: 1,
+                handle: super::envelope::EnvelopeHandle::DecayEnd,
+            },
+            patch: DirectPatchSetup::Empty,
+            inputs: ENV_DRAG,
+            end: ScalarVectorEnd::Cancel,
+            expect: DirectVectorExpectation {
+                normalized: &[
+                    ("env1.decay", 0.5349951053547011),
+                    ("env1.sustain", 0.800000011920929),
+                ],
+                terminal: ScalarTerminalExpectation::Cancel { restored: true },
+                last_touched: None,
+                modulation: None,
+                visual_change: false,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-env1-decay-sustain-scaled-pointer",
+            title: "scaled physical pointer travel maps to the canonical envelope preview",
+            kind: DirectVectorKind::EnvelopeHandle {
+                n: 1,
+                handle: super::envelope::EnvelopeHandle::DecayEnd,
+            },
+            patch: DirectPatchSetup::Empty,
+            inputs: ENV_PHYSICAL_DRAG,
+            end: ScalarVectorEnd::Commit,
+            expect: DirectVectorExpectation {
+                normalized: &[
+                    ("env1.decay", 0.6275171274276365),
+                    ("env1.sustain", 0.600000011920929),
+                ],
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                last_touched: None,
+                modulation: None,
+                visual_change: true,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-filter1-response-scaled-pointer",
+            title: "scaled physical pointer travel maps to canonical log-frequency and resonance axes",
+            kind: DirectVectorKind::FilterResponse { n: 1 },
+            patch: DirectPatchSetup::RoutedFilterCutoff,
+            inputs: FILTER_PHYSICAL_DRAG,
+            end: ScalarVectorEnd::Commit,
+            expect: DirectVectorExpectation {
+                normalized: &[
+                    ("filter1.cutoff", 0.6663233347786729),
+                    ("filter1.resonance", 0.35),
+                ],
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                last_touched: Some("filter1.cutoff"),
+                modulation: Some(ModulationExpectation {
+                    destination: "filter1.cutoff",
+                    source: "lfo1",
+                    depth: 0.4,
+                }),
+                visual_change: true,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-filter1-response-stale-owner-refusal",
+            title: "newer host state wins over stale filter-drag cancellation",
+            kind: DirectVectorKind::FilterResponse { n: 1 },
+            patch: DirectPatchSetup::RoutedFilterCutoff,
+            inputs: FILTER_STALE_OWNER,
+            end: ScalarVectorEnd::Cancel,
+            expect: DirectVectorExpectation {
+                normalized: &[("filter1.cutoff", 0.8), ("filter1.resonance", 0.1)],
+                terminal: ScalarTerminalExpectation::Superseded,
+                last_touched: Some("filter1.cutoff"),
+                modulation: Some(ModulationExpectation {
+                    destination: "filter1.cutoff",
+                    source: "lfo1",
+                    depth: 0.4,
+                }),
+                visual_change: true,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-env1-decay-sustain-stale-owner-refusal",
+            title: "newer host state wins over stale envelope-drag cancellation",
+            kind: DirectVectorKind::EnvelopeHandle {
+                n: 1,
+                handle: super::envelope::EnvelopeHandle::DecayEnd,
+            },
+            patch: DirectPatchSetup::Empty,
+            inputs: ENV_STALE_OWNER,
+            end: ScalarVectorEnd::Cancel,
+            expect: DirectVectorExpectation {
+                normalized: &[("env1.decay", 0.7), ("env1.sustain", 0.3)],
+                terminal: ScalarTerminalExpectation::Superseded,
+                last_touched: None,
+                modulation: None,
+                visual_change: true,
+            },
+        },
+    ]
+}
+
+/// Replay evidence for one direct vector, including the patch and canonical
+/// visual witnesses before and after the input.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DirectVectorReport {
+    pub vector_id: &'static str,
+    pub patch_before: Value,
+    pub patch_after: Value,
+    pub wires: std::collections::BTreeMap<String, Value>,
+    pub normalized: std::collections::BTreeMap<String, f64>,
+    pub visual_before: Value,
+    pub visual_after: Value,
+    pub last_touched: Option<&'static str>,
+    pub routes: Vec<Value>,
+    pub end: Option<ScalarGestureEnd>,
+    pub errors: Vec<String>,
+}
+
+fn direct_patch(setup: DirectPatchSetup) -> Value {
+    match setup {
+        DirectPatchSetup::Empty => json!({"version":1,"set":{}}),
+        DirectPatchSetup::RoutedFilterCutoff => json!({
+            "version":1,
+            "set":{},
+            "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.4}]
+        }),
+    }
+}
+
+fn probes(samples: &[f32]) -> Vec<f32> {
+    if samples.is_empty() {
+        return Vec::new();
+    }
+    let last = samples.len() - 1;
+    [0, last / 4, last / 2, last * 3 / 4, last]
+        .into_iter()
+        .map(|i| samples[i])
+        .collect()
+}
+
+fn visual_witness(draft: &Draft, kind: DirectVectorKind) -> Value {
+    use super::analysis;
+    match kind {
+        DirectVectorKind::OscillatorPosition { n } => {
+            let prefix = format!("osc{n}");
+            let table = draft
+                .value(&format!("{prefix}.table"))
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let position = draft.plain(&format!("{prefix}.pos")).unwrap_or_default() as f32;
+            let Some(recipe) = rizz_dsp::forge::recipes::find(&table) else {
+                return json!({"kind":"oscillator-waveform","table":table,"error":"unknown table"});
+            };
+            let frames = analysis::Frames::build(recipe);
+            let samples = frames.samples(position);
+            let mean_abs = samples.iter().map(|x| x.abs()).sum::<f32>() / samples.len() as f32;
+            json!({
+                "kind":"oscillator-waveform",
+                "table":frames.name,
+                "position":position,
+                "mean_abs":mean_abs,
+                "probes":probes(&samples),
+            })
+        }
+        DirectVectorKind::EnvelopeHandle { n, handle } => {
+            let shape = analysis::EnvelopeShape::read(draft, n);
+            let samples = shape.samples(64);
+            let layout = super::envelope::handle_layout(&shape)
+                .into_iter()
+                .find(|item| item.handle == handle)
+                .map(|item| json!({"x":item.x,"level":item.level}));
+            json!({
+                "kind":"envelope",
+                "attack_s":shape.attack_s,
+                "decay_s":shape.decay_s,
+                "sustain":shape.sustain,
+                "release_s":shape.release_s,
+                "handle":layout,
+                "probes":probes(&samples),
+            })
+        }
+        DirectVectorKind::FilterResponse { n } => {
+            let response = analysis::Response::read(draft, n);
+            let samples = response.curve();
+            let layout = super::filter::handle_layout(&response);
+            json!({
+                "kind":"filter-response",
+                "cutoff_x":layout.x,
+                "resonance":layout.resonance,
+                "probes":probes(&samples),
+            })
+        }
+    }
+}
+
+enum ActiveDirectDrag {
+    Oscillator { tx: ScalarTransaction },
+    Envelope(super::envelope::EnvelopeDrag),
+    Filter(super::filter::FilterDrag),
+}
+
+fn scaled_physical_xy(
+    dx_physical: f32,
+    dy_physical: f32,
+    host_scale: Option<f32>,
+    width_logical: f32,
+    height_logical: f32,
+) -> Result<(f64, f64), String> {
+    if !width_logical.is_finite()
+        || width_logical <= 0.
+        || !height_logical.is_finite()
+        || height_logical <= 0.
+    {
+        return Err("Invalid direct vector fixture geometry".into());
+    }
+    let logical_dx = physical_to_logical_points(dx_physical, host_scale)
+        .ok_or("Non-finite direct pointer dx")?;
+    let logical_dy = physical_to_logical_points(dy_physical, host_scale)
+        .ok_or("Non-finite direct pointer dy")?;
+    let x = f64::from(logical_dx) / f64::from(width_logical);
+    let y = f64::from(-logical_dy) / f64::from(height_logical);
+    if !x.is_finite() || !y.is_finite() {
+        return Err("Non-finite direct pointer delta".into());
+    }
+    Ok((x, y))
+}
+
+/// Replay one direct vector against its declared patch setup.
+pub fn replay_direct_vector(
+    vector: &DirectInteractionVector,
+    target: Target,
+) -> Result<DirectVectorReport, String> {
+    let mut draft = Draft::new(target, direct_patch(vector.patch))?;
+    let patch_before = draft.patch().clone();
+    let visual_before = visual_witness(&draft, vector.kind);
+    let envelope_preview_seconds = match vector.kind {
+        DirectVectorKind::EnvelopeHandle { n, .. } => {
+            f64::from(super::analysis::EnvelopeShape::read(&draft, n).preview_total_seconds())
+        }
+        _ => 1.,
+    };
+
+    let mut active = match vector.kind {
+        DirectVectorKind::OscillatorPosition { n } => {
+            let key = match n {
+                1 => "osc1.pos",
+                2 => "osc2.pos",
+                _ => return Err("Unsupported oscillator vector".into()),
+            };
+            ActiveDirectDrag::Oscillator {
+                tx: ScalarTransaction::begin(&draft, key).ok_or("Missing oscillator control")?,
+            }
+        }
+        DirectVectorKind::EnvelopeHandle { n, handle } => ActiveDirectDrag::Envelope(
+            super::envelope::EnvelopeDrag::begin(&draft, handle, n)
+                .ok_or("Missing envelope drag control")?,
+        ),
+        DirectVectorKind::FilterResponse { n } => ActiveDirectDrag::Filter(
+            super::filter::FilterDrag::begin(&draft, n).ok_or("Missing or disabled filter drag")?,
+        ),
+    };
+
+    let mut errors = Vec::new();
+    fn record(errors: &mut Vec<String>, result: Result<bool, String>) {
+        if let Err(error) = result {
+            errors.push(error);
+        }
+    }
+    for input in vector.inputs {
+        let result = match (&mut active, *input) {
+            (ActiveDirectDrag::Oscillator { tx }, D::OscillatorPositionDelta(delta))
+                if delta.is_finite() =>
+            {
+                tx.change(
+                    &mut draft,
+                    Gesture::SetPosition((tx.baseline_normalized() + delta).clamp(0., 1.)),
+                )
+            }
+            (ActiveDirectDrag::Envelope(drag), D::EnvelopeDelta { seconds, level }) => {
+                drag.change(&mut draft, seconds, level)
+            }
+            (
+                ActiveDirectDrag::Envelope(drag),
+                D::EnvelopePhysicalDelta {
+                    dx_physical,
+                    dy_physical,
+                    host_scale,
+                    width_logical,
+                    height_logical,
+                },
+            ) => scaled_physical_xy(
+                dx_physical,
+                dy_physical,
+                host_scale,
+                width_logical,
+                height_logical,
+            )
+            .and_then(|(x, level)| drag.change(&mut draft, x * envelope_preview_seconds, level)),
+            (ActiveDirectDrag::Filter(drag), D::FilterDelta { cutoff, resonance }) => {
+                drag.change(&mut draft, cutoff, resonance)
+            }
+            (
+                ActiveDirectDrag::Filter(drag),
+                D::FilterPhysicalDelta {
+                    dx_physical,
+                    dy_physical,
+                    host_scale,
+                    width_logical,
+                    height_logical,
+                },
+            ) => scaled_physical_xy(
+                dx_physical,
+                dy_physical,
+                host_scale,
+                width_logical,
+                height_logical,
+            )
+            .and_then(|(cutoff, resonance)| drag.change(&mut draft, cutoff, resonance)),
+            (_, D::ExternalSetPosition { key, normalized }) => ScalarControl::bind(&draft, key)
+                .ok_or("Missing direct vector external control".into())
+                .and_then(|control| control.apply(&mut draft, Gesture::SetPosition(normalized))),
+            _ => Err("Direct vector input does not match its visualization".into()),
+        };
+        record(&mut errors, result);
+    }
+
+    let end = match (vector.end, active) {
+        (ScalarVectorEnd::Commit, ActiveDirectDrag::Oscillator { tx }) => tx.commit(&mut draft),
+        (
+            ScalarVectorEnd::Cancel | ScalarVectorEnd::FocusLost,
+            ActiveDirectDrag::Oscillator { tx },
+        ) => tx.cancel(&mut draft),
+        (ScalarVectorEnd::Commit, ActiveDirectDrag::Envelope(drag)) => drag.commit(&mut draft),
+        (
+            ScalarVectorEnd::Cancel | ScalarVectorEnd::FocusLost,
+            ActiveDirectDrag::Envelope(drag),
+        ) => drag.cancel(&mut draft),
+        (ScalarVectorEnd::Commit, ActiveDirectDrag::Filter(drag)) => drag.commit(&mut draft),
+        (ScalarVectorEnd::Cancel | ScalarVectorEnd::FocusLost, ActiveDirectDrag::Filter(drag)) => {
+            drag.cancel(&mut draft)
+        }
+    };
+    let end = match end {
+        Ok(end) => Some(end),
+        Err(error) => {
+            errors.push(error);
+            None
+        }
+    };
+
+    let mut wires = std::collections::BTreeMap::new();
+    let mut normalized = std::collections::BTreeMap::new();
+    for (key, _) in vector.expect.normalized {
+        if let Some(wire) = draft.patch()["set"].get(*key).cloned() {
+            wires.insert((*key).into(), wire);
+        }
+        if let Some(control) = ScalarControl::bind(&draft, key) {
+            normalized.insert((*key).into(), control.normalized());
+        }
+    }
+    let routes = vector
+        .expect
+        .modulation
+        .map(|expect| {
+            draft
+                .routes_to(expect.destination)
+                .into_iter()
+                .map(|row| {
+                    json!({
+                        "slot":row.slot,
+                        "source":row.source,
+                        "via":row.via,
+                        "destination":row.destination,
+                        "base_depth":row.base_depth,
+                        "depth":row.depth,
+                        "depth_overridden":row.depth_overridden,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let patch_after = draft.patch().clone();
+    let visual_after = visual_witness(&draft, vector.kind);
+    Ok(DirectVectorReport {
+        vector_id: vector.id,
+        patch_before,
+        patch_after,
+        wires,
+        normalized,
+        visual_before,
+        visual_after,
+        last_touched: draft.last_touched(),
+        routes,
+        end,
+        errors,
+    })
+}
+
+/// Replay and compare one direct vector with its canonical expectation.
+pub fn validate_direct_vector(
+    vector: &DirectInteractionVector,
+    target: Target,
+) -> Result<DirectVectorReport, String> {
+    let report = replay_direct_vector(vector, target)?;
+    for (key, expected) in vector.expect.normalized {
+        let actual = report.normalized.get(*key).copied();
+        if !actual.is_some_and(|actual| (actual - expected).abs() <= DIRECT_VECTOR_EPSILON) {
+            return Err(format!(
+                "{} {key} normalized mismatch: got {:?}, expected {expected}",
+                vector.id, actual
+            ));
+        }
+    }
+    let terminal_matches = match (vector.expect.terminal, report.end) {
+        (
+            ScalarTerminalExpectation::Commit { changed },
+            Some(ScalarGestureEnd::Commit { changed: actual }),
+        ) => changed == actual,
+        (
+            ScalarTerminalExpectation::Cancel { restored },
+            Some(ScalarGestureEnd::Cancel { restored: actual }),
+        ) => restored == actual,
+        (ScalarTerminalExpectation::Superseded, None) => report
+            .errors
+            .iter()
+            .any(|error| error.contains("Stale Forge")),
+        _ => false,
+    };
+    if !terminal_matches {
+        return Err(format!(
+            "{} terminal mismatch: got {:?}, errors {:?}, expected {:?}",
+            vector.id, report.end, report.errors, vector.expect.terminal
+        ));
+    }
+    if report.last_touched != vector.expect.last_touched {
+        return Err(format!(
+            "{} last-touched mismatch: got {:?}, expected {:?}",
+            vector.id, report.last_touched, vector.expect.last_touched
+        ));
+    }
+    if let Some(expect) = vector.expect.modulation {
+        let found = report.routes.iter().any(|row| {
+            row["source"] == expect.source
+                && row["destination"] == expect.destination
+                && row["depth"]
+                    .as_f64()
+                    .is_some_and(|depth| (depth - expect.depth).abs() <= DIRECT_VECTOR_EPSILON)
+        });
+        if !found {
+            return Err(format!(
+                "{} modulation feedback missing: {:?}",
+                vector.id, report.routes
+            ));
+        }
+    }
+    if (report.visual_before != report.visual_after) != vector.expect.visual_change {
+        return Err(format!(
+            "{} visual witness mismatch: before {:?}, after {:?}, expected change {}",
+            vector.id, report.visual_before, report.visual_after, vector.expect.visual_change
+        ));
+    }
+    if vector.expect.terminal != ScalarTerminalExpectation::Superseded && !report.errors.is_empty()
+    {
+        return Err(format!(
+            "{} unexpected direct input errors: {:?}",
+            vector.id, report.errors
+        ));
+    }
+    Ok(report)
+}
+
+/// Canonical machine-readable result of the cohesive LFO section vectors.
+/// The views are serializable host-neutral state; native painting, focus
+/// delivery, undo and publication remain consumer-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSectionVectorReport {
+    pub compact: LfoSectionView,
+    pub expanded: LfoSectionView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order: Vec<usize>,
+    pub focus_keys: Vec<String>,
+    pub default_rate_label: String,
+    pub default_division_label: Option<String>,
+    pub default_inactive_summary: Vec<String>,
+    pub default_origin_free_enabled: bool,
+    pub default_origin_note_enabled: bool,
+    pub free_rate_enabled_after_free_sync: bool,
+    pub free_origin_enabled_after_free_sync: bool,
+    pub division_disabled_while_origin_free: bool,
+    pub free_rate_text: String,
+    pub triplet_division_label: Option<String>,
+    pub typed_min_phase_normalized: f64,
+    pub typed_max_phase_normalized: f64,
+    pub fine_phase_delta: f64,
+    pub width_enabled_for_pulse: bool,
+    pub width_disabled_for_square: bool,
+    pub count_enabled_for_steps: bool,
+    pub count_disabled_for_sine: bool,
+    pub global_on_disabled_for_note_origin: bool,
+    pub pattern_preview_kind: LfoPreviewKind,
+    pub pattern_step_count: usize,
+    pub pattern_total_ticks: i64,
+    pub waveform_hidden_for_pattern: bool,
+    pub sync_free_disabled_with_pattern: bool,
+    pub pattern_disabled_reason: Option<String>,
+    pub independent_rate_labels: [String; 2],
+    pub preview_matches_canonical_analysis: bool,
+    pub gate_matches_canonical_analysis: bool,
+    pub phase_cancel_restored_opening_patch: bool,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub preview_contract: &'static str,
+    pub entry_contract: &'static str,
+}
+
+fn choice_option<'a>(
+    view: &'a super::lfo::LfoChoiceView,
+    value: &str,
+) -> Result<&'a super::lfo::LfoChoiceOptionView, String> {
+    view.choices
+        .iter()
+        .find(|choice| choice.value == value)
+        .ok_or_else(|| format!("missing LFO choice {value} in {}", view.key))
+}
+
+fn hit_geometry_valid(frame: &super::lfo::LfoSectionFrame, scalar_width: f32) -> bool {
+    let all_bounds = Vec::from_iter(
+        [
+            frame.shape_bounds,
+            frame.sync_bounds,
+            frame.origin_bounds,
+            frame.global_bounds,
+            frame.bipolar_bounds,
+            frame.preview_bounds,
+        ]
+        .into_iter()
+        .chain(frame.scalar_control_bounds),
+    );
+    let overlaps = |a: LogicalRect, b: LogicalRect| {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    };
+    !all_bounds.iter().any(|bounds| {
+        bounds.width < scalar_width
+            || bounds.right() > frame.width + 0.01
+            || bounds.bottom() > frame.required_height + 0.01
+    }) && !all_bounds.iter().enumerate().any(|(index, bounds)| {
+        all_bounds
+            .iter()
+            .skip(index + 1)
+            .any(|other| overlaps(*bounds, *other))
+    })
+}
+
+/// Validate compact/expanded geometry, focus order, division labels,
+/// free/sync conditional truth, note/transport/free origin constraints,
+/// canonical modulation preview, inactive scalar states, exact endpoints,
+/// independent LFOs and cancellation semantics.
+pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target, empty)?;
+    let compact_height = lfo_section_required_height(true);
+    let expanded_height = lfo_section_required_height(false);
+    let compact = lfo1_section_view(&draft, 300., compact_height)?;
+    let expanded = lfo1_section_view(&draft, 640., expanded_height)?;
+    if !compact.frame.compact
+        || expanded.frame.compact
+        || compact.preview.samples.len() != super::lfo::LFO_PREVIEW_POINTS
+        || compact.sync.choices.len() != 22
+    {
+        return Err("compact LFO section shape mismatch".into());
+    }
+    if compact.scalar_controls[0].taper != LfoScalarTaper::Log
+        || compact.scalar_controls[2].taper != LfoScalarTaper::Linear
+        || compact.scalar_controls[6].taper != LfoScalarTaper::Integer
+        || compact.scalar_controls[0].unit != "Hz"
+        || compact.scalar_controls[2].unit != "degrees"
+    {
+        return Err("LFO canonical taper/unit mismatch".into());
+    }
+    if (compact.scalar_controls[2].keyboard_step - 0.01).abs() > VECTOR_EPSILON
+        || (compact.scalar_controls[2].keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON
+    {
+        return Err("LFO keyboard precision vector mismatch".into());
+    }
+    let focus_keys = vec![
+        compact.shape.key.clone(),
+        compact.sync.key.clone(),
+        compact.origin.key.clone(),
+        compact.global.key.clone(),
+        compact.bipolar.key.clone(),
+        compact.scalar_controls[0].key.clone(),
+        compact.scalar_controls[1].key.clone(),
+        compact.scalar_controls[2].key.clone(),
+        compact.scalar_controls[3].key.clone(),
+        compact.scalar_controls[4].key.clone(),
+        compact.scalar_controls[5].key.clone(),
+        compact.scalar_controls[6].key.clone(),
+    ];
+    let focus_order = vec![
+        compact.shape.focus_order,
+        compact.sync.focus_order,
+        compact.origin.focus_order,
+        compact.global.focus_order,
+        compact.bipolar.focus_order,
+        compact.scalar_controls[0].focus_order,
+        compact.scalar_controls[1].focus_order,
+        compact.scalar_controls[2].focus_order,
+        compact.scalar_controls[3].focus_order,
+        compact.scalar_controls[4].focus_order,
+        compact.scalar_controls[5].focus_order,
+        compact.scalar_controls[6].focus_order,
+    ];
+    if focus_keys
+        != [
+            "lfo1.shape",
+            "lfo1.sync",
+            "lfo1.origin",
+            "lfo1.global",
+            "lfo1.bipolar",
+            "lfo1.rate",
+            "lfo1.fine",
+            "lfo1.phase",
+            "lfo1.delay",
+            "lfo1.fade",
+            "lfo1.width",
+            "lfo1.count",
+        ]
+        || focus_order != (1..=12).collect::<Vec<_>>()
+    {
+        return Err("LFO focus vector mismatch".into());
+    }
+    let default_rate_label = compact.rate_label.clone();
+    let default_division_label = compact.division_label.clone();
+    let default_inactive_summary = compact.inactive_summary.clone();
+    if default_rate_label != "1/4"
+        || default_division_label.as_deref() != Some("1/4")
+        || compact.scalar_controls[0].enabled
+        || compact.scalar_controls[5].enabled
+        || compact.scalar_controls[6].enabled
+        || compact.scalar_controls[0].activity != LfoControlActivity::Inactive
+    {
+        return Err(format!(
+            "default LFO rate/inactive state mismatch: {default_rate_label} {:?} {:?}",
+            default_division_label, default_inactive_summary
+        ));
+    }
+    let default_origin_free_enabled = choice_option(&compact.origin, "free")?.enabled;
+    let default_origin_note_enabled = choice_option(&compact.origin, "note")?.enabled;
+    if default_origin_free_enabled || !default_origin_note_enabled {
+        return Err("default LFO origin availability mismatch".into());
+    }
+
+    commit_scalar_type(&mut draft, "lfo1.sync", "free")?;
+    let free_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let free_rate_enabled_after_free_sync = free_view.scalar_controls[0].enabled;
+    let free_origin_enabled_after_free_sync = choice_option(&free_view.origin, "free")?.enabled;
+    if !free_rate_enabled_after_free_sync || !free_origin_enabled_after_free_sync {
+        return Err("free sync did not activate free rate/free origin state".into());
+    }
+    commit_scalar_type(&mut draft, "lfo1.rate", "2 Hz")?;
+    commit_scalar_type(&mut draft, "lfo1.origin", "free")?;
+    let free_rate_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let free_rate_text = free_rate_view.rate_label.clone();
+    let division_disabled_while_origin_free = !choice_option(&free_rate_view.sync, "1/4")?.enabled;
+    if free_rate_text != "2.00 Hz" || !division_disabled_while_origin_free {
+        return Err(format!(
+            "free rate/origin conditional mismatch: {free_rate_text}, division disabled {division_disabled_while_origin_free}"
+        ));
+    }
+
+    commit_scalar_type(&mut draft, "lfo1.origin", "transport")?;
+    commit_scalar_type(&mut draft, "lfo1.sync", "1/8T")?;
+    let triplet_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let triplet_division_label = triplet_view.division_label.clone();
+    if triplet_division_label.as_deref() != Some("1/8T") || triplet_view.scalar_controls[0].enabled
+    {
+        return Err("triplet division label/free-rate inactive mismatch".into());
+    }
+
+    commit_scalar_type(&mut draft, "lfo1.shape", "pulse")?;
+    let pulse_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let width_enabled_for_pulse = pulse_view.scalar_controls[5].enabled;
+    commit_scalar_type(&mut draft, "lfo1.shape", "square")?;
+    let square_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let width_disabled_for_square = !square_view.scalar_controls[5].enabled;
+    commit_scalar_type(&mut draft, "lfo1.shape", "steps")?;
+    let steps_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let count_enabled_for_steps = steps_view.scalar_controls[6].enabled;
+    commit_scalar_type(&mut draft, "lfo1.shape", "sine")?;
+    let sine_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let count_disabled_for_sine = !sine_view.scalar_controls[6].enabled;
+    if !width_enabled_for_pulse
+        || !width_disabled_for_square
+        || !count_enabled_for_steps
+        || !count_disabled_for_sine
+    {
+        return Err("LFO shape-dependent inactive scalar state mismatch".into());
+    }
+
+    let typed_min_phase_normalized = commit_type_normalized(&mut draft, "lfo1.phase", "0")?;
+    let typed_max_phase_normalized = commit_type_normalized(&mut draft, "lfo1.phase", "360")?;
+    if typed_min_phase_normalized != 0. || typed_max_phase_normalized != 1. {
+        return Err("LFO phase endpoint mismatch".into());
+    }
+    commit_scalar_reset(&mut draft, "lfo1.phase")?;
+    let mut fine = rotary_control_begin(&draft, "lfo1.phase")
+        .ok_or("LFO vector missing fine phase control")?;
+    let gesture = fine.control().step_gesture(1., true);
+    fine.change(&mut draft, gesture)?;
+    fine.commit(&mut draft)?;
+    let fine_phase_delta = ScalarControl::bind(&draft, "lfo1.phase")
+        .ok_or("LFO vector missing fine phase result")?
+        .normalized();
+    if (fine_phase_delta - 0.001).abs() > VECTOR_EPSILON {
+        return Err(format!("LFO fine phase delta mismatch: {fine_phase_delta}"));
+    }
+
+    let opening_after_phase = draft.patch().clone();
+    let mut cancel = rotary_control_begin(&draft, "lfo1.phase")
+        .ok_or("LFO vector missing cancellation control")?;
+    let gesture = cancel.control().step_gesture(2., false);
+    cancel.change(&mut draft, gesture)?;
+    let end = cancel.cancel(&mut draft)?;
+    let phase_cancel_restored_opening_patch = draft.patch() == &opening_after_phase;
+    if end != (ScalarGestureEnd::Cancel { restored: true }) || !phase_cancel_restored_opening_patch
+    {
+        return Err("LFO cancellation did not restore exact state".into());
+    }
+
+    commit_scalar_type(&mut draft, "lfo1.delay", "0.5")?;
+    commit_scalar_type(&mut draft, "lfo1.fade", "0.75")?;
+    let canonical_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let analysis = super::analysis::LfoShape::read(&draft, 1)
+        .ok_or("LFO vector missing canonical analysis")?;
+    let canonical_waveform = analysis
+        .waveform(super::lfo::LFO_PREVIEW_POINTS)
+        .ok_or("LFO vector missing canonical waveform")?;
+    let canonical_gate = analysis
+        .gate(super::lfo::LFO_GATE_POINTS)
+        .ok_or("LFO vector missing canonical gate")?;
+    let preview_matches_canonical_analysis = canonical_view.preview.samples == canonical_waveform;
+    let gate_matches_canonical_analysis =
+        canonical_view.preview.gate_samples.as_ref() == Some(&canonical_gate);
+    if !preview_matches_canonical_analysis || !gate_matches_canonical_analysis {
+        return Err("LFO preview diverged from canonical DSP analysis".into());
+    }
+
+    commit_scalar_type(&mut draft, "lfo1.global", "on")?;
+    let global_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let global_on_disabled_for_note_origin = !choice_option(&global_view.origin, "note")?.enabled;
+    if !global_on_disabled_for_note_origin {
+        return Err("global transport origin constraint mismatch".into());
+    }
+    commit_scalar_type(&mut draft, "lfo1.global", "off")?;
+
+    let steps: Vec<_> = [("1/2", "1/4"), ("1/4", "hold"), ("1/8T", "1/16")]
+        .into_iter()
+        .map(|(length, rate)| json!({"length":length,"rate":rate}))
+        .collect();
+    draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"mode":"continuous","steps":steps})),
+    )?;
+    let pattern_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let pattern = pattern_view
+        .preview
+        .pattern
+        .as_ref()
+        .ok_or("LFO vector missing structural pattern view")?;
+    let pattern_preview_kind = pattern_view.preview.kind;
+    let pattern_step_count = pattern.steps.len();
+    let pattern_total_ticks = pattern.total_ticks;
+    let waveform_hidden_for_pattern = pattern_view.preview.samples.is_empty();
+    let sync_free_choice = choice_option(&pattern_view.sync, "free")?;
+    let sync_free_disabled_with_pattern = !sync_free_choice.enabled;
+    let pattern_disabled_reason = sync_free_choice.disabled_reason.clone();
+    if pattern_preview_kind != LfoPreviewKind::RatePattern
+        || pattern_step_count != 3
+        || pattern_total_ticks != 3200
+        || !waveform_hidden_for_pattern
+        || !sync_free_disabled_with_pattern
+        || !pattern_disabled_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("clear the rate pattern"))
+    {
+        return Err(format!(
+            "LFO structural pattern preview/free-sync constraint mismatch: kind {pattern_preview_kind:?} count {pattern_step_count} ticks {pattern_total_ticks} hidden {waveform_hidden_for_pattern} disabled {sync_free_disabled_with_pattern} reason {pattern_disabled_reason:?}"
+        ));
+    }
+
+    draft.pattern("lfo1.pattern", None)?;
+    commit_scalar_type(&mut draft, "lfo1.sync", "free")?;
+    commit_scalar_type(&mut draft, "lfo1.rate", "2 Hz")?;
+    commit_scalar_type(&mut draft, "lfo2.sync", "free")?;
+    commit_scalar_type(&mut draft, "lfo2.rate", "4 Hz")?;
+    let lfo1_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let lfo2_view = lfo_section_view(&draft, 2, 300., compact_height)?;
+    let independent_rate_labels = [lfo1_view.rate_label.clone(), lfo2_view.rate_label.clone()];
+    if independent_rate_labels != ["2.00 Hz".to_owned(), "4.00 Hz".to_owned()] {
+        return Err(format!(
+            "independent LFO rate state mismatch: {independent_rate_labels:?}"
+        ));
+    }
+
+    let compact_hit_geometry_valid = hit_geometry_valid(
+        &compact.frame,
+        super::control::ROTARY_CONTROL_COMPACT_SIZE.width,
+    );
+    let expanded_hit_geometry_valid = hit_geometry_valid(
+        &expanded.frame,
+        super::control::ROTARY_CONTROL_EXPANDED_SIZE.width,
+    );
+    if !compact_hit_geometry_valid || !expanded_hit_geometry_valid {
+        return Err("LFO logical hit geometry mismatch".into());
+    }
+
+    Ok(LfoSectionVectorReport {
+        compact,
+        expanded,
+        narrow_width_rejected: lfo_section_frame(279., compact_height).is_err(),
+        short_height_rejected: lfo_section_frame(300., compact_height - 1.).is_err(),
+        focus_order,
+        focus_keys,
+        default_rate_label,
+        default_division_label,
+        default_inactive_summary,
+        default_origin_free_enabled,
+        default_origin_note_enabled,
+        free_rate_enabled_after_free_sync,
+        free_origin_enabled_after_free_sync,
+        division_disabled_while_origin_free,
+        free_rate_text,
+        triplet_division_label,
+        typed_min_phase_normalized,
+        typed_max_phase_normalized,
+        fine_phase_delta,
+        width_enabled_for_pulse,
+        width_disabled_for_square,
+        count_enabled_for_steps,
+        count_disabled_for_sine,
+        global_on_disabled_for_note_origin,
+        pattern_preview_kind,
+        pattern_step_count,
+        pattern_total_ticks,
+        waveform_hidden_for_pattern,
+        sync_free_disabled_with_pattern,
+        pattern_disabled_reason,
+        independent_rate_labels,
+        preview_matches_canonical_analysis,
+        gate_matches_canonical_analysis,
+        phase_cancel_restored_opening_patch,
+        compact_hit_geometry_valid,
+        expanded_hit_geometry_valid,
+        preview_contract: "waveform and gate samples come from analysis::LfoShape using the canonical DSP modulator at the fixed 120 BPM analysis fixture; structural rate patterns hide the waveform rather than approximating a second clock",
+        entry_contract: "exact entry is canonical scalar input; coarse keyboard movement is 0.01 normalized and continuous fine movement is exactly 0.001 normalized",
+    })
+}
+
+/// Serializable measured-output peak vector evidence. The levels in this
+/// report are deterministic host-input fixtures, not synthesized audio and
+/// not patch/DSP inference.
+#[derive(Clone, Debug, Serialize)]
+pub struct PeakIndicatorVectorReport {
+    pub compact: PeakIndicatorView,
+    pub expanded: PeakIndicatorView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub initial_status: PeakIndicatorStatus,
+    pub initial_clipping: super::peak::ClippingHoldState,
+    pub initial_clipping_text: &'static str,
+    pub initial_value_text: String,
+    pub initial_reset_enabled: bool,
+    pub quiet_status: PeakIndicatorStatus,
+    pub quiet_clipping: super::peak::ClippingHoldState,
+    pub quiet_clipping_text: &'static str,
+    pub quiet_status_text: String,
+    pub quiet_value_text: String,
+    pub over_then_low_status: PeakIndicatorStatus,
+    pub over_then_low_clipping: super::peak::ClippingHoldState,
+    pub over_then_low_clipping_text: &'static str,
+    pub over_then_low_value_text: String,
+    pub over_latch_survives_lower_current: bool,
+    pub reset_status: PeakIndicatorStatus,
+    pub reset_clipping: super::peak::ClippingHoldState,
+    pub reset_status_text: String,
+    pub reset_cleared_over_latch: bool,
+    pub reset_does_not_hide_current_over: bool,
+    pub reset_over_baseline_survives_quieter_input: bool,
+    pub full_scale_status: PeakIndicatorStatus,
+    pub full_scale_clipping: super::peak::ClippingHoldState,
+    pub full_scale_status_text: String,
+    pub invalid_negative_rejected: bool,
+    pub invalid_nonfinite_rejected: bool,
+    pub invalid_input_preserved_state: bool,
+    pub unavailable_after_mark: bool,
+    pub unavailable_clipping: super::peak::ClippingHoldState,
+    pub unavailable_positions_zero: bool,
+    pub current_left_position: f32,
+    pub current_right_position: f32,
+    pub held_position: f32,
+    pub full_scale_position: f32,
+    pub reset_focus_order: u8,
+    pub reset_enabled_after_observe: bool,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub measurement_contract: &'static str,
+}
+
+/// Validate unavailable, within-range, over-range, held-peak, reset,
+/// full-scale, invalid-input and compact/expanded presentation semantics.
+/// The validator never renders audio and never derives levels from patch
+/// parameters; every level is an explicit host-input fixture.
+pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, String> {
+    use super::peak::{
+        OutputLevelMeasurement, OutputPeakMeter, PeakIndicatorStatus, peak_indicator_frame,
+        peak_indicator_required_height, peak_indicator_view,
+    };
+
+    let compact_height = peak_indicator_required_height(true);
+    let expanded_height = peak_indicator_required_height(false);
+    let mut meter = OutputPeakMeter::default();
+    let initial_compact = peak_indicator_view(&meter, 300., compact_height)?;
+    let initial_expanded = peak_indicator_view(&meter, 640., expanded_height)?;
+    if initial_compact.status != PeakIndicatorStatus::Unavailable
+        || initial_compact.reset.enabled
+        || initial_compact.value_text != "no host output levels supplied"
+        || !initial_compact.frame.compact
+        || initial_expanded.frame.compact
+    {
+        return Err("initial peak unavailable/compact state mismatch".into());
+    }
+    let narrow_width_rejected = peak_indicator_frame(279., compact_height).is_err();
+    let short_height_rejected = peak_indicator_frame(300., compact_height - 1.).is_err();
+    if !narrow_width_rejected || !short_height_rejected {
+        return Err("peak indicator geometry rejection mismatch".into());
+    }
+
+    let quiet = OutputLevelMeasurement::new(0.5, 0.25)?;
+    meter.observe(quiet)?;
+    let quiet_view = peak_indicator_view(&meter, 300., compact_height)?;
+    let quiet_status = quiet_view.status;
+    let quiet_status_text = quiet_view.status_text.clone();
+    let quiet_value_text = quiet_view.value_text.clone();
+    if quiet_status != PeakIndicatorStatus::WithinFullScale
+        || quiet_view.clipping != super::peak::ClippingHoldState::Idle
+        || quiet_view.clipping_text != "clip idle"
+        || quiet_status_text != "held -6.0 dBFS · within full scale"
+        || quiet_value_text != "now L -6.0 dBFS · R -12.0 dBFS · held -6.0 dBFS"
+    {
+        return Err(format!(
+            "quiet peak text mismatch: {quiet_status:?} {quiet_status_text} / {quiet_value_text}"
+        ));
+    }
+
+    meter.observe(OutputLevelMeasurement::new(1.412_537_5, 0.25)?)?;
+    meter.observe(OutputLevelMeasurement::new(0.25, 0.2)?)?;
+    let over_then_low = peak_indicator_view(&meter, 300., compact_height)?;
+    let over_latch_survives_lower_current = over_then_low.status
+        == PeakIndicatorStatus::OverFullScale
+        && over_then_low.clipping == super::peak::ClippingHoldState::Clipping
+        && over_then_low.clipping_text == "clip held"
+        && over_then_low.value_text.contains("now L -12.0 dBFS")
+        && over_then_low.value_text.contains("held +3.0 dBFS");
+    if !over_latch_survives_lower_current {
+        return Err(format!(
+            "held over peak did not survive lower current: {:?} {}",
+            over_then_low.status, over_then_low.value_text
+        ));
+    }
+
+    meter.reset_held();
+    let reset_view = peak_indicator_view(&meter, 300., compact_height)?;
+    let reset_cleared_over_latch = reset_view.status == PeakIndicatorStatus::WithinFullScale
+        && reset_view.clipping == super::peak::ClippingHoldState::Idle
+        && reset_view.status_text == "held -12.0 dBFS · within full scale";
+    if !reset_cleared_over_latch {
+        return Err(format!(
+            "peak reset did not clear held over state: {:?} {}",
+            reset_view.status, reset_view.status_text
+        ));
+    }
+
+    let mut current_over = OutputPeakMeter::default();
+    current_over.observe(OutputLevelMeasurement::new(1.412_537_5, 1.)?)?;
+    current_over.reset_held();
+    let reset_does_not_hide_current_over = current_over.status()
+        == PeakIndicatorStatus::OverFullScale
+        && current_over.clipping_hold_state() == super::peak::ClippingHoldState::Clipping;
+    if !reset_does_not_hide_current_over {
+        return Err("reset incorrectly hid a currently over-range measurement".into());
+    }
+    current_over.observe(OutputLevelMeasurement::new(0.25, 0.2)?)?;
+    let reset_over_baseline_survives_quieter_input =
+        current_over.status() == PeakIndicatorStatus::OverFullScale;
+    if !reset_over_baseline_survives_quieter_input {
+        return Err(
+            "reset-time over-range baseline was inconsistently reported within range after quieter input"
+                .into(),
+        );
+    }
+
+    meter.observe(OutputLevelMeasurement::new(1., 1.)?)?;
+    let full_scale_view = peak_indicator_view(&meter, 300., compact_height)?;
+    if full_scale_view.status != PeakIndicatorStatus::AtFullScale
+        || full_scale_view.clipping != super::peak::ClippingHoldState::Idle
+        || full_scale_view.status_text != "held +0.0 dBFS · at full scale"
+    {
+        return Err(format!(
+            "full-scale peak state mismatch: {:?} {}",
+            full_scale_view.status, full_scale_view.status_text
+        ));
+    }
+
+    let before_invalid = meter;
+    let invalid_negative = OutputLevelMeasurement {
+        left_peak: -0.1,
+        right_peak: 0.5,
+    };
+    let invalid_nonfinite = OutputLevelMeasurement {
+        left_peak: f32::NAN,
+        right_peak: 0.5,
+    };
+    let invalid_negative_rejected = meter.observe(invalid_negative).is_err();
+    let invalid_nonfinite_rejected = meter.observe(invalid_nonfinite).is_err();
+    let invalid_input_preserved_state = meter == before_invalid;
+    if !invalid_negative_rejected || !invalid_nonfinite_rejected || !invalid_input_preserved_state {
+        return Err("invalid peak input handling mismatch".into());
+    }
+
+    let current_left_position = full_scale_view.current_left_position;
+    let current_right_position = full_scale_view.current_right_position;
+    let held_position = full_scale_view.held_position;
+    let full_scale_position = full_scale_view.full_scale_position;
+    if (current_left_position - full_scale_position).abs() > f32::EPSILON
+        || (current_right_position - full_scale_position).abs() > f32::EPSILON
+        || (held_position - full_scale_position).abs() > f32::EPSILON
+    {
+        return Err("peak meter canonical positions mismatch".into());
+    }
+
+    meter.mark_unavailable();
+    let unavailable_view = peak_indicator_view(&meter, 300., compact_height)?;
+    let unavailable_after_mark = unavailable_view.status == PeakIndicatorStatus::Unavailable
+        && unavailable_view.clipping == super::peak::ClippingHoldState::Unavailable;
+    let unavailable_positions_zero = unavailable_view.current_left_position == 0.
+        && unavailable_view.current_right_position == 0.
+        && unavailable_view.held_left_position == 0.
+        && unavailable_view.held_right_position == 0.
+        && unavailable_view.held_position == 0.;
+    if !unavailable_after_mark || !unavailable_positions_zero {
+        return Err("peak unavailable clearing mismatch".into());
+    }
+
+    let display_bounds = [
+        initial_compact.frame.title_bounds,
+        initial_compact.frame.clip_bounds,
+        initial_compact.frame.status_bounds,
+        initial_compact.frame.meter_bounds,
+        initial_compact.frame.value_bounds,
+        initial_compact.frame.reset_bounds,
+    ];
+    let overlaps = |a: LogicalRect, b: LogicalRect| {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    };
+    let compact_hit_geometry_valid = initial_compact.reset.bounds.width >= 56.
+        && initial_compact.reset.bounds.height >= 28.
+        && initial_compact.reset.bounds.right() <= initial_compact.frame.width
+        && initial_compact.reset.bounds.bottom() <= initial_compact.frame.required_height
+        && !display_bounds.iter().enumerate().any(|(index, bounds)| {
+            display_bounds
+                .iter()
+                .skip(index + 1)
+                .any(|other| overlaps(*bounds, *other))
+        });
+    let expanded_bounds = [
+        initial_expanded.frame.title_bounds,
+        initial_expanded.frame.clip_bounds,
+        initial_expanded.frame.status_bounds,
+        initial_expanded.frame.meter_bounds,
+        initial_expanded.frame.value_bounds,
+        initial_expanded.frame.reset_bounds,
+    ];
+    let expanded_hit_geometry_valid = initial_expanded.reset.bounds.width >= 56.
+        && initial_expanded.reset.bounds.height >= 28.
+        && initial_expanded.reset.bounds.right() <= initial_expanded.frame.width
+        && initial_expanded.reset.bounds.bottom() <= initial_expanded.frame.required_height
+        && !expanded_bounds.iter().enumerate().any(|(index, bounds)| {
+            expanded_bounds
+                .iter()
+                .skip(index + 1)
+                .any(|other| overlaps(*bounds, *other))
+        });
+    if !compact_hit_geometry_valid || !expanded_hit_geometry_valid {
+        return Err("peak logical hit geometry mismatch".into());
+    }
+
+    Ok(PeakIndicatorVectorReport {
+        compact: initial_compact.clone(),
+        expanded: initial_expanded,
+        narrow_width_rejected,
+        short_height_rejected,
+        initial_status: initial_compact.status,
+        initial_clipping: initial_compact.clipping,
+        initial_clipping_text: initial_compact.clipping_text,
+        initial_value_text: initial_compact.value_text.clone(),
+        initial_reset_enabled: initial_compact.reset.enabled,
+        quiet_status,
+        quiet_clipping: quiet_view.clipping,
+        quiet_clipping_text: quiet_view.clipping_text,
+        quiet_status_text,
+        quiet_value_text,
+        over_then_low_status: over_then_low.status,
+        over_then_low_clipping: over_then_low.clipping,
+        over_then_low_clipping_text: over_then_low.clipping_text,
+        over_then_low_value_text: over_then_low.value_text.clone(),
+        over_latch_survives_lower_current,
+        reset_status: reset_view.status,
+        reset_clipping: reset_view.clipping,
+        reset_status_text: reset_view.status_text.clone(),
+        reset_cleared_over_latch,
+        reset_does_not_hide_current_over,
+        reset_over_baseline_survives_quieter_input,
+        full_scale_status: full_scale_view.status,
+        full_scale_clipping: full_scale_view.clipping,
+        full_scale_status_text: full_scale_view.status_text.clone(),
+        invalid_negative_rejected,
+        invalid_nonfinite_rejected,
+        invalid_input_preserved_state,
+        unavailable_after_mark,
+        unavailable_clipping: unavailable_view.clipping,
+        unavailable_positions_zero,
+        current_left_position,
+        current_right_position,
+        held_position,
+        full_scale_position,
+        reset_focus_order: initial_compact.reset.focus_order,
+        reset_enabled_after_observe: quiet_view.reset.enabled,
+        compact_hit_geometry_valid,
+        expanded_hit_geometry_valid,
+        measurement_contract: "linear host-measured output peak magnitudes; read-only presentation; clipping hold is a measured-presentation latch; no resonance threshold, gain change, audio callback or patch inference",
+    })
+}
+
+mod matrix_evidence;
+mod topology;
+
+pub use matrix_evidence::{MatrixSectionVectorReport, validate_matrix_section_vectors};
+pub use topology::{
+    StaleApplyFixtureReport, TopologyInteractionVector, TopologyRouteWitness, TopologyStageReport,
+    TopologyVectorInput, TopologyVectorKind, TopologyVectorOpening, TopologyVectorReport,
+    replay_topology_vector, topology_vectors, validate_stale_apply_fixture,
+    validate_topology_vector,
+};
+
+/// Canonical evidence for the cohesive Forge voice/polyphony/glide section.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceSectionVectorReport {
+    pub compact: VoiceSectionView,
+    pub expanded: VoiceSectionView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order: Vec<usize>,
+    pub focus_keys: Vec<String>,
+    pub default_status: String,
+    pub default_polyphony_enabled: bool,
+    pub glide_controls_inactive_at_zero: bool,
+    pub mono_polyphony_enabled: bool,
+    pub legato_polyphony_enabled: bool,
+    pub glide_controls_enabled_at_nonzero: bool,
+    pub modulated_zero_glide_controls_enabled: bool,
+    pub negative_only_glide_modulation_stays_inactive: bool,
+    pub modulated_zero_glide_status: String,
+    pub typed_glide_normalized: f64,
+    pub integer_keyboard_step: f64,
+    pub reset_glide_normalized: f64,
+    pub glide_cancel_restored_opening_patch: bool,
+    pub bass_to_lead_patch: Value,
+    pub bass_to_lead_changed_keys: Vec<String>,
+    pub unrelated_routes_preserved: bool,
+    pub unrelated_sound_state_preserved: bool,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+}
+
+fn voice_hit_geometry_valid(view: &VoiceSectionView) -> bool {
+    let items = &view.frame.items;
+    items.len() == 6
+        && items.iter().enumerate().all(|(index, item)| {
+            item.bounds.width >= 56.
+                && item.bounds.height >= 28.
+                && item.bounds.x >= 0.
+                && item.bounds.y >= 0.
+                && item.bounds.right() <= view.frame.width + 0.01
+                && item.bounds.bottom() <= view.frame.required_height + 0.01
+                && item.focus_order == index + 1
+                && items.iter().enumerate().all(|(other_index, other)| {
+                    other_index == index
+                        || item.bounds.right() <= other.bounds.x + 0.01
+                        || other.bounds.right() <= item.bounds.x + 0.01
+                        || item.bounds.bottom() <= other.bounds.y + 0.01
+                        || other.bounds.bottom() <= item.bounds.y + 0.01
+                })
+        })
+}
+
+fn commit_choice(draft: &mut Draft, key: &str, value: &str) -> Result<(), String> {
+    draft.set(key, Value::String(value.into()))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AuditionTouchVectorReport {
+    pub default_key: u8,
+    pub default_velocity: u8,
+    pub soft_velocity: u8,
+    pub hard_velocity: u8,
+    pub compare_key: u8,
+    pub compare_same_pitch: bool,
+    pub selected_key: u8,
+    pub selected_velocity: u8,
+    pub invalid_key_rejected: bool,
+    pub invalid_velocity_rejected: bool,
+    pub invalid_selection_nonmutating: bool,
+    pub velocity_shortcuts_select_endpoints: bool,
+    pub press_sequence: Vec<AuditionIntent>,
+    pub release_sequence: Vec<AuditionIntent>,
+    pub overlapping_hold_tokens: Vec<u64>,
+    pub unknown_release_intent_count: usize,
+    pub blur_sequence: Vec<AuditionIntent>,
+    pub close_sequence: Vec<AuditionIntent>,
+    pub cleanup_clears_holds: bool,
+    pub duplicate_release_after_cleanup_empty: bool,
+    pub control_count: usize,
+    pub compact_required_height: f32,
+    pub expanded_required_height: f32,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub focus_order_valid: bool,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub accessibility_valid: bool,
+    pub patch_unchanged: bool,
+    pub held_summary_empty: String,
+    pub held_summary_active: String,
+}
+
+/// Validate the host-neutral audition velocity and hold/release intent model.
+/// The intent stream is exact because consumers must be able to prove that
+/// every token opened by press receives one corresponding note-off on normal
+/// release, blur, close and repeated cleanup.
+pub fn validate_audition_touch_vectors(
+    target: Target,
+) -> Result<AuditionTouchVectorReport, String> {
+    let opening = json!({"version":1,"set":{}});
+    let draft = Draft::new(target, opening.clone())?;
+    let before_patch = draft.patch().clone();
+
+    let mut touch = AuditionTouch::default();
+    let default_key = touch.key();
+    let default_velocity = touch.velocity();
+    let compare = touch.compare();
+    let (compare_key, compare_same_pitch) = match compare {
+        AuditionIntent::CompareVelocities {
+            key,
+            soft_velocity,
+            hard_velocity,
+        } => (
+            key,
+            key == default_key
+                && soft_velocity == AUDITION_SOFT_VELOCITY
+                && hard_velocity == AUDITION_HARD_VELOCITY,
+        ),
+        _ => (u8::MAX, false),
+    };
+
+    let invalid_key = touch.select_key(200).is_err();
+    let invalid_velocity = touch.select_velocity(0).is_err() && touch.select_velocity(128).is_err();
+    let before_selection = (touch.key(), touch.velocity());
+    let invalid_selection_nonmutating = before_selection == (default_key, default_velocity);
+    touch.select_soft_velocity();
+    let soft_selected = touch.velocity() == AUDITION_SOFT_VELOCITY;
+    touch.select_hard_velocity();
+    let hard_selected = touch.velocity() == AUDITION_HARD_VELOCITY;
+    let velocity_shortcuts_select_endpoints = soft_selected && hard_selected;
+    touch.select_key(64)?;
+    touch.select_velocity(72)?;
+    let (first, first_on) = touch.press();
+    touch.select_velocity(90)?;
+    let selected_key = touch.key();
+    let selected_velocity = touch.velocity();
+    let (second, second_on) = touch.press();
+    let active_frame_height = audition_touch_required_height(300.)?;
+    let active_view = audition_touch_view(&touch, 300., active_frame_height)?;
+    let held_summary_active = active_view.held_summary.clone();
+    let press_sequence: Vec<_> = first_on.into_iter().chain(second_on).collect();
+    let overlapping_hold_tokens = vec![first.0, second.0];
+    let release_sequence = touch.release(first);
+    let unknown_release_intent_count = touch.release(AuditionHoldToken(u64::MAX)).len();
+    let blur_sequence = touch.blur();
+    let cleanup_clears_holds = touch.held_count() == 0;
+    let duplicate_release_after_cleanup_empty =
+        touch.release(second).is_empty() && touch.blur().is_empty();
+
+    let (third, _) = touch.press();
+    let (fourth, _) = touch.press_key(65)?;
+    let close_sequence = touch.close();
+    let close_clears = touch.held_count() == 0
+        && touch.release(third).is_empty()
+        && touch.release(fourth).is_empty();
+
+    let compact_height = audition_touch_required_height(300.)?;
+    let expanded_height = audition_touch_required_height(640.)?;
+    let compact_frame = audition_touch_frame(300., compact_height)?;
+    let expanded_frame = audition_touch_frame(640., expanded_height)?;
+    let compact_view = audition_touch_view(&touch, 300., compact_height)?;
+    let expanded_view = audition_touch_view(&touch, 640., expanded_height)?;
+    let accessibility_valid = [
+        &compact_view.key_control,
+        &compact_view.velocity_control,
+        &compact_view.soft_control,
+        &compact_view.hard_control,
+        &compact_view.hold_control,
+        &compact_view.compare_control,
+    ]
+    .into_iter()
+    .all(|control| {
+        !control.accessibility_label.is_empty()
+            && !control.accessibility_value.is_empty()
+            && !control.accessibility_help.is_empty()
+            && control.enabled
+    }) && !compact_view.accessibility_status.is_empty()
+        && expanded_view
+            .compare_control
+            .accessibility_help
+            .contains(&audition_note_name(touch.key()));
+
+    let report = AuditionTouchVectorReport {
+        default_key,
+        default_velocity,
+        soft_velocity: AUDITION_SOFT_VELOCITY,
+        hard_velocity: AUDITION_HARD_VELOCITY,
+        compare_key,
+        compare_same_pitch,
+        selected_key,
+        selected_velocity,
+        invalid_key_rejected: invalid_key,
+        invalid_velocity_rejected: invalid_velocity,
+        invalid_selection_nonmutating,
+        velocity_shortcuts_select_endpoints,
+        press_sequence,
+        release_sequence,
+        overlapping_hold_tokens,
+        unknown_release_intent_count,
+        blur_sequence,
+        close_sequence,
+        cleanup_clears_holds: cleanup_clears_holds && close_clears,
+        duplicate_release_after_cleanup_empty,
+        control_count: compact_frame.controls.len(),
+        compact_required_height: compact_height,
+        expanded_required_height: expanded_height,
+        compact_hit_geometry_valid: audition_touch_hit_geometry_valid(&compact_frame),
+        expanded_hit_geometry_valid: audition_touch_hit_geometry_valid(&expanded_frame),
+        focus_order_valid: audition_touch_focus_order_valid(&compact_frame)
+            && audition_touch_focus_order_valid(&expanded_frame),
+        narrow_width_rejected: audition_touch_frame(279., compact_height).is_err(),
+        short_height_rejected: audition_touch_frame(300., compact_height - 1.).is_err(),
+        accessibility_valid,
+        patch_unchanged: draft.patch() == &before_patch && draft.patch() == &opening,
+        held_summary_empty: compact_view.held_summary,
+        held_summary_active,
+    };
+
+    let expected_press = vec![
+        AuditionIntent::NoteOn {
+            token: AuditionHoldToken(report.overlapping_hold_tokens[0]),
+            key: 64,
+            velocity: 72,
+        },
+        AuditionIntent::NoteOn {
+            token: AuditionHoldToken(report.overlapping_hold_tokens[1]),
+            key: 64,
+            velocity: 90,
+        },
+    ];
+    let expected_release = vec![AuditionIntent::NoteOff {
+        token: AuditionHoldToken(report.overlapping_hold_tokens[0]),
+    }];
+    let expected_blur = vec![AuditionIntent::NoteOff {
+        token: AuditionHoldToken(report.overlapping_hold_tokens[1]),
+    }];
+    let expected_close = vec![
+        AuditionIntent::NoteOff { token: third },
+        AuditionIntent::NoteOff { token: fourth },
+    ];
+    if report.default_key != AUDITION_DEFAULT_KEY
+        || report.default_velocity != AUDITION_DEFAULT_VELOCITY
+        || !report.compare_same_pitch
+        || report.selected_key != 64
+        || report.selected_velocity != 90
+        || !report.invalid_key_rejected
+        || !report.invalid_velocity_rejected
+        || !report.invalid_selection_nonmutating
+        || !report.velocity_shortcuts_select_endpoints
+        || report.press_sequence != expected_press
+        || report.release_sequence != expected_release
+        || report.blur_sequence != expected_blur
+        || report.close_sequence != expected_close
+        || report.unknown_release_intent_count != 0
+        || !report.cleanup_clears_holds
+        || !report.duplicate_release_after_cleanup_empty
+        || report.control_count != 6
+        || !report.compact_hit_geometry_valid
+        || !report.expanded_hit_geometry_valid
+        || !report.focus_order_valid
+        || !report.narrow_width_rejected
+        || !report.short_height_rejected
+        || !report.accessibility_valid
+        || !report.patch_unchanged
+        || report.held_summary_empty != "No held audition notes"
+        || !report.held_summary_active.contains("token 1")
+        || !report.held_summary_active.contains("token 2")
+        || !report.held_summary_active.contains("E4")
+    {
+        return Err(format!(
+            "audition touch vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DraftCompareVectorReport {
+    pub clean_compare_rejected: bool,
+    pub compare_entered: bool,
+    pub repeated_compare_idempotent: bool,
+    pub phase_after_begin: DraftComparePhase,
+    pub scalar_change_count: usize,
+    pub route_change_count: usize,
+    pub first_changed_key: Option<&'static str>,
+    pub loaded_readout: Option<String>,
+    pub draft_readout: Option<String>,
+    pub restore_focus_order: u32,
+    pub status_mentions_loaded_patch: bool,
+    pub accessibility_denies_mutation_and_apply: bool,
+    pub preview_is_loaded_patch: bool,
+    pub bounded_preview_len: usize,
+    pub patch_unchanged_by_compare: bool,
+    pub revision_unchanged_by_compare: bool,
+    pub restore_exits_without_patch_mutation: bool,
+    pub dirty_after_restore: bool,
+    pub edit_during_compare_exits: bool,
+    pub newer_edit_preserved: bool,
+    pub revision_rebind_exits_compare: bool,
+    pub compare_after_revision_rebind: bool,
+    pub cross_target_rejected: bool,
+    pub topology_route_change_count: usize,
+    pub topology_preset_identity_changed: bool,
+    pub topology_scalar_change_count: usize,
+    pub topology_rate_pattern_change_count: usize,
+    pub rate_pattern_status_visible: bool,
+    pub equivalent_reset_not_counted: bool,
+    pub compare_revision_after_round_trip: u64,
+}
+
+/// Validate host-neutral draft-vs-loaded-patch compare/restore semantics.
+/// Compare is inspection-only evidence: the exact draft patch and local edit
+/// revision must survive entry, bounded loaded-patch preview and restore, and
+/// a newer edit must end inspection without being overwritten.
+pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVectorReport, String> {
+    let opening = json!({
+        "version":1,
+        "preset":"Orbit",
+        "set":{"filter1.cutoff":0.25},
+        "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.4}]
+    });
+    let opening_bytes = serde_json::to_vec(&opening).map_err(|e| e.to_string())?;
+    let mut draft = Draft::new(target, opening.clone())?;
+    let mut compare = DraftCompare::new();
+    let clean_compare_rejected = !compare.begin(&draft)?;
+
+    draft.set_plain("filter1.cutoff", 8800.)?;
+    let before_patch = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let compare_entered = compare.begin(&draft)?;
+    let revision_at_entry = compare.compare_revision();
+    let repeated_compare_idempotent =
+        compare.begin(&draft)? && compare.compare_revision() == revision_at_entry;
+    let phase_after_begin = compare.phase();
+    let view = compare.view(&draft)?;
+    let first = view.changes.first();
+    let (preview_is_loaded_patch, bounded_preview_len) = {
+        let preview = compare.preview(&draft)?;
+        let bounded = preview.to_bounded_json()?;
+        let len = bounded.len();
+        let valid = preview.patch() == &opening && bounded == opening_bytes;
+        if len == 0 || len > super::DRAFT_PREVIEW_SERIALIZED_LIMIT {
+            return Err("draft compare preview serialization bound mismatch".into());
+        }
+        (valid, len)
+    };
+    let patch_unchanged_by_compare = draft.patch() == &before_patch;
+    let revision_unchanged_by_compare = draft.edit_revision() == before_revision;
+    let restore_exits_without_patch_mutation = compare.restore(&draft)?
+        && draft.patch() == &before_patch
+        && draft.edit_revision() == before_revision
+        && compare.phase() == DraftComparePhase::Draft;
+    let dirty_after_restore = draft.dirty();
+
+    assert_compare(compare.begin(&draft)?, "re-enter draft compare")?;
+    draft.set_plain("filter1.resonance", 0.65)?;
+    let edit_during_compare_exits =
+        compare.sync(&draft)? && compare.phase() == DraftComparePhase::Draft;
+    let newer_edit_preserved = draft
+        .plain("filter1.resonance")
+        .is_some_and(|value| (value - 0.65).abs() < 1e-3)
+        && draft
+            .plain("filter1.cutoff")
+            .is_some_and(|value| (value - 8800.).abs() < 1.)
+        && draft.edit_revision() > before_revision;
+
+    assert_compare(compare.begin(&draft)?, "re-enter compare before reopen")?;
+    let mut reopened_target = target;
+    reopened_target.revision = reopened_target.revision.wrapping_add(1);
+    let mut reopened = Draft::new(reopened_target, draft.patch().clone())?;
+    let revision_rebind_exits_compare =
+        compare.sync(&reopened)? && compare.phase() == DraftComparePhase::Draft;
+    reopened.set_plain("osc1.level", 0.2)?;
+    let compare_after_revision_rebind = compare.begin(&reopened)?;
+
+    let mut other_target = reopened_target;
+    other_target.slot = DeviceId::new();
+    let other = Draft::new(other_target, opening.clone())?;
+    let cross_target_rejected = compare.sync(&other).is_err();
+
+    let mut topology_draft = Draft::new(target, opening.clone())?;
+    topology_draft.select(&Preset {
+        name: "Custom".into(),
+        patch: json!({
+            "version":1,
+            "preset":"Other",
+            "set":{"osc1.pos":0.75},
+            "route":[{"slot":2,"source":"env2","dest":"osc1.level","depth":-0.2}]
+        }),
+        mappings: Vec::new(),
+    })?;
+    let mut topology_compare = DraftCompare::new();
+    assert_compare(
+        topology_compare.begin(&topology_draft)?,
+        "enter topology compare",
+    )?;
+    let topology_view = topology_compare.view(&topology_draft)?;
+
+    let mut pattern_draft = Draft::new(target, opening)?;
+    pattern_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({
+            "mode":"continuous",
+            "steps":[{"length":"1/2","rate":"1/4"}]
+        })),
+    )?;
+    let mut pattern_compare = DraftCompare::new();
+    assert_compare(
+        pattern_compare.begin(&pattern_draft)?,
+        "enter rate-pattern compare",
+    )?;
+    let pattern_view = pattern_compare.view(&pattern_draft)?;
+
+    let explicit_reset = json!({
+        "mode":"reset",
+        "steps":[{"length":"1/2","rate":"1/4"}]
+    });
+    let mut reset_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"lfo1.pattern":explicit_reset},"route":[]}),
+    )?;
+    reset_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"steps":[{"length":"1/2","rate":"1/4"}]})),
+    )?;
+    let mut reset_compare = DraftCompare::new();
+    assert_compare(
+        reset_compare.begin(&reset_draft)?,
+        "enter equivalent-reset compare",
+    )?;
+    let reset_view = reset_compare.view(&reset_draft)?;
+
+    let report = DraftCompareVectorReport {
+        clean_compare_rejected,
+        compare_entered,
+        repeated_compare_idempotent,
+        phase_after_begin,
+        scalar_change_count: view.scalar_change_count,
+        route_change_count: view.route_change_count,
+        first_changed_key: first.map(|change| change.key),
+        loaded_readout: first.map(|change| change.loaded.clone()),
+        draft_readout: first.map(|change| change.draft.clone()),
+        restore_focus_order: view.restore_focus_order,
+        status_mentions_loaded_patch: view.status_text.contains("Inspecting loaded patch"),
+        accessibility_denies_mutation_and_apply: view
+            .accessibility_text
+            .contains("without changing")
+            && view.accessibility_text.contains("applying"),
+        preview_is_loaded_patch,
+        bounded_preview_len,
+        patch_unchanged_by_compare,
+        revision_unchanged_by_compare,
+        restore_exits_without_patch_mutation,
+        dirty_after_restore,
+        edit_during_compare_exits,
+        newer_edit_preserved,
+        revision_rebind_exits_compare,
+        compare_after_revision_rebind,
+        cross_target_rejected,
+        topology_route_change_count: topology_view.route_change_count,
+        topology_preset_identity_changed: topology_view.preset_identity_changed,
+        topology_scalar_change_count: topology_view.scalar_change_count,
+        topology_rate_pattern_change_count: pattern_view.rate_pattern_change_count,
+        rate_pattern_status_visible: pattern_view.status_text.contains("rate pattern")
+            && !pattern_view.status_text.contains("representation-only"),
+        equivalent_reset_not_counted: reset_view.rate_pattern_change_count == 0
+            && reset_view.status_text.contains("representation-only"),
+        compare_revision_after_round_trip: compare.compare_revision(),
+    };
+    if !report.clean_compare_rejected
+        || !report.compare_entered
+        || !report.repeated_compare_idempotent
+        || report.phase_after_begin != DraftComparePhase::LoadedPatch
+        || report.scalar_change_count != 1
+        || report.route_change_count != 0
+        || report.first_changed_key != Some("filter1.cutoff")
+        || report.loaded_readout.as_deref() == report.draft_readout.as_deref()
+        || report.restore_focus_order != 1
+        || !report.status_mentions_loaded_patch
+        || !report.accessibility_denies_mutation_and_apply
+        || !report.preview_is_loaded_patch
+        || report.bounded_preview_len == 0
+        || report.bounded_preview_len > super::DRAFT_PREVIEW_SERIALIZED_LIMIT
+        || !report.patch_unchanged_by_compare
+        || !report.revision_unchanged_by_compare
+        || !report.restore_exits_without_patch_mutation
+        || !report.dirty_after_restore
+        || !report.edit_during_compare_exits
+        || !report.newer_edit_preserved
+        || !report.revision_rebind_exits_compare
+        || !report.compare_after_revision_rebind
+        || !report.cross_target_rejected
+        || report.topology_route_change_count != 2
+        || !report.topology_preset_identity_changed
+        || report.topology_scalar_change_count == 0
+        || report.topology_rate_pattern_change_count != 1
+        || !report.rate_pattern_status_visible
+        || !report.equivalent_reset_not_counted
+    {
+        return Err(format!(
+            "draft compare vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KeybedVectorReport {
+    pub compact_required_height: f32,
+    pub expanded_required_height: f32,
+    pub compact_white_key_count: usize,
+    pub compact_black_key_count: usize,
+    pub expanded_white_key_count: usize,
+    pub expanded_black_key_count: usize,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub compact_focus_order_valid: bool,
+    pub expanded_focus_order_valid: bool,
+    pub black_hit_priority_key: u8,
+    pub white_hit_key: u8,
+    pub view_ready: bool,
+    pub default_octave: i8,
+    pub default_velocity: u8,
+    pub octave_edges_clamped: bool,
+    pub velocity_edges_clamped: bool,
+    pub invalid_octave_rejected: bool,
+    pub invalid_velocity_rejected: bool,
+    pub invalid_key_rejected: bool,
+    pub overlap_tokens_distinct: bool,
+    pub secondary_press_ignored: bool,
+    pub secondary_release_ignored: bool,
+    pub first_release_exact: bool,
+    pub second_overlap_hold_retained: bool,
+    pub pointer_slide_order_exact: bool,
+    pub mixed_same_pitch_tokens_distinct: bool,
+    pub mixed_key_edge_transfer_order_exact: bool,
+    pub mixed_cancel_once_peer_retained: bool,
+    pub physical_note_key: u8,
+    pub physical_repeat_no_duplicate: bool,
+    pub physical_release_exact: bool,
+    pub held_state_accessible: bool,
+    pub held_velocity_captured: bool,
+    pub octave_shift_preserves_held_pitch: bool,
+    pub high_physical_rejected: bool,
+    pub cancel_exact_once: bool,
+    pub pedal_release_deferred_without_noteoff: bool,
+    pub sustained_state_accessible: bool,
+    pub pedal_control_accessible: bool,
+    pub retrigger_sustained_new_token_retained: bool,
+    pub pedal_up_releases_only_sustained_exactly: bool,
+    pub pedal_edge_transfer_sustains_without_cutoff: bool,
+    pub cancel_bypasses_pedal_exactly_once: bool,
+    pub blur_releases_sustained_without_ghosts: bool,
+    pub narrow_pedal_control_wraps_valid: bool,
+    pub blur_release_count: usize,
+    pub blur_releases_all_exactly_once: bool,
+    pub close_after_blur_empty: bool,
+}
+
+fn single_keybed_on(
+    intents: &[KeybedIntent],
+) -> Result<(KeybedHoldToken, KeybedOwner, u8, u8), String> {
+    match intents {
+        [
+            KeybedIntent::NoteOn {
+                token,
+                owner,
+                key,
+                velocity,
+            },
+        ] => Ok((*token, *owner, *key, *velocity)),
+        _ => Err("expected exactly one keybed note-on".into()),
+    }
+}
+
+fn single_keybed_off(intents: &[KeybedIntent]) -> Result<KeybedHoldToken, String> {
+    match intents {
+        [KeybedIntent::NoteOff { token }] => Ok(*token),
+        _ => Err("expected exactly one keybed note-off".into()),
+    }
+}
+
+/// Validate compact/expanded black/white key geometry, octave/velocity state,
+/// primary-only pointer ownership, overlapping multi-pointer and mixed
+/// physical/pointer holds, physical key ownership and exact release-on-loss
+/// semantics.
+pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
+    let compact_required_height = keybed_required_height(420., 4)?;
+    let expanded_required_height = keybed_required_height(640., 4)?;
+    let compact = keybed_frame(420., compact_required_height, 4)?;
+    let expanded = keybed_frame(640., expanded_required_height, 4)?;
+    let black = compact
+        .black_keys
+        .first()
+        .ok_or("compact keybed is missing black keys")?;
+    let black_hit_priority_key = keybed_hit_key(&compact, black.bounds.center())
+        .map(|hit| hit.key)
+        .ok_or("black key center did not hit")?;
+    let white = compact
+        .white_keys
+        .first()
+        .ok_or("compact keybed is missing white keys")?;
+    let white_point = LogicalPoint::new(
+        white.bounds.x + white.bounds.width * 0.35,
+        white.bounds.y + white.bounds.height * 0.9,
+    );
+    let white_hit_key = keybed_hit_key(&compact, white_point)
+        .map(|hit| hit.key)
+        .ok_or("white key point did not hit")?;
+    let initial = Keybed::default();
+    let initial_view = keybed_view(&initial, 420., compact_required_height)?;
+
+    let mut edge = Keybed::default();
+    edge.select_octave(-1)?;
+    let low_clamped = !edge.octave_down() && edge.octave() == -1;
+    edge.select_octave(9)?;
+    let high_clamped = !edge.octave_up() && edge.octave() == 9;
+    edge.select_velocity(1)?;
+    let low_velocity_clamped = !edge.step_velocity(-1) && edge.velocity() == 1;
+    edge.select_velocity(127)?;
+    let high_velocity_clamped = !edge.step_velocity(1) && edge.velocity() == 127;
+
+    let invalid_octave_rejected = edge.select_octave(10).is_err();
+    let invalid_velocity_rejected =
+        edge.select_velocity(0).is_err() && edge.select_velocity(128).is_err();
+    let invalid_key_rejected = edge.press(KeybedOwner::Pointer(77), 200).is_err();
+
+    let mut overlap = Keybed::default();
+    let on1 = overlap.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (token1, owner1, key1, velocity1) = single_keybed_on(&on1)?;
+    let on2 = overlap.pointer_down(22, 60, KeybedPointerButton::Primary)?;
+    let (token2, owner2, key2, velocity2) = single_keybed_on(&on2)?;
+    let overlap_tokens_distinct = token1 != token2
+        && owner1 == KeybedOwner::Pointer(11)
+        && owner2 == KeybedOwner::Pointer(22)
+        && key1 == 60
+        && key2 == 60
+        && velocity1 == 100
+        && velocity2 == 100;
+    let holds_before_secondary = overlap.held_count();
+    let secondary_press_ignored = overlap
+        .pointer_down(33, 62, KeybedPointerButton::Secondary)?
+        .is_empty()
+        && overlap.held_count() == holds_before_secondary;
+    let secondary_release_ignored = overlap
+        .pointer_up(11, KeybedPointerButton::Secondary)
+        .is_empty()
+        && overlap.is_held(token1);
+    let off1 = overlap.pointer_up(11, KeybedPointerButton::Primary);
+    let first_release_exact = single_keybed_off(&off1)? == token1 && !overlap.is_held(token1);
+    let second_overlap_hold_retained = overlap.is_held(token2) && overlap.held_count() == 1;
+
+    let slide_down = overlap.pointer_down(44, 60, KeybedPointerButton::Primary)?;
+    let (slide_token, _, _, _) = single_keybed_on(&slide_down)?;
+    let slide = overlap.pointer_move(44, 62)?;
+    let pointer_slide_order_exact = matches!(
+        slide.as_slice(),
+        [
+            KeybedIntent::NoteOff { token: off },
+            KeybedIntent::NoteOn {
+                token: on,
+                owner: KeybedOwner::Pointer(44),
+                key: 62,
+                ..
+            },
+        ] if *off == slide_token && *on != slide_token
+    );
+
+    let mut mixed = Keybed::default();
+    let mixed_pointer_on = mixed.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (mixed_pointer_token, mixed_pointer_owner, _, _) = single_keybed_on(&mixed_pointer_on)?;
+    let mixed_physical_on = mixed.press_physical(KeybedPhysicalKey::A)?;
+    let (mixed_physical_token, mixed_physical_owner, mixed_physical_key, _) =
+        single_keybed_on(&mixed_physical_on)?;
+    let mixed_same_pitch_tokens_distinct = mixed_pointer_owner == KeybedOwner::Pointer(11)
+        && mixed_physical_owner == KeybedOwner::Physical(KeybedPhysicalKey::A)
+        && mixed_pointer_token != mixed_physical_token
+        && mixed_physical_key == 60
+        && mixed.held_count() == 2;
+    let mixed_edge = mixed.pointer_move(11, 62)?;
+    let mut mixed_pointer_edge_token = None;
+    let mixed_key_edge_transfer_order_exact = match mixed_edge.as_slice() {
+        [
+            KeybedIntent::NoteOff { token: off },
+            KeybedIntent::NoteOn {
+                token: on,
+                owner: KeybedOwner::Pointer(11),
+                key: 62,
+                ..
+            },
+        ] if *off == mixed_pointer_token => {
+            mixed_pointer_edge_token = Some(*on);
+            *on != mixed_pointer_token && mixed.is_held(mixed_physical_token)
+        }
+        _ => false,
+    };
+    let mixed_cancel = mixed.pointer_cancel(11);
+    let mixed_cancel_once_peer_retained = mixed_pointer_edge_token.is_some_and(|edge_token| {
+        single_keybed_off(&mixed_cancel).is_ok_and(|off| off == edge_token)
+            && mixed.pointer_cancel(11).is_empty()
+            && !mixed.is_held(edge_token)
+            && mixed.is_held(mixed_physical_token)
+            && mixed.held_count() == 1
+    });
+
+    let mut physical = Keybed::default();
+    physical.select_velocity(48)?;
+    let physical_on = physical.press_physical(KeybedPhysicalKey::A)?;
+    let (physical_token, physical_owner, physical_note_key, physical_velocity) =
+        single_keybed_on(&physical_on)?;
+    let physical_repeat_no_duplicate =
+        physical.press_physical(KeybedPhysicalKey::A)?.is_empty() && physical.held_count() == 1;
+    let held_view = keybed_view(&physical, 420., compact_required_height)?;
+    let held_state_accessible = held_view
+        .white_keys
+        .iter()
+        .chain(&held_view.black_keys)
+        .any(|key| {
+            key.key == physical_note_key
+                && key.held
+                && key.accessibility_label.contains("held by physical A")
+                && key
+                    .accessibility_help
+                    .contains("exact primary-owner release")
+        })
+        && held_view.status_text.contains("physical A")
+        && held_view.accessibility_status.contains("physical A");
+    let octave_changed = physical.octave_up();
+    let octave_shift_preserves_held_pitch = octave_changed
+        && physical
+            .held_for_owner(physical_owner)
+            .is_some_and(|held| held.key == physical_note_key && held.velocity == 48);
+    let held_velocity_captured = physical_velocity == 48 && {
+        physical.select_velocity(127)?;
+        physical
+            .held_for_owner(physical_owner)
+            .is_some_and(|held| held.velocity == 48)
+    };
+    let physical_off = physical.release_physical(KeybedPhysicalKey::A);
+    let physical_release_exact = single_keybed_off(&physical_off)? == physical_token;
+    let high_physical_rejected = {
+        let mut high = Keybed::default();
+        high.select_octave(9)?;
+        high.press_physical(KeybedPhysicalKey::Semicolon).is_err()
+    };
+
+    let cancel_down = overlap.pointer_down(55, 65, KeybedPointerButton::Primary)?;
+    let (cancel_token, _, _, _) = single_keybed_on(&cancel_down)?;
+    let cancel = overlap.pointer_cancel(55);
+    let cancel_exact_once = single_keybed_off(&cancel)? == cancel_token
+        && overlap.pointer_cancel(55).is_empty()
+        && !overlap.is_held(cancel_token);
+
+    let narrow_required_height = keybed_required_height(280., 4)?;
+    let narrow = keybed_frame(280., narrow_required_height, 4)?;
+    let narrow_pedal = narrow
+        .controls
+        .iter()
+        .find(|control| control.kind == super::keybed::KeybedControlKind::Pedal)
+        .ok_or("narrow keybed is missing pedal control")?;
+    let narrow_pedal_control_wraps_valid = narrow_required_height == 208.
+        && narrow_pedal.bounds.y > 0.
+        && keybed_hit_geometry_valid(&narrow)
+        && keybed_focus_order_valid(&narrow);
+
+    let mut pedal = Keybed::default();
+    let pedal_open = pedal.set_pedal(true);
+    let pedal_down = pedal.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (pedal_token, _, _, _) = single_keybed_on(&pedal_down)?;
+    let pedal_key_up = pedal.pointer_up(11, KeybedPointerButton::Primary);
+    let pedal_release_deferred_without_noteoff = pedal_open.is_empty()
+        && pedal_key_up.is_empty()
+        && pedal.is_held(pedal_token)
+        && pedal.active_held_count() == 0
+        && pedal.sustained_count() == 1
+        && pedal
+            .held_for_owner(KeybedOwner::Pointer(11))
+            .is_some_and(|held| held.state == KeybedHoldState::Sustained);
+    let sustained_view = keybed_view(&pedal, 420., compact_required_height)?;
+    let sustained_state_accessible = sustained_view.white_keys.iter().any(|key| {
+        key.key == 60
+            && key.sustained
+            && !key.accessibility_label.contains("held by pointer 11")
+            && key.accessibility_label.contains("sustained by pointer 11")
+    }) && sustained_view.status_text.contains("1 sustained")
+        && sustained_view.pedal_control.active
+        && sustained_view.pedal_control.value_text == "Down";
+    let pedal_control_accessible = initial_view.pedal_control.focus_order == 3
+        && initial_view.pedal_control.accessibility_label == "Keybed pedal"
+        && initial_view.pedal_control.accessibility_value == "Up"
+        && initial_view
+            .pedal_control
+            .accessibility_help
+            .contains("sustain pedal");
+
+    let pedal_retrigger = pedal.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (retrigger_token, _, _, _) = single_keybed_on(&pedal_retrigger)?;
+    let retrigger_sustained_new_token_retained = retrigger_token != pedal_token
+        && pedal.is_held(pedal_token)
+        && pedal.is_held(retrigger_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 1;
+    let pedal_up = pedal.set_pedal(false);
+    let pedal_up_releases_only_sustained_exactly = matches!(
+        pedal_up.as_slice(),
+        [KeybedIntent::NoteOff { token }] if *token == pedal_token
+    ) && !pedal.is_held(pedal_token)
+        && pedal.is_held(retrigger_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 0;
+
+    let pedal_reopen = pedal.set_pedal(true);
+    let edge_transfer = pedal.pointer_move(11, 62)?;
+    let (edge_token, _, _, _) = single_keybed_on(&edge_transfer)?;
+    let edge_pedal_up = pedal.set_pedal(false);
+    let pedal_edge_transfer_sustains_without_cutoff = pedal_reopen.is_empty()
+        && edge_token != retrigger_token
+        && matches!(
+            edge_pedal_up.as_slice(),
+            [KeybedIntent::NoteOff { token }] if *token == retrigger_token
+        )
+        && !pedal.is_held(retrigger_token)
+        && pedal.is_held(edge_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 0;
+
+    let pedal_cancel_open = pedal.set_pedal(true);
+    let pedal_cancel = pedal.pointer_cancel(11);
+    let cancel_bypasses_pedal_exactly_once = pedal_cancel_open.is_empty()
+        && single_keybed_off(&pedal_cancel)? == edge_token
+        && pedal.pointer_cancel(11).is_empty()
+        && !pedal.is_held(edge_token)
+        && pedal.held_count() == 0;
+
+    let mut pedal_loss = Keybed::default();
+    pedal_loss.set_pedal(true);
+    let loss_on = pedal_loss.press_physical(KeybedPhysicalKey::A)?;
+    let (loss_token, _, _, _) = single_keybed_on(&loss_on)?;
+    let loss_key_up = pedal_loss.release_physical(KeybedPhysicalKey::A);
+    let loss_blur = pedal_loss.blur();
+    let blur_releases_sustained_without_ghosts = loss_key_up.is_empty()
+        && matches!(
+            loss_blur.as_slice(),
+            [KeybedIntent::NoteOff { token }] if *token == loss_token
+        )
+        && !pedal_loss.pedal()
+        && pedal_loss.held_count() == 0
+        && pedal_loss.close().is_empty();
+
+    let blur_tokens_before: Vec<KeybedHoldToken> = overlap.holds().map(|held| held.token).collect();
+    let blur = overlap.blur();
+    let blur_releases: Vec<KeybedHoldToken> = blur
+        .iter()
+        .filter_map(|intent| match intent {
+            KeybedIntent::NoteOff { token } => Some(*token),
+            _ => None,
+        })
+        .collect();
+    let blur_releases_all_exactly_once = blur.len() == blur_tokens_before.len()
+        && blur_releases == blur_tokens_before
+        && overlap.held_count() == 0;
+    let close_after_blur_empty = overlap.close().is_empty();
+
+    let report = KeybedVectorReport {
+        compact_required_height,
+        expanded_required_height,
+        compact_white_key_count: compact.white_keys.len(),
+        compact_black_key_count: compact.black_keys.len(),
+        expanded_white_key_count: expanded.white_keys.len(),
+        expanded_black_key_count: expanded.black_keys.len(),
+        compact_hit_geometry_valid: keybed_hit_geometry_valid(&compact),
+        expanded_hit_geometry_valid: keybed_hit_geometry_valid(&expanded),
+        compact_focus_order_valid: keybed_focus_order_valid(&compact),
+        expanded_focus_order_valid: keybed_focus_order_valid(&expanded),
+        black_hit_priority_key,
+        white_hit_key,
+        view_ready: initial_view.status_text.contains("Ready")
+            && initial_view.octave_control.focus_order == 1
+            && initial_view.velocity_control.focus_order == 2
+            && initial_view.white_keys.len() == 8
+            && initial_view.black_keys.len() == 5,
+        default_octave: initial.octave(),
+        default_velocity: initial.velocity(),
+        octave_edges_clamped: low_clamped && high_clamped,
+        velocity_edges_clamped: low_velocity_clamped && high_velocity_clamped,
+        invalid_octave_rejected,
+        invalid_velocity_rejected,
+        invalid_key_rejected,
+        overlap_tokens_distinct,
+        secondary_press_ignored,
+        secondary_release_ignored,
+        first_release_exact,
+        second_overlap_hold_retained,
+        pointer_slide_order_exact,
+        mixed_same_pitch_tokens_distinct,
+        mixed_key_edge_transfer_order_exact,
+        mixed_cancel_once_peer_retained,
+        physical_note_key,
+        physical_repeat_no_duplicate,
+        physical_release_exact,
+        held_state_accessible,
+        held_velocity_captured,
+        octave_shift_preserves_held_pitch,
+        high_physical_rejected,
+        cancel_exact_once,
+        pedal_release_deferred_without_noteoff,
+        sustained_state_accessible,
+        pedal_control_accessible,
+        retrigger_sustained_new_token_retained,
+        pedal_up_releases_only_sustained_exactly,
+        pedal_edge_transfer_sustains_without_cutoff,
+        cancel_bypasses_pedal_exactly_once,
+        blur_releases_sustained_without_ghosts,
+        narrow_pedal_control_wraps_valid,
+        blur_release_count: blur.len(),
+        blur_releases_all_exactly_once,
+        close_after_blur_empty,
+    };
+    if compact.white_keys.len() != 8
+        || compact.black_keys.len() != 5
+        || expanded.white_keys.len() != 15
+        || expanded.black_keys.len() != 10
+        || black_hit_priority_key != black.key
+        || white_hit_key != white.key
+        || !report.compact_hit_geometry_valid
+        || !report.expanded_hit_geometry_valid
+        || !report.compact_focus_order_valid
+        || !report.expanded_focus_order_valid
+        || !report.view_ready
+        || report.default_octave != 4
+        || report.default_velocity != 100
+        || !report.octave_edges_clamped
+        || !report.velocity_edges_clamped
+        || !report.invalid_octave_rejected
+        || !report.invalid_velocity_rejected
+        || !report.invalid_key_rejected
+        || !report.overlap_tokens_distinct
+        || !report.secondary_press_ignored
+        || !report.secondary_release_ignored
+        || !report.first_release_exact
+        || !report.second_overlap_hold_retained
+        || !report.pointer_slide_order_exact
+        || !report.mixed_same_pitch_tokens_distinct
+        || !report.mixed_key_edge_transfer_order_exact
+        || !report.mixed_cancel_once_peer_retained
+        || report.physical_note_key != 60
+        || !report.physical_repeat_no_duplicate
+        || !report.physical_release_exact
+        || !report.held_state_accessible
+        || !report.held_velocity_captured
+        || !report.octave_shift_preserves_held_pitch
+        || !report.high_physical_rejected
+        || !report.cancel_exact_once
+        || !report.pedal_release_deferred_without_noteoff
+        || !report.sustained_state_accessible
+        || !report.pedal_control_accessible
+        || !report.retrigger_sustained_new_token_retained
+        || !report.pedal_up_releases_only_sustained_exactly
+        || !report.pedal_edge_transfer_sustains_without_cutoff
+        || !report.cancel_bypasses_pedal_exactly_once
+        || !report.blur_releases_sustained_without_ghosts
+        || !report.narrow_pedal_control_wraps_valid
+        || !report.blur_releases_all_exactly_once
+        || !report.close_after_blur_empty
+    {
+        return Err(format!(
+            "keybed vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
+
+fn assert_compare(value: bool, label: &str) -> Result<(), String> {
+    value.then_some(()).ok_or_else(|| label.to_owned())
+}
+
+/// Validate compact/expanded voice geometry, canonical focus order, mode and
+/// glide conditional enabled states, exact entry, integer stepping, safe
+/// reset/cancellation and a playable bass-to-lead edit that preserves
+/// unrelated modulation routes and sound state.
+pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target, empty)?;
+    let compact_height = voice_section_required_height(300.)?;
+    let expanded_height = voice_section_required_height(640.)?;
+    let compact = voice_section_view(&draft, 300., compact_height)?;
+    let expanded = voice_section_view(&draft, 640., expanded_height)?;
+    if !compact.frame.compact
+        || expanded.frame.compact
+        || compact.mode.choices.len() != 3
+        || compact.routing.choices.len() != 2
+        || compact.glide_trigger.choices.len() != 2
+        || compact.glide_type.choices.len() != 2
+    {
+        return Err("voice section vector frame shape mismatch".into());
+    }
+    let focus_order: Vec<_> = compact
+        .frame
+        .items
+        .iter()
+        .map(|item| item.focus_order)
+        .collect();
+    let focus_keys: Vec<_> = compact
+        .frame
+        .items
+        .iter()
+        .map(|item| item.key.to_owned())
+        .collect();
+    let default_status = compact.status_text.clone();
+    let default_polyphony_enabled = compact.polyphony.enabled;
+    let glide_controls_inactive_at_zero =
+        !compact.glide_trigger.enabled && !compact.glide_type.enabled;
+
+    commit_choice(&mut draft, "mode", "mono")?;
+    let mono = voice_section_view(&draft, 640., expanded_height)?;
+    let mono_polyphony_enabled = mono.polyphony.enabled;
+    commit_choice(&mut draft, "mode", "legato")?;
+    let legato = voice_section_view(&draft, 640., expanded_height)?;
+    let legato_polyphony_enabled = legato.polyphony.enabled;
+
+    commit_scalar_type(&mut draft, "glide.time", "0.25")?;
+    let typed_glide_normalized = ScalarControl::bind(&draft, "glide.time")
+        .map(|control| control.normalized())
+        .ok_or("missing voice vector glide control")?;
+    let active = voice_section_view(&draft, 640., expanded_height)?;
+    let glide_controls_enabled_at_nonzero =
+        active.glide_trigger.enabled && active.glide_type.enabled;
+
+    let modulated_patch = json!({
+        "version":1,
+        "set":{},
+        "route":[{"slot":1,"source":"constant","dest":"glide.time","depth":0.2}]
+    });
+    let modulated_draft = Draft::new(target, modulated_patch)?;
+    let modulated = voice_section_view(&modulated_draft, 640., expanded_height)?;
+    let modulated_zero_glide_controls_enabled =
+        modulated.glide_trigger.enabled && modulated.glide_type.enabled;
+    let negative_patch = json!({
+        "version":1,
+        "set":{},
+        "route":[{"slot":1,"source":"constant","dest":"glide.time","depth":-0.2}]
+    });
+    let negative_draft = Draft::new(target, negative_patch)?;
+    let negative = voice_section_view(&negative_draft, 640., expanded_height)?;
+    let negative_only_glide_modulation_stays_inactive =
+        !negative.glide_trigger.enabled && !negative.glide_type.enabled;
+
+    commit_choice(&mut draft, "mode", "poly")?;
+    let reset_glide_normalized = commit_scalar_reset(&mut draft, "glide.time")?;
+
+    let opening_patch = json!({
+        "version":1,
+        "set":{"glide.time":0.125,"filter1.cutoff":0.18,"osc1.level":0.35},
+        "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.4}]
+    });
+    let mut cancel_draft = Draft::new(target, opening_patch.clone())?;
+    let mut transaction = ScalarTransaction::begin(&cancel_draft, "glide.time")
+        .ok_or("missing voice vector glide transaction")?;
+    transaction.change(&mut cancel_draft, Gesture::Type("1.50".into()))?;
+    transaction.cancel(&mut cancel_draft)?;
+    let glide_cancel_restored_opening_patch = cancel_draft.patch() == &opening_patch;
+
+    let mut lead = Draft::new(target, opening_patch.clone())?;
+    commit_choice(&mut lead, "mode", "mono")?;
+    draft_set_integer(&mut lead, "polyphony", 1)?;
+    commit_scalar_type(&mut lead, "glide.time", "0.18")?;
+    commit_choice(&mut lead, "glide.trigger", "legato")?;
+    commit_choice(&mut lead, "glide.type", "rate")?;
+    commit_scalar_type(&mut lead, "filter1.cutoff", "4000")?;
+    let bass_to_lead_patch = lead.patch().clone();
+    let bass_to_lead_changed_keys = bass_to_lead_patch["set"]
+        .as_object()
+        .map(|set| {
+            let mut keys: Vec<_> = set
+                .iter()
+                .filter(|(key, value)| opening_patch["set"].get(*key) != Some(*value))
+                .map(|(key, _)| key.clone())
+                .collect();
+            keys.sort();
+            keys
+        })
+        .unwrap_or_default();
+    let unrelated_routes_preserved = bass_to_lead_patch["route"] == opening_patch["route"];
+    let unrelated_sound_state_preserved =
+        bass_to_lead_patch["set"]["osc1.level"] == opening_patch["set"]["osc1.level"];
+
+    let report = VoiceSectionVectorReport {
+        compact_hit_geometry_valid: voice_hit_geometry_valid(&compact),
+        expanded_hit_geometry_valid: voice_hit_geometry_valid(&expanded),
+        narrow_width_rejected: voice_section_frame(279., compact_height).is_err(),
+        short_height_rejected: voice_section_frame(300., compact_height - 1.).is_err(),
+        focus_order,
+        focus_keys,
+        default_status,
+        default_polyphony_enabled,
+        glide_controls_inactive_at_zero,
+        mono_polyphony_enabled,
+        legato_polyphony_enabled,
+        glide_controls_enabled_at_nonzero,
+        modulated_zero_glide_controls_enabled,
+        negative_only_glide_modulation_stays_inactive,
+        modulated_zero_glide_status: modulated.status_text.clone(),
+        typed_glide_normalized,
+        integer_keyboard_step: compact.polyphony.keyboard_step,
+        reset_glide_normalized,
+        glide_cancel_restored_opening_patch,
+        bass_to_lead_patch,
+        bass_to_lead_changed_keys,
+        unrelated_routes_preserved,
+        unrelated_sound_state_preserved,
+        compact,
+        expanded,
+    };
+    if !report.compact_hit_geometry_valid
+        || !report.expanded_hit_geometry_valid
+        || !report.narrow_width_rejected
+        || !report.short_height_rejected
+        || !report.default_polyphony_enabled
+        || !report.glide_controls_inactive_at_zero
+        || report.mono_polyphony_enabled
+        || report.legato_polyphony_enabled
+        || !report.glide_controls_enabled_at_nonzero
+        || !report.modulated_zero_glide_controls_enabled
+        || !report.negative_only_glide_modulation_stays_inactive
+        || !report
+            .modulated_zero_glide_status
+            .contains("modulated glide")
+        || !report.glide_cancel_restored_opening_patch
+        || !report.unrelated_routes_preserved
+        || !report.unrelated_sound_state_preserved
+    {
+        return Err("voice section vector semantic mismatch".into());
+    }
+    Ok(report)
+}
+
+fn draft_set_integer(draft: &mut Draft, key: &str, value: u64) -> Result<(), String> {
+    draft.set(key, json!(value))
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MacroStripVectorReport {
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order_valid: bool,
+    pub focus_keys: Vec<String>,
+    pub empty_unmapped_count: usize,
+    pub compact_required_height: f32,
+    pub expanded_required_height: f32,
+    pub macro1_normalized: f64,
+    pub macro1_route_count: usize,
+    pub macro1_first_destination: String,
+    pub macro1_first_start_normalized: f64,
+    pub macro1_first_end_normalized: f64,
+    pub macro1_second_reversed: bool,
+    pub macro1_second_end_normalized: f64,
+    pub macro2_via_scaled_endpoint_min: f64,
+    pub macro2_via_scaled_endpoint_max: f64,
+    pub macro2_via_use_count: usize,
+    pub macro3_unmapped: bool,
+    pub macro3_unmapped_help_visible: bool,
+    pub typed_macro_normalized: f64,
+    pub keyboard_macro_step_normalized: f64,
+    pub malformed_macro_entry_nonmutating: bool,
+    pub macro_cancel_restored_opening_patch: bool,
+    pub committed_macro_edit_reverted_by_draft_cancel: bool,
+    pub reset_macro_normalized: f64,
+    pub compact: MacroStripView,
+    pub expanded: MacroStripView,
+}
+
+/// Validate macro-strip geometry, canonical focus order, route destinations,
+/// normalized isolated endpoints, via-scaled ranges, explicit unmapped lanes,
+/// exact entry, keyboard stepping, malformed-input rejection, cancellation,
+/// reset and reversible committed edits. The strip covers patch-owned
+/// `macro1..macro8` matrix sources; host/preset performance shortcuts remain
+/// separate mappings.
+pub fn validate_macro_strip_vectors(target: Target) -> Result<MacroStripVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let empty_draft = Draft::new(target, empty)?;
+    let compact_height = macro_strip_required_height(300.)?;
+    let expanded_height = macro_strip_required_height(640.)?;
+    let compact_empty = macro_strip_view(&empty_draft, 300., compact_height)?;
+    let _expanded_empty = macro_strip_view(&empty_draft, 640., expanded_height)?;
+    let empty_unmapped_count = compact_empty
+        .items
+        .iter()
+        .filter(|item| item.unmapped)
+        .count();
+
+    let opening_patch = json!({
+        "version":1,
+        "set":{
+            "macro1":0.625,
+            "filter1.cutoff":0.5,
+            "osc1.pos":0.25
+        },
+        "route":[
+            {"slot":1,"source":"macro1","dest":"filter1.cutoff","depth":0.4},
+            {"slot":2,"source":"macro1","dest":"osc1.pos","depth":-0.2},
+            {"slot":3,"source":"macro2","via":"env1","dest":"filter1.cutoff","depth":0.5},
+            {"slot":4,"source":"lfo1","via":"macro2","dest":"osc1.pos","depth":0.5}
+        ]
+    });
+    let mut draft = Draft::new(target, opening_patch.clone())?;
+    let compact = macro_strip_view(&draft, 300., compact_height)?;
+    let expanded = macro_strip_view(&draft, 640., expanded_height)?;
+    if compact.items.len() != MACRO_KEYS.len() || expanded.items.len() != MACRO_KEYS.len() {
+        return Err("macro strip vector missing canonical lanes".into());
+    }
+    let focus_keys = compact
+        .items
+        .iter()
+        .map(|item| item.key.clone())
+        .collect::<Vec<_>>();
+    let macro1 = compact
+        .items
+        .first()
+        .ok_or("macro strip vector missing macro1")?;
+    let first = macro1
+        .routes
+        .first()
+        .ok_or("macro strip vector missing first macro1 route")?;
+    let second = macro1
+        .routes
+        .get(1)
+        .ok_or("macro strip vector missing second macro1 route")?;
+    let macro2 = compact
+        .items
+        .get(1)
+        .ok_or("macro strip vector missing macro2")?;
+    let via_scaled = macro2
+        .routes
+        .first()
+        .ok_or("macro strip vector missing via-scaled macro2 route")?;
+    let macro3 = compact
+        .items
+        .get(2)
+        .ok_or("macro strip vector missing macro3")?;
+
+    let typed_macro_normalized = commit_rotary_type(&mut draft, "macro1", "0.75")?;
+    let mut keyboard = rotary_control_begin(&draft, "macro1")
+        .ok_or("macro strip vector missing macro1 keyboard transaction")?;
+    rotary_control_step(&mut keyboard, &mut draft, 1., false)?;
+    keyboard.commit(&mut draft)?;
+    let keyboard_macro_step_normalized = ScalarControl::bind(&draft, "macro1")
+        .map(|control| control.normalized())
+        .ok_or("macro strip vector missing stepped macro1")?;
+
+    let malformed_before = draft.patch().clone();
+    let mut malformed = rotary_control_begin(&draft, "macro1")
+        .ok_or("macro strip vector missing macro1 malformed transaction")?;
+    let malformed_rejected =
+        rotary_control_type(&mut malformed, &mut draft, "not a number").is_err();
+    let malformed_macro_entry_nonmutating =
+        malformed_rejected && draft.patch() == &malformed_before;
+    malformed.cancel(&mut draft)?;
+
+    let cancel_before = draft.patch().clone();
+    let mut cancelling = rotary_control_begin(&draft, "macro1")
+        .ok_or("macro strip vector missing macro1 cancellation transaction")?;
+    rotary_control_step(&mut cancelling, &mut draft, 1., false)?;
+    let cancel_end = cancelling.cancel(&mut draft)?;
+    let macro_cancel_restored_opening_patch = cancel_end
+        == (ScalarGestureEnd::Cancel { restored: true })
+        && draft.patch() == &cancel_before;
+
+    let mut committed = rotary_control_begin(&draft, "macro1")
+        .ok_or("macro strip vector missing macro1 committed transaction")?;
+    rotary_control_step(&mut committed, &mut draft, 1., false)?;
+    committed.commit(&mut draft)?;
+    if draft.patch() == &opening_patch {
+        return Err("macro strip vector committed edit did not change the draft".into());
+    }
+    draft.cancel();
+    let committed_macro_edit_reverted_by_draft_cancel = draft.patch() == &opening_patch;
+
+    let reset_macro_normalized = commit_rotary_reset(&mut draft, "macro1")?;
+
+    let report = MacroStripVectorReport {
+        compact_hit_geometry_valid: macro_strip_hit_geometry_valid(&compact),
+        expanded_hit_geometry_valid: macro_strip_hit_geometry_valid(&expanded),
+        narrow_width_rejected: macro_strip_layout(279., compact_height).is_err(),
+        short_height_rejected: macro_strip_layout(300., compact_height - 1.).is_err(),
+        focus_order_valid: macro_strip_focus_order_valid(&compact)
+            && macro_strip_focus_order_valid(&expanded),
+        focus_keys,
+        empty_unmapped_count,
+        compact_required_height: compact_height,
+        expanded_required_height: expanded_height,
+        macro1_normalized: macro1.normalized,
+        macro1_route_count: macro1.routes.len(),
+        macro1_first_destination: first.destination.clone(),
+        macro1_first_start_normalized: first.start_normalized,
+        macro1_first_end_normalized: first.end_min_normalized,
+        macro1_second_reversed: second.reversed,
+        macro1_second_end_normalized: second.end_min_normalized,
+        macro2_via_scaled_endpoint_min: via_scaled.end_min_normalized,
+        macro2_via_scaled_endpoint_max: via_scaled.end_max_normalized,
+        macro2_via_use_count: macro2.via_uses.len(),
+        macro3_unmapped: macro3.unmapped,
+        macro3_unmapped_help_visible: macro3.accessibility_help.contains("no audible destination"),
+        typed_macro_normalized,
+        keyboard_macro_step_normalized,
+        malformed_macro_entry_nonmutating,
+        macro_cancel_restored_opening_patch,
+        committed_macro_edit_reverted_by_draft_cancel,
+        reset_macro_normalized,
+        compact,
+        expanded,
+    };
+    if !report.compact_hit_geometry_valid
+        || !report.expanded_hit_geometry_valid
+        || !report.narrow_width_rejected
+        || !report.short_height_rejected
+        || !report.focus_order_valid
+        || report.focus_keys
+            != MACRO_KEYS
+                .iter()
+                .map(|key| key.to_string())
+                .collect::<Vec<_>>()
+        || report.empty_unmapped_count != MACRO_KEYS.len()
+        || (report.macro1_normalized - 0.625).abs() > VECTOR_EPSILON
+        || report.macro1_route_count != 2
+        || report.macro1_first_destination != "filter1.cutoff"
+        || (report.macro1_first_start_normalized - 0.5).abs() > VECTOR_EPSILON
+        || (report.macro1_first_end_normalized - 0.9).abs() > VECTOR_EPSILON
+        || !report.macro1_second_reversed
+        || (report.macro1_second_end_normalized - 0.05).abs() > VECTOR_EPSILON
+        || (report.macro2_via_scaled_endpoint_min - 0.5).abs() > VECTOR_EPSILON
+        || (report.macro2_via_scaled_endpoint_max - 1.).abs() > VECTOR_EPSILON
+        || report.macro2_via_use_count != 1
+        || !report.macro3_unmapped
+        || !report.macro3_unmapped_help_visible
+        || (report.typed_macro_normalized - 0.75).abs() > VECTOR_EPSILON
+        || (report.keyboard_macro_step_normalized - 0.76).abs() > VECTOR_EPSILON
+        || !report.malformed_macro_entry_nonmutating
+        || !report.macro_cancel_restored_opening_patch
+        || !report.committed_macro_edit_reverted_by_draft_cancel
+        || report.reset_macro_normalized != 0.
+    {
+        return Err("macro strip vector semantic mismatch".into());
+    }
+    Ok(report)
+}
+
+/// Serializable machine evidence for factory performance mappings. These are
+/// preset-authored shortcuts over existing destinations, distinct from the
+/// patch-owned macro source lanes above.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PerformanceMappingVectorReport {
+    pub lane_count: usize,
+    pub labels: Vec<String>,
+    pub kinds: Vec<PerformanceMappingKind>,
+    pub wobble_rate_position: f64,
+    pub wobble_rate_start_normalized: f64,
+    pub wobble_rate_end_normalized: f64,
+    pub wobble_depth_start_normalized: f64,
+    pub wobble_depth_end_normalized: f64,
+    pub grit_start_normalized: f64,
+    pub grit_end_normalized: f64,
+    pub vowel_start_normalized: f64,
+    pub vowel_end_normalized: f64,
+    pub endpoints_increasing: bool,
+    pub exact_depth_edit_changed: bool,
+    pub exact_grit_entry_changed: bool,
+    pub grit_position_after_typed_entry: f64,
+    pub malformed_entry_nonmutating: bool,
+    pub continuous_transaction_cancel_restored: bool,
+    pub wobble_rate_outside_range_detected: bool,
+    pub rate_position_edit_value: String,
+    pub rate_pattern_cleared_by_rate_edit: bool,
+    pub vowel_keyboard_step_position: f64,
+    pub unsupported_mapping_disabled: bool,
+    pub draft_cancel_restored_opening_patch: bool,
+    pub views: Vec<PerformanceMappingView>,
+}
+
+/// Validate normalized endpoints, rate bucketing, exact text input, keyboard
+/// stepping, malformed nonmutation, unsupported state and whole-draft reversal
+/// for the canonical factory performance mappings.
+pub fn validate_performance_mapping_vectors(
+    target: Target,
+) -> Result<PerformanceMappingVectorReport, String> {
+    let factory = rizz_dsp::forge::presets::find("Wobble 1/8T")
+        .ok_or("performance mapping vector missing Wobble 1/8T")?;
+    let preset = Preset::from_factory(factory)?;
+    if preset.mappings.len() != 4 {
+        return Err("performance mapping vector expected four factory mappings".into());
+    }
+    let opening_patch: Value = serde_json::from_str(&factory.patch_json())
+        .map_err(|e| format!("Decode Wobble performance opening patch: {e}"))?;
+    let opening = opening_patch.clone();
+    let mut draft = Draft::new(target, opening_patch)?;
+    let views = preset
+        .mappings
+        .iter()
+        .map(|mapping| performance_mapping_view(&draft, mapping))
+        .collect::<Result<Vec<_>, _>>()?;
+    let view = |label: &str| {
+        views
+            .iter()
+            .find(|view| view.label == label)
+            .ok_or_else(|| format!("performance mapping vector missing {label}"))
+    };
+    let rate = view("Wobble Rate")?;
+    let depth = view("Wobble Depth")?;
+    let grit = view("Grit")?;
+    let vowel = view("Vowel/Table")?;
+    if views.iter().any(|view| !view.supported || !view.enabled) {
+        return Err(
+            "performance mapping vector found an unexpectedly unsupported factory lane".into(),
+        );
+    }
+
+    let depth_mapping = preset
+        .mappings
+        .iter()
+        .find(|mapping| mapping.label == "Wobble Depth")
+        .ok_or("performance mapping vector missing Wobble Depth mapping")?;
+    let grit_mapping = preset
+        .mappings
+        .iter()
+        .find(|mapping| mapping.label == "Grit")
+        .ok_or("performance mapping vector missing Grit mapping")?;
+    let rate_mapping = preset
+        .mappings
+        .iter()
+        .find(|mapping| mapping.label == "Wobble Rate")
+        .ok_or("performance mapping vector missing Wobble Rate mapping")?;
+    let vowel_mapping = preset
+        .mappings
+        .iter()
+        .find(|mapping| mapping.label == "Vowel/Table")
+        .ok_or("performance mapping vector missing Vowel/Table mapping")?;
+
+    let exact_depth_edit_changed = performance_mapping_set_position(&mut draft, depth_mapping, 1.)?;
+    let exact_grit_entry_changed = performance_mapping_type(&mut draft, grit_mapping, "9 dB")?;
+    let grit_position_after_typed_entry =
+        performance_mapping_position(&draft, grit_mapping).unwrap_or(f64::NAN);
+
+    let malformed_before = draft.patch().clone();
+    let malformed_entry_nonmutating = performance_mapping_type(&mut draft, grit_mapping, "99 dB")
+        .is_err()
+        && draft.patch() == &malformed_before;
+
+    let transaction_before = draft.patch().clone();
+    let mut depth_transaction = performance_mapping_transaction_begin(&draft, depth_mapping)?;
+    performance_mapping_transaction_set_position(
+        &mut depth_transaction,
+        &mut draft,
+        depth_mapping,
+        0.,
+    )?;
+    let continuous_transaction_cancel_restored = depth_transaction.cancel(&mut draft)?
+        == ScalarGestureEnd::Cancel { restored: true }
+        && draft.patch() == &transaction_before;
+
+    draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"mode":"reset","steps":[{"length":"1/4","rate":"1/8"}]})),
+    )?;
+    performance_mapping_set_position(&mut draft, rate_mapping, 0.875)?;
+    let rate_position_edit_value = draft
+        .value("lfo1.sync")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let rate_pattern_cleared_by_rate_edit = draft.value("lfo1.pattern").is_none();
+
+    performance_mapping_step(&mut draft, vowel_mapping, 1., false)?;
+    let vowel_keyboard_step_position =
+        performance_mapping_position(&draft, vowel_mapping).unwrap_or(f64::NAN);
+
+    let unsupported = super::Mapping {
+        label: "Unsupported".into(),
+        key: "lfo1.sync".into(),
+    };
+    let unsupported_view = performance_mapping_view(&draft, &unsupported)?;
+    let unsupported_mapping_disabled = !unsupported_view.supported
+        && !unsupported_view.enabled
+        && unsupported_view.state_text.contains("Unmapped")
+        && performance_mapping_set_position(&mut draft, &unsupported, 0.5).is_err();
+
+    draft.set("lfo1.sync", json!("1/32"))?;
+    let wobble_rate_outside_range_detected =
+        performance_mapping_view(&draft, rate_mapping)?.outside_range;
+
+    draft.cancel();
+    let draft_cancel_restored_opening_patch = draft.patch() == &opening;
+
+    let endpoints_increasing = rate.end_normalized > rate.start_normalized
+        && depth.end_normalized > depth.start_normalized
+        && grit.end_normalized > grit.start_normalized
+        && vowel.end_normalized > vowel.start_normalized;
+    let report = PerformanceMappingVectorReport {
+        lane_count: views.len(),
+        labels: views.iter().map(|view| view.label.clone()).collect(),
+        kinds: views.iter().map(|view| view.kind).collect(),
+        wobble_rate_position: rate.position,
+        wobble_rate_start_normalized: rate.start_normalized,
+        wobble_rate_end_normalized: rate.end_normalized,
+        wobble_depth_start_normalized: depth.start_normalized,
+        wobble_depth_end_normalized: depth.end_normalized,
+        grit_start_normalized: grit.start_normalized,
+        grit_end_normalized: grit.end_normalized,
+        vowel_start_normalized: vowel.start_normalized,
+        vowel_end_normalized: vowel.end_normalized,
+        endpoints_increasing,
+        exact_depth_edit_changed,
+        exact_grit_entry_changed,
+        grit_position_after_typed_entry,
+        malformed_entry_nonmutating,
+        continuous_transaction_cancel_restored,
+        wobble_rate_outside_range_detected,
+        rate_position_edit_value,
+        rate_pattern_cleared_by_rate_edit,
+        vowel_keyboard_step_position,
+        unsupported_mapping_disabled,
+        draft_cancel_restored_opening_patch,
+        views,
+    };
+    if report.lane_count != 4
+        || !report.endpoints_increasing
+        || (report.wobble_depth_start_normalized - 0.5).abs() > VECTOR_EPSILON
+        || (report.wobble_depth_end_normalized - 0.75).abs() > VECTOR_EPSILON
+        || report.grit_start_normalized != 0.
+        || (report.grit_end_normalized - 0.5).abs() > VECTOR_EPSILON
+        || report.vowel_start_normalized != 0.
+        || report.vowel_end_normalized != 1.
+        || !report.exact_depth_edit_changed
+        || !report.exact_grit_entry_changed
+        || (report.grit_position_after_typed_entry - 0.5).abs() > VECTOR_EPSILON
+        || !report.malformed_entry_nonmutating
+        || !report.continuous_transaction_cancel_restored
+        || !report.wobble_rate_outside_range_detected
+        || report.rate_position_edit_value != "1/16"
+        || !report.rate_pattern_cleared_by_rate_edit
+        || !report.unsupported_mapping_disabled
+        || !report.draft_cancel_restored_opening_patch
+    {
+        return Err(format!(
+            "performance mapping vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}

@@ -10,11 +10,23 @@ impl Studio {
             return;
         };
         let frozen = is_frozen(track);
-        if !frozen && (self.tab != Some(Tab::Midi) || !track.clips().iter().any(|c| has_pattern(c)))
+        let forge = crate::media::freeze::forge::present(track);
+        if !forge
+            && !frozen
+            && (self.tab != Some(Tab::Midi) || !track.clips().iter().any(|c| has_pattern(c)))
         {
             return;
         }
-        let (label, hint) = if frozen {
+        let (label, hint) = if forge {
+            (
+                if frozen {
+                    "Unfreeze track"
+                } else {
+                    "Freeze track"
+                },
+                "Verify the Forge backing and switch between the archived source and its print. Mix and inserts stay live.",
+            )
+        } else if frozen {
             (
                 "Unfreeze track",
                 "Restore the original MIDI on this track, even if its audio is offline.",
@@ -34,6 +46,7 @@ impl Studio {
             .clicked()
         {
             match session.set_frozen(id, !frozen) {
+                Ok(()) if forge => self.status.clear(),
                 Ok(()) if frozen => {
                     self.status = "Track unfrozen · Click a clip to edit its MIDI".into();
                 }

@@ -21,6 +21,7 @@ fault-injection = []
 rizz-core = { workspace = true }
 serde = { workspace = true }
 # float_roundtrip: exact f64 parsing, required for the verified save (R-FILE-02).
+rizz-score-wire.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 zstd = { workspace = true }
 blake3 = { workspace = true }

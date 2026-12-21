@@ -4,6 +4,8 @@
 
 use std::f64::consts::FRAC_PI_4;
 
+use rizz_core::TempoBpm;
+
 /// Linear ramp smoother (R-DSP-05). The ramp restarts whenever the target
 /// changes; the per-sample evolution does not depend on block boundaries
 /// (R-ENG-06).
@@ -146,62 +148,209 @@ impl DelayLine {
     }
 }
 
-/// Shared transport history, tapped at each node's compensated departure.
-/// Store actual positions: subtracting latency from a playhead cannot recover
-/// loop wraps, especially if the loop changes with audio still in flight.
-pub(crate) struct PositionHistory {
-    ring: Box<[i64]>,
+// Full pages form the recent ring. Its evictions feed a separate short ring
+// for the oldest frames. Thus a wrap never shifts the full pages relative to
+// one another, even when the exact history length isn't a multiple of PAGE.
+const PAGE: usize = 1024;
+
+struct History<T> {
+    pages: Box<[Box<[T]>]>,
+    len: usize,
+    main_len: usize,
     next: usize,
+    older_next: usize,
     valid: usize,
 }
 
-impl PositionHistory {
-    pub(crate) fn new(len: usize) -> Self {
+impl<T: Copy> History<T> {
+    fn new(len: usize, init: T) -> Self {
         Self {
-            ring: vec![-1; len].into_boxed_slice(),
+            pages: (0..len)
+                .step_by(PAGE)
+                .map(|i| vec![init; (len - i).min(PAGE)].into_boxed_slice())
+                .collect(),
+            len,
+            // Keep short histories entirely in the first page.
+            main_len: if len <= PAGE { len } else { len - len % PAGE },
             next: 0,
+            older_next: 0,
             valid: 0,
         }
     }
 
-    pub(crate) fn reset(&mut self) {
-        self.valid = 0;
-    }
-
-    pub(crate) fn swap_if_same_len(&mut self, other: &mut Self) {
-        if self.ring.len() == other.ring.len() {
-            std::mem::swap(self, other);
+    // Age is in 1..=len, hence at most one wrap in the selected ring.
+    fn index(&self, age: usize) -> usize {
+        if age > self.main_len {
+            let older = age - self.main_len;
+            if older > self.older_next {
+                self.len - (older - self.older_next)
+            } else {
+                self.main_len + (self.older_next - older)
+            }
+        } else if age > self.next {
+            self.main_len - (age - self.next)
+        } else {
+            self.next - age
         }
     }
 
-    /// Unprimed samples have no automation. Then read up to two slices
-    /// ending at `next`, followed by the start of this block.
+    fn recent(&self, age: usize) -> &T {
+        let i = self.index(age);
+        &self.pages[i / PAGE][i % PAGE]
+    }
+
+    fn push(&mut self, value: T) {
+        let evicted = std::mem::replace(&mut self.pages[self.next / PAGE][self.next % PAGE], value);
+        if self.len > self.main_len && self.valid >= self.main_len {
+            self.pages[self.main_len / PAGE][self.older_next] = evicted;
+            self.older_next += 1;
+            if self.older_next == self.len - self.main_len {
+                self.older_next = 0;
+            }
+        }
+        self.next += 1;
+        if self.next == self.main_len {
+            self.next = 0;
+        }
+        self.valid = self.len.min(self.valid + 1);
+    }
+
+    fn carry(&mut self, old: &mut Self) {
+        if self.len == old.len {
+            std::mem::swap(self, old);
+            return;
+        }
+        let keep = self.len.min(old.valid);
+        if keep <= PAGE {
+            // Also handles either side being empty or only partly primed.
+            for age in (1..=keep).rev() {
+                self.push(*old.recent(age));
+            }
+            return;
+        }
+        // Align the write cursors *within* a page. Walking back by age now
+        // hits both main rings' page boundaries at the same time, including
+        // across wraps. Neither ring's short page can change owners here.
+        self.next = old.next % PAGE;
+        self.older_next = 0;
+        self.valid = keep;
+        let shared = keep.min(self.main_len).min(old.main_len);
+        let mut moved = self.next;
+        while moved + PAGE <= shared {
+            moved += PAGE;
+            let dst = self.index(moved) / PAGE;
+            let src = old.index(moved) / PAGE;
+            std::mem::swap(&mut self.pages[dst], &mut old.pages[src]);
+        }
+        // At most two incomplete main pages and one short page remain.
+        // The 64 MiB plan limit bounds full-page swaps to 8192 in aggregate.
+        for age in (1..=self.next).chain(moved + 1..=keep) {
+            let i = self.index(age);
+            self.pages[i / PAGE][i % PAGE] = *old.recent(age);
+        }
+    }
+}
+
+/// Shared transport history, tapped at each node's compensated departure.
+/// Store actual positions: subtracting latency from a playhead cannot recover
+/// loop wraps, especially if the loop changes with audio still in flight.
+pub(crate) struct PositionHistory {
+    frames: History<i64>,
+    // Sample rate is fixed for the engine. BPM is the remaining provenance
+    // needed to reconstruct each frame's exact ConstantTempoMap, even across
+    // several plan swaps within one delay.
+    tempos: History<TempoBpm>,
+    unstamped: TempoBpm,
+}
+
+impl PositionHistory {
+    #[cfg(test)]
+    pub(crate) fn new(len: usize) -> Self {
+        Self::for_plan(len, true)
+    }
+
+    /// Exact payload in stereo f32 frames: one i64 per position, plus one
+    /// f64 tempo only for transport-aware plans. No padding at either end.
+    pub(crate) fn storage_frames(len: usize, timed: bool) -> u64 {
+        len as u64 * if timed { 2 } else { 1 }
+    }
+
+    pub(crate) fn for_plan(len: usize, timed: bool) -> Self {
+        let frames = History::new(len, -1);
+        let tempos = History::new(if timed { len } else { 0 }, TempoBpm::DEFAULT);
+        debug_assert_eq!(
+            Self::storage_frames(len, timed),
+            (frames.pages.iter().map(|p| p.len()).sum::<usize>()
+                + tempos.pages.iter().map(|p| p.len()).sum::<usize>()) as u64
+        );
+        Self {
+            frames,
+            tempos,
+            unstamped: TempoBpm::DEFAULT,
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.frames.valid = 0;
+        self.tempos.valid = 0;
+    }
+
+    pub(crate) fn carry(&mut self, old: &mut Self, old_tempo: TempoBpm) {
+        if self.tempos.len == 0 && old.tempos.len == 0 && self.frames.len != old.frames.len {
+            // Preserve the legacy (untimed) reset on incompatible lengths.
+            return;
+        }
+        self.frames.carry(&mut old.frames);
+        // Adding the first timed insert can acquire previously unstamped
+        // history. Its predecessor's map is the last known clock for it.
+        self.unstamped = if old.tempos.len == 0 {
+            old_tempo
+        } else {
+            old.unstamped
+        };
+        self.tempos.carry(&mut old.tempos);
+    }
+
+    /// Unprimed samples have no automation. Follow the retained suffix with
+    /// the start of this block; never traverse more than one block.
     pub(crate) fn delayed<'a>(
         &'a self,
         delay: usize,
         block: &'a [i64],
     ) -> impl Iterator<Item = &'a i64> {
-        let ready = delay.min(self.valid);
-        let (head, tail) = self.ring.split_at(self.next);
-        let wrap = ready.saturating_sub(head.len());
+        let ready = delay.min(self.frames.valid);
         std::iter::repeat_n(&-1, delay - ready)
-            .chain(&tail[tail.len() - wrap..])
-            .chain(&head[head.len().saturating_sub(ready)..])
+            .chain((1..=ready).rev().map(|age| self.frames.recent(age)))
             .chain(block)
             .take(block.len())
     }
 
-    pub(crate) fn record(&mut self, block: &[i64]) {
-        // Only the last ring.len() samples can be needed on the next call.
-        let len = self.ring.len();
-        for &at in &block[block.len().saturating_sub(len)..] {
-            self.ring[self.next] = at;
-            self.next += 1;
-            if self.next == len {
-                self.next = 0;
+    pub(crate) fn clocked<'a>(
+        &'a self,
+        delay: usize,
+        block: &'a [i64],
+        current: TempoBpm,
+    ) -> impl Iterator<Item = (i64, TempoBpm)> + 'a {
+        self.delayed(delay, block).enumerate().map(move |(i, &at)| {
+            let age = delay.saturating_sub(i);
+            let tempo = if age == 0 {
+                current
+            } else if age <= self.tempos.valid {
+                *self.tempos.recent(age)
+            } else {
+                self.unstamped
+            };
+            (at, tempo)
+        })
+    }
+
+    pub(crate) fn record(&mut self, block: &[i64], tempo: TempoBpm) {
+        for &at in &block[block.len().saturating_sub(self.frames.len)..] {
+            self.frames.push(at);
+            if self.tempos.len != 0 {
+                self.tempos.push(tempo);
             }
         }
-        self.valid = len.min(self.valid + block.len());
     }
 }
 
@@ -213,6 +362,10 @@ pub(crate) struct StereoDelay {
 }
 
 impl StereoDelay {
+    pub(crate) fn same_len(&self, other: &Self) -> bool {
+        self.l.buf.len() == other.l.buf.len()
+    }
+
     pub(crate) fn reset(&mut self) {
         for line in [&mut self.l, &mut self.r] {
             line.pos = 0;

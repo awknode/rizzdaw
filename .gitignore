@@ -4,3 +4,10 @@
 # Builder worktrees live outside the repository (C:\Users\kyle\projects\rizzdaw-wt\).
 /.vscode/
 /.idea/
+*.rune_*.rizz
+# Scripted-session recording/bounce artifacts (test sessions must not
+# commit generated media; quarantine pattern for rune verification runs)
+examples/**/Rune Drums*.wav
+
+# Python bytecode caches from the rune tooling tests
+__pycache__/

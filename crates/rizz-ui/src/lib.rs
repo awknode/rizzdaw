@@ -18,6 +18,7 @@ pub mod palette;
 pub mod theme;
 pub mod toasts;
 pub mod views;
+pub mod vm;
 pub mod widgets;
 
 pub use app_shell::{LayoutState, RizzUi};

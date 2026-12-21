@@ -2,7 +2,7 @@ use super::*;
 use egui::{ComboBox, DragValue, TextEdit, Ui};
 use rizz_core::params::ParamDesc;
 
-pub(super) fn edit(ui: &mut Ui, rack: &mut MusicRack) {
+pub(super) fn edit(ui: &mut Ui, rack: &mut MusicRack, ranges: [Option<[f32; 3]>; 8]) {
     ui.horizontal_wrapped(|ui| {
         for (i, (value, label)) in rack.macros.iter_mut().zip(&mut rack.labels).enumerate() {
             let targets = rack
@@ -16,14 +16,16 @@ pub(super) fn edit(ui: &mut Ui, rack: &mut MusicRack) {
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         ui.strong(format!("M{}", i + 1));
-                        ui.add(
+                        let name = ui.add(
                             TextEdit::singleline(label)
                                 .desired_width(72.)
                                 .char_limit(48),
                         );
+                        ui.ctx().accesskit_node_builder(name.id, |n| {
+                            n.set_label(format!("Macro {} name", i + 1))
+                        });
                     });
-                    ui.spacing_mut().slider_width = 75.;
-                    ui.add(egui::Slider::new(value, 0.0..=1.0).fixed_decimals(2));
+                    macro_knob(ui, i, label, value, ranges[i]);
                     ui.small(format!("{targets} mapped"));
                 });
             });
@@ -102,6 +104,74 @@ pub(super) fn edit(ui: &mut Ui, rack: &mut MusicRack) {
     }
 }
 
+fn macro_knob(ui: &mut Ui, i: usize, label: &str, value: &mut f32, travel: Option<[f32; 3]>) {
+    let mut percent = *value * 100.;
+    let response = ui.add(
+        rizz_ui::widgets::Knob::new(
+            &mut percent,
+            0.0..=100.,
+            format!("Rack macro {}: {label}", i + 1),
+        )
+        .caption("Macro")
+        .unit(rizz_core::params::ParamUnit::Percent)
+        .default_value(0.)
+        .format(|v| format!("{v:.1}%"))
+        .travel(travel),
+    );
+    if response.changed() {
+        *value = percent / 100.;
+    }
+    let mut help="Shift-drag for fine adjustment. Enter a percentage with Enter. Home or double-click resets to 0%. Apply rack commits the draft.".to_owned();
+    if let Some([low, base, high]) = travel {
+        help.push_str(&format!(
+            " Applied base {:.1}%, possible travel {:.1}% to {:.1}%.",
+            base * 100.,
+            low * 100.,
+            high * 100.
+        ));
+    }
+    ui.ctx()
+        .accesskit_node_builder(response.id, |n| n.set_description(help.clone()));
+    response.on_hover_text(help);
+}
+
+#[cfg(test)]
+#[test]
+fn rack_macro_exact_percentage_and_reset_are_draft_edits() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(240., 180.))
+        .with_context_setup(rizz_ui::theme::install)
+        .build_ui_state(
+            |ui, r: &mut MusicRack| {
+                macro_knob(
+                    ui,
+                    0,
+                    &r.labels[0],
+                    &mut r.macros[0],
+                    Some([0.25, 0.75, 1.]),
+                );
+            },
+            factory::example(0),
+        );
+    h.run_steps(3);
+    h.get_by_label("Rack macro 1: Open")
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("37.5%".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().macros[0], 0.375);
+    h.get_by_label("Rack macro 1: Open").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Home);
+    h.run_steps(2);
+    assert_eq!(h.state().macros[0], 0.);
+}
+
 fn zone(ui: &mut Ui, chain: &mut RackChain) {
     ui.horizontal_wrapped(|ui| {
         ComboBox::from_id_salt("tone")
@@ -177,7 +247,7 @@ fn stages(ui: &mut Ui, chain: &mut RackChain, macros: &[f32; 8], labels: &[Strin
     }
     ui.add_enabled_ui(count < 8, |ui| {
         ui.menu_button("+ Serial FX", |ui| {
-            for kind in BuiltinKind::ALL {
+            for kind in rizz_dsp::available_builtins() {
                 if ui.button(kind.label()).clicked() {
                     chain.stages.push(RackStage {
                         kind,

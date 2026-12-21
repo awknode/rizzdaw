@@ -13,6 +13,7 @@ use std::{
 
 mod controls;
 pub(crate) mod factory;
+mod lanes;
 #[cfg(test)]
 mod tests;
 
@@ -93,13 +94,39 @@ impl Draft {
     }
 }
 
+// A Forge print includes the rack's manual bases and recorded curves. This
+// editor cannot atomically reprint that instrument as part of an undo step.
+// Guard opaque slots too: the backing must survive compatibility saves.
+fn editable_rack(track: &rizz_core::Track) -> Result<(), String> {
+    let fields: serde_json::Value =
+        serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
+            .map_err(|e| e.to_string())?;
+    if track.native_instrument().is_some()
+        || fields.get("org.rizzdaw.forge").is_some()
+        || fields
+            .get(rizz_engine::forge_node::lanes::RACK_KEY)
+            .is_some()
+    {
+        return Err("Forge rack · Edit macros and automation with a Forge recipe to regenerate the backing audio.".into());
+    }
+    Ok(())
+}
+
 impl Session {
+    pub(crate) fn rack_draft_pending(&self, ctx: &egui::Context, id: TrackId) -> bool {
+        ctx.data(|d| {
+            d.get_temp::<bool>(egui::Id::unique(("rack draft", self.studio_epoch(), id)))
+                .unwrap_or(false)
+        })
+    }
+
     pub(crate) fn commit_rack(
         &mut self,
         id: TrackId,
         rack: Option<&MusicRack>,
     ) -> Result<(), String> {
         let track = self.document().track(id).ok_or("Missing track")?;
+        editable_rack(track)?;
         let previous = MusicRack::read(track)?;
         if let Some(rack) = rack {
             rack.validate()?;
@@ -142,6 +169,10 @@ impl Session {
             ui.label("Select a track in Arrange to edit its Rizz Rack.");
             return;
         };
+        if let Err(reason) = editable_rack(&track) {
+            ui.label(reason);
+            return;
+        }
         let stored = match MusicRack::read(&track) {
             Ok(rack) => rack,
             Err(e) => {
@@ -150,6 +181,13 @@ impl Session {
             }
         };
         let id = track.id();
+        let ranges = self
+            .audio
+            .plan
+            .as_ref()
+            .filter(|_| !self.audio.rebuild && stored.is_some())
+            .map(|p| p.rack_macro_ranges(id))
+            .unwrap_or_default();
         let key = ui.make_persistent_id(("music-rack", self.studio_epoch(), id));
         let mut draft = ui
             .data(|data| data.get_temp::<Draft>(key))
@@ -188,8 +226,18 @@ impl Session {
                 ui.small("Track clips → parallel chains → track devices. Apply to hear changes.");
             }
             if !draft.message.is_empty() { ui.label(&draft.message); }
-            controls::edit(ui, &mut draft.rack);
+            if let Some(applied)=&draft.base{
+                lanes::show(self,ui,id,applied);
+            }
+            controls::edit(ui, &mut draft.rack,ranges);
         });
-        ui.data_mut(|data| data.insert_temp(key, draft));
+        ui.data_mut(|data| {
+            let pending = draft.base.is_none() && draft.rack != factory::example(0);
+            data.insert_temp(
+                egui::Id::unique(("rack draft", self.studio_epoch(), id)),
+                pending,
+            );
+            data.insert_temp(key, draft);
+        });
     }
 }

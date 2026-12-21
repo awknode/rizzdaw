@@ -897,11 +897,21 @@ fn boost_current_thread_priority(
 ) -> Result<Option<audio_thread_priority::RtPriorityHandle>, Error> {
     match audio_thread_priority::promote_current_thread_to_real_time(period_frames, sample_rate) {
         Ok(handle) => Ok(Some(handle)),
-        Err(_) => unsafe {
+        Err(mmc) => unsafe {
             let thread_handle = Threading::GetCurrentThread();
-            Threading::SetThreadPriority(thread_handle, Threading::THREAD_PRIORITY_TIME_CRITICAL)
-                .context("Failed to promote audio thread to real-time priority")?;
-            Ok(None)
+            match Threading::SetThreadPriority(
+                thread_handle,
+                Threading::THREAD_PRIORITY_TIME_CRITICAL,
+            ) {
+                Ok(()) => Ok(None),
+                Err(fallback) => Err(Error::with_message(
+                    ErrorKind::RealtimeDenied,
+                    format!(
+                        "Failed to promote audio thread to real-time priority \
+                         (MMCSS: {mmc}; SetThreadPriority: {fallback})"
+                    ),
+                )),
+            }
         },
     }
 }

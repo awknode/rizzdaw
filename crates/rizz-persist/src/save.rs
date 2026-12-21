@@ -213,6 +213,28 @@ fn marker_path(target: &Path, token: &str) -> PathBuf {
 mod tests {
     use super::*;
 
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn staged_replacement_obeys_the_production_lock_and_original_digest() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("song.rizz");
+        fs::write(&path, b"first").unwrap();
+        let original = crate::paths::hash_file(&path).unwrap();
+        let writer = commit_lock(&path).unwrap();
+        assert!(try_guard_replacement(&path, &original).is_err());
+        fs::write(&path, b"other").unwrap();
+        drop(writer);
+        assert!(try_guard_replacement(&path, &original).is_err());
+        let latest = crate::paths::hash_file(&path).unwrap();
+        let guard = try_guard_replacement(&path, &latest).unwrap();
+        assert!(try_guard_replacement(&path, &latest).is_err());
+        drop(guard);
+        assert_eq!(fs::read(&path).unwrap(), b"other");
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
     #[test]
     fn forced_name_collision_does_not_arm_temp_cleanup() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
@@ -280,15 +302,119 @@ pub fn save_atomic(
     save_atomic_checked(target, doc, ext, codec, opts, |_| Ok(()))
 }
 
-/// Run a last check on the verified generation before (and never after)
-/// committing it. Used by Collect to recheck the actual delivered files.
-pub(crate) fn save_atomic_checked(
+// Lock a stable name, not the inode about to be replaced. In particular a
+// second writer may already have opened that inode before our rename.
+#[cfg(unix)]
+fn commit_lock(target: &Path) -> std::io::Result<fs::File> {
+    // Serialize only the final check + rename in this directory. Waiting
+    // here on the worker lets unrelated siblings in the same folder save.
+    let dir = fs::File::open(crate::paths::project_dir(target))?;
+    dir.lock()?;
+    Ok(dir)
+}
+
+#[cfg(windows)]
+fn commit_lock(target: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Windows byte-range locks on the original would block re-reading it.
+    // Reserve a sibling exclusively, removed by the OS even on process death.
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    let mut name = target.as_os_str().to_owned();
+    name.push(".rizz-commit");
+    fs::File::options()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .open(name)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn commit_lock(_: &Path) -> std::io::Result<fs::File> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// Cooperating-writer lease for an editor with its own verified staging file.
+#[must_use = "keep the guard alive through the atomic replacement"]
+pub struct ReplacementGuard {
+    _lock: fs::File,
+}
+
+/// Acquire the same lock as [`save_atomic_guarded`] without waiting for a busy
+/// writer and compare the original with the digest of the bytes opened.
+/// The editor must still check file identity, permissions and staging integrity
+/// and keep the returned guard until after rename. Non-audio threads only.
+///
+/// # Errors
+/// If another writer holds the lock, the original changed or I/O fails.
+pub fn try_guard_replacement(
+    target: &Path,
+    original_digest: &str,
+) -> std::io::Result<ReplacementGuard> {
+    #[cfg(unix)]
+    let lock = {
+        let dir = fs::File::open(crate::paths::project_dir(target))?;
+        dir.try_lock()?;
+        dir
+    };
+    #[cfg(not(unix))]
+    let lock = commit_lock(target)?;
+    if !fs::symlink_metadata(target)?.is_file()
+        || crate::paths::hash_file(target)? != original_digest
+    {
+        return Err(std::io::Error::other(
+            "Original project changed; use Save As",
+        ));
+    }
+    Ok(ReplacementGuard { _lock: lock })
+}
+
+/// Final check for cooperating project writers. The callback receives the
+/// staged file's BLAKE3 hex digest so the next save need not trust a re-read
+/// of the destination after releasing the lock. Return false to abort.
+///
+/// # Errors
+/// As for [`save_atomic`], including a busy destination or stale origin.
+pub fn save_atomic_guarded(
     target: &Path,
     doc: &Document,
     ext: &Extensions,
     codec: &dyn ParamCodec,
     opts: &SaveOptions,
-    before_replace: impl FnOnce(&[u8]) -> Result<(), SaveError>,
+    check: impl FnOnce(String) -> bool,
+) -> Result<SaveOutcome, SaveError> {
+    save_atomic_checked(target, doc, ext, codec, opts, |bytes| {
+        guard_commit(target, bytes, check)
+    })
+}
+
+pub(crate) fn guard_commit(
+    target: &Path,
+    bytes: &[u8],
+    check: impl FnOnce(String) -> bool,
+) -> Result<fs::File, SaveError> {
+    let digest = blake3::hash(bytes).to_string();
+    let lock = commit_lock(target).map_err(|e| SaveError::io(SaveStep::Replace, &e))?;
+    if !check(digest) {
+        return Err(SaveError::new(
+            SaveStep::Replace,
+            SaveErrorKind::Io(
+                "The original project changed or is unavailable. Use Save As.".into(),
+            ),
+        ));
+    }
+    Ok(lock)
+}
+
+/// Run a last check on the verified generation and hold the returned guard
+/// through replacement. Collect verifies the delivered files under the guard.
+pub(crate) fn save_atomic_checked<G>(
+    target: &Path,
+    doc: &Document,
+    ext: &Extensions,
+    codec: &dyn ParamCodec,
+    opts: &SaveOptions,
+    before_replace: impl FnOnce(&[u8]) -> Result<G, SaveError>,
 ) -> Result<SaveOutcome, SaveError> {
     let format = opts.format.unwrap_or_else(|| FileFormat::from_path(target));
 
@@ -305,6 +431,8 @@ pub(crate) fn save_atomic_checked(
             SaveErrorKind::Encode(PersistError::Schema(e.to_string())),
         )
     })?;
+    let json = project::score_bounds::for_save(json, doc)
+        .map_err(|e| SaveError::new(SaveStep::Serialize, SaveErrorKind::Encode(e)))?;
     check_fault(opts, SaveStep::Serialize)?;
 
     // 2. Compress.
@@ -343,10 +471,11 @@ pub(crate) fn save_atomic_checked(
 
         verify(&temp, doc, ext, &expected, codec)?;
         check_fault(opts, SaveStep::Verify)?;
-        before_replace(&bytes)?;
+        let guard = before_replace(&bytes)?;
 
         // 6. Atomic replace (rename replaces existing files on Windows too).
         fs::rename(&temp, target).map_err(|e| SaveError::io(SaveStep::Replace, &e))?;
+        drop(guard);
         // 7. Sync the directory (best effort; the save already succeeded).
         Ok::<_, SaveError>(sync_dir(target))
     })();

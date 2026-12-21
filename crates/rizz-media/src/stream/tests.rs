@@ -305,8 +305,24 @@ fn invalidate_before_read_and_after_completion_reclaims_both_slots() {
 
 #[test]
 fn replacement_after_read_truncate_before_read_and_missing_file() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    // After step() the bytes have already passed their digest check. poll()
+    // can detect a replacement only by its stamp. Give these same-size files
+    // distinct mtimes even on coarse clocks and filesystems that reuse birth
+    // times. Matching-stamp digest failures are exercised separately below.
+    let stamp = |file: &Fixture, seconds| {
+        fs::File::options()
+            .write(true)
+            .open(&file.0)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+        fs::metadata(&file.0).unwrap().modified().unwrap()
+    };
     let mut bytes = wav(30000, 1, 1, 16);
     let file = Fixture::new(&bytes);
+    let original_time = stamp(&file, 1_600_000_000);
     let s = source(&file);
     let (mut pool, mut reader) = PagePool::new(2, 2).unwrap();
     drop(fetch(&mut pool, &mut reader, &s, 0));
@@ -316,6 +332,7 @@ fn replacement_after_read_truncate_before_read_and_missing_file() {
     let replacement = Fixture::new(&bytes);
     fs::remove_file(&file.0).unwrap();
     fs::rename(&replacement.0, &file.0).unwrap();
+    assert_ne!(original_time, stamp(&file, 1_600_086_400));
     assert!(matches!(
         pool.poll().unwrap().unwrap().result,
         Err(Error::Changed)

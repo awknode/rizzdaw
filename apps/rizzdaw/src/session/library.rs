@@ -11,6 +11,41 @@ mod tests;
 use catalog::{Favourites, Filter, Source, supported};
 use state::{Plan, Snapshot};
 
+impl Session {
+    /// Validate the complete browser drop before publishing a single undo record.
+    pub(crate) fn apply_browser_insert(
+        &mut self,
+        kind: rizz_ui::vm::browser::SoundKind,
+        target: DeviceTarget,
+        slot: Option<(usize, Option<rizz_core::DeviceId>)>,
+    ) -> Result<(), String> {
+        if self.read_only
+            || self.waiting.is_some()
+            || self.is_saving()
+            || self.editor.undo_stack().in_gesture()
+        {
+            return Err("Finish the pending edit or open a writable project".into());
+        }
+        use rizz_ui::vm::browser::InsertError;
+        let commands =
+            kind.plan_insert(self.document(), target, slot)
+                .map_err(|error| match error {
+                    InsertError::TrackRemoved => "Track removed",
+                    InsertError::OrderChanged => "Device order changed; drop again",
+                    InsertError::Unsupported => "Cannot insert this item here",
+                })?;
+        for command in &commands {
+            self.check_frozen(&ModelAction::Edit(command.clone()))?;
+        }
+        self.editor
+            .edit_batch(&commands)
+            .map_err(|e| e.to_string())?;
+        self.audio.cancel_playback();
+        self.audio.rebuild = true;
+        Ok(())
+    }
+}
+
 #[derive(Default, PartialEq)]
 enum Page {
     #[default]

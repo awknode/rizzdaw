@@ -1,0 +1,1747 @@
+//! Interactive arrangement explorer, using the real document and native Rune shapes.
+#![forbid(unsafe_code)]
+
+#[path = "../studio/dock.rs"]
+mod dock;
+#[path = "../studio/fit.rs"]
+mod fit;
+#[path = "../studio/float.rs"]
+mod float;
+#[cfg(test)]
+#[path = "../studio/journey.rs"]
+mod journey;
+#[path = "../studio/layout.rs"]
+mod layout;
+#[path = "../studio/link.rs"]
+mod link;
+#[path = "../studio/projmeta.rs"]
+mod projmeta;
+#[path = "../studio/recents.rs"]
+mod recents;
+#[path = "../studio/templates.rs"]
+mod templates;
+#[path = "../studio/tour.rs"]
+mod tour;
+#[path = "../studio/typing.rs"]
+mod typing;
+#[path = "../studio/welcome.rs"]
+mod welcome;
+use link::AppPaths;
+type Session = Studio;
+
+#[path = "../studio/art.rs"]
+mod art;
+#[path = "../studio/automation.rs"]
+mod automation;
+#[path = "../studio/board.rs"]
+mod board;
+#[path = "../studio/bottom.rs"]
+mod bottom;
+#[path = "../studio/bounce.rs"]
+mod bounce;
+#[path = "../studio/browser.rs"]
+mod browser;
+#[path = "../studio/browser_forge.rs"]
+mod browser_forge;
+#[path = "../studio/collect.rs"]
+mod collect;
+#[path = "../studio/commands.rs"]
+mod commands;
+#[path = "../studio/comp.rs"]
+mod comp;
+#[path = "../studio/drums.rs"]
+mod drums;
+#[path = "../studio/edit.rs"]
+mod edit;
+#[path = "../studio/forge.rs"]
+mod forge;
+#[path = "../studio/fx.rs"]
+mod fx;
+#[path = "../studio/ideas.rs"]
+mod ideas;
+#[path = "../studio/macro_lanes.rs"]
+mod macro_lanes;
+#[path = "../studio/menus.rs"]
+mod menus;
+#[path = "../studio/midiin.rs"]
+mod midiin;
+#[path = "../studio/mix.rs"]
+mod mix;
+#[path = "../studio/notes.rs"]
+mod notes;
+#[path = "../studio/output.rs"]
+mod output;
+#[path = "../studio/plugins.rs"]
+mod plugins;
+#[path = "../studio/record.rs"]
+mod record;
+#[path = "../studio/relink.rs"]
+mod relink;
+#[path = "../studio/routing.rs"]
+mod routing;
+#[path = "../studio/sampler.rs"]
+mod sampler;
+#[path = "../studio/score.rs"]
+mod score;
+#[path = "../studio/session.rs"]
+mod session;
+#[path = "../studio/settings.rs"]
+mod settings;
+#[path = "../studio/stretch.rs"]
+mod stretch;
+#[path = "../studio/tracks.rs"]
+mod tracks;
+use art::*;
+use rizzdaw_rune::controller::Controller;
+use rune::{AppSpec, Cx, El, Live, LiveText, Tx, el};
+use score::Score;
+use session::{Page, Transition};
+use std::cell::Cell;
+use std::path::PathBuf;
+
+impl Palette {
+    /// Keep the standard control face for actions that also move Rune focus.
+    fn control_tx(
+        &self,
+        key: &str,
+        name: &str,
+        width: f32,
+        active: bool,
+        action: impl Fn(&mut Studio, &mut Tx) + 'static,
+    ) -> El {
+        self.control(key, name, width, active, |_| {}).on_press(
+            move |s: &mut Studio, tx: &mut Tx| {
+                let before = (s.first, s.zoom, s.left);
+                action(s, tx);
+                if before != (s.first, s.zoom, s.left) {
+                    tx.instant();
+                }
+            },
+        )
+    }
+}
+
+pub struct Studio {
+    dock: dock::State,
+    paths: AppPaths,
+    link: link::State,
+    ideas: ideas::State,
+    settings: settings::State,
+    tracks: tracks::State,
+    plugins: plugins::State,
+    record: record::State,
+    midiin: midiin::State,
+    automation: automation::State,
+    automation_copy: Option<automation::range::Phrase>,
+    bounce: bounce::State,
+    comp: comp::State,
+    relink: relink::State,
+    stretch: stretch::State,
+    browser: browser::State,
+    sampler: sampler::State,
+    routing: routing::State,
+    commands: commands::State,
+    menus: menus::State,
+    target: Option<rizzdaw_rune::controller::save::SaveTarget>,
+    notes: notes::State,
+    drums: drums::State,
+    recovery: rizzdaw_rune::controller::recovery::Recovery,
+    session_id: rizz_core::ProjectId,
+    edit: edit::State,
+    output: output::State,
+    mix: mix::State,
+    fx: fx::State,
+    forge: forge::State,
+    typing: typing::State,
+    page: Page,
+    prompt: Option<Transition>,
+    ui_zoom: f32,
+    allow_close: bool,
+    frame: Option<rizzdaw_rune::controller::Telemetry>,
+    song: Score,
+    style: Style,
+    track: usize,
+    clip: usize,
+    anchor: i64,
+    first: usize,
+    visible_rows: Cell<usize>,
+    scroll_remainder: f32,
+    left: f32,
+    zoom: usize,
+    layout: layout::Layout,
+    /// Roving cursor of the bottom-tab group; `None` follows the active tab.
+    /// Runtime-only — never persisted.
+    bottom_tab_cursor: Option<layout::BottomTab>,
+    /// Live handles of open floating windows, keyed by panel; runtime-only.
+    float_handles: std::collections::HashMap<&'static str, rune::WindowHandle>,
+    /// Startup work-area fit; runtime-only, evaluated once.
+    fit: fit::State,
+    cursor: Live<[f32; 2]>,
+    readout: LiveText,
+    viewport: Cell<(f32, f32, f32)>,
+    playing: bool,
+    position: i64,
+    follow: bool,
+    master: [Live<[f32; 2]>; 2],
+    meter_width: Cell<f32>,
+    lost: bool,
+    null: bool,
+    /// The silent driver was chosen deliberately this session (Settings ->
+    /// Use silent driver), as opposed to the automatic null fallback a
+    /// missing or failing device produces. Session-only like the silence
+    /// itself: intentional null suppresses every hardware reapply, automatic
+    /// null never does. The two must never be confused — an automatic
+    /// fallback that acted intentional would strand the musician in silence.
+    null_explicit: bool,
+    pending: u8,
+    notice: String,
+    /// Startup welcome hub; replaces the studio chrome until entered.
+    welcome: Option<welcome::State>,
+    /// Template chosen for the next New-project transition.
+    pending_template: Option<&'static templates::TemplateSpec>,
+    /// First-run guided tour overlay state.
+    tour: Option<tour::State>,
+    /// Last window title pushed to the OS — avoids redundant title churn.
+    last_title: String,
+}
+
+/// Where blank startups live: a real folder the musician can find, with a
+/// timestamped name so nothing ever collides or needs overwriting. The file
+/// is created by the ordinary `Controller::create` path, which means Ctrl+S
+/// and autosave work from the first second — no untitled-project limbo.
+/// The musician's project home: Documents\RizzDAW Projects where the
+/// platform has a Documents folder, the app-data directory otherwise. New
+/// projects default here — never beside the bundled demo inside the install
+/// tree, which is read-only in real deployments and is nobody's project home.
+pub(crate) fn projects_dir() -> PathBuf {
+    // Tests must be hermetic: never create directories inside the real
+    // Documents folder, exactly as Studio::new never loads the real layout.
+    if cfg!(test) {
+        return std::env::temp_dir()
+            .join("rizzdaw-test-projects")
+            .join("RizzDAW Projects");
+    }
+    documents_dir()
+        .unwrap_or_else(|| link::AppPaths::local().local.clone())
+        .join("RizzDAW Projects")
+}
+
+/// The musician's real Documents folder on Windows. `directories`' user-dirs
+/// resolution goes through SHGetKnownFolderPath(FOLDERID_Documents), which
+/// follows OneDrive Known Folder Move redirection — USERPROFILE\Documents is
+/// simply wrong whenever the folder has been redirected, and projects would
+/// land in a phantom directory the musician never sees. When the platform has
+/// no Documents folder at all the caller falls back to the app-data directory.
+fn documents_dir() -> Option<PathBuf> {
+    // One always-compiled function, no platform split: `directories` resolves
+    // Documents through the platform's own mechanism everywhere — on Windows
+    // SHGetKnownFolderPath (following OneDrive redirection), on Linux the
+    // xdg-user-dirs configuration. There is deliberately no USERPROFILE or
+    // HOME fallback: those guesses construct a phantom Documents folder
+    // whenever the real one is redirected, silently splitting the musician's
+    // projects across two locations. An unresolvable Documents folder is an
+    // honest None, and the caller falls back to the app-data directory.
+    directories::UserDirs::new().and_then(|dirs| dirs.document_dir().map(PathBuf::from))
+}
+
+fn blank_project_path() -> PathBuf {
+    let stamp = rizz_persist::autosave::format_utc_compact(std::time::SystemTime::now());
+    projects_dir().join(format!("New Project {stamp}.rizz"))
+}
+
+/// Apply the pending template (if any) through the public edit API and save
+/// the result in place, so template projects never open half-configured or
+/// dirty. Failures degrade gracefully: the project is still valid, just less
+/// configured — the notice explains.
+pub(crate) fn apply_pending_template(s: &mut Studio) {
+    let Some(spec) = s.pending_template.take() else {
+        return;
+    };
+    let outcome = templates::apply(&mut s.song.ctl, spec);
+    match outcome {
+        Ok(()) => {
+            if let Some(target) = &mut s.target
+                && let Err(e) = target.save(&mut s.song.ctl)
+            {
+                s.notice = format!("Template saved with a warning: {e:#}");
+            }
+        }
+        Err(e) => {
+            s.notice = format!("Template incomplete: {e:#}");
+        }
+    }
+}
+
+/// The first non-flag argument naming a project file is the positional
+/// project path. Framework and verification flags (`--snap`, `--tree`,
+/// `--size`, ...) and their values must never be mistaken for it, so a
+/// candidate must both avoid the dash prefix and carry the project
+/// extension; everything after a bare `--` is positional by convention.
+fn positional_project_arg() -> Option<PathBuf> {
+    let mut after_separator = false;
+    for arg in std::env::args_os().skip(1) {
+        if after_separator {
+            return Some(PathBuf::from(arg));
+        }
+        if arg == "--" {
+            after_separator = true;
+            continue;
+        }
+        let text = arg.to_string_lossy();
+        if text.starts_with('-') {
+            continue;
+        }
+        let lower = text.to_lowercase();
+        if lower.ends_with(".rizz") || lower.ends_with(".rizz.json") {
+            return Some(PathBuf::from(arg));
+        }
+    }
+    None
+}
+
+/// In-place saving may only target a plain file exactly where the musician
+/// pointed. Links, junctions and other reparse points keep the explicit
+/// Save As flow: replacing the alias would destroy it rather than update the
+/// document, and writing through it would silently retarget the link. The
+/// controller already rejects recovery artifacts, reserved names and foreign
+/// generations; this is the entry-point half of the contract.
+fn adoptable_source(path: &std::path::Path) -> bool {
+    // Recovery artifacts are never save targets: a musician recovering
+    // unsaved work must not have Ctrl+S write back into the checkpoint —
+    // the first save chooses its real destination through Save As. This is
+    // deliberately narrower than the recents history filter: a project that
+    // genuinely lives in a temp directory is still a project.
+    if let Some(name) = path.file_name().and_then(|n| n.to_str())
+        && (name.contains(".rune_")
+            || name.starts_with("Rune Backup ")
+            || name.starts_with("Rune Copy "))
+    {
+        return false;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    meta.is_file() && !meta.file_type().is_symlink()
+}
+
+/// Reopen the musician's remembered hardware output. Boot always opens the
+/// system default first; when Settings persisted a deliberate
+/// device/rate/buffer choice, reapply it here. A missing device leaves the
+/// already-running default untouched (replace_output stages before swapping)
+/// and explains itself — the safe fallback is a working output, never
+/// silence. Three explicit states suppress the reapply: the env-forced null
+/// driver (RIZZ_AUDIO=0), the deliberately chosen silent driver, and the
+/// absence of any memory. Automatic null fallback does NOT suppress it —
+/// that silence is an accident to recover from, not a choice to honor.
+///
+/// This runs at process boot and after session rebuilds, never inside
+/// Studio::new itself: the constructor loads layout.json from disk, which a
+/// project transition must not re-read — the live, possibly unflushed memory
+/// carried across the rebuild is the only correct source.
+pub(crate) fn reapply_remembered_output(s: &mut Studio) {
+    // No cfg!(test) clause here on purpose: the reapply is inert in tests
+    // anyway because test layouts are hermetic and carry no memory, and the
+    // clause would make the suppression logic itself untestable.
+    let env_null = std::env::var("RIZZ_AUDIO").as_deref() == Ok("0");
+    if env_null || s.null_explicit {
+        return;
+    }
+    let remembered = s.layout.audio_device_id.is_some()
+        || s.layout.audio_device_name.is_some()
+        || s.layout.audio_sample_rate.is_some()
+        || s.layout.audio_buffer_size.is_some();
+    if !remembered {
+        return;
+    }
+    let request = rizz_audio_io::AudioSettings {
+        device_id: s.layout.audio_device_id.clone(),
+        device_name: s.layout.audio_device_name.clone(),
+        sample_rate: s.layout.audio_sample_rate,
+        buffer_size: s.layout.audio_buffer_size,
+    };
+    if let Err(e) = s.song.ctl.configure_output(Some(request)) {
+        s.notice = if s.null {
+            format!(
+                "Remembered audio output unavailable ({e:#}) — playback is silent; open Settings to retry or choose another device"
+            )
+        } else {
+            format!(
+                "Remembered audio output unavailable ({e:#}) — using the system default; open Settings to retry or choose another device"
+            )
+        };
+        return;
+    }
+    s.lost = false;
+    s.null = s.song.ctl.telemetry().null_audio;
+}
+
+impl Studio {
+    fn new(mut song: Score) -> Self {
+        let null = song.ctl.telemetry().null_audio;
+        let paths = AppPaths::local();
+        let browser = browser::State::new(&paths.local);
+        // Tests must be hermetic: never load the user's real layout state.
+        let layout = if cfg!(test) {
+            layout::Layout::default()
+        } else {
+            layout::Layout::load(&paths.local)
+        };
+        // Appearance is app chrome, so it is applied before the first frame;
+        // shared windows observe the same process-wide accent override when
+        // they construct their own palettes.
+        rizzdaw_rune::design::set_accent_override(layout.accent);
+        let style = session::style_for_direction(layout.theme);
+        let clip = usize::from(
+            song.doc()
+                .tracks()
+                .first()
+                .is_some_and(|t| t.clips().len() > 1),
+        );
+        let anchor = song
+            .doc()
+            .tracks()
+            .first()
+            .and_then(|t| t.clips().get(clip))
+            .map_or(0, |c| c.start().get());
+        // Interface density (UI zoom): a launch-time RIZZ_UI_ZOOM override when
+        // present, else the persisted preference, else the standard density.
+        let ui_zoom = std::env::var("RIZZ_UI_ZOOM")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|k| k.is_finite() && *k > 0.0)
+            .or(layout.ui_zoom)
+            .map_or(1.0, |k| k.clamp(0.5, 2.5));
+        let mut s = Self {
+            dock: Default::default(),
+            paths,
+            link: Default::default(),
+            ideas: Default::default(),
+            settings: Default::default(),
+            tracks: Default::default(),
+            plugins: Default::default(),
+            record: Default::default(),
+            midiin: Default::default(),
+            automation: Default::default(),
+            automation_copy: None,
+            bounce: Default::default(),
+            comp: Default::default(),
+            relink: Default::default(),
+            stretch: Default::default(),
+            browser,
+            sampler: Default::default(),
+            routing: Default::default(),
+            commands: Default::default(),
+            menus: Default::default(),
+            target: None,
+            notes: Default::default(),
+            drums: Default::default(),
+            recovery: Default::default(),
+            session_id: rizz_core::ProjectId::new(),
+            edit: Default::default(),
+            output: Default::default(),
+            mix: Default::default(),
+            fx: Default::default(),
+            forge: Default::default(),
+            typing: Default::default(),
+            page: Page::Arrange,
+            prompt: None,
+            ui_zoom,
+            allow_close: false,
+            frame: None,
+            song,
+            anchor,
+            style,
+            track: 0,
+            clip,
+            first: 0,
+            visible_rows: Cell::new(1),
+            scroll_remainder: 0.,
+            left: 0.,
+            zoom: 1,
+            layout,
+            bottom_tab_cursor: None,
+            float_handles: std::collections::HashMap::new(),
+            fit: fit::State::default(),
+            cursor: Live::new([0., 0.]),
+            readout: LiveText::new("001.1    /    – dB"),
+            viewport: Cell::default(),
+            playing: false,
+            position: 0,
+            follow: true,
+            master: std::array::from_fn(|_| Live::new([-512., 0.])),
+            meter_width: Cell::default(),
+            lost: false,
+            null,
+            null_explicit: false,
+            pending: 0,
+            notice: String::new(),
+            welcome: None,
+            pending_template: None,
+            tour: None,
+            last_title: String::new(),
+        };
+        // Adopt the opened file as the save target at every entry point —
+        // startup, CLI and session opens alike — so open, edit, Ctrl+S saves
+        // in place. Adoption verifies the bytes and fails closed for
+        // interchange input, read-only files, aliases and recovery artifacts,
+        // which keep the explicit Save As flow.
+        s.target = if adoptable_source(s.song.ctl.source()) {
+            rizzdaw_rune::controller::save::SaveTarget::adopt(&s.song.ctl).ok()
+        } else {
+            None
+        };
+        // The settings panel's pending selection starts from the remembered
+        // output, so the panel reflects reality before the first Refresh.
+        s.settings.seed_request(&s.layout);
+        // First-launch guidance: the silent driver otherwise surfaces only as
+        // a cryptic footer token. Device loss mid-session has its own notice.
+        if s.null && s.notice.is_empty() {
+            s.notice =
+                "No audio output device · playback is silent — open Settings to choose a device"
+                    .into();
+        }
+        s
+    }
+
+    fn run(&mut self, cmd: impl FnOnce(&mut Controller) -> anyhow::Result<()>) {
+        mix::cancel_gestures(self);
+        self.link.local();
+        let lane_before = self.track;
+        let before = self.song.doc().clone();
+        self.notice = cmd(&mut self.song.ctl)
+            .err()
+            .map_or_else(String::new, |e| e.to_string());
+        self.pending = 6;
+        if !std::sync::Arc::ptr_eq(&before, self.song.doc()) {
+            let was = before.tracks();
+            let now = self.song.doc().tracks();
+            if was.len() != now.len()
+                || was.iter().zip(now).any(|(a, b)| {
+                    a.id() != b.id()
+                        || a.clips().len() != b.clips().len()
+                        || (a.clips().as_ptr() != b.clips().as_ptr()
+                            && a.clips().iter().zip(b.clips()).any(|(a, b)| {
+                                (a.id(), a.start(), a.end(), a.media(), a.passthrough())
+                                    != (b.id(), b.start(), b.end(), b.media(), b.passthrough())
+                            }))
+                })
+            {
+                let previous = was.get(self.track);
+                let id = previous
+                    .and_then(|t| t.clips().get(self.clip))
+                    .map(|c| c.id());
+                // Follow a moved clip across tracks, including on undo/redo.
+                if let Some((lane, index)) = id.and_then(|id| {
+                    now.iter().enumerate().find_map(|(lane, t)| {
+                        t.clips()
+                            .iter()
+                            .position(|c| c.id() == id)
+                            .map(|i| (lane, i))
+                    })
+                }) {
+                    self.track = lane;
+                    self.clip = index;
+                } else {
+                    self.track = now
+                        .iter()
+                        .position(|t| previous.is_some_and(|a| a.id() == t.id()))
+                        .unwrap_or(self.track.min(now.len().saturating_sub(1)));
+                    self.clip = now
+                        .get(self.track)
+                        .map_or(0, |t| self.clip.min(t.clips().len().saturating_sub(1)));
+                }
+                self.song.reindex();
+                self.edit.group.clear();
+                self.left = self
+                    .left
+                    .min(self.song.end - self.song.end / self.zoom as f32);
+                if !self.song.doc().tracks().is_empty() {
+                    self.select_clip(self.track, self.clip);
+                }
+                self.scroll(0);
+                if self.track != lane_before {
+                    // Undo/redo and reorder re-anchor the selection by track
+                    // identity; when it lands on a lane outside the fold the
+                    // header would vanish while the inspector still shows it.
+                    self.reveal_track();
+                }
+            }
+        }
+    }
+
+    fn seek(&mut self, tick: i64) {
+        self.run(|ctl| ctl.seek(tick));
+    }
+
+    fn toggle(&mut self) {
+        if self.playing {
+            // Stop alone rewinds to the play start. Pause at the displayed tick.
+            let tick = self.position;
+            self.run(|c| {
+                c.stop()?;
+                c.seek(tick)
+            });
+        } else {
+            self.run(Controller::play);
+        }
+    }
+
+    fn stop_transport(&mut self) {
+        typing::cancel(self);
+        self.run(|c| {
+            c.stop()?;
+            c.seek(0)
+        });
+        browser::stop_preview(self);
+        forge::stop_audition(self);
+    }
+
+    fn play_stop(&mut self) {
+        if self.playing {
+            typing::cancel(self);
+            self.run(Controller::stop);
+        } else {
+            self.run(Controller::play);
+        }
+    }
+
+    fn edit_selected(&mut self) {
+        let page = match self.selected() {
+            Some(clip) if Controller::midi_grid(clip).is_ok() => Page::Notes,
+            Some(clip) if self.song.ctl.drum_rack(clip.id()).is_ok() => Page::Drums,
+            _ => Page::Edit,
+        };
+        self.switch(page);
+    }
+
+    fn toggle_browser(&mut self, tx: &mut Tx) {
+        if self.page == Page::Browser {
+            self.switch(Page::Arrange);
+            return;
+        }
+        self.layout.browser_open = !self.layout.browser_open;
+        self.layout.mark();
+        if self.layout.browser_open && self.page != Page::Arrange {
+            self.switch(Page::Arrange);
+        }
+        if self.layout.browser_open && !self.layout.float_browser && self.page == Page::Arrange {
+            tx.focus_when_shown("browser-search", true);
+        }
+    }
+
+    fn bottom_tab_visible(&self, tab: layout::BottomTab) -> bool {
+        self.page == Page::Arrange && self.layout.bottom_open && self.layout.bottom_tab == tab
+    }
+
+    fn select_clip(&mut self, track: usize, clip: usize) {
+        if (track, clip) != (self.track, self.clip) {
+            self.edit.rename_entry = None;
+            self.edit.fade_entry = None;
+        }
+        if track != self.track {
+            typing::cancel(self);
+        }
+        self.edit.group.clear();
+        if let Some(c) = self.song.doc().tracks()[track].clips().get(clip) {
+            self.anchor = c.start().get();
+            self.track = track;
+            self.clip = clip;
+            let len = self.song.end / self.zoom as f32;
+            if (self.anchor as f32) < self.left || self.anchor as f32 >= self.left + len {
+                self.left = (self.anchor as f32 - 0.28 * len).clamp(0., self.song.end - len);
+            }
+        }
+    }
+
+    fn scroll(&mut self, rows: isize) {
+        let max = self
+            .song
+            .doc()
+            .tracks()
+            .len()
+            .saturating_sub(self.visible_rows.get());
+        self.first = self.first.min(max).saturating_add_signed(rows).min(max);
+    }
+
+    /// Minimal vertical reveal of the selected track: scroll only as far as
+    /// needed to keep its header inside the fold, clamped to the scrollable
+    /// range. Selection-follow in run() and every explicit selection change
+    /// share this so the header and the inspector never disagree about which
+    /// track is visible.
+    fn reveal_track(&mut self) {
+        let max = self
+            .song
+            .doc()
+            .tracks()
+            .len()
+            .saturating_sub(self.visible_rows.get());
+        self.first = self
+            .first
+            .min(self.track)
+            .max((self.track + 1).saturating_sub(self.visible_rows.get()))
+            .min(max);
+    }
+
+    fn zoom_at(&mut self, inward: bool, fraction: Option<f32>) {
+        let old = self.song.end / self.zoom as f32;
+        let anchor = fraction.map_or(self.anchor as f32, |f| self.left + old * f);
+        self.zoom = if inward {
+            (self.zoom * 2).min(256)
+        } else {
+            (self.zoom / 2).max(1)
+        };
+        let len = self.song.end / self.zoom as f32;
+        self.left = (anchor - len * fraction.unwrap_or(0.28)).clamp(0., self.song.end - len);
+    }
+
+    /// A vertical move keeps musical time even across gaps and empty returns.
+    fn select_track(&mut self, track: usize) {
+        if track != self.track {
+            typing::cancel(self);
+            self.automation.cancel_range();
+        }
+        self.edit.group.clear();
+        self.track = track;
+        self.clip = self.song.doc().tracks()[track]
+            .clips()
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, c)| {
+                let start = c.start().get();
+                let end = c.end().get();
+                (
+                    self.anchor.abs_diff(self.anchor.clamp(start, end - 1)),
+                    self.anchor.abs_diff(start),
+                )
+            })
+            .map_or(0, |(i, _)| i);
+    }
+
+    fn save(&mut self) {
+        self.notice = match self.song.ctl.save_copy() {
+            Ok(path) => format!(
+                "Saved  {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ),
+            Err(e) => e.to_string(),
+        };
+    }
+
+    /// Page-style playhead follow: when the playhead leaves the visible
+    /// arrangement window during playback, re-anchor the scroll so it sits
+    /// just inside the left edge. Continuous scrubbing every frame is
+    /// visually noisy; paging matches what most DAWs ship as default. The
+    /// arrangement zone is always visible in the unified window, so this
+    /// applies on every page.
+    fn follow_tick(&mut self, tx: &mut Tx) {
+        let (left, ppt, width) = self.viewport.get();
+        if ppt <= 0. || width <= 0. {
+            return;
+        }
+        let span = width / ppt;
+        let pos = self.position as f32;
+        if pos < left || pos >= left + span {
+            self.left = (pos - span * 0.12).max(0.);
+            tx.instant();
+        }
+    }
+
+    fn cursor_position(&self) {
+        let (left, ppt, width) = self.viewport.get();
+        let x = (self.position as f32 - left) * ppt;
+        self.cursor
+            .set([if x >= 0. && x < width { x } else { -10000. }, 0.]);
+    }
+}
+
+fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
+    // The window title carries the project name and an unsaved-changes dot,
+    // the way musicians expect from every document-based application.
+    let stem = s
+        .song
+        .ctl
+        .source()
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .trim_end_matches(".rizz")
+        .to_string();
+    let name = if stem.is_empty() {
+        "Untitled".to_string()
+    } else {
+        stem
+    };
+    let dirty = s.song.ctl.undo_stack().is_dirty() || s.song.ctl.plugin_changes_pending();
+    let title = if s.welcome.is_some() {
+        "RizzDAW".to_string()
+    } else if dirty {
+        format!("{name} • — RizzDAW")
+    } else {
+        format!("{name} — RizzDAW")
+    };
+    if title != s.last_title {
+        s.last_title = title.clone();
+        tx.set_title(title);
+    }
+    let mut finished = output::poll(s, tx);
+    finished |= link::poll(s, tx);
+    finished |= plugins::poll(s, tx);
+    finished |= record::poll(s, tx);
+    finished |= forge::poll(s, tx);
+    // Drain MIDI releases before installing a cold monitor and replaying
+    // its surviving attacks, after revalidating the editor session.
+    finished |= midiin::poll(s, tx);
+    finished |= typing::poll(s, tx);
+    if !cfg!(test) {
+        float::restore_floats(s, tx);
+    }
+    if (s.page == Page::Mixer || s.bottom_tab_visible(layout::BottomTab::Mixer))
+        && !s.layout.float_mixer
+    {
+        finished |= mix::poll(s, tx);
+    }
+    if !s.layout.float_browser {
+        finished |= browser::poll(s, tx);
+    }
+    if s.layout.dirty {
+        let dir = s.paths.local.clone();
+        s.layout.save(&dir);
+    }
+    if s.welcome.is_some() && welcome::poll(s) {
+        // The welcome subtree is memoized: scan/peek results that land after
+        // the first frame never repaint unless the memos are evicted. Recovery
+        // cards and metadata rows both depend on this invalidation.
+        tx.invalidate_memos_by_prefix("welcome-screen");
+        finished = true;
+    }
+    if let Some(message) = s.recovery.tick(&s.song.ctl) {
+        s.notice = message;
+        finished = true;
+    }
+    if let Some(delay) = s.recovery.next_wake() {
+        tx.wake_after(delay);
+    }
+    if s.lost {
+        return finished;
+    }
+    let info = s.song.ctl.telemetry();
+    mix::measure(s, Some(&info));
+    if info.device_lost || info.status.fault_reset {
+        typing::cancel(s);
+        automation::cancel(s);
+        s.frame = None;
+        s.lost = true;
+        s.playing = false;
+        s.notice = "Audio unavailable · open Settings to retry or use the silent driver".into();
+        for side in &s.master {
+            side.set([-512., 0.]);
+        }
+        return true;
+    }
+    let was = s.playing;
+    s.playing = info.status.playing;
+    // A prepared keybed monitor can sound at any moment independent of the
+    // transport: its measured peaks belong on the track and master meters
+    // even while stopped, so telemetry publication must not idle out.
+    let monitoring = forge::monitor_live(s);
+    if !was && !s.playing && s.pending == 0 && !s.automation.active() && !monitoring {
+        // Even at idle the running engine measures silence: publish it, or
+        // strips would read a healthy engine as unavailable measurement.
+        s.frame = Some(info);
+        if !s.null {
+            tx.wake_after(std::time::Duration::from_millis(550));
+        }
+        return finished;
+    }
+    s.position = info.position_ticks;
+    finished |= automation::poll(s, tx);
+    // Page-style playhead follow: when the playhead leaves the visible
+    // arrangement window during playback, re-anchor the scroll so it sits
+    // just inside the left edge. Continuous scrubbing every frame is
+    // visually noisy; paging matches what most DAWs ship as default.
+    if s.playing && s.follow {
+        s.follow_tick(tx);
+    }
+    s.cursor_position();
+    let beat = s.position / rizz_core::PPQ;
+    let levels = info.master.map_or([0., 0.], |m| [m.peak_l, m.peak_r]);
+    for (binding, amp) in s.master.iter().zip(levels) {
+        let fraction = ((20. * amp.max(0.001).log10() + 60.) / 60.).clamp(0., 1.);
+        binding.set([(fraction - 1.) * s.meter_width.get(), 0.]);
+    }
+    let peak = levels[0].max(levels[1]);
+    let level = if peak > 0.00001 {
+        format!("{:.1}", 20. * peak.log10())
+    } else {
+        "–".to_string()
+    };
+    s.readout.set(format!(
+        "{:03}.{}    /    {} dB",
+        beat / 4 + 1,
+        beat % 4 + 1,
+        level
+    ));
+    s.pending = s.pending.saturating_sub(1);
+    s.frame = Some(info);
+    if s.playing || s.pending > 0 || monitoring {
+        tx.wake_after(std::time::Duration::from_millis(
+            if s.page == Page::Mixer
+                || (s.bottom_tab_visible(layout::BottomTab::Mixer) && !s.layout.float_mixer)
+            {
+                16
+            } else {
+                24
+            },
+        ));
+    } else if !s.null {
+        tx.wake_after(std::time::Duration::from_millis(550));
+    }
+    // Strip-meter ballistics advance inside the view build, so any surface
+    // showing mixer meters must keep repainting while transport runs. The
+    // full-page console already repaints unconditionally; the docked bottom
+    // mixer on the arrange page needs the same treatment or its meters freeze
+    // mid-playback. Floated mixers wake themselves (see float::mixer_poll).
+    let docked_mixer_playing = (s.playing || s.pending > 0 || monitoring)
+        && s.bottom_tab_visible(layout::BottomTab::Mixer)
+        && !s.layout.float_mixer;
+    finished
+        || was != s.playing
+        || docked_mixer_playing
+        || matches!(s.page, Page::Mixer | Page::Settings)
+}
+
+/// Zone reflow spring: panel opens/closes and layout reflows ease over ~0.3s
+/// with no bounce. Splitter drags and zoom/scroll changes force `tx.instant()`
+/// commits, so direct manipulation stays 1:1 while programmatic zone changes
+/// (toggles, tab switches, restore) animate.
+fn zone_spring() -> rune::Spring {
+    rune::Spring::new(0.28, 0.0)
+}
+
+fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    cx.zoom(s.ui_zoom);
+    if s.settings.reduced {
+        cx.reduced_motion(true);
+    }
+    let (w, h) = cx.window_size();
+    cx.help_look(s.direction().tokens().help_look());
+    let palette = Palette::new(s.style, w, h, cx.env().scale);
+    if s.welcome.is_some() {
+        return welcome::view(s, &palette, w, h, cx).on_key_preview(|s: &mut Studio, ev, tx| {
+            if ev.key == rune::Key::Escape {
+                s.welcome = None;
+                tx.instant();
+                return true;
+            }
+            false
+        });
+    }
+    let scale = palette.scale;
+    let top = 124.0 * scale;
+    let footer = 27.0 * scale;
+    let home = s.page == Page::Arrange;
+    let avail = (h - top - footer).max(1.0);
+    let bottom = if s.page == Page::Edit {
+        164. * scale
+    } else if home && s.layout.bottom_open {
+        s.layout.bottom_height(scale, avail)
+    } else {
+        0.0
+    };
+    let browser_w = if home && s.layout.browser_open && !s.layout.float_browser {
+        s.layout.browser_width(scale, w)
+    } else {
+        0.0
+    };
+    let song = &s.song;
+    let mut tree = el()
+        .key("studio")
+        .w_full()
+        .h_full()
+        .fill(palette.bg)
+        // Most studio controls set only hover visuals, not curves. Give the whole
+        // main window the same quick tween the arrangement controls use instead
+        // of letting those stragglers fall back to instant hover flips.
+        .hover_motion_within(hover_enter(), hover_exit())
+        // WI-BLUR-81: menu dismissal on deactivation must not request OS
+        // focus. The app-level hook separately releases live keyboard input.
+        .on_window_focus(|s: &mut Studio, focused, tx| {
+            if !focused {
+                let editing = s.edit.rename_entry.take().is_some();
+                let fading = s.edit.cancel_fade(false);
+                if s.edit.context.is_open() {
+                    edit::ctxmenu::close(s);
+                    tx.instant();
+                } else if editing || fading {
+                    tx.instant();
+                }
+            }
+        })
+        .on_drop_files(|s: &mut Studio, paths, tx| {
+            if s.prompt.is_none()
+                && s.forge.replace.is_none()
+                && !s.commands.is_open()
+                && !s.link.open
+                && !s.dock.modal()
+                && !s.automation.active()
+                && let [path] = paths
+            {
+                if path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("rizz") || ext.eq_ignore_ascii_case("json")
+                }) {
+                    s.request(Transition::Open(path.clone()), tx);
+                } else {
+                    s.import(path);
+                }
+            }
+        })
+        .on_key_preview(|s: &mut Studio, ev, tx| {
+            s.link.local();
+            if !tx.text_focused() && ev.key == rune::Key::Command('d') && ev.mods.alt {
+                link::disconnect(s);
+                return true;
+            }
+            if ev.key == rune::Key::Escape {
+                if s.dock.modal() {
+                    s.dock.close_modal();
+                    return true;
+                }
+                if s.edit.tempo_entry.take().is_some() {
+                    tx.focus("tempo", true);
+                    tx.instant();
+                    return true;
+                }
+                if forge::cancel_entry(s, tx) {
+                    // An open exact-entry box is the innermost transient: Escape
+                    // cancels the entry, not the page or the draft session.
+                    tx.instant();
+                    return true;
+                }
+                if s.link.open {
+                    link::close(s);
+                    return true;
+                }
+                if s.commands.is_open() {
+                    s.commands.close();
+                    return true;
+                }
+                if s.menus.is_open() {
+                    menus::dismiss(s, tx, true);
+                    return true;
+                }
+                if s.prompt.take().is_some() {
+                    return true;
+                }
+                if s.page == Page::Output && output::cancel_path(s) {
+                    tx.instant();
+                    return true;
+                }
+                if s.tour.is_some() {
+                    tour::dismiss(s);
+                    return true;
+                }
+                if notes::dismiss_entry(s, tx) {
+                    return true;
+                }
+                if tx.focus_within("inspector-fade-editor") && s.edit.cancel_fade(false) {
+                    tx.focus("arrangement", true);
+                    tx.instant();
+                    return true;
+                }
+                s.switch(Page::Arrange);
+                tx.focus("arrangement", true);
+                return true;
+            }
+            false
+        });
+    tree = tree.child(palette.header(s, w));
+    if matches!(s.page, Page::Arrange | Page::Edit) {
+        let arrange_h = (avail - bottom).max(1.0);
+        if browser_w > 0.0 {
+            tree = tree.child(
+                browser::dock_view(s, &palette, browser_w, arrange_h)
+                    .motion(zone_spring())
+                    .absolute(0.0, top),
+            );
+        }
+        tree = tree.child(
+            palette
+                .arrangement(s, w - browser_w, arrange_h)
+                .motion(zone_spring())
+                .absolute(browser_w, top),
+        );
+        if s.page == Page::Edit {
+            tree = tree.child(edit::dock(s, &palette, w, bottom).absolute(0., h - bottom - footer));
+        } else if bottom > 0.0 {
+            let slot_y = h - bottom - footer;
+            tree = tree.child(
+                bottom::view(s, &palette, w, bottom)
+                    .motion(zone_spring())
+                    .absolute(0., slot_y),
+            );
+        }
+        // Splitters render last: their hit strips overlap zone edges and must win picking.
+        if browser_w > 0.0 {
+            tree = tree.child(bottom::browser_splitter(
+                &palette, browser_w, top, arrange_h, w,
+            ));
+        }
+        if bottom > 0.0 && s.page != Page::Edit {
+            tree = tree.child(bottom::splitter(&palette, w, h - bottom - footer, avail));
+        }
+    } else {
+        tree = tree.child(session::page(s, &palette, w, h - top - footer).absolute(0., top));
+    }
+    let footer_text = if s.output.busy() {
+        "Rendering WAV snapshot…    /    You can keep editing".to_string()
+    } else if !s.notice.is_empty() {
+        s.notice.clone()
+    } else if s.record.active() {
+        "Take active  /  Record → Stop, then commit or cancel".into()
+    } else if let Some(keys) = typing::status(s) {
+        keys
+    } else if s.song.ctl.offline_inserts() > 0 {
+        format!(
+            "{} offline inserts   /   Tools → Plugins to scan and activate",
+            s.song.ctl.offline_inserts()
+        )
+    } else if s.edit.group.len() > 1 && matches!(s.page, Page::Edit | Page::Arrange) {
+        format!(
+            "{} clips selected    /    Ctrl+C  Copy     Ctrl+X  Cut     Ctrl+D  Duplicate     Delete     Click a clip to reset",
+            s.edit.group.len()
+        )
+    } else if s.page != Page::Arrange {
+        "Ctrl+1  Arrange     Ctrl+2  Mixer     Ctrl+3  Devices     Ctrl+4  Edit     Esc  Return to arrangement".to_owned()
+    } else {
+        format!(
+            "{} tracks    /    {} clips    /    {:.1} kHz    /    {} verified waveforms      ·      Arrows  Select      Enter  Seek      Space  Play / stop      Esc  Arrangement",
+            song.doc().tracks().len(),
+            song.clips,
+            song.doc().sample_rate_hint() as f32 / 1000.0,
+            song.peaks.len()
+        )
+    };
+    let device = if s.lost {
+        "OFFLINE"
+    } else if s.null {
+        "NULL AUDIO"
+    } else {
+        "DEVICE"
+    };
+    // The footer is one-line chrome, not two absolutely positioned strings
+    // racing each other. Reserve the right-hand status lane before truncating
+    // the message; at genuinely narrow widths the link half of the status
+    // drops away first, then the lane itself.
+    let compact_status = w < 850. * scale;
+    let status_text = if compact_status {
+        device.to_owned()
+    } else {
+        format!("{}    /    {}", device, s.link.label())
+    };
+    let show_status = w >= 420. * scale;
+    let status_x = w - 205. * scale;
+    let text_right = if show_status {
+        status_x - 14. * scale
+    } else {
+        w - 10. * scale
+    };
+    let footer_text_w = (text_right - 16. * scale).max(24. * scale);
+    let mut footer_el = el()
+        .absolute(0.0, h - footer)
+        .size(w, footer)
+        .fill(palette.panel)
+        .child(
+            palette
+                .label(&footer_text, 11., 500., palette.dim)
+                .key("footer-message")
+                .size(footer_text_w, 15. * scale)
+                .truncate()
+                .help_when_truncated(footer_text)
+                .absolute(16. * scale, 6. * scale),
+        );
+    if show_status {
+        footer_el = footer_el.child(
+            palette
+                .label(status_text, 10., 650., palette.accent)
+                .key("footer-status")
+                .size(195. * scale, 14. * scale)
+                .truncate()
+                .absolute(status_x, 7. * scale),
+        );
+    }
+    tree = tree.child(footer_el);
+    if s.link.open && s.prompt.is_none() && s.forge.replace.is_none() {
+        tree = tree.child(link::view(s, &palette, w, h).absolute(0., 0.));
+    }
+    if s.dock.modal() && s.prompt.is_none() && s.forge.replace.is_none() {
+        tree = tree.child(dock::overlay(s, &palette, w, h));
+    }
+    if s.commands.is_open() && s.prompt.is_none() && s.forge.replace.is_none() {
+        tree = tree.child(commands::view(s, &palette, w, h));
+    }
+    if s.menus.is_open() && s.prompt.is_none() && !s.commands.is_open() && s.forge.replace.is_none()
+    {
+        tree = tree.child(menus::overlay(s, &palette, w, h));
+    }
+    if s.tour.is_some() && s.prompt.is_none() && s.forge.replace.is_none() {
+        tree = tree.child(tour::view(s, &palette, w, h, cx).absolute(0., 0.));
+    }
+    if s.prompt.is_some() {
+        tree = tree.child(session::confirmation(&palette, w, h));
+    }
+    if s.forge.replace.is_some() && s.prompt.is_none() {
+        tree = tree.child(forge::replace_view(s, &palette, w, h));
+    }
+    tree
+}
+
+pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    // Rune can offer a key to the window before the editor. Decline here
+    // as well as in capture so the field can handle text and clipboard keys.
+    if tx.text_focused() || s.commands.is_open() || s.prompt.is_some() || s.forge.replace.is_some()
+    {
+        return false;
+    }
+    if menus::keyboard(s, event, tx) {
+        return true;
+    }
+    // Shifted digit chords (Ctrl+Shift+2…) cannot match Key::Command('2'):
+    // Shift remaps the digit's character, so they arrive as Command('@') on a
+    // US layout — and as something else again on others. Match the physical
+    // key instead, as the framework documents for shifted shortcuts.
+    if event.mods.cmd && event.mods.shift {
+        use rune::PhysicalKeyCode as PK;
+        let panel = match tx.physical_key() {
+            Some(PK::Digit2) => Some(float::Panel::Mixer),
+            Some(PK::Digit3) => Some(float::Panel::Devices),
+            Some(PK::Digit4) => Some(float::Panel::Editor),
+            Some(PK::Digit7) => Some(float::Panel::Browser),
+            _ => None,
+        };
+        if let Some(panel) = panel {
+            float::toggle_float(s, panel, tx);
+            return true;
+        }
+    }
+    if s.link.open || s.dock.modal() || s.menus.is_open() {
+        return false;
+    }
+    match &event.key {
+        rune::Key::Function(12) => dock::diagnostics(s),
+        rune::Key::Command('o') => session::open(s, tx),
+        rune::Key::Command('i') => session::import_dialog(s, tx),
+        rune::Key::Command('n') => session::save_dialog(s, tx, true),
+        rune::Key::Command('s') if event.mods.shift => session::save_dialog(s, tx, false),
+        rune::Key::Command('s') => s.save_current(tx),
+        rune::Key::Command('k') => commands::open(s),
+        rune::Key::Command('j') if matches!(s.page, Page::Arrange | Page::Edit | Page::Bounce) => {
+            bounce::consolidate(s)
+        }
+        rune::Key::Text(k) if event.mods.alt && k == "4" => s.switch(Page::Record),
+        rune::Key::Command('1') => s.switch(Page::Arrange),
+        rune::Key::Command('2') => bottom::select(s, layout::BottomTab::Mixer),
+        rune::Key::Command('3') => bottom::select(s, layout::BottomTab::Devices),
+        rune::Key::Command('4') => s.switch(Page::Edit),
+        rune::Key::Command('5') => s.switch(Page::Notes),
+        rune::Key::Command('6') => s.switch(Page::Drums),
+        rune::Key::Command('7') => s.toggle_browser(tx),
+        rune::Key::Command('9') => s.switch(Page::Routing),
+        rune::Key::Text(k) if event.mods.alt && k == "3" => s.switch(Page::Sampler),
+        rune::Key::Text(k) if event.mods.alt && k == "5" => s.switch(Page::Routing),
+        rune::Key::Text(k) if event.mods.alt && k == "6" => s.switch(Page::Ideas),
+        rune::Key::Text(k) if event.mods.alt && k == "1" => s.switch(Page::Notes),
+        rune::Key::Text(k) if event.mods.alt && k == "2" => s.switch(Page::Drums),
+        rune::Key::Command('e') => s.edit_selected(),
+        rune::Key::Command('8') => s.switch(Page::Output),
+        rune::Key::Command('z') if !event.mods.shift => s.run(|c| c.undo().map(|_| ())),
+        rune::Key::Command('z' | 'y') => s.run(|c| c.redo().map(|_| ())),
+        _ => return edit::shortcut(s, event),
+    }
+    true
+}
+
+pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if tx.text_focused()
+        || s.prompt.is_some()
+        || s.forge.replace.is_some()
+        || s.commands.is_open()
+        || s.link.open
+        || s.dock.modal()
+        || s.menus.is_open()
+        || s.menus.access_keys_active()
+        // The Welcome screen is not a transport surface at all: while it is
+        // up, Space belongs to its focused controls (the recovery modal's
+        // Recover/dismiss in particular), never to transport.
+        || s.welcome.is_some()
+    {
+        return false;
+    }
+    if tx.focus_within("forge-editor") && forge::keybed::physical_down(s, event, tx) {
+        return true;
+    }
+    if typing::down(s, event, tx) {
+        return true;
+    }
+    match &event.key {
+        rune::Key::Command('q') if !event.mods.alt && !event.mods.shift => {
+            s.request(Transition::Quit, tx);
+        }
+        rune::Key::Text(k) if k == " " && !event.mods.cmd && event.mods.shift => s.toggle(),
+        rune::Key::Text(k) if k == " " && !event.mods.cmd => s.play_stop(),
+        _ => return false,
+    }
+    true
+}
+
+fn main() -> anyhow::Result<()> {
+    let first_arg = std::env::args_os().nth(1);
+    if first_arg
+        .as_deref()
+        .is_some_and(|arg| arg == "--version" || arg == "-V")
+    {
+        println!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if first_arg.as_deref() == Some(std::ffi::OsStr::new(rizz_plugin::scan::SCAN_SUBCOMMAND)) {
+        let (plugin, out) = rizz_plugin::scan::parse_child_args(std::env::args_os().skip(2))
+            .ok_or_else(|| anyhow::anyhow!("Expected --one <module> --out <report>"))?;
+        std::process::exit(rizz_plugin::scan::run_child(
+            &plugin,
+            &out,
+            rizz_plugin_clap::scan_one,
+        ));
+    }
+    // Project selection: positional argument (double-click association and
+    // shell use), then the RIZZ_PROJECT override, then the demo. The demo is
+    // beside the executable in packaged layouts; the compile-time source-tree
+    // path is the development fallback, never the other way round.
+    let exe_demo = std::env::current_exe().ok().and_then(|exe| {
+        exe.parent().map(|dir| {
+            dir.join("examples")
+                .join("night-market")
+                .join("Night Market.rizz.json")
+        })
+    });
+    let dev_demo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/night-market/Night Market.rizz.json");
+    let demo = match exe_demo {
+        Some(p) if p.is_file() => p,
+        _ => dev_demo,
+    };
+    let positional = positional_project_arg();
+    let explicit = positional.or_else(|| std::env::var_os("RIZZ_PROJECT").map(PathBuf::from));
+    // Startup behavior applies only when no explicit project is given —
+    // double-clicking a project file or passing one on the command line must
+    // never detour through a welcome screen (Logic's chooser works the same).
+    let prefs = layout::Layout::load(&link::AppPaths::local().local);
+    let behavior = if explicit.is_some() {
+        layout::StartupBehavior::LastProject // unused; no welcome either way
+    } else {
+        prefs.startup
+    };
+    let mut pending_template: Option<&'static templates::TemplateSpec> = None;
+    let mut show_welcome = false;
+    let has_explicit = explicit.is_some();
+    let path = match explicit {
+        Some(path) => path,
+        None => match behavior {
+            layout::StartupBehavior::Welcome => {
+                show_welcome = true;
+                demo.clone()
+            }
+            layout::StartupBehavior::LastProject => prefs
+                .recents
+                .last_existing()
+                .map(|e| e.path.clone())
+                .unwrap_or_else(|| {
+                    show_welcome = true;
+                    demo.clone()
+                }),
+            layout::StartupBehavior::Blank => blank_project_path(),
+            layout::StartupBehavior::Template => {
+                let spec = templates::by_id(&prefs.default_template).unwrap_or(&templates::EMPTY);
+                pending_template = Some(spec);
+                blank_project_path()
+            }
+        },
+    };
+    // Blank/Template startups name a project that does not exist yet: create
+    // it through the ordinary controller path first, then open it like any
+    // other project. The parent folder is created as needed — first launch on
+    // a new machine has no RizzDAW Projects directory.
+    let blank_boot = !has_explicit
+        && matches!(
+            behavior,
+            layout::StartupBehavior::Blank | layout::StartupBehavior::Template
+        );
+    if blank_boot {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        // If the musician relaunches within the same second the timestamped
+        // name can already exist; opening it is correct then, creating anew
+        // would fail — either outcome leaves a valid project to open.
+        if !path.is_file() {
+            Controller::create(&path)?;
+        }
+    }
+    let mut state = match Score::open(&path) {
+        Ok(song) => Studio::new(song),
+        Err(e) if path != demo => {
+            let mut s = Studio::new(Score::open(&demo)?);
+            if !relink::offer(&mut s, &path) {
+                return Err(e);
+            }
+            s
+        }
+        Err(e) => return Err(e),
+    };
+    // Process boot is one of the two places the remembered output is
+    // reapplied (the session rebuild is the other); the constructor itself
+    // never does it — see reapply_remembered_output.
+    reapply_remembered_output(&mut state);
+    // A fresh blank/template project is configured through the public edit
+    // API and saved before the first frame, so the musician never sees a
+    // dirty half-built session.
+    if let Some(spec) = pending_template.take() {
+        state.pending_template = Some(spec);
+        apply_pending_template(&mut state);
+    }
+    if show_welcome {
+        state.welcome = Some(welcome::State::default());
+    }
+    // Explicit project opens are user intent and belong in recent-project
+    // memory; so do freshly created blank/template projects. Only the
+    // implicit demo boot (the welcome hub's backdrop) is excluded.
+    let demo_boot = show_welcome && path == demo;
+    if !demo_boot && path.is_file() {
+        state.layout.recents.record(&path);
+        state.layout.mark();
+    }
+
+    // Opt-in verification hook: start playback as soon as the event loop runs.
+    if std::env::var_os("RIZZ_AUTOPLAY").is_some() {
+        state.run(Controller::play);
+    }
+    // Restore the main window's desktop placement from the last session. Tests
+    // never load real layout state, so this is a no-op there.
+    let main_placement = state.layout.placement_main.map(float::decode_placement_pub);
+    let app = AppSpec {
+        min_size: Some((640., 400.)),
+        poll: Some(poll),
+        on_key: Some(studio_key),
+        scenes: &[
+            ("precision", |s: &mut Studio| s.set_style(Style::Precision)),
+            ("instrument", |s| s.set_style(Style::Instrument)),
+            ("minimal", |s| s.set_style(Style::Minimal)),
+            ("mixer", |s| s.switch(Page::Mixer)),
+            ("mix-dock", |s| {
+                // The docked bottom-panel mixer: the context compact strip
+                // tiers actually serve. Direct layout writes keep the capture
+                // deterministic (see forge-editor-docked above).
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_tab = layout::BottomTab::Mixer;
+                s.layout.bottom_open = true;
+            }),
+            ("devices", |s| s.switch(Page::Devices)),
+            ("devices-reverb", |s| {
+                // The small-window layout regression scene: a Reverb pedal
+                // open on the first track's chain so the pedal chrome,
+                // control labels and footer are all exercised at once.
+                let target = s
+                    .song
+                    .doc()
+                    .tracks()
+                    .first()
+                    .map(|track| rizz_core::edit::DeviceTarget::Track(track.id()));
+                if let Some(target) = target {
+                    let mut added = None;
+                    s.run(|c| {
+                        added =
+                            Some(c.insert_builtin(target, 0, rizz_core::BuiltinKind::Reverb)?);
+                        Ok(())
+                    });
+                    s.fx.select(added);
+                }
+                s.forge.open = false;
+                s.switch(Page::Devices);
+            }),
+            ("devices-bypass", |s| {
+                // Bypass rendering witness: two pedals with the first one off,
+                // so the compact chain's bypass treatment sits beside an
+                // enabled pedal for direct comparison.
+                let target = s
+                    .song
+                    .doc()
+                    .tracks()
+                    .first()
+                    .map(|track| rizz_core::edit::DeviceTarget::Track(track.id()));
+                if let Some(target) = target {
+                    let mut first = None;
+                    s.run(|c| {
+                        first =
+                            Some(c.insert_builtin(target, 0, rizz_core::BuiltinKind::Reverb)?);
+                        c.insert_builtin(target, 1, rizz_core::BuiltinKind::Delay)?;
+                        Ok(())
+                    });
+                    if let Some(device) = first {
+                        s.run(|c| c.set_builtin_enabled(target, device, false));
+                    }
+                }
+                s.forge.open = false;
+                s.switch(Page::Devices);
+            }),
+            ("forge-editor", forge::open_first_editor),
+            ("forge-playable", forge::open_first_playable),
+            ("forge-filter1", |s| {
+                forge::open_first_editor_filter1(s);
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
+            ("forge-osc1", |s| {
+                forge::open_first_editor_osc1(s);
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
+            ("forge-lfo1", |s| {
+                forge::open_first_editor_lfo1(s);
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
+            ("forge-matrix", |s| {
+                forge::open_first_editor_matrix(s);
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
+            ("forge-adsr1", |s| {
+                forge::open_first_editor_env1(s);
+                // The cohesive ENV1 section on the Devices page, where the
+                // deep editor has the height the canonical frame requires.
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
+            ("forge-adsr2", |s| {
+                forge::open_first_editor_env2(s);
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
+            ("forge-voice", |s| {
+                forge::open_first_editor_voice(s);
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
+            ("forge-macros", |s| {
+                forge::open_first_editor_macros(s);
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
+            ("forge-picker", |s| {
+                forge::open_first_picker(s);
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_tab = layout::BottomTab::Devices;
+                s.layout.bottom_open = true;
+            }),
+            ("forge-playable-docked", |s| {
+                forge::open_first_playable(s);
+                // Same direct layout writes as forge-editor-docked: the
+                // bottom Devices panel is the playable surface's primary
+                // musician context.
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_tab = layout::BottomTab::Devices;
+                s.layout.bottom_open = true;
+            }),
+            ("forge-matrix-docked", |s| {
+                forge::open_first_editor_matrix(s);
+                // Same direct layout writes as forge-editor-docked; the
+                // overflow geometry is the point of the scene: two matrix
+                // rows at docked heights must keep tabs and Apply pinned.
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_tab = layout::BottomTab::Devices;
+                s.layout.bottom_open = true;
+            }),
+            ("forge-editor-docked", |s| {
+                forge::open_first_editor(s);
+                // Direct layout writes: bottom::select zooms when the tab is
+                // already active, and persisted layout makes captures
+                // non-deterministic across runs.
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_tab = layout::BottomTab::Devices;
+                s.layout.bottom_open = true;
+            }),
+            ("edit", |s| s.switch(Page::Edit)),
+            ("notes", |s| s.switch(Page::Notes)),
+            ("drums", |s| s.switch(Page::Drums)),
+            ("commands", commands::open),
+            ("link", link::show),
+            ("dock", |s| {
+                // Direct layout write: toggle() depends on the incoming open
+                // state, which made captures profile-dependent — a fresh
+                // profile defaults to open, so toggling closed the panel and
+                // the scene never contained bottom-slot.
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_open = true;
+            }),
+            ("help", dock::help),
+            ("styles", dock::styles),
+            ("diagnostics", dock::diagnostics),
+            ("browser", |s| s.switch(Page::Browser)),
+            ("forge-browser", browser::open_forge),
+            ("routing", |s| s.switch(Page::Routing)),
+            ("sampler", |s| s.switch(Page::Sampler)),
+            ("export", |s| s.switch(Page::Output)),
+            ("automation", |s| s.switch(Page::Automation)),
+            ("macro-automation", |s| {
+                s.switch(Page::Automation);
+                s.automation.rack = true;
+            }),
+            ("bounce", |s| s.switch(Page::Bounce)),
+            ("comp", |s| s.switch(Page::Comp)),
+            ("stretch", |s| s.switch(Page::Stretch)),
+            ("relink", |s| s.switch(Page::Relink)),
+            ("record", |s| s.switch(Page::Record)),
+            ("plugins", |s| s.switch(Page::Plugins)),
+            ("tracks", |s| s.switch(Page::Tracks)),
+            ("ideas", |s| s.switch(Page::Ideas)),
+            ("settings", |s| s.switch(Page::Settings)),
+            ("welcome", |s| {
+                // The hub exactly as a returning user sees it: pinned and
+                // ordinary recents (the demo project, which really exists on
+                // disk, plus two plausible sessions).
+                let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+                let afterglow = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+                s.layout.recents.record(&afterglow);
+                s.layout
+                    .recents
+                    .record(&std::path::PathBuf::from(r"C:\Music\Neon Sunrise.rizz"));
+                let pinned = std::path::PathBuf::from(r"C:\Music\Night Drive Final.rizz");
+                s.layout.recents.record(&pinned);
+                s.layout.recents.set_pinned(&pinned, true);
+                s.welcome = Some(welcome::State::default());
+            }),
+            ("welcome-fresh", |s| {
+                // First launch: no recents at all.
+                s.welcome = Some(welcome::State::default());
+            }),
+            ("tour", |s| {
+                s.tour = Some(tour::State::new());
+            }),
+            ("unsaved-close", |s| {
+                if let Some(track) = s.song.doc().tracks().first().map(|t| t.id()) {
+                    s.run(|c| c.rename_track(track, "Vocal takes").map(drop));
+                }
+                s.prompt = Some(session::Transition::Quit);
+            }),
+        ],
+        ..AppSpec::without_init("RizzDAW  /  Rune", (1440., 900.), view)
+    }
+    .with_state(state);
+    // Space is a transport shortcut everywhere outside text entry. A capture hook is
+    // necessary because focused controls otherwise consume Space before AppSpec::on_key.
+    let mut app = app
+        .window_key("studio-main")
+        .on_key_capture(studio_key_capture)
+        .on_key_up_capture(|s, event, tx| {
+            forge::keybed::physical_up(s, event, tx) || typing::up(s, event, tx)
+        })
+        .on_focus(|s, focused, _| typing::focus(s, focused))
+        .settle_ready(std::time::Duration::from_secs(10), |s: &Studio| {
+            !s.browser.work_active()
+                && !s.song.ctl.browser_import_active()
+                && !s.song.ctl.forge_edit_active()
+                && s.welcome.as_ref().is_none_or(|w| w.idle())
+        })
+        .modifier_keys()
+        .on_placement(float::record_placement)
+        .on_close_request(session::close_request)
+        .on_quit_request(session::quit_request);
+    if let Some(placement) = main_placement {
+        app = app.window_placement(placement);
+    }
+    app.run();
+    Ok(())
+}
+
+#[cfg(test)]
+mod boot_memory_tests {
+    use super::*;
+
+    fn studio_with_memory() -> Studio {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let mut s = Studio::new(Score::load(&source, true).expect("example project loads"));
+        s.layout.audio_device_id = Some("{00000000-0000-0000-0000-000000000000}.bogus".into());
+        s.layout.audio_device_name = Some("Ghost USB DAC ZZ9".into());
+        s.layout.audio_sample_rate = Some(96000);
+        s.layout.audio_buffer_size = Some(256);
+        s
+    }
+
+    #[test]
+    fn reapply_never_touches_hardware_when_explicitly_silent() {
+        // Deliberate silence is a choice: no transient hardware open, no
+        // probing, no failure notice — the reapply simply does not run.
+        let mut s = studio_with_memory();
+        s.null_explicit = true;
+        s.notice.clear();
+        reapply_remembered_output(&mut s);
+        assert!(
+            s.notice.is_empty(),
+            "explicit silence suppresses the reapply entirely: {}",
+            s.notice
+        );
+    }
+
+    #[test]
+    fn reapply_still_retries_when_null_is_automatic() {
+        // Automatic null fallback is an accident, not a choice: the
+        // remembered device is retried (and here fails, because the planted
+        // device does not exist — proving the attempt really ran).
+        let mut s = studio_with_memory();
+        s.null_explicit = false;
+        s.notice.clear();
+        reapply_remembered_output(&mut s);
+        assert!(
+            s.notice.contains("Remembered audio output unavailable"),
+            "automatic null must not suppress the retry: {}",
+            s.notice
+        );
+    }
+
+    #[test]
+    fn reapply_is_inert_without_memory() {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let mut s = Studio::new(Score::load(&source, true).expect("example project loads"));
+        s.notice.clear();
+        reapply_remembered_output(&mut s);
+        assert!(s.notice.is_empty(), "no memory, no reapply: {}", s.notice);
+    }
+}
