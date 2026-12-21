@@ -11,8 +11,26 @@
 | [Single Round 8 musician checkpoint](ROUND8.md) | `05c1b29b8f28283f3b5de97799b96e2beb0df102` | `8f541256ad5d654e4b570472d30a4d1eb2eac10f` |
 | Integration merge | `0bfa26bd33f5b6add90d1001e69c6caf3b3cabc4` | `f426777c16d69532e999b23cb5d8c8c057a03b7c` |
 | Combined Desktop verification | `5662eda37c37b47389d687ea00e142af569a72c5` | `682c79d214b90dd27da07749a8c383e1782fddd8` |
+| Safety and combined runtime batch | `0334cba1ab39d211c4027d0ca930a2c06f7024ac` | `289c340c687b477170944b20b1d4619511951304` |
+| Guarded save and versioning base | `533512af6f47d9c8c0c614256684875d26a0efa7` | `e784ff3456f81b4aba404d3d173789c33a8c7798` |
 
 Historical `rizzdaw-0.9.1-rc4-final-windows-x64.zip`: 88,154,251 bytes, recorded SHA-256 `f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5`. Preserve as-is. A distributable 0.9.2 archive has not been designated. The musician pin is a stable source exercise; the combined build adds the recovered device, session and packaging changes. Carry only compatible evidence across that boundary.
+
+### Linux standing objectives and independent follow-ups
+
+| Owner: Linux | First independent action | Second independent action |
+|---|---|---|
+| A · callback deadlines | Compare paired release tails, bend and dense callback distributions against 5.333 ms. Reject any PCM or allocator mismatch. | Compare physical-device playback against the actual full-song arrangement at the same buffer; separate driver xruns from elapsed-time probe misses. |
+| B · integrated workflows | Trace factory/user replacement through actual macro maps, automation, Undo/Redo and reopened sound. | Check stale browser decode after Undo and after device-rate replacement; require intact history, retry and exactly one placement. |
+| C · project integrity | Check recovery after Save → Undo, damaged or older checkpoints and independent original readback. | Verify guarded Save across clock changes and stale session rejection; apply existing debug-assertion persistence fault injection and rollback to package copies. |
+
+**Current corrections – integrated awaiting verification.** `7e97cace` scopes checkpoint deduplication to the revision, `d1c9d4d5` resolves replacement parameters through custom live mappings, `e9ee7c19` rejects stale imports before Redo can be lost, `0334cba1` rejects decoded audio prepared for a different engine rate. `533512af` decouples in-place save permission from the device cache while keeping path, digest, file identity and session checks. These changes are outside the musician pin. The CLI, engine, DSP and persistence trees match that pin.
+
+**Execution order:** [R8](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7908363415) → [combined composition and safety, seven focused cases](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7908989341) → [session checks and packaging](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7909087537) → [isolated carrier comparison](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7908935410). Acknowledgments are not results. [Shared synthesis audit](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7908929243) matched two 192,000-frame stereo fixtures and 35/35 historical engine tests per pin. Desktop keeps strict portable validation. Plugin-only negative ID, cycle, audition and encoder differences have a [separate disposition](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7909032937).
+
+**Performance attribution.** Eight Pine Resin / Soft Focus parts at 48 kHz × 256, four-note chords every 24,000 frames with 18,000-frame gates. [Flat controls](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880501575) averaged 5.15–5.23 ms on the shared VM; bends averaged 6.83–7.50 ms. Wheel/pressure alone were inert on these patches. [Prior counters](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7890127695) show release work was 65.32% of counted voice samples. Moving pitch invalidates the slot pitch conversion and each detuned carrier’s exact rate lookup even on those releases. The three-lane factory sounds use nonzero detune. The previous zero-detune optimization does not solve this workload. [Block control caching](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880464972) saved only 1.4–1.5% mean. No approximate pitch arithmetic, voice trimming or reduced automation resolution is authorized.
+
+`task/092-bend-pair` `00962daea28a92879657e3968487e30a2905c8e6` tree `f9ece2bc2ab1ca28ec87c583f4b7498a92e0daed` is isolated. Its per-sample 16-byte slot index checks exact pitch bits; it can reuse the pitch conversion and three independent lookup hints while each lane rechecks rate. Keep every phase, smoothed value, filter, envelope and summation order. No measured gain yet. The existing test harness compares samples bitwise in both channels under allocation guard; it does not measure a physical device or certify the release.
 
 ### Inventory and retention
 
@@ -43,7 +61,7 @@ R8 lacked 30 historical commits. Merge parent `fadfa7ee` restores those plus two
 | `forge-dsp-warp` `50250b8e`, `rune-r7-research` `620765c0` unmerged experiments | D | Warp/crop, changed sinc workspace, unison optimization, PWM refinements, selected audition, freeze and stopped-tail experiments remain separate. [Research receipt](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7908363415) does not qualify Desktop. |
 | Prior notices, packaging provenance and readme recovered from `fadfa7ee` | I | Compare locked dependency closures and archive contents. [Historical verifier](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860198305) is baseline evidence only. |
 | Release version, compliance and reproducible artifacts | B | [Integrator request](../changes/CR-draft-092-release.md). `c67ebf6b` and `713584f9` are evidence/coordination history, not changes to adopt wholesale. |
-| [Offline website and beginner song](https://github.com/mojomast/rizzdaw/tree/a892e0bd76bd4f1cb542eee1b15dbc7c1801c7c6/website/preview-092) | R | Review branch only. `a892e0bd` points to Studio, includes the published CC0 Gravity recording and passed 12 browser layout checks. Verify the eight steps and Forge example in Studio, add approved current captures and confirm package details. |
+| [Offline website and beginner song](https://github.com/mojomast/rizzdaw/tree/e8c446a49d1a5b9313a3ef17a660cb0614194592/website/preview-092) | R | Review branch only. `e8c446a4` includes the published CC0 Gravity recording, upgrade/rollback and tagged 0.9.0 comparison. All 18 browser layouts passed. Verify the eight steps and Forge example in Studio, add approved current captures and confirm package details. |
 
 ### Dependency delta at `5662eda3`
 
