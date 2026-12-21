@@ -9,6 +9,7 @@ use std::sync::{
 
 enum Edit {
     Pitch(i16),
+    Direction(bool),
     Restore(Arc<Layout>),
     Drag {
         index: usize,
@@ -23,6 +24,7 @@ enum Edit {
 struct Layout {
     slices: Vec<Slice>,
     cents: i16,
+    reverse: bool,
 }
 
 impl Layout {
@@ -38,7 +40,8 @@ impl Layout {
     ) -> Result<Revision<'a>, &'static str> {
         let mut phrase = base.phrase.clone();
         phrase.slices.clone_from(&self.slices);
-        if self.cents != Self::pitch(&base.phrase) {
+        phrase.reverse = self.reverse;
+        if self.cents != Self::pitch(&base.phrase) || self.reverse != base.phrase.reverse {
             // A legal legacy slice can be shorter than four native frames.
             // Restore provenance before testing the *original* pitch clock.
             return base.convert_layout(phrase, self.cents, limit, proceed);
@@ -55,6 +58,55 @@ impl Layout {
             }
         }
         next.finish_while(base, limit, proceed)
+    }
+}
+
+impl<'a> Revision<'a> {
+    // Absolute requests coalesce against the last publication. An explicit
+    // edge keeps its original file coordinate. A fractional one must round
+    // from the new playback origin, independently on each clock: for an odd
+    // trim, 50% is not the complement of its rounded old file position.
+    fn direction_while(
+        &self,
+        reverse: bool,
+        limit: usize,
+        proceed: &mut dyn FnMut(Stage) -> bool,
+    ) -> Result<Self, &'static str> {
+        if reverse == self.phrase.reverse {
+            return self.clone().finish_while(self, limit, proceed);
+        }
+        let mut next = self.phrase.clone();
+        next.reverse = reverse;
+        let target = next.slices.last().ok_or("No phrase")?.out.end;
+        next.slices.reverse();
+        for slice in &mut next.slices {
+            slice.out = target - slice.out.end..target - slice.out.start;
+            slice.fraction = None;
+        }
+        let n = next.slices.len();
+        for i in 0..n - 1 {
+            let Some(old) = self.phrase.slices[n - 2 - i].fraction else {
+                continue;
+            };
+            let f = 1000 - old;
+            let offset = ((u64::from(f) * next.trim.len() as u64 + 500) / 1000) as usize;
+            next.slices[i].fraction = Some(f);
+            if reverse {
+                let at = next.trim.end - offset;
+                next.slices[i].file.start = at;
+                next.slices[i + 1].file.end = at;
+            } else {
+                let at = next.trim.start + offset;
+                next.slices[i].file.end = at;
+                next.slices[i + 1].file.start = at;
+            }
+        }
+        if next.slices.iter().any(|slice| slice.file.is_empty()) {
+            return Err("Reversal collapses a file interval");
+        }
+        // The reverse read includes virtual silence. A reversed sinc print
+        // has a different phase and filter history from a fresh conversion.
+        self.convert_layout(next, Layout::pitch(&self.phrase), limit, proceed)
     }
 }
 
@@ -184,11 +236,14 @@ impl<'a> Mailbox<'a> {
         // Only a successful, audible-layout change replaces the return slot.
         // Undo itself installs the opposite direction for a subsequent Redo.
         let cents = Layout::pitch(&self.current.phrase);
-        if cents != Layout::pitch(&next.phrase) || self.current.phrase.slices != next.phrase.slices
+        if cents != Layout::pitch(&next.phrase)
+            || self.current.phrase.slices != next.phrase.slices
+            || self.current.phrase.reverse != next.phrase.reverse
         {
             self.inverse = Some(Arc::new(Layout {
                 slices: std::mem::take(&mut self.current.phrase.slices),
                 cents,
+                reverse: self.current.phrase.reverse,
             }));
         }
         self.current = next;
@@ -214,6 +269,7 @@ impl<'a> Work<'a> {
         } else {
             match edit {
                 Edit::Pitch(cents) => base.repitch_while(cents, limit, &mut proceed),
+                Edit::Direction(reverse) => base.direction_while(reverse, limit, &mut proceed),
                 Edit::Restore(layout) => layout.restore(&base, limit, &mut proceed),
                 Edit::Drag {
                     index,
@@ -255,6 +311,112 @@ fn layout(input: &DecodedBuffer) -> Phrase<'_> {
 
 fn drag(out: usize) -> Edit {
     Edit::drag(0, &[(FROM, Anchor { file: 4100, out })], None).unwrap()
+}
+
+#[test]
+fn beatcut_mailbox_direction_rebuilds_mixed_clocks_from_original_stereo() {
+    let left = (0..4900)
+        .map(|i| (i * 31 % 257) as f32 / 256. - 0.5)
+        .collect::<Vec<_>>();
+    let right = left.iter().rev().copied().collect();
+    let input = DecodedBuffer::new(vec![left, right], 44_100).unwrap();
+    let cold = |reverse| {
+        let settings = Transform {
+            reverse,
+            semitones: -12,
+            markers: [200, 500, 800]
+                .map(|source| Marker {
+                    source,
+                    destination: source,
+                })
+                .into(),
+            ..Default::default()
+        };
+        let p = Phrase::from_transform(&input, 37..5038, 6000, &settings).unwrap();
+        // One edge explicitly placed in the original WAV. The others still
+        // use legacy fractions of the complete converted trim.
+        let (index, out, dest) = if reverse {
+            (2, 4800, 4777)
+        } else {
+            (0, 1200, 1223)
+        };
+        Revision::new(p)
+            .move_anchor(
+                index,
+                Anchor { file: 1037, out },
+                Anchor {
+                    file: 1038,
+                    out: dest,
+                },
+            )
+            .unwrap()
+    };
+    let mut owner = Mailbox::new(cold(false).phrase, 384_000);
+    let old = Arc::downgrade(&owner.current.phrase.pitched.as_ref().unwrap().pcm);
+    let initial = owner.cursor.clone();
+    for i in 0..4 {
+        owner.current.render(i).unwrap();
+    }
+    owner.limit = owner.current.retained_bytes() + (10002 + 6000) * 8 - 1;
+    assert!(owner.request(&initial, Edit::Direction(true)));
+    let refused = owner
+        .take()
+        .unwrap()
+        .run(|_| panic!("over-budget reversal"));
+    assert_eq!(owner.publish(refused), Err(OVER));
+    assert_eq!(old.strong_count(), 1);
+    assert!(owner.inverse.is_none());
+    owner.limit = 384_000;
+    for (reverse, restore) in [(true, false), (false, false), (true, true), (false, true)] {
+        let edit = if restore {
+            Edit::Restore(owner.inverse.clone().unwrap())
+        } else {
+            Edit::Direction(reverse)
+        };
+        assert!(owner.request(&owner.cursor.clone(), edit));
+        let result = owner.take().unwrap().run(|_| {});
+        owner.publish(result).unwrap();
+        assert_eq!(old.strong_count(), 0);
+        assert!(!owner.request(&initial, Edit::Direction(false)));
+        let expected = cold(reverse);
+        let actual = &owner.current.phrase;
+        assert_eq!(actual.reverse, reverse);
+        assert_eq!(actual.slices, expected.phrase.slices);
+        let edges = if reverse {
+            [0, 2000, 5001, 8000, 10002]
+        } else {
+            [0, 2002, 5001, 8002, 10002]
+        };
+        assert_eq!(actual.pitched.as_ref().unwrap().edges, edges);
+        for i in 0..4 {
+            assert_eq!(
+                &**owner.current.prints[i].as_ref().unwrap(),
+                expected.phrase.render(i).unwrap().as_slice()
+            );
+        }
+    }
+}
+
+#[test]
+fn beatcut_mailbox_direction_handles_single_slice_and_virtual_silence() {
+    let input =
+        DecodedBuffer::new(vec![(0..32).map(|i| i as f32 / 32.).collect()], 48_000).unwrap();
+    let phrase = Phrase::prepare(&input, 4..36, 32, false, Mode::Beats, &[]).unwrap();
+    let mut owner = Mailbox::new(phrase, 1024);
+    assert!(owner.request(&owner.cursor.clone(), Edit::Direction(true)));
+    let result = owner.take().unwrap().run(|_| {});
+    owner.publish(result).unwrap();
+    let reversed = &owner.current.prints[0].as_ref().unwrap()[0];
+    assert_eq!(&reversed[..4], &[0.; 4]);
+    assert!(reversed[4..].iter().eq(input.channel(0)[4..].iter().rev()));
+    // No markers: identical native ranges cannot identify the direction.
+    let inverse = owner.inverse.clone().unwrap();
+    assert!(owner.request(&owner.cursor.clone(), Edit::Restore(inverse)));
+    let result = owner.take().unwrap().run(|_| {});
+    owner.publish(result).unwrap();
+    let restored = &owner.current.prints[0].as_ref().unwrap()[0];
+    assert_eq!(&restored[..28], &input.channel(0)[4..]);
+    assert_eq!(&restored[28..], &[0.; 4]);
 }
 
 #[test]
