@@ -4195,6 +4195,22 @@ fn key_routing_mirrors_velocity_contract() {
 }
 
 #[test]
+fn random_routing_discloses_per_note_reseed() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::matrix_inspection::source_routing_view;
+    let draft = Draft::new(
+        target(),
+        json!({"version":1,"set":{},"route":[
+            {"slot":1,"source":"random","dest":"filter1.cutoff","depth":0.5}
+        ]}),
+    )
+    .expect("draft");
+    let view = source_routing_view(&draft, "random", LogicalRect::default()).expect("view");
+    assert!(view.accessibility_text.contains("reseeded per note"));
+    assert_eq!(view.routes.len(), 1);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

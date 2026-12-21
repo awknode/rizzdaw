@@ -395,6 +395,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let random_routing = match vectors::validate_random_routing_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -543,6 +550,7 @@ fn main() {
             "macro_pair": macro_pair,
             "bend_range": bend_range,
             "key_routing": key_routing,
+            "random_routing": random_routing,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

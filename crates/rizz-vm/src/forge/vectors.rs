@@ -13777,6 +13777,86 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for random-sourced routing visibility.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RandomRoutingVectorReport {
+    pub case_count: usize,
+    pub routes_exact: bool,
+    pub reseed_disclosed: bool,
+    pub zero_depth_disclosed: bool,
+    pub coverage_exact: bool,
+    pub other_sources_excluded: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate random-sourced routing visibility: exact slots and depths with
+/// the per-note reseed semantics disclosed in accessibility text, since a
+/// random source reseeds on every note rather than tracking a continuous
+/// performance control.
+pub fn validate_random_routing_vectors(
+    target: Target,
+) -> Result<RandomRoutingVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::matrix_inspection::source_routing_view;
+    let bounds = LogicalRect::default();
+    let with_routes = |routes: serde_json::Value| json!({"version":1,"set":{},"route":routes});
+
+    let empty_draft = Draft::new(target, with_routes(json!([])))?;
+    let empty_before = empty_draft.patch().clone();
+    let empty_revision = empty_draft.edit_revision();
+
+    let multi = Draft::new(
+        target,
+        with_routes(json!([
+            {"slot":1,"source":"random","dest":"filter1.cutoff","depth":0.5},
+            {"slot":3,"source":"random","dest":"osc1.pos","depth":-0.25},
+            {"slot":5,"source":"key","dest":"osc1.level","depth":0.5}
+        ])),
+    )?;
+    let view = source_routing_view(&multi, "random", bounds)?;
+
+    let routes_exact = view.routes.len() == 2
+        && view.routes[0].slot == 1
+        && view.routes[0].effective_depth == 0.5
+        && view.routes[1].slot == 3
+        && view.routes[1].effective_depth == -0.25;
+
+    let reseed_disclosed = view.accessibility_text.contains("reseeded per note");
+
+    let zero = Draft::new(
+        target,
+        with_routes(json!([{"slot":2,"source":"random","dest":"osc1.pos","depth":0.0}])),
+    )?;
+    let zero_view = source_routing_view(&zero, "random", bounds)?;
+    let zero_depth_disclosed = zero_view.routes[0].zero_depth && !zero_view.routes[0].audible;
+
+    let coverage_exact =
+        view.covered_destinations.len() == 2 && view.uncovered_destinations.len() == 5;
+
+    let other_sources_excluded = view
+        .routes
+        .iter()
+        .all(|entry| entry.destination != "osc1.level");
+
+    let _ = source_routing_view(&empty_draft, "random", bounds)?;
+    let views_nonmutating =
+        empty_draft.patch() == &empty_before && empty_draft.edit_revision() == empty_revision;
+
+    Ok(RandomRoutingVectorReport {
+        case_count: 6,
+        routes_exact,
+        reseed_disclosed,
+        zero_depth_disclosed,
+        coverage_exact,
+        other_sources_excluded,
+        views_nonmutating,
+        contract: "disclose random-sourced matrix routes exactly in stable slot order with signed effective depths and the per-note reseed semantics explicit in accessibility text, since random reseeds on every note rather than tracking a continuous control",
+        sample_text: view.accessibility_text.clone(),
+    })
+}
+
 /// Machine-readable evidence for key-sourced routing visibility.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeyRoutingVectorReport {

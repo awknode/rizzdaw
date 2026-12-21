@@ -804,7 +804,12 @@ pub fn source_routing_view(
             .collect::<Vec<_>>()
             .join("; ");
         format!(
-            "{source} routing: {} of {} canonical destinations covered. {detail}.",
+            "{source} routing{}: {} of {} canonical destinations covered. {detail}.",
+            if source == "random" {
+                " (reseeded per note)"
+            } else {
+                ""
+            },
             covered.len(),
             canonical.len()
         )
