@@ -4386,7 +4386,7 @@ fn matrix_depth_pair_distinguishes_override_source() {
 fn preset_tags_factory_ordered_custom_absent() {
     use crate::forge::browser::preset_tag_view;
     use crate::forge::control::LogicalRect;
-    let factory = rizz_dsp::forge::presets::ALL[0];
+    let factory = &rizz_dsp::forge::presets::ALL[0];
     let view = preset_tag_view(factory.name, LogicalRect::default());
     let expected: Vec<String> = factory.tags.iter().map(|tag| (*tag).to_owned()).collect();
     assert_eq!(view.tags, expected);
