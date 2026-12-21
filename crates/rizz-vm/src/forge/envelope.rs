@@ -1293,3 +1293,67 @@ pub fn envelope_endpoint_view(
         bounds,
     })
 }
+
+/// Host-neutral curve presentation for one envelope segment. The canonical
+/// curve wire is signed percent −100..=100 bending the segment around
+/// linear: exactly 0 is linear, positive and negative bend in opposite
+/// directions. Values are exact — never quantized — and the linear center
+/// is disclosed.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeCurveView {
+    pub envelope: usize,
+    pub segment: &'static str,
+    /// Exact signed percent.
+    pub curve: f64,
+    pub linear: bool,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only segment curve presentation exact in signed percent.
+pub fn envelope_curve_view(
+    draft: &Draft,
+    envelope: usize,
+    segment: &'static str,
+    bounds: super::control::LogicalRect,
+) -> Result<EnvelopeCurveView, String> {
+    if !(1..=3).contains(&envelope) {
+        return Err("Forge envelope curve missing envelope".into());
+    }
+    if !matches!(segment, "attack" | "decay" | "release") {
+        return Err("Forge envelope curve missing segment".into());
+    }
+    let key = format!("env{envelope}.{segment}_curve");
+    let control = super::control::ScalarControl::bind(draft, &key)
+        .ok_or("Forge envelope curve missing control")?;
+    let curve = control
+        .plain()
+        .ok_or("Forge envelope curve missing conversion")?;
+    let linear = curve == 0.;
+    let implicit = draft.patch()["set"].get(&key).is_none() || draft.patch()["set"][&key].is_null();
+    let shape = if linear {
+        "linear".to_owned()
+    } else if curve > 0. {
+        format!("bent +{curve}%")
+    } else {
+        format!("bent {curve}%")
+    };
+    let text = format!("env{envelope} {segment} curve · {shape}");
+    let accessibility_text = if linear {
+        format!("Envelope {envelope} {segment} curve is exactly linear at zero percent.")
+    } else {
+        format!("Envelope {envelope} {segment} curve is bent {curve:+.1} percent away from linear.")
+    };
+    Ok(EnvelopeCurveView {
+        envelope,
+        segment,
+        curve,
+        linear,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

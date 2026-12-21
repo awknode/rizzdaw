@@ -4121,6 +4121,21 @@ fn spread_blend_center_detent_and_endpoints_exact() {
 }
 
 #[test]
+fn envelope_curve_signed_percent_exact() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::envelope::envelope_curve_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let linear = envelope_curve_view(&draft, 1, "attack", LogicalRect::default()).expect("view");
+    assert!(linear.linear);
+    let mut bent = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    bent.set_plain("env1.decay_curve", -25.).expect("set");
+    let bent_view = envelope_curve_view(&bent, 1, "decay", LogicalRect::default()).expect("view");
+    assert_eq!(bent_view.curve, -25.);
+    assert!(!bent_view.linear);
+    assert!(bent_view.text.contains("-25"));
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

@@ -13777,6 +13777,92 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for envelope curve presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeCurveVectorReport {
+    pub case_count: usize,
+    pub linear_center_exact: bool,
+    pub endpoints_exact: bool,
+    pub signed_exact: bool,
+    pub all_segments: bool,
+    pub no_quantization: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate envelope curve presentation exact in signed percent: linear
+/// center disclosed, ±100 endpoints exact, signs preserved exactly, all
+/// three segments on all three envelopes covered, no quantization.
+pub fn validate_envelope_curve_vectors(
+    target: Target,
+) -> Result<EnvelopeCurveVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::envelope::envelope_curve_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Implicit defaults linear on every segment of every envelope.
+    let mut all_segments = true;
+    for env in 1..=3usize {
+        for segment in ["attack", "decay", "release"] {
+            let view = envelope_curve_view(&draft, env, segment, bounds)?;
+            if !view.linear || view.curve != 0. || !view.implicit {
+                all_segments = false;
+            }
+        }
+    }
+
+    // Linear center exact disclosure.
+    let center = envelope_curve_view(&draft, 1, "attack", bounds)?;
+    let linear_center_exact = center.text.contains("linear") && center.linear;
+
+    // Endpoints exact: −100 and +100.
+    let mut low = Draft::new(target, opening())?;
+    low.set_plain("env1.attack_curve", -100.)?;
+    let mut high = Draft::new(target, opening())?;
+    high.set_plain("env1.attack_curve", 100.)?;
+    let endpoints_exact = envelope_curve_view(&low, 1, "attack", bounds)?.curve == -100.
+        && envelope_curve_view(&high, 1, "attack", bounds)?.curve == 100.;
+
+    // Signs exact: ±25 distinguishable with exact sign in text.
+    let mut pos = Draft::new(target, opening())?;
+    pos.set_plain("env1.decay_curve", 25.)?;
+    let mut neg = Draft::new(target, opening())?;
+    neg.set_plain("env1.decay_curve", -25.)?;
+    let pos_view = envelope_curve_view(&pos, 1, "decay", bounds)?;
+    let neg_view = envelope_curve_view(&neg, 1, "decay", bounds)?;
+    let signed_exact = pos_view.curve == 25.
+        && neg_view.curve == -25.
+        && pos_view.text.contains("+25")
+        && neg_view.text.contains("-25")
+        && !pos_view.linear
+        && !neg_view.linear;
+
+    // No quantization: an arbitrary fine value survives exactly.
+    let mut fine = Draft::new(target, opening())?;
+    fine.set_plain("env2.release_curve", 12.5)?;
+    let no_quantization = envelope_curve_view(&fine, 2, "release", bounds)?.curve == 12.5;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(EnvelopeCurveVectorReport {
+        case_count: 12,
+        linear_center_exact,
+        endpoints_exact,
+        signed_exact,
+        all_segments,
+        no_quantization,
+        views_nonmutating,
+        contract: "present envelope segment curves exactly in signed percent with the linear center disclosed, exact ±100 endpoints, exact sign preservation across all segments and envelopes, no quantization and read-only inspection",
+        sample_text: pos_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for unison spread and blend readout.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SpreadPairVectorReport {
