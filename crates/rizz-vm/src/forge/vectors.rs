@@ -13777,6 +13777,120 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for total envelope duration readout.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvTimeSumVectorReport {
+    pub case_count: usize,
+    pub sum_exact: bool,
+    pub implicit_default_exact: bool,
+    pub endpoints_exact: bool,
+    pub edited_wire_exact: bool,
+    pub per_envelope_independent: bool,
+    pub never_shows_zero_nonzero: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate total envelope duration readout exact in milliseconds excluding
+/// sustain hold: exact sums of canonical wire values across implicit
+/// defaults, edited wires and endpoints without quantization.
+pub fn validate_env_time_sum_vectors(target: Target) -> Result<EnvTimeSumVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::envelope::envelope_time_sum_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Implicit default: attack 0.005, decay/release 0.2 canonical
+    // (0.20000000298023238 through the f32 descriptor roundtrip).
+    let default_view = envelope_time_sum_view(&draft, 1, bounds)?;
+    let canonical_attack = super::control::ScalarControl::bind(&draft, "env1.attack")
+        .and_then(|control| control.plain())
+        .ok_or("missing canonical attack conversion")?;
+    let canonical_decay = super::control::ScalarControl::bind(&draft, "env1.decay")
+        .and_then(|control| control.plain())
+        .ok_or("missing canonical decay conversion")?;
+    let canonical_release = super::control::ScalarControl::bind(&draft, "env1.release")
+        .and_then(|control| control.plain())
+        .ok_or("missing canonical release conversion")?;
+    // The descriptor defaults are f32 and the wires roundtrip through
+    // f32-narrowed normalization; expectations derive from the canonical
+    // conversions, never from idealized decimal inputs.
+    let implicit_default_exact = default_view.implicit
+        && default_view.attack_s == canonical_attack
+        && default_view.decay_s == canonical_decay
+        && default_view.release_s == canonical_release
+        && default_view.total_s == canonical_attack + canonical_decay + canonical_release
+        && default_view.total_ms == default_view.total_s * 1000.;
+
+    // Sum exact: the total is the exact f64 sum of the canonical readbacks.
+    let mut edited = Draft::new(target, opening())?;
+    edited.set_plain("env1.attack", 0.1)?;
+    edited.set_plain("env1.decay", 0.3)?;
+    edited.set_plain("env1.release", 0.5)?;
+    let edited_plain = |key: &str| {
+        super::control::ScalarControl::bind(&edited, key).and_then(|control| control.plain())
+    };
+    let a = edited_plain("env1.attack").ok_or("missing conversion")?;
+    let d = edited_plain("env1.decay").ok_or("missing conversion")?;
+    let r = edited_plain("env1.release").ok_or("missing conversion")?;
+    let edited_view = envelope_time_sum_view(&edited, 1, bounds)?;
+    let sum_exact = edited_view.total_s == a + d + r
+        && edited_view.attack_s == a
+        && !edited_view.implicit
+        && edited_view.total_ms == edited_view.total_s * 1000.;
+
+    // Endpoints exact: zero attack and maximum times.
+    let mut maxed = Draft::new(target, opening())?;
+    maxed.set_plain("env1.attack", 0.)?;
+    maxed.set_plain("env1.decay", 20.)?;
+    maxed.set_plain("env1.release", 20.)?;
+    let maxed_view = envelope_time_sum_view(&maxed, 1, bounds)?;
+    let endpoints_exact = maxed_view.total_s == 0. + 20. + 20. && maxed_view.attack_s == 0.;
+
+    // Edited wire exactness: a wire edit roundtrips through canonical
+    // normalization and the readout matches the canonical plain value.
+    let mut wired = Draft::new(target, opening())?;
+    wired.set("env1.attack", json!(0.5))?;
+    let wired_control =
+        super::control::ScalarControl::bind(&wired, "env1.attack").ok_or("missing control")?;
+    let canonical_plain = wired_control.plain().ok_or("missing conversion")?;
+    let wired_view = envelope_time_sum_view(&wired, 1, bounds)?;
+    let edited_wire_exact = wired_view.attack_s == canonical_plain;
+
+    // Envelopes independent.
+    let independent = envelope_time_sum_view(&edited, 2, bounds)?.implicit;
+
+    // Precision label never displays a nonzero total as zero.
+    let mut tiny = Draft::new(target, opening())?;
+    tiny.set_plain("env1.attack", 0.)?;
+    tiny.set_plain("env1.decay", 0.001)?;
+    tiny.set_plain("env1.release", 0.001)?;
+    let tiny_view = envelope_time_sum_view(&tiny, 1, bounds)?;
+    let never_shows_zero_nonzero = tiny_view.total_ms > 0.
+        && !tiny_view.text.contains("· 0 ms")
+        && !tiny_view.text.contains("· 0.0 ms");
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(EnvTimeSumVectorReport {
+        case_count: 7,
+        sum_exact,
+        implicit_default_exact,
+        endpoints_exact,
+        edited_wire_exact,
+        per_envelope_independent: independent,
+        never_shows_zero_nonzero,
+        views_nonmutating,
+        contract: "read out total envelope duration exactly in milliseconds as the sum of attack, decay and release excluding sustain hold: no quantization, implicit defaults and edited wires exact, endpoints exact, nonzero never displayed as zero, read-only inspection",
+        sample_text: edited_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for oscillator mix balance presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct OscMixVectorReport {

@@ -1428,3 +1428,71 @@ pub fn envelope_retrigger_text_view(
         bounds,
     })
 }
+
+/// Host-neutral total envelope duration readout in milliseconds: exact sum
+/// of attack, decay and release times, excluding the sustain hold which is
+/// a level, not a duration. No quantization — the sum is the exact f64
+/// total of the canonical wire values.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeTimeSumView {
+    pub envelope: usize,
+    pub attack_s: f64,
+    pub decay_s: f64,
+    pub release_s: f64,
+    /// Exact total of the three timed segments in seconds.
+    pub total_s: f64,
+    /// Exact total in milliseconds (total_s * 1000).
+    pub total_ms: f64,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only total envelope duration readout exact in milliseconds.
+pub fn envelope_time_sum_view(
+    draft: &Draft,
+    envelope: usize,
+    bounds: super::control::LogicalRect,
+) -> Result<EnvelopeTimeSumView, String> {
+    if !(1..=3).contains(&envelope) {
+        return Err("Forge envelope time sum missing envelope".into());
+    }
+    let read = |stage: &str| -> Result<(f64, bool), String> {
+        let key = format!("env{envelope}.{stage}");
+        let control = super::control::ScalarControl::bind(draft, &key)
+            .ok_or("Forge envelope time sum missing control")?;
+        let plain = control
+            .plain()
+            .ok_or("Forge envelope time sum missing conversion")?;
+        let implicit =
+            draft.patch()["set"].get(&key).is_none() || draft.patch()["set"][&key].is_null();
+        Ok((plain, implicit))
+    };
+    let (attack_s, attack_implicit) = read("attack")?;
+    let (decay_s, decay_implicit) = read("decay")?;
+    let (release_s, release_implicit) = read("release")?;
+    let total_s = attack_s + decay_s + release_s;
+    let total_ms = total_s * 1000.;
+    let implicit = attack_implicit && decay_implicit && release_implicit;
+    let text = format!(
+        "env{envelope} total duration · {} ms excluding sustain hold",
+        super::control::precision_label(total_ms, 1)
+    );
+    let accessibility_text = format!(
+        "Envelope {envelope} attack, decay and release sum to exactly {} milliseconds excluding the sustain hold, which is a level rather than a duration.",
+        super::control::precision_label(total_ms, 1)
+    );
+    Ok(EnvelopeTimeSumView {
+        envelope,
+        attack_s,
+        decay_s,
+        release_s,
+        total_s,
+        total_ms,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

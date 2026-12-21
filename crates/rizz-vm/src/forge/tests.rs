@@ -4318,6 +4318,18 @@ fn oscillator_mix_derived_center_and_silence() {
 }
 
 #[test]
+fn envelope_time_sum_excludes_sustain_and_sums_exactly() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::envelope::envelope_time_sum_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = envelope_time_sum_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(view.implicit);
+    assert_eq!(view.total_s, view.attack_s + view.decay_s + view.release_s);
+    assert_eq!(view.total_ms, view.total_s * 1000.);
+    assert!(view.text.contains("excluding sustain hold"));
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
