@@ -43,7 +43,13 @@ R8 lacked 30 historical commits. Merge parent `fadfa7ee` restores those plus two
 | `forge-dsp-warp` `50250b8e`, `rune-r7-research` `620765c0` unmerged experiments | D | Warp/crop, changed sinc workspace, unison optimization, PWM refinements, selected audition, freeze and stopped-tail experiments remain separate. [Research receipt](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7908363415) does not qualify Desktop. |
 | Prior notices, packaging provenance and readme recovered from `fadfa7ee` | I | Compare locked dependency closures and archive contents. [Historical verifier](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860198305) is baseline evidence only. |
 | Release version, compliance and reproducible artifacts | B | [Integrator request](../changes/CR-draft-092-release.md). `c67ebf6b` and `713584f9` are evidence/coordination history, not changes to adopt wholesale. |
-| [Offline website and beginner song](https://github.com/mojomast/rizzdaw/tree/35716b90449d7ec9e2de14c68d8926af3bb206dd/website/preview-092) | R | Review branch only. Live homepage still points at 0.8.3. Verify the eight steps and Forge example, add approved current captures, final install facts and authorized demos only. Publication readiness pending. |
+| [Offline website and beginner song](https://github.com/mojomast/rizzdaw/tree/a892e0bd76bd4f1cb542eee1b15dbc7c1801c7c6/website/preview-092) | R | Review branch only. `a892e0bd` points to Studio, includes the published CC0 Gravity recording and passed 12 browser layout checks. Verify the eight steps and Forge example in Studio, add approved current captures and confirm package details. |
+
+### Dependency delta at `5662eda3`
+
+The workspace lockfile is unchanged from the historical candidate. Comparing parsed `experimental/rune/Cargo.lock` files by name and version gave 476 → 489 packages, zero removals and no source or checksum changes for the 476 common records. The sole new direct dependency in the Rune manifest is `midir = "=0.11.2"` (MIT). All 13 added cached registry archives matched their SHA-256 lockfile checksums. The additional records are `android-build`, `core-foundation` 0.10.1, `coremidi`, `coremidi-sys`, `dlopen2`, `glob`, `java-locator`, `jni-min-helper`, `process_path`, `winapi` and the two Windows GNU architecture packages. These are multi-platform lock records; the notice policy targets `x86_64-pc-windows-msvc`.
+
+`midir`'s archived license begins “Copyright (c) 2015 Patrick Reisert and the RtMidi contributors”. Verify the crate row, actual attribution and MIT permission text in extracted Studio notices. Keep the existing BSL and Rune attribution checks. The full dependency policy, advisory scan, generated notices and packaged artifacts remain open under gate 7.
 
 ## Owners and sequence
 

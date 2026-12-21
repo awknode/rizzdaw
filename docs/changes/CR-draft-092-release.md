@@ -8,6 +8,8 @@
 
 **Affected crates and tasks:** Workspace version inheritors, `rizzdaw-rune`, Windows Integrator and Release Engineering. Stage the approved delta separately for review before adoption on `task/092-integration`.
 
+**Notice coverage:** The existing `scripts/package.ps1` gate checks `clipboard-win` and `error-code` in `THIRD_PARTY_LICENSES_RUNE.md`. Also require the `midir 0.11.2` row and its MIT grant and copyright for the newly incorporated MIDI I/O path. Confirm a missing row or missing attribution is rejected on a disposable copy. A checksum check on the crate cache cannot establish notice coverage in the ZIP.
+
 **Compatibility impact:** No change to project schema, preset encoding or public contracts; no persistence migration for the version bump itself. Use verified copies to test earlier projects and rollback with original media intact.
 
 **Checks to rerun:** `scripts/check.ps1`, persistence fault injection, locked Rune build/tests, both dependency and notice checks, clean installation, CLI and Studio versions, relaunch, migration/rollback, isolated repeated packaging and SHA-256 comparison.
