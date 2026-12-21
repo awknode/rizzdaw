@@ -18,12 +18,15 @@ use super::host::Host;
 type Exit = unsafe extern "system" fn() -> bool;
 type Factory = unsafe extern "system" fn() -> *mut IPluginFactory;
 
+#[cfg(target_os = "macos")]
+mod darwin;
+
 struct Binary {
     library: Library,
     exit: Option<Exit>,
     // Keep the entry argument alive through bundleExit and image teardown.
     #[cfg(target_os = "macos")]
-    _bundle: core_foundation::bundle::CFBundle,
+    _bundle: darwin::Bundle,
 }
 
 impl Binary {
@@ -79,13 +82,10 @@ impl Binary {
 
     #[cfg(target_os = "macos")]
     fn open(path: &Path) -> Result<Self, PluginError> {
-        use core_foundation::{base::TCFType, bundle::CFBundle, url::CFURL};
         use libloading::os::unix::{Library as UnixLibrary, RTLD_LOCAL, RTLD_NOW};
         type Entry = unsafe extern "C" fn(*mut std::ffi::c_void) -> bool;
 
-        // SAFETY: query only; scanner and app must run initialization on the
-        // process main thread. Never dispatch to AppKit from a render worker.
-        if unsafe { libc::pthread_main_np() } == 0 {
+        if !darwin::on_main_thread() {
             return Err(PluginError::Unsupported(
                 "macOS VST3 initialization requires the main thread".into(),
             ));
@@ -100,13 +100,7 @@ impl Binary {
         if !root.join("Contents/Info.plist").is_file() {
             return Err(invalid());
         }
-        let bundle = CFURL::from_path(root, true)
-            .and_then(CFBundle::new)
-            .ok_or_else(invalid)?;
-        let executable = bundle.executable_url().and_then(|url| url.to_path());
-        if executable.as_deref() != Some(path) {
-            return Err(invalid());
-        }
+        let bundle = darwin::Bundle::checked(root, path).ok_or_else(invalid)?;
         // SAFETY: trusted native code only, as on Linux. Resolve both hooks
         // before entering. This single dlopen owns the image; CFBundle is
         // resource metadata, not a second executable load. Binary::drop
@@ -119,7 +113,7 @@ impl Binary {
                 .get::<Entry>(b"bundleEntry\0")
                 .map_err(loader_error)?;
             let exit = *library.get::<Exit>(b"bundleExit\0").map_err(loader_error)?;
-            if !enter(bundle.as_concrete_TypeRef().cast()) {
+            if !enter(bundle.as_ptr()) {
                 return Err(PluginError::LoadFailed("VST3 bundleEntry failed".into()));
             }
             Ok(Self {

@@ -18,10 +18,6 @@ rtrb = { workspace = true }
 libloading = "=0.8.9"
 vst3 = "=0.3.0"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "=0.10.1"
-libc = "=0.2.191"
-
 [target.'cfg(windows)'.dependencies]
 # Approved by the integrator for T-16 (MIT OR Apache-2.0): host-created
 # floating editor window (R-PLUG-05).

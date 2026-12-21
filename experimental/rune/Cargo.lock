@@ -2856,8 +2856,6 @@ version = "0.9.2"
 dependencies = [
  "clack-extensions",
  "clack-host",
- "core-foundation 0.10.1",
- "libc",
  "libloading",
  "rizz-core",
  "rizz-plugin",
@@ -2893,7 +2891,6 @@ dependencies = [
  "blake3",
  "directories",
  "hound",
- "libc",
  "rizz-core",
  "rizz-dsp",
  "rizz-engine",
