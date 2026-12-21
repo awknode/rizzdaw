@@ -12,6 +12,12 @@
 
 **Separate successors — outside this checkpoint**
 
+- [Windows supplement on Z](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7897646924): boundary drag to tick 3840, Snap tie protection and changed geometry, nine reopened drum hits including velocity 100 kick. Floating close is covered by the earlier automated gate. The two Night Market seam checks remain open.
+- [Corrective key ramp passed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7897601957) at `806d3f0c` for pre 101, hard-left post 151 and centered post 176. Editor verification admitted on `cb370ea5`.
+- `014697f1` editor: Ctrl+Shift+D previews Notes one stored pass later. Enter applies, Escape cancels. Split choices consider audible fade lengths after clamping to playable media on each clock. Of 20,000 independent arithmetic cases, written lengths alone missed 1,730 fade truncations. Native verification pending.
+- `76d07608` research: context-aware audition fades, mixed warp reversal, stereo key exchange in bypass and stopped-send trials at 44.1/48/96 kHz. At 44.1 kHz, an independent 240-tick echo from tick 257 falls one frame later than tick 497 at 120 BPM, one earlier at 137. Rust execution pending.
+- [Plugin cutoff readout](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7897560330) and [shared note-name entry](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7897776794) reported separately. Only the VM subtree is a host input.
+
 [Windows on Z](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7897289255) passed explicit unknown-preset mutation, native 120→140→100 BPM edits, drum save/reopen, originals, mixer and floating focus, graphical note entry, Snap and rejected-edit Undo. WARP, null audio and scratch projects. [Two Night Market seam gestures](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7897360910) still require evidence. Independent composition is separate.
 
 - `25c70df2`: [media 8/8 plus resampling integration 1/1](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7897193471) and [rehearsal cues 4/4](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7897496740). These passes precede grouped edits, inverse and post-roll.
