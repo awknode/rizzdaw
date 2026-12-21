@@ -1899,6 +1899,7 @@ struct EnvSectionHitTargets<'a> {
 }
 
 #[cfg(test)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) struct FilterTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) selection: usize,
@@ -1918,6 +1919,7 @@ pub(crate) struct FilterTestGeometry {
 }
 
 #[cfg(test)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) struct OscillatorTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) selection: usize,
@@ -1933,6 +1935,7 @@ pub(crate) struct OscillatorTestGeometry {
 }
 
 #[cfg(test)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) struct LfoTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) selection: usize,
@@ -1959,6 +1962,7 @@ pub(crate) struct LfoTestGeometry {
 }
 
 #[cfg(test)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) struct MatrixTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) modulation_section_lfo: bool,
@@ -2025,6 +2029,7 @@ pub(crate) struct OutputPeakTestGeometry {
 }
 
 #[cfg(test)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 type PatchDiffTestSnapshot = (bool, usize, usize, usize, Vec<String>, String, String);
 
 impl EditorView {
@@ -14405,6 +14410,7 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn test_filter_frequency_rollback_evidence(
         &self,
     ) -> Option<crate::scalar::FilterFrequencyRollbackEvidence> {
@@ -14458,16 +14464,18 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn test_patch_diff_snapshot(&self) -> Option<PatchDiffTestSnapshot> {
         let (compare_filter, compare) = {
             let state = self.state.lock().unwrap();
             (state.compare_filter.clone(), state.draft_compare.clone())
         };
         let _ = compare;
-        let view = self.scalar.lock().unwrap().patch_diff_view(
-            &compare_filter,
-            LogicalRect::new(0., 0., 800., 16.),
-        )?;
+        let view = self
+            .scalar
+            .lock()
+            .unwrap()
+            .patch_diff_view(&compare_filter, LogicalRect::new(0., 0., 800., 16.))?;
         Some((
             view.state == rizz_vm::forge::compare::PatchDiffState::Clean,
             view.total_edits,
@@ -14483,13 +14491,13 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn test_compare_surface(
         &self,
     ) -> (Option<LogicalPoint>, String, Vec<(String, LogicalPoint)>) {
         let state = self.state.lock().unwrap();
         (
-            (state.compare_filter_bounds.width > 0.)
-                .then(|| state.compare_filter_bounds.center()),
+            (state.compare_filter_bounds.width > 0.).then(|| state.compare_filter_bounds.center()),
             state.compare_filter.clone(),
             state
                 .compare_row_hits
@@ -14500,7 +14508,10 @@ impl EditorView {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_navigation_state(&self) -> (&'static str, usize, usize, usize, usize, usize, bool) {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn test_navigation_state(
+        &self,
+    ) -> (&'static str, usize, usize, usize, usize, usize, bool) {
         let state = self.state.lock().unwrap();
         (
             match state.page {
@@ -14572,6 +14583,7 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn test_sync_fit_entry_state(
         &self,
     ) -> Option<(
@@ -14585,13 +14597,15 @@ impl EditorView {
             .exact_entry
             .as_ref()
             .and_then(|entry| {
-                entry.sync_fit.as_ref().map(|fit| {
-                    (fit.lfo, fit.query.clone(), fit.selected)
-                })
+                entry
+                    .sync_fit
+                    .as_ref()
+                    .map(|fit| (fit.lfo, fit.query.clone(), fit.selected))
             })
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn test_sync_fit_pair_entry_state(
         &self,
     ) -> Option<(usize, Option<LfoSyncFitPairPreview>)> {
@@ -14609,6 +14623,7 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn test_sync_fit_pair_span_state(
         &self,
     ) -> Option<(
@@ -14633,7 +14648,11 @@ impl EditorView {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_playable_rotary_layout(&self, control: usize) -> Option<RotaryControlLayout> {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn test_playable_rotary_layout(
+        &self,
+        control: usize,
+    ) -> Option<RotaryControlLayout> {
         self.state.lock().unwrap().hit_regions[control].clone()
     }
 
@@ -15157,6 +15176,7 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn test_audition_focus_index(&self) -> Option<usize> {
         audition_control_parts(self.state.lock().unwrap().focused_control)
     }

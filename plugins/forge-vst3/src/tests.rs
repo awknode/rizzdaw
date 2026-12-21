@@ -1,3 +1,7 @@
+// The Linux-native validation matrix stays typechecked on other test targets even when
+// platform-specific tests do not construct every helper.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 use super::*;
 use rizz_core::{
     ConstantTempoMap, DeviceId, NativeInstrumentSlot, Passthrough, Rgb, TempoBpm, Track, TrackId,
@@ -13415,8 +13419,8 @@ fn exercise_reset_replacement(
         assert_eq!(rig.plugin.value(index), 0.62);
         rig.recorder.0.borrow_mut().clear();
         assert_eq!(view.begin_scalar("osc1.pos"), kResultOk);
-        let baseline_loaded_exact = rig.plugin.editor_gesture_baselines[index].load(SeqCst)
-            == 0.62f64.to_bits();
+        let baseline_loaded_exact =
+            rig.plugin.editor_gesture_baselines[index].load(SeqCst) == 0.62f64.to_bits();
 
         let mut reset_before_replacement_written = false;
         if reset_before_replacement {
@@ -13449,8 +13453,10 @@ fn exercise_reset_replacement(
         let stale_reset_rejected = view.reset_scalar() == kResultFalse;
         let stale_commit_rejected = view.commit_scalar() == kResultFalse;
         let replacement_preserved_exact = rig.plugin.value(index) == 0.0
-            && serde_json::from_str::<serde_json::Value>(&rig.plugin.control.lock().unwrap().patch_json)
-                .unwrap()["set"]["osc1.pos"]
+            && serde_json::from_str::<serde_json::Value>(
+                &rig.plugin.control.lock().unwrap().patch_json,
+            )
+            .unwrap()["set"]["osc1.pos"]
                 .as_f64()
                 == Some(0.0);
         let events = rig.recorder.0.borrow().clone();
@@ -13519,7 +13525,8 @@ struct DiffRestoreResetValidation {
 fn validate_diffrestore_reset_generation_contract() -> DiffRestoreResetValidation {
     let patch_import_retained =
         exercise_reset_replacement(ResetReplacementPath::PatchImport, false);
-    let patch_import_performed = exercise_reset_replacement(ResetReplacementPath::PatchImport, true);
+    let patch_import_performed =
+        exercise_reset_replacement(ResetReplacementPath::PatchImport, true);
     let host_state_retained = exercise_reset_replacement(ResetReplacementPath::HostState, false);
     let host_state_performed = exercise_reset_replacement(ResetReplacementPath::HostState, true);
     let preset_retained = exercise_reset_replacement(ResetReplacementPath::PresetChange, false);
@@ -35378,7 +35385,6 @@ fn editor_composite_pitch_entry_host_contract() {
     );
 }
 
-#[cfg(target_os = "linux")]
 #[cfg(all(test, any(target_os = "linux", windows)))]
 fn validate_filter_linked_transpose_contract() -> FilterLinkedTransposeValidation {
     unsafe {
@@ -35705,6 +35711,7 @@ fn editor_filter_linked_transpose_host_contract() {
     // Native editor validation is Linux/Windows-only.
 }
 
+#[cfg(target_os = "linux")]
 fn validate_filter_pair_interval_contract() -> FilterPairIntervalValidation {
     unsafe {
         let _native_window_serial = native_window_test_guard();
