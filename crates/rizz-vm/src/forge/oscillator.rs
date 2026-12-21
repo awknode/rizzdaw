@@ -862,3 +862,84 @@ pub fn oscillator_position_view(
         bounds,
     })
 }
+
+/// Host-neutral unison voice count and detune presentation for one
+/// oscillator. The unison wire is a raw integer taper, so every stored value
+/// is already a whole voice count exactly — no truncation ambiguity exists.
+/// `single_voice` discloses the collapse to one voice at count 1, where
+/// detune has no audible width — honest, never hidden.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct UnisonDetuneView {
+    pub oscillator: usize,
+    /// Whole voice count as exact integer.
+    pub unison_plain: f64,
+    /// Effective whole voice count after canonical truncation.
+    pub voices: usize,
+    pub single_voice: bool,
+    /// Exact detune in cents, f64.
+    pub detune_cents: f64,
+    pub detune_readout: String,
+    pub unison_implicit: bool,
+    pub detune_implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+/// Read-only unison/detune presentation. Exact across integer steps: the
+/// integer wire is the whole voice count directly, and detune endpoints are
+/// exact cents.
+pub fn unison_detune_view(
+    draft: &Draft,
+    oscillator: usize,
+    bounds: LogicalRect,
+) -> Result<UnisonDetuneView, String> {
+    let unison_key = oscillator_key(oscillator, "unison").ok_or("Forge unison missing key")?;
+    let detune_key = oscillator_key(oscillator, "detune").ok_or("Forge unison missing key")?;
+    let unison_control =
+        ScalarControl::bind(draft, unison_key).ok_or("Forge unison missing control")?;
+    let detune_control =
+        ScalarControl::bind(draft, detune_key).ok_or("Forge unison missing control")?;
+    // Integer taper wires are the raw physical value: exact whole counts.
+    let unison_plain = unison_control
+        .value()
+        .as_u64()
+        .ok_or("Forge unison missing integer conversion")? as f64;
+    let detune_cents = detune_control
+        .plain()
+        .ok_or("Forge unison missing detune conversion")?;
+    let voices = (unison_plain as usize).clamp(1, 16);
+    let single_voice = voices == 1;
+    let detune_readout = detune_control.readout();
+    let unison_implicit = draft.patch()["set"].get(unison_key).is_none()
+        || draft.patch()["set"][unison_key].is_null();
+    let detune_implicit = draft.patch()["set"].get(detune_key).is_none()
+        || draft.patch()["set"][detune_key].is_null();
+    let collapse = if single_voice { " · single voice" } else { "" };
+    let noun = if voices == 1 { "voice" } else { "voices" };
+    let text = format!(
+        "osc{oscillator} unison · {voices} {noun} (dialed {unison_plain}){collapse} · detune {detune_readout}"
+    );
+    let accessibility_text = if single_voice {
+        format!(
+            "Oscillator {oscillator} unison is a single voice: no unison stacking, so detune width is inaudible. Dialed value {unison_plain}, detune {detune_readout}."
+        )
+    } else {
+        format!(
+            "Oscillator {oscillator} unison plays {voices} voices, dialed exactly {unison_plain}, detuned by {detune_readout}."
+        )
+    };
+    Ok(UnisonDetuneView {
+        oscillator,
+        unison_plain,
+        voices,
+        single_voice,
+        detune_cents,
+        detune_readout,
+        unison_implicit,
+        detune_implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

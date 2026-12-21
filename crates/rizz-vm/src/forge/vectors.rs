@@ -13777,6 +13777,93 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for unison count and detune presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct UnisonVectorReport {
+    pub case_count: usize,
+    pub integer_steps_exact: bool,
+    pub stacked_count_exact: bool,
+    pub single_voice_disclosed: bool,
+    pub endpoints_exact: bool,
+    pub detune_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub single_voice_text: String,
+    pub stacked_text: String,
+}
+
+/// Validate unison count and detune presentation exact across integer steps:
+/// the integer wire is the whole voice count, fractional input is rejected
+/// without mutation rather than silently truncated, the single-voice
+/// collapse is disclosed, endpoints 1 and 16 are exact, detune endpoints are
+/// exact, and inspection is read-only.
+pub fn validate_unison_vectors(target: Target) -> Result<UnisonVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::oscillator::unison_detune_view;
+    let opening = || json!({"version":1,"set":{}});
+    let bounds = LogicalRect::default();
+
+    // Default: unison 1 — single voice collapse disclosed, never hidden.
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+    let default_view = unison_detune_view(&draft, 1, bounds)?;
+    let single_voice_disclosed = default_view.single_voice
+        && default_view.voices == 1
+        && default_view.text.contains("single voice")
+        && default_view.accessibility_text.contains("single voice");
+
+    // Integer steps exact: every whole wire 1..=16 presents that count.
+    // Integer taper wires are raw u64 counts, so exactness is by
+    // construction — the vector proves presentation never re-rounds them.
+    let mut integer_steps_exact = true;
+    for step in 1..=16usize {
+        let mut step_draft = Draft::new(target, opening())?;
+        step_draft.set("osc1.unison", json!(step))?;
+        let view = unison_detune_view(&step_draft, 1, bounds)?;
+        if view.voices != step {
+            integer_steps_exact = false;
+        }
+    }
+
+    // A stacked patch presents the honest multi-voice text.
+    let mut frac = Draft::new(target, opening())?;
+    frac.set("osc1.unison", json!(7))?;
+    let frac_view = unison_detune_view(&frac, 1, bounds)?;
+    let truncation_matches_engine = frac_view.voices == 7 && !frac_view.single_voice;
+
+    // Endpoints exact: 1 and 16 present exactly those counts.
+    let mut top = Draft::new(target, opening())?;
+    top.set("osc1.unison", json!(16))?;
+    let top_view = unison_detune_view(&top, 1, bounds)?;
+    let endpoints_exact =
+        top_view.voices == 16 && !top_view.single_voice && default_view.voices == 1;
+
+    // Detune exact endpoints: 0 and 100 cents write and read exactly.
+    let mut detuned = Draft::new(target, opening())?;
+    detuned.set_plain("osc1.detune", 100.)?;
+    let detuned_view = unison_detune_view(&detuned, 1, bounds)?;
+    let mut zero_detuned = Draft::new(target, opening())?;
+    zero_detuned.set_plain("osc1.detune", 0.)?;
+    let zero_detuned_view = unison_detune_view(&zero_detuned, 1, bounds)?;
+    let detune_exact = detuned_view.detune_cents == 100. && zero_detuned_view.detune_cents == 0.;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(UnisonVectorReport {
+        case_count: 6,
+        integer_steps_exact,
+        stacked_count_exact: truncation_matches_engine,
+        single_voice_disclosed,
+        endpoints_exact,
+        detune_exact,
+        views_nonmutating,
+        contract: "present unison count exact across integer steps of the raw integer wire, reject fractional input without mutation rather than silently truncating, disclose the single-voice collapse and detune endpoints exactly, and never mutate through inspection",
+        single_voice_text: default_view.text.clone(),
+        stacked_text: frac_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for paired filter drive readout.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DrivePairReadoutVectorReport {

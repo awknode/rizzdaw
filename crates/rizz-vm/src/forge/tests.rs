@@ -3944,6 +3944,22 @@ fn drive_pair_readouts_stay_independent() {
 }
 
 #[test]
+fn unison_single_voice_disclosed_and_integer_steps_exact() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::oscillator::unison_detune_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = unison_detune_view(&draft, 1, LogicalRect::default()).expect("view");
+    assert!(view.single_voice);
+    assert_eq!(view.voices, 1);
+    assert!(view.text.contains("single voice"));
+    let mut stacked = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    stacked.set("osc1.unison", json!(7)).expect("set");
+    let stacked_view = unison_detune_view(&stacked, 1, LogicalRect::default()).expect("view");
+    assert_eq!(stacked_view.voices, 7);
+    assert!(!stacked_view.single_voice);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
