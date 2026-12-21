@@ -83,11 +83,29 @@ impl Job {
     // Subtract before mapping to frames; a rounded duration can start a
     // sample early. The stored loop and its exclusive end are untouched.
     fn with_lead(ctl: &DocumentController, cut: edges::Cut, lead_ticks: i64) -> Result<Self> {
+        Self::with_context(ctl, cut, lead_ticks, 0)
+    }
+
+    // Post-roll auditions the following mix, including new attacks. It is
+    // distinct from draining a stopped graph. Refuse unrepresentable ends
+    // before capturing a snapshot or replacing an existing worker ticket.
+    fn with_context(
+        ctl: &DocumentController,
+        cut: edges::Cut,
+        lead_ticks: i64,
+        post_ticks: i64,
+    ) -> Result<Self> {
         ensure!(lead_ticks >= 0, "Negative rehearsal lead");
+        ensure!(post_ticks >= 0, "Negative rehearsal post-roll");
         let (a, b) = WavRange::Loop.bounds(ctl.project())?;
         let start = Ticks((a.get() - lead_ticks).max(0));
+        let end = Ticks(
+            b.get()
+                .checked_add(post_ticks)
+                .context("Rehearsal end overflow")?,
+        );
         let map = &ctl.audio.map;
-        let frames = map.ticks_to_samples(start).get()..map.ticks_to_samples(b).get();
+        let frames = map.ticks_to_samples(start).get()..map.ticks_to_samples(end).get();
         Self::window(ctl, frames, ExportProgress::default(), cut)
     }
 

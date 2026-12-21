@@ -117,6 +117,79 @@ fn selected_mix_cue_lead_matches_absolute_master_and_rejects_tempo_undo() -> Res
 }
 
 #[test]
+fn selected_mix_cue_postroll_includes_next_attack_and_keys_cache_by_compensated_end() -> Result<()>
+{
+    use rizz_core::{BuiltinKind, edit::DeviceTarget};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let folder = super::super::tests::Folder::new()?;
+    let path = DocumentController::create(&folder.0.join("After release.rizz"))?;
+    let mut ctl = DocumentController::open(path, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = ctl.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip, 462, 67, 480, 105)?;
+    let shaper = ctl.insert_builtin(DeviceTarget::Master, 0, BuiltinKind::Shaper)?;
+    ctl.set_builtin_param(DeviceTarget::Master, shaper, "mix", 0.)?;
+    ctl.set_loop(Some((241, 462)), true)?;
+    let doc = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    let wav = ctl.export_wav_with(WavRange::Ticks(0, 960), WavDepth::Float32)?;
+    let master = rizz_media::decode_file(&wav)?.buffer;
+    // 120 compensated frames, 25 per tick. An enabled loop must not wrap
+    // to the silent first pass when the post-roll crosses the right edge.
+    let bare = Job::rehearsal(&ctl, edges::Cut::Exact)?.render(|_| {})?;
+    assert!(bare.samples.iter().flatten().all(|&v| v == 0.));
+    let extended = Job::with_context(&ctl, edges::Cut::Exact, 1, 120)?.render(|_| {})?;
+    for (ch, plane) in extended.samples.iter().enumerate() {
+        assert_eq!(plane, &master.channel(ch)[6120..14670]);
+        assert!(plane[..5550].iter().all(|&v| v == 0.));
+        assert!(plane[5550..].iter().any(|v| v.abs() > 1e-4));
+    }
+    let blocks = Arc::new(AtomicUsize::new(0));
+    let count = blocks.clone();
+    let (mut q, worker) = queue::Queue::worker(
+        &sender,
+        move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+        },
+        true,
+    )?;
+    for (post, end, hit) in [(120, 14670, false), (120, 14670, true), (121, 14695, false)] {
+        let _press = q.press_context(&sender, &ctl, 1, post)?;
+        q.wait_ready();
+        assert_eq!(blocks.swap(0, Ordering::Relaxed) == 0, hit);
+        for invalid in [-1, i64::MAX, 61440] {
+            assert!(q.press_context(&sender, &ctl, 1, invalid).is_err());
+        }
+        assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+        let mut expected = [0, 1].map(|ch| master.channel(ch)[6120..end].to_vec());
+        edges::taper(&mut expected, 48_000);
+        for block in 0..expected[0].len().div_ceil(512) {
+            for (i, frame) in callback(&trial).chunks_exact(2).enumerate() {
+                for ch in 0..2 {
+                    assert_eq!(
+                        frame[ch],
+                        expected[ch].get(block * 512 + i).copied().unwrap_or(0.)
+                    );
+                }
+            }
+        }
+        assert!(sender.returned());
+    }
+    drop(q);
+    worker.join().unwrap();
+    assert_eq!(ctl.undo_stack().undo_len(), depth);
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_rehearsal_preserves_history_and_revokes_after_loop_undo() -> Result<()> {
     use rizz_core::{BuiltinKind, edit::DeviceTarget};
     assert!(alloc_guard::is_installed());

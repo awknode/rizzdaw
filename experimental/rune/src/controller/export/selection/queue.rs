@@ -147,8 +147,18 @@ impl Queue {
         ctl: &DocumentController,
         lead_ticks: i64,
     ) -> Result<Press> {
+        self.press_context(sender, ctl, lead_ticks, 0)
+    }
+
+    pub(super) fn press_context(
+        &mut self,
+        sender: &player::Sender,
+        ctl: &DocumentController,
+        lead_ticks: i64,
+        post_ticks: i64,
+    ) -> Result<Press> {
         self.press_with(sender, ctl, || {
-            Job::with_lead(ctl, edges::Cut::Taper, lead_ticks)
+            Job::with_context(ctl, edges::Cut::Taper, lead_ticks, post_ticks)
         })
     }
 
