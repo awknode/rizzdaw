@@ -235,7 +235,7 @@ fn prompt_for_notes(s: &mut Studio, lane: usize, preset: &str) {
             if s.page == Page::Notes {
                 s.select_track(lane);
                 s.notice = format!(
-                    "{name} is empty. Click + MIDI at end, draw notes, then double-click {preset} in the Browser."
+                    "{name} is empty. Click + MIDI at end, draw notes, then select {preset} in Browser and click Apply to track."
                 );
             }
         }

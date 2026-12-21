@@ -185,18 +185,13 @@ pub(super) fn sync_glide(
         return Ok(doc);
     }
     let mut data = fields(track).map_err(anyhow::Error::msg)?;
-    let mapping = data.get(RACK_KEY);
-    let mut end = if mapping == Some(&default_mappings(DEFAULT_GLIDE_END)) {
-        DEFAULT_GLIDE_END
-    } else if mapping == Some(&default_mappings(FULL_GLIDE_END)) {
-        FULL_GLIDE_END
-    } else {
+    let Some((wide, mut end)) = data.get(RACK_KEY).and_then(stock_ranges) else {
         return Ok(doc);
     };
     if value * FULL_GLIDE_END > end {
         // A long slide cannot be encoded by the original 0–250 ms knob.
         end = FULL_GLIDE_END;
-        data.insert(RACK_KEY.into(), default_mappings(end));
+        data.insert(RACK_KEY.into(), stock_mappings(wide, end));
     }
     rack.macros[6] = macro_value(body, "glide.time", 0., end);
     data.insert(MusicRack::KEY.into(), serde_json::to_value(rack)?);
@@ -235,6 +230,15 @@ fn checked_document(
     Ok(next)
 }
 
+pub(super) fn factory_rack(doc: &Document, track: TrackId, patch: &str) -> Result<Document> {
+    let candidate = install_default_rack(
+        doc,
+        track,
+        initial_macro_values(&serde_json::from_str(patch)?),
+    )?;
+    user_bank::prepare_rack(&candidate, track, patch, true)
+}
+
 fn install(
     doc: &Document,
     track: TrackId,
@@ -248,8 +252,7 @@ fn install(
         "Select a MIDI track without a Forge print or instrument"
     );
     retained::check_assignment(owner)?;
-    let patch: Value = serde_json::from_str(&slot.patch_json)?;
-    let edited = install_default_rack(doc, track, initial_macro_values(&patch))?;
+    let edited = factory_rack(doc, track, &slot.patch_json)?;
     checked_document(&edited, track, slot, source, name)
 }
 

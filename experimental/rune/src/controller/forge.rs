@@ -320,8 +320,17 @@ fn default_rack(macros: [f32; 8]) -> MusicRack {
 }
 
 fn default_mappings(glide_end: f64) -> Value {
+    stock_mappings(false, glide_end)
+}
+
+fn stock_mappings(wide_cutoff: bool, glide_end: f64) -> Value {
+    let (low, high) = if wide_cutoff {
+        (20., 20000.)
+    } else {
+        (80., 8000.)
+    };
     json!({"version":1,"mappings":[
-        {"macro":1,"target":"forge.filter1.cutoff","start":80.0,"end":8000.0},
+        {"macro":1,"target":"forge.filter1.cutoff","start":low,"end":high},
         {"macro":2,"target":"forge.filter2.cutoff","start":200.0,"end":12000.0},
         {"macro":3,"target":"forge.osc1.pos","start":0.0,"end":1.0},
         {"macro":4,"target":"forge.osc2.pos","start":0.0,"end":1.0},
@@ -329,6 +338,15 @@ fn default_mappings(glide_end: f64) -> Value {
         {"macro":6,"target":"forge.osc2.level","start":0.0,"end":1.0},
         {"macro":7,"target":"forge.glide.time","start":0.0,"end":glide_end}
     ]})
+}
+
+// Only recognize complete stock layouts. Never infer ownership from one
+// knob on a custom rack, or change a saved mapping while opening a project.
+fn stock_ranges(mapping: &Value) -> Option<(bool, f64)> {
+    let wide = mapping["mappings"][0]["start"].as_f64()? == 20.;
+    let end = mapping["mappings"][6]["end"].as_f64()?;
+    ((end == DEFAULT_GLIDE_END || end == FULL_GLIDE_END) && mapping == &stock_mappings(wide, end))
+        .then_some((wide, end))
 }
 
 fn install_default_rack(doc: &Document, owner: TrackId, macros: [f32; 8]) -> Result<Document> {
@@ -612,27 +630,12 @@ impl DocumentController {
                     .map_err(anyhow::Error::msg)?;
                     // A custom live rack can route any knob to the oscillator
                     // level. Stock knob positions could silence the new patch.
-                    let mappings = if live {
-                        fields(source_track)
-                            .map_err(anyhow::Error::msg)?
-                            .remove(RACK_KEY)
-                    } else {
-                        None
-                    };
-                    let full = mappings.as_ref() == Some(&default_mappings(FULL_GLIDE_END));
-                    edited = if mappings.is_some()
-                        && !full
-                        && mappings.as_ref() != Some(&default_mappings(DEFAULT_GLIDE_END))
-                    {
-                        user_bank::prepare_rack(&edited, track, &patch_json)?
+                    edited = if live {
+                        live::factory_rack(&edited, track, &patch_json)?
                     } else {
                         let patch: Value = serde_json::from_str(&patch_json)
                             .context("Invalid Forge factory patch")?;
-                        let mut macros = initial_macro_values(&patch);
-                        if full {
-                            macros[6] = macro_value(&patch, "glide.time", 0., FULL_GLIDE_END);
-                        }
-                        set_macro_values(&edited, track, macros)?
+                        set_macro_values(&edited, track, initial_macro_values(&patch))?
                     };
                     let mut new_slot = slot.slot();
                     new_slot.patch_json = patch_json;
@@ -1155,6 +1158,84 @@ mod tests {
                 .is_err()
         );
         assert!(!ctl.forge_edit_active());
+        Ok(())
+    }
+
+    #[test]
+    fn factory_range_all_presets_reach_their_manual_bases() -> Result<()> {
+        let dir = folder("factory-ranges")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let ctl = DocumentController::open(path, true)?;
+        let id = ctl.project().tracks()[0].id();
+        let mut expanded = [0, 0];
+        for preset in rizz_dsp::forge::presets::ALL {
+            let patch = preset.patch_json();
+            let doc = live::factory_rack(ctl.project(), id, &patch)?;
+            let track = doc.track(id).unwrap();
+            let inputs = RackInputs::read(track)
+                .map_err(anyhow::Error::msg)?
+                .unwrap();
+            let knobs = MusicRack::read(track)
+                .map_err(anyhow::Error::msg)?
+                .unwrap()
+                .macros;
+            let bases = rizz_engine::forge_live::patch_parameters(&patch);
+            for i in 0..7 {
+                let (_, start, end) = inputs.single_control(i + 1).unwrap();
+                let actual = start + (end - start) * f64::from(knobs[i]);
+                assert!(
+                    (actual - bases[i]).abs() <= f64::from(f32::EPSILON) * 0.5,
+                    "{} M{}: {actual} vs {}",
+                    preset.name,
+                    i + 1,
+                    bases[i]
+                );
+            }
+            expanded[0] += usize::from(inputs.single_control(1).unwrap().2 == 1.);
+            expanded[1] += usize::from(inputs.single_control(7).unwrap().2 == 1.);
+        }
+        assert_eq!(expanded, [13, 1]);
+        Ok(())
+    }
+
+    #[test]
+    fn factory_range_replacement_guards_automation_and_preserves_reopen() -> Result<()> {
+        use rizz_engine::automation::{Point, Shape};
+        let dir = folder("factory-range-history")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.add_forge_track("Ballast")?;
+        ctl.edit_rack_macro_lane(
+            id,
+            1,
+            None,
+            Some(Point {
+                tick: 0,
+                value: 0.45,
+                shape: Shape::Step,
+            }),
+        )?;
+        let automated = ctl.project().clone();
+        assert!(ctl.assign_live_preset(id, "Scoreboard").is_err());
+        assert!(Arc::ptr_eq(&automated, ctl.project()));
+        assert!(ctl.undo()?);
+        let before = ctl.project().clone();
+        ctl.assign_live_preset(id, "Scoreboard")?;
+        let after = ctl.project().clone();
+        assert_eq!(ctl.music_rack(id)?.unwrap().macros[0], 0.96);
+        assert!(ctl.undo()? && Arc::ptr_eq(&before, ctl.project()));
+        assert!(ctl.redo()? && Arc::ptr_eq(&after, ctl.project()));
+        ctl.assign_live_preset(id, "Long Chute")?;
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        let track = reopened.project().track(id).unwrap();
+        let inputs = RackInputs::read(track)
+            .map_err(anyhow::Error::msg)?
+            .unwrap();
+        assert_eq!(inputs.single_control(1).unwrap().2, 1.);
+        assert_eq!(inputs.single_control(7).unwrap().2, 1.);
+        let rack = reopened.music_rack(id)?.unwrap();
+        assert_eq!(rack.macros[6], 0.14);
+        assert_eq!(rack.macros, ctl.music_rack(id)?.unwrap().macros);
         Ok(())
     }
 

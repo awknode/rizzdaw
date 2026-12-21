@@ -207,7 +207,7 @@ fn apply(
     if s.notice.is_empty() {
         s.forge.open = true;
         s.notice = format!(
-            "{} · MIDI retained · Undo restores the previous sound",
+            "Rack macros use 32-bit precision · {} · MIDI retained · Undo restores the previous sound",
             sound.preset.name()
         );
     }

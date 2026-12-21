@@ -3696,7 +3696,7 @@ mod tests {
         rt.frame(0.016);
         assert!(rt.state.page == crate::Page::Notes);
         assert_eq!(rt.state.browser.selected_forge, Some("Ballast"));
-        for step in ["Audio 1", "+ MIDI at end", "Ballast"] {
+        for step in ["Audio 1", "+ MIDI at end", "Ballast", "Apply to track"] {
             assert!(rt.state.notice.contains(step), "{}", rt.state.notice);
         }
         assert!(Arc::ptr_eq(&original, rt.state.song.doc()));

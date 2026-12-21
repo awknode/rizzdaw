@@ -213,7 +213,12 @@ fn read_preset(path: &Path, tables: &mut RecipeBanks) -> Result<UserPreset> {
 /// Map the portable bases into the destination's actual manual controls.
 /// Keep existing routing, labels, automation and unmapped controls intact.
 /// An incompatible custom sweep must not silently clamp the imported sound.
-pub(super) fn prepare_rack(doc: &Document, owner: TrackId, patch: &str) -> Result<Document> {
+pub(super) fn prepare_rack(
+    doc: &Document,
+    owner: TrackId,
+    patch: &str,
+    factory: bool,
+) -> Result<Document> {
     let track = doc.track(owner).context("Missing Forge track")?;
     RackInputs::read(track).map_err(anyhow::Error::msg)?;
     let Some(mut rack) = MusicRack::read(track).map_err(anyhow::Error::msg)? else {
@@ -224,18 +229,26 @@ pub(super) fn prepare_rack(doc: &Document, owner: TrackId, patch: &str) -> Resul
     }
     let params = forge_live::patch_parameters(patch);
     let mut data = fields(track).map_err(anyhow::Error::msg)?;
-    // As in live::sync_glide, widen only an unautomated stock M7 when the
-    // portable glide exceeds the historic 250 ms sweep.
+    // 13 factory cutoffs and one glide exceed the historic knob sweeps.
+    // Never rescale an existing automation lane or reinterpret custom maps.
     if rack == default_rack(rack.macros)
-        && data.get(RACK_KEY) == Some(&default_mappings(DEFAULT_GLIDE_END))
-        && params[6] * FULL_GLIDE_END > DEFAULT_GLIDE_END
-        && !rizz_engine::rack::macro_lanes::Lanes::read(track)
-            .map_err(anyhow::Error::msg)?
-            .lanes
-            .iter()
-            .any(|lane| lane.target == "rack.macro.7")
+        && let Some((wide, glide)) = data.get(RACK_KEY).and_then(stock_ranges)
     {
-        data.insert(RACK_KEY.into(), default_mappings(FULL_GLIDE_END));
+        let lanes =
+            rizz_engine::rack::macro_lanes::Lanes::read(track).map_err(anyhow::Error::msg)?;
+        let manual = |target: &str| !lanes.lanes.iter().any(|lane| lane.target == target);
+        let cutoff = DESCRIPTORS[0]
+            .denormalize(params[0])
+            .context("Invalid cutoff")?;
+        let expand =
+            factory && !wide && !(80.0..=8000.0).contains(&cutoff) && manual("rack.macro.1");
+        let slide = params[6] * FULL_GLIDE_END > glide && manual("rack.macro.7");
+        if expand || slide {
+            data.insert(
+                RACK_KEY.into(),
+                stock_mappings(wide || expand, if slide { FULL_GLIDE_END } else { glide }),
+            );
+        }
     }
     // RackInputs already validated the map and unique destinations. One
     // macro may own several destinations; their required values must agree.
@@ -267,11 +280,14 @@ pub(super) fn prepare_rack(doc: &Document, owner: TrackId, patch: &str) -> Resul
         };
         let start = endpoint("start")?;
         let end = endpoint("end")?;
-        let value = ((params[index] - start) / (end - start)) as f32;
         ensure!(
-            (0.0..=1.0).contains(&value),
+            (start.min(end)..=start.max(end)).contains(&params[index]),
             "{target} is outside macro {number}'s range. Widen the mapping or choose another track."
         );
+        // Validate before narrowing: values just beyond the upper boundary
+        // can otherwise round down to 1.0 and appear representable.
+        let value = ((params[index] - start) / (end - start)) as f32;
+        ensure!(value.is_finite(), "Invalid macro range");
         let previous = assigned[number - 1].replace(value);
         ensure!(
             previous.is_none_or(|prior| prior == value),
@@ -308,7 +324,7 @@ impl DocumentController {
                 DeviceId::new(),
             )
         };
-        let edited = prepare_rack(&candidate, track, preset.patch_json())?;
+        let edited = prepare_rack(&candidate, track, preset.patch_json(), false)?;
         let slot = NativeInstrumentSlot {
             id,
             enabled: true,
@@ -561,6 +577,44 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("Split the bank")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn portable_precision_is_stable_and_rejects_values_just_beyond_the_sweep() -> Result<()> {
+        let dir = Staging::new(&std::env::temp_dir())?;
+        let path = dir.path().join("host.json");
+        let mut body: Value = serde_json::from_str(&session("Host", RecipeStateClass::Exact)?)?;
+        let song = DocumentController::create(&dir.path().join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(song, true)?;
+        let id = ctl.add_forge_track("Ballast")?;
+        let before = ctl.project().clone();
+        // A host value above 8 kHz whose inverse would round to 1.0f32.
+        let high = DESCRIPTORS[0].normalize(8000.).unwrap();
+        body["params"][0] = json!(high + 1e-10);
+        fs::write(&path, body.to_string())?;
+        let outside = scan(dir.path())?;
+        let err = ctl
+            .assign_user_preset(id, &outside.presets()[0])
+            .unwrap_err();
+        assert!(err.to_string().contains("filter1.cutoff"));
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        let requested = 0.20370666377598745;
+        body["params"][0] = json!(requested);
+        fs::write(&path, body.to_string())?;
+        let valid = scan(dir.path())?;
+        ctl.assign_user_preset(id, &valid.presets()[0])?;
+        let values = ctl.music_rack(id)?.unwrap().macros;
+        let low = DESCRIPTORS[0].normalize(80.).unwrap();
+        let actual = low + (high - low) * f64::from(values[0]);
+        assert!((actual - requested).abs() < 1e-8);
+        fs::remove_file(path)?;
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert_eq!(reopened.music_rack(id)?.unwrap().macros, values);
+        assert_eq!(
+            reopened.project().track(id).unwrap().native_instrument(),
+            ctl.project().track(id).unwrap().native_instrument()
         );
         Ok(())
     }
