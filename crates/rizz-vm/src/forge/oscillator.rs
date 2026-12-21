@@ -1082,3 +1082,90 @@ pub fn oscillator_spread_blend_view(
         bounds,
     })
 }
+
+/// Host-neutral oscillator mix balance readout. The canonical registry has
+/// no dedicated crossfade parameter: the audible mix is the independent
+/// pairing of `osc1.level` (default 0.5) and `osc2.level` (default 0.0).
+/// The balance is derived exactly as osc1/(osc1+osc2) when the sum is
+/// nonzero — exactly 0.5 whenever the levels are equal, which is the only
+/// honest center the canonical state admits. When both levels are exactly
+/// zero the mix is silent and the balance is undefined; presentation must
+/// say so rather than inventing a center.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscillatorMixView {
+    pub osc1_level: f64,
+    pub osc2_level: f64,
+    /// Exact derived balance osc1/(osc1+osc2); `None` when both are zero.
+    pub balance: Option<f64>,
+    /// True when both levels are exactly zero: the oscillators are silent.
+    pub silent: bool,
+    /// True when the levels are exactly equal and nonzero: the canonical center.
+    pub centered: bool,
+    pub implicit: bool,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: super::control::LogicalRect,
+}
+
+/// Read-only oscillator mix balance readout derived exactly from real state.
+pub fn oscillator_mix_view(
+    draft: &Draft,
+    bounds: super::control::LogicalRect,
+) -> Result<OscillatorMixView, String> {
+    let first = super::control::ScalarControl::bind(draft, "osc1.level")
+        .ok_or("Forge oscillator mix missing osc1 control")?;
+    let second = super::control::ScalarControl::bind(draft, "osc2.level")
+        .ok_or("Forge oscillator mix missing osc2 control")?;
+    let osc1_level = first
+        .plain()
+        .ok_or("Forge oscillator mix missing osc1 conversion")?;
+    let osc2_level = second
+        .plain()
+        .ok_or("Forge oscillator mix missing osc2 conversion")?;
+    let sum = osc1_level + osc2_level;
+    let silent = osc1_level == 0. && osc2_level == 0.;
+    let balance = if sum == 0. {
+        None
+    } else {
+        Some(osc1_level / sum)
+    };
+    let centered = !silent && osc1_level == osc2_level;
+    let implicit = (draft.patch()["set"].get("osc1.level").is_none()
+        || draft.patch()["set"]["osc1.level"].is_null())
+        && (draft.patch()["set"].get("osc2.level").is_none()
+            || draft.patch()["set"]["osc2.level"].is_null());
+    let text = if silent {
+        "oscillator mix · silent · both levels exactly zero".to_owned()
+    } else {
+        let balance = balance.unwrap_or(0.);
+        format!("oscillator mix · osc1 {osc1_level} osc2 {osc2_level} · balance {balance}")
+    };
+    let accessibility_text = if silent {
+        "Both oscillator levels are exactly zero: the oscillators make no sound regardless of the mix.".to_owned()
+    } else if centered {
+        format!(
+            "Oscillator levels are exactly equal at {osc1_level}: the mix is centered, neither oscillator dominates."
+        )
+    } else {
+        let balance = balance.unwrap_or(0.);
+        let dominant = if osc1_level > osc2_level {
+            "one"
+        } else {
+            "two"
+        };
+        format!(
+            "Oscillator mix balance is exactly {balance} toward oscillator one: oscillator {dominant} dominates the mix with levels {osc1_level} and {osc2_level}."
+        )
+    };
+    Ok(OscillatorMixView {
+        osc1_level,
+        osc2_level,
+        balance,
+        silent,
+        centered,
+        implicit,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}

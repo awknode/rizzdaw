@@ -4302,6 +4302,22 @@ fn retrigger_semantics_distinguishable_and_default_restart() {
 }
 
 #[test]
+fn oscillator_mix_derived_center_and_silence() {
+    use crate::forge::control::LogicalRect;
+    use crate::forge::oscillator::oscillator_mix_view;
+    let draft = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    let view = oscillator_mix_view(&draft, LogicalRect::default()).expect("view");
+    assert_eq!(view.balance, Some(1.));
+    assert!(!view.centered);
+    let mut muted = Draft::new(target(), json!({"version":1,"set":{}})).expect("draft");
+    muted.set_plain("osc1.level", 0.).expect("set");
+    muted.set_plain("osc2.level", 0.).expect("set");
+    let muted_view = oscillator_mix_view(&muted, LogicalRect::default()).expect("view");
+    assert!(muted_view.silent);
+    assert_eq!(muted_view.balance, None);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

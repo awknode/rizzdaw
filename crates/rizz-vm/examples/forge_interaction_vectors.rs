@@ -430,6 +430,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let osc_mix = match vectors::validate_osc_mix_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -583,6 +590,7 @@ fn main() {
             "drive_path": drive_path,
             "meta_search": meta_search,
             "retrig_text": retrig_text,
+            "osc_mix": osc_mix,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

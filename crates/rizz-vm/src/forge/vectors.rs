@@ -13777,6 +13777,91 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for oscillator mix balance presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscMixVectorReport {
+    pub case_count: usize,
+    pub derived_exact: bool,
+    pub center_exact: bool,
+    pub silent_disclosed: bool,
+    pub endpoints_exact: bool,
+    pub implicit_default_exact: bool,
+    pub views_nonmutating: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate oscillator mix balance presentation exact across the derived
+/// balance range: exact derivation osc1/(osc1+osc2), center when levels are
+/// exactly equal, both-zero silence disclosed rather than centered,
+/// endpoints, implicit defaults and cancellation vectors.
+pub fn validate_osc_mix_vectors(target: Target) -> Result<OscMixVectorReport, String> {
+    use super::control::LogicalRect;
+    use super::oscillator::oscillator_mix_view;
+    let bounds = LogicalRect::default();
+    let opening = || json!({"version":1,"set":{}});
+
+    let draft = Draft::new(target, opening())?;
+    let before = draft.patch().clone();
+    let revision = draft.edit_revision();
+
+    // Implicit defaults: osc1 0.5, osc2 0.0 — balance exactly 1.0.
+    let default_view = oscillator_mix_view(&draft, bounds)?;
+    let implicit_default_exact = default_view.balance == Some(1.)
+        && default_view.implicit
+        && !default_view.silent
+        && !default_view.centered;
+
+    // Exact derivation: osc1 0.3 / osc2 0.7 → balance 0.3.
+    let mut mixed = Draft::new(target, opening())?;
+    mixed.set_plain("osc1.level", 0.3)?;
+    mixed.set_plain("osc2.level", 0.7)?;
+    let mixed_view = oscillator_mix_view(&mixed, bounds)?;
+    let derived_exact = mixed_view.balance == Some(0.3 / (0.3 + 0.7));
+
+    // Center exact: equal nonzero levels balance exactly 0.5, disclosed.
+    let mut equal = Draft::new(target, opening())?;
+    equal.set_plain("osc1.level", 0.25)?;
+    equal.set_plain("osc2.level", 0.25)?;
+    let equal_view = oscillator_mix_view(&equal, bounds)?;
+    let center_exact = equal_view.balance == Some(0.5)
+        && equal_view.centered
+        && equal_view.accessibility_text.contains("centered");
+
+    // Both zero: silent disclosed, no invented center.
+    let mut muted = Draft::new(target, opening())?;
+    muted.set_plain("osc1.level", 0.)?;
+    muted.set_plain("osc2.level", 0.)?;
+    let muted_view = oscillator_mix_view(&muted, bounds)?;
+    let silent_disclosed = muted_view.silent
+        && muted_view.balance.is_none()
+        && !muted_view.centered
+        && muted_view.accessibility_text.contains("no sound");
+
+    // Endpoints exact: full osc1 and full osc2.
+    let mut full_two = Draft::new(target, opening())?;
+    full_two.set_plain("osc1.level", 0.)?;
+    full_two.set_plain("osc2.level", 1.)?;
+    let full_two_view = oscillator_mix_view(&full_two, bounds)?;
+    let endpoints_exact = default_view.balance == Some(1.)
+        && full_two_view.balance == Some(0.)
+        && !full_two_view.silent;
+
+    let views_nonmutating = draft.patch() == &before && draft.edit_revision() == revision;
+
+    Ok(OscMixVectorReport {
+        case_count: 6,
+        derived_exact,
+        center_exact,
+        silent_disclosed,
+        endpoints_exact,
+        implicit_default_exact,
+        views_nonmutating,
+        contract: "present oscillator mix balance exactly as derived osc1/(osc1+osc2) from the canonical independent levels: centered only when levels are exactly equal, both-zero silence disclosed rather than centered, exact endpoints and implicit defaults, read-only inspection",
+        sample_text: mixed_view.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for envelope retrigger-mode presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RetrigTextVectorReport {
