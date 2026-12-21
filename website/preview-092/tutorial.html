@@ -53,6 +53,9 @@
     thead th { color:var(--mint) }
     tbody th { font-weight:600 }
     footer { border-top:1px solid var(--line) }
+    .shot { margin:1.75rem 0 }
+    .shot img { display:block; width:100%; height:auto; border:1px solid var(--line); border-radius:.5rem }
+    .shot figcaption { margin-top:.55rem; font:.83rem/1.5 ui-monospace,monospace; color:var(--copy) }
     @media (max-width:51rem) {
       .layout { display:block }
       nav { position:static; max-height:none; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); gap:0 .6rem; margin-bottom:2rem }
@@ -222,6 +225,10 @@
             </tbody>
           </table>
           <p>Check for <strong>Pan offset · 4</strong>. Studio holds the first value before bar 5 and the last value from bar 8 onward, so keep both near zero. Between them, the flute glides left, then right, then back to center. The mixer’s pan control stays at its base setting.</p>
+          <figure class="shot">
+            <img src="shots/approved_automation_flute_pan.png" width="1920" height="1080" alt="The Studio automation editor for the Flute track’s Mixer pan offset: a line graph with four points starting at center, dipping toward −0.50, rising toward +0.50 and returning to center, with the lane list on the left showing Pan offset with four points.">
+            <figcaption>The four flute pan points after saving and reopening the project</figcaption>
+          </figure>
         </section>
         <section id="mix">
           <p class="tag">07 / Balance</p>
@@ -243,11 +250,19 @@
             <li>Stop. Choose <strong>File → Save</strong> (<kbd>Ctrl+S</kbd>) and wait for <strong>Saved project</strong>. If saving fails, use <strong>File → Save as…</strong> with a fresh name before continuing.</li>
             <li>Choose <strong>File → Open…</strong> (<kbd>Ctrl+O</kbd>) and open the saved <code>.rizz</code> file. Check the four track names, the arrangement and the four Flute pan points. Listen again from the start. Resolve missing files or silent parts before exporting.</li>
           </ol>
+          <figure class="shot">
+            <img src="shots/approved_arrangement_mix.png" width="1920" height="1080" alt="The Studio arrange view of the finished Paper Satellites project: Pad, Bass, Flute and Drum Rack tracks with their clips across eight bars above the four-channel mixer, with the Pad fader at −15, Bass at −10, Flute at −12, Drum Rack at −9 and master at 0 dB, and the Forge factory preset browser on the left.">
+            <figcaption>The finished arrangement and starting mix: Pad and Bass duplicated into bars 5–8, one eight-bar flute clip, eight one-bar drum clips</figcaption>
+          </figure>
         </section>
         <section id="export">
           <p class="tag">08 / Delivery</p>
           <h2>Export the mix and four stems</h2>
           <p>The mix is the song you share. A stem is one track on its own, including the silence that keeps it in time with the others. Use only Studio’s native devices here. External plugin slots prevent stem export.</p>
+          <figure class="shot">
+            <img src="shots/approved_export_mix_stems_clean.png" width="1920" height="1080" alt="The Studio export page titled Stereo mix and stems: range choices Full song, Loop range and Clip range, format choices 32-bit float, 24-bit PCM and 16-bit PCM, the output reading 48000 Hz stereo at 16 seconds, and the Render WAV, Bounce stems and Mix + stems buttons.">
+            <figcaption>Export overview · shown here with the default 32-bit float format — this lesson selects 24-bit PCM in step 1</figcaption>
+          </figure>
           <ol>
             <li>Stop playback and choose <strong>File → Export / output…</strong> (<kbd>Ctrl+8</kbd>). Select <strong>Full song</strong> and <strong>24-bit PCM</strong>. Each stereo WAV should last 16 seconds (768,000 frames at 48 kHz). If the duration looks wrong, check for extra clips after bar 8.</li>
             <li>Click <strong>Mix + stems</strong>. Choose an existing writable parent folder. Studio creates a new subfolder. If the chooser doesn’t appear, use <strong>Enter path…</strong> for Mix + stems, type the full path of an existing folder and confirm with <strong>Mix + stems</strong>.</li>

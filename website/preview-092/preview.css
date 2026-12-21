@@ -131,3 +131,8 @@ td { width: 40%; }
   td { margin-top: .6rem; }
   td:last-child::before { content: 'Limit: '; color: var(--accent); }
 }
+
+/* Approved Studio captures */
+.shot { max-width: none; margin: 2.5rem 0; }
+.shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line, #35465c); border-radius: .5rem; }
+.shot figcaption { margin-top: .6rem; }
