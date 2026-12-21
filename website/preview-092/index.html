@@ -24,12 +24,12 @@
       <div class="wrap">
         <p class="label">0.9.2 preview · For review only</p>
         <h1>One note.<br><span>Three pulses.</span></h1>
-        <p class="intro">RizzDAW is a free, open-source music workstation. Turn a held note into a bass rhythm with Forge, build a track around it and export a stereo WAV.</p>
+        <p class="intro">RizzDAW is a free, open-source music workstation. Draw a bass line, play it through a Forge synth and build a beat around it. Swap the sound without rewriting the notes, then export the mix and individual tracks as WAV files.</p>
         <div class="actions">
           <a class="button" href="#forge">Try the Forge demo <span aria-hidden="true">↓</span></a>
-          <a class="button secondary" href="tutorial.html">Open the tutorial</a>
+          <a class="button secondary" href="tutorial.html">Make a song in eight bars</a>
         </div>
-        <p class="note">Windows x64 · <a href="#windows">Package verification pending</a></p>
+        <p class="note">Windows x64 · Rune Studio (<code>studio.exe</code>) · <a href="#windows">Setup and troubleshooting</a></p>
       </div>
     </div>
 
@@ -37,7 +37,7 @@
       <div>
         <p class="label">01 / In Studio</p>
         <h2 id="forge-title">Make the filter sing in triplets</h2>
-        <p>Start at low volume. Listen for the filter opening and closing three times per quarter note, even though you only played one note.</p>
+        <p>Forge is Studio’s built-in wavetable synth. Start with a factory sound and shape its tone as you play. In this exercise the filter opens and closes three times per beat, all inside a single held note.</p>
         <figure>
           <svg viewBox="0 0 324 86" aria-hidden="true" fill="none" stroke="currentColor">
             <path d="M3 3v80m106-80v80M215 3v80M321 3v80" stroke-dasharray="3 4" opacity=".6"/>
@@ -129,7 +129,18 @@
           <li>Open <code>studio.exe</code> from the extracted folder. Keep the examples and other programs beside it. Start at low volume and check the output device in Settings.</li>
           <li>For the tutorial choose <strong>Empty project</strong>. To try an older song, open a copy first, check playback and save to a new name.</li>
         </ol>
-        <p>The older <code>rizzdaw.exe</code> opens a different interface. The steps here are for Studio.</p>
+        <details open>
+          <summary>Can’t find Mix + stems?</summary>
+          <p>Open <strong>studio.exe</strong>. In the editor choose <strong>File → Export / output…</strong> (<kbd>Ctrl+8</kbd>). If the menu says <strong>Project → Export WAV…</strong>, you’re in the classic <code>rizzdaw.exe</code> app. Save any work before switching.</p>
+        </details>
+        <details>
+          <summary>The demo is silent</summary>
+          <p>On Welcome, choose <strong>Enter Studio →</strong> before pressing Space. Check the selected output in Settings. If the device went away, reconnect it and retry. Start at low volume.</p>
+        </details>
+        <details>
+          <summary>What should I back up?</summary>
+          <p>Keep the project and its audio together. To move a song, use <strong>File → Collect and save…</strong> and reopen the collected copy before moving the original. If Studio offers a recovery snapshot, save it under a fresh name before comparing versions.</p>
+        </details>
       </div>
     </section>
 
