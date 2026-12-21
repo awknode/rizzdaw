@@ -4253,6 +4253,36 @@ fn drive_staging_zero_bypassed_and_gain_exact() {
 }
 
 #[test]
+fn scoped_factory_query_exact_and_no_custom_leakage() {
+    use crate::forge::browser::scoped_factory_metadata_query;
+    assert_eq!(
+        scoped_factory_metadata_query("character", "wide sweep"),
+        "character:\"wide sweep\""
+    );
+    let custom = crate::forge::Preset {
+        name: "bank:wobble clone".into(),
+        patch: json!({"version":1,"set":{}}),
+        mappings: Vec::new(),
+    };
+    assert!(!custom.matches_query("bank:wobble"));
+    let factories: Vec<_> = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| crate::forge::Preset::from_factory(factory).ok())
+        .collect();
+    let wobble = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter(|factory| factory.bank == "Wobble")
+        .count();
+    assert_eq!(
+        factories
+            .iter()
+            .filter(|preset| preset.matches_query("bank:wobble"))
+            .count(),
+        wobble
+    );
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);

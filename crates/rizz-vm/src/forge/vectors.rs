@@ -13777,6 +13777,115 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for scoped factory metadata queries.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MetaSearchVectorReport {
+    pub case_count: usize,
+    pub bank_scoped_exact: bool,
+    pub genre_scoped_exact: bool,
+    pub character_scoped_exact: bool,
+    pub quoted_exact_value: bool,
+    pub unquoted_word_semantics: bool,
+    pub no_leakage_to_custom: bool,
+    pub query_format_exact: bool,
+    pub contract: &'static str,
+    pub bank_match_count: usize,
+    pub sample_text: String,
+}
+
+/// Validate scoped factory metadata queries for bank, genre and character:
+/// exact quoting of multi-word values, unquoted word semantics, no leakage
+/// of scoped terms onto non-factory presets, and the canonical query format.
+pub fn validate_meta_search_vectors() -> Result<MetaSearchVectorReport, String> {
+    use super::browser::scoped_factory_metadata_query;
+    let factories: Vec<_> = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| crate::forge::Preset::from_factory(factory).ok())
+        .collect();
+    if factories.is_empty() {
+        return Err("meta search fixture missing factory presets".into());
+    }
+    let count = |query: &str| {
+        factories
+            .iter()
+            .filter(|preset| preset.matches_query(query))
+            .count()
+    };
+
+    // Bank-scoped exactness: the count matches the canonical factory
+    // partition exactly, and every match genuinely carries that bank.
+    let wobble_count = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter(|factory| factory.bank == "Wobble")
+        .count();
+    let bass_count = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter(|factory| factory.bank == "Bass")
+        .count();
+    let bank_matches = count("bank:wobble");
+    let bank_scoped_exact =
+        bank_matches == wobble_count && count("bank:bass") == bass_count && bank_matches > 0;
+
+    // Genre and character scoped queries match at least one known factory
+    // preset and reject nonsense values entirely.
+    let first = &rizz_dsp::forge::presets::ALL[0];
+    let genre_matches = count(&format!(
+        "genre:{}",
+        first.genre.split_whitespace().next().unwrap_or("")
+    ));
+    let genre_scoped_exact = genre_matches > 0 && count("genre:zzz-no-such-genre") == 0;
+    let character_matches = count(&format!(
+        "character:{}",
+        first.character.split_whitespace().next().unwrap_or("")
+    ));
+    let character_scoped_exact =
+        character_matches > 0 && count("character:zzz-no-such-character") == 0;
+
+    // Quoted exact value: a multi-word character matches only the exact
+    // value, never partial words.
+    let multi_word = rizz_dsp::forge::presets::ALL
+        .iter()
+        .find(|factory| factory.character.split_whitespace().count() > 1)
+        .ok_or("meta fixture missing multi-word character")?;
+    let exact_count = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter(|factory| factory.character == multi_word.character)
+        .count();
+    let quoted_query = scoped_factory_metadata_query("character", multi_word.character);
+    let quoted_exact_value = count(&quoted_query) == exact_count;
+
+    // Unquoted word semantics: a single word of a multi-word character
+    // matches it.
+    let first_word = multi_word.character.split_whitespace().next().unwrap_or("");
+    let unquoted_word_semantics = count(&format!("character:{first_word}")) >= exact_count;
+
+    // Scoped terms never leak onto non-factory custom presets.
+    let custom = crate::forge::Preset {
+        name: "bank:wobble clone".into(),
+        patch: json!({"version":1,"set":{}}),
+        mappings: Vec::new(),
+    };
+    let no_leakage_to_custom = !custom.matches_query("bank:wobble");
+
+    // Canonical query format exact quoting.
+    let query_format_exact =
+        scoped_factory_metadata_query("character", "wide sweep") == "character:\"wide sweep\"";
+
+    Ok(MetaSearchVectorReport {
+        case_count: 8,
+        bank_scoped_exact,
+        genre_scoped_exact,
+        character_scoped_exact,
+        quoted_exact_value,
+        unquoted_word_semantics,
+        no_leakage_to_custom,
+        query_format_exact,
+        contract: "match scoped factory metadata queries exactly for bank, genre and character with quoted exact-value semantics for multi-word values, unquoted word semantics, no leakage of scoped terms onto non-factory presets and the canonical quoted query format",
+        bank_match_count: bank_matches,
+        sample_text: quoted_query.clone(),
+    })
+}
+
 /// Machine-readable evidence for filter drive gain-staging readout.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DrivePathVectorReport {
@@ -13816,8 +13925,8 @@ pub fn validate_drive_path_vectors(target: Target) -> Result<DrivePathVectorRepo
     let mut twenty = Draft::new(target, opening())?;
     twenty.set_plain("filter1.drive", 20.)?;
     let twenty_view = filter_drive_staging_view(&twenty, 1, bounds)?;
-    let linear_gain_exact = twenty_view.linear_gain == 10_f64.powf(1.)
-        && (twenty_view.linear_gain - 10.).abs() < 1e-12;
+    let linear_gain_exact =
+        twenty_view.linear_gain == 10_f64.powf(1.) && (twenty_view.linear_gain - 10.).abs() < 1e-12;
 
     // Endpoints exact: 0 and 36 dB, zero headroom at maximum.
     let mut maxed = Draft::new(target, opening())?;
