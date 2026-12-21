@@ -7665,6 +7665,417 @@ fn validate_lfo_sync_ratio_vectors(target: Target) -> Result<LfoSyncRatioVectorE
     Ok(evidence)
 }
 
+/// One exact synchronized-phase-pair vector. The serializable view fields are
+/// flattened so hosts can compare exact rational phase and boundary evidence
+/// without reparsing accessibility text.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncPhasePairVectorCase {
+    pub id: &'static str,
+    pub project_tick: i64,
+    pub bpm: Option<f64>,
+    pub state: Option<super::lfo::LfoSyncPhasePairState>,
+    pub negative_pickup: Option<bool>,
+    pub division_a: Option<String>,
+    pub division_b: Option<String>,
+    pub fine_a: Option<f64>,
+    pub fine_b: Option<f64>,
+    pub fine_disclosed: Option<bool>,
+    pub effective_period_ticks_a: Option<String>,
+    pub effective_period_ticks_b: Option<String>,
+    pub phase_ticks_a: Option<String>,
+    pub phase_ticks_b: Option<String>,
+    pub phase_fraction_a: Option<String>,
+    pub phase_fraction_b: Option<String>,
+    pub common_cycle_ticks: Option<String>,
+    pub distance_ticks: Option<String>,
+    pub distance_beats: Option<String>,
+    pub at_boundary: Option<bool>,
+    pub tempo_supplied: Option<bool>,
+    pub text: Option<String>,
+    pub state_reason: Option<String>,
+    pub accessibility_text: Option<String>,
+    pub error: Option<String>,
+    pub view_nonmutating: bool,
+}
+
+impl LfoSyncPhasePairVectorCase {
+    fn from_view(
+        id: &'static str,
+        bpm: Option<f64>,
+        view: super::lfo::LfoSyncPhasePairView,
+        view_nonmutating: bool,
+    ) -> Self {
+        Self {
+            id,
+            project_tick: view.project_tick,
+            bpm,
+            state: Some(view.state),
+            negative_pickup: Some(view.negative_pickup),
+            division_a: view.division_a,
+            division_b: view.division_b,
+            fine_a: view.fine_a,
+            fine_b: view.fine_b,
+            fine_disclosed: Some(view.fine_disclosed),
+            effective_period_ticks_a: view.effective_period_ticks_a,
+            effective_period_ticks_b: view.effective_period_ticks_b,
+            phase_ticks_a: view.phase_ticks_a,
+            phase_ticks_b: view.phase_ticks_b,
+            phase_fraction_a: view.phase_fraction_a,
+            phase_fraction_b: view.phase_fraction_b,
+            common_cycle_ticks: view.common_cycle_ticks,
+            distance_ticks: view.distance_ticks,
+            distance_beats: view.distance_beats,
+            at_boundary: view.at_boundary,
+            tempo_supplied: Some(view.tempo_supplied),
+            text: Some(view.text),
+            state_reason: view.state_reason,
+            accessibility_text: Some(view.accessibility_text),
+            error: None,
+            view_nonmutating,
+        }
+    }
+
+    fn rejected(id: &'static str, project_tick: i64, bpm: Option<f64>, error: String) -> Self {
+        Self {
+            id,
+            project_tick,
+            bpm,
+            state: None,
+            negative_pickup: None,
+            division_a: None,
+            division_b: None,
+            fine_a: None,
+            fine_b: None,
+            fine_disclosed: None,
+            effective_period_ticks_a: None,
+            effective_period_ticks_b: None,
+            phase_ticks_a: None,
+            phase_ticks_b: None,
+            phase_fraction_a: None,
+            phase_fraction_b: None,
+            common_cycle_ticks: None,
+            distance_ticks: None,
+            distance_beats: None,
+            at_boundary: None,
+            tempo_supplied: None,
+            text: None,
+            state_reason: None,
+            accessibility_text: None,
+            error: Some(error),
+            view_nonmutating: true,
+        }
+    }
+}
+
+/// Machine-readable evidence for exact synchronized-LFO transport phase pairs.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncPhasePairVectorEvidence {
+    pub case_count: usize,
+    pub cases_exact: bool,
+    pub phase_fractions_exact: bool,
+    pub boundary_alignment_exact: bool,
+    pub negative_pickup_exact: bool,
+    pub long_timeline_exact: bool,
+    pub fine_disclosure_exact: bool,
+    pub free_and_pattern_not_applicable: bool,
+    pub unavailable_tempo_remains_tempo_independent: bool,
+    pub invalid_inputs_rejected: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub cases: Vec<LfoSyncPhasePairVectorCase>,
+}
+
+fn lfo_sync_phase_pair_case(
+    target: Target,
+    id: &'static str,
+    division_a: &'static str,
+    division_b: &'static str,
+    fine_a: Option<f64>,
+    project_tick: i64,
+    bpm: Option<f64>,
+    mode: &'static str,
+) -> Result<LfoSyncPhasePairVectorCase, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    match mode {
+        "fixed" => {
+            draft.set("lfo1.sync", json!(division_a))?;
+            draft.set("lfo2.sync", json!(division_b))?;
+        }
+        "free-first" => {
+            draft.set("lfo1.sync", json!("free"))?;
+            draft.set("lfo2.sync", json!(division_b))?;
+        }
+        "pattern-first" => {
+            draft.set("lfo1.sync", json!(division_a))?;
+            draft.set("lfo2.sync", json!(division_b))?;
+            draft.pattern(
+                "lfo1.pattern",
+                Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":division_a}]})),
+            )?;
+        }
+        _ => {
+            return Err(format!(
+                "unknown synchronized phase pair vector mode {mode}"
+            ));
+        }
+    }
+    if let Some(fine) = fine_a {
+        draft.set_plain("lfo1.fine", fine)?;
+    }
+    let before = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    match super::lfo::lfo_sync_phase_pair_view(
+        &draft,
+        1,
+        2,
+        project_tick,
+        bpm,
+        super::control::LogicalRect::new(0., 0., 300., 18.),
+    ) {
+        Ok(view) => {
+            let nonmutating = draft.patch() == &before && draft.edit_revision() == before_revision;
+            Ok(LfoSyncPhasePairVectorCase::from_view(
+                id,
+                bpm,
+                view,
+                nonmutating,
+            ))
+        }
+        Err(error) => {
+            let nonmutating = draft.patch() == &before && draft.edit_revision() == before_revision;
+            let mut case = LfoSyncPhasePairVectorCase::rejected(id, project_tick, bpm, error);
+            case.view_nonmutating = nonmutating;
+            Ok(case)
+        }
+    }
+}
+
+fn validate_lfo_sync_phase_pair_vectors(
+    target: Target,
+) -> Result<LfoSyncPhasePairVectorEvidence, String> {
+    let fixed = |id, project_tick, bpm| {
+        lfo_sync_phase_pair_case(target, id, "1/4", "1/8", None, project_tick, bpm, "fixed")
+    };
+    let mut cases = vec![
+        fixed("quarter-eighth-mid", 240, Some(120.))?,
+        fixed("negative-pickup", -240, Some(120.))?,
+        fixed("aligned-at-origin", 0, Some(120.))?,
+        fixed("aligned-at-common-cycle", 960, Some(120.))?,
+        fixed("long-timeline", 4_000_000_000_000, Some(120.))?,
+        lfo_sync_phase_pair_case(
+            target,
+            "fine-disclosure",
+            "1/4",
+            "1/8",
+            Some(1.5),
+            240,
+            Some(120.),
+            "fixed",
+        )?,
+        lfo_sync_phase_pair_case(
+            target,
+            "fine-binary-exact",
+            "1/4",
+            "1/8",
+            Some(1.1),
+            240,
+            Some(120.),
+            "fixed",
+        )?,
+        fixed("tempo-unavailable", 240, None)?,
+        lfo_sync_phase_pair_case(
+            target,
+            "free-first-not-applicable",
+            "1/4",
+            "1/8",
+            None,
+            240,
+            Some(120.),
+            "free-first",
+        )?,
+        lfo_sync_phase_pair_case(
+            target,
+            "rate-pattern-not-applicable",
+            "1/4",
+            "1/8",
+            None,
+            240,
+            Some(120.),
+            "pattern-first",
+        )?,
+        fixed("invalid-tempo-rejected", 240, Some(19.))?,
+    ];
+    cases.push({
+        let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+        draft.set("lfo1.sync", json!("1/4"))?;
+        draft.set("lfo2.sync", json!("1/8"))?;
+        match super::lfo::lfo_sync_phase_pair_view(
+            &draft,
+            1,
+            1,
+            240,
+            Some(120.),
+            super::control::LogicalRect::new(0., 0., 300., 18.),
+        ) {
+            Ok(view) => {
+                LfoSyncPhasePairVectorCase::from_view("same-lfo-rejected", Some(120.), view, true)
+            }
+            Err(error) => {
+                LfoSyncPhasePairVectorCase::rejected("same-lfo-rejected", 240, Some(120.), error)
+            }
+        }
+    });
+    let expected_ids = [
+        "quarter-eighth-mid",
+        "negative-pickup",
+        "aligned-at-origin",
+        "aligned-at-common-cycle",
+        "long-timeline",
+        "fine-disclosure",
+        "fine-binary-exact",
+        "tempo-unavailable",
+        "free-first-not-applicable",
+        "rate-pattern-not-applicable",
+        "invalid-tempo-rejected",
+        "same-lfo-rejected",
+    ];
+    let cases_exact = cases.len() == expected_ids.len()
+        && cases
+            .iter()
+            .zip(expected_ids)
+            .all(|(case, expected)| case.id == expected);
+    let case = |id: &str| {
+        cases
+            .iter()
+            .find(|case| case.id == id)
+            .ok_or_else(|| format!("missing synchronized phase pair vector case {id}"))
+    };
+    let base = case("quarter-eighth-mid")?;
+    let negative = case("negative-pickup")?;
+    let origin = case("aligned-at-origin")?;
+    let common_case = case("aligned-at-common-cycle")?;
+    let long = case("long-timeline")?;
+    let fine = case("fine-disclosure")?;
+    let binary = case("fine-binary-exact")?;
+    let no_tempo = case("tempo-unavailable")?;
+    let phase_fractions_exact = base.state == Some(super::lfo::LfoSyncPhasePairState::Available)
+        && base.phase_fraction_a.as_deref() == Some("1/4")
+        && base.phase_fraction_b.as_deref() == Some("1/2")
+        && base.phase_ticks_a.as_deref() == Some("240")
+        && base.phase_ticks_b.as_deref() == Some("240")
+        && base.effective_period_ticks_a.as_deref() == Some("960")
+        && base.effective_period_ticks_b.as_deref() == Some("480")
+        && base.distance_ticks.as_deref() == Some("720")
+        && base.distance_beats.as_deref() == Some("3/4")
+        && base.at_boundary == Some(false)
+        && base.common_cycle_ticks.as_deref() == Some("960");
+    let negative_pickup_exact = negative.negative_pickup == Some(true)
+        && negative.phase_fraction_a.as_deref() == Some("3/4")
+        && negative.phase_fraction_b.as_deref() == Some("1/2")
+        && negative.phase_ticks_a.as_deref() == Some("720")
+        && negative.distance_ticks.as_deref() == Some("240")
+        && negative.distance_beats.as_deref() == Some("1/4")
+        && negative
+            .accessibility_text
+            .as_deref()
+            .is_some_and(|text| text.contains("pickup position"));
+    let boundary_alignment_exact = origin.phase_fraction_a.as_deref() == Some("0")
+        && origin.phase_fraction_b.as_deref() == Some("0")
+        && origin.distance_ticks.as_deref() == Some("0")
+        && origin.at_boundary == Some(true)
+        && origin
+            .accessibility_text
+            .as_deref()
+            .is_some_and(|text| text.contains("exactly aligned"))
+        && common_case.phase_fraction_a.as_deref() == Some("0")
+        && common_case.at_boundary == Some(true);
+    let long_timeline_exact = long.project_tick == 4_000_000_000_000
+        && long.phase_fraction_a.as_deref() == Some("2/3")
+        && long.phase_fraction_b.as_deref() == Some("1/3")
+        && long.phase_ticks_a.as_deref() == Some("640")
+        && long.phase_ticks_b.as_deref() == Some("160")
+        && long.distance_ticks.as_deref() == Some("320")
+        && long.distance_beats.as_deref() == Some("1/3");
+    // Canonical scalar wires are normalized, so a musician-entered fine of
+    // exactly 1.5 round-trips to 1.5000000000000002 in the actual patch
+    // state; the exact arithmetic below is pinned against that honest wire
+    // value rather than the intended decimal.
+    let fine_disclosure_exact = fine.fine_disclosed == Some(true)
+        && fine.effective_period_ticks_a.as_deref() == Some("864691128455135232/1351079888211149")
+        && fine.phase_fraction_a.as_deref() == Some("6755399441055745/18014398509481984")
+        && fine.phase_ticks_a.as_deref() == Some("240")
+        && fine.common_cycle_ticks.as_deref() == Some("4323455642275676160")
+        && fine.distance_ticks.as_deref() == Some("4323455642275675920")
+        && fine.distance_beats.as_deref() == Some("18014398509481983/4")
+        && fine
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("fine ×1.50"))
+        && fine
+            .accessibility_text
+            .as_deref()
+            .is_some_and(|text| text.contains("fine multiplier 1.50"))
+        && binary.fine_disclosed == Some(true)
+        && binary.effective_period_ticks_a.as_deref() == Some("720575940379279360/825659931684591")
+        && binary.phase_fraction_a.as_deref() == Some("2476979795053773/9007199254740992")
+        && binary.phase_ticks_a.as_deref() == Some("240")
+        && binary.common_cycle_ticks.as_deref() == Some("2161727821137838080")
+        && binary.distance_ticks.as_deref() == Some("2161727821137837840")
+        && case("quarter-eighth-mid")?.fine_disclosed == Some(false);
+    let free_and_pattern_not_applicable = case("free-first-not-applicable")?.state
+        == Some(super::lfo::LfoSyncPhasePairState::NotApplicable)
+        && case("free-first-not-applicable")?
+            .state_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("free-running"))
+        && case("rate-pattern-not-applicable")?.state
+            == Some(super::lfo::LfoSyncPhasePairState::NotApplicable)
+        && case("rate-pattern-not-applicable")?
+            .state_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("rate pattern"));
+    let unavailable_tempo_remains_tempo_independent = no_tempo.state
+        == Some(super::lfo::LfoSyncPhasePairState::Available)
+        && no_tempo.tempo_supplied == Some(false)
+        && no_tempo.phase_fraction_a.as_deref() == Some("1/4");
+    let invalid_inputs_rejected = case("invalid-tempo-rejected")?
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("tempo"))
+        && case("same-lfo-rejected")?
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("distinct"));
+    let views_nonmutating = cases.iter().all(|case| case.view_nonmutating);
+    let accessibility_explicit = cases
+        .iter()
+        .filter(|case| case.state == Some(super::lfo::LfoSyncPhasePairState::Available))
+        .all(|case| {
+            case.accessibility_text.as_deref().is_some_and(|text| {
+                text.contains("read-only")
+                    && text
+                        .contains("per-note phase performance parameters are not transport state")
+            })
+        });
+    Ok(LfoSyncPhasePairVectorEvidence {
+        case_count: cases.len(),
+        cases_exact,
+        phase_fractions_exact,
+        boundary_alignment_exact,
+        negative_pickup_exact,
+        long_timeline_exact,
+        fine_disclosure_exact,
+        free_and_pattern_not_applicable,
+        unavailable_tempo_remains_tempo_independent,
+        invalid_inputs_rejected,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "synchronized pair phases are exact effective-cycle fractions at one project tick derived from the shared transport grid origin with Euclidean wrapping for negative pickup positions, include canonical fine through exact binary rational arithmetic with explicit multiplier disclosure, report the inclusive exact distance to the next simultaneous cycle boundary (zero when aligned), remain tempo independent, exclude per-note phase performance parameters, make free-running and rate-pattern-owned LFOs explicitly not applicable, and never mutate the patch",
+        cases,
+    })
+}
+
 /// One exact synchronized-division-fit vector. The full serializable view is
 /// retained so consumers can compare canonical wires, exact rational fields,
 /// concise text and accessibility text without reconstructing them.
@@ -9115,6 +9526,7 @@ pub struct LfoSectionVectorReport {
     pub rate_increments: LfoRateIncrementVectorEvidence,
     pub sync_to_free: LfoSyncToFreeVectorEvidence,
     pub sync_ratio: LfoSyncRatioVectorEvidence,
+    pub sync_phase_pair: LfoSyncPhasePairVectorEvidence,
     pub sync_fit: LfoSyncFitVectorEvidence,
     pub sync_fit_pair: LfoSyncFitPairVectorEvidence,
     pub sync_span_pair: LfoSyncSpanPairVectorEvidence,
@@ -9223,6 +9635,7 @@ pub struct LfoSectionVectorReport {
     pub increment_contract: &'static str,
     pub sync_to_free_contract: &'static str,
     pub sync_ratio_contract: &'static str,
+    pub sync_phase_pair_contract: &'static str,
     pub sync_fit_contract: &'static str,
     pub sync_fit_pair_contract: &'static str,
 }
@@ -11589,6 +12002,8 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
 
     let sync_to_free = validate_lfo_sync_to_free_vectors(target)?;
     let sync_ratio = validate_lfo_sync_ratio_vectors(target)?;
+    let sync_phase_pair = validate_lfo_sync_phase_pair_vectors(target)?;
+    let sync_phase_pair_contract_text = sync_phase_pair.contract;
     let sync_fit = validate_lfo_sync_fit_vectors(target)?;
     let sync_fit_pair = validate_lfo_sync_fit_pair_vectors(target)?;
     let sync_span_pair = validate_lfo_sync_span_pair_vectors(target)?;
@@ -11615,6 +12030,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         rate_increments,
         sync_to_free,
         sync_ratio,
+        sync_phase_pair,
         sync_fit,
         sync_fit_pair,
         sync_span_pair,
@@ -11723,6 +12139,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         increment_contract: "tap increments edit the effective coarse rate (free Hz or musical division) or canonical fine multiplier through exact target wires; synchronized divisions are ordered slowest-to-fastest by exact 960-PPQ audible duration across straight, dotted and triplet choices, equal durations deterministically retain canonical descriptor order, host tempo loss removes only seconds/Hz conversion while preserving order and targets, disabled candidates are skipped, bounds never wrap, target wires mutate only on explicit host activation, and the opposite tap exposes the original wire when no unrelated edit intervenes",
         sync_to_free_contract: "synchronized-to-free conversion is a captured nonmutating preview using the division base rate at the exact host tempo while canonical fine remains unchanged; missing or invalid tempo, tempo change, stale synchronized state, active rate ownership and free-rate range overflow reject before writing, successful explicit activation writes sync=free plus the paired rate atomically in one draft revision, and every rejection remains synchronized and patch-identical",
         sync_ratio_contract: "synchronized pair ratios are exact effective-period ratios ordered first LFO to second LFO, include canonical fine through exact binary rational arithmetic, expose reduced ratios plus first shared cycles in ticks and beats, remain tempo independent when host tempo is unavailable, make free-running and rate-pattern-owned LFOs explicitly not applicable, and never mutate the patch",
+        sync_phase_pair_contract: sync_phase_pair_contract_text,
         sync_fit_contract: "synchronized division fitting derives exact canonical 960-PPQ periods for a positive requested cycle count in a positive rational beat span, returns exact matches or explicit no-match with nearest shorter/faster and longer/slower adjacent divisions and exact resulting cycle counts, exposes canonical wires only for later explicit activation, and never applies either alternative or mutates the patch",
         sync_fit_pair_contract: "paired synchronized fitting composes exact canonical base division fits for two distinct LFOs over one shared rational beat span, reports the least-common-tick shortest common repeat, refuses partial activation when either side lacks an exact fit, rejects active rate-pattern ownership and rechecks captured sync/origin/global/fine/rate-pattern state before commit while allowing unrelated edits, validates the complete paired target before writing both divisions in one draft revision while leaving fine unchanged, and leaves every refusal nonmutating",
     })
