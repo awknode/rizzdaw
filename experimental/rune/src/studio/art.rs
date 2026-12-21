@@ -142,6 +142,7 @@ pub(crate) struct SplitRead {
     right_offset: i64,
     windows: Option<[rizzdaw_rune::controller::AudioWindow; 2]>,
     aligned: [Option<AlignedCut>; 2],
+    common: Option<AlignedCut>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,35 +180,59 @@ impl SplitRead {
                 ctl.audio_clip_frames(c),
             )
         };
-        let aligned = match windows {
-            Some([left, right]) if left.splice_delta(right).is_some_and(|n| n != 0) => ctl
-                .aligned_split_ticks(s.selected()?, s.position)
-                .map(|tick| {
-                    let tick = tick?;
-                    let (a, b) = ctl.preview_split(clip, tick).ok()?;
-                    let first = ctl.audio_window(&a)?;
-                    let second = ctl.audio_window(&b)?;
-                    if first.splice_delta(second) != Some(0) {
-                        return None;
-                    }
-                    Some(AlignedCut {
-                        tick,
-                        fade_in: span(&a, FadeEdge::In, a.fade_in().get()),
-                        fade_out: span(&b, FadeEdge::Out, b.fade_out().get()),
-                    })
-                }),
-            _ => [None; 2],
+        let left_in = span(&l, FadeEdge::In, l.fade_in().get());
+        let right_out = span(&r, FadeEdge::Out, r.fade_out().get());
+        let check = |tick| {
+            if tick == s.position {
+                return Some(AlignedCut {
+                    tick,
+                    fade_in: left_in,
+                    fade_out: right_out,
+                });
+            }
+            let (a, b) = ctl.preview_split(clip, tick).ok()?;
+            let first = ctl.audio_window(&a)?;
+            let second = ctl.audio_window(&b)?;
+            if first.splice_delta(second) != Some(0) {
+                return None;
+            }
+            Some(AlignedCut {
+                tick,
+                fade_in: span(&a, FadeEdge::In, a.fade_in().get()),
+                fade_out: span(&b, FadeEdge::Out, b.fade_out().get()),
+            })
+        };
+        let (aligned, common) = match windows.and_then(|[a, b]| a.splice_delta(b)) {
+            Some(delta) => {
+                let [before, after, shared] = ctl.split_candidates(s.selected()?, s.position);
+                let aligned = if delta == 0 {
+                    [None; 2]
+                } else {
+                    [before, after].map(|at| at.and_then(check))
+                };
+                let common = shared.and_then(|tick| {
+                    aligned
+                        .iter()
+                        .flatten()
+                        .find(|c| c.tick == tick)
+                        .copied()
+                        .or_else(|| check(tick))
+                });
+                (aligned, common)
+            }
+            None => ([None; 2], None),
         };
         Some(Self {
             clip,
             revision: ctl.document_revision(),
             at: s.position,
             rate,
-            left_in: span(&l, FadeEdge::In, l.fade_in().get()),
-            right_out: span(&r, FadeEdge::Out, r.fade_out().get()),
+            left_in,
+            right_out,
             right_offset: r.source_offset().get(),
             windows,
             aligned,
+            common,
         })
     }
 
@@ -221,8 +246,13 @@ impl SplitRead {
             Some(n) => format!("repeat {}f", n.unsigned_abs()),
             None => "silence at cut".to_owned(),
         };
+        let rates = match self.common {
+            Some(cut) if cut.tick == self.at => "\n44.1 / 48 / 96 kHz aligned",
+            None if left.splice_delta(right).is_some() => "\nNo common cut within one beat",
+            _ => "",
+        };
         format!(
-            "Split · {seam} · {} Hz\nLeft {}f + {} silent · in {}f\nRight {}f + {} silent · out {}f",
+            "Split · {seam} · {} Hz\nLeft {}f + {} silent · in {}f\nRight {}f + {} silent · out {}f{rates}",
             self.rate,
             left.played,
             left.silent,
@@ -290,13 +320,22 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                 split,
             ];
             if let Some(p) = preview {
-                for (key, cut) in ["ctx-clip-split-before", "ctx-clip-split-after"]
-                    .into_iter()
-                    .zip(p.aligned)
-                {
+                let extra = p
+                    .common
+                    .filter(|cut| cut.tick != p.at && !p.aligned.contains(&Some(*cut)));
+                for (key, cut) in [
+                    ("ctx-clip-split-before", p.aligned[0]),
+                    ("ctx-clip-split-after", p.aligned[1]),
+                    ("ctx-clip-split-common", extra),
+                ] {
                     if let Some(cut) = cut {
+                        let rates = if Some(cut) == p.common {
+                            "\n44.1 / 48 / 96 kHz aligned"
+                        } else {
+                            ""
+                        };
                         let label = format!(
-                            "Aligned split · {:+} ticks\nIn {}f · out {}f",
+                            "Aligned split · {:+} ticks\nIn {}f · out {}f{rates}",
                             cut.tick - p.at,
                             cut.fade_in,
                             cut.fade_out
@@ -462,13 +501,21 @@ fn arrangement_execute(s: &mut Studio, _tx: &mut rune::Tx, key: &str, target: &c
         "ctx-clip-copy" => s.apply_action("copy"),
         "ctx-clip-duplicate" => s.apply_action("duplicate"),
         "ctx-clip-delete" => s.apply_action("delete"),
-        "ctx-clip-split" | "ctx-clip-split-before" | "ctx-clip-split-after" => match target {
+        "ctx-clip-split"
+        | "ctx-clip-split-before"
+        | "ctx-clip-split-after"
+        | "ctx-clip-split-common" => match target {
             ctxmenu::Target::Clip(Some(p))
                 if p.current(s) && SplitRead::capture(s).as_ref() == Some(p) =>
             {
-                if key == "ctx-clip-split" {
-                    s.apply_action("split")
-                } else if let Some(cut) = p.aligned[usize::from(key == "ctx-clip-split-after")] {
+                let cut = match key {
+                    "ctx-clip-split" => return s.apply_action("split"),
+                    "ctx-clip-split-common" => p
+                        .common
+                        .filter(|cut| cut.tick != p.at && !p.aligned.contains(&Some(*cut))),
+                    _ => p.aligned[usize::from(key == "ctx-clip-split-after")],
+                };
+                if let Some(cut) = cut {
                     s.split_at(cut.tick)
                 } else {
                     s.notice = "No aligned split within one beat".into();
@@ -3988,6 +4035,49 @@ mod tests {
     }
 
     #[test]
+    fn split_read_offers_a_common_cut_when_only_the_active_rate_aligns() -> anyhow::Result<()> {
+        use rizz_core::edit::TrimEdge;
+        let mut rt = inspector_runtime()?;
+        rt.state.select_clip(0, 0);
+        let clip = rt.state.selected().unwrap().id();
+        assert_eq!(rt.state.song.ctl.render_rate(), 48_000);
+        rt.state.song.ctl.trim_clip(clip, TrimEdge::End, -7663)?;
+        rt.state.song.ctl.move_clip(clip, 16)?;
+        rt.state.position = 17;
+        rt.frame(0.016);
+        // 48 kHz is exact. At 44.1 kHz [16,17) spans 22 frames but the
+        // 25-frame native shift rounds to 23. Tick 33 would be a match,
+        // but it is still the exclusive end of this shortened clip.
+        let short = SplitRead::capture(&rt.state).unwrap();
+        assert!(short.label().contains("No common cut"));
+        assert!(short.common.is_none());
+        rt.state.song.ctl.trim_clip(clip, TrimEdge::End, 1)?;
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let p = SplitRead::capture(&rt.state).unwrap();
+        assert_eq!(p.aligned, [None; 2]);
+        assert_eq!(p.common.unwrap().tick, 33);
+        rt.update(|s, tx| {
+            arrangement_execute(
+                s,
+                tx,
+                "ctx-clip-split-common",
+                &ctxmenu::Target::Clip(Some(p.clone())),
+            )
+        });
+        let right = rt.state.selected().unwrap();
+        assert_eq!(
+            (right.start().get(), right.source_offset().get()),
+            (33, 425)
+        );
+        assert_eq!(rt.state.position, 17);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
     fn split_read_keeps_native_offset_and_refuses_an_undone_edit() -> anyhow::Result<()> {
         let mut rt = inspector_runtime()?;
         rt.state.select_clip(0, 0);
@@ -4005,6 +4095,7 @@ mod tests {
         assert_eq!(p.clip, clip);
         assert_eq!(p.windows.unwrap()[0].played, 12000);
         assert!(p.label().contains("aligned"));
+        assert!(p.label().contains("44.1 / 48 / 96 kHz aligned"));
         assert_eq!(p.aligned, [None; 2]);
         rt.update(|s, tx| {
             arrangement_execute(

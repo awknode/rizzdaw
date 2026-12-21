@@ -32,6 +32,33 @@ impl AudioWindow {
     }
 }
 
+// A split advances the native offset by a rounded *duration*, while the
+// arrangement rounds two absolute positions. The two clocks need not agree.
+struct SplitClock {
+    map: ConstantTempoMap,
+    origin: i64,
+    end: i64,
+    offset: i128,
+    frames: i128,
+}
+
+fn converted_offset(native_frame: i64, native_rate: u32, rate: u32) -> i128 {
+    let denominator = i128::from(native_rate);
+    (i128::from(native_frame) * i128::from(rate) + denominator / 2) / denominator
+}
+
+impl SplitClock {
+    fn aligned(&self, at: Ticks, right: i64, native_rate: u32) -> bool {
+        let boundary = self.map.ticks_to_samples(at).get();
+        if boundary <= self.origin || boundary >= self.end {
+            return false;
+        }
+        let played = boundary - self.origin;
+        let next = converted_offset(right, native_rate, self.map.sample_rate());
+        next < self.frames && next == self.offset + i128::from(played)
+    }
+}
+
 enum Change {
     Fades,
     Rename,
@@ -393,9 +420,7 @@ impl DocumentController {
         let pcm = self.audio.cache.get(clip.media(), rate)?;
         // schedule_clip rescales the native offset (half away), not the
         // remaining duration. The two differ at half-frame boundaries.
-        let native = i128::from(media.native_rate());
-        let offset =
-            (i128::from(clip.source_offset().get()) * i128::from(rate) + native / 2) / native;
+        let offset = converted_offset(clip.source_offset().get(), media.native_rate(), rate);
         let src = i64::try_from(offset).unwrap_or(i64::MAX);
         let frames = i64::try_from(pcm.frames()).unwrap_or(i64::MAX);
         let span =
@@ -408,42 +433,82 @@ impl DocumentController {
         })
     }
 
-    /// Nearest earlier/later tick with no skipped or repeated PCM, within
-    /// one beat. Search with integer clocks, not a cloned document per tick.
-    /// The editor verifies each proposal with the canonical split command.
-    pub fn aligned_split_ticks(&self, clip: &Clip, at: i64) -> [Option<i64>; 2] {
-        let Some(window) = self.audio_window(clip) else {
-            return [None; 2];
-        };
+    // Use the actual resident extent on the device. For the other clocks
+    // predict the converter's exact ceiled length without decoding audio.
+    fn split_clocks(&self, clip: &Clip) -> Option<(ConstantTempoMap, [SplitClock; 4])> {
         let doc = self.project();
-        let Some(media) = doc.media().get(&clip.media()) else {
-            return [None; 2];
-        };
-        let Ok(native) = ConstantTempoMap::new(doc.tempo(), media.native_rate()) else {
-            return [None; 2];
-        };
-        let map = self.audio.plan.time_map();
-        let origin = map.ticks_to_samples(clip.start()).get();
-        let denominator = i128::from(media.native_rate());
-        let aligned = |t: i64| {
-            let left = map.ticks_to_samples(Ticks(t)).get() - origin;
-            if left <= 0 || left >= window.played {
-                return false;
-            }
-            let shift = native.ticks_to_samples(Ticks(t - clip.start().get())).get();
-            let Some(offset) = clip.source_offset().get().checked_add(shift) else {
-                return false;
+        let media = doc.media().get(&clip.media())?;
+        let native = ConstantTempoMap::new(doc.tempo(), media.native_rate()).ok()?;
+        let rate = self.render_rate();
+        let pcm = self.audio.cache.get(clip.media(), rate)?;
+        let clock = |hz| {
+            let map = ConstantTempoMap::new(doc.tempo(), hz).ok()?;
+            let frames = if hz == rate {
+                i128::try_from(pcm.frames()).ok()?
+            } else {
+                let n = u128::from(media.length_frames()) * u128::from(hz);
+                i128::try_from(n.div_ceil(u128::from(media.native_rate()))).ok()?
             };
-            let right = (i128::from(offset) * i128::from(map.sample_rate()) + denominator / 2)
-                / denominator;
-            right == i128::from(window.offset) + i128::from(left)
+            Some(SplitClock {
+                map,
+                origin: map.ticks_to_samples(clip.start()).get(),
+                end: map.ticks_to_samples(clip.end()).get(),
+                offset: converted_offset(clip.source_offset().get(), media.native_rate(), hz),
+                frames,
+            })
         };
-        [-1, 1].map(|direction| {
-            (1..=rizz_core::PPQ)
-                .map_while(|d| at.checked_add(direction * d))
-                .take_while(|&t| t > clip.start().get() && t < clip.end().get())
-                .find(|&t| aligned(t))
-        })
+        Some((
+            native,
+            [clock(rate)?, clock(44_100)?, clock(48_000)?, clock(96_000)?],
+        ))
+    }
+
+    /// Nearest earlier/later device cuts and the closest cut shared by the
+    /// device and 44.1/48/96 kHz. Prefer earlier on a tie. The third result
+    /// may be the playhead itself; absence means no match within one beat.
+    pub fn split_candidates(&self, clip: &Clip, at: i64) -> [Option<i64>; 3] {
+        let mut found = [None; 3];
+        if at <= clip.start().get() || at >= clip.end().get() {
+            return found;
+        }
+        let Some((native, clocks)) = self.split_clocks(clip) else {
+            return found;
+        };
+        let span = (at - clip.start().get()).max(clip.end().get() - at);
+        for distance in 0..=rizz_core::PPQ.min(span - 1) {
+            for (side, delta) in [-distance, distance].into_iter().enumerate() {
+                if (distance == 0 && side == 1) || (found[side].is_some() && found[2].is_some()) {
+                    continue;
+                }
+                let Some(tick) = at.checked_add(delta) else {
+                    continue;
+                };
+                if tick <= clip.start().get() || tick >= clip.end().get() {
+                    continue;
+                }
+                let shift = native
+                    .ticks_to_samples(Ticks(tick - clip.start().get()))
+                    .get();
+                let Some(right) = clip.source_offset().get().checked_add(shift) else {
+                    continue;
+                };
+                let matches =
+                    |clock: &SplitClock| clock.aligned(Ticks(tick), right, native.sample_rate());
+                if !matches(&clocks[0]) {
+                    continue;
+                }
+                if distance != 0 {
+                    found[side].get_or_insert(tick);
+                }
+                if found[2].is_none() && clocks[1..].iter().all(matches) {
+                    found[2] = Some(tick);
+                }
+            }
+            if found.iter().all(Option::is_some) {
+                break;
+            }
+        }
+        found
     }
 
     /// Set both fade lengths in ticks and their shared shape.
@@ -719,12 +784,12 @@ mod tests {
         assert_eq!(window(&l).splice_delta(window(&r)), Some(-1));
         // Only tick 18 is aligned. Later cuts would repeat a frame;
         // an aligned offset beyond the file cannot be offered either.
-        assert_eq!(ctl.aligned_split_ticks(clip, 19), [Some(18), None]);
-        assert_eq!(ctl.aligned_split_ticks(clip, 33), [Some(18), None]);
-        assert_eq!(ctl.aligned_split_ticks(&shifted(192000)?, 19), [None; 2]);
+        assert_eq!(ctl.split_candidates(clip, 19), [Some(18), None, Some(18)]);
+        assert_eq!(ctl.split_candidates(clip, 33), [Some(18), None, Some(18)]);
+        assert_eq!(ctl.split_candidates(&shifted(192000)?, 19), [None; 3]);
         assert_eq!(
-            ctl.aligned_split_ticks(&shifted(0)?, 19),
-            [Some(18), Some(20)]
+            ctl.split_candidates(&shifted(0)?, 19),
+            [Some(18), Some(20), Some(19)]
         );
         let (l, r) = ctl.preview_split(clip.id(), 18)?;
         assert_eq!(window(&l).splice_delta(window(&r)), Some(0));
