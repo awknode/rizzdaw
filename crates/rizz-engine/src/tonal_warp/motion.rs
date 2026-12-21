@@ -185,6 +185,10 @@ fn moving_pitch_hop_cost() {
                     "{motion:?} target={target} hop={hop} (rms,p95)_Hz={errors:?} leakage_dB={leak} ideal_dB={floor} width_delta_dB={width_error}"
                 );
             }
+            // Paired measurement order is deliberate: each repetition times both
+            // hop sizes in alternating sequence and indexes `times[j][i]`; the
+            // loop is over repetitions, not over the data being indexed.
+            #[allow(clippy::needless_range_loop)]
             for i in 0..10 {
                 for j in [i % 2, 1 - i % 2] {
                     let start = Instant::now();
