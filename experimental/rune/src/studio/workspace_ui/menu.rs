@@ -42,6 +42,11 @@ fn item_row<S: Host + 'static>(
         .gap(S2)
         .radius(4.0)
         .fill(if hot { t.raised } else { t.panel })
+        // High-contrast focus truth: the raised/panel fill difference is
+        // measured at ~1.01:1 in some directions — effectively invisible.
+        // The keyboard cursor therefore carries an accent border (cold
+        // rows keep a panel-colored border so geometry never shifts).
+        .border(1.0, if hot { t.accent } else { t.panel })
         .child(
             text(item.label.clone()).font(LABEL).color(if item.enabled {
                 t.text
