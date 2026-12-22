@@ -1955,6 +1955,9 @@ fn rw6_readouts_wrap_without_truncation_at_950() {
             max_gain_db: 12.0,
             min_q: 0.1,
             max_q: 10.0,
+            gain_capable: true,
+            min_freq_hz: None,
+            max_freq_hz: None,
         }
     }).collect();
     rt.state.eqs[0].bands.extend(extra);
@@ -1972,4 +1975,109 @@ fn rw6_readouts_wrap_without_truncation_at_950() {
     for r in &rows {
         assert!(r[0] + r[2] <= 950.0 + 200.0, "readout within viewport: {r:?}");
     }
+}
+
+// ---------------------------------------------------------------------
+// UIW15: per-band capability + frequency bounds — honest locked handles.
+use crate::workspace_ui::eq::EqBand;
+
+fn hp_band() -> EqBand {
+    EqBand {
+        key: "eq:hp".into(),
+        label: "HP".into(),
+        freq_hz: 80.0,
+        gain_db: 0.0,
+        q: 0.71,
+        min_gain_db: -12.0,
+        max_gain_db: 12.0,
+        min_q: 0.1,
+        max_q: 10.0,
+        gain_capable: false, // high-pass: no gain parameter exists
+        min_freq_hz: Some(40.0),
+        max_freq_hz: Some(500.0), // top bound far below Nyquist
+    }
+}
+
+#[test]
+fn uiw15_gain_incapable_band_refuses_every_gain_path() {
+    use crate::workspace_ui::eq::{EqAction, EqParam, reduce as eq_reduce};
+    let mut rt = sized_runtime(1.0, EqSize::TARGET);
+    rt.state.eqs[0].bands.push(hp_band());
+    rt.frame(0.016);
+    let rev = rt.state.eqs[0].revision;
+    // Direct Set gain: refused entirely.
+    let intents = eq_reduce(&mut rt.state, EqAction::Set {
+        band: "eq:hp".into(), param: EqParam::Gain, value: 6.0, revision: rev,
+    });
+    assert!(intents.is_empty(), "gain write refused for HP band — no invented parameter");
+    // Freq and Q still work.
+    let intents = eq_reduce(&mut rt.state, EqAction::Set {
+        band: "eq:hp".into(), param: EqParam::Freq, value: 120.0, revision: rev,
+    });
+    assert!(!intents.is_empty(), "frequency remains editable");
+    let intents = eq_reduce(&mut rt.state, EqAction::Set {
+        band: "eq:hp".into(), param: EqParam::Q, value: 2.0, revision: rev,
+    });
+    assert!(!intents.is_empty(), "Q remains editable");
+}
+
+#[test]
+fn uiw15_per_band_freq_bounds_tighten_below_nyquist() {
+    use crate::workspace_ui::eq::{EqAction, EqParam, reduce as eq_reduce};
+    let mut rt = sized_runtime(1.0, EqSize::TARGET);
+    rt.state.eqs[0].bands.push(hp_band());
+    rt.frame(0.016);
+    let rev = rt.state.eqs[0].revision;
+    // Set beyond the band's own top bound clamps to 500 Hz, NOT Nyquist.
+    let intents = eq_reduce(&mut rt.state, EqAction::Set {
+        band: "eq:hp".into(), param: EqParam::Freq, value: 18000.0, revision: rev,
+    });
+    let hz = intents.iter().find_map(|i| match i {
+        crate::workspace_ui::eq::EqIntent::SetFreq { hz, .. } => Some(*hz),
+        _ => None,
+    }).expect("freq intent");
+    assert!((hz - 500.0).abs() < 0.01, "clamped to band bound 500, got {hz}");
+    // Below the band floor clamps to 40, not the model-wide 20.
+    let intents = eq_reduce(&mut rt.state, EqAction::Set {
+        band: "eq:hp".into(), param: EqParam::Freq, value: 25.0, revision: rev,
+    });
+    let hz = intents.iter().find_map(|i| match i {
+        crate::workspace_ui::eq::EqIntent::SetFreq { hz, .. } => Some(*hz),
+        _ => None,
+    }).expect("freq intent");
+    assert!((hz - 40.0).abs() < 0.01, "clamped to band floor 40, got {hz}");
+    // Unaffected bands keep the model-wide range.
+    let intents = eq_reduce(&mut rt.state, EqAction::Set {
+        band: "eq:low".into(), param: EqParam::Freq, value: 30.0, revision: rev,
+    });
+    let hz = intents.iter().find_map(|i| match i {
+        crate::workspace_ui::eq::EqIntent::SetFreq { hz, .. } => Some(*hz),
+        _ => None,
+    }).expect("freq intent");
+    assert!((hz - 30.0).abs() < 0.01, "model-wide range preserved for other bands: {hz}");
+}
+
+#[test]
+fn uiw15_drag_vertical_on_hp_band_emits_no_gain_write() {
+    use crate::workspace_ui::eq::{freq_to_x as f2x};
+    let mut rt = sized_runtime(1.0, EqSize::TARGET);
+    rt.state.eqs[0].bands.push(hp_band());
+    rt.frame(0.016);
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-eq-eq-surface")).unwrap().rect;
+    let (left, top, width) = (rect[0], rect[1], rect[2]);
+    let m = rt.state.eqs[0].clone();
+    // HP band renders pinned at 0 dB.
+    let bx = left + f2x(&m, 80.0) * width;
+    let by = top + 0.5 * EqSize::TARGET.height; // 0 dB line
+    rt.pointer_move(bx, by);
+    rt.pointer_down(bx, by);
+    rt.frame(0.016);
+    // Drag vertically a lot — gain must not move; there is nothing to move.
+    rt.pointer_move(bx, by - 60.0);
+    rt.frame(0.016);
+    rt.pointer_up(bx, by - 60.0);
+    rt.frame(0.016);
+    let gains = rt.state.log.iter().filter(|l| l.contains("SetGain")).count();
+    assert_eq!(gains, 0, "no gain write can ever emit for a gain-incapable band");
 }
