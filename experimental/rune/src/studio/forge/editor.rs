@@ -16,6 +16,8 @@ use std::sync::{Arc, Weak};
 
 #[path = "changes.rs"]
 mod changes;
+#[path = "comparison.rs"]
+mod comparison;
 #[path = "expressive.rs"]
 mod expressive;
 
@@ -68,6 +70,7 @@ pub(super) struct Editor {
     /// Loaded-patch inspection: explicit compare/restore actions over the
     /// shared machine. Session-local like the draft itself.
     pub(super) compare: rizz_vm::forge::compare::DraftCompare,
+    comparison: comparison::Session,
     changes: changes::Navigation,
     examples: expressive::State,
 }
@@ -176,6 +179,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         viz_grab: [0.; 2],
         audition: super::audition::Audition::new(s.song.doc(), target.track, slot_id, patch_json),
         compare: Default::default(),
+        comparison: Default::default(),
         changes: Default::default(),
         examples: Default::default(),
     });
@@ -553,7 +557,7 @@ pub(super) fn compare_restore(s: &mut Studio, target: Target, tx: &mut rune::Tx)
 /// through the session sync rather than through locks on this surface.
 fn compare_surface(
     view: &rizz_vm::forge::compare::DraftCompareView,
-    target: Target,
+    editor: &Editor,
     t: Tokens,
     w: f32,
     h: f32,
@@ -569,9 +573,7 @@ fn compare_surface(
         |_| {},
     )
     .help("Exit the loaded-patch inspection and return to the editable draft. No edits are lost.");
-    let restore = dock.button(restore, "forge-compare-restore", move |s, tx| {
-        compare_restore(s, target, tx);
-    });
+    let restore = comparison::bind(editor, dock, restore, true);
     let mut rows = col().gap(3.).child(
         row().center_y().gap(8.).child(restore).child(
             text(view.status_text.clone())
@@ -765,9 +767,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     .label(compare_label.clone())
     .help("Inspect the loaded patch against your draft edits: hear and read what changed. Restore never loses edits.");
     let compare_button = if compare_enabled {
-        dock.button(compare_button, "forge-compare", move |s, tx| {
-            compare_begin(s, target, tx);
-        })
+        comparison::bind(e, &dock, compare_button, false)
     } else {
         compare_button
     };
@@ -980,7 +980,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         })
     } else if comparing {
         if let Some(view) = &compare_view {
-            compare_surface(view, target, t, bw, bh, &dock)
+            compare_surface(view, e, t, bw, bh, &dock)
         } else {
             col().size(bw, bh)
         }
@@ -5762,6 +5762,24 @@ mod tests {
         rt.poll = Some(crate::poll);
         rt.frame(0.016);
         rt.frame(0.5);
+
+        // A queued press against an older draft may not audition the newer
+        // one, even when the musician has returned to exactly the same value.
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        let old = comparison::key(editor);
+        let revision = editor.draft.edit_revision();
+        rt.update(move |s, tx| {
+            edit(s, target, |d| {
+                d.set("filter1.drive", serde_json::json!(0.6))
+            });
+            edit(s, target, |d| {
+                d.set("filter1.drive", serde_json::json!(0.4))
+            });
+            comparison::activate(s, tx, &old, revision, false);
+            tx.instant();
+        });
+        rt.frame(0.016);
+        assert!(!rt.state.forge.editor.as_ref().unwrap().compare.comparing());
 
         // Explicit compare: the inspection surface appears and focus enters it.
         rt.click("forge-compare");
