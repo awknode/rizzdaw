@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 import linux_studio as p
+from studio_build_receipt import artifact
 
 
 class Archive(unittest.TestCase):
@@ -24,6 +25,24 @@ class Archive(unittest.TestCase):
         path.write_bytes(other)
         with self.assertRaisesRegex(ValueError, 'ELF64'):
             p.inspect_elf(path)
+
+    def test_cargo_receipt_requires_unique_successful_bin(self):
+        manifest = self.root / 'experimental/rune/Cargo.toml'
+        executable = self.root / 'redirected slot/release/studio'
+        record = dict(reason='compiler-artifact', target=dict(name='studio', kind=['bin']),
+                      manifest_path=str(manifest), profile=dict(test=False), executable=str(executable))
+        done = {'reason': 'build-finished', 'success': True}
+        foreign = dict(record, manifest_path=str(self.root / 'other/Cargo.toml'))
+        harness = dict(record, profile=dict(test=True))
+
+        def parse(*events):
+            return artifact(map(json.dumps, events), 'studio', manifest)
+
+        self.assertEqual(parse(foreign, harness, record, done), executable)
+        for events in [(record,), (record, dict(done, success=False)), (record, record, done),
+                       (foreign, harness, done), (dict(record, executable='relative/studio'), done)]:
+            with self.assertRaises(ValueError):
+                parse(*events)
 
     def test_demo_and_policy(self):
         for project, count in p.DEMOS.items():

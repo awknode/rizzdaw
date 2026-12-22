@@ -27,9 +27,10 @@ Stage under a new versioned directory. Check all previous URLs and hashes plus n
 
 ## Linux build and smoke
 
-Use an admitted RE slot and a clean source checkout at `0baab77ecffe394c8d6ac7697ab7958d112ef2d9`. Run `cargo build --locked --release --manifest-path experimental/rune/Cargo.toml --bin studio` and `cargo build --locked --release -p rizzdaw-cli --bin rizzdaw-cli` and capture the paths and digests from that build. The tooling checkout is separate. Use new notice and output directories:
+Use an admitted RE slot and a clean source checkout at `0baab77ecffe394c8d6ac7697ab7958d112ef2d9`. The tooling checkout is separate. In the slot, run the capture command once with a fresh private receipt directory **outside** the temporary Cargo target. It builds both release binaries and resolves their actual paths from successful Cargo artifact records. Existing verified receipts can be reused without rebuilding. Set `STUDIO` and `CLI` to the preserved files and copy the two SHA-256 values from `receipt.json`. Use new notice and output directories:
 
 ```sh
+python3 -B tools/studio_build_receipt.py --source "$SOURCE_092" --output "$RECEIPT"
 python3 -B tools/linux_studio.py notices --source "$SOURCE_092" --output "$NOTICES"
 python3 -B tools/linux_studio.py package --studio "$STUDIO" --cli "$CLI" --studio-sha256 "$STUDIO_SHA256" --cli-sha256 "$CLI_SHA256" --notices "$NOTICES" --output "$OUT"
 python3 -B tools/linux_studio.py smoke --output "$OUT" --sha256 "$ARCHIVE_SHA256" --gui --backends
