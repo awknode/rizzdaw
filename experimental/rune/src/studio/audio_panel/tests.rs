@@ -78,11 +78,92 @@ fn pointer_anchor_reverse_range_one_frame_fit_and_cancel() -> anyhow::Result<()>
     source.fit();
     assert_eq!(source.visible, full);
     let before = source.selection;
-    source.drag = Some(before);
-    source.move_head(full.end, true);
+    source.begin_drag(1, full.end, true);
     assert!(source.key(&Key::Escape, false));
     assert_eq!(source.selection, before);
     assert!(!sync(&mut s));
+    Ok(())
+}
+
+#[test]
+fn assisted_reverse_range_restores_after_interruption_and_never_collapses() -> anyhow::Result<()> {
+    let mut s = loaded()?;
+    let source = s.audio_panel.source.as_mut().unwrap();
+    let mut samples = vec![0.1; 512];
+    samples[100..400].fill(-0.1);
+    let pcm = Arc::new(DecodedBuffer::new(vec![samples], 48_000).unwrap());
+    source.pcm = Arc::downgrade(&pcm);
+    source.mapping.source = Span { start: 0, end: 512 };
+    source.visible = source.mapping.source;
+    let original = Selection {
+        anchor: 397,
+        head: 102,
+    };
+    source.selection = original;
+    source.toggle_crossings();
+    let adjusted = Selection {
+        anchor: 400,
+        head: 100,
+    };
+    assert_eq!(source.selection, adjusted);
+    let message = &source.assistance.as_ref().unwrap().message;
+    assert!(message.contains("−2 samples") && message.contains("+3 samples"));
+    source.begin_drag(10, 200, false);
+    interrupt(&mut s);
+    let source = s.audio_panel.source.as_mut().unwrap();
+    assert_eq!(source.selection, adjusted);
+    source.toggle_crossings();
+    assert_eq!(source.selection, original);
+    let short = Selection {
+        anchor: 99,
+        head: 101,
+    };
+    source.selection = short;
+    source.toggle_crossings();
+    assert_eq!(source.selection, short);
+    source.move_head(250, false);
+    assert!(source.assistance.is_none());
+    source.toggle_crossings();
+    assert_eq!(
+        source.selection,
+        Selection {
+            anchor: 250,
+            head: 250
+        }
+    );
+    assert!(
+        source
+            .assistance
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("no crossing")
+    );
+    Ok(())
+}
+
+#[test]
+fn interrupted_drag_preserves_zoom_and_rejects_late_up_even_during_next_drag() -> anyhow::Result<()>
+{
+    let mut s = loaded()?;
+    let source = s.audio_panel.source.as_mut().unwrap();
+    source.zoom(0.5, 0.5);
+    let view = source.visible;
+    source.move_head(view.at(0.8), false);
+    source.move_head(view.at(0.2), true);
+    let accepted = source.selection;
+    source.begin_drag(11, view.start, false);
+    assert!(source.continue_drag(11, view.end, Phase::Move, false));
+    interrupt(&mut s);
+    assert!(!sync(&mut s));
+    let source = s.audio_panel.source.as_mut().unwrap();
+    assert_eq!(source.visible, view);
+    assert_eq!(source.selection, accepted);
+    assert!(!source.continue_drag(11, view.end, Phase::Up, false));
+    source.begin_drag(12, view.start, false);
+    assert!(!source.continue_drag(11, view.end, Phase::Up, false));
+    assert!(source.continue_drag(12, view.start + 1, Phase::Up, false));
+    assert_eq!(source.selection.span().len(), 1);
     Ok(())
 }
 

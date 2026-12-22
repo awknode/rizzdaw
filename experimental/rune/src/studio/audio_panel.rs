@@ -9,6 +9,8 @@ use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER};
 use rune::{Cx, El, Key, Phase, canvas, el, text};
 use std::sync::{Arc, Weak};
 
+#[path = "audio_panel/crossing.rs"]
+mod crossing;
 #[path = "audio_panel/wave.rs"]
 mod wave;
 
@@ -114,6 +116,17 @@ impl Selection {
     }
 }
 
+#[derive(Clone)]
+struct Assistance {
+    original: Selection,
+    message: String,
+}
+
+struct Drag {
+    ticket: u32,
+    accepted: Selection,
+}
+
 struct Source {
     stamp: Stamp,
     mapping: Mapping,
@@ -121,10 +134,100 @@ struct Source {
     peaks: Weak<PeakPyramid>,
     visible: Span,
     selection: Selection,
-    drag: Option<Selection>,
+    drag: Option<Drag>,
+    assistance: Option<Assistance>,
 }
 
 impl Source {
+    // Explicit button action only. Neither view nor pointer motion searches PCM.
+    fn toggle_crossings(&mut self) {
+        if self.drag.is_some() {
+            return;
+        }
+        if let Some(previous) = self.assistance.take() {
+            self.selection = previous.original;
+            return;
+        }
+        let Some(pcm) = self.pcm.upgrade() else {
+            return;
+        };
+        let original = self.selection;
+        let range = original.span();
+        let clip = self.mapping.source;
+        let find = |frame| crossing::find(pcm.channels(), clip.start..clip.end, frame);
+        let distance = |from: usize, to: Option<usize>| match to {
+            None => "no crossing".to_owned(),
+            Some(to) if to < from => format!("−{} samples", from - to),
+            Some(to) => format!("+{} samples", to - from),
+        };
+        let left = find(range.start);
+        let start = left.unwrap_or(range.start);
+        let message = if range.len() == 0 {
+            self.selection = Selection {
+                anchor: start,
+                head: start,
+            };
+            format!("Cursor  {}", distance(range.start, left))
+        } else {
+            let right = find(range.end);
+            let end = right.unwrap_or(range.end);
+            if start >= end {
+                "No distinct crossings · range unchanged".to_owned()
+            } else {
+                self.selection = if original.anchor < original.head {
+                    Selection {
+                        anchor: start,
+                        head: end,
+                    }
+                } else {
+                    Selection {
+                        anchor: end,
+                        head: start,
+                    }
+                };
+                format!(
+                    "Start  {}   ·   End  {}",
+                    distance(range.start, left),
+                    distance(range.end, right)
+                )
+            }
+        };
+        self.assistance = Some(Assistance {
+            original,
+            message: format!("{message}   ·   Search ±{} samples", crossing::RADIUS),
+        });
+    }
+
+    fn cancel_drag(&mut self) {
+        if let Some(drag) = self.drag.take() {
+            self.selection = drag.accepted;
+        }
+    }
+
+    fn begin_drag(&mut self, ticket: u32, frame: usize, extend: bool) {
+        self.cancel_drag();
+        self.drag = Some(Drag {
+            ticket,
+            accepted: self.selection,
+        });
+        self.move_head(frame, extend);
+    }
+
+    fn continue_drag(&mut self, ticket: u32, frame: usize, phase: Phase, cancelled: bool) -> bool {
+        if self.drag.as_ref().is_none_or(|drag| drag.ticket != ticket) {
+            return false;
+        }
+        if cancelled {
+            self.cancel_drag();
+        } else {
+            if phase == Phase::Up {
+                self.drag = None;
+            }
+            self.move_head(frame, true);
+        }
+        true
+    }
+
     fn zoom(&mut self, fraction: f64, factor: f64) {
         if !factor.is_finite() || !fraction.is_finite() || self.drag.is_some() {
             return;
@@ -144,6 +247,9 @@ impl Source {
     }
 
     fn move_head(&mut self, frame: usize, extend: bool) {
+        if self.drag.is_none() {
+            self.assistance = None;
+        }
         let full = self.mapping.source;
         let head = frame.clamp(full.start, full.end);
         self.selection.head = head;
@@ -172,9 +278,10 @@ impl Source {
             }
             Key::Enter => self.fit(),
             Key::Escape => {
-                if let Some(previous) = self.drag.take() {
-                    self.selection = previous;
+                if self.drag.is_some() {
+                    self.cancel_drag();
                 } else {
+                    self.assistance = None;
                     self.selection.anchor = head;
                 }
             }
@@ -197,6 +304,14 @@ impl Source {
 pub(crate) struct State {
     source: Option<Source>,
     unavailable: Option<&'static str>,
+    ticket: u32,
+}
+
+/// Call before hiding or reparenting the panel. Keep accepted inspection state.
+pub(crate) fn interrupt(s: &mut Studio) {
+    if let Some(source) = &mut s.audio_panel.source {
+        source.cancel_drag();
+    }
 }
 
 const PATTERN: &str = "This clip contains a pattern. Select an audio clip to inspect its source.";
@@ -255,6 +370,7 @@ fn resolve(s: &Studio) -> Result<Source, &'static str> {
             head: offset,
         },
         drag: None,
+        assistance: None,
     })
 }
 
@@ -291,7 +407,11 @@ pub(crate) fn sync(s: &mut Studio) -> bool {
                     return false;
                 }
                 next.visible = old.visible;
-                next.selection = old.drag.unwrap_or(old.selection);
+                next.selection = old
+                    .drag
+                    .as_ref()
+                    .map_or(old.selection, |drag| drag.accepted);
+                next.assistance = old.assistance.clone();
             }
             state.source = Some(next);
             state.unavailable = None;
@@ -313,28 +433,21 @@ fn active(s: &mut Studio, expected: Stamp) -> Option<&mut Source> {
 fn controls(face: El, expected: Stamp, width: f32) -> El {
     face.focusable(true)
         .on_drag(move |s: &mut Studio, d: &mut rune::Drag, tx| {
+            if d.phase == Phase::Down {
+                // Gesture scratch survives reparenting. Use exactly representable
+                // integers so a late Up cannot finish a newer drag on this clip.
+                s.audio_panel.ticket = s.audio_panel.ticket % (1 << 24) + 1;
+                d.data = s.audio_panel.ticket as f32;
+            }
             let Some(source) = active(s, expected) else {
                 return;
             };
             let frame = source.visible.at(f64::from(d.x / width));
-            match d.phase {
-                Phase::Down => {
-                    source.drag = Some(source.selection);
-                    source.move_head(frame, d.press_mods().shift);
-                    tx.focus("audio-wave", false);
-                }
-                Phase::Move if source.drag.is_some() => source.move_head(frame, true),
-                Phase::Up => {
-                    let Some(previous) = source.drag.take() else {
-                        return;
-                    };
-                    if d.cancelled() {
-                        source.selection = previous;
-                    } else {
-                        source.move_head(frame, true);
-                    }
-                }
-                _ => return,
+            if d.phase == Phase::Down {
+                source.begin_drag(d.data as u32, frame, d.press_mods().shift);
+                tx.focus("audio-wave", false);
+            } else if !source.continue_drag(d.data as u32, frame, d.phase, d.cancelled()) {
+                return;
             }
             tx.instant();
         })
@@ -458,7 +571,13 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
     } else {
         format!("{start} → {}", musical(mapping.tick(selection.end)))
     };
-    let hint = "Drag selects · Wheel zooms · Shift+wheel pans · ←/→ one frame · Shift extends · ↑/↓ zoom · Enter fits";
+    let assistance = source.assistance.as_ref().filter(|_| source.drag.is_none());
+    let hint = assistance.map_or("Drag selects · Wheel zooms · Shift+wheel pans · ←/→ one frame · Shift extends · ↑/↓ zoom · Enter fits", |a| a.message.as_str());
+    let action = if assistance.is_some() {
+        "Restore"
+    } else {
+        "Zero cross"
+    };
     let wave = canvas(wave::paint(source, &pcm, &peaks, width, height, t))
         .key("audio-wave").role("group").label(format!("{} waveform. {range}. {location}. {hint}", clip.name()))
         .help("Source audio before gain and fades. Ranges exclude the ending frame. Escape cancels a drag or clears the range.")
@@ -468,7 +587,7 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
             text(format!("Audio   /   {}", clip.name()))
                 .font(LABEL)
                 .color(t.text)
-                .w((w - 386.).max(1.))
+                .w((w - 480.).max(1.))
                 .truncate_fade()
                 .absolute(14., 12.),
         )
@@ -479,8 +598,20 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
             ))
             .font(CAPTION)
             .color(t.secondary)
-            .absolute(w - 354., 12.),
+            .absolute(w - 448., 12.),
         )
+        .child(el().key("audio-zero").role("button").label(if assistance.is_some() {"Restore original endpoints"} else {"Find nearest zero crossings"})
+            .help(format!("Search ±{} native samples once. Both stereo channels must cross at the same boundary. Restore before changing the selection.", crossing::RADIUS))
+            .size(90., 26.).center().radius(4.).fill(t.raised).hover_border(t.accent)
+            .focusable(true).focus_ring(2., 1., t.accent)
+            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                if let Some(source) = active(s, expected) {
+                    source.toggle_crossings();
+                    tx.instant();
+                }
+            })
+            .child(text(action).font(LABEL).color(if assistance.is_some() { t.accent } else { t.text }))
+            .absolute(w - 240., 7.))
         .child(controls(wave, expected, width).absolute(38., 62.));
     for (i, (caption, key)) in [("Fit", "audio-fit"), ("−", "audio-out"), ("+", "audio-in")]
         .into_iter()
