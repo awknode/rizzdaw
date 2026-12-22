@@ -28,6 +28,7 @@ pub mod panel;
 #[path = "addflow.rs"]
 pub mod addflow;
 pub mod replace;
+pub mod grid;
 
 #[allow(unused_imports)] // integration surface: used by the host composition, not the harness
 pub use state::{

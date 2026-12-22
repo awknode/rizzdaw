@@ -27,6 +27,8 @@ pub struct Preview {
     /// Emitted batches as received — one entry per musician gesture.
     batches: Vec<Vec<Intent>>,
     direction: Direction,
+    grids: std::collections::HashMap<&'static str, manifold::grid::RangeGrid>,
+    grid_log: Vec<manifold::grid::Batch>,
 }
 
 impl Default for Preview {
@@ -45,12 +47,38 @@ impl Default for Preview {
                 peaks: manifold::state::generated_fixture_peaks(96, 48000),
             },
         );
+        // U11 fixture grids: decay/brightness ranges from the descriptor
+        // contract, seeded visibly as generated fixture content.
+        let mut grids = std::collections::HashMap::new();
+        let mut decay = manifold::grid::RangeGrid::new("decay", 7680, 0.1, 10.0);
+        decay.insert(480, 2.5).ok();
+        decay.insert(1920, 4.0).ok();
+        decay.selected = None;
+        let mut brightness = manifold::grid::RangeGrid::new("brightness", 7680, 0.0, 1.0);
+        brightness.insert(960, 0.72).ok();
+        brightness.selected = None;
+        grids.insert("decay", decay);
+        grids.insert("brightness", brightness);
         Self {
             manifold,
             log: Vec::new(),
             batches: Vec::new(),
             direction: Direction::Instrument,
+            grids,
+            grid_log: Vec::new(),
         }
+    }
+}
+
+impl manifold::grid::GridHost for Preview {
+    fn grid(&self, param: &str) -> Option<&manifold::grid::RangeGrid> {
+        self.grids.get(param)
+    }
+    fn grid_mut(&mut self, param: &str) -> Option<&mut manifold::grid::RangeGrid> {
+        self.grids.get_mut(param)
+    }
+    fn record_batch(&mut self, batch: manifold::grid::Batch) {
+        self.grid_log.push(batch);
     }
 }
 
@@ -99,6 +127,8 @@ fn view(s: &Preview, cx: &mut Cx<Preview>) -> El {
     root = root.child(panel::view(s, cx, t, compact).grow(1.0));
     root = root.child(addflow::view(s, cx, t));
     root = root.child(replace::view(s, cx, t));
+    root = root.child(manifold::grid::grid_view(s, cx, t, "decay"));
+    root = root.child(manifold::grid::grid_view(s, cx, t, "brightness"));
     if !s.log.is_empty() {
         let mut log = col().gap(S2 / 2.0).child(
             text("Emitted intents")

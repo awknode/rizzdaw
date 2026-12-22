@@ -567,6 +567,46 @@ fn instance_switch_guard_keep_and_discard() {
     assert!(rt.find("manifold-instance-switch-guard").is_none(), "guard resolved");
 }
 
+
+#[test]
+fn grid_keyboard_gesture_emits_one_keyed_batch() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    assert!(rt.find("manifold-grid-decay-canvas").is_some(), "grid renders");
+    // Select point key 1, focus the grid, nudge right.
+    rt.update(|s, tx| {
+        s.grids.get_mut("decay").unwrap().select(1);
+        tx.focus("manifold-grid-decay", true);
+    });
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    assert_eq!(
+        rt.state.grid_log.len(),
+        1,
+        "one gesture, exactly one batch: {:?}",
+        rt.state.grid_log
+    );
+    let batch = &rt.state.grid_log[0];
+    assert_eq!(batch.param, "decay");
+    assert_eq!(batch.ops.len(), 1, "grouped batch carries its ops");
+    // stable key + tick + generation contract
+    match batch.ops[0] {
+        crate::manifold::grid::Op::Move { key, tick, .. } => {
+            assert_eq!(key, 1);
+            assert_eq!(tick, 528, "480 + 48");
+        }
+        other => panic!("expected Move, got {other:?}"),
+    }
+    // Delete then undo restores within the grid's own fixture history.
+    key(&mut rt, Key::Delete);
+    assert_eq!(rt.state.grids["decay"].points.len(), 1);
+    assert_eq!(rt.state.grid_log.len(), 2, "delete is its own batch");
+    key(&mut rt, Key::Text("z".to_string()));
+    assert_eq!(rt.state.grids["decay"].points.len(), 2, "undo restores");
+    // No host writes: the batch log is the ONLY outward channel.
+    assert!(rt.state.batches.is_empty(), "grid writes nothing to the host channel");
+}
+
 #[test]
 fn waveform_renders_supplied_data_and_keyboard_navigates() {
     let mut rt = runtime();
