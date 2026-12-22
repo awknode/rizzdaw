@@ -279,10 +279,8 @@ pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
                 }),
         );
     }
-    if S::target_actions()
-        && let Some(active_key) = state.active.clone()
-    {
-        if let Some(active) = state.tabs.iter().find(|tb| tb.key == active_key) {
+    if let Some(active_key) = state.active.as_ref().filter(|_| S::target_actions()) {
+        if let Some(active) = state.tabs.iter().find(|tb| &tb.key == active_key) {
             let mut controls = row().center_y().gap(S1);
             controls = controls.child(state_toggle::<S>(
                 t,
