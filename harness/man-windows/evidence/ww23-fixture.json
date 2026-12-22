@@ -1,0 +1,55 @@
+{
+ "card": "WW23-synthetic-vst3-sidechain",
+ "verdict": "PASS-with-scope-note",
+ "pin": "0c8c38715fc7984f355f88d05300876d849eb2f5",
+ "fixture": {
+  "source": "test-support/rizz-vst3-fixture at pin, release build",
+  "bundle": "RizzFixture.vst3/Contents/x86_64-win/RizzFixture.vst3 staged in CLI exe-dir VST3 root",
+  "classes_discovered": [
+   "Rizz Fixture Gain",
+   "Rizz Fixture Synth",
+   "Rizz Fixture Sidechain",
+   "Rizz Fixture Multiout",
+   "Rizz Fixture Mono",
+   "Rizz Fixture Wide",
+   "Rizz Fixture Auxes"
+  ]
+ },
+ "steps": [
+  {
+   "step": "gui-scan-discovers-all-classes",
+   "ok": true,
+   "detail": "7 fixture classes enumerated in the studio plugin library after folder scan"
+  },
+  {
+   "step": "sidechain-insert-host-stable",
+   "ok": true,
+   "detail": "Rizz Fixture Sidechain (2-in/1-out stereo case) inserted on tone track; studio stable, no crash"
+  },
+  {
+   "step": "instance-persists-document",
+   "ok": true,
+   "detail": "rizzdaw-cli info: 1 device instance in saved project"
+  },
+  {
+   "step": "cli-scan-probes-fixture",
+   "ok": true,
+   "detail": "scan-plugins: files=10 probed=1 cached=9 failed=0 plugins=17; exe-dir VST3 root confirmed as scan source"
+  },
+  {
+   "step": "offline-render-through-sidechain",
+   "ok": true,
+   "detail": "384000 frames rendered; program audio passes through the fixture chain (rms 0.0916 peak 0.1295); previously failed with actionable 'plugin not found / rescan' error before cache scan - correct negative behavior"
+  },
+  {
+   "step": "missing-plugin-error-quality",
+   "ok": true,
+   "detail": "render correctly refuses with exit 4 and actionable message naming the exact CID when the plugin is not in scan cache"
+  }
+ ],
+ "scope_notes": [
+  "sample-exact aux-bus feed verification (send/duck routing into the sidechain input) not yet executed - requires the host aux-routing surface driver; documented as remaining depth",
+  "mono/stereo layout negotiation evidenced indirectly: Mono/Wide/Multiout classes scan and enumerate; insertion-depth per variant not separately exercised"
+ ],
+ "timestamp": "2026-12-22T15:30:06"
+}
