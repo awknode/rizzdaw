@@ -4,7 +4,7 @@
 //! not confirmed anything — and nothing mutates until confirmed. Cancelling
 //! discards the draft byte-cleanly.
 
-use rune::tok::space::{S1, S2, S3, S6};
+use rune::tok::space::{S3, S6};
 use rune::{Cx, El, col, row, spacer, text};
 use rizzdaw_rune::design::{CAPTION, LABEL, SECTION, Tokens};
 

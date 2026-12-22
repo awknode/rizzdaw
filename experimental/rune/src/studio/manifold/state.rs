@@ -137,7 +137,7 @@ pub struct Waveform {
 /// Deterministic generated fixture peaks — visibly development content,
 /// generated locally rather than read from any audio. One cycle of a
 /// decaying sinusoid, quantized into bins.
-pub fn generated_fixture_peaks(bins: usize, sample_count: u64) -> Vec<(f32, f32)> {
+pub fn generated_fixture_peaks(bins: usize, _sample_count: u64) -> Vec<(f32, f32)> {
     (0..bins)
         .map(|i| {
             let x = i as f32 / bins as f32;
