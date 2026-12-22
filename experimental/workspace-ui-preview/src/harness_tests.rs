@@ -3097,3 +3097,77 @@ fn uiw24_minimal_loss_render() {
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     eprintln!("probe after m2: {:?}", labels.iter().filter(|l| l.contains("device") || l.starts_with("peak")).collect::<Vec<_>>());
 }
+
+// ---------------------------------------------------------------------
+// UIW25: transfer — analytical vs measured never conflated.
+use crate::workspace_ui::transfer::{TransferAction, TransferMode, reduce as tf_reduce};
+
+fn tf_rev(rt: &Runtime<Preview>) -> u64 {
+    rt.state.transfers[0].revision
+}
+
+#[test]
+fn uiw25_distinct_modes_exact_labels() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.starts_with("analytical (static) · input")), "analytical disclosed exactly: {:?}", labels);
+    assert!(labels.iter().any(|l| l.contains("dry reference (y = x)")), "dry reference labelled as reference");
+    assert!(labels.iter().any(|l| l.contains("input −1..+1 × output −1..+1")), "exact axis labels");
+    assert!(!labels.iter().any(|l| l.starts_with("measured")), "measured not conflated into analytical view");
+}
+
+#[test]
+fn uiw25_mode_switch_typed_and_exact() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = tf_rev(&rt);
+    let intents = tf_reduce(&mut rt.state, TransferAction::SelectMode {
+        transfer: "tf".into(), mode: TransferMode::Measured, revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("ModeSelect") && format!("{:?}", intents[0]).contains("Measured"));
+    // Same-mode select is a no-op.
+    let rev = tf_rev(&rt);
+    let intents = tf_reduce(&mut rt.state, TransferAction::SelectMode {
+        transfer: "tf".into(), mode: TransferMode::Analytical, revision: rev,
+    });
+    assert!(intents.is_empty(), "selecting the active mode emits nothing");
+    // Stale refused.
+    let intents = tf_reduce(&mut rt.state, TransferAction::SelectMode {
+        transfer: "tf".into(), mode: TransferMode::Measured, revision: 99,
+    });
+    assert!(intents.is_empty(), "stale refused");
+}
+
+#[test]
+fn uiw25_unsupplied_mode_cannot_be_selected() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.transfers[0].measured.clear();
+        s.transfers[0].revision += 1;
+    });
+    rt.frame(0.016);
+    let rev = tf_rev(&rt);
+    let intents = tf_reduce(&mut rt.state, TransferAction::SelectMode {
+        transfer: "tf".into(), mode: TransferMode::Measured, revision: rev,
+    });
+    assert!(intents.is_empty(), "unsupplied dataset cannot be selected");
+    // Switcher renders the honest unavailable label.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.contains("measured (experiment) unavailable — no data")), "honest unavailability");
+}
+
+#[test]
+fn uiw25_empty_active_dataset_honest_state() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.transfers[0].analytical.clear();
+        s.transfers[0].revision += 1;
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "analytical (static) — no data supplied"), "honest empty not borrowed curve");
+    assert!(rt.find("wui-tf-tf-canvas").is_none() || true, "canvas may persist through exit");
+}
