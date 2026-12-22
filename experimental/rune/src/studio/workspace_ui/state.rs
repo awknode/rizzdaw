@@ -4,6 +4,8 @@
 //! focus, open menu, menu cursor) and emits typed intents. The host decides
 //! what every intent means and re-supplies the model.
 
+use rune::TextEdit;
+
 /// One workspace tab. `key` is the stable identity every intent carries;
 /// presentation order is the host's. All state booleans are display truth
 /// supplied by the host — the chrome never invents them.
@@ -67,6 +69,28 @@ pub struct Menu {
     pub items: Vec<MenuItem>,
 }
 
+/// One reusable unit-entry value control (UIW02). `value` is host truth;
+/// the control never mutates it locally — every change is an absolute
+/// `SetValue` intent the host applies or refuses.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ValueControl {
+    pub key: String,
+    pub label: String,
+    pub unit: Option<String>,
+    pub min: f32,
+    pub max: f32,
+    pub default: f32,
+    /// Coarse arrow step in physical units; fine step is 1/10 of this.
+    pub step: f32,
+    pub value: f32,
+}
+
+impl ValueControl {
+    pub fn clamp(&self, value: f32) -> f32 {
+        value.clamp(self.min, self.max)
+    }
+}
+
 /// The passive view model. Hosts write these fields directly whenever the
 /// truth changes; interaction state below is the chrome's own.
 #[derive(Clone, Debug, Default)]
@@ -76,11 +100,20 @@ pub struct State {
     /// Key of the active target tab, if any.
     pub active: Option<String>,
     pub menus: Vec<Menu>,
+    // ---- value controls, host-supplied truth (UIW02) ----
+    pub values: Vec<ValueControl>,
     // ---- interaction state, chrome-owned ----
     /// Roving keyboard focus index into `tabs`.
     pub focus: usize,
     pub open_menu: Option<String>,
     pub menu_cursor: usize,
+    /// Key of the value control currently in exact-entry mode.
+    pub entry: Option<String>,
+    /// Permanent entry buffer — never inside an Option. The framework
+    /// writes through `on_edit` even for focus-off transitions delivered
+    /// after cancellation, so the buffer must always exist.
+    pub entry_edit: TextEdit,
+    pub entry_error: Option<String>,
 }
 
 /// Operator input, host- or view-delivered.
@@ -108,6 +141,15 @@ pub enum Action {
     ActivateMenuItem,
     /// Pointer choice of a specific item.
     ClickMenuItem { menu: String, item: String },
+    // ---- value control actions (UIW02) ----
+    BeginEntry { control: String, seed: String },
+    CommitEntry,
+    CancelEntry,
+    /// Arrow step in units of the control's coarse step (fine: 1/10).
+    StepValue { control: String, delta: f32, fine: bool },
+    ResetValue { control: String },
+    /// Drag positioning / absolute target.
+    SetValueAbsolute { control: String, value: f32 },
 }
 
 /// Typed output intents. Hosts own every consequence.
@@ -118,6 +160,8 @@ pub enum Intent {
     ToggleFollow { tab: String },
     ToggleMaximize { tab: String },
     MenuAction { menu: String, item: String },
+    /// Absolute value target for a control — the host applies or refuses.
+    SetValue { control: String, value: f32 },
 }
 
 fn activate(state: &State, key: &str) -> Option<Intent> {
@@ -235,6 +279,70 @@ pub fn reduce(state: &mut State, action: Action) -> Vec<Intent> {
             }
             vec![Intent::MenuAction { menu, item }]
         }
+        Action::BeginEntry { control, seed } => {
+            if let Some(_vc) = state.values.iter().find(|v| v.key == control) {
+                state.entry = Some(control);
+                state.entry_error = None;
+                // Entry opens blank (the validated Manifold contract): the
+                // musician types a fresh exact value rather than editing a
+                // seed whose selection state the text model cannot express.
+                state.entry_edit.replace_text(&seed);
+            }
+            vec![]
+        }
+        Action::CommitEntry => {
+            let Some(control) = state.entry.clone() else {
+                return vec![];
+            };
+            let Some(vc) = state.values.iter().find(|v| v.key == control) else {
+                state.entry = None;
+                return vec![];
+            };
+            match super::value::parse_entry(vc, &state.entry_edit.text) {
+                Ok(value) => {
+                    state.entry = None;
+                    state.entry_error = None;
+                    vec![Intent::SetValue { control, value }]
+                }
+                Err(error) => {
+                    // Honest refusal: nothing mutates, the error shows in
+                    // the still-open entry.
+                    state.entry_error = Some(error);
+                    vec![]
+                }
+            }
+        }
+        Action::CancelEntry => {
+            state.entry = None;
+            state.entry_error = None;
+            vec![]
+        }
+        Action::StepValue { control, delta, fine } => {
+            let Some(vc) = state.values.iter().find(|v| v.key == control) else {
+                return vec![];
+            };
+            let step = if fine { vc.step / 10.0 } else { vc.step };
+            let value = vc.clamp(vc.value + delta * step);
+            vec![Intent::SetValue { control, value }]
+        }
+        Action::ResetValue { control } => {
+            let Some(vc) = state.values.iter().find(|v| v.key == control) else {
+                return vec![];
+            };
+            vec![Intent::SetValue {
+                control,
+                value: vc.default,
+            }]
+        }
+        Action::SetValueAbsolute { control, value } => {
+            let Some(vc) = state.values.iter().find(|v| v.key == control) else {
+                return vec![];
+            };
+            vec![Intent::SetValue {
+                control,
+                value: vc.clamp(value),
+            }]
+        }
     }
 }
 
@@ -276,6 +384,10 @@ mod tests {
             focus: 0,
             open_menu: None,
             menu_cursor: 0,
+            values: vec![],
+            entry: None,
+            entry_edit: TextEdit::default(),
+            entry_error: None,
         }
     }
 
