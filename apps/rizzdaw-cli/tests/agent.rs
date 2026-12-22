@@ -196,6 +196,21 @@ fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
     assert_eq!(
         parameters
             .values()
+            .filter(|p| p.get("depth_target").is_some())
+            .count(),
+        16
+    );
+    for slot in 1..=16 {
+        let key = format!("matrix.{slot}.depth");
+        let p = &parameters[&key];
+        assert_eq!(p["depth_target"], format!("forge:{key}"));
+        assert_eq!(p["requires_route"], slot);
+        assert_eq!(p["plain"], json!([-1.0, 1.0]));
+        assert!(p.get("target").is_none());
+    }
+    assert_eq!(
+        parameters
+            .values()
             .filter(|p| p.get("target").is_some())
             .count(),
         7

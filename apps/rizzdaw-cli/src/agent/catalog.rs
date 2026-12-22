@@ -324,10 +324,14 @@ fn forge_parameters() -> Value {
                 "plain":[d.min,d.max],"taper":if d.taper==Taper::Log {"log"} else {"linear"}}),
         };
         entry["description"] = json!(d.help);
-        if V1::destination(d.key).is_some()
-            || rizz_engine::forge_node::lanes::depth_slot(&format!("forge.{}", d.key)).is_some()
-        {
+        if V1::destination(d.key).is_some() {
             entry["target"] = json!(format!("forge:{}", d.key));
+        } else if let Some(slot) =
+            rizz_engine::forge_node::lanes::depth_slot(&format!("forge.{}", d.key))
+        {
+            // Do not advertise a conditional depth lane as a modulation destination.
+            entry["depth_target"] = json!(format!("forge:{}", d.key));
+            entry["requires_route"] = json!(slot);
         }
         controls[d.key] = entry;
     }
