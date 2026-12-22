@@ -339,8 +339,45 @@ impl ui::Host for Studio {
     }
 }
 
-fn toggle(s: &mut Studio, start: i64, key: u8) {
-    let Some((id, state)) = selected(s) else {
+// A cell is a toggle, so replaying an add on a different score can delete
+// a note. Bind the displayed score even when the full editor isn't mounted.
+#[derive(Clone, Copy)]
+struct PartTarget {
+    session: rizz_core::ProjectId,
+    revision: u64,
+    track: TrackId,
+    instance: DeviceId,
+}
+
+impl PartTarget {
+    fn capture(s: &Studio, track: TrackId, instance: DeviceId) -> Self {
+        Self {
+            session: s.session_id,
+            revision: s.song.ctl.document_revision(),
+            track,
+            instance,
+        }
+    }
+
+    fn resolve(self, s: &Studio) -> Option<(TrackId, Instrument)> {
+        // Undo can restore the exact Arc; selection alone doesn't bump revision.
+        if self.session != s.session_id || self.revision != s.song.ctl.document_revision() {
+            return None;
+        }
+        selected(s).filter(|(id, part)| *id == self.track && part.instance() == self.instance)
+    }
+
+    fn restore(self, s: &mut Studio, snapshot: &std::sync::Arc<rizz_core::Document>) {
+        if self.resolve(s).is_none() {
+            return;
+        }
+        s.run(|c| c.restore_manifold_part(snapshot, self.track, self.instance));
+        sync(s);
+    }
+}
+
+fn toggle(s: &mut Studio, target: PartTarget, start: i64, key: u8) {
+    let Some((id, state)) = target.resolve(s) else {
         return;
     };
     let snapshot = s.song.doc().clone();
@@ -366,10 +403,11 @@ fn toggle(s: &mut Studio, start: i64, key: u8) {
         notes.sort_by_key(|n| n.start);
     }
     s.run(|ctl| ctl.replace_manifold_notes(&snapshot, id, state.instance(), notes));
+    sync(s);
 }
 
-fn lane(s: &mut Studio, decay: bool, tick: i64) {
-    let Some((id, state)) = selected(s) else {
+fn lane(s: &mut Studio, target: PartTarget, decay: bool, tick: i64) {
+    let Some((id, state)) = target.resolve(s) else {
         return;
     };
     let snapshot = s.song.doc().clone();
@@ -402,6 +440,7 @@ fn lane(s: &mut Studio, decay: bool, tick: i64) {
         ),
     }
     s.run(|ctl| ctl.apply_manifold_edit(&snapshot, id, state.instance(), state.base(), lanes));
+    sync(s);
 }
 
 fn draft_pending(s: &Studio) -> bool {
@@ -412,14 +451,14 @@ fn draft_pending(s: &Studio) -> bool {
     })
 }
 
-fn choose_attack(s: &mut Studio, attack: Attack) {
+fn choose_attack(s: &mut Studio, target: PartTarget, attack: Attack) {
+    let Some((id, part)) = target.resolve(s) else {
+        return;
+    };
     if draft_pending(s) {
         s.notice = "Apply or cancel the instrument draft first".into();
         return;
     }
-    let Some((id, part)) = selected(s) else {
-        return;
-    };
     if part.attack() == attack {
         return;
     }
@@ -672,6 +711,10 @@ pub(super) fn notes_view(
         )));
     };
     let owner = state.instance();
+    let target = PartTarget::capture(s, id, owner);
+    // Rune resolves a held press by path on release. Keep the public control
+    // keys, but don't transfer that press to a replacement row's new handler.
+    let scope = format!("part-{}-{}-{id}-{owner}", target.session, target.revision);
     let printed = state.has_backing();
     let snapshot = s.song.doc().clone();
     if !printed && !track.clips().is_empty() {
@@ -686,13 +729,17 @@ pub(super) fn notes_view(
         if let [clip] = track.clips()
             && let Ok(grid) = crate::Controller::editable_midi_grid(track, clip)
         {
-            let revision = s.song.ctl.document_revision();
+            let repair = p.control(
+                "part-separate-midi",
+                "Move MIDI to new track",
+                196.,
+                false,
+                move |s| separate_midi(s, &snapshot, target.revision, id, owner),
+            );
             conflict = conflict.child(p.label(
                 format!("MIDI clip · {} notes. Moving preserves the clip and timing. Mix and effects stay on Strings.", grid.notes.len()),
                 12., 550., p.dim,
-            )).child(p.control("part-separate-midi", "Move MIDI to new track", 196., false, move |s| {
-                separate_midi(s, &snapshot, revision, id, owner);
-            }));
+            )).child(row().key(format!("{scope}-repair")).child(repair));
         }
         return Some(
             conflict.child(p.control("part-arrange", "Arrange", 94., false, |s| {
@@ -700,7 +747,7 @@ pub(super) fn notes_view(
             })),
         );
     }
-    let mut actions = row().gap(6. * u).center_y();
+    let mut actions = row().key(format!("{scope}-actions")).gap(6. * u).center_y();
     if cx.is_some() {
         actions = actions
             .child(p.control("part-grid", "Notes", 84., !s.native.tone, |s| {
@@ -717,8 +764,7 @@ pub(super) fn notes_view(
     }
     actions = actions.child(if printed {
         p.control("part-restore", "Restore notes", 148., false, move |s| {
-            s.run(|c| c.restore_manifold_part(&snapshot, id, owner));
-            sync(s);
+            target.restore(s, &snapshot);
         })
     } else {
         let label = if s.native.job.is_some() {
@@ -752,13 +798,14 @@ pub(super) fn notes_view(
         };
         root = root.child(
             row()
+                .key(format!("{scope}-attack"))
                 .gap(6. * u)
                 .center_y()
-                .child(p.control("part-pluck", "Pluck", 82., !bowed, |s| {
-                    choose_attack(s, Attack::Pluck)
+                .child(p.control("part-pluck", "Pluck", 82., !bowed, move |s| {
+                    choose_attack(s, target, Attack::Pluck)
                 }))
-                .child(p.control("part-bow", "Bow", 72., bowed, |s| {
-                    choose_attack(s, Attack::Bow)
+                .child(p.control("part-bow", "Bow", 72., bowed, move |s| {
+                    choose_attack(s, target, Attack::Bow)
                 }))
                 .child(p.label(hint, 12., 550., p.dim)),
         );
@@ -818,6 +865,7 @@ pub(super) fn notes_view(
             ),
         };
         let mut strip = row()
+            .key(format!("{scope}-row-{bar}-{octave}-{i}"))
             .center_y()
             .gap(2. * u)
             .child(p.label(name.clone(), 12., 600., p.dim).w(92. * u));
@@ -851,16 +899,18 @@ pub(super) fn notes_view(
             };
             strip = strip.child(
                 p.control(&format!("part-{i}-{j}"), &label, cell, active, move |s| {
+                    if (s.native.bar, s.native.octave) != (bar, octave) {
+                        return;
+                    }
                     if printed {
                         s.notice = "Restore notes before editing".into();
                         return;
                     }
                     if i < 13 {
-                        toggle(s, tick, key)
+                        toggle(s, target, tick, key)
                     } else {
-                        lane(s, i == 14, tick)
+                        lane(s, target, i == 14, tick)
                     }
-                    sync(s);
                 })
                 .label(format!("{name}, step {}, {label}", j + 1)),
             );
