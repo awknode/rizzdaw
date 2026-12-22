@@ -14,11 +14,21 @@ pub(crate) struct GroupState {
     split: Option<Split>,
     revision: u64,
     pending_ratio: Option<u16>,
+    pending_arrangement: (bool, bool),
 }
 
 impl GroupState {
     pub(crate) fn saved_ratio(&self) -> Option<u16> {
         self.split.as_ref()?.committed_ratio()
+    }
+
+    /// (stacked vertically, Devices first). The ratio always sizes the first slot.
+    pub(crate) fn saved_arrangement(&self) -> Option<(bool, bool)> {
+        self.split.as_ref()?.arrangement()
+    }
+
+    pub(crate) fn request_arrangement(&mut self, vertical: bool, swapped: bool) {
+        self.pending_arrangement = (vertical, swapped);
     }
 
     /// Startup intent only. It does not detach Devices or open a window.
@@ -33,21 +43,22 @@ impl GroupState {
 
 /// Consume before suppression and reconciliation: an existing or failed
 /// host must never make a startup request eligible on a subsequent poll.
-pub(super) fn take_restore(s: &mut Studio) -> Option<u16> {
+pub(super) fn take_restore(s: &mut Studio) -> Option<(u16, bool, bool)> {
+    let (vertical, swapped) = std::mem::take(&mut s.float_group.pending_arrangement);
     let ratio = s.float_group.pending_ratio.take()?;
     (s.layout.float_mixer
         && !Panel::Devices.floated(s)
         && !s.float_handles.contains_key(Panel::Mixer.key())
         && !s.float_handles.contains_key(Panel::Devices.key()))
-    .then_some(ratio)
+    .then_some((ratio, vertical, swapped))
 }
 
-pub(super) fn restore(s: &mut Studio, ratio: u16) {
+pub(super) fn restore(s: &mut Studio, (ratio, vertical, swapped): (u16, bool, bool)) {
     if s.float_handles
         .get(Panel::Mixer.key())
         .is_some_and(|handle| !handle.is_closed())
     {
-        join(s, Split::with_ratio(ratio));
+        join(s, Split::new(ratio, vertical, swapped));
     }
 }
 
@@ -93,7 +104,19 @@ pub(super) fn configure(
     }
     spec.on_key(|s, event, tx| current(s, tx.window_key()) && crate::studio_key(s, event, tx))
         .on_key_capture(|s, event, tx| {
-            current(s, tx.window_key()) && crate::studio_key_capture(s, event, tx)
+            if !current(s, tx.window_key()) {
+                return false;
+            }
+            if event.key == rune::Key::Escape
+                && Panel::from_window_key(tx.window_key()) == Some(Panel::Mixer)
+                && let Some(split) = &mut s.float_group.split
+                && split.previewing()
+            {
+                split.cancel();
+                tx.instant();
+                return true;
+            }
+            crate::studio_key_capture(s, event, tx)
         })
         .on_key_up_capture(|s, event, tx| {
             current(s, tx.window_key())
@@ -192,12 +215,12 @@ fn valid(s: &Studio, tx: &Tx, revision: u64) -> bool {
         && s.float_group.revision == revision
 }
 
-fn add_devices(s: &mut Studio, tx: &mut Tx) {
+fn add_devices(s: &mut Studio, tx: &mut Tx, vertical: bool) {
     if Panel::Devices.floated(s) {
         super::float(s, Panel::Devices, tx);
         return;
     }
-    join(s, Split::default());
+    join(s, Split::new(5000, vertical, false));
     tx.focus_when_shown("float-divider", true);
 }
 
@@ -221,23 +244,25 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let mut bar = row()
         .key("float-strip")
         .size(w, strip)
-        .px(10.)
-        .gap(8.)
+        .px(8.)
+        .gap(6.)
         .center()
-        .fill(p.panel)
-        .child(p.label(
+        .fill(p.panel);
+    if !joined || w >= 850. * p.scale {
+        bar = bar.child(p.label(
             if joined { "Mixer + Devices" } else { "Mixer" },
             12.,
             650.,
             p.ink,
-        ))
-        .child(rune::spacer());
+        ));
+    }
+    bar = bar.child(rune::spacer());
     let body = if let Some(split) = &s.float_group.split {
         bar = bar.child(
             p.control(
                 "float-redock-devices",
                 "Redock Devices",
-                138.,
+                120.,
                 false,
                 |_| {},
             )
@@ -249,20 +274,7 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             }),
         );
         if let Some(g) = split.solve(w, height) {
-            for (key, label, delta) in [
-                ("float-less", "Narrow Mixer", -0.05),
-                ("float-more", "Widen Mixer", 0.05),
-            ] {
-                bar = bar.child(p.control(key, label, 112., false, |_| {}).on_press(
-                    move |s: &mut Studio, tx: &mut Tx| {
-                        if valid(s, tx, revision)
-                            && let Some(split) = &mut s.float_group.split
-                        {
-                            split.resize(g.ratio() + delta, true);
-                        }
-                    },
-                ));
-            }
+            bar = split_controls(bar, &p, g, revision);
             split_view(s, &p, g, revision)
         } else {
             el().size(w, height).center().child(p.label(
@@ -282,17 +294,27 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             p.control("float-add-devices", label, 184., false, |_| {})
                 .on_press(move |s: &mut Studio, tx: &mut Tx| {
                     if valid(s, tx, revision) {
-                        add_devices(s, tx);
+                        add_devices(s, tx, false);
                     }
                 }),
         );
+        if !s.layout.float_devices {
+            bar = bar.child(
+                p.control("float-add-below", "Add Devices below", 166., false, |_| {})
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        if valid(s, tx, revision) {
+                            add_devices(s, tx, true);
+                        }
+                    }),
+            );
+        }
         mix::view(s, w, height)
     };
     bar = bar.child(
         p.control(
             "float-dock",
             if joined { "Dock both" } else { "Dock" },
-            94.,
+            86.,
             false,
             |_| {},
         )
@@ -310,35 +332,102 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .child(bar.absolute(0., 0.))
 }
 
+fn split_controls(mut bar: El, p: &Palette, g: Geometry, revision: u64) -> El {
+    let axis_label = if g.vertical { "Side by side" } else { "Stack" };
+    for (key, label, width, vertical, swapped) in [
+        ("float-axis", axis_label, 98., !g.vertical, g.swapped),
+        ("float-swap", "Swap", 56., g.vertical, !g.swapped),
+    ] {
+        bar = bar.child(p.control(key, label, width, false, |_| {}).on_press(
+            move |s: &mut Studio, tx: &mut Tx| {
+                if valid(s, tx, revision)
+                    && let Some(split) = &mut s.float_group.split
+                    && split.arrange(vertical, swapped)
+                {
+                    // Invalidate callbacks retained by the previous orientation.
+                    s.float_group.revision += 1;
+                    tx.focus_when_shown(key, true);
+                    tx.instant();
+                }
+            },
+        ));
+    }
+    let (less, more) = if g.vertical {
+        ("Shorten top", "Grow top")
+    } else {
+        ("Narrow left", "Widen left")
+    };
+    for (key, label, width, ratio) in [
+        ("float-less", less, 94., g.bounded(g.ratio() - 0.05)),
+        ("float-more", more, 94., g.bounded(g.ratio() + 0.05)),
+        ("float-balance", "Balance", 76., 0.5),
+    ] {
+        bar = bar.child(p.control(key, label, width, false, |_| {}).on_press(
+            move |s: &mut Studio, tx: &mut Tx| {
+                resize(s, tx, revision, ratio);
+            },
+        ));
+    }
+    bar
+}
+
+fn resize(s: &mut Studio, tx: &mut Tx, revision: u64, ratio: f32) {
+    if valid(s, tx, revision)
+        && let Some(split) = &mut s.float_group.split
+    {
+        split.resize(ratio, true);
+        tx.instant();
+    }
+}
+
 fn split_view(s: &Studio, p: &Palette, g: Geometry, revision: u64) -> El {
     let (w, h) = (g.width, g.height);
     let ratio = g.ratio();
+    let panel = if g.swapped { "Devices" } else { "Mixer" };
+    let (dimension, cursor, x, y, dw, dh, grip) = if g.vertical {
+        (
+            "top height",
+            rune::Cursor::ResizeNs,
+            0.,
+            g.first,
+            w,
+            g.gap,
+            (48., 2.),
+        )
+    } else {
+        (
+            "left width",
+            rune::Cursor::ResizeEw,
+            g.first,
+            0.,
+            g.gap,
+            h,
+            (2., 48.),
+        )
+    };
+    let minimum = f64::from(g.min_ratio()) * 100.;
     let divider = el()
         .key("float-divider")
         .role("slider")
-        .label("Mixer width in percent")
-        .range_value(f64::from(ratio) * 100., g.min_percent(), g.max_percent())
+        .label(format!("{panel} {dimension} in percent"))
+        .range_value((f64::from(ratio) * 100.).clamp(minimum, 100. - minimum), minimum, 100. - minimum)
+        .help(format!("{panel} {dimension}: {:.0} pt. Drag or step with arrows. Double-click to balance; Escape cancels a drag.", g.first))
         .range_step(2.)
         .focusable(true)
         .focus_ring(2., -2., p.accent)
-        .cursor(rune::Cursor::ResizeEw)
-        .size(g.gap, h)
+        .cursor(cursor)
+        .size(dw, dh)
         .center()
         .fill(p.grid)
         .hover_fill(p.accent)
         .on_step(move |s: &mut Studio, delta, tx| {
-            if valid(s, tx, revision)
-                && let Some(split) = &mut s.float_group.split
-            {
-                split.resize(ratio + delta as f32 * 0.02, true);
-            }
+            resize(s, tx, revision, g.bounded(ratio + delta as f32 * 0.02));
+        })
+        .on_step_limit(move |s: &mut Studio, end, tx| {
+            resize(s, tx, revision, g.bounded(if end { 1. } else { 0. }));
         })
         .on_double_press(move |s: &mut Studio, tx: &mut Tx| {
-            if valid(s, tx, revision)
-                && let Some(split) = &mut s.float_group.split
-            {
-                split.resize(0.5, true);
-            }
+            resize(s, tx, revision, 0.5);
         })
         .on_drag(move |s: &mut Studio, d, tx| {
             if !valid(s, tx, revision) {
@@ -353,22 +442,24 @@ fn split_view(s: &Studio, p: &Palette, g: Geometry, revision: u64) -> El {
                 // Focus loss or a keyboard transaction retired this capture.
                 return;
             }
-            if d.cancelled() {
+            let delta = if g.vertical { d.dy } else { d.dx };
+            if d.cancelled() || (d.phase == Phase::Up && delta == 0.) {
+                // A click to focus must not commit a minimum-clamped ratio.
                 split.cancel();
             } else {
-                split.resize(d.data + d.dx / w, d.phase == Phase::Up);
+                split.resize(g.bounded(d.data + delta / g.extent()), d.phase == Phase::Up);
             }
             tx.instant();
         })
-        .child(el().size(2., 48.).fill(p.dim).a11y_hidden());
+        .child(el().size(grip.0, grip.1).fill(p.dim).a11y_hidden());
+    let [[mx, my, mw, mh], [fx_x, fx_y, fw, fh]] = g.panes();
     el().key("float-split")
         .size(w, h)
-        .child(viewport(s, mix::view, g.left, h, 480.).absolute(0., 0.))
+        .child(viewport(s, mix::view, mw, mh, 480.).absolute(mx, my))
         .child(
-            viewport(s, fx::view, g.right, h, if h < 620. { 980. } else { 760. })
-                .absolute(g.left + g.gap, 0.),
+            viewport(s, fx::view, fw, fh, if fh < 620. { 980. } else { 760. }).absolute(fx_x, fx_y),
         )
-        .child(divider.absolute(g.left, 0.))
+        .child(divider.absolute(x, y))
 }
 
 // Keep the fixed rack columns usable below their design width, including
@@ -416,8 +507,10 @@ mod tests {
         let mut rt = studio()?;
         rt.update(|s, tx| {
             s.layout.float_mixer = true;
+            s.float_group.request_arrangement(true, true);
             s.float_group.request_restore(6137);
             assert_eq!(s.float_group.saved_ratio(), None);
+            assert_eq!(s.float_group.saved_arrangement(), None);
             assert!(!Panel::Devices.floated(s));
             super::super::restore_floats_with(s, tx, || false);
         });
@@ -427,6 +520,7 @@ mod tests {
         assert!(Panel::Devices.floated(&rt.state));
         assert!(!rt.state.layout.float_devices);
         assert_eq!(rt.state.float_group.saved_ratio(), Some(6137));
+        assert_eq!(rt.state.float_group.saved_arrangement(), Some((true, true)));
         rt.with_window(&mixer, |w| {
             w.frame(0.);
             assert!(w.find("float-divider").is_some());
@@ -438,6 +532,7 @@ mod tests {
         rt.frame(0.016);
         assert!(rt.shared_window_keys().is_empty());
         assert_eq!(rt.state.float_group.saved_ratio(), None);
+        assert_eq!(rt.state.float_group.saved_arrangement(), None);
         assert!(!Panel::Mixer.floated(&rt.state) && !Panel::Devices.floated(&rt.state));
         Ok(())
     }
@@ -479,6 +574,47 @@ mod tests {
         assert!(rt.request_close_window(&mixer));
         assert!(rt.state.layout.float_devices);
         assert_eq!(rt.shared_window_keys().len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn stack_swap_cancel_vertical_drag_and_rotate_in_place() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        let mixer = detach(&mut rt, Panel::Mixer);
+        rt.with_window(&mixer, |w| {
+            w.window_focus(true);
+            w.frame(0.);
+            w.click("float-add-below");
+            w.frame(0.016);
+            assert_eq!(w.state.float_group.saved_arrangement(), Some((true, false)));
+            let (x, y) = w.find("float-divider").unwrap();
+            w.pointer_down(x, y);
+            w.pointer_move(x, y + 58.);
+            w.frame(0.016);
+            assert!(w.find("float-divider").unwrap().1 > y);
+            w.key(KeyEvent::from(Key::Escape));
+            w.key_up(KeyEvent::from(Key::Escape));
+            w.pointer_up(x, y + 58.);
+            w.frame(0.016);
+            assert_eq!(w.find("float-divider").unwrap().1, y);
+            assert_eq!(w.state.float_group.saved_ratio(), Some(5000));
+            w.click("float-swap");
+            w.frame(0.016);
+            assert_eq!(w.state.float_group.saved_arrangement(), Some((true, true)));
+            assert!(w.find("fx-track").unwrap().1 < y);
+            w.click("float-more");
+            w.frame(0.016);
+            assert_eq!(w.state.float_group.saved_ratio(), Some(5500));
+            w.click("float-axis");
+            w.frame(0.016);
+            assert_eq!(w.state.float_group.saved_arrangement(), Some((false, true)));
+            assert!(w.find("fx-track").unwrap().0 < w.find("float-divider").unwrap().0);
+            w.click("float-balance");
+            w.frame(0.016);
+            assert_eq!(w.state.float_group.saved_ratio(), Some(5000));
+        })
+        .unwrap();
+        assert_eq!(rt.shared_window_keys(), [mixer.as_str()]);
         Ok(())
     }
 
