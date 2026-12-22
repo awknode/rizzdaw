@@ -1,0 +1,44 @@
+# WSP2 integration and acceptance ledger
+
+Verification target: `6e060c47522d7256beadd22bcf2902cd1a1f2d08`, tree
+`4ff71911b9b5827c3de77af3b3b0e4f3fd68930e` (RW13b). This is a development
+checkpoint. Record follow-ups against the revision actually run. A preview
+harness, a successful build, and a musician completing a task answer different
+questions. No score is assigned until Baba independently assesses a playable build.
+
+## Evidence by surface
+
+| Surface | Working in Studio on a named build | Integrated, pending independent verification | Component or further integration needed |
+| --- | --- | --- | --- |
+| Arrange / Compose | WSP1: split editors, move/rejoin, maximize, Mixer + Devices group lifecycle on Windows | Mounted tab overflow, keyboard focus/move with solver admission, track creation, names and layout library | Model-only gather, restricted multi-root moves and display recovery require native host tests and joins. No claim of arbitrary desktop restore. |
+| Compose MIDI / drums | WSP1: Euclidean preview → MIDI commit, velocity ramps and ghosts | Canonical long-recipe edit, guarded unrecognized-recipe overview, Compose Drum Rack, draft-preserving commit | Shared graphical arp/preview, Channel Rack and additional chooser behaviors are separate work. |
+| Forge / Strings | WSP1: audition/compare/apply, matrix, Strings print → timeline, export | Compact ENV reset, guarded assignment, oscillator and modulation panels, explicit Plucked String creation | Forge visual-model comparisons are engineering references. Strings still require printing for Arrangement. |
+| Audio / granular | WSP1: reference visualization only. RW11b: audio drag/zoom test passed, capture selected a Pattern (empty state). | Verified native crop, shared dry monitor, timed pads, worker phrase print, generated-file verification and guarded Arrange import | Need a real audio selection, non-silent WAV comparison, monitor interruption, undo and save/reopen. No invented live grain activity. |
+| Mixing / output | WSP1: Mix Map selection and physical loopback. RW11b: automation navigation and delayed-export discriminator passed. | Stereo readings, shared reset, compact Bank projection, device-loss and mute states | UIW39 progress-list adapter is outside RW13b. Generic third-party inspector remains under AWK01 design and mock-host testing. |
+| Session | WSP1: explicit Save, relaunch, reopen, export on Windows | First-edit checkpoint, recent-source flush, Welcome discovery and path fallback | Verify an actual changed document through abrupt termination and restart. Checkpoint scheduling does not guarantee a completed write. |
+
+## Round 9 issue ledger
+
+All eight findings originate in [Baba's WSP1 report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7948295873).
+The last two columns are independent sign-offs. A test filter that matches zero
+cases is a missing result. Use new synthetic projects; retain the original
+evaluation and production unchanged.
+
+| ID | Severity | Implementation | Required independent technical evidence | RE / hardware | Baba |
+| --- | --- | --- | --- | --- | --- |
+| D-R9-04 | S2 | `be353f66`, `4a4fcd01`, `b27adaff`, `6e060c47` | `session::recovery_flow::` and `controller::recovery::tests::`; prove a stopped-transport dirty transaction, completed checkpoint contents, restart without shutdown callbacks, Welcome and explicit-source discovery, sibling Save As, original/checkpoint hashes and saved-baseline suppression. | Open | Open |
+| D-R9-01 | S2 | `d9637a1e` | `midi_parity` plus ignored `actual_cli_apply_396_notes_round_trip` with a genuine CLI: 396 notes through bar 64 across Editor, Notes and Compose, edit, undo/redo, save/reopen, unknown fields preserved. | Open | Open |
+| D-R9-02 | S2 | `2c98567e` | Devices guidance for ordinary synth clips; explicit Browser assignment, undo, MIDI preservation, lock/unsupported/stale-target refusal. No silent conversion. | Open | Open |
+| D-R9-03 | S2 | `ce6f7aa4`, `5af44c14` | `session::interruption_tests::path_tests` and portal-less Welcome, File, Ctrl+O and Save As. Cancel and failed retry preserve the pending dirty decision; old chooser replies cannot replace the current project. | Open | Open |
+| D-R9-05 | S3 | `2d47a8fe`, `9c27feef`, `cf46429a` | `controller::generated::tests::` plus Pattern, String, Drums and Grain prints. Check ownership, collisions, redirect refusal, undo, reopen and relocation. Existing WAVs are retained; no automatic garbage collection. | Open | Open |
+| D-R9-06 | S3 | `d9637a1e` | Inspect zoomed-out ruler on the same 64-bar synthetic clip at 1080p, after pan and across scale settings. Labels must not collide or stop at bar 32. | Open | Open |
+| D-R9-07 | S3 | `2c98567e` | Inspect Welcome and its recovery overlay on the actual experimental binary; development label visible, ordinary builds retain package identity. | Open | Open |
+| D-R9-08 | S3 | `8609d5f5`, `5af44c14`, `dae5e618` | `float::group::` and native cold restart without a preset. Welcome stays clear, then exactly one joined group returns with original order, split and ratio. Redocking survives restart. | Open | Open |
+| Draft preservation | Additional workflow gate | `9e91b198` | `forge::editor::pattern_tests::`: preserve edited patch, compare and audition through starter/append, separate Apply undo, retain preview during unfinished control, reject stale replacement including undo-to-identical. | Open | Open |
+
+### Failure history and checks still required
+
+- [RW11b rerun](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7948835035): four original discriminators passed. Reset clipping and two Bank failures have candidate fixes `235dfb15` and `3677f4b2`; rerun with the original assertions.
+- [RW12](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7948997235): Studio still consumed flat fields after the shared meter changed to stereo. [RW13](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7949008591) stopped at that prerequisite. [RW13b](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7949144794) requires locked lib/test and non-test Studio builds, then `mix::tests::meter_detail_` including asymmetric sides, no reading vs silence, one stereo reset and actual device loss. Preserve signed dB for reduction and dBFS for levels.
+- Earlier recovery tests opened completed checkpoints. WSP1 delayed automatic capture for 120 seconds and could defer it further during edits. RW12 sent a keystroke but never proved a dirty transaction, so the 15s and 130s observations do not establish a timer failure or success. Test the first eligible commit, later ten-second coalescing, interrupted writes, failure reporting and retry separately.
+- Keep the next comparison at the original rubric, with **87.5/100 overall** and **77.5/100 workspace** as independent baselines. Record elapsed actions and remaining blockers; do not score unexercised features or unmonitored listening.
