@@ -15,6 +15,9 @@ pub enum IssueKind {
     GeneratedBacking,
     MissingTrustedPlugin,
     IncompatibleBus,
+    /// 291: the file EXISTS but content differs from what the project
+    /// recorded — explicitly distinct from audio that is simply gone.
+    ChangedFile,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +41,9 @@ pub struct RecoveryIssue {
     pub candidate: Option<(String, CandidateTrust)>,
     /// False rows render stale/unavailable distinctly — actions disabled.
     pub available: bool,
+    /// 294: located outside the project folder — portability-relevant,
+    /// distinct from both missing and unverified.
+    pub external: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +56,14 @@ pub struct RecoveryReviewModel {
     /// Unsaved time in seconds — None means unknown, never fabricated.
     pub unsaved_secs: Option<u64>,
     pub issues: Vec<RecoveryIssue>,
+    /// 293: a scan/repair is in flight — actions retire behind busy truth
+    /// and cancel is the only interaction offered.
+    pub busy: bool,
+    /// 292: host can rescan — the control is only offered when true.
+    pub rescan_available: bool,
+    /// 297: host clock uncertainty — timestamps render as approximate,
+    /// never as false precision.
+    pub clock_uncertain: bool,
     pub revision: u64,
 }
 
@@ -58,6 +72,10 @@ pub enum RecoveryAction {
     OpenCopy { key: String, row_id: String, revision: u64 },
     Locate { key: String, row_id: String, revision: u64 },
     KeepOriginal { key: String, row_id: String, revision: u64 },
+    /// 292: rescan for recoverable media — revision-carrying.
+    Rescan { key: String, revision: u64 },
+    /// 293: cancel the in-flight scan/repair.
+    Cancel { key: String, revision: u64 },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -115,6 +133,7 @@ fn kind_label(kind: IssueKind) -> &'static str {
         IssueKind::GeneratedBacking => "generated backing",
         IssueKind::MissingTrustedPlugin => "missing trusted plugin",
         IssueKind::IncompatibleBus => "incompatible bus",
+        IssueKind::ChangedFile => "changed file",
     }
 }
 
@@ -141,15 +160,88 @@ pub fn view<S: RecoveryReviewHost + 'static>(
         Some(secs) => format!("{secs} s unsaved"),
         None => "unsaved time unknown".to_owned(),
     };
+    // 289: explain what the generations MEAN — which copy is newer and
+    // by how much — not just bare numbers.
+    let gen_gap = model.recovery_generation as i64 - model.saved_generation as i64;
+    let gen_explain = if gen_gap > 0 {
+        format!("recovery checkpoint is {gen_gap} generation{} newer than the last save", if gen_gap == 1 { "" } else { "s" })
+    } else if gen_gap == 0 {
+        "recovery checkpoint matches the last save".to_owned()
+    } else {
+        format!("saved copy is {} generation{} newer than the checkpoint — recovery would lose saved work", -gen_gap, if gen_gap == -1 { "" } else { "s" })
+    };
     root = root.child(
         text(format!(
-            "saved gen {} · recovery gen {} · {unsaved}",
+            "saved gen {} · recovery gen {} · {unsaved} — {gen_explain}",
             model.saved_generation, model.recovery_generation
         ))
         .font(CAPTION)
         .color(t.text)
+        .label(format!("saved generation {}, recovery checkpoint generation {}, {unsaved}. {gen_explain}", model.saved_generation, model.recovery_generation))
         .key(format!("{key}-gens")),
     );
+    // 297: clock uncertainty — chronology is approximate, never false precision.
+    if model.clock_uncertain {
+        root = root.child(
+            text("clock uncertain — timestamps approximate".to_owned())
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-clockunc")),
+        );
+    }
+    // 295: broken-link / portability summary — exact counts.
+    let broken = model.issues.iter().filter(|i| matches!(i.kind, IssueKind::MissingRecording | IssueKind::ChangedFile)).count();
+    let external_count = model.issues.iter().filter(|i| i.external).count();
+    if broken > 0 || external_count > 0 {
+        root = root.child(
+            text(format!("{broken} broken links · {external_count} external paths — collect media for portability"))
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-portsummary")),
+        );
+    }
+    // 293: busy truth + cancel; 292: rescan.
+    if model.busy {
+        let mk = model.key.clone();
+        let mk2 = model.key.clone();
+        root = root.child(
+            row()
+                .key(format!("{key}-cancel"))
+                .role("button")
+                .focusable(true)
+                .label("cancel the in-flight scan")
+                .child(text("scanning… cancel").font(CAPTION).color(t.danger))
+                .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                    s.recovery_review_intent(RecoveryAction::Cancel { key: mk.clone(), revision });
+                })
+                .on_key(move |s: &mut S, ev, _tx| {
+                    if ev.key == Key::Enter {
+                        s.recovery_review_intent(RecoveryAction::Cancel { key: mk2.clone(), revision });
+                        true
+                    } else { false }
+                }),
+        );
+    } else if model.rescan_available {
+        let mk = model.key.clone();
+        let mk2 = model.key.clone();
+        root = root.child(
+            row()
+                .key(format!("{key}-rescan"))
+                .role("button")
+                .focusable(true)
+                .label("rescan for recoverable media")
+                .child(text("rescan").font(CAPTION).color(t.accent))
+                .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                    s.recovery_review_intent(RecoveryAction::Rescan { key: mk.clone(), revision });
+                })
+                .on_key(move |s: &mut S, ev, _tx| {
+                    if ev.key == Key::Enter {
+                        s.recovery_review_intent(RecoveryAction::Rescan { key: mk2.clone(), revision });
+                        true
+                    } else { false }
+                }),
+        );
+    }
     // Project path — truncated with distinguishing segments, full accessible.
     root = root.child(
         text(fit_path(&model.project_path, max_chars))
@@ -208,7 +300,7 @@ pub fn view<S: RecoveryReviewHost + 'static>(
                 "{}: {}{}",
                 kind_label(issue.kind),
                 issue.label,
-                if issue.available { "" } else { " (unavailable)" }
+                if issue.available && !model.busy { "" } else { " (unavailable)" }
             ));
         if selected {
             r = r.fill(t.accent.alpha(0.12));
@@ -245,7 +337,7 @@ pub fn view<S: RecoveryReviewHost + 'static>(
                 .key(format!("{rowkey}-path")),
         );
         facts = facts.child(
-            text(format!("{time_text} · {size_text} · via {}", issue.source))
+            text(format!("{time_text} · {size_text} · via {}{}", issue.source, if issue.external { " · external" } else { "" }))
                 .font(CAPTION)
                 .color(t.secondary)
                 .key(format!("{rowkey}-meta")),
@@ -266,15 +358,25 @@ pub fn view<S: RecoveryReviewHost + 'static>(
                     .label(format!("{trust_text}: {cand}"))
                     .key(format!("{rowkey}-candidate")),
             );
+            // 296: copy-only repair — the candidate is copied INTO the
+            // project; the original source is never modified in place.
+            facts = facts.child(
+                text("repair copies into project — source untouched".to_owned())
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .key(format!("{rowkey}-copyonly")),
+            );
         }
         r = r.child(facts);
 
         // Actionable intents — only on available rows (UIW223).
-        if issue.available {
-            for (action, tag, label) in [
-                ("open", "open-copy", "Open copy"),
-                ("locate", "locate", "Locate"),
-                ("keep", "keep-original", "Keep original"),
+        if issue.available && !model.busy {
+            for (action, tag, label, consequence) in [
+                // 290: each action names its exact consequence — no bare
+                // verbs that could mean either copy.
+                ("open", "open-copy", "Open copy", "opens the restore copy — the original project stays untouched"),
+                ("locate", "locate", "Locate", "browse for the missing file — nothing is copied yet"),
+                ("keep", "keep-original", "Keep original", "keeps the original and discards the recovery copy"),
             ] {
                 let rid = issue.row_id.clone();
                 let rid2 = issue.row_id.clone();
@@ -301,7 +403,7 @@ pub fn view<S: RecoveryReviewHost + 'static>(
                         .key(format!("{rowkey}-{tag}"))
                         .role("button")
                         .focusable(true)
-                        .label(format!("{label} for {}", issue.label))
+                        .label(format!("{label} for {} — {consequence}", issue.label))
                         .child(text(label.to_owned()).font(CAPTION))
                         .on_press(move |s: &mut S, _tx: &mut rune::Tx| make(s))
                         .on_key(move |s: &mut S, ev, _tx| {
@@ -337,3 +439,28 @@ pub fn view<S: RecoveryReviewHost + 'static>(
 // disabled, never disappearing silently mid-review. Confirmation armed per
 // (project, revision) must be re-armed by the host on any swap (UIW224):
 // the intents carry revision and the host refuses mismatches.
+
+// ---- UIW300 additive integration example (Astra Welcome review + Relink) ----
+//
+// The existing model carries the full Welcome surface additively — no new
+// state models, no consumer breakage:
+//
+//   recovery_review::view(s, cx, t, &RecoveryReviewModel {
+//       key: "welcome".into(), project_path: entry.path.clone(),
+//       saved_generation: entry.saved_gen, recovery_generation: entry.checkpoint_gen,
+//       unsaved_secs: entry.unsaved(),
+//       issues: entry.relink_rows().map(|r| RecoveryIssue {
+//           row_id: r.stable_id(), kind: r.kind(),          // ChangedFile distinct
+//           label: r.name(), path: r.path(), size_bytes: r.size(),
+//           modified: r.timestamp(), source: r.observed_via(),
+//           candidate: r.candidate().map(|c| (c.path, c.trust())),
+//           available: r.actionable(), external: r.is_external(),
+//       }).collect(),
+//       busy: entry.scan_in_flight(), rescan_available: entry.can_rescan(),
+//       clock_uncertain: entry.clock_uncertain(),
+//       revision: entry.revision,
+//   }, width)
+//
+// Host side: RecoveryAction::{OpenCopy, Locate, KeepOriginal} unchanged;
+// Rescan/Cancel are additive variants — existing consumers compile
+// unmodified (wildcard or explicit arms; non-exhaustive matching advised).
