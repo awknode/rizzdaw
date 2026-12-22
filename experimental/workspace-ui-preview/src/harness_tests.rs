@@ -7887,3 +7887,61 @@ fn uiw106_keyboard_focus_on_external_replacement() {
     rt.frame(0.016);
     assert!(rt.state.log.iter().any(|l| l.contains("Adjust") && l.contains("p0")), "clean hold activates");
 }
+
+#[test]
+fn uiw107_send_exact_entry_composed_enter_submit() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Composed entry mounted beside the send strip.
+    assert!(rt.find("wui-ee-ee-gain-s1-begin").is_some(), "composed entry mounted");
+    // Begin — seeds with current dB truth.
+    let (bx, by) = rt.find("wui-ee-ee-gain-s1-begin").unwrap();
+    rt.pointer_move(bx, by); rt.pointer_down(bx, by); rt.frame(0.016); rt.pointer_up(bx, by);
+    rt.frame(0.016);
+    assert_eq!(rt.state.exact_entry_uis["ee-gain-s1"].draft.text, "-12.0 dB", "seeded exact");
+    // Submit valid dB through the real mounted control — host parses and applies.
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    let (sx, sy) = rt.find("wui-ee-ee-gain-s1-submit").unwrap();
+    rt.pointer_move(sx, sy); rt.pointer_down(sx, sy); rt.frame(0.016); rt.pointer_up(sx, sy);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("SubmitText") && l.contains("-12.0 dB")), "submit emitted");
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("GainChanged") && l.contains("s1")), "composition: host parse applied through send strip path");
+    assert_eq!(rt.state.send_strips[0].sends[0].gain_db, -12.0, "host truth written");
+}
+
+#[test]
+fn uiw108_delayed_validation_escape_reorder_retention() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Begin entry, corrupt the draft, submit — delayed validation error surfaces.
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+        s.exact_entry_uis.get_mut("ee-gain-s1").unwrap().draft.replace_text("loud");
+    });
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        let gen = s.exact_entry_uis["ee-gain-s1"].session_seq;
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Submit { entry: "ee-gain-s1".into(), generation: gen });
+    });
+    rt.frame(0.016);
+    assert!(rt.state.exact_entries[1].parse_error.as_ref().unwrap().contains("not a decibel value"), "explicit error");
+    // Draft retained for correction after rejection.
+    assert_eq!(rt.state.exact_entry_uis["ee-gain-s1"].draft.text, "loud", "draft retained under delayed validation");
+    // Escape cancels byte-exact.
+    rt.update(|s, _tx| {
+        let gen = s.exact_entry_uis["ee-gain-s1"].session_seq;
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Cancel { entry: "ee-gain-s1".into(), generation: gen });
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.exact_entry_uis["ee-gain-s1"].draft.text, "-12.0 dB", "escape restores byte-exact");
+    // Reorder sends — focused send row retained by stable key; stale release retires.
+    rt.update(|_s, tx| tx.focus("wui-send-snd-gain-s2", true));
+    rt.frame(0.016);
+    rt.update(|s, _tx| { s.send_strips[0].sends.swap(0, 1); s.send_strips[0].revision = 2; });
+    rt.frame(0.016);
+    assert!(rt.find("wui-send-snd-gain-s2").is_some(), "selected send retained across reorder");
+    use crate::workspace_ui::send_strip::{reduce as ssr, SendStripAction};
+    let r = { let s = &mut rt.state; ssr(s, SendStripAction::SetGain { strip: "snd".into(), send_id: "s2".into(), gain_db: 0.0, revision: 1 }) };
+    assert!(r.is_empty(), "stale release/generation retired after reorder");
+}
