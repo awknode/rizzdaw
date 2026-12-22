@@ -4126,3 +4126,116 @@ fn fw32_fixture_preserves_real_drift_repro_consolidation() {
     assert_eq!(priority[2]["id"], "DRIFT-F32-STEP-OSC1-POS");
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw33_fixture_preserves_stock_label_identity_decisions() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw33-stock-label-preservation.json"
+    ))
+    .expect("valid FW33 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["studioConsumerPin"],
+        "6e060c47522d7256beadd22bcf2902cd1a1f2d08"
+    );
+    assert_eq!(fixture["helper"]["trackNameIsInput"], false);
+
+    let direct = &fixture["directSavedStockEdit"];
+    assert_eq!(direct["trackName"], "User renamed lead track");
+    assert_eq!(direct["displayedBeforeApply"], "Gold Finch");
+    assert_eq!(direct["actualRequestOmitsPreset"], true);
+    assert_eq!(direct["actualUncorrectedReopenName"], "Custom patch");
+    assert_eq!(direct["decisionAction"], "restore-opening-patch-token");
+    assert_eq!(direct["correctedRequestPreset"], "Gold Finch");
+    assert_eq!(direct["correctedReopenName"], "Gold Finch");
+    assert_eq!(direct["labelPreserved"], true);
+
+    let selected = &fixture["presetSelectThenEdit"];
+    assert_eq!(selected["actualRequestPreset"], "Gold Finch");
+    assert_eq!(selected["decisionAction"], "keep-request-token");
+    assert_eq!(selected["correctedEqualsActualRequest"], true);
+    assert_eq!(selected["labelPreserved"], true);
+
+    let renamed = &fixture["userRenamedTrackDiscrimination"];
+    assert_eq!(renamed["customPatchTrackName"], "Gold Finch");
+    assert_eq!(renamed["decisionAction"], "no-preset-token");
+    assert_eq!(renamed["correctedRequestHasPresetToken"], false);
+    assert_eq!(renamed["reopenName"], "Custom patch");
+    assert_eq!(renamed["trackTitleDidNotMintFactoryIdentity"], true);
+
+    let metadata = &fixture["metadataTokenBoundaries"];
+    assert_eq!(metadata["unknownCustomLabelPreserved"], true);
+    assert_eq!(metadata["explicitEmptyLabelPreservedExactly"], true);
+    assert_eq!(
+        fixture["displayedBehaviorVsMirror"]["mirrorMismatchOnly"],
+        false
+    );
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn fw34_fixture_preserves_stock_label_across_slot_save_reopen() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw34-stock-label-save-reopen.json"
+    ))
+    .expect("valid FW34 fixture");
+    assert_eq!(fixture["schema"], 1);
+
+    let first = &fixture["firstStockSaveReopen"];
+    assert_eq!(first["rawRequestOmitsPreset"], true);
+    assert_eq!(first["decisionAction"], "restore-opening-patch-token");
+    assert_eq!(first["correctedPreset"], "Gold Finch");
+    assert_eq!(first["serializationStable"], true);
+    assert_eq!(first["reparseEqualsCorrected"], true);
+    assert_eq!(first["reopenName"], "Gold Finch");
+    assert_eq!(first["labelSurvivesTrackRename"], true);
+
+    let second = &fixture["secondGenerationSaveReopen"];
+    assert_eq!(second["rawRequestOmitsPreset"], true);
+    assert_eq!(second["decisionAction"], "restore-opening-patch-token");
+    assert_eq!(second["correctedPreset"], "Gold Finch");
+    assert_eq!(second["serializationStable"], true);
+    assert_eq!(second["identityPreservedAcrossTwoGenerations"], true);
+
+    let selection = &fixture["intentionalPresetSelectionReplacement"];
+    assert_eq!(selection["rawRequestPreset"], "Wobble 1/8T");
+    assert_eq!(selection["decisionAction"], "keep-request-token");
+    assert_eq!(selection["correctedEqualsRawRequest"], true);
+    assert_eq!(selection["reopenName"], "Wobble 1/8T");
+    assert_eq!(selection["selectionIntentionallyReplacesIdentity"], true);
+
+    let custom = &fixture["customPatchAndTrackRenameBoundary"];
+    assert_eq!(custom["trackName"], "Gold Finch");
+    assert_eq!(custom["decisionAction"], "no-preset-token");
+    assert_eq!(custom["correctedHasPresetToken"], false);
+    assert_eq!(custom["trackRenameDidNotPersistFactoryIdentity"], true);
+
+    let label = &fixture["customLabelMetadata"];
+    assert_eq!(label["decisionAction"], "restore-opening-patch-token");
+    assert_eq!(label["customLabelPreservedExactly"], true);
+    assert_eq!(
+        fixture["integrationExpectedData"]["doNotUse"],
+        "track title, browser query, factory lookup by track title, or audio state"
+    );
+}
+
+#[test]
+fn request_preset_token_decision_is_track_name_independent() {
+    use crate::{RequestPresetTokenDecision, decide_request_preset_token};
+    assert_eq!(
+        decide_request_preset_token(Some("Gold Finch"), Some("Wobble 1/8T")),
+        RequestPresetTokenDecision::KeepRequestToken("Wobble 1/8T".into())
+    );
+    assert_eq!(
+        decide_request_preset_token(Some("Gold Finch"), None),
+        RequestPresetTokenDecision::RestoreOpeningPatchToken("Gold Finch".into())
+    );
+    assert_eq!(
+        decide_request_preset_token(Some(""), None).token(),
+        Some("")
+    );
+    assert_eq!(
+        decide_request_preset_token(None, None),
+        RequestPresetTokenDecision::NoPresetToken
+    );
+}

@@ -1671,3 +1671,63 @@ pub fn uniform_sample_indexes(len: usize, columns: usize) -> Option<Vec<usize>> 
             .collect(),
     )
 }
+
+/// How a consumer should supply the immutable preset metadata token on an
+/// Apply request body before saving or reopening it.
+///
+/// The token is patch metadata only. It is deliberately not derived from a
+/// track name: users may rename tracks freely without changing the immutable
+/// factory/custom identity stored in the instrument patch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RequestPresetTokenDecision {
+    /// The canonical draft already supplied a token, normally because a preset
+    /// object was selected in this editor session. Keep that token exactly.
+    KeepRequestToken(String),
+    /// The canonical draft omitted a token, but the patch that opened the
+    /// editor carried one. Restore the opening patch token exactly.
+    RestoreOpeningPatchToken(String),
+    /// Neither the opening patch nor the request carries a token. Do not infer
+    /// one from a track title or any other host display string.
+    NoPresetToken,
+}
+
+/// Decide the exact preset metadata token for an Apply request body.
+///
+/// This is the reusable consumer-side correction for the FW32 stock-label
+/// repro. Consumers that build or patch JSON can use the returned token to
+/// preserve immutable patch identity without consulting host-owned track
+/// names. A selected preset wins over the opening token because selection is
+/// an intentional replacement of identity.
+pub fn decide_request_preset_token(
+    opening_patch_token: Option<&str>,
+    request_token: Option<&str>,
+) -> RequestPresetTokenDecision {
+    if let Some(token) = request_token {
+        RequestPresetTokenDecision::KeepRequestToken(token.to_owned())
+    } else if let Some(token) = opening_patch_token {
+        RequestPresetTokenDecision::RestoreOpeningPatchToken(token.to_owned())
+    } else {
+        RequestPresetTokenDecision::NoPresetToken
+    }
+}
+
+impl RequestPresetTokenDecision {
+    /// Exact token to write, or `None` when the corrected body must omit the
+    /// metadata key. Empty strings are preserved as explicit patch metadata;
+    /// they are not treated as missing labels.
+    pub fn token(&self) -> Option<&str> {
+        match self {
+            Self::KeepRequestToken(token) | Self::RestoreOpeningPatchToken(token) => Some(token),
+            Self::NoPresetToken => None,
+        }
+    }
+
+    /// Machine-readable action key for fixture evidence.
+    pub const fn action_key(&self) -> &'static str {
+        match self {
+            Self::KeepRequestToken(_) => "keep-request-token",
+            Self::RestoreOpeningPatchToken(_) => "restore-opening-patch-token",
+            Self::NoPresetToken => "no-preset-token",
+        }
+    }
+}

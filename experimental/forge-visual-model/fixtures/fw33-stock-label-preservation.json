@@ -1,0 +1,71 @@
+{
+  "boundaries": [
+    "save/reopen is native-slot patch_json reopen through actual SlotEditor, not a full .rizz project-file persistence write",
+    "the reusable decision helper is isolated in experimental/forge-visual-model and is not joined to Studio",
+    "no rendered egui/font/accessibility-tree measurement was run",
+    "factory playback remains self-contained; preset is identity/display metadata only"
+  ],
+  "consumerPathsReadOnly": [
+    "crates/rizz-vm/src/forge.rs",
+    "crates/rizz-vm/src/forge/editor.rs",
+    "crates/rizz-ui/src/views/forge/mod.rs"
+  ],
+  "directSavedStockEdit": {
+    "actualRequestOmitsPreset": true,
+    "actualRequestPreset": null,
+    "actualUncorrectedReopenName": "Custom patch",
+    "correctedReopenAccepted": true,
+    "correctedReopenName": "Gold Finch",
+    "correctedRequestPreset": "Gold Finch",
+    "decisionAction": "restore-opening-patch-token",
+    "displayedBeforeApply": "Gold Finch",
+    "editedKey": "osc1.pos",
+    "editedPhysical": 0.75,
+    "labelPreserved": true,
+    "openingPatchPreset": "Gold Finch",
+    "trackName": "User renamed lead track"
+  },
+  "displayedBehaviorVsMirror": {
+    "defectAppearsAfterApplyReopenNotInLocalDisplay": true,
+    "displayedBeforeApplyIsActualDraftName": true,
+    "mirrorMismatchOnly": false,
+    "selectionPathAlreadyCorrectInActualConsumer": true
+  },
+  "fixture": "fw33-stock-label-preservation",
+  "helper": {
+    "function": "decide_request_preset_token",
+    "repositoryPath": "experimental/forge-visual-model/src/lib.rs",
+    "rule": "keep an explicit request token from preset selection; otherwise restore the exact opening patch token; never infer identity from user-renamed track titles",
+    "trackNameIsInput": false
+  },
+  "metadataTokenBoundaries": {
+    "explicitEmptyLabelDecision": "restore-opening-patch-token",
+    "explicitEmptyLabelPreservedExactly": true,
+    "openingFactoryPatchParseEqual": true,
+    "unknownCustomLabelDecision": "restore-opening-patch-token",
+    "unknownCustomLabelPreserved": true
+  },
+  "presetSelectThenEdit": {
+    "actualRequestPreset": "Gold Finch",
+    "correctedEqualsActualRequest": true,
+    "decisionAction": "keep-request-token",
+    "labelPreserved": true,
+    "reopenName": "Gold Finch",
+    "replace": true,
+    "selectionCall": "Draft::select(factory Gold Finch), matching Studio's preset picker path",
+    "trackName": "User renamed selected-preset track"
+  },
+  "schema": 1,
+  "source": "actual canonical SlotEditor/Draft execution through native instrument slot patch_json, plus isolated reusable RequestPresetTokenDecision helper; no Studio mutation and no rendered UI",
+  "studioConsumerPin": "6e060c47522d7256beadd22bcf2902cd1a1f2d08",
+  "userRenamedTrackDiscrimination": {
+    "correctedRequestHasPresetToken": false,
+    "customPatchHasPresetToken": false,
+    "customPatchOpeningDisplay": "Custom patch",
+    "customPatchTrackName": "Gold Finch",
+    "decisionAction": "no-preset-token",
+    "reopenName": "Custom patch",
+    "stockTrackRenameDidNotChangeOpeningDisplay": true,
+    "trackTitleDidNotMintFactoryIdentity": true
+  }
+}
