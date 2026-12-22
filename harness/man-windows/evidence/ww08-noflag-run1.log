@@ -1,0 +1,8 @@
+PASS project-create: created=True
+PASS mixer-floated: window=float-mixer:1
+PASS devices-joined: joined=True
+PASS clean-quit: exit=0
+PASS group-persisted: float_mixer=True joined=True
+PASS cold-welcome-noflag: windows=['RizzDAW', '']
+session B live at pid 65380 - screenshot in C:\Users\kyle\scratch\man-wt\harness\man-windows\evidence\ww08-shots\welcome.png
+evidence partial: C:\Users\kyle\scratch\man-wt\harness\man-windows\evidence\ww08-noflag-partial.json

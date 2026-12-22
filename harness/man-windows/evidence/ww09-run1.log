@@ -1,0 +1,19 @@
+PASS project-create: created=True
+PASS mixer-floated: window=float-mixer:1
+PASS devices-joined: joined=True
+PASS os-windows-found: float=12255696 main=38279406
+PASS float-to-secondary: rect=(-2420, 393, -1484, 1072) alive=True capture=True ink=0.972
+PASS float-maximized: zoomed=True capture=True
+PASS float-restored-back: zoomed=False
+PASS float-back-primary: rect=(300, 200, 1468, 1047)
+PASS main-to-secondary: rect=(-2420, 393, -964, 1332)
+PASS main-maximized: zoomed=True
+PASS redock: redocked=True
+PASS panels-docked-visible: bottom-tab keys present=True
+PASS clean-quit: exit=0
+PASS layout-persisted: placement_main present=True
+PASS redock-persisted: float_mixer=False
+PASS restart-opens-project: titles=['WW09 ? RizzDAW']
+PASS restart-no-floats: float titles present=False
+PASS restart-renders: capture=True
+verdict: PASS -> C:\Users\kyle\scratch\man-wt\harness\man-windows\evidence\ww09-displays.json

@@ -1,0 +1,7 @@
+PASS project-create: created=True
+FAIL sessionA-exception: InspectError('input: {\'code\': -32002, \'data\': {\'frame\': 8, \'window\': \'studio-main\'}, \'message\': \'event 0: no element 
+PASS cold-welcome: welcome surface=True
+PASS open-through-welcome: opened=True
+FAIL group-restored: float-window=None devices-joined=False
+{"verdict": "PARTIAL"}
+evidence: C:\Users\kyle\scratch\man-wt\harness\man-windows\evidence\ww08-grouprestore.json

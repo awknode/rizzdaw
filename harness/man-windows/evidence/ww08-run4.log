@@ -1,0 +1,9 @@
+PASS project-create: created=True
+PASS mixer-floated: window=float-mixer:1
+PASS devices-joined: joined=True
+PASS clean-quit: exit=0
+PASS cold-welcome: welcome surface=True
+PASS open-through-welcome: opened=True
+FAIL group-restored: float-window=None devices-joined=False
+{"verdict": "PARTIAL"}
+evidence: C:\Users\kyle\scratch\man-wt\harness\man-windows\evidence\ww08-grouprestore.json
