@@ -229,6 +229,309 @@ pub fn logical_size_from_physical(
     Size::new(logical_width, logical_height)
 }
 
+/// Host-supplied monitor work area in physical pixels. `key` is an optional
+/// stable display identity owned by the host; missing or duplicate identities
+/// are reported rather than guessed. The pure recovery helper converts the
+/// work area to logical units using `scale_percent` and never queries the OS.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MonitorWorkArea {
+    pub key: Option<String>,
+    pub physical_work_area: Rect,
+    pub scale_percent: f64,
+}
+
+/// Host policy for deciding whether enough of a window title strip is visible
+/// to be reached. Values are logical units. The defaults are generic chrome
+/// recovery values, not panel-specific sizing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GeometryRecoveryPolicy {
+    pub title_height: f64,
+    pub minimum_title_width: f64,
+    pub minimum_title_height: f64,
+}
+
+impl Default for GeometryRecoveryPolicy {
+    fn default() -> Self {
+        Self {
+            title_height: 24.0,
+            minimum_title_width: 48.0,
+            minimum_title_height: 8.0,
+        }
+    }
+}
+
+/// Recovery outcome explanation. Flags are deterministic and compact so hosts
+/// can surface or log exactly why geometry was changed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GeometryRecoveryDiagnostics {
+    pub monitor_count: usize,
+    pub valid_monitor_count: usize,
+    pub invalid_monitor_count: usize,
+    pub preferred_key_present: bool,
+    pub preferred_key_missing: bool,
+    pub preferred_key_matched: bool,
+    pub duplicate_preferred_key: bool,
+    pub preferred_monitor_disconnected: bool,
+    pub desired_was_reachable: bool,
+    pub resized: bool,
+    pub moved: bool,
+    pub fallback_monitor_used: bool,
+}
+
+/// Bounded logical recovery result and the monitor selected for reachability.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecoveredWindowGeometry {
+    pub rect: Rect,
+    pub monitor_index: usize,
+    pub monitor_key: Option<String>,
+    pub diagnostics: GeometryRecoveryDiagnostics,
+}
+
+/// Geometry recovery failure. Invalid individual monitors are skipped first;
+/// an error is returned only when no usable monitor or policy remains.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GeometryRecoveryError {
+    InvalidPolicy { reason: &'static str },
+    NoUsableMonitor,
+    Geometry(GeometryError),
+}
+
+impl fmt::Display for GeometryRecoveryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidPolicy { reason } => {
+                write!(f, "invalid geometry recovery policy: {reason}")
+            }
+            Self::NoUsableMonitor => f.write_str("no usable monitor work area"),
+            Self::Geometry(error) => write!(f, "recovered geometry is invalid: {error}"),
+        }
+    }
+}
+
+impl Error for GeometryRecoveryError {}
+
+#[derive(Clone, Debug)]
+struct NormalizedMonitor {
+    index: usize,
+    key: Option<String>,
+    logical_work_area: Rect,
+}
+
+fn logical_monitor_work_area(monitor: &MonitorWorkArea) -> Option<Rect> {
+    if !monitor.scale_percent.is_finite() || monitor.scale_percent <= 0.0 {
+        return None;
+    }
+    let factor = 100.0 / monitor.scale_percent;
+    Rect::new(
+        monitor.physical_work_area.x() * factor,
+        monitor.physical_work_area.y() * factor,
+        monitor.physical_work_area.width() * factor,
+        monitor.physical_work_area.height() * factor,
+    )
+    .ok()
+    .filter(|rect| rect.width() > 0.0 && rect.height() > 0.0)
+}
+
+fn intersection_size(first: Rect, second: Rect) -> Size {
+    let x0 = first.x().max(second.x());
+    let y0 = first.y().max(second.y());
+    let x1 = first.right().min(second.right());
+    let y1 = first.bottom().min(second.bottom());
+    Size {
+        width: (x1 - x0).max(0.0),
+        height: (y1 - y0).max(0.0),
+    }
+}
+
+fn title_visibility(rect: Rect, work_area: Rect, policy: GeometryRecoveryPolicy) -> Size {
+    let title_height = rect.height().min(policy.title_height);
+    if rect.width() <= 0.0 || title_height <= 0.0 {
+        return Size::zero();
+    }
+    let title = Rect {
+        x: rect.x(),
+        y: rect.y(),
+        width: rect.width(),
+        height: title_height,
+    };
+    intersection_size(title, work_area)
+}
+
+fn title_is_reachable(rect: Rect, work_area: Rect, policy: GeometryRecoveryPolicy) -> bool {
+    let title_height = rect.height().min(policy.title_height);
+    let required_width = policy.minimum_title_width.min(rect.width());
+    let required_height = policy.minimum_title_height.min(title_height);
+    if required_width <= 0.0 || required_height <= 0.0 {
+        return false;
+    }
+    let visible = title_visibility(rect, work_area, policy);
+    visible.width() + FIT_EPSILON >= required_width
+        && visible.height() + FIT_EPSILON >= required_height
+}
+
+fn clamp_position(value: f64, minimum: f64, maximum: f64) -> f64 {
+    if value < minimum {
+        minimum
+    } else if value > maximum {
+        maximum
+    } else {
+        value
+    }
+}
+
+/// Recover a floating-window rectangle using only host-supplied monitor work
+/// areas. `desired_rect` is already logical. Monitor rectangles are physical
+/// and are normalized by their own DPI scale, including negative origins. If
+/// the saved title strip is already reachable, the exact rectangle is retained.
+/// Otherwise the rectangle is resized no more than needed and clamped inside a
+/// preferred-key match or deterministic overlap/first-monitor fallback so its
+/// complete title strip is reachable.
+pub fn recover_window_geometry(
+    desired_rect: Rect,
+    preferred_monitor_key: Option<&str>,
+    monitors: &[MonitorWorkArea],
+    policy: GeometryRecoveryPolicy,
+) -> Result<RecoveredWindowGeometry, GeometryRecoveryError> {
+    if !policy.title_height.is_finite() || policy.title_height <= 0.0 {
+        return Err(GeometryRecoveryError::InvalidPolicy {
+            reason: "title height must be finite and positive",
+        });
+    }
+    if !policy.minimum_title_width.is_finite() || policy.minimum_title_width <= 0.0 {
+        return Err(GeometryRecoveryError::InvalidPolicy {
+            reason: "minimum title width must be finite and positive",
+        });
+    }
+    if !policy.minimum_title_height.is_finite() || policy.minimum_title_height <= 0.0 {
+        return Err(GeometryRecoveryError::InvalidPolicy {
+            reason: "minimum title height must be finite and positive",
+        });
+    }
+
+    let mut normalized = Vec::new();
+    let mut invalid_monitor_count = 0usize;
+    for (index, monitor) in monitors.iter().enumerate() {
+        if let Some(logical_work_area) = logical_monitor_work_area(monitor) {
+            normalized.push(NormalizedMonitor {
+                index,
+                key: monitor.key.clone(),
+                logical_work_area,
+            });
+        } else {
+            invalid_monitor_count += 1;
+        }
+    }
+    if normalized.is_empty() {
+        return Err(GeometryRecoveryError::NoUsableMonitor);
+    }
+
+    let matching_positions = preferred_monitor_key
+        .map(|key| {
+            normalized
+                .iter()
+                .enumerate()
+                .filter_map(|(position, monitor)| {
+                    (monitor.key.as_deref() == Some(key)).then_some(position)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let preferred_key_present = preferred_monitor_key.is_some();
+    let preferred_key_matched = !matching_positions.is_empty();
+    let duplicate_preferred_key = matching_positions.len() > 1;
+    let preferred_monitor_disconnected = preferred_key_present && !preferred_key_matched;
+
+    let diagnostics_base = |desired_was_reachable, resized, moved, fallback_monitor_used| {
+        GeometryRecoveryDiagnostics {
+            monitor_count: monitors.len(),
+            valid_monitor_count: normalized.len(),
+            invalid_monitor_count,
+            preferred_key_present,
+            preferred_key_missing: !preferred_key_present,
+            preferred_key_matched,
+            duplicate_preferred_key,
+            preferred_monitor_disconnected,
+            desired_was_reachable,
+            resized,
+            moved,
+            fallback_monitor_used,
+        }
+    };
+
+    let mut best_reachable = None;
+    for (position, monitor) in normalized.iter().enumerate() {
+        if title_is_reachable(desired_rect, monitor.logical_work_area, policy) {
+            let visible = title_visibility(desired_rect, monitor.logical_work_area, policy);
+            let visible_area = visible.width() * visible.height();
+            let replace = best_reachable
+                .as_ref()
+                .is_none_or(|(_, best_area): &(usize, f64)| visible_area > *best_area);
+            if replace {
+                best_reachable = Some((position, visible_area));
+            }
+        }
+    }
+    if let Some((position, _)) = best_reachable {
+        let monitor = &normalized[position];
+        return Ok(RecoveredWindowGeometry {
+            rect: desired_rect,
+            monitor_index: monitor.index,
+            monitor_key: monitor.key.clone(),
+            diagnostics: diagnostics_base(true, false, false, false),
+        });
+    }
+
+    let target_position = if let Some(position) = matching_positions.first().copied() {
+        position
+    } else {
+        let mut best = 0usize;
+        let mut best_overlap = -1.0f64;
+        for (position, monitor) in normalized.iter().enumerate() {
+            let overlap = intersection_size(desired_rect, monitor.logical_work_area);
+            let overlap_area = overlap.width() * overlap.height();
+            if overlap_area > best_overlap {
+                best = position;
+                best_overlap = overlap_area;
+            }
+        }
+        best
+    };
+    let target = &normalized[target_position];
+    let area = target.logical_work_area;
+
+    let mut width = desired_rect.width();
+    if width <= 0.0 {
+        width = policy.minimum_title_width;
+    }
+    width = width.min(area.width());
+    let mut height = desired_rect.height();
+    if height <= 0.0 {
+        height = policy.title_height;
+    }
+    height = height.min(area.height());
+
+    let maximum_x = area.x() + (area.width() - width);
+    let maximum_y = area.y() + (area.height() - height);
+    let x = clamp_position(desired_rect.x(), area.x(), maximum_x);
+    let y = clamp_position(desired_rect.y(), area.y(), maximum_y);
+    let recovered = Rect::new(x, y, width, height).map_err(GeometryRecoveryError::Geometry)?;
+    if !title_is_reachable(recovered, area, policy) {
+        return Err(GeometryRecoveryError::NoUsableMonitor);
+    }
+
+    Ok(RecoveredWindowGeometry {
+        rect: recovered,
+        monitor_index: target.index,
+        monitor_key: target.key.clone(),
+        diagnostics: diagnostics_base(
+            false,
+            width != desired_rect.width() || height != desired_rect.height(),
+            x != desired_rect.x() || y != desired_rect.y(),
+            !preferred_key_matched,
+        ),
+    })
+}
+
 fn validate_coordinate(field: GeometryField, value: f64) -> Result<(), GeometryError> {
     if value.is_finite() {
         Ok(())
