@@ -2,6 +2,8 @@
 
 [Joint tracking issue #14](https://github.com/mojomast/rizzdaw/issues/14) · [Integration RFC](level-35.md) · [Tool sources](../../tools/renderer_lab)
 
+[Independent review and upstream inventory at `30687599`](review-30687599.md) · [G7 scratch qualification](g7-qualification.md)
+
 | Gate | Reference contract and independently reproducible checks |
 | --- | --- |
 | G1, G4 | [Document versions, migration, transport, monitoring and recording](project-transport.md) |
