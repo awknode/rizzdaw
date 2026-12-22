@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Bass",
+      "set": {
+        "filter1.cutoff": 0.32204724424634423,
+        "env1.release": 0.45436616348972114,
+        "matrix.3.depth": 0.535
+      }
+    }
+  ]
+}

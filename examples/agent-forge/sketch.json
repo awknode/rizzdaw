@@ -1,0 +1,791 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "live_forge",
+      "name": "Bass",
+      "patch": {"version": 1, "set": {}, "route": []}
+    },
+    {
+      "op": "live_forge",
+      "name": "Chords",
+      "patch": {"version": 1, "set": {}, "route": []}
+    },
+    {
+      "op": "live_forge",
+      "name": "Lead",
+      "patch": {"version": 1, "set": {}, "route": []}
+    },
+    {
+      "op": "tempo",
+      "bpm": 120.0
+    },
+    {
+      "op": "master",
+      "volume_db": -3.0
+    },
+    {
+      "op": "forge",
+      "track": "Bass",
+      "set": {
+        "env1.attack": 0.00030000000000000003,
+        "env1.decay": 0.5124632878220162,
+        "env1.release": 0.45436616348972114,
+        "env1.sustain": 0.72,
+        "filter1.cutoff": 0.32204724424634423,
+        "filter1.drive": 0.1527777777777778,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.16,
+        "glide.time": 0.0225,
+        "glide.trigger": "legato",
+        "glide.type": "time",
+        "lfo1.bipolar": true,
+        "lfo1.origin": "note",
+        "lfo1.shape": "triangle",
+        "lfo1.sync": "1/8",
+        "matrix.1.depth": 0.65,
+        "matrix.2.depth": 0.58,
+        "matrix.3.depth": 0.535,
+        "mode": "legato",
+        "osc1.detune": 0.09,
+        "osc1.level": 0.58,
+        "osc1.pos": 0.24,
+        "osc1.random": 0.12,
+        "osc1.spread": 0.28,
+        "osc1.table": "Low Voltage",
+        "osc1.unison": 2,
+        "osc2.level": 0.16,
+        "osc2.pos": 0.05,
+        "osc2.table": "Basic",
+        "polyphony": 8
+      },
+      "route": [
+        {
+          "depth": 0.0,
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "velocity"
+        },
+        {
+          "depth": 0.0,
+          "dest": "osc1.level",
+          "slot": 2,
+          "source": "velocity"
+        },
+        {
+          "depth": 0.0,
+          "dest": "filter1.cutoff",
+          "slot": 3,
+          "source": "lfo1"
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Chords",
+      "set": {
+        "env1.attack": 0.18,
+        "env1.decay": 0.8424143265217789,
+        "env1.release": 0.8149559473048325,
+        "env1.sustain": 0.76,
+        "env2.attack": 0.26,
+        "env2.decay": 0.860019577909845,
+        "env2.release": 0.8084392004411912,
+        "env2.sustain": 1.0,
+        "filter1.cutoff": 0.5542526105605248,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.18,
+        "lfo1.bipolar": true,
+        "lfo1.global": true,
+        "lfo1.origin": "transport",
+        "lfo1.shape": "triangle",
+        "lfo1.sync": "1/1",
+        "lfo2.bipolar": true,
+        "lfo2.global": true,
+        "lfo2.origin": "transport",
+        "lfo2.shape": "sine",
+        "lfo2.sync": "1/2",
+        "matrix.1.depth": 0.64,
+        "matrix.2.depth": 0.59,
+        "matrix.3.depth": 0.62,
+        "matrix.4.depth": 0.56,
+        "mode": "poly",
+        "osc1.detune": 0.17,
+        "osc1.level": 0.38,
+        "osc1.pos": 0.18,
+        "osc1.random": 0.32,
+        "osc1.spread": 0.76,
+        "osc1.table": "Underpass Choir",
+        "osc1.unison": 5,
+        "osc2.detune": 0.13,
+        "osc2.level": 0.28,
+        "osc2.pos": 0.62,
+        "osc2.spread": 0.68,
+        "osc2.table": "Slow Braid",
+        "osc2.unison": 3,
+        "polyphony": 8
+      },
+      "route": [
+        {
+          "depth": 0.0,
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "lfo1"
+        },
+        {
+          "depth": 0.0,
+          "dest": "osc1.pos",
+          "slot": 2,
+          "source": "lfo2"
+        },
+        {
+          "depth": 0.0,
+          "dest": "filter1.cutoff",
+          "slot": 3,
+          "source": "env2"
+        },
+        {
+          "depth": 0.0,
+          "dest": "filter1.cutoff",
+          "slot": 4,
+          "source": "velocity"
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Lead",
+      "set": {
+        "env1.attack": 0.0002,
+        "env1.decay": 0.6585652526298846,
+        "env1.release": 0.5885750415848071,
+        "env1.sustain": 0.26,
+        "env2.attack": 0.0001,
+        "env2.decay": 0.60991187808404,
+        "env2.release": 0.4834147256558686,
+        "env2.sustain": 0.0,
+        "filter1.cutoff": 0.7204560007449916,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.13,
+        "matrix.1.depth": 0.72,
+        "matrix.2.depth": 0.76,
+        "matrix.3.depth": 0.61,
+        "matrix.4.depth": 0.58,
+        "mode": "poly",
+        "osc1.detune": 0.06,
+        "osc1.level": 0.46,
+        "osc1.pos": 0.42,
+        "osc1.spread": 0.34,
+        "osc1.table": "Gold Keys",
+        "osc1.unison": 2,
+        "osc2.level": 0.12,
+        "osc2.pos": 0.36,
+        "osc2.table": "Wire Chime",
+        "polyphony": 12
+      },
+      "route": [
+        {
+          "depth": 0.0,
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "velocity"
+        },
+        {
+          "depth": 0.0,
+          "dest": "osc2.level",
+          "slot": 2,
+          "source": "velocity"
+        },
+        {
+          "depth": 0.0,
+          "dest": "filter1.cutoff",
+          "slot": 3,
+          "source": "env2"
+        },
+        {
+          "depth": 0.0,
+          "dest": "filter1.cutoff",
+          "slot": 4,
+          "source": "key"
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Bass",
+      "notes": [
+        {
+          "start": 0,
+          "duration": 432,
+          "key": 33,
+          "velocity": 96
+        },
+        {
+          "start": 480,
+          "duration": 192,
+          "key": 33,
+          "velocity": 74
+        },
+        {
+          "start": 720,
+          "duration": 192,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 960,
+          "duration": 432,
+          "key": 31,
+          "velocity": 92
+        },
+        {
+          "start": 1440,
+          "duration": 432,
+          "key": 33,
+          "velocity": 82
+        },
+        {
+          "start": 1920,
+          "duration": 672,
+          "key": 33,
+          "velocity": 98
+        },
+        {
+          "start": 2880,
+          "duration": 432,
+          "key": 38,
+          "velocity": 86
+        },
+        {
+          "start": 3360,
+          "duration": 432,
+          "key": 36,
+          "velocity": 78
+        },
+        {
+          "start": 3840,
+          "duration": 432,
+          "key": 29,
+          "velocity": 96
+        },
+        {
+          "start": 4320,
+          "duration": 192,
+          "key": 29,
+          "velocity": 72
+        },
+        {
+          "start": 4560,
+          "duration": 192,
+          "key": 31,
+          "velocity": 84
+        },
+        {
+          "start": 4800,
+          "duration": 432,
+          "key": 33,
+          "velocity": 92
+        },
+        {
+          "start": 5280,
+          "duration": 432,
+          "key": 36,
+          "velocity": 84
+        },
+        {
+          "start": 5760,
+          "duration": 672,
+          "key": 28,
+          "velocity": 99
+        },
+        {
+          "start": 6720,
+          "duration": 432,
+          "key": 31,
+          "velocity": 88
+        },
+        {
+          "start": 7200,
+          "duration": 432,
+          "key": 33,
+          "velocity": 80
+        },
+        {
+          "start": 7680,
+          "duration": 432,
+          "key": 33,
+          "velocity": 95
+        },
+        {
+          "start": 8160,
+          "duration": 192,
+          "key": 33,
+          "velocity": 73
+        },
+        {
+          "start": 8400,
+          "duration": 192,
+          "key": 36,
+          "velocity": 86
+        },
+        {
+          "start": 8640,
+          "duration": 432,
+          "key": 31,
+          "velocity": 91
+        },
+        {
+          "start": 9120,
+          "duration": 432,
+          "key": 33,
+          "velocity": 83
+        },
+        {
+          "start": 9600,
+          "duration": 672,
+          "key": 33,
+          "velocity": 98
+        },
+        {
+          "start": 10560,
+          "duration": 432,
+          "key": 38,
+          "velocity": 88
+        },
+        {
+          "start": 11040,
+          "duration": 432,
+          "key": 41,
+          "velocity": 78
+        },
+        {
+          "start": 11520,
+          "duration": 432,
+          "key": 31,
+          "velocity": 98
+        },
+        {
+          "start": 12000,
+          "duration": 192,
+          "key": 31,
+          "velocity": 74
+        },
+        {
+          "start": 12240,
+          "duration": 192,
+          "key": 33,
+          "velocity": 86
+        },
+        {
+          "start": 12480,
+          "duration": 432,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 12960,
+          "duration": 432,
+          "key": 38,
+          "velocity": 84
+        },
+        {
+          "start": 13440,
+          "duration": 672,
+          "key": 33,
+          "velocity": 100
+        },
+        {
+          "start": 14400,
+          "duration": 864,
+          "key": 31,
+          "velocity": 82
+        },
+        {
+          "start": 15360,
+          "duration": 432,
+          "key": 35,
+          "velocity": 93
+        },
+        {
+          "start": 17280,
+          "duration": 672,
+          "key": 35,
+          "velocity": 95
+        },
+        {
+          "start": 19200,
+          "duration": 432,
+          "key": 31,
+          "velocity": 93
+        },
+        {
+          "start": 21120,
+          "duration": 672,
+          "key": 30,
+          "velocity": 96
+        },
+        {
+          "start": 23040,
+          "duration": 432,
+          "key": 35,
+          "velocity": 92
+        },
+        {
+          "start": 24960,
+          "duration": 672,
+          "key": 35,
+          "velocity": 95
+        }
+      ],
+      "clip": "Bass"
+    },
+    {
+      "op": "notes",
+      "track": "Chords",
+      "notes": [
+        {
+          "start": 0,
+          "duration": 3744,
+          "key": 57,
+          "velocity": 58
+        },
+        {
+          "start": 0,
+          "duration": 3744,
+          "key": 60,
+          "velocity": 63
+        },
+        {
+          "start": 0,
+          "duration": 3744,
+          "key": 64,
+          "velocity": 67
+        },
+        {
+          "start": 0,
+          "duration": 3744,
+          "key": 67,
+          "velocity": 61
+        },
+        {
+          "start": 0,
+          "duration": 3744,
+          "key": 71,
+          "velocity": 56
+        },
+        {
+          "start": 3840,
+          "duration": 3744,
+          "key": 53,
+          "velocity": 58
+        },
+        {
+          "start": 3840,
+          "duration": 3744,
+          "key": 57,
+          "velocity": 63
+        },
+        {
+          "start": 3840,
+          "duration": 3744,
+          "key": 60,
+          "velocity": 67
+        },
+        {
+          "start": 3840,
+          "duration": 3744,
+          "key": 64,
+          "velocity": 61
+        },
+        {
+          "start": 7680,
+          "duration": 3744,
+          "key": 55,
+          "velocity": 58
+        },
+        {
+          "start": 7680,
+          "duration": 3744,
+          "key": 59,
+          "velocity": 63
+        },
+        {
+          "start": 7680,
+          "duration": 3744,
+          "key": 62,
+          "velocity": 67
+        },
+        {
+          "start": 7680,
+          "duration": 3744,
+          "key": 64,
+          "velocity": 61
+        },
+        {
+          "start": 7680,
+          "duration": 3744,
+          "key": 67,
+          "velocity": 56
+        },
+        {
+          "start": 11520,
+          "duration": 3744,
+          "key": 55,
+          "velocity": 58
+        },
+        {
+          "start": 11520,
+          "duration": 3744,
+          "key": 59,
+          "velocity": 63
+        },
+        {
+          "start": 11520,
+          "duration": 3744,
+          "key": 62,
+          "velocity": 67
+        },
+        {
+          "start": 11520,
+          "duration": 3744,
+          "key": 69,
+          "velocity": 61
+        },
+        {
+          "start": 15360,
+          "duration": 3744,
+          "key": 59,
+          "velocity": 55
+        },
+        {
+          "start": 15360,
+          "duration": 3744,
+          "key": 69,
+          "velocity": 58
+        },
+        {
+          "start": 15360,
+          "duration": 3744,
+          "key": 73,
+          "velocity": 53
+        },
+        {
+          "start": 23040,
+          "duration": 3744,
+          "key": 57,
+          "velocity": 55
+        },
+        {
+          "start": 23040,
+          "duration": 3744,
+          "key": 61,
+          "velocity": 60
+        },
+        {
+          "start": 23040,
+          "duration": 3744,
+          "key": 69,
+          "velocity": 53
+        }
+      ],
+      "clip": "Chords"
+    },
+    {
+      "op": "notes",
+      "track": "Lead",
+      "notes": [
+        {
+          "start": 960,
+          "duration": 307,
+          "key": 69,
+          "velocity": 92
+        },
+        {
+          "start": 1440,
+          "duration": 307,
+          "key": 72,
+          "velocity": 76
+        },
+        {
+          "start": 2400,
+          "duration": 307,
+          "key": 76,
+          "velocity": 104
+        },
+        {
+          "start": 2880,
+          "duration": 576,
+          "key": 74,
+          "velocity": 84
+        },
+        {
+          "start": 4800,
+          "duration": 307,
+          "key": 67,
+          "velocity": 90
+        },
+        {
+          "start": 5280,
+          "duration": 307,
+          "key": 71,
+          "velocity": 76
+        },
+        {
+          "start": 6240,
+          "duration": 307,
+          "key": 74,
+          "velocity": 103
+        },
+        {
+          "start": 6720,
+          "duration": 576,
+          "key": 72,
+          "velocity": 83
+        },
+        {
+          "start": 8640,
+          "duration": 307,
+          "key": 69,
+          "velocity": 91
+        },
+        {
+          "start": 9120,
+          "duration": 307,
+          "key": 72,
+          "velocity": 78
+        },
+        {
+          "start": 10080,
+          "duration": 307,
+          "key": 77,
+          "velocity": 105
+        },
+        {
+          "start": 10560,
+          "duration": 576,
+          "key": 76,
+          "velocity": 85
+        },
+        {
+          "start": 12480,
+          "duration": 307,
+          "key": 67,
+          "velocity": 94
+        },
+        {
+          "start": 12960,
+          "duration": 307,
+          "key": 71,
+          "velocity": 79
+        },
+        {
+          "start": 13920,
+          "duration": 307,
+          "key": 74,
+          "velocity": 106
+        },
+        {
+          "start": 14400,
+          "duration": 720,
+          "key": 72,
+          "velocity": 86
+        },
+        {
+          "start": 24000,
+          "duration": 307,
+          "key": 71,
+          "velocity": 96
+        },
+        {
+          "start": 24480,
+          "duration": 307,
+          "key": 74,
+          "velocity": 83
+        },
+        {
+          "start": 25440,
+          "duration": 307,
+          "key": 79,
+          "velocity": 102
+        },
+        {
+          "start": 25920,
+          "duration": 576,
+          "key": 78,
+          "velocity": 90
+        }
+      ],
+      "clip": "Lead"
+    },
+    {
+      "op": "automate",
+      "track": "Chords",
+      "target": "forge:filter1.cutoff",
+      "points": [
+        {
+          "tick": 0,
+          "value": 650.0
+        },
+        {
+          "tick": 15360,
+          "value": 1400.0
+        },
+        {
+          "tick": 26880,
+          "value": 900.0
+        }
+      ]
+    },
+    {
+      "op": "add_return",
+      "name": "Verb",
+      "effect": "reverb"
+    },
+    {
+      "op": "route",
+      "track": "Lead",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -14.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "route",
+      "track": "Chords",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -18.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "mix",
+      "track": "Bass",
+      "volume_db": -1.5,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Chords",
+      "volume_db": -4.5,
+      "pan": -0.16
+    },
+    {
+      "op": "mix",
+      "track": "Lead",
+      "volume_db": -4.0,
+      "pan": 0.18
+    },
+    {
+      "op": "mix",
+      "track": "Verb",
+      "volume_db": -8.0,
+      "pan": 0.0
+    }
+  ]
+}
