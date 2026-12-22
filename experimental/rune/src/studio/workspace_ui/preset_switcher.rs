@@ -156,10 +156,10 @@ pub fn reduce<S: PresetSwitcherHost>(s: &mut S, action: PresetAction) -> Vec<Pre
             vec![PresetIntent::Rename { switcher, preset, new_name, gesture_id: id }]
         }
         PresetAction::RequestDelete { switcher, preset, revision } => {
-            return request_destructive(s, switcher, preset, revision, true);
+            request_destructive(s, switcher, preset, revision, true)
         }
         PresetAction::RequestReset { switcher, preset, revision } => {
-            return request_destructive(s, switcher, preset, revision, false);
+            request_destructive(s, switcher, preset, revision, false)
         }
         PresetAction::ConfirmDestructive { switcher, revision } => {
             let Some(model) = s.preset_switcher_model(&switcher) else { return vec![] };
