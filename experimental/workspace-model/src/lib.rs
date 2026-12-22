@@ -371,7 +371,8 @@ pub enum EqualArrangement {
 
 /// Workspace topology: one main root plus bounded floating roots. Collapsed
 /// and maximized projections never destroy the underlying tree. Closed items
-/// are retained for reopen and remain bounded by the same panel budget.
+/// are retained for reopen and remain bounded by the same panel budget. For
+/// interaction hit-testing, later floating roots are treated as frontmost.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
     main: LayoutNode,
@@ -3890,4 +3891,915 @@ fn set_split_ratio_detached(
         }
     }
     None
+}
+
+/// Maximum number of commands in one atomic workspace command plan. Batching
+/// is intended for small keyboard/menu gestures, not unbounded scripts.
+pub const MAX_COMMAND_STEPS: usize = 16;
+/// Default edge strip fraction used for drop-zone hit testing. The center is
+/// the remaining interior; edges mean split insertion and center means tabs.
+pub const DEFAULT_DROP_EDGE_FRACTION: f64 = 0.25;
+
+/// One executable workspace operation. Pointer drops, keyboard commands and
+/// single-click menu items all use this same plan representation, so equivalent
+/// gestures cannot diverge into separate mutation implementations.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WorkspaceCommand {
+    MovePanel {
+        panel: PanelId,
+        target: PanelMoveTarget,
+    },
+    MoveGroup {
+        group: GroupId,
+        target: GroupMoveTarget,
+    },
+    ClosePanel {
+        panel: PanelId,
+    },
+    CloseGroup {
+        group: GroupId,
+    },
+    ReopenPanel {
+        panel: PanelId,
+        target: PanelMoveTarget,
+    },
+    ReopenGroup {
+        group: GroupId,
+        target: GroupMoveTarget,
+    },
+    CollapseGroup {
+        group: GroupId,
+    },
+    ExpandGroup {
+        group: GroupId,
+    },
+    MaximizeGroup {
+        window: WindowId,
+        group: GroupId,
+    },
+    RestoreWindow {
+        window: WindowId,
+    },
+    RedockWindow {
+        window: WindowId,
+        placement: RedockPlacement,
+    },
+    GatherFloats {
+        area: Rect,
+        arrangement: EqualArrangement,
+    },
+    ArrangeWindow {
+        window: WindowId,
+        arrangement: EqualArrangement,
+        new_split_groups: Vec<GroupId>,
+    },
+    ActivateTab {
+        panel: PanelId,
+    },
+    SetSplitRatio {
+        group: GroupId,
+        ratio_bp: u16,
+    },
+    /// Replace the staged topology with a host-selected snapshot, normally a
+    /// factory/personal preset or reset layout. The committed revision still
+    /// advances from the transaction base; the snapshot revision is not reused.
+    ResetToWorkspace {
+        workspace: Box<Workspace>,
+    },
+}
+
+/// Bounded atomic command plan. Execution stages commands in order inside one
+/// revision-checked transaction; the host still owns preview, commit or cancel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkspaceCommandPlan {
+    commands: Vec<WorkspaceCommand>,
+}
+
+impl WorkspaceCommandPlan {
+    pub fn single(command: WorkspaceCommand) -> Self {
+        Self {
+            commands: vec![command],
+        }
+    }
+
+    pub fn new(commands: Vec<WorkspaceCommand>) -> Result<Self, CommandPlanError> {
+        if commands.is_empty() {
+            return Err(CommandPlanError::EmptyPlan);
+        }
+        if commands.len() > MAX_COMMAND_STEPS {
+            return Err(CommandPlanError::TooManySteps {
+                count: commands.len(),
+            });
+        }
+        Ok(Self { commands })
+    }
+
+    pub fn commands(&self) -> &[WorkspaceCommand] {
+        &self.commands
+    }
+
+    /// Stage every command in order on an existing transaction. The plan is
+    /// atomic at transaction scope: if any step fails, all earlier steps in
+    /// this plan are rolled back before the error is returned.
+    pub fn execute(
+        &self,
+        transaction: &mut WorkspaceTransaction,
+        panels: &PanelCatalog,
+    ) -> Result<(), TransactionError> {
+        let before = transaction.workspace.clone();
+        for command in &self.commands {
+            let result = match command {
+                WorkspaceCommand::MovePanel { panel, target } => {
+                    transaction.move_panel(panels, *panel, *target)
+                }
+                WorkspaceCommand::MoveGroup { group, target } => {
+                    transaction.move_group(panels, *group, *target)
+                }
+                WorkspaceCommand::ClosePanel { panel } => transaction.close_panel(panels, *panel),
+                WorkspaceCommand::CloseGroup { group } => transaction.close_group(panels, *group),
+                WorkspaceCommand::ReopenPanel { panel, target } => {
+                    transaction.reopen_panel(panels, *panel, *target)
+                }
+                WorkspaceCommand::ReopenGroup { group, target } => {
+                    transaction.reopen_group(panels, *group, *target)
+                }
+                WorkspaceCommand::CollapseGroup { group } => {
+                    transaction.collapse_group(panels, *group)
+                }
+                WorkspaceCommand::ExpandGroup { group } => transaction.expand_group(panels, *group),
+                WorkspaceCommand::MaximizeGroup { window, group } => {
+                    transaction.maximize_group(panels, *window, *group)
+                }
+                WorkspaceCommand::RestoreWindow { window } => {
+                    transaction.restore_window(panels, *window)
+                }
+                WorkspaceCommand::RedockWindow { window, placement } => {
+                    transaction.redock_window(panels, *window, *placement)
+                }
+                WorkspaceCommand::GatherFloats { area, arrangement } => {
+                    transaction.gather_floats(panels, *area, *arrangement)
+                }
+                WorkspaceCommand::ArrangeWindow {
+                    window,
+                    arrangement,
+                    new_split_groups,
+                } => transaction.arrange_window(panels, *window, *arrangement, new_split_groups),
+                WorkspaceCommand::ActivateTab { panel } => transaction.activate_tab(panels, *panel),
+                WorkspaceCommand::SetSplitRatio { group, ratio_bp } => {
+                    transaction.set_split_ratio(panels, *group, *ratio_bp)
+                }
+                WorkspaceCommand::ResetToWorkspace { workspace } => {
+                    if let Err(error) = workspace.validate(panels) {
+                        Err(TransactionError::Validation(error))
+                    } else {
+                        transaction.workspace = workspace.as_ref().clone();
+                        Ok(())
+                    }
+                }
+            };
+            if let Err(error) = result {
+                transaction.workspace = before;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Preview a command plan in a fresh transaction without mutating the
+/// workspace. The returned full solution is the exact geometry a host can use
+/// for drop labels, future rectangles and keyboard/menu previews.
+pub fn preview_command_plan(
+    workspace: &Workspace,
+    panels: &PanelCatalog,
+    main_rect: Rect,
+    plan: &WorkspaceCommandPlan,
+) -> Result<TransactionPreview, TransactionError> {
+    let mut transaction = workspace.begin_transaction();
+    plan.execute(&mut transaction, panels)?;
+    transaction.preview(panels, main_rect)
+}
+
+/// Command-plan construction failure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CommandPlanError {
+    EmptyPlan,
+    TooManySteps { count: usize },
+    UnknownPanel { panel: PanelId },
+    UnknownGroup { group: GroupId },
+    TargetGroupNotFound { group: GroupId },
+    TargetNotTabGroup { group: GroupId },
+    TargetNotSplitGroup { group: GroupId },
+    InvalidDropTarget { reason: &'static str },
+    InvalidCommand { reason: &'static str },
+}
+
+impl fmt::Display for CommandPlanError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyPlan => f.write_str("command plan is empty"),
+            Self::TooManySteps { count } => {
+                write!(
+                    f,
+                    "command plan has {count} steps, above {MAX_COMMAND_STEPS}"
+                )
+            }
+            Self::UnknownPanel { panel } => {
+                write!(f, "panel {} is not visible for command planning", panel.0)
+            }
+            Self::UnknownGroup { group } => {
+                write!(f, "group {} is not visible for command planning", group.0)
+            }
+            Self::TargetGroupNotFound { group } => {
+                write!(f, "drop target group {} was not found", group.0)
+            }
+            Self::TargetNotTabGroup { group } => {
+                write!(f, "drop target group {} is not a tab group", group.0)
+            }
+            Self::TargetNotSplitGroup { group } => {
+                write!(f, "splitter target group {} is not a split group", group.0)
+            }
+            Self::InvalidDropTarget { reason } => write!(f, "invalid drop target: {reason}"),
+            Self::InvalidCommand { reason } => write!(f, "invalid keyboard command: {reason}"),
+        }
+    }
+}
+
+impl Error for CommandPlanError {}
+
+/// Drop edge. Left/right produce horizontal splits; top/bottom produce
+/// vertical splits. The same enum is also used for directional keyboard moves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DropEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// Drop-zone semantics: center joins the target tab stack; an edge splits the
+/// target group on that side.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DropZoneKind {
+    Center,
+    Edge(DropEdge),
+}
+
+/// Geometry-independent drop target. Keyboard and menu commands can construct
+/// this directly; pointer hit testing returns the same value inside `DropZone`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct DropTarget {
+    pub window: WindowId,
+    pub group: GroupId,
+    pub kind: DropZoneKind,
+}
+
+/// One hit-testable drop zone. `target_rect` is the whole tab-group rectangle;
+/// `zone_rect` is the edge/center strip used for hit testing and preview.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DropZone {
+    pub target: DropTarget,
+    pub target_rect: Rect,
+    pub zone_rect: Rect,
+}
+
+impl DropZone {
+    pub const fn target(&self) -> DropTarget {
+        self.target
+    }
+}
+
+/// Host-configurable drop-zone strip policy. Values must be finite and in
+/// `(0, 0.5]`; the default is 25% edge strips.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DropZonePolicy {
+    pub edge_fraction: f64,
+}
+
+impl DropZonePolicy {
+    pub fn new(edge_fraction: f64) -> Option<Self> {
+        (edge_fraction.is_finite() && edge_fraction > 0.0 && edge_fraction <= 0.5)
+            .then_some(Self { edge_fraction })
+    }
+}
+
+impl Default for DropZonePolicy {
+    fn default() -> Self {
+        Self {
+            edge_fraction: DEFAULT_DROP_EDGE_FRACTION,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TabRectFacts {
+    window: WindowId,
+    group: GroupId,
+    rect: Rect,
+}
+
+fn tab_rect_facts(solution: &LayoutSolution) -> Vec<TabRectFacts> {
+    let mut facts = Vec::<TabRectFacts>::new();
+    for panel in &solution.panels {
+        if !facts
+            .iter()
+            .any(|entry| entry.window == panel.window && entry.group == panel.group)
+        {
+            facts.push(TabRectFacts {
+                window: panel.window,
+                group: panel.group,
+                rect: panel.rect,
+            });
+        }
+    }
+    facts
+}
+
+/// Return bounded center and edge drop zones for every solved tab group. Zones
+/// are generic interaction geometry and contain no panel-specific sizing.
+pub fn drop_zones(solution: &LayoutSolution, policy: DropZonePolicy) -> Vec<DropZone> {
+    let mut zones = Vec::new();
+    for facts in tab_rect_facts(solution) {
+        let rect = facts.rect;
+        let edge_width = rect.width() * policy.edge_fraction;
+        let edge_height = rect.height() * policy.edge_fraction;
+        let center_width = (rect.width() - 2.0 * edge_width).max(0.0);
+        let center_height = (rect.height() - 2.0 * edge_height).max(0.0);
+        let candidates = [
+            (
+                DropZoneKind::Edge(DropEdge::Left),
+                Rect::new(rect.x(), rect.y(), edge_width, rect.height()),
+            ),
+            (
+                DropZoneKind::Edge(DropEdge::Right),
+                Rect::new(
+                    rect.x() + rect.width() - edge_width,
+                    rect.y(),
+                    edge_width,
+                    rect.height(),
+                ),
+            ),
+            (
+                DropZoneKind::Edge(DropEdge::Top),
+                Rect::new(rect.x(), rect.y(), rect.width(), edge_height),
+            ),
+            (
+                DropZoneKind::Edge(DropEdge::Bottom),
+                Rect::new(
+                    rect.x(),
+                    rect.y() + rect.height() - edge_height,
+                    rect.width(),
+                    edge_height,
+                ),
+            ),
+            (
+                DropZoneKind::Center,
+                Rect::new(
+                    rect.x() + edge_width,
+                    rect.y() + edge_height,
+                    center_width,
+                    center_height,
+                ),
+            ),
+        ];
+        for (kind, zone_rect) in candidates {
+            if let Ok(zone_rect) = zone_rect {
+                zones.push(DropZone {
+                    target: DropTarget {
+                        window: facts.window,
+                        group: facts.group,
+                        kind,
+                    },
+                    target_rect: rect,
+                    zone_rect,
+                });
+            }
+        }
+    }
+    zones
+}
+
+fn rect_contains(rect: Rect, x: f64, y: f64) -> bool {
+    x >= rect.x() && x <= rect.x() + rect.width() && y >= rect.y() && y <= rect.y() + rect.height()
+}
+
+/// Hit-test a finite logical point. Edge zones are tested before center zones;
+/// later solved roots win ties, matching normal back-to-front host ordering.
+pub fn hit_test_drop_zone(
+    solution: &LayoutSolution,
+    x: f64,
+    y: f64,
+    policy: DropZonePolicy,
+) -> Option<DropZone> {
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    let zones = drop_zones(solution, policy);
+    let facts = tab_rect_facts(solution);
+    for facts in facts.iter().rev() {
+        for kind in [
+            DropZoneKind::Edge(DropEdge::Left),
+            DropZoneKind::Edge(DropEdge::Right),
+            DropZoneKind::Edge(DropEdge::Top),
+            DropZoneKind::Edge(DropEdge::Bottom),
+            DropZoneKind::Center,
+        ] {
+            if let Some(zone) = zones.iter().copied().find(|zone| {
+                zone.target.window == facts.window
+                    && zone.target.group == facts.group
+                    && zone.target.kind == kind
+            }) && zone.zone_rect.width() > 0.0
+                && zone.zone_rect.height() > 0.0
+                && rect_contains(zone.zone_rect, x, y)
+            {
+                return Some(zone);
+            }
+        }
+    }
+    None
+}
+
+fn edge_axis_and_side(edge: DropEdge) -> (Axis, SplitSide) {
+    match edge {
+        DropEdge::Left => (Axis::Horizontal, SplitSide::First),
+        DropEdge::Right => (Axis::Horizontal, SplitSide::Second),
+        DropEdge::Top => (Axis::Vertical, SplitSide::First),
+        DropEdge::Bottom => (Axis::Vertical, SplitSide::Second),
+    }
+}
+
+/// Host-supplied group IDs used when a drop or keyboard move creates a split
+/// and, for panel moves, the moved panel's new tab group. Center-tab drops do
+/// not consume these IDs but accept the same value for uniform host planning.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct DropCommandIds {
+    pub new_split_group: GroupId,
+    pub new_tab_group: GroupId,
+}
+
+fn validate_drop_target(workspace: &Workspace, target: DropTarget) -> Result<(), CommandPlanError> {
+    if group_window_in_workspace(workspace, target.group) != Some(target.window) {
+        return Err(CommandPlanError::TargetGroupNotFound {
+            group: target.group,
+        });
+    }
+    Ok(())
+}
+
+fn target_tab_len(workspace: &Workspace, group_id: GroupId) -> Result<usize, CommandPlanError> {
+    let node = find_group_node(workspace.main(), group_id).or_else(|| {
+        workspace
+            .floats()
+            .iter()
+            .find_map(|floating| find_group_node(&floating.root, group_id))
+    });
+    let Some(node) = node else {
+        return Err(CommandPlanError::TargetGroupNotFound { group: group_id });
+    };
+    match node {
+        LayoutNode::Tabs(group) => Ok(group.members.len()),
+        LayoutNode::Split(_) => Err(CommandPlanError::TargetNotTabGroup { group: group_id }),
+    }
+}
+
+/// Plan a panel move for a pointer/menu/keyboard drop target. Center appends
+/// using correct post-removal tab indices, including reorder within one group;
+/// edges create the same split target shape independent of input modality.
+pub fn plan_panel_move_to_drop(
+    workspace: &Workspace,
+    panel: PanelId,
+    target: DropTarget,
+    ids: DropCommandIds,
+    activate: bool,
+) -> Result<WorkspaceCommandPlan, CommandPlanError> {
+    if group_containing_panel_in_workspace(workspace, panel).is_none() {
+        return Err(CommandPlanError::UnknownPanel { panel });
+    }
+    validate_drop_target(workspace, target)?;
+    let move_target = match target.kind {
+        DropZoneKind::Center => {
+            let len = target_tab_len(workspace, target.group)?;
+            let containing_group = group_containing_panel_in_workspace(workspace, panel);
+            let post_removal_len = if containing_group == Some(target.group) {
+                len.saturating_sub(1)
+            } else {
+                len
+            };
+            PanelMoveTarget::Tabs {
+                group: target.group,
+                index: post_removal_len,
+                activate,
+            }
+        }
+        DropZoneKind::Edge(edge) => {
+            let (axis, side) = edge_axis_and_side(edge);
+            PanelMoveTarget::BesideGroup {
+                target_group: target.group,
+                new_split_group: ids.new_split_group,
+                new_tab_group: ids.new_tab_group,
+                axis,
+                ratio_bp: 5_000,
+                side,
+            }
+        }
+    };
+    Ok(WorkspaceCommandPlan::single(WorkspaceCommand::MovePanel {
+        panel,
+        target: move_target,
+    }))
+}
+
+/// Plan a whole-group move to an edge split target. Center tab drops are not
+/// defined for whole groups because preserving the subtree as a group is more
+/// important than merging its members; hosts should offer edge targets instead.
+pub fn plan_group_move_to_drop(
+    workspace: &Workspace,
+    group: GroupId,
+    target: DropTarget,
+    new_split_group: GroupId,
+) -> Result<WorkspaceCommandPlan, CommandPlanError> {
+    if !group_exists_in_workspace(workspace, group) {
+        return Err(CommandPlanError::UnknownGroup { group });
+    }
+    validate_drop_target(workspace, target)?;
+    let DropZoneKind::Edge(edge) = target.kind else {
+        return Err(CommandPlanError::InvalidDropTarget {
+            reason: "whole groups require an edge split target",
+        });
+    };
+    let (axis, side) = edge_axis_and_side(edge);
+    Ok(WorkspaceCommandPlan::single(WorkspaceCommand::MoveGroup {
+        group,
+        target: GroupMoveTarget::BesideGroup {
+            target_group: target.group,
+            new_split_group,
+            axis,
+            ratio_bp: 5_000,
+            side,
+        },
+    }))
+}
+
+fn rect_center(rect: Rect) -> (f64, f64) {
+    (
+        rect.x() + rect.width() / 2.0,
+        rect.y() + rect.height() / 2.0,
+    )
+}
+
+fn overlap_length(first_start: f64, first_end: f64, second_start: f64, second_end: f64) -> f64 {
+    (first_end.min(second_end) - first_start.max(second_start)).max(0.0)
+}
+
+fn choose_directional_target(
+    facts: &[TabRectFacts],
+    source_rect: Rect,
+    excluded_groups: &BTreeSet<GroupId>,
+    window: WindowId,
+    direction: DropEdge,
+) -> Option<DropTarget> {
+    let (source_x, source_y) = rect_center(source_rect);
+    let mut best: Option<(f64, GroupId)> = None;
+    let mut fallback: Option<(f64, GroupId)> = None;
+    for candidate in facts
+        .iter()
+        .copied()
+        .filter(|entry| entry.window == window && !excluded_groups.contains(&entry.group))
+    {
+        let (candidate_x, candidate_y) = rect_center(candidate.rect);
+        let distance = match direction {
+            DropEdge::Left => source_x - candidate_x,
+            DropEdge::Right => candidate_x - source_x,
+            DropEdge::Top => source_y - candidate_y,
+            DropEdge::Bottom => candidate_y - source_y,
+        };
+        if distance <= 0.0 {
+            continue;
+        }
+        let perpendicular_overlap = match direction {
+            DropEdge::Left | DropEdge::Right => overlap_length(
+                source_rect.y(),
+                source_rect.y() + source_rect.height(),
+                candidate.rect.y(),
+                candidate.rect.y() + candidate.rect.height(),
+            ),
+            DropEdge::Top | DropEdge::Bottom => overlap_length(
+                source_rect.x(),
+                source_rect.x() + source_rect.width(),
+                candidate.rect.x(),
+                candidate.rect.x() + candidate.rect.width(),
+            ),
+        };
+        let perpendicular_distance = match direction {
+            DropEdge::Left | DropEdge::Right => (candidate_y - source_y).abs(),
+            DropEdge::Top | DropEdge::Bottom => (candidate_x - source_x).abs(),
+        };
+        let score = distance + perpendicular_distance;
+        let replace_fallback = fallback.is_none_or(|(best_score, best_group)| {
+            score < best_score || (score == best_score && candidate.group < best_group)
+        });
+        if replace_fallback {
+            fallback = Some((score, candidate.group));
+        }
+        if perpendicular_overlap > 0.0 {
+            let replace = best.is_none_or(|(best_score, best_group)| {
+                score < best_score || (score == best_score && candidate.group < best_group)
+            });
+            if replace {
+                best = Some((score, candidate.group));
+            }
+        }
+    }
+    let (_, group) = best.or(fallback)?;
+    Some(DropTarget {
+        window,
+        group,
+        kind: DropZoneKind::Edge(direction),
+    })
+}
+
+/// Choose the nearest solved neighbor in a keyboard move direction and return
+/// the edge target that produces the same tree as a pointer drop on that edge.
+/// Candidates overlapping on the perpendicular axis are preferred; ties use
+/// stable group IDs, so the result is deterministic.
+pub fn directional_drop_target(
+    solution: &LayoutSolution,
+    window: WindowId,
+    source_group: GroupId,
+    direction: DropEdge,
+) -> Option<DropTarget> {
+    let facts = tab_rect_facts(solution);
+    let source = facts
+        .iter()
+        .copied()
+        .find(|entry| entry.window == window && entry.group == source_group)?;
+    let excluded = BTreeSet::from([source_group]);
+    choose_directional_target(&facts, source.rect, &excluded, window, direction)
+}
+
+fn terminal_tab_group_ids(node: &LayoutNode, groups: &mut BTreeSet<GroupId>) {
+    match node {
+        LayoutNode::Tabs(group) => {
+            groups.insert(group.id);
+        }
+        LayoutNode::Split(group) => {
+            terminal_tab_group_ids(&group.first, groups);
+            terminal_tab_group_ids(&group.second, groups);
+        }
+    }
+}
+
+fn union_rectangles(rects: &[Rect]) -> Option<Rect> {
+    let first = rects.first().copied()?;
+    let mut min_x = first.x();
+    let mut min_y = first.y();
+    let mut max_x = first.x() + first.width();
+    let mut max_y = first.y() + first.height();
+    for rect in rects.iter().copied().skip(1) {
+        min_x = min_x.min(rect.x());
+        min_y = min_y.min(rect.y());
+        max_x = max_x.max(rect.x() + rect.width());
+        max_y = max_y.max(rect.y() + rect.height());
+    }
+    Rect::new(min_x, min_y, max_x - min_x, max_y - min_y).ok()
+}
+
+fn bounds_for_groups(
+    solution: &LayoutSolution,
+    window: WindowId,
+    groups: &BTreeSet<GroupId>,
+) -> Option<Rect> {
+    let mut seen = BTreeSet::new();
+    let rects = solution
+        .panels
+        .iter()
+        .filter(|panel| panel.window == window && groups.contains(&panel.group))
+        .filter_map(|panel| seen.insert(panel.group).then_some(panel.rect))
+        .collect::<Vec<_>>();
+    union_rectangles(&rects)
+}
+
+/// Plan a directional keyboard panel move through the exact same drop-target
+/// planner used for pointer/menu drops.
+pub fn plan_keyboard_panel_move(
+    workspace: &Workspace,
+    solution: &LayoutSolution,
+    panel: PanelId,
+    direction: DropEdge,
+    ids: DropCommandIds,
+    activate: bool,
+) -> Result<WorkspaceCommandPlan, CommandPlanError> {
+    let source_group = group_containing_panel_in_workspace(workspace, panel)
+        .ok_or(CommandPlanError::UnknownPanel { panel })?;
+    let window = group_window_in_workspace(workspace, source_group)
+        .ok_or(CommandPlanError::UnknownPanel { panel })?;
+    let target = directional_drop_target(solution, window, source_group, direction).ok_or(
+        CommandPlanError::InvalidDropTarget {
+            reason: "no directional neighbor",
+        },
+    )?;
+    plan_panel_move_to_drop(workspace, panel, target, ids, activate)
+}
+
+/// Plan a directional keyboard whole-group move through the exact same edge
+/// drop-target planner used for pointer/menu drops.
+pub fn plan_keyboard_group_move(
+    workspace: &Workspace,
+    solution: &LayoutSolution,
+    group: GroupId,
+    direction: DropEdge,
+    new_split_group: GroupId,
+) -> Result<WorkspaceCommandPlan, CommandPlanError> {
+    if !group_exists_in_workspace(workspace, group) {
+        return Err(CommandPlanError::UnknownGroup { group });
+    }
+    let window = group_window_in_workspace(workspace, group)
+        .ok_or(CommandPlanError::UnknownGroup { group })?;
+    let node = find_group_node(workspace.main(), group).or_else(|| {
+        workspace
+            .floats()
+            .iter()
+            .find_map(|floating| find_group_node(&floating.root, group))
+    });
+    let Some(node) = node else {
+        return Err(CommandPlanError::UnknownGroup { group });
+    };
+    let mut excluded = BTreeSet::new();
+    terminal_tab_group_ids(node, &mut excluded);
+    let Some(source_rect) = bounds_for_groups(solution, window, &excluded) else {
+        return Err(CommandPlanError::InvalidDropTarget {
+            reason: "moving group has no solved geometry",
+        });
+    };
+    let facts = tab_rect_facts(solution);
+    let target = choose_directional_target(&facts, source_rect, &excluded, window, direction)
+        .ok_or(CommandPlanError::InvalidDropTarget {
+            reason: "no directional neighbor",
+        })?;
+    plan_group_move_to_drop(workspace, group, target, new_split_group)
+}
+
+/// Direction for keyboard tab cycling or tab reordering.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum TabKeyboardDirection {
+    Previous,
+    Next,
+}
+
+/// Direction for a keyboard splitter step. `Decrease` shrinks the first child
+/// share and `Increase` grows it, independent of split orientation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum SplitStepDirection {
+    Decrease,
+    Increase,
+}
+
+fn tab_group_for_panel(
+    workspace: &Workspace,
+    panel: PanelId,
+) -> Result<(GroupId, Vec<PanelId>, PanelId), CommandPlanError> {
+    fn find_tabs(node: &LayoutNode, panel: PanelId) -> Option<(GroupId, Vec<PanelId>, PanelId)> {
+        match node {
+            LayoutNode::Tabs(group) if group.members.contains(&panel) => {
+                Some((group.id, group.members.clone(), group.active))
+            }
+            LayoutNode::Tabs(_) => None,
+            LayoutNode::Split(group) => {
+                find_tabs(&group.first, panel).or_else(|| find_tabs(&group.second, panel))
+            }
+        }
+    }
+    find_tabs(workspace.main(), panel)
+        .or_else(|| {
+            workspace
+                .floats()
+                .iter()
+                .find_map(|floating| find_tabs(&floating.root, panel))
+        })
+        .ok_or(CommandPlanError::UnknownPanel { panel })
+}
+
+/// Plan keyboard tab cycling with wrapping. The result is the same
+/// `ActivateTab` command used by mouse selection, Enter/menu activation and
+/// focus restoration; there is no separate mutation path.
+pub fn plan_keyboard_tab_cycle(
+    workspace: &Workspace,
+    group_id: GroupId,
+    direction: TabKeyboardDirection,
+) -> Result<WorkspaceCommandPlan, CommandPlanError> {
+    let node = find_group_node(workspace.main(), group_id).or_else(|| {
+        workspace
+            .floats()
+            .iter()
+            .find_map(|floating| find_group_node(&floating.root, group_id))
+    });
+    let Some(LayoutNode::Tabs(group)) = node else {
+        return Err(CommandPlanError::TargetNotTabGroup { group: group_id });
+    };
+    let Some(active_index) = group
+        .members
+        .iter()
+        .position(|panel| *panel == group.active)
+    else {
+        return Err(CommandPlanError::InvalidCommand {
+            reason: "active tab is not a member",
+        });
+    };
+    let len = group.members.len();
+    let index = match direction {
+        TabKeyboardDirection::Previous => active_index.checked_sub(1).unwrap_or(len - 1),
+        TabKeyboardDirection::Next => (active_index + 1) % len,
+    };
+    let Some(panel) = group.members.get(index).copied() else {
+        return Err(CommandPlanError::InvalidCommand {
+            reason: "tab cycle index is out of range",
+        });
+    };
+    Ok(WorkspaceCommandPlan::single(
+        WorkspaceCommand::ActivateTab { panel },
+    ))
+}
+
+/// Plan keyboard reorder of a tab one position earlier or later. Boundary
+/// moves are explicit errors rather than silent no-ops; interior moves use the
+/// same post-removal `MovePanel` command shape as a pointer tab drag.
+pub fn plan_keyboard_tab_reorder(
+    workspace: &Workspace,
+    panel: PanelId,
+    direction: TabKeyboardDirection,
+    activate: bool,
+) -> Result<WorkspaceCommandPlan, CommandPlanError> {
+    let (group, members, _) = tab_group_for_panel(workspace, panel)?;
+    let Some(index) = members.iter().position(|member| *member == panel) else {
+        return Err(CommandPlanError::UnknownPanel { panel });
+    };
+    let target_index = match direction {
+        TabKeyboardDirection::Previous => {
+            if index == 0 {
+                return Err(CommandPlanError::InvalidCommand {
+                    reason: "first tab cannot move earlier",
+                });
+            }
+            index - 1
+        }
+        TabKeyboardDirection::Next => {
+            if index + 1 >= members.len() {
+                return Err(CommandPlanError::InvalidCommand {
+                    reason: "last tab cannot move later",
+                });
+            }
+            index + 1
+        }
+    };
+    Ok(WorkspaceCommandPlan::single(WorkspaceCommand::MovePanel {
+        panel,
+        target: PanelMoveTarget::Tabs {
+            group,
+            index: target_index,
+            activate,
+        },
+    }))
+}
+
+fn split_ratio_in_workspace(
+    workspace: &Workspace,
+    group_id: GroupId,
+) -> Result<u16, CommandPlanError> {
+    let node = find_group_node(workspace.main(), group_id).or_else(|| {
+        workspace
+            .floats()
+            .iter()
+            .find_map(|floating| find_group_node(&floating.root, group_id))
+    });
+    match node {
+        Some(LayoutNode::Split(group)) => Ok(group.ratio_bp),
+        Some(LayoutNode::Tabs(_)) => Err(CommandPlanError::TargetNotSplitGroup { group: group_id }),
+        None => Err(CommandPlanError::TargetGroupNotFound { group: group_id }),
+    }
+}
+
+/// Plan a bounded keyboard splitter step. Pointer drags and keyboard/menu
+/// steps both execute `SetSplitRatio`; only the host-chosen delta differs.
+pub fn plan_keyboard_split_step(
+    workspace: &Workspace,
+    group: GroupId,
+    direction: SplitStepDirection,
+    step_bp: u16,
+) -> Result<WorkspaceCommandPlan, CommandPlanError> {
+    if step_bp == 0 {
+        return Err(CommandPlanError::InvalidCommand {
+            reason: "splitter step must be nonzero",
+        });
+    }
+    let current = split_ratio_in_workspace(workspace, group)?;
+    let next = match direction {
+        SplitStepDirection::Decrease => current.saturating_sub(step_bp).max(1),
+        SplitStepDirection::Increase => current.saturating_add(step_bp).min(9_999),
+    };
+    Ok(WorkspaceCommandPlan::single(
+        WorkspaceCommand::SetSplitRatio {
+            group,
+            ratio_bp: next,
+        },
+    ))
 }
