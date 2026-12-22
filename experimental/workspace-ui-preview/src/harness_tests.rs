@@ -7945,3 +7945,55 @@ fn uiw108_delayed_validation_escape_reorder_retention() {
     let r = { let s = &mut rt.state; ssr(s, SendStripAction::SetGain { strip: "snd".into(), send_id: "s2".into(), gain_db: 0.0, revision: 1 }) };
     assert!(r.is_empty(), "stale release/generation retired after reorder");
 }
+
+#[test]
+fn uiw109_route_chooser_many_destinations_bounded() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    use crate::workspace_ui::route_chooser::MAX_MOUNTED_ROWS;
+    let mounted = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-rc-rc-destination-dst-")).unwrap_or(false)).count();
+    assert!(mounted <= MAX_MOUNTED_ROWS && mounted > 0, "bounded: {mounted} of 30");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("more") && t.contains("search")), "overflow honestly counted: {:?}", texts.iter().filter(|t| t.contains("more")).collect::<Vec<_>>());
+    // Search narrows the picker — interaction state.
+    rt.update(|s, _tx| { s.route_chooser_ui.search.replace_text("bus 29"); });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let mounted2 = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-rc-rc-destination-dst-")).unwrap_or(false)).count();
+    assert!(mounted2 <= 2, "search narrows to the match: {mounted2}");
+    assert!(rt.find("wui-rc-rc-destination-dst-29").is_some(), "matching row visible");
+}
+
+#[test]
+fn uiw110_keyboard_escape_layers() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Layer 1: pending route cancel.
+    rt.update(|s, _tx| {
+        crate::workspace_ui::route_chooser::dispatch_route_chooser(s, crate::workspace_ui::route_chooser::RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
+        s.route_chooser_ui.search.replace_text("bus");
+    });
+    rt.frame(0.016);
+    assert!(rt.state.route_chooser_ui.pending_source.is_some());
+    // Focus the panel and press Escape — first layer drops pending, keeps search.
+    rt.update(|_s, tx| tx.focus("wui-rc-rc", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(rt.state.route_chooser_ui.pending_source.is_none(), "layer 1: pending cancelled");
+    assert_eq!(rt.state.route_chooser_ui.search.text, "bus", "search survives first escape");
+    // Second Escape — search layer clears.
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(rt.state.route_chooser_ui.search.text.is_empty(), "layer 2: search cleared");
+    // Active pair never touched by escape — set one and re-verify.
+    rt.update(|s, _tx| { s.route_choosers[0].active = Some(("src-a".into(), "dst-1".into())); });
+    rt.update(|s, _tx| {
+        crate::workspace_ui::route_chooser::dispatch_route_chooser(s, crate::workspace_ui::route_chooser::RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
+    });
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert_eq!(rt.state.route_choosers[0].active, Some(("src-a".into(), "dst-1".into())), "active pair untouched");
+}

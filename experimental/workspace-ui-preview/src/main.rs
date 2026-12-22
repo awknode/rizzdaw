@@ -43,6 +43,8 @@ use workspace_ui::progress_list::{JobState, ProgressJob, ProgressListHost, Progr
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
+    pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
+    pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
     pub send_strips: Vec<workspace_ui::send_strip::SendStripModel>,
     pub send_strip_ui: workspace_ui::send_strip::SendStripUi,
@@ -384,6 +386,19 @@ impl Default for Preview {
                 revision: 1,
             }],
             send_strip_ui: workspace_ui::send_strip::SendStripUi::default(),
+            route_choosers: vec![workspace_ui::route_chooser::RouteChooserModel {
+                key: "rc".into(),
+                sources: vec![
+                    workspace_ui::route_chooser::RouteEndpoint { endpoint_id: "src-a".into(), label: "Pad".into(), unsupported_reason: None },
+                ],
+                destinations: (0..30).map(|i| workspace_ui::route_chooser::RouteEndpoint {
+                    endpoint_id: format!("dst-{i}"), label: format!("Bus {i}"), unsupported_reason: None,
+                }).collect(),
+                active: None,
+                pair_blocks: vec![],
+                revision: 1,
+            }],
+            route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi::default(),
             key_routes: vec![workspace_ui::key_routes::KeyRoutesModel {
                 key: "kr".into(),
                 routes: vec![
@@ -739,6 +754,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::send_strip::view::<Preview>(s, _cx, t, &s.send_strips[0]));
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[1]));
     root = root.child(workspace_ui::key_routes::view::<Preview>(s, _cx, t, &s.key_routes[0]));
+    root = root.child(workspace_ui::route_chooser::view::<Preview>(s, _cx, t, &s.route_choosers[0]));
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
 
@@ -1402,6 +1418,18 @@ impl workspace_ui::send_strip::SendStripHost for Preview {
         self.send_strips.iter().find(|m| m.key == key)
     }
     fn emit_send_strip(&mut self, intent: workspace_ui::send_strip::SendStripIntent) {
+        self.log.push(format!("{intent:?}"));
+    }
+}
+
+
+impl workspace_ui::route_chooser::RouteChooserHost for Preview {
+    fn route_chooser_ui(&self) -> &workspace_ui::route_chooser::RouteChooserUi { &self.route_chooser_ui }
+    fn route_chooser_ui_mut(&mut self) -> &mut workspace_ui::route_chooser::RouteChooserUi { &mut self.route_chooser_ui }
+    fn route_chooser_model(&self, key: &str) -> Option<&workspace_ui::route_chooser::RouteChooserModel> {
+        self.route_choosers.iter().find(|m| m.key == key)
+    }
+    fn emit_route_chooser(&mut self, intent: workspace_ui::route_chooser::RouteChooserIntent) {
         self.log.push(format!("{intent:?}"));
     }
 }

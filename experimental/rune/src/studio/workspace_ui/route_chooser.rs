@@ -6,7 +6,7 @@
 
 use crate::design::{CAPTION, Tokens};
 use rune::tok::space::{S1, S2};
-use rune::{Cx, El, Key, col, row, text};
+use rune::{Cx, El, Key, col, row, text, text_input};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RouteEndpoint {
@@ -32,6 +32,9 @@ pub struct RouteChooserModel {
     pub revision: u64,
 }
 
+/// Maximum mounted destination rows regardless of list size (UIW109).
+pub const MAX_MOUNTED_ROWS: usize = 12;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RouteChooserUi {
     pub gesture_seq: u64,
@@ -39,6 +42,8 @@ pub struct RouteChooserUi {
     /// destination plus the generation it was picked against (UIW92: a
     /// stale pending must neither pair nor consume a newer selection).
     pub pending_source: Option<(String, u64)>,
+    /// Destination search query — interaction state, narrows the picker.
+    pub search: rune::TextEdit,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -150,7 +155,7 @@ pub fn dispatch_route_chooser<S: RouteChooserHost>(s: &mut S, action: RouteChoos
 
 pub fn view<S: RouteChooserHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &RouteChooserModel) -> El {
     let key = format!("wui-rc-{}", model.key);
-    let mut panel = col().key(key.clone()).role("group").label("routing").gap(S1).padding(S2);
+    let mut panel = col().key(key.clone()).role("group").label("routing").focusable(true).gap(S1).padding(S2);
     // Honest no-compatible-bus state: when every destination is
     // unsupported (or none exist), say so exactly — never a dead picker.
     let any_destination = model.destinations.iter().any(|d| d.unsupported_reason.is_none());
@@ -169,9 +174,35 @@ pub fn view<S: RouteChooserHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, m
         );
         return panel;
     }
+    // UIW109: search narrows genuinely long destination lists — interaction
+    // state, never host truth.
+    let query = _s.route_chooser_ui().search.text.clone();
+    panel = panel.child(
+        text_input(&_s.route_chooser_ui().search, CAPTION)
+            .key(format!("{key}-search"))
+            .label("search destinations")
+            .on_edit(move |s: &mut S| &mut s.route_chooser_ui_mut().search)
+    );
+    let qlower = query.to_lowercase();
     for (role_name, endpoints) in [("source", &model.sources), ("destination", &model.destinations)] {
         let mut section = col().key(format!("{key}-{role_name}s")).gap(S1);
-        for ep in endpoints.iter() {
+        let filtered: Vec<&RouteEndpoint> = if role_name == "destination" && !qlower.is_empty() {
+            endpoints.iter().filter(|e| e.label.to_lowercase().contains(&qlower)).collect()
+        } else {
+            endpoints.iter().collect()
+        };
+        // UIW109/110: bounded mounting — never more than MAX rows regardless
+        // of list size, overflow honestly counted.
+        let overflow = filtered.len().saturating_sub(MAX_MOUNTED_ROWS);
+        if overflow > 0 {
+            section = section.child(
+                text(format!("{} more — narrow with search", overflow))
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .key(format!("{key}-{role_name}-overflow")),
+            );
+        }
+        for ep in filtered.iter().take(MAX_MOUNTED_ROWS) {
             let disabled = ep.unsupported_reason.is_some();
             let mut r = row()
                 .key(format!("{key}-{role_name}-{}", ep.endpoint_id))
@@ -237,5 +268,21 @@ pub fn view<S: RouteChooserHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, m
         }
         panel = panel.child(section);
     }
-    panel
+    // UIW110: keyboard escape layers — first the in-flight pending route,
+    // then the search query. Neither touches the active pair (host truth).
+    let ekey2 = model.key.clone();
+    panel.on_key_preview(move |s: &mut S, ev, _tx| {
+        if ev.key != Key::Escape {
+            return false;
+        }
+        if s.route_chooser_ui().pending_source.is_some() {
+            dispatch_route_chooser(s, RouteChooserAction::CancelPending { chooser: ekey2.clone() });
+            return true;
+        }
+        if !s.route_chooser_ui().search.text.is_empty() {
+            s.route_chooser_ui_mut().search.replace_text("");
+            return true;
+        }
+        false
+    })
 }
