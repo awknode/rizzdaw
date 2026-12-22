@@ -277,6 +277,7 @@ impl Studio {
                         self.float_group,
                     ) = live_layout;
                     self.workspace.grains_loaded = false;
+                    crate::float::project_replaced(self, tx);
                 }
                 self.ui_zoom = ui_zoom;
                 self.layout.ui_zoom = Some(ui_zoom);

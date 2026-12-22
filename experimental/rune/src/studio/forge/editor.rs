@@ -1219,6 +1219,21 @@ mod tests {
         assert!(rt.state.automation_visible());
         assert!(rt.find("automation-panel").is_some());
         assert!(rt.find("notes-editor").is_none());
+        // A new stack reveals the previously hidden Piano Roll. Tab drops
+        // must rejoin it without closing the instrument or writing history.
+        rt.click("compose-move");
+        rt.settle_all();
+        rt.click("compose-drop-2-Below");
+        rt.settle_all();
+        for key in ["automation-panel", "notes-editor", "forge-editor"] {
+            assert!(rt.find(key).is_some(), "split missing {key}");
+        }
+        rt.click("compose-move");
+        rt.settle_all();
+        rt.click("compose-drop-2-Tab");
+        rt.settle_all();
+        assert!(rt.find("notes-editor").is_none());
+        assert!(rt.find("automation-panel").is_some());
         rt.click("compose-left");
         rt.settle_all();
         assert!(rt.find("forge-editor").is_none());
