@@ -1,0 +1,81 @@
+# WSP2 corrective qualification — HOLD
+
+The [integration ledger](wsp2-integration.md) points to this exact engineering source. This page supersedes earlier candidate designations; a subsequent documentation commit does not change the build input.
+
+| Item | Value |
+|---|---|
+| Product | `0c8c38715fc7984f355f88d05300876d849eb2f5` tree `051e17e3324b211fb1784b582800f065c97dfd37` |
+| Failing test parent | `f5dd0413e9d692c548a0434dde248ca31447c281` tree `59295589f28224dd0435770be3cd691aa15b56b0` |
+| Parent of test revision | `420f6e7f651ed88a124f0dde72cd4bf839e4cce8` tree `7e1212e7bcda9ca7e7b8cdcfbc3816cc269cd924` (RE2 driver only) |
+| Previous product | `a43060880c24c75d9f69aca8321c229da6f7372d` tree `9648426af0cc4cb7a8790c068de42628545a7309`. Same production code through the failing test revision. |
+| Assignment | [RE1/RE2](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7961857679), [RE1 exact discovery](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7962008362), [Windows readiness](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7961857707) |
+
+## Audit amendments
+
+**First-pass denominator correction.** The private `wsp2-a-git.tsv` contains 3,079 records: 269 ref, 292 worktree and 2,518 commit rows. For the 184 local `task/astra093-*` tips recorded there, `git rev-list` excluding `0baab77ec` returns **719** Astra commits. The previously reported 714 accounted for 508 ancestors, two historical trees, 190 patches, twelve adaptations and two exceptions at `5fafdbfdd`. The inventory actually has 19 `review` rows, of which those last two groups account for only 14. The five additional rows have these patch witnesses by `f9ca439d7` in [local audit](wsp2-local-audit.tsv), columns `commit` and `target_match`:
+
+| Earlier source | Integrated witness | Delivery |
+|---|---|---|
+| `8a4a2c58e` | `d2e67798a` | Notes selection transforms |
+| `a87a9dbcf` | `267b9a7c7` | Relink/Collect messaging |
+| `207c14946` | `3db322330` | Forge focus diagnostics |
+| `6e264e7a2` | `117eba35e` | Tidemarks comparator |
+| `0f05950c0` | `4bef7aa2a` | Strings/Grains entry sheet |
+
+The later 758-commit snapshot includes a wider time range. Do not add these counts. At the `0c8c38715` ref refresh, only the integration tip differed from the [452-row remote snapshot](wsp2-remote-audit.tsv); 276 reachable including the tip, 176 divergent, 15 remote Astra names. The 14 large comparisons include 12 overlapping standalone Forge relatives (463 distinct outside commits), PR9 (844 files) and the visual model (410 files). No file-count truncation. The two corrections below supersede the historical code 7 WI-RETRYFOCUS-104 and the relevant portion of code 8 R7 only (both now 2, independent verification pending).
+
+**Other retention decisions.** Keep R7 selection export, Beatcut, experimental scheduling and tail drain isolated (5). Its fan/reorder stress fixtures rely on the research runtime; current testing uses production plan swaps. Keep standalone lifetime trials and preset corpus on their source lines (5). `12a91d571` post-start and post-process CLAP invalidation checks remain a review item (8): a concurrent invalidation was not reproduced. Do not adopt the historical short-key-prefix policy. `abde5b871` optimizer controls remain historical (5): isolated `rustc --edition 2024 --test -O` runs against both current allocator implementations and their unmodified positive-control test functions at `420f6e7f6` passed 1/1 each. These runs do not qualify the full release workspace.
+
+**UIW consumer corrections** to [the historical UI delta](wsp2-ui-delta.tsv). The second source check against `a43060880` confirmed 40 identical, seven different and two absent; these files are unchanged at `0c8c38715`. Paths relative to `experimental/rune/src/studio`:
+
+- `welcome.rs:758–771,3154–3163` now exposes BPM and the empty audio-track list; `record.rs:114–133,294–306,597` shares concrete input blockers across hints and Start. These supersede the older UIW375/376 omissions. `workspace_ui/preset_switcher.rs:590` and `progress_list.rs:176,261` consume label fitting. `mix/detail/strip.rs:38–53` and `mix/detail/narrow.rs:67` consume cue levels. `mix/point.rs:9,63–65` and `workspace_ui/automation_precision.rs:19` use point-value kinds.
+- `workspace_ui/strip.rs:229–265,309` and `workspace/tabs.rs:25–99,155,249–265` cover measured neighbors, overflow, selected-tab focus and Escape. `notes/group_journey.rs:283–364` returns inline and via 720×840 overflow with the same draft. It asserts tab focus and clicks the entry for submit. Automatic entry focus and 150% native presentation remain unproven. `notes.rs:1771–1850,2317–2325,2556–2561,3258` implements the toolbar, grid and passive ruler. `notes/tools.rs:321–328` handles modal return. The preview `navstop.rs:147–181,218–242` makes root and members focusable concurrently.
+- `workspace.rs:330–344`, `welcome/review.rs:500` and `record/header.rs:85,199,256` consume host adaptations. No active binding identified for the generic value widget or identical `multiband`, `drop_overlay`, `transfer`, `mod_routes`, `surface_picker` and `arp_lane` modules. Source preservation alone gives no interaction credit.
+
+## Two independently reproduced failures
+
+1. **Program dropout**. On the parent, the allocation-guarded `vst3_key_routes::compensated_program_survives_detector_replacement` test failed at line 144, exit 101, 0 passed / 1 failed. At the pre/post switch the expected 0.25 marker became 0. The marker had left the clip and was waiting in the insert delay. `crates/rizz-engine/src/render.rs::carry_devices` now carries that delay for an audible predecessor with the same owner, arrival and delay length. It transfers detector delay only for the same key source, tap and delay. The test compares the entire output against an uninterrupted render for tap, source and bypassed source changes. It uses a fixture compressor, not an installed VST3. Source: `task/rune-r7-research` `25c70df28e69fc0470838e59e43fc184bffc0f0f` and `2719b8feff386542de509a4f031294254c36bba9`. The reference renderer and current hosted processing remain in use.
+2. **Lost playable focus**. On the parent, `forge::playable_journey::playable_retry_keeps_focus_and_never_leaks_to_transport` failed at line 1062, exit 101, 0 passed / 1 failed. Focus was `None` after submitting a time unit for cutoff. The test stopped before the subsequent transport assertion. `experimental/rune/src/studio/forge/playable.rs:291–345` now shares the deep editor's descriptor check (`controls.rs:62`), preserves the original edit on rejection, explicitly restores focus and retires a matching draft on blur. The test checks correction without re-clicking, a separate space keystroke with transport stopped, Enter and blur. Source: `task/forge-studio-playable` `7c09d69e48c9fdd38c3c808ef2c03891facb7ade` (WI-RETRYFOCUS-104).
+
+## Linux tests on the corrective pin
+
+Run each stage from its verified checkout root. Check HEAD, tree, parent and tracked cleanliness before and after. These local test binaries are different from non-test release executables. Rust 1.100.1, incremental off, test debug info disabled. Local runs used `--offline --locked -j1 -q` and one test thread. The affected runs below returned 0.
+
+```sh
+cargo test --offline --locked -j1 -q -p rizz-engine --test vst3_key_routes -- --test-threads=1
+cargo test --offline --locked -j1 -q --manifest-path experimental/rune/Cargo.toml \
+  --features workspace-experimental,manifold-experimental --bin studio -- \
+  forge::playable_journey:: pinned_expression_until_explicit_submit --test-threads=1
+```
+
+| Target | Result | Test executable SHA-256 |
+|---|---|---|
+| Engine | 9/9 including compensated handover, parallel sibling and mixed feedback | `72854c2b6970e6ee69a0b774cfa30e6569a4bdd8b0a4e71f0f668424d7a5d8b6` |
+| Studio | 24/24 of 955 discovered: 22 playable + 2 Notes returns | `4d6a579c180e517deb13f55ba9de87b461a59ebe02c417d30a810b41115cf8fa` |
+
+**Expanded run on the same Studio test binary**: `--test-threads=1 forge::controls:: forge::editor::` returned 101, **64 passed, 2 failed, 1 ignored** (fixture regeneration). Both failures repeated with exact filters. These results are separate from the 24 above.
+
+- `forge::editor::tests::ensemble_browses_compares_and_unloads_only_untouched_drafts`: the test directly edited state outside a handler, leaving the old Unload control mounted. Test-only successor `7ee50b1754bdc2520c1d93b5df4da007c5ae3e4d`, tree `998e8b19bdebc428d0da144070571757c62f6a71`, uses `rt.update`, asserts successful edit and revision change, and preserves the unload, disabled browse/load, publication, exact patch and undo checks. Guarded both-feature exact rerun 1/1, exit 0. The production pin remains `0c8c38715`.
+- `forge::editor::tests::audition_renders_settled_edits_against_the_clip_score`: the independent output stream returned device unavailable at `editor.rs:6497` on this headless Linux host. No `/dev/snd`; the default CPAL device handle alone did not establish usability. Preserve the playback assertion and [repeat with verified output](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7962272562). No playback pass claimed.
+
+## Prior product `a43060880`: guarded delivery and actual Studio edit
+
+`run.py "$OUT" --sparse --measure` with the CLI identified in the integration ledger: all seven saved stages reopened and validated. Tidemarks is 56 bars, 29 clips, 1,039 notes. Manifest SHA-256 `054e8600894b7c81393a92377f70c3f8307a4c5c211daaad32141bd93aea53c3`. All eight section measurements had zero clipped samples. Section sample peaks ranged from −16.66 to −6.35 dBFS. Section loudness ranged from −28.63 to −20.02 LUFS. This is numerical evidence only.
+
+Two `rune_delivery` runs with `215040` and the [automated `--reports` invocation](../../examples/agent-tidemarks/delivery.md) exited 0. Each WAV was stereo float32, 6,720,000 frames at 48 kHz. Both reports verified encoder output, no silent stems, zero pre-clamp overs and peak 0.4816676676. CLI vs native master peak/RMS residual **0/0**, no differing frame. All six native file SHA-256s matched on repeat. CLI container SHA-256 `1168992fd36b7f4e20829ca7436a26b6e4c42e5cf6ca628630edbde5e60ee31a` also matches the retained `44654451` local debug WAV. Native master SHA-256 `ae9a89974cafb55945154882cc357b3b17ea57d3b521b953590b5ddbaeb0d47e`. Local debug `rune_delivery` SHA-256 `595f8d28030e527fd661ee8c6f952e453d3bba3592e9b66df9d10cfa73975b2c`.
+
+Local non-test debug Studio SHA-256 `e873f7e4d309faa89cf83dfdd18e039104d3aa85a3c930b5231038f2ef1e8bdb`, private Xvfb 1920×1080, XTest pointer/keyboard, `RIZZ_AUDIO=0`. Initial four-second discovery was too early (first frame 6.788 s); the disposable first probe timed out and was terminated, exit −15. The subsequent driver waited for the mapped window. Two exploratory New velocity adjustments left the file unchanged. On a sibling copy, Note › then the **selected-note** +10 changed Drift Channels C♯4 at local tick 0 from velocity 66 to 76. Ctrl+Z cleared selection; Ctrl+Y restored the edited selection. Ctrl+S, quit and cold reopen all completed; the selected note displayed 76. Separate CLI inspections, no warnings, confirmed just that note's velocity changed, duration still 3,792 ticks, other tracks, tempo, media and master intact. Original project SHA-256 `2898a6f6a4ab12aaefab2856f684f514d59be9c711b61bc447e9acbab4023b57` remained unchanged; copy SHA-256 `3caaf89798ecf07fd5c889ff71a98de84a8077a332e92fda9b588ceb9e7520c1` before and after cold reopen. No physical output or human performance credit.
+
+[RE1 a430 closeout](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7961940070): release SHA-256 Studio `e2c827691270a13345d2d691632c00dab3268435202ebd4c314f15621c5b4934`, delivery `e9d5ee9d4394290df5abf8e94b88ea6c718070c8611ea32a03f6bc4389bb4f6c`, CLI `466851c3621d05cb21b3f7e2465ca7416597e4b46c258ca7916e5f8ea39de4b6`. Integration targets 3/3 and 1/1, detector passed, key transitions 7, export 47 (+1 ignored), browser 7, relink 1, save 14, recovery 18 and grain 16 passed. Automated delivery exact comparison passed; malformed path control exit 2 confirmed. Preserve the original R5 exit 2 as a harness error. Root test compilation timeout 124 and the missing lib-filter 396 case give no execution credit. The 396 test is in `--bin studio`.
+
+The saved copy was re-rendered with the same CLI, `render PROJECT WAV --rate 48000 --range 56`. Finite 6,720,000-frame stereo result, peak 0.4816676676, WAV SHA-256 `020ef08807a4a436e957aed41023ee23480d5f6839e1955a756f83a8b6ca43c9`. The first changed frame was 480,001, one frame after bar 5 starts. 2,063,557 samples differed across both channels. The test verified a changed render, not subjective improvement or a second native delivery of the edit.
+
+[RE1 genuine release interaction](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7962199704) on `a43060880`: fresh Welcome → Empty → Add Forge → two C4 notes → save → cold reopen passed. On a copy, horizontal move to tick 1,920, undo, vertical move to C5 at 480, save/reopen and identical repeated 8 s stereo master export passed. This is a separate two-note song. The generated project edit above used the local debug executable.
+
+## RE2 predecessor and strict reopen exception
+
+[RE2 on `d7e072ad9`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7961225689): Ctrl+Shift+Z and Ctrl+Y restored the native editor, Linux import survived reopen, wrong relink rejected, exact match recovered, grouped −3 dB edit and three PCM24 exports matched across reopen. Northbound Static paired debug/release comparisons at 127 and 512 yielded **zero changed samples out of 5,945,806** at each size, WAV SHA-256 `0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b`. The older differing hash was not reproduced by this controlled pair. No first divergent sample exists in that pair.
+
+Stepped fake device, 4,096 callbacks per phase: no misses, heap calls, status xruns or retained plans after shutdown at 128/256/512. At 256 scripted p50/p95/p99/max were 131,308/217,444/257,236/3,028,016 ns. This does not resolve the prior 256 spikes, lock wait, hardware or scheduling questions. Five Grains test-executable runs measured gate→live 72.740–74.962 ms, last read→stale 121.231–123.853 ms, last read→retirement 501.603–506.220 ms. Virtual Pulse controls came from RW21. Current-pin pointer-to-audio timing remains open.
+
+Two strict reopen children exited 0 before export; manual reopen succeeded. A controlled early-exit child reproduced the old runner's misleading `Expected one delivery` diagnosis at `af484f6e5`. The Studio cause remains unproven. The [revised driver](rw25-journey/README.md) at `420f6e7f6` records PID and times and requires a release barrier, live confirmations and inventory checks. `python3 -B docs/rune/rw25-journey/test_re2.py -v` passed 5/5 on that driver revision. Studio must still pass the complete strict run independently. `Alt+E,D` is Duplicate; `Ctrl+K` → `drum rack` → Enter creates the track (`menus.rs:583`, `commands.rs:261`). The checked-in step 4 already named the palette.

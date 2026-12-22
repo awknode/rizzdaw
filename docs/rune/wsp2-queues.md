@@ -7,13 +7,13 @@
 | Forge | [FW300](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7959201887) `dec530578e510494263da55697e224bf7f96a679` | Clean, pushed; FW301–312 parked. Keep standalone VST3 separate. |
 | Shared | [UIW396](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7959367295) `dc5a5ddd362b29639294d1c61e893c10c2e96d9e` | Clean, pushed; UIW397–408 parked. 679 preview passes on contributor source. |
 | Lucas | [P255](https://github.com/mojomast/rizzdaw/issues/14#issuecomment-7959355849) `1d4f140867c7d57f27fad2d9a3b8cdb65683f620` | Clean, pushed; P256–267 parked. Retain `cc42fb66`. Lucas owns upstream review. |
-| RE1 | [Preflight closed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960223130); [Notes confirmation](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960570721) on `814678263` | [Common pin](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960817060): exact release executables, affected suites including ignored CLI roundtrip, cold journey and Tidemarks repeat with tracked reports. |
-| RE2 | [Callback run sheet](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959026144) | Preserve admitted checks first. Common pin on existing VM: independent journey, Grains and meter timing, Northbound first divergence, callback distributions and scheduler diagnostics. Availability/receipts outstanding. |
-| Windows | [Existing laptop availability requested](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7960817079) | WW17–28 await operator and explicit GO. WW29–52 status unknown. Reject WW11 attribution until binary identity is resolved. |
+| RE1 | [a430 closeout and corrective admission](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7961940070) | [Exact discovery](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7962008362): release executables, routing including program marker, playable retry, Notes, ignored 396 case in Studio, genuine journey and repeat R5. |
+| RE2 | [d7e receipt](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7961225689) | Existing VM, serial. Strict reopen remains unresolved. Corrected driver, current Grains and meter timing, Northbound repeat, [callback distributions and scheduler diagnostics](rw26-callback.md). Preserve admitted checks first. |
+| Windows | [Corrective laptop readiness request](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7961857707) | WW17–28 await operator and explicit GO. WW29–52 status unknown. Reject WW11 attribution until binary identity is resolved. |
 | WS-MODEL | `7c71e54b3af218396d5188f0a69dc21257670781` | 47/47 paths reconciled. Later work unconfirmed. WS-MODEL owns model changes. |
 | AWK | AWK01 and Channel Rack reserved to @awknode | No handoff confirmed. KickNull interoperability requires authorization. |
 
-**One engineering pin:** `a43060880c24c75d9f69aca8321c229da6f7372d`, tree `9648426af0cc4cb7a8790c068de42628545a7309`. Use the SHA, even after ledger updates. The nine reconciliation lanes and seven second-pass studies have returned. Astra integrated the export, grain handoff, key, tab and presentation fixes and owns receipt review. Historical queue rows below cannot authorize work. No automatic replenishment. Kyle owns private delivery approval. WSP2 and Baba remain on HOLD.
+**One engineering pin:** `0c8c38715fc7984f355f88d05300876d849eb2f5`, tree `051e17e3324b211fb1784b582800f065c97dfd37`. [Current qualification](wsp2-qualification-0c8c38715.md) supersedes `a43060880` after two reproduced failures. Astra integrated the export, grain handoff, routing, tab, presentation, compensated-audio and playable focus corrections and owns receipt review. The nine reconciliation lanes and seven second-pass studies have returned. No automatic replenishment. Kyle owns private delivery approval. WSP2 and Baba remain on HOLD.
 
 ## Historical dispatch before the freeze
 
@@ -47,7 +47,7 @@ The earlier six/four replenishment policy is retired. Receipts still require par
 
 Reserved: WS-MODEL and AWK01 remain with their original owners. No cloud Windows work. Private evidence stays off GitHub. Product and publication decisions remain with Kyle; musician acceptance with Baba.
 
-### Subsequent receipts and promotions (supersede the opening snapshot)
+### Historical receipts only — all promotions superseded by the freeze
 
 - Forge [FW253–264 complete](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7958731234), [FW265–276 ACK](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7958752821), FW277–288 staged. [Phrase boundaries handed to Lucas](https://github.com/mojomast/rizzdaw/issues/14#issuecomment-7958778325).
 - Shared [UIW349–360 and stereo fallback complete](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7958747894), [UIW361–372 active](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7958778329), UIW373–384 staged. B owns Notes toolbar, A stereo adapter; H owns portability. Host checks pending.

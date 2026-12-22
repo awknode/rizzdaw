@@ -1,5 +1,9 @@
 # Studio 0.9.3 contributor reconciliation
 
+## Current corrective source `0c8c38715` — qualification pending
+
+[Audit amendments, source witnesses and executable evidence](wsp2-qualification-0c8c38715.md) supersede the earlier census interpretation and WI-RETRYFOCUS-104/R7 dispositions below. First-pass Astra total **719**, of which 714 were summarized previously and five were later matched by patch. Second snapshot 758. The seven original inventories at `95ae67955` remain intact. All 452 published heads were compared again at the corrective pin, including the sole advanced integration branch. The local reachability snapshot and owner reservations remain separate from acceptance.
+
 ## Second pass — engineering pin `a43060880`
 
 [Acceptance and exact build](wsp2-integration.md) · [owners and holds](wsp2-queues.md). The following decisions supersede older rows only for the specific deliveries named. The seven `wsp2-deliveries-*.tsv` inventories below were committed together at `95ae6795527926511c651995826dfba027714847` (466 overlapping records). The private first-pass `wsp2-a-git.tsv` has 3,079 records; the second pass includes its tip and commit comparisons without machine paths.
