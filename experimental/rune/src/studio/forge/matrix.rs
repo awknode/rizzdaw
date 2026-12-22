@@ -17,6 +17,8 @@ use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
 use rune::{El, Key, Phase, Tx, col, el, row, text};
 use serde_json::Value;
 
+mod automation;
+
 fn route(draft: &Draft, slot: u64) -> Option<&Value> {
     draft.routes().iter().find(|r| r["slot"] == slot)
 }
@@ -59,7 +61,7 @@ pub(super) fn required_height(draft: &Draft, width: f32) -> f32 {
     let compact = width < MATRIX_SECTION_COMPACT_WIDTH;
     let rows = draft.routes().len();
     let can_add = draft.first_free_route_slot().is_some();
-    matrix_section_required_height(compact, rows, can_add)
+    matrix_section_required_height(compact, rows, can_add) + automation::height(rows)
 }
 
 #[derive(Clone, Copy)]
@@ -384,7 +386,7 @@ impl Row {
 /// via, destination, depth, remove — which the row-major element order
 /// hands to both Tab traversal and the docked ring.
 pub(super) fn view(
-    _s: &Studio,
+    s: &Studio,
     draft: &Draft,
     t: Tokens,
     w: f32,
@@ -410,7 +412,7 @@ pub(super) fn view(
         }
     };
     let mut body = col()
-        .size(w, height)
+        .size(w, height + automation::height(view.rows.len()))
         .key("forge-matrix-section")
         .role("group")
         .label("Modulation matrix")
@@ -585,6 +587,8 @@ pub(super) fn view(
                 .font(CAPTION)
                 .color(t.secondary),
         );
+    } else {
+        body = body.child(automation::view(s, draft, t, w, enabled, dock, &view));
     }
     body
 }

@@ -210,9 +210,9 @@ pub(super) fn edit(
     }
 }
 
-/// One synchronous Pattern take may change clips while the patch stays open.
+/// A synchronous Pattern take or Matrix lane edit can change the track while
+/// the patch stays open.
 /// Never use patch equality alone to revive an already stale editor.
-#[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
 pub(crate) struct PatternBinding {
     before: Arc<Document>,
     target: Target,
@@ -221,6 +221,10 @@ pub(crate) struct PatternBinding {
 
 #[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
 pub(crate) fn prepare_pattern(s: &Studio) -> Result<Option<PatternBinding>, &'static str> {
+    prepare_binding(s)
+}
+
+pub(super) fn prepare_binding(s: &Studio) -> Result<Option<PatternBinding>, &'static str> {
     if s.song.ctl.forge_edit_active() {
         return Err("Wait for the Forge print to finish, then commit the pattern.");
     }
@@ -258,9 +262,8 @@ pub(crate) fn prepare_pattern(s: &Studio) -> Result<Option<PatternBinding>, &'st
     }))
 }
 
-#[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
 impl PatternBinding {
-    /// Called only after Take::commit accepted its exact document and revision.
+    /// Called only after the command accepted its exact document and revision.
     /// Keep the VM draft (including preset, routing, Grit and compare state)
     /// untouched. A different document transition must still invalidate it.
     pub(crate) fn finish(self, s: &mut Studio) -> bool {
