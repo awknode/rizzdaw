@@ -1,0 +1,88 @@
+use super::*;
+use crate::{Controller, Score};
+use rizzdaw_rune::controller::recovery::Recovery;
+use rune::{Env, Runtime};
+use std::fs;
+
+#[test]
+fn recovery_review_changed_folder_copy_uses_opaque_ids_and_no_row_actions() -> Result<()> {
+    let staging = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let root = staging.path();
+    let song = root.join("Mix.rizz");
+    let audio = root.join("Take.wav");
+    fs::write(
+        &audio,
+        include_bytes!("../../../../../../examples/afterglow/break.wav"),
+    )?;
+    let seed = Controller::create(&root.join("Seed.rizz"))?;
+    {
+        let mut ctl = Controller::open(&seed, true)?;
+        let track = ctl.project().tracks()[0].id();
+        ctl.import_audio(&audio, track, 0)?;
+        ctl.save_as(&song)?;
+    }
+    {
+        let mut ctl = Controller::open(&song, true)?;
+        ctl.set_tempo(167.)?;
+        let mut recovery = Recovery::default();
+        assert!(recovery.snapshot(&ctl)?);
+        let until = Instant::now() + Duration::from_secs(10);
+        while recovery.next_wake().is_some() {
+            recovery.tick_result(&ctl)?;
+            ensure!(Instant::now() < until, "checkpoint did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fs::write(&audio, b"different contents")?;
+    let mut studio = Studio::new(Score::load(&seed, true)?);
+    studio.paths.local = root.join("profile");
+    studio.layout = Default::default();
+    studio.layout.recents.record(&song);
+    studio.welcome = Some(super::super::State::default());
+    let mut rt = Runtime::new(studio, crate::view, (640., 400.), Env::new(true, 1.));
+    rt.poll = Some(crate::poll);
+    for key in ["welcome-review-0", "review-checkpoint"] {
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            rt.frame(0.016);
+            if rt.find(key).is_some() && rt.state.welcome.as_ref().unwrap().idle() {
+                break;
+            }
+            ensure!(Instant::now() < until, "{key} did not mount");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if key == "welcome-review-0" {
+            rt.click(key);
+        }
+    }
+    let welcome = rt.state.welcome.as_ref().unwrap();
+    let pin = welcome.pins[0].as_ref().unwrap();
+    let elements = rt.elements();
+    let text = |suffix: &str| {
+        elements
+            .iter()
+            .find(|e| {
+                !e.exiting
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("wui-rec-") && key.ends_with(suffix))
+            })
+            .and_then(|e| e.text.as_deref())
+    };
+    let ids = text("-gens").context("missing content IDs")?;
+    for hash in &pin.hashes {
+        assert!(ids.contains(&hash.to_hex()[..8]), "{ids}");
+    }
+    assert!(ids.contains("unsaved time unknown"));
+    assert!(!ids.contains("newer") && !ids.contains("matches") && !ids.contains("lose saved"));
+    assert!(text("-title").unwrap().contains("changed file"));
+    assert!(text("-meta").unwrap().contains("content hash"));
+    assert!(!text("-meta").unwrap().contains("external"));
+    assert!(text("-portsummary").is_none());
+    assert!(!elements.iter().any(|e| e.key.as_deref().is_some_and(|k| {
+        k.starts_with("wui-rec-") && (k.ends_with("-locate") || k.ends_with("-open-copy"))
+    })));
+    assert_eq!(rt.state.song.ctl.source(), seed);
+    assert_eq!(fs::read(audio)?, b"different contents");
+    Ok(())
+}

@@ -3,11 +3,14 @@
 use super::{Palette, RecentOffer, Studio, Transition, recovery_activation_key, request_open};
 #[path = "review/guard.rs"]
 mod guard;
+#[cfg(test)]
+#[path = "review/tests.rs"]
+mod tests;
 use crate::workspace_ui::recovery_review::{self as ui, RecoveryReviewHost};
 use anyhow::{Context, Result, ensure};
 pub(super) use guard::Pin;
 use rizz_core::ProjectId;
-use rune::{Cx, El, ScrollSpec, Tx, el};
+use rune::{Cx, El, ScrollSpec, Tx, col, el};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Weak},
@@ -50,8 +53,7 @@ impl Ticket {
 }
 
 struct Report {
-    model: ui::RecoveryReviewModel,
-    unchecked: usize,
+    model: ui::RecoveryReviewModel<String>,
     comparison: String,
     links: String,
     times: String,
@@ -109,11 +111,12 @@ fn inspect(ticket: Ticket, alive: Weak<()>) -> Result<Outcome> {
     let mut issues = Vec::new();
     let mut unchecked = 0;
     let mut budget = 512 << 20;
-    let mut unavailable = 0;
+    let mut missing = 0;
+    let mut changed = 0;
     const LIMIT: usize = 128;
     for media in doc.media().values() {
         ensure!(alive.strong_count() != 0, "Review closed");
-        let reason = match guard::audio(
+        let kind = match guard::audio(
             &pin.folder,
             media.path_relative(),
             media.content_hash().as_str(),
@@ -121,14 +124,19 @@ fn inspect(ticket: Ticket, alive: Weak<()>) -> Result<Outcome> {
             &alive,
         ) {
             Ok(guard::Link::Verified) => continue,
-            Ok(guard::Link::Missing) => "Missing in folder",
-            Ok(guard::Link::Changed) => "Folder copy changed",
+            Ok(guard::Link::Missing) => {
+                missing += 1;
+                ui::IssueKind::MissingRecording
+            }
+            Ok(guard::Link::Changed) => {
+                changed += 1;
+                ui::IssueKind::ChangedFile
+            }
             Ok(guard::Link::Unchecked) | Err(_) => {
                 unchecked += 1;
                 continue;
             }
         };
-        unavailable += 1;
         if issues.len() == LIMIT {
             continue;
         }
@@ -137,29 +145,42 @@ fn inspect(ticket: Ticket, alive: Weak<()>) -> Result<Outcome> {
         let name = owner.map_or("Media pool", |(name, _)| *name);
         issues.push(ui::RecoveryIssue {
             row_id: media.id().to_string(),
-            kind: if generated {
+            kind: if generated && kind == ui::IssueKind::MissingRecording {
                 ui::IssueKind::GeneratedBacking
             } else {
-                ui::IssueKind::MissingRecording
+                kind
             },
-            label: format!("{reason} · {}", super::elide_middle(name, 30)),
-            path: Some(
-                media
-                    .path_relative()
-                    .unwrap_or(media.path_absolute())
-                    .to_owned(),
+            label: format!(
+                "{} · {}",
+                match (kind, generated) {
+                    (ui::IssueKind::ChangedFile, true) => "Generated backing in folder",
+                    (ui::IssueKind::ChangedFile, false) => "Folder copy",
+                    _ => "Missing in folder",
+                },
+                super::elide_middle(name, 30)
             ),
+            // The guard only checks safe folder members. A skipped absolute
+            // fallback is neither a verified external file nor a missing one.
+            path: media.path_relative().map(str::to_owned),
+            external: false,
             size_bytes: None,
             modified: None,
-            source: "project link".into(),
+            source: if kind == ui::IssueKind::ChangedFile {
+                "content hash"
+            } else {
+                "folder check"
+            }
+            .into(),
             candidate: None,
             // These are unavailable files. Repair operates on the entire
             // checkpoint through Media Recovery, never on a guessed row.
             available: false,
         });
     }
+    let unavailable = missing + changed;
+    let verified = doc.media().len() - unavailable - unchecked;
     let mut links = format!(
-        "Folder audio: {unavailable} unavailable · {unchecked} unchecked · {} total",
+        "Folder audio: {verified} verified · {unavailable} unavailable ({missing} missing, {changed} changed) · {unchecked} unchecked · {} total",
         doc.media().len()
     );
     if unavailable > LIMIT {
@@ -170,24 +191,35 @@ fn inspect(ticket: Ticket, alive: Weak<()>) -> Result<Outcome> {
         doc.tempo().get(),
         doc.tracks().len()
     );
+    let age = |time: std::time::SystemTime| {
+        if time.elapsed().is_err() {
+            "future date".into()
+        } else {
+            super::age_label(time)
+        }
+    };
     let times = format!(
-        "Saved file modified {} · Checkpoint {} · Generation IDs from file contents",
-        super::age_label(pin.modified),
-        super::age_label(offer.modified)
+        "File modified · saved {} · checkpoint {}",
+        age(pin.modified),
+        age(offer.modified)
     );
     let model = ui::RecoveryReviewModel {
         key: ticket.token.to_string(),
         project_path: offer.source.display().to_string(),
-        saved_generation: u64::from_str_radix(&pin.hashes[0].to_hex()[..8], 16)?,
-        recovery_generation: u64::from_str_radix(&pin.hashes[1].to_hex()[..8], 16)?,
+        saved_generation: pin.hashes[0].to_hex()[..8].to_owned(),
+        recovery_generation: pin.hashes[1].to_hex()[..8].to_owned(),
         unsaved_secs: None,
+        clock_uncertain: pin.modified == offer.modified || offer.modified.elapsed().is_err(),
+        // This report is published only after completion. Back cancels a
+        // worker; a new Welcome scan is required to change the pinned inputs.
+        busy: false,
+        rescan_available: false,
         issues,
         revision: ticket.revision,
     };
     pin.checked(offer, &alive)?;
     Ok(Outcome::Report(Box::new(Report {
         model,
-        unchecked,
         comparison,
         links,
         times,
@@ -398,7 +430,7 @@ fn finish(s: &mut Studio, tx: &mut Tx, ticket: &Ticket) {
 
 const PAGE: usize = 2;
 
-pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32, cx: &mut Cx<Studio>) -> Option<El> {
+pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> Option<El> {
     let state = &s.welcome.as_ref()?.review;
     let ticket = state.active.as_ref()?;
     let token = ticket.token;
@@ -407,7 +439,10 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32, cx: &mut Cx<Studio>)
     let height = (h - 24. * u).min(428. * u);
     let pad = 16. * u;
     let inner = width - 2. * pad;
-    let footer = height - 44. * u;
+    let next_y = height - 44. * u;
+    let stacked = inner < 396. * u
+        && matches!(&state.outcome, Some(Outcome::Report(report)) if report.model.issues.len() > PAGE);
+    let footer = if stacked { next_y - 34. * u } else { next_y };
     let mut panel = el()
         .key("welcome-audio-review")
         .role("dialog")
@@ -428,8 +463,9 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32, cx: &mut Cx<Studio>)
             .autofocus()
             .absolute(width - pad - 76. * u, 10. * u),
         );
-    let mut body = el()
+    let mut body = col()
         .key("review-scroll")
+        .gap(4. * u)
         .size(inner, (footer - 54. * u).max(1.))
         .scroll(ScrollSpec::default());
     let current = ticket.current(s);
@@ -438,61 +474,36 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32, cx: &mut Cx<Studio>)
         Some(Outcome::Report(report)) => {
             let total = report.model.issues.len();
             let start = state.page * PAGE;
-            let model = ui::RecoveryReviewModel {
-                key: report.model.key.clone(),
-                project_path: report.model.project_path.clone(),
-                saved_generation: report.model.saved_generation,
-                recovery_generation: report.model.recovery_generation,
-                unsaved_secs: report.model.unsaved_secs,
-                revision: report.model.revision,
-                issues: report
-                    .model
-                    .issues
-                    .iter()
-                    .skip(start)
-                    .take(PAGE)
-                    .cloned()
-                    .collect(),
-            };
             body = body
                 .child(
-                    p.label(report.comparison.clone(), 13., 600., p.ink)
+                    p.label(&report.comparison, 13., 600., p.ink)
                         .key("review-comparison")
-                        .absolute(0., 0.),
+                        .wrap()
+                        .w(inner),
                 )
                 .child(
-                    p.label(report.links.clone(), 12., 600., p.accent)
+                    p.label(&report.links, 12., 600., p.accent)
                         .key("review-links")
-                        .absolute(0., 23. * u),
+                        .wrap()
+                        .w(inner),
                 )
+                .child(p.label(&report.times, 11., 500., p.dim).w(inner).wrap())
                 .child(
-                    p.label(&report.times, 11., 500., p.dim)
-                        .absolute(0., 45. * u),
-                );
-            // The shared empty state says all references resolved. Never
-            // display it when an external, linked or oversized file was skipped.
-            if total == 0 && report.unchecked != 0 {
-                body = body.child(
-                    p.label(ui::fit_path(&model.project_path, 64), 12., 500., p.dim)
-                        .label(model.project_path.clone())
-                        .absolute(0., 66. * u),
-                );
-            } else {
-                body = body.child(
-                    ui::view(s, cx, s.direction().tokens(), &model, inner).absolute(0., 66. * u),
-                );
-            }
-            let guidance = if report.unchecked != 0 {
-                "External, linked or unreadable files skipped. Open may access external audio."
-            } else if total > 0 {
-                "Open checks external paths and can locate audio for a repaired copy."
-            } else {
-                "Use Save As for edits. Collect before moving the song and its audio."
-            };
-            body = body.child(p.label(guidance, 12., 550., p.ink).absolute(
-                0.,
-                (66. * u + 50. + 57. * model.issues.len() as f32).max(142. * u),
-            ));
+                    p.label(
+                        "External audio not checked. Open may access it. Repairs save a separate copy.",
+                        12., 550., p.ink,
+                    )
+                    .key("review-guidance")
+                    .wrap()
+                    .w(inner),
+                )
+                .child(ui::checkpoint_page(
+                    s,
+                    s.direction().tokens(),
+                    &report.model,
+                    inner,
+                    start..(start + PAGE).min(total),
+                ));
             let chosen = ticket.clone();
             panel = panel.child(
                 action(
@@ -542,7 +553,7 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32, cx: &mut Cx<Studio>)
                             }
                         },
                     )
-                    .absolute(width - pad - 112. * u, footer),
+                    .absolute(width - pad - 112. * u, next_y),
                 );
             }
         }
@@ -566,6 +577,7 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32, cx: &mut Cx<Studio>)
                 p.label(message, 13., 550., p.ink)
                     .key("review-status")
                     .label(message.to_owned())
+                    .wrap_anywhere()
                     .w(inner),
             );
         }
