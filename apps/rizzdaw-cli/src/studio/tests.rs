@@ -58,6 +58,109 @@ fn phrase_selection_respects_original_attacks_and_preserves_geometry_and_metadat
     assert_eq!(extra(&doc), source);
 }
 
+#[test]
+fn phrase_reflections_mirror_full_spans_and_restore_the_exact_document() {
+    let mut source = pattern();
+    source[KEY]["midi"]["tone"] = json!({"preset":"Nova","patch":{"cutoff":58}});
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":880,"duration":120,"key":67,"velocity":51},
+        {"start":1000,"duration":30,"key":61,"velocity":67},
+        {"start":100,"duration":200,"key":60,"velocity":80},
+        {"start":90,"duration":130,"key":62,"velocity":72},
+        {"start":700,"duration":400,"key":40,"velocity":99},
+        {"start":325,"duration":75,"key":64,"velocity":101}]);
+    let doc = project(&source);
+    let action = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":100,"to_tick":1000,"low_key":60,"high_key":68,
+        "invert_key":64,"retrograde":true}});
+    let reflected = edit(&doc, &action).unwrap();
+    let mut expected = source.clone();
+    let notes = &mut expected[KEY]["midi"]["notes"];
+    notes[0]["start"] = json!(100);
+    notes[0]["key"] = json!(61);
+    notes[2]["start"] = json!(800);
+    notes[2]["key"] = json!(68);
+    notes[5]["start"] = json!(700);
+    assert_eq!(extra(&reflected), expected);
+    assert_eq!(edit(&reflected, &action).unwrap(), doc);
+}
+
+#[test]
+fn phrase_copy_reflects_before_snap_shift_resize_and_transpose() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":510,"duration":130,"key":65,"velocity":70},
+        {"start":110,"duration":70,"key":60,"velocity":90}]);
+    let doc = project(&source);
+    let action = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":100,"to_tick":1000,"invert_key":64,"retrograde":true,
+        "quantize":true,"shift_ticks":1001,"duration_ticks":240,
+        "transpose":2,"velocity_ramp":[40,110],"copy":true}});
+    let next = edit(&doc, &action).unwrap();
+    // Mirrored attacks 460 and 920 snap to 480 and 960. The later original
+    // attack still receives the final ramp velocity, even after reversal.
+    let mut expected = source.clone();
+    expected[KEY]["midi"]["notes"]
+        .as_array_mut()
+        .unwrap()
+        .extend([
+            json!({"start":1481,"duration":240,"key":65,"velocity":110}),
+            json!({"start":1961,"duration":240,"key":70,"velocity":40}),
+        ]);
+    assert_eq!(extra(&next), expected);
+    assert_eq!(extra(&doc), source);
+}
+
+#[test]
+fn phrase_reflections_reject_bad_types_bounds_and_new_unisons_atomically() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":0,"duration":240,"key":60,"velocity":70},
+        {"start":120,"duration":120,"key":60,"velocity":80},
+        {"start":0,"duration":120,"key":68,"velocity":90}]);
+    let doc = project(&source);
+    let reject = |mut fields: Value| {
+        fields["from_tick"] = json!(0);
+        fields["to_tick"] = json!(480);
+        edit(
+            &doc,
+            &json!({"op":"note_edit","track":"Lead","edit":fields}),
+        )
+        .unwrap_err()
+    };
+    // Equal releases become equal attacks. A filtered inversion can also
+    // hit an unselected pitch; a copy can land on its own original.
+    for fields in [
+        json!({"retrograde":true}),
+        json!({"high_key":60,"invert_key":64}),
+        json!({"low_key":68,"invert_key":68,"copy":true}),
+    ] {
+        assert!(reject(fields).contains("collision"));
+    }
+    for fields in [
+        json!({"invert_key":-1}),
+        json!({"invert_key":128}),
+        json!({"invert_key":"64"}),
+        json!({"invert_key":60.5}),
+        json!({"invert_key":null}),
+        json!({"retrograde":1}),
+        json!({"retrograde":"true"}),
+        json!({"retrograde":null}),
+        json!({"invert_key":0,"transpose":80}),
+        json!({"invert_key":127,"transpose":-80}),
+    ] {
+        reject(fields);
+    }
+    let crossing = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":120,"to_tick":239,"retrograde":true,"duration_ticks":1,"shift_ticks":100}});
+    assert!(
+        edit(&doc, &crossing)
+            .unwrap_err()
+            .contains("ends after to_tick")
+    );
+    assert_eq!(extra(&doc), source);
+}
+
 fn project(extra: &Value) -> Document {
     let media = MediaId::new();
     let backing = MediaRef::new(

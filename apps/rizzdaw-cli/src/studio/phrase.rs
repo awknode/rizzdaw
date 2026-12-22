@@ -8,13 +8,15 @@ use std::collections::BTreeMap;
 pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
     json!({
         "op":"note_edit",
-        "description":"Edit matching note attacks in [from_tick,to_tick) within the original pattern, 960 ticks/beat. Optional inclusive key range. Snap onsets to the stored grid before shifting. Copy appends transformed notes. Reject empty selections, new unisons and out-of-range results atomically.",
+        "description":"Select original attacks in [from_tick,to_tick) and the inclusive key range, 960 ticks/beat. Velocity ramps follow original attacks. Invert pitch before transposing. Mirror full original notes before snapping onsets to the stored grid, shifting and overriding duration. Copy appends in source order. Empty selections, new unisons and out-of-range results reject the whole edit.",
         "required":["track","edit"],
         "fields":{"track":track,"clip":clip,"edit":{
             "type":"object","additionalProperties":false,"required":["from_tick","to_tick"],
             "properties":{
                 "from_tick":{"type":"integer","minimum":0},"to_tick":{"type":"integer","minimum":1},
                 "low_key":{"type":"integer","minimum":0,"maximum":127},"high_key":{"type":"integer","minimum":0,"maximum":127},
+                "invert_key":{"type":"integer","minimum":0,"maximum":127,"description":"Reflect each MIDI pitch about this key: 2 * invert_key - key. The reflection must itself be in 0..127."},
+                "retrograde":{"type":"boolean","description":"Mirror each selected note within [from_tick,to_tick). A note ending at to_tick starts at from_tick; a note ending later rejects the edit."},
                 "transpose":{"type":"integer","minimum":-127,"maximum":127},
                 "shift_ticks":{"type":"integer"},"duration_ticks":{"type":"integer","minimum":1},
                 "velocity_delta":{"type":"integer","minimum":-126,"maximum":126},
@@ -34,6 +36,9 @@ struct Edit {
     #[serde(default)]
     low_key: u8,
     high_key: Option<u8>,
+    invert_key: Option<u8>,
+    #[serde(default)]
+    retrograde: bool,
     #[serde(default)]
     transpose: i8,
     #[serde(default)]
@@ -61,13 +66,23 @@ impl Edit {
             note.velocity
                 .checked_add_signed(self.velocity_delta.unwrap_or(0))?
         };
-        let start = if self.quantize {
-            nearest(note.start, step)
-        } else {
-            note.start
-        };
+        let mut key = note.key;
+        if let Some(pivot) = self.invert_key {
+            key = pivot.checked_mul(2)?.checked_sub(key)?;
+            if key > 127 {
+                return None;
+            }
+        }
+        let mut start = note.start;
+        if self.retrograde {
+            // The gap after the original release becomes the leading gap.
+            start = self.from_tick + (self.to_tick - note.start - note.duration);
+        }
+        if self.quantize {
+            start = nearest(start, step);
+        }
         Some(Note {
-            key: note.key.checked_add_signed(self.transpose)?,
+            key: key.checked_add_signed(self.transpose)?,
             velocity,
             start: start.checked_add_signed(self.shift_ticks)?,
             duration: self.duration_ticks.unwrap_or(note.duration),
@@ -90,6 +105,9 @@ pub(super) fn apply(midi: &mut Value, raw: &Value) -> Result<(), String> {
         return Err(format!(
             "edit: select a nonempty range within 0..{end} ticks and keys 0..127"
         ));
+    }
+    if e.invert_key.is_some_and(|key| key > 127) {
+        return Err("edit.invert_key: expected a MIDI key in 0..127".into());
     }
     if e.velocity_ramp.is_some() && e.velocity_delta.is_some() {
         return Err("edit: choose velocity_ramp or velocity_delta".into());
@@ -126,6 +144,11 @@ pub(super) fn apply(midi: &mut Value, raw: &Value) -> Result<(), String> {
     // into a new unison, including collisions with unselected notes.
     let original = pattern.notes.clone();
     for (index, note) in selected {
+        if e.retrograde && note.duration > e.to_tick - note.start {
+            return Err(format!(
+                "edit.retrograde: notes[{index}] ends after to_tick"
+            ));
+        }
         let next = e
             .change(note, pattern.step, first, last)
             .filter(|n| {
