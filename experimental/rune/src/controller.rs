@@ -248,6 +248,7 @@ impl DocumentController {
     fn load(path: &Path, null_audio: bool, allow_offline: bool) -> Result<Self> {
         let source = std::path::absolute(path)?;
         let (loaded, opened_digest) = project::read_session(&source, allow_offline)?;
+        recovery::verify_checkpoint(&source, loaded.document.meta().id, opened_digest.as_deref())?;
         let mut warnings = loaded.warnings.iter().map(|w| format!("{w:?}")).collect();
         let audio = Audio::start(&loaded.document, &source, null_audio, &mut warnings)?;
         let import_remaining = project::snapshot_limit(&loaded.document, audio.map.sample_rate())?;

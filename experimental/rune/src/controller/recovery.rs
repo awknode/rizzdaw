@@ -557,15 +557,9 @@ mod tests {
         let swapped = Controller::open_preserving(&latest, true);
         fs::rename(&latest, folder.0.join("Replacement.rizz"))?;
         fs::rename(&displaced, &latest)?;
-        let error = match swapped {
-            Err(error) => error,
-            Ok(swapped) => {
-                let mut scan = Recovery::default();
-                let error = scan.tick_result(&swapped).unwrap_err();
-                assert!(scan.candidate().is_none());
-                error
-            }
-        };
+        let error = swapped
+            .err()
+            .expect("Open must reject a substituted checkpoint before installing the session");
         assert!(format!("{error:#}").contains("Checkpoint identity changed"));
         assert_eq!(recent_candidate(sources).as_ref(), Some(&latest));
         assert_eq!(project::load(&latest)?.document, *ctl.project());
