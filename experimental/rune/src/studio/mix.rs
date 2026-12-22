@@ -4726,16 +4726,22 @@ mod tests {
     fn unavailable_measurement_is_identified_on_the_peak_row() -> anyhow::Result<()> {
         let mut rt = studio_runtime()?;
         rt.frame(0.0);
-        // Seed measured evidence first: the wipe must be a wipe, not a default.
-        {
-            let mut meters = rt.state.mix.meters.borrow_mut();
-            let mut meter = Meter::default();
-            meter.update([1.2, 1.2], [0.5, 0.5], 0.0);
-            meters.buses.insert(None, meter);
-        }
+        // Require a rendered measurement before loss. An unchanged first
+        // frame already says unavailable and would make this test vacuous.
+        rt.update(|s, _| s.frame = Some(master_overload()));
+        rt.frame(0.016);
+        let before = rt.accessibility_json();
+        assert!(
+            accessibility_node(&before, "mix-peak-master").unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .contains("dBFS")
+        );
         // Device loss: no telemetry reaches the strips at all.
-        rt.state.lost = true;
-        rt.state.frame = None;
+        rt.update(|s, _| {
+            s.lost = true;
+            s.frame = None;
+        });
         rt.frame(0.016);
         let tree = rt.accessibility_json();
         let node = accessibility_node(&tree, "mix-peak-master").expect("master peak row mounted");
@@ -4804,8 +4810,11 @@ mod tests {
         rt.frame(0.0);
         let original = bank::Projection::for_view(&rt.state);
         assert_eq!(original.route(originals[0]).unwrap().output, Some(group));
-        rt.state.frame = Some(master_overload());
+        // This headless runtime has no Studio poll. Direct state writes do
+        // not invalidate Rune's retained view; deliver a real update turn.
+        rt.update(|s, _| s.frame = Some(master_overload()));
         rt.frame(0.016);
+        assert!(rt.state.mix.meters.borrow().buses[&None].clipped());
         assert!(Arc::ptr_eq(
             &original,
             &bank::Projection::for_view(&rt.state)
