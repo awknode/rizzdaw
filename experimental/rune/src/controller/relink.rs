@@ -88,6 +88,12 @@ impl Repair {
     }
 
     pub fn publish(&self, rate: u32) -> Result<PathBuf> {
+        self.publish_reviewed(rate).map(|(path, _)| path)
+    }
+
+    /// Return the digest of the staged bytes, never a later read by path.
+    /// Opening this copy can be deferred across a second dirty prompt.
+    pub fn publish_reviewed(&self, rate: u32) -> Result<(PathBuf, blake3::Hash)> {
         let dir = canonical_path(&project_dir(&self.source))?;
         let mut doc = (*self.loaded.document).clone();
         for item in &self.issues {
@@ -109,7 +115,9 @@ impl Repair {
             hash_file(&self.source)? == self.digest,
             "Project changed. Open it again."
         );
-        project::publish(&self.source, &target, &doc, &self.loaded.extensions)
+        let (path, digest) =
+            project::publish_generation(&self.source, &target, &doc, &self.loaded.extensions)?;
+        Ok((path, blake3::Hash::from_hex(digest)?))
     }
 }
 
@@ -178,7 +186,7 @@ mod tests {
         assert_eq!(fs::read(&source)?, replaced);
         assert_eq!(fs::read(&moved)?.as_slice(), wav.as_slice());
         fs::write(&source, &original)?;
-        let copy = repair.publish(48000)?;
+        let (copy, published) = repair.publish_reviewed(48000)?;
         assert!(Repair::inspect(&copy)?.is_none());
         let ctl = Controller::open(&copy, true)?;
         let id = repair.issues()[0].media.id();
@@ -193,7 +201,13 @@ mod tests {
         );
         drop(ctl);
         let saved = fs::read(&copy)?;
-        let confirmed = Controller::open_reviewed(&copy, true, blake3::hash(&saved))?;
+        assert_eq!(published, blake3::hash(&saved));
+        fs::write(&copy, &original)?;
+        assert!(Controller::open_reviewed(&copy, true, published).is_err());
+        assert!(Repair::inspect_generation(&copy, Some(published)).is_err());
+        assert_eq!(fs::read(&copy)?, original);
+        fs::write(&copy, &saved)?;
+        let confirmed = Controller::open_reviewed(&copy, true, published)?;
         assert_eq!(
             confirmed.project().meta().id,
             repair.loaded.document.meta().id

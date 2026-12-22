@@ -10,7 +10,7 @@ pub struct State {
     draft: Option<Repair>,
     selected: usize,
     dialog: Option<ProjectId>,
-    published: Option<PathBuf>,
+    published: Option<(PathBuf, blake3::Hash)>,
     message: String,
 }
 
@@ -79,10 +79,10 @@ fn publish(s: &mut Studio, tx: &mut Tx) {
     s.relink.dialog = None;
     // A cancelled dirty-session prompt must not cause another publication.
     if s.relink.published.is_none() {
-        match draft.publish(s.song.ctl.render_rate()) {
-            Ok(path) => {
+        match draft.publish_reviewed(s.song.ctl.render_rate()) {
+            Ok((path, generation)) => {
                 s.relink.message = format!("Saved {}", path.display());
-                s.relink.published = Some(path);
+                s.relink.published = Some((path, generation));
             }
             Err(e) => {
                 s.relink.message = format!("Repair failed: {e:#}");
@@ -90,8 +90,8 @@ fn publish(s: &mut Studio, tx: &mut Tx) {
             }
         }
     }
-    if let Some(path) = &s.relink.published {
-        s.request(Transition::Open(path.clone()), tx);
+    if let Some((path, generation)) = &s.relink.published {
+        s.request(Transition::Reviewed(path.clone(), *generation), tx);
     }
 }
 
