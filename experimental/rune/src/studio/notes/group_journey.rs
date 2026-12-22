@@ -282,6 +282,18 @@ fn late_up_from_previous_host_cannot_commit_or_take_the_new_hosts_drag() -> anyh
 #[test]
 fn workspace_tab_round_trip_keeps_a_pinned_expression_until_explicit_submit() -> anyhow::Result<()>
 {
+    pinned_expression_round_trip(false)
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn workspace_overflow_keeps_a_pinned_expression_until_explicit_submit() -> anyhow::Result<()> {
+    pinned_expression_round_trip(true)
+}
+
+#[cfg(feature = "workspace-experimental")]
+fn pinned_expression_round_trip(overflow: bool) -> anyhow::Result<()> {
+    use crate::workspace_ui::Host;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/night-market/Night Market.rizz.json");
     let mut s = Studio::new(crate::Score::load(&path, true)?);
@@ -302,19 +314,41 @@ fn workspace_tab_round_trip_keeps_a_pinned_expression_until_explicit_submit() ->
     // Tab focus can blur the entry before the workspace handles activation.
     rt.click("wui-tab-automation");
     rt.settle_all();
+    rt.frame(0.016);
     assert!(rt.state.automation_visible());
     assert!(rt.find("notes-editor").is_none());
-    super::interrupt_workspace(&mut rt.state);
-    // The measured strip follows Automation; the Piano Roll can move to
-    // overflow even at 1080p. Use the same real tab actions as a musician.
-    if rt.find("wui-tab-notes").is_some() {
-        rt.click("wui-tab-notes");
-    } else {
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    assert_pair_selected(&rt.state);
+    let wide = rt.state.workspace_ui().strip_width;
+    assert!(
+        wide > 0. && rt.find("wui-tab-notes").is_some(),
+        "wide strip {wide}"
+    );
+    if overflow {
+        rt.set_viewport((720., 840.), 1.);
+        rt.settle_all();
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let narrow = rt.state.workspace_ui().strip_width;
+        assert!(narrow > 0. && narrow < wide, "strip {wide} → {narrow}");
+        assert!(rt.find("wui-tab-automation").is_some());
+        assert!(rt.find("wui-tab-notes").is_none(), "narrow strip {narrow}");
         rt.click("wui-overflow");
         rt.settle_all();
+        rt.frame(0.016);
         rt.click("wui-of-notes");
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_eq!(rt.presented_focus_key(), Some("wui-tab-notes"));
+        rt.set_viewport((1920., 1080.), 1.);
+    } else {
+        rt.click("wui-tab-notes");
     }
     rt.settle_all();
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(!rt.state.automation_visible());
     assert!(rt.find("wui-overflow-list").is_none());
     assert!(rt.find("wui-tab-notes").is_some());
     assert!(rt.find("notes-editor").is_some());

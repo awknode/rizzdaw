@@ -226,10 +226,15 @@ pub fn visible_window_width(tabs: &[Tab], focus: usize, budget: f32) -> (usize, 
         let can_left = start > 0 && (end - start) < MAX_VISIBLE_TABS;
         let right_w = if can_right { face_width_estimate(&tabs[end]) } else { f32::MAX };
         let left_w = if can_left { face_width_estimate(&tabs[start - 1]) } else { f32::MAX };
-        if can_right && used + right_w <= budget {
+        // Keep the nearest neighbors visible before admitting more distant
+        // tabs. Always taking the right branch starved Piano Roll when
+        // Automation was focused, even if eight faces fit comfortably.
+        let fits_left = can_left && used + left_w <= budget;
+        let fits_right = can_right && used + right_w <= budget;
+        if fits_right && (!fits_left || end - focus - 1 <= focus - start) {
             used += right_w;
             end += 1;
-        } else if can_left && used + left_w <= budget {
+        } else if fits_left {
             used += left_w;
             start -= 1;
         } else {
