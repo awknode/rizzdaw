@@ -3173,3 +3173,105 @@ fn uiw25_empty_active_dataset_honest_state() {
     rt.frame(0.016);
     assert!(rt.find("wui-tf-tf-canvas").is_none(), "no curve canvas without data");
 }
+
+// ---------------------------------------------------------------------
+// UIW26: mod routes — FW3 no-straddle extent, honest inactive states.
+use crate::workspace_ui::mod_routes::{ModRoute, ModRoutesAction, extent, reduce as mod_reduce};
+
+fn mr_rev(rt: &Runtime<Preview>) -> u64 {
+    rt.state.mod_routes[0].revision
+}
+
+fn mkroute(depth: f32, bipolar: bool, base: f32) -> ModRoute {
+    ModRoute {
+        route_id: "x".into(), source: "s".into(), destination: "d".into(),
+        depth, bipolar, base, disabled_reason: None,
+    }
+}
+
+#[test]
+fn uiw26_extent_never_straddles_base_unipolar() {
+    // Positive unipolar: [base, base+depth] — starts exactly AT base.
+    assert_eq!(extent(&mkroute(0.3, false, 0.5)), (0.5, 0.8));
+    // Negative unipolar: ends exactly AT base, never crosses. f32-exact:
+    // the honest arithmetic result, not an idealized decimal.
+    let (lo, hi) = extent(&mkroute(-0.3, false, 0.5));
+    assert_eq!(hi, 0.5, "ends exactly AT base");
+    assert!(lo < 0.5 && lo > 0.19, "extends toward but never past base: {lo}");
+    assert_eq!(lo, 0.5f32 + (-0.3f32), "exact f32 arithmetic");
+    // Bipolar symmetric by definition — exact f32 arithmetic.
+    let (lo, hi) = extent(&mkroute(0.4, true, 0.6));
+    assert_eq!(lo, 0.6f32 - 0.4f32, "exact f32");
+    assert_eq!(hi, 1.0);
+    // Unipolar zero depth: a point exactly at base.
+    assert_eq!(extent(&mkroute(0.0, false, 0.5)), (0.5, 0.5));
+}
+
+#[test]
+fn uiw26_disabled_route_honest_and_refuses_edits() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "lfo2 → pan — inactive: lfo2 is not running"), "exact inactive reason: {:?}", labels);
+    assert!(!labels.iter().any(|l| l.contains("lfo2 → pan depth")), "disabled route never renders as active modulation");
+    // Disabled route refuses depth edits.
+    let rev = mr_rev(&rt);
+    let intents = mod_reduce(&mut rt.state, ModRoutesAction::NudgeDepth {
+        routes: "mod".into(), route: "r3".into(), delta: 0.1, revision: rev,
+    });
+    assert!(intents.is_empty(), "disabled route refuses edits");
+}
+
+#[test]
+fn uiw26_depth_exact_and_clamped() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = mr_rev(&rt);
+    let intents = mod_reduce(&mut rt.state, ModRoutesAction::NudgeDepth {
+        routes: "mod".into(), route: "r1".into(), delta: 0.1, revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    let dbg = format!("{:?}", intents[0]);
+    assert!(dbg.contains("DepthSet"), "typed depth");
+    // 0.4 + 0.1 with f32 arithmetic.
+    assert!(dbg.contains("0.5"), "exact depth: {dbg}");
+    // Clamp at 1.0.
+    let rev = mr_rev(&rt);
+    let intents = mod_reduce(&mut rt.state, ModRoutesAction::NudgeDepth {
+        routes: "mod".into(), route: "r1".into(), delta: 2.0, revision: rev,
+    });
+    assert!(format!("{:?}", intents[0]).contains("depth: 1.0"), "clamped exact");
+}
+
+#[test]
+fn uiw26_add_remove_revision_guarded_no_fakes() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = mr_rev(&rt);
+    // Duplicate pair is not a new route — no fake modulation.
+    let intents = mod_reduce(&mut rt.state, ModRoutesAction::AddRoute {
+        routes: "mod".into(), source: "lfo1".into(), destination: "cutoff".into(), revision: rev,
+    });
+    assert!(intents.is_empty(), "duplicate pair refused");
+    // Fresh pair dispatches typed.
+    let intents = mod_reduce(&mut rt.state, ModRoutesAction::AddRoute {
+        routes: "mod".into(), source: "lfo1".into(), destination: "pan".into(), revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("AddRequested"));
+    // Remove typed; unknown route refuses.
+    let rev = mr_rev(&rt);
+    let intents = mod_reduce(&mut rt.state, ModRoutesAction::RemoveRoute {
+        routes: "mod".into(), route: "r2".into(), revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    let intents = mod_reduce(&mut rt.state, ModRoutesAction::RemoveRoute {
+        routes: "mod".into(), route: "nope".into(), revision: rev,
+    });
+    assert!(intents.is_empty(), "unknown route refuses");
+    // Stale refused everywhere.
+    let intents = mod_reduce(&mut rt.state, ModRoutesAction::RemoveRoute {
+        routes: "mod".into(), route: "r2".into(), revision: 99,
+    });
+    assert!(intents.is_empty(), "stale refused");
+}

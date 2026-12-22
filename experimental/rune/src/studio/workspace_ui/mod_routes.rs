@@ -1,0 +1,215 @@
+//! Compact modulation routes (UIW26): source→destination rows are host
+//! truth rendered exactly — depth signed exact, bipolar extent computed
+//! per the FW3 rule that a UNIPOLAR range may not straddle the base
+//! (it starts or ends exactly AT base), while bipolar extent is symmetric
+//! by definition. Disabled routes render their exact supplied reason and
+//! refuse edits through every path — a disabled route is not modulation
+//! and is never presented as active. Add/remove are typed intents with
+//! revision guard; the module never mutates the route list. Self-contained
+//! behind `ModRoutesHost`.
+
+use crate::design::{CAPTION, Tokens};
+use rune::tok::space::S1;
+use rune::{Cx, El, Key, col, row, text};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModRoute {
+    /// Host-supplied stable route identifier.
+    pub route_id: String,
+    pub source: String,
+    pub destination: String,
+    /// Signed depth -1..=1 exactly as the host holds it.
+    pub depth: f32,
+    pub bipolar: bool,
+    /// Unmodulated base value of the destination, host-supplied — the
+    /// extent math is meaningless without it.
+    pub base: f32,
+    /// Honest incapability with exact reason. A disabled route is NOT
+    /// modulation — it renders inactive and refuses edits.
+    pub disabled_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModRoutesModel {
+    pub key: String,
+    pub routes: Vec<ModRoute>,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModRoutesUi {
+    pub gesture_seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModRoutesAction {
+    /// Exact depth nudge in parameter steps.
+    NudgeDepth { routes: String, route: String, delta: f32, revision: u64 },
+    RemoveRoute { routes: String, route: String, revision: u64 },
+    AddRoute { routes: String, source: String, destination: String, revision: u64 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModRoutesIntent {
+    DepthSet { routes: String, route: String, depth: f32, gesture_id: u64 },
+    RemoveRequested { routes: String, route: String, gesture_id: u64 },
+    AddRequested { routes: String, source: String, destination: String, gesture_id: u64 },
+}
+
+pub trait ModRoutesHost {
+    fn mod_routes_ui(&self) -> &ModRoutesUi;
+    fn mod_routes_ui_mut(&mut self) -> &mut ModRoutesUi;
+    fn mod_routes_model(&self, key: &str) -> Option<&ModRoutesModel>;
+    fn emit_mod_routes(&mut self, intent: ModRoutesIntent);
+}
+
+/// Exact modulation extent per the FW3 rule: unipolar output may not
+/// straddle the base — positive depth spans [base, base+depth], negative
+/// depth spans [base+depth, base] (touching base exactly). Bipolar is
+/// symmetric [base−|depth|, base+|depth|]. Returns (low, high).
+pub fn extent(route: &ModRoute) -> (f32, f32) {
+    if route.bipolar {
+        let d = route.depth.abs();
+        (route.base - d, route.base + d)
+    } else if route.depth >= 0.0 {
+        (route.base, route.base + route.depth)
+    } else {
+        (route.base + route.depth, route.base)
+    }
+}
+
+pub fn reduce<S: ModRoutesHost>(s: &mut S, action: ModRoutesAction) -> Vec<ModRoutesIntent> {
+    match action {
+        ModRoutesAction::NudgeDepth { routes, route, delta, revision } => {
+            let Some(model) = s.mod_routes_model(&routes) else { return vec![] };
+            if model.revision != revision {
+                return vec![];
+            }
+            let Some(r) = model.routes.iter().find(|r| r.route_id == route) else { return vec![] };
+            if r.disabled_reason.is_some() {
+                return vec![]; // disabled routes refuse edits
+            }
+            let depth = (r.depth + delta).clamp(-1.0, 1.0);
+            let ui = s.mod_routes_ui_mut();
+            ui.gesture_seq += 1;
+            let id = ui.gesture_seq;
+            vec![ModRoutesIntent::DepthSet { routes, route, depth, gesture_id: id }]
+        }
+        ModRoutesAction::RemoveRoute { routes, route, revision } => {
+            let Some(model) = s.mod_routes_model(&routes) else { return vec![] };
+            if model.revision != revision {
+                return vec![];
+            }
+            if !model.routes.iter().any(|r| r.route_id == route) {
+                return vec![];
+            }
+            let ui = s.mod_routes_ui_mut();
+            ui.gesture_seq += 1;
+            let id = ui.gesture_seq;
+            vec![ModRoutesIntent::RemoveRequested { routes, route, gesture_id: id }]
+        }
+        ModRoutesAction::AddRoute { routes, source, destination, revision } => {
+            let Some(model) = s.mod_routes_model(&routes) else { return vec![] };
+            if model.revision != revision {
+                return vec![];
+            }
+            // No fake modulation: a duplicate source→destination pair is
+            // not a new route.
+            if model.routes.iter().any(|r| r.source == source && r.destination == destination) {
+                return vec![];
+            }
+            let ui = s.mod_routes_ui_mut();
+            ui.gesture_seq += 1;
+            let id = ui.gesture_seq;
+            vec![ModRoutesIntent::AddRequested { routes, source, destination, gesture_id: id }]
+        }
+    }
+}
+
+pub fn dispatch_mod_routes<S: ModRoutesHost>(s: &mut S, action: ModRoutesAction) {
+    for intent in reduce(s, action) {
+        s.emit_mod_routes(intent);
+    }
+}
+
+pub fn view<S: ModRoutesHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &ModRoutesModel) -> El {
+    let key = format!("wui-mod-{}", model.key);
+    let rkey = model.key.clone();
+    let revision = model.revision;
+
+    let mut panel = col()
+        .key(key.clone())
+        .role("group")
+        .label("Modulation routes")
+        .gap(S1);
+
+    if model.routes.is_empty() {
+        panel = panel.child(
+            text("No modulation routes.")
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-empty")),
+        );
+    }
+
+    for (i, route) in model.routes.iter().enumerate() {
+        let (lo, hi) = extent(route);
+        let extent_text = format!("[{:+.2}, {:+.2}]", lo, hi);
+        let label = match &route.disabled_reason {
+            Some(reason) => format!(
+                "{} → {} — inactive: {reason}",
+                route.source, route.destination,
+            ),
+            None => format!(
+                "{} → {} depth {:+.2}{} extent {}",
+                route.source,
+                route.destination,
+                route.depth,
+                if route.bipolar { " bipolar" } else { "" },
+                extent_text,
+            ),
+        };
+        let active = route.disabled_reason.is_none();
+        let rid = route.route_id.clone();
+        let rkey2 = rkey.clone();
+        let mut rowel = row()
+            .key(format!("{key}-route-{}", route.route_id))
+            .child(
+                text(label)
+                    .font(CAPTION)
+                    .color(if active { t.text } else { t.secondary })
+                    .key(format!("{key}-label-{i}")),
+            );
+        if active {
+            rowel = rowel
+                .focusable(true)
+                .role("slider")
+                .label(format!("mod depth {} to {}", route.source, route.destination))
+                .a11y_value(format!("{:+.2}", route.depth))
+                .range_value(route.depth as f64, -1.0, 1.0)
+                .on_key_preview(move |s: &mut S, ev, _tx| {
+                    let fine = ev.mods.shift;
+                    let step = if fine { 0.01 } else { 0.1 };
+                    let delta = match ev.key {
+                        Key::Right => step,
+                        Key::Left => -step,
+                        _ => return false,
+                    };
+                    let live = match s.mod_routes_model(&rkey2) {
+                        Some(m) => m.revision,
+                        None => return false,
+                    };
+                    dispatch_mod_routes(s, ModRoutesAction::NudgeDepth {
+                        routes: rkey2.clone(),
+                        route: rid.clone(),
+                        delta,
+                        revision: live,
+                    });
+                    true
+                });
+        }
+        panel = panel.child(rowel);
+    }
+    let _ = revision;
+    panel
+}

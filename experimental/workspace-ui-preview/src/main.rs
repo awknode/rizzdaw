@@ -33,6 +33,7 @@ use workspace_ui::panel_drop::{DropScope, DropZone, PanelDropHost, PanelDropInte
 use workspace_ui::console_nav::{ConsoleNavHost, ConsoleNavIntent, ConsoleNavModel, ConsoleNavUi, NavChannel, NavKind};
 use workspace_ui::meter_detail::{MeterDetailHost, MeterDetailIntent, MeterDetailModel, MeterDetailUi, MeterStatus};
 use workspace_ui::transfer::{TransferHost, TransferIntent, TransferMode, TransferModel, TransferUi};
+use workspace_ui::mod_routes::{ModRoute, ModRoutesHost, ModRoutesIntent, ModRoutesModel, ModRoutesUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -65,6 +66,8 @@ pub struct Preview {
     meters: Vec<MeterDetailModel>,
     transfer_ui: TransferUi,
     transfers: Vec<TransferModel>,
+    mod_routes_ui: ModRoutesUi,
+    mod_routes: Vec<ModRoutesModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -281,6 +284,16 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            mod_routes_ui: ModRoutesUi::default(),
+            mod_routes: vec![ModRoutesModel {
+                key: "mod".to_owned(),
+                routes: vec![
+                    ModRoute { route_id: "r1".into(), source: "lfo1".into(), destination: "cutoff".into(), depth: 0.4, bipolar: true, base: 0.6, disabled_reason: None },
+                    ModRoute { route_id: "r2".into(), source: "env2".into(), destination: "resonance".into(), depth: -0.3, bipolar: false, base: 0.5, disabled_reason: None },
+                    ModRoute { route_id: "r3".into(), source: "lfo2".into(), destination: "pan".into(), depth: 0.8, bipolar: false, base: 0.0, disabled_reason: Some("lfo2 is not running".into()) },
+                ],
+                revision: 1,
+            }],
             transfer_ui: TransferUi::default(),
             transfers: vec![{
                 // Analytical: exact sine-fold curve. Measured: slightly
@@ -543,6 +556,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::console_nav::view::<Preview>(s, _cx, t, &s.console_navs[0]));
     root = root.child(workspace_ui::meter_detail::view::<Preview>(s, _cx, t, &s.meters[0]));
     root = root.child(workspace_ui::transfer::view::<Preview>(s, _cx, t, &s.transfers[0]));
+    root = root.child(workspace_ui::mod_routes::view::<Preview>(s, _cx, t, &s.mod_routes[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -988,5 +1002,35 @@ impl TransferHost for Preview {
         let TransferIntent::ModeSelect { mode, .. } = intent;
         self.transfers[0].mode = mode;
         self.transfers[0].revision += 1;
+    }
+}
+
+impl ModRoutesHost for Preview {
+    fn mod_routes_ui(&self) -> &ModRoutesUi {
+        &self.mod_routes_ui
+    }
+    fn mod_routes_ui_mut(&mut self) -> &mut ModRoutesUi {
+        &mut self.mod_routes_ui
+    }
+    fn mod_routes_model(&self, key: &str) -> Option<&ModRoutesModel> {
+        self.mod_routes.iter().find(|m| m.key == key)
+    }
+    fn emit_mod_routes(&mut self, intent: ModRoutesIntent) {
+        self.log.push(format!("{intent:?}"));
+        match intent {
+            ModRoutesIntent::DepthSet { route, depth, .. } => {
+                if let Some(r) = self.mod_routes[0].routes.iter_mut().find(|r| r.route_id == route) {
+                    r.depth = depth;
+                }
+                self.mod_routes[0].revision += 1;
+            }
+            ModRoutesIntent::RemoveRequested { route, .. } => {
+                self.mod_routes[0].routes.retain(|r| r.route_id != route);
+                self.mod_routes[0].revision += 1;
+            }
+            ModRoutesIntent::AddRequested { .. } => {
+                self.mod_routes[0].revision += 1;
+            }
+        }
     }
 }
