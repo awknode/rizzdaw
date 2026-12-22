@@ -1002,6 +1002,435 @@ pub fn summarize_oscillator_waveform(
     })
 }
 
+pub const FORGE_MIDI_CHANNELS: u8 = 16;
+pub const FORGE_MIDI_PITCHES: u8 = 128;
+pub const FORGE_INPUT_LANES: usize = 32;
+pub const FORGE_MAX_HOST_EVENTS_PER_BLOCK: usize = 256;
+
+/// Host-neutral MIDI/input event shape used for visual activity and input-lane
+/// ownership semantics. `sample` is host block metadata used only to validate
+/// deterministic nondecreasing input order; this model does not render audio
+/// or schedule DSP events.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MidiInputEvent {
+    NoteOn {
+        sample: u32,
+        channel: u8,
+        pitch: u8,
+        note_id: i32,
+        velocity: f32,
+    },
+    NoteOff {
+        sample: u32,
+        channel: u8,
+        pitch: u8,
+        note_id: i32,
+    },
+    Sustain {
+        sample: u32,
+        on: bool,
+    },
+    Pressure {
+        sample: u32,
+        value: f32,
+    },
+    Wheel {
+        sample: u32,
+        value: f32,
+    },
+    Bend {
+        sample: u32,
+        value: f32,
+    },
+    AllNotesOff {
+        sample: u32,
+    },
+    Panic {
+        sample: u32,
+    },
+}
+
+impl MidiInputEvent {
+    pub fn sample(self) -> u32 {
+        match self {
+            Self::NoteOn { sample, .. }
+            | Self::NoteOff { sample, .. }
+            | Self::Sustain { sample, .. }
+            | Self::Pressure { sample, .. }
+            | Self::Wheel { sample, .. }
+            | Self::Bend { sample, .. }
+            | Self::AllNotesOff { sample }
+            | Self::Panic { sample } => sample,
+        }
+    }
+
+    fn valid(self) -> bool {
+        let key = |channel, pitch, id| {
+            channel < FORGE_MIDI_CHANNELS && pitch < FORGE_MIDI_PITCHES && id >= 0
+        };
+        match self {
+            Self::NoteOn {
+                channel,
+                pitch,
+                note_id,
+                velocity,
+                ..
+            } => key(channel, pitch, note_id) && (0.0..=1.0).contains(&velocity),
+            Self::NoteOff {
+                channel,
+                pitch,
+                note_id,
+                ..
+            } => key(channel, pitch, note_id),
+            Self::Pressure { value, .. } | Self::Wheel { value, .. } => {
+                (0.0..=1.0).contains(&value)
+            }
+            Self::Bend { value, .. } => (-1.0..=1.0).contains(&value),
+            _ => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MidiInputError {
+    TooManyEvents,
+    InvalidEvent,
+    NonMonotonicSamples,
+}
+
+/// Input-side gate emitted by lane ownership. It is not a rendered voice and
+/// does not include envelope-tail lifetime.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MidiVisualGate {
+    NoteOn { lane: u8, pitch: u8, velocity: f32 },
+    NoteOff { lane: u8 },
+    Panic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MidiInputLaneSnapshot {
+    pub lane: u8,
+    pub key: u16,
+    pub note_id: i32,
+    pub age: u64,
+    pub sustained: bool,
+}
+
+/// Snapshot suitable for MIDI activity and voice/lane indicators. Occupancy is
+/// input-lane ownership only: held plus sustained/deferred lanes. It is not a
+/// count of audible DSP voices or envelope tails.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MidiVoiceIndicatorSnapshot {
+    pub activity_edge: bool,
+    pub sustain_pedal: bool,
+    pub occupied_lane_count: usize,
+    pub active_held_count: usize,
+    pub sustained_count: usize,
+    pub lane_capacity: usize,
+    pub occupied_lanes: Vec<MidiInputLaneSnapshot>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MidiInputTransition {
+    pub event_index: usize,
+    pub gates: Vec<MidiVisualGate>,
+    pub snapshot: MidiVoiceIndicatorSnapshot,
+}
+
+/// Strict visual input-state model mirroring the canonical Forge live adapter
+/// ownership boundary. Hosts own event capture, visual decay/hold timing and
+/// audio rendering. This model intentionally has no wall-clock/frame decay:
+/// `activity_edge` is true exactly for a nonempty accepted input batch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MidiVoiceIndicatorModel {
+    key_lane: [u8; 2048],
+    lane_key: [u16; FORGE_INPUT_LANES],
+    lane_note_id: [i32; FORGE_INPUT_LANES],
+    lane_age: [u64; FORGE_INPUT_LANES],
+    sustained: [bool; FORGE_INPUT_LANES],
+    sustain: bool,
+    serial: u64,
+}
+
+impl Default for MidiVoiceIndicatorModel {
+    fn default() -> Self {
+        Self {
+            key_lane: [u8::MAX; 2048],
+            lane_key: [u16::MAX; FORGE_INPUT_LANES],
+            lane_note_id: [-1; FORGE_INPUT_LANES],
+            lane_age: [0; FORGE_INPUT_LANES],
+            sustained: [false; FORGE_INPUT_LANES],
+            sustain: false,
+            serial: 0,
+        }
+    }
+}
+
+impl MidiVoiceIndicatorModel {
+    pub fn key(channel: u8, pitch: u8) -> usize {
+        usize::from(channel.min(15)) * 128 + usize::from(pitch.min(127))
+    }
+
+    fn lane_for(&self, key: usize, note_id: i32) -> u8 {
+        (0..FORGE_INPUT_LANES)
+            .find(|&lane| {
+                self.lane_key[lane] == key as u16
+                    && self.lane_note_id[lane] == note_id
+                    && !self.sustained[lane]
+            })
+            .map_or(u8::MAX, |lane| lane as u8)
+    }
+
+    fn release_lane(&mut self, lane: u8) {
+        let key = self.lane_key[usize::from(lane)];
+        if key != u16::MAX {
+            let key = usize::from(key).min(2047);
+            if self.key_lane[key] == lane {
+                self.key_lane[key] = u8::MAX;
+            }
+        }
+        self.lane_key[usize::from(lane)] = u16::MAX;
+        self.lane_note_id[usize::from(lane)] = -1;
+    }
+
+    fn allocate(&mut self, key: usize, note_id: i32) -> (u8, Option<u8>) {
+        self.serial = self.serial.wrapping_add(1);
+        let lane = if let Some(free) = self.lane_key.iter().position(|&key| key == u16::MAX) {
+            free as u8
+        } else {
+            self.lane_age
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, age)| **age)
+                .map(|(lane, _)| lane as u8)
+                .unwrap_or(0)
+        };
+        let old = (self.lane_key[usize::from(lane)] != u16::MAX).then_some(lane);
+        if let Some(old_key) = self
+            .lane_key
+            .get(usize::from(lane))
+            .copied()
+            .filter(|&key| key != u16::MAX)
+        {
+            let old_key = usize::from(old_key).min(2047);
+            if self.key_lane[old_key] == lane {
+                self.key_lane[old_key] = u8::MAX;
+            }
+        }
+        self.lane_key[usize::from(lane)] = key as u16;
+        self.lane_note_id[usize::from(lane)] = note_id;
+        self.lane_age[usize::from(lane)] = self.serial;
+        self.key_lane[key] = lane;
+        (lane, old)
+    }
+
+    pub fn snapshot(&self, activity_edge: bool) -> MidiVoiceIndicatorSnapshot {
+        let occupied_lanes: Vec<_> = (0..FORGE_INPUT_LANES)
+            .filter(|&lane| self.lane_key[lane] != u16::MAX)
+            .map(|lane| MidiInputLaneSnapshot {
+                lane: lane as u8,
+                key: self.lane_key[lane],
+                note_id: self.lane_note_id[lane],
+                age: self.lane_age[lane],
+                sustained: self.sustained[lane],
+            })
+            .collect();
+        let sustained_count = occupied_lanes.iter().filter(|lane| lane.sustained).count();
+        MidiVoiceIndicatorSnapshot {
+            activity_edge,
+            sustain_pedal: self.sustain,
+            occupied_lane_count: occupied_lanes.len(),
+            active_held_count: occupied_lanes.len() - sustained_count,
+            sustained_count,
+            lane_capacity: FORGE_INPUT_LANES,
+            occupied_lanes,
+        }
+    }
+
+    fn note_on(
+        &mut self,
+        channel: u8,
+        pitch: u8,
+        note_id: i32,
+        velocity: f32,
+    ) -> Vec<MidiVisualGate> {
+        let key = Self::key(channel, pitch);
+        let existing = self.lane_for(key, note_id);
+        if existing != u8::MAX {
+            let lane = existing;
+            self.sustained[usize::from(lane)] = false;
+            return vec![
+                MidiVisualGate::NoteOff { lane },
+                MidiVisualGate::NoteOn {
+                    lane,
+                    pitch,
+                    velocity,
+                },
+            ];
+        }
+        let (lane, victim) = self.allocate(key, note_id);
+        self.sustained[usize::from(lane)] = false;
+        let mut gates = Vec::new();
+        if victim == Some(lane) {
+            gates.push(MidiVisualGate::NoteOff { lane });
+        }
+        gates.push(MidiVisualGate::NoteOn {
+            lane,
+            pitch,
+            velocity,
+        });
+        gates
+    }
+
+    fn note_off(&mut self, channel: u8, pitch: u8, note_id: i32) -> Vec<MidiVisualGate> {
+        let key = Self::key(channel, pitch);
+        let lane = self.lane_for(key, note_id);
+        if lane == u8::MAX {
+            return Vec::new();
+        }
+        if self.sustain {
+            self.sustained[usize::from(lane)] = true;
+            if self.key_lane[key] == lane {
+                self.key_lane[key] = u8::MAX;
+            }
+            Vec::new()
+        } else {
+            self.release_lane(lane);
+            vec![MidiVisualGate::NoteOff { lane }]
+        }
+    }
+
+    fn set_sustain(&mut self, on: bool) -> Vec<MidiVisualGate> {
+        self.sustain = on;
+        if on {
+            return Vec::new();
+        }
+        let mut gates = Vec::new();
+        for lane in 0..FORGE_INPUT_LANES as u8 {
+            if !self.sustained[usize::from(lane)] {
+                continue;
+            }
+            self.sustained[usize::from(lane)] = false;
+            let key = self.lane_key[usize::from(lane)];
+            if key != u16::MAX {
+                let key_index = usize::from(key).min(2047);
+                if self.key_lane[key_index] == lane {
+                    self.key_lane[key_index] = u8::MAX;
+                }
+                self.lane_key[usize::from(lane)] = u16::MAX;
+                self.lane_note_id[usize::from(lane)] = -1;
+            }
+            gates.push(MidiVisualGate::NoteOff { lane });
+        }
+        gates
+    }
+
+    fn all_notes_off(&mut self) -> Vec<MidiVisualGate> {
+        let mut gates = Vec::new();
+        for lane in 0..FORGE_INPUT_LANES as u8 {
+            if self.lane_key[usize::from(lane)] == u16::MAX {
+                continue;
+            }
+            if self.sustain {
+                self.sustained[usize::from(lane)] = true;
+                let key = self.lane_key[usize::from(lane)];
+                let key_index = usize::from(key).min(2047);
+                if self.key_lane[key_index] == lane {
+                    self.key_lane[key_index] = u8::MAX;
+                }
+            } else {
+                self.release_lane(lane);
+                gates.push(MidiVisualGate::NoteOff { lane });
+            }
+        }
+        gates
+    }
+
+    fn panic_state(&mut self) {
+        self.key_lane.fill(u8::MAX);
+        self.lane_key.fill(u16::MAX);
+        self.lane_note_id.fill(-1);
+        self.sustained.fill(false);
+        self.sustain = false;
+    }
+
+    fn panic(&mut self) -> Vec<MidiVisualGate> {
+        self.panic_state();
+        vec![MidiVisualGate::Panic]
+    }
+
+    /// Apply one already validated event in deterministic input order. Zero-
+    /// velocity note-on is key-up, matching the canonical Studio event bridge.
+    pub fn apply_valid_event(&mut self, event: MidiInputEvent) -> Vec<MidiVisualGate> {
+        debug_assert!(event.valid());
+        match event {
+            MidiInputEvent::NoteOn {
+                channel,
+                pitch,
+                note_id,
+                velocity,
+                ..
+            } if velocity > 0.0 => self.note_on(channel, pitch, note_id, velocity),
+            MidiInputEvent::NoteOn {
+                channel,
+                pitch,
+                note_id,
+                ..
+            }
+            | MidiInputEvent::NoteOff {
+                channel,
+                pitch,
+                note_id,
+                ..
+            } => self.note_off(channel, pitch, note_id),
+            MidiInputEvent::Sustain { on, .. } => self.set_sustain(on),
+            MidiInputEvent::Pressure { .. }
+            | MidiInputEvent::Wheel { .. }
+            | MidiInputEvent::Bend { .. } => Vec::new(),
+            MidiInputEvent::AllNotesOff { .. } => self.all_notes_off(),
+            MidiInputEvent::Panic { .. } => self.panic(),
+        }
+    }
+
+    /// Validate and apply one host block. Like the canonical Studio boundary,
+    /// a malformed or oversized batch is rejected as a whole and panics the
+    /// visual input state; no valid prefix is retained.
+    pub fn process_batch(
+        &mut self,
+        events: &[MidiInputEvent],
+    ) -> Result<Vec<MidiInputTransition>, MidiInputError> {
+        let error = if events.len() > FORGE_MAX_HOST_EVENTS_PER_BLOCK {
+            Some(MidiInputError::TooManyEvents)
+        } else if events.iter().any(|event| !event.valid()) {
+            Some(MidiInputError::InvalidEvent)
+        } else if events
+            .windows(2)
+            .any(|pair| pair[0].sample() > pair[1].sample())
+        {
+            Some(MidiInputError::NonMonotonicSamples)
+        } else {
+            None
+        };
+        if let Some(error) = error {
+            self.panic_state();
+            return Err(error);
+        }
+        let activity_edge = !events.is_empty();
+        let mut transitions = Vec::new();
+        let mut accepted = Self::clone(self);
+        for (event_index, event) in events.iter().copied().enumerate() {
+            let gates = accepted.apply_valid_event(event);
+            transitions.push(MidiInputTransition {
+                event_index,
+                gates,
+                snapshot: accepted.snapshot(activity_edge),
+            });
+        }
+        *self = accepted;
+        Ok(transitions)
+    }
+}
+
 pub const FORGE_ROTARY_START_ANGLE: f32 = std::f32::consts::PI * 0.75;
 pub const FORGE_ROTARY_SWEEP_ANGLE: f32 = std::f32::consts::PI * 1.5;
 pub const MODULATION_ARC_SEGMENT_RADIANS: f32 = 0.08;

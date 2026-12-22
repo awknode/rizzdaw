@@ -515,3 +515,263 @@ fn rotary_modulation_overlay_uses_canonical_angles_and_strict_ranges() {
         None
     );
 }
+
+fn fw5_on(sample: u32, channel: u8, pitch: u8, note_id: i32, velocity: f32) -> MidiInputEvent {
+    MidiInputEvent::NoteOn {
+        sample,
+        channel,
+        pitch,
+        note_id,
+        velocity,
+    }
+}
+
+fn fw5_off(sample: u32, channel: u8, pitch: u8, note_id: i32) -> MidiInputEvent {
+    MidiInputEvent::NoteOff {
+        sample,
+        channel,
+        pitch,
+        note_id,
+    }
+}
+
+#[test]
+fn midi_indicator_basic_activity_zero_velocity_and_performance_semantics() {
+    let mut model = MidiVoiceIndicatorModel::default();
+    let out = model
+        .process_batch(&[
+            fw5_on(0, 0, 60, 1, 0.5),
+            MidiInputEvent::Wheel {
+                sample: 2,
+                value: 0.75,
+            },
+            fw5_off(4, 0, 60, 1),
+        ])
+        .expect("batch");
+    assert_eq!(out.len(), 3);
+    assert_eq!(
+        out[0].gates,
+        vec![MidiVisualGate::NoteOn {
+            lane: 0,
+            pitch: 60,
+            velocity: 0.5
+        }]
+    );
+    assert!(out[0].snapshot.activity_edge);
+    assert_eq!(out[0].snapshot.occupied_lane_count, 1);
+    assert_eq!(out[1].gates, vec![]);
+    assert!(out[1].snapshot.activity_edge);
+    assert_eq!(out[2].gates, vec![MidiVisualGate::NoteOff { lane: 0 }]);
+    assert_eq!(out[2].snapshot.occupied_lane_count, 0);
+    assert!(model.process_batch(&[]).expect("empty").is_empty());
+
+    let out = model
+        .process_batch(&[fw5_on(0, 0, 61, 2, 0.8), fw5_on(1, 0, 61, 2, 0.0)])
+        .expect("zero velocity batch");
+    assert_eq!(out[1].gates, vec![MidiVisualGate::NoteOff { lane: 0 }]);
+    assert_eq!(model.snapshot(false).occupied_lane_count, 0);
+}
+
+#[test]
+fn midi_indicator_channel_pitch_and_note_id_own_independent_lanes() {
+    let mut model = MidiVoiceIndicatorModel::default();
+    let out = model
+        .process_batch(&[
+            fw5_on(0, 1, 60, 7, 0.5),
+            fw5_on(1, 1, 60, 8, 0.8),
+            fw5_on(2, 2, 60, 7, 1.0),
+            fw5_on(3, 1, 60, 8, 1.0),
+            fw5_off(4, 1, 60, 8),
+        ])
+        .expect("batch");
+    assert_eq!(out[0].snapshot.occupied_lane_count, 1);
+    assert_eq!(out[1].snapshot.occupied_lane_count, 2);
+    assert_eq!(out[2].snapshot.occupied_lane_count, 3);
+    assert_eq!(
+        out[3].gates,
+        vec![
+            MidiVisualGate::NoteOff { lane: 1 },
+            MidiVisualGate::NoteOn {
+                lane: 1,
+                pitch: 60,
+                velocity: 1.0
+            }
+        ]
+    );
+    assert_eq!(out[4].gates, vec![MidiVisualGate::NoteOff { lane: 1 }]);
+    let snapshot = model.snapshot(false);
+    assert_eq!(snapshot.occupied_lane_count, 2);
+    assert_eq!(snapshot.occupied_lanes[0].lane, 0);
+    assert_eq!(snapshot.occupied_lanes[0].note_id, 7);
+    assert_eq!(snapshot.occupied_lanes[1].lane, 2);
+}
+
+#[test]
+fn midi_indicator_sustain_defers_release_and_retrigger_is_independent() {
+    let mut model = MidiVoiceIndicatorModel::default();
+    let out = model
+        .process_batch(&[
+            fw5_on(0, 0, 60, 3, 1.0),
+            MidiInputEvent::Sustain {
+                sample: 4,
+                on: true,
+            },
+            fw5_off(8, 0, 60, 3),
+            fw5_on(9, 0, 60, 3, 0.7),
+            MidiInputEvent::Sustain {
+                sample: 12,
+                on: false,
+            },
+        ])
+        .expect("batch");
+    assert_eq!(out[2].gates, vec![]);
+    assert_eq!(out[2].snapshot.occupied_lane_count, 1);
+    assert_eq!(out[2].snapshot.active_held_count, 0);
+    assert_eq!(out[2].snapshot.sustained_count, 1);
+    assert_eq!(
+        out[3].gates,
+        vec![MidiVisualGate::NoteOn {
+            lane: 1,
+            pitch: 60,
+            velocity: 0.7
+        }]
+    );
+    assert_eq!(out[3].snapshot.occupied_lane_count, 2);
+    assert_eq!(out[4].gates, vec![MidiVisualGate::NoteOff { lane: 0 }]);
+    assert_eq!(out[4].snapshot.occupied_lane_count, 1);
+    assert_eq!(out[4].snapshot.active_held_count, 1);
+    assert_eq!(out[4].snapshot.sustained_count, 0);
+}
+
+#[test]
+fn midi_indicator_all_notes_off_respects_pedal_and_panic_clears_input_state() {
+    let mut model = MidiVoiceIndicatorModel::default();
+    model
+        .process_batch(&[
+            fw5_on(0, 0, 60, 1, 1.0),
+            fw5_on(0, 0, 61, 2, 1.0),
+            MidiInputEvent::Sustain {
+                sample: 1,
+                on: true,
+            },
+            MidiInputEvent::AllNotesOff { sample: 2 },
+        ])
+        .expect("batch");
+    let snapshot = model.snapshot(false);
+    assert_eq!(snapshot.occupied_lane_count, 2);
+    assert_eq!(snapshot.sustained_count, 2);
+    assert_eq!(snapshot.active_held_count, 0);
+
+    let out = model
+        .process_batch(&[MidiInputEvent::Sustain {
+            sample: 0,
+            on: false,
+        }])
+        .expect("pedal up");
+    assert_eq!(
+        out[0].gates,
+        vec![
+            MidiVisualGate::NoteOff { lane: 0 },
+            MidiVisualGate::NoteOff { lane: 1 }
+        ]
+    );
+    assert_eq!(model.snapshot(false).occupied_lane_count, 0);
+
+    model
+        .process_batch(&[
+            fw5_on(0, 0, 60, 1, 1.0),
+            MidiInputEvent::Panic { sample: 1 },
+        ])
+        .expect("panic batch");
+    assert_eq!(model.snapshot(false).occupied_lane_count, 0);
+    assert!(!model.snapshot(false).sustain_pedal);
+}
+
+#[test]
+fn midi_indicator_lane_overflow_steals_oldest_input_lane() {
+    let mut model = MidiVoiceIndicatorModel::default();
+    let events: Vec<_> = (0..33)
+        .map(|index| fw5_on(index as u32, 0, index as u8, index, 1.0))
+        .collect();
+    let out = model.process_batch(&events).expect("33 notes");
+    assert_eq!(out[31].snapshot.occupied_lane_count, 32);
+    assert_eq!(
+        out[32].gates,
+        vec![
+            MidiVisualGate::NoteOff { lane: 0 },
+            MidiVisualGate::NoteOn {
+                lane: 0,
+                pitch: 32,
+                velocity: 1.0
+            }
+        ]
+    );
+    let snapshot = model.snapshot(false);
+    assert_eq!(snapshot.occupied_lane_count, 32);
+    assert_eq!(snapshot.lane_capacity, 32);
+    let lane0 = snapshot
+        .occupied_lanes
+        .iter()
+        .find(|lane| lane.lane == 0)
+        .expect("lane0");
+    assert_eq!(lane0.note_id, 32);
+}
+
+#[test]
+fn midi_indicator_malformed_or_unordered_batch_panics_without_prefix() {
+    let mut model = MidiVoiceIndicatorModel::default();
+    model
+        .process_batch(&[fw5_on(0, 0, 60, 1, 1.0)])
+        .expect("valid");
+    assert_eq!(
+        model.process_batch(&[fw5_on(0, 0, 61, 2, f32::NAN)]),
+        Err(MidiInputError::InvalidEvent)
+    );
+    assert_eq!(model.snapshot(false).occupied_lane_count, 0);
+
+    model
+        .process_batch(&[fw5_on(0, 0, 60, 1, 1.0)])
+        .expect("valid again");
+    assert_eq!(
+        model.process_batch(&[fw5_off(2, 0, 60, 1), fw5_off(1, 0, 60, 1)]),
+        Err(MidiInputError::NonMonotonicSamples)
+    );
+    assert_eq!(model.snapshot(false).occupied_lane_count, 0);
+
+    let overflow =
+        vec![MidiInputEvent::AllNotesOff { sample: 0 }; FORGE_MAX_HOST_EVENTS_PER_BLOCK + 1];
+    assert_eq!(
+        model.process_batch(&overflow),
+        Err(MidiInputError::TooManyEvents)
+    );
+}
+
+#[test]
+fn midi_lane_allocation_matches_canonical_forge_live_lane_oracle() {
+    let mut canonical = rizz_engine::forge_live::Lanes::new();
+    let mut visual = MidiVoiceIndicatorModel::default();
+    assert_eq!(
+        rizz_engine::forge_live::Lanes::key(15, 127),
+        MidiVoiceIndicatorModel::key(15, 127)
+    );
+    assert_eq!(
+        rizz_engine::forge_live::Lanes::key(1, 60),
+        MidiVoiceIndicatorModel::key(1, 60)
+    );
+    for index in 0..33u8 {
+        let key = rizz_engine::forge_live::Lanes::key(0, index);
+        let (canonical_lane, _) = canonical.allocate(key, i32::from(index));
+        let out = visual
+            .process_batch(&[fw5_on(u32::from(index), 0, index, i32::from(index), 1.0)])
+            .expect("note");
+        let visual_lane = match out[0].gates.last() {
+            Some(MidiVisualGate::NoteOn { lane, .. }) => *lane,
+            other => panic!("expected note-on gate, got {other:?}"),
+        };
+        assert_eq!(
+            visual_lane, canonical_lane,
+            "allocation divergence at {index}"
+        );
+    }
+    assert_eq!(visual.snapshot(false).occupied_lane_count, 32);
+}
