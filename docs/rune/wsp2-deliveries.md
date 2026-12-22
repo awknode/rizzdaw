@@ -1,6 +1,12 @@
 # Studio 0.9.3 contributor reconciliation
 
-## Current corrective source `0c8c38715` — qualification pending
+## Corrective successor `5f112d239` — qualification pending
+
+[Matrix](wsp2-qualification-5f112d239.md) · [promotion plan](wsp2-promotion.md). At the Dec 22 19:43 UTC snapshot 453 published heads: 450 unchanged from the 452-row inventory, integration and `task/man-windows-checks` advanced, `task/astra093-wsp2-pdc-fix` added. No removals. Windows `0654b3c0a` harness and evidence stay separate; [local-custody review requested](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7965169764). Integration subsequently advanced by ancestry through verified `d3f61fcde`, test `fb3da12f6`, Forge guards `a61bd185d` and test/driver `5f112d239`. No other contributor implementation surfaced.
+
+671 local branches, 293 worktrees; prior 477/80/34 unpublished memberships retained against locally known history, including prior Windows ancestry. Eight dirty owners' checkout identities retained; contents not audited or cleaned. WS-MODEL 47/47 at `7c71e54b3`, AWK01/Channel Rack, WT274, standalone Forge and native macOS work retain prior dispositions. Shared multiband has native crossover knobs but no Shared graph binding. Transfer, arp_lane, drop_overlay, mod_routes and surface_picker remain source-only as previously classified. Forge material, experimental DSP and renderer studies remain isolated.
+
+## Previous corrective source `0c8c38715`
 
 [RE1](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7963738533) independently verified the 396-note Studio/CLI transaction, generated-project editing, persistence and deterministic delivery on this pin. [Windows](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7963720113) verified the retained WW07 binary in place. The historical WW11 header conflict remains limited to that receipt; it does not gate the new owner workspace.
 

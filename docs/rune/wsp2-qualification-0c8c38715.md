@@ -1,4 +1,6 @@
-# WSP2 corrective qualification — HOLD
+# WSP2 predecessor 0c8c38715 — historical evidence only
+
+Superseded by [5f112d239](wsp2-qualification-5f112d239.md). Earlier statuses below are frozen at their original review; see the successor matrix for subsequent independent receipts and the limited Windows first-play exception.
 
 The [integration ledger](wsp2-integration.md) points to this exact engineering source. This page supersedes earlier candidate designations; a subsequent documentation commit does not change the build input.
 

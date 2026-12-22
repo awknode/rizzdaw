@@ -2,9 +2,13 @@
 
 ## Completion freeze — HOLD
 
+**Current engineering pin `5f112d23989dd2a5debfb36c401b1d9377354acf`, tree `920804d2d8557e17540dcf5aa2de69c8c955a212`, parent `a61bd185d96affdae918683a8de121e5d209759d`.** [Acceptance matrix](wsp2-qualification-5f112d239.md) · [Exact changes and future promotion](wsp2-promotion.md) · [Finite assignments](wsp2-queues.md). Fast-forwarded the private integration lineage only. The successful Windows predecessor remains available for the limited supervised card.
+
+### Historical `0c8c38715` qualification
+
 [Acceptance matrix and independent receipts](wsp2-qualification-0c8c38715.md) · [Windows build](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7963720113) · [owner session preparation](wsp2-owner-session.md). [RE1 closed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7963738533): genuine releases, corrected routing 9/9, 22 playable + two Notes returns, 396 notes with the same CLI, affected filters and integration tests, paired deliveries and real Tidemarks edit/undo/redo/save/reopen with measured change. Initial R2 and empty `collected` filter void. Original Ensemble harness failure retained; exact audition passed on virtual output only.
 
-**Current engineering pin: `0c8c38715fc7984f355f88d05300876d849eb2f5`, tree `051e17e3324b211fb1784b582800f065c97dfd37`, parent `f5dd0413e9d692c548a0434dde248ca31447c281`.** The dependency blobs, features and build commands below still apply. Use the full SHA, even after ledger updates. Open: [RE2](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7963801786) strict interrupted recovery, callbacks and Grains timing, paired Northbound, Windows playback, mic, VST3, accessibility, displays, native project workflow and monitored acceptance. Physical MIDI and installed CLAP unavailable on the laptop; no credit or delay to first play.
+**Predecessor `0c8c38715fc7984f355f88d05300876d849eb2f5`, tree `051e17e3324b211fb1784b582800f065c97dfd37`, parent `f5dd0413e9d692c548a0434dde248ca31447c281`.** Subsequent timing, recovery and Windows receipts are in the current matrix. The dependency blobs, features and build commands below still apply.
 
 ### Earlier engineering qualification — receipts limited to `a43060880`
 

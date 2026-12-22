@@ -1,4 +1,6 @@
-# RW26 F · stepped mixed callback — RE2 run sheet
+# RW26 F · stepped mixed callback — RE1 run sheet
+
+Current [assignment](wsp2-qualification-5f112d239.md): RE1 owns this lane, superseding earlier RE2 labels below. Use the assigned successor triple on that host. Save unique streams per execution. `fixture_drop_ns` brackets only callback/backend/controller destruction; `retained_before_drop` is a single snapshot, not a maximum or drain latency.
 
 Pending measurement. RE2 reported **1 baseline / 5 fixed** overruns at 256 frames in earlier trials. Retain those receipts separately; the counts do not identify a cause or establish a regression. This test drives a fake device as fast as possible. It measures service time, not hardware underruns or wake-up jitter.
 
