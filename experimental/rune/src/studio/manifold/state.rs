@@ -109,6 +109,16 @@ pub struct Lane {
     pub stamp: u64,
 }
 
+/// One host-supplied modulation reading for a parameter: display-only,
+/// timestamped opaquely by the host clock. The panel never invents values
+/// and never treats a frozen value as live — liveness is host-signalled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Modulation {
+    pub value: f32,
+    /// Opaque host timestamp; display-only ordering information.
+    pub stamp: u64,
+}
+
 /// Host-supplied facts about what a replacement would preserve. Absent
 /// fields mean the host has not said — displayed as unknown, never
 /// fabricated.
@@ -178,6 +188,11 @@ pub struct Editor {
     /// means the host has not reported — displayed as no lane, never
     /// fabricated.
     pub lanes: std::collections::HashMap<&'static str, Lane>,
+    /// Latest supplied modulation reading per contract key.
+    pub modulation: std::collections::HashMap<&'static str, Modulation>,
+    /// Host-signalled modulation feed liveness. When false the panel shows
+    /// the disconnected state instead of frozen values.
+    pub modulation_connected: bool,
     /// Host replacement landed after baseline: further edits are refused
     /// until the musician explicitly reloads or discards the draft.
     pub stale: bool,
@@ -198,6 +213,8 @@ impl Editor {
             entry: None,
             feedback: None,
             lanes: std::collections::HashMap::new(),
+            modulation: std::collections::HashMap::new(),
+            modulation_connected: false,
             stale: false,
             pending_switch: None,
         }
@@ -281,6 +298,16 @@ pub enum Action {
         instance: InstanceId,
         key: &'static str,
         lane: Lane,
+    },
+    SupplyModulation {
+        instance: InstanceId,
+        key: &'static str,
+        value: f32,
+        stamp: u64,
+    },
+    ModulationConnected {
+        instance: InstanceId,
+        connected: bool,
     },
     // Replacement preview.
     BeginReplace {
@@ -906,6 +933,35 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             }
             Ok(vec![])
         }
+        SupplyModulation {
+            instance,
+            key,
+            value,
+            stamp,
+        } => {
+            // Unknown keys and non-finite values are dropped at the
+            // boundary: nothing is ever displayed for a control that does
+            // not exist or a reading that is not a real number.
+            if let Some(editor) = state.editor.as_mut()
+                && editor.instance == instance
+                && value.is_finite()
+                && PARAMS.iter().any(|p| p.key == key)
+            {
+                editor.modulation.insert(key, Modulation { value, stamp });
+            }
+            Ok(vec![])
+        }
+        ModulationConnected {
+            instance,
+            connected,
+        } => {
+            if let Some(editor) = state.editor.as_mut()
+                && editor.instance == instance
+            {
+                editor.modulation_connected = connected;
+            }
+            Ok(vec![])
+        }
         BeginReplace {
             instance,
             candidate_key,
@@ -1358,6 +1414,24 @@ mod tests {
             Err(Refusal::Inert)
         );
         assert!(s.replacement.is_none());
+    }
+
+
+    #[test]
+    fn modulation_only_supplied_finite_known_keys() {
+        let mut s = open();
+        let supply = |s: &mut State, key, value| reduce(s, Action::SupplyModulation {
+            instance: InstanceId(1), key, value, stamp: 1,
+        });
+        supply(&mut s, "decay", 0.42).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().modulation["decay"].value, 0.42);
+        supply(&mut s, "bogus", 1.0).unwrap();
+        assert!(!s.editor.as_ref().unwrap().modulation.contains_key("bogus"), "unknown dropped");
+        supply(&mut s, "decay", f32::NAN).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().modulation["decay"].value, 0.42, "non-finite dropped");
+        assert!(!s.editor.as_ref().unwrap().modulation_connected, "disconnected until host says live");
+        reduce(&mut s, Action::ModulationConnected { instance: InstanceId(1), connected: true }).unwrap();
+        assert!(s.editor.as_ref().unwrap().modulation_connected);
     }
 
     #[test]
