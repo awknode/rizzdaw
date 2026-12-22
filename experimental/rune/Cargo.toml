@@ -11,7 +11,7 @@ publish = false
 [features]
 workspace-experimental = ["dep:rizz-workspace-model"]
 # Private native-instrument experiment. No runtime or script discovery on open.
-manifold-experimental = ["dep:rizz-manifold-instrument", "dep:manifold-pack-compose"]
+manifold-experimental = ["dep:rizz-manifold-instrument", "dep:manifold-pack-compose", "dep:manifold-pack-spectral"]
 # The capture worker is shared with the desktop app through #[path] modules.
 # Its journey-only synthetic input path is compiled out here, but the feature
 # must exist in this crate for the cfgs in that shared source to be well-formed.
@@ -26,6 +26,7 @@ required-features = ["manifold-experimental"]
 rizz-workspace-model = { path = "../workspace-model", optional = true }
 rizz-manifold-instrument = { path = "../manifold-instrument", optional = true }
 manifold-pack-compose = { git = "https://github.com/ShamanicArts/manifold.git", rev = "cc42fb663b94811eea403b369a63cc8c53659d03", default-features = false, optional = true }
+manifold-pack-spectral = { git = "https://github.com/ShamanicArts/manifold.git", rev = "cc42fb663b94811eea403b369a63cc8c53659d03", default-features = false, optional = true }
 anyhow = "1"
 cpal = { version = "=0.18.2", features = ["realtime"] }
 rtrb = "=0.4.1"

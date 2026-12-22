@@ -23,6 +23,7 @@ use super::manifold::voice::Audition;
 enum Player {
     Forge(Voice),
     Dry(Box<Audition>),
+    Grain(Box<super::manifold::grain_voice::GrainVoice>),
 }
 #[cfg(feature = "manifold-experimental")]
 impl From<Voice> for Player {
@@ -36,12 +37,14 @@ impl Player {
         match self {
             Self::Forge(v) => v.panic(),
             Self::Dry(v) => v.panic(),
+            Self::Grain(v) => v.panic(),
         }
     }
     fn is_idle(&self) -> bool {
         match self {
             Self::Forge(v) => v.is_idle(),
             Self::Dry(v) => v.is_idle(),
+            Self::Grain(v) => v.idle(),
         }
     }
     fn process_following(
@@ -57,6 +60,24 @@ impl Player {
                 .process_following(events, positions, stopped_at, left, right)
                 .map_err(|_| ()),
             Self::Dry(v) => v.process(events, left, right),
+            Self::Grain(v) => {
+                // The monitor admits only sample-zero inputs on the control
+                // side. No second stream, event drain or callback allocation.
+                for &event in events {
+                    match event {
+                        Input::NoteOn {
+                            pitch, velocity, ..
+                        } if velocity > 0. => v.note_on(pitch, velocity),
+                        Input::NoteOff { pitch, .. } | Input::NoteOn { pitch, .. } => {
+                            v.note_off(pitch)
+                        }
+                        Input::Panic { .. } | Input::AllNotesOff { .. } => v.panic(),
+                        _ => {}
+                    }
+                }
+                v.render(left, right);
+                Ok(())
+            }
         }
     }
 }
@@ -399,6 +420,20 @@ impl TrackMonitor for Routed<'_> {
 }
 
 impl super::DocumentController {
+    #[cfg(feature = "manifold-experimental")]
+    pub fn install_grain_preview(
+        &mut self,
+        voice: Box<super::manifold::grain_voice::GrainVoice>,
+        rate: u32,
+    ) -> Result<()> {
+        self.audio.ensure_ready()?;
+        ensure!(
+            rate == self.render_rate(),
+            "Audio device rate changed · prepare grains again"
+        );
+        self.audio.monitor.publish(Player::Grain(voice), None)
+    }
+
     /// Match the immutable snapshot used by the preparation worker. The
     /// callback independently checks the actual installed track and slot.
     pub fn install_track_monitor(
@@ -570,6 +605,33 @@ mod tests {
             .chain(&right)
             .map(|v| v.abs())
             .fold(0., f32::max)
+    }
+
+    #[cfg(feature = "manifold-experimental")]
+    #[test]
+    fn grain_monitor_releases_and_cancels_on_the_shared_bus() -> Result<()> {
+        use crate::controller::manifold::grain_voice::GrainVoice;
+        let (mut ctl, mut audio) = channel();
+        let voice = GrainVoice::prepare(vec![0.2; 9600], 48000, 48000)?;
+        ctl.publish(Player::Grain(Box::new(voice)), None)?;
+        assert_eq!(peak(&mut audio), 0.);
+        ctl.inputs(&[TYPING_ON])?;
+        assert!((0..6).any(|_| peak(&mut audio) > 0.));
+        ctl.inputs(&[Input::NoteOff {
+            sample: 0,
+            channel: 0,
+            pitch: 60,
+            note_id: 0x10000,
+        }])?;
+        for _ in 0..4 {
+            peak(&mut audio);
+        }
+        assert_eq!(peak(&mut audio), 0.);
+        ctl.inputs(&[TYPING_ON])?;
+        assert!((0..6).any(|_| peak(&mut audio) > 0.));
+        ctl.silence();
+        assert_eq!(peak(&mut audio), 0.);
+        Ok(())
     }
 
     #[cfg(feature = "manifold-experimental")]

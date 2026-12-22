@@ -3,6 +3,7 @@
 //! A fresh instance reproduces the seeded stream. Upstream reset clears grains
 //! but deliberately continues its random sequence, including after panic.
 use anyhow::{Result, ensure};
+pub mod print;
 use manifold_pack_spectral::granulator::{DEFAULTS, Granulator, PARAM_COUNT, set_value};
 
 const BLOCK: usize = 128;
@@ -96,7 +97,7 @@ impl GrainVoice {
         }
     }
 
-    fn idle(&self) -> bool {
+    pub(crate) fn idle(&self) -> bool {
         self.remaining == 0 && self.gain == 0.
     }
 

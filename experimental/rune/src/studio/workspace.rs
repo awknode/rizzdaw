@@ -6,6 +6,9 @@ mod compose;
 mod recall;
 #[path = "workspace/region.rs"]
 mod region;
+#[path = "workspace/tabs.rs"]
+mod tabs;
+use crate::workspace_ui::create_track as add;
 use crate::{
     Palette, Studio, automation, forge, layout::BottomTab, notes, typing, workspace_ui as ui,
 };
@@ -94,6 +97,8 @@ pub struct State {
     enabled: bool,
     lower: compose::Compose,
     chrome: ui::State,
+    add_ui: add::CreateTrackUi,
+    add_model: add::CreateTrackModel,
     solo: Option<Panel>,
     docking: bool,
     dragging: Option<region::Move>,
@@ -129,6 +134,25 @@ impl Default for State {
             enabled: false,
             lower: Default::default(),
             chrome,
+            add_ui: Default::default(),
+            add_model: add::CreateTrackModel {
+                key: "compose".into(),
+                revision: 1,
+                kinds: [
+                    ("audio", "Audio"),
+                    ("forge", "Forge"),
+                    #[cfg(feature = "manifold-experimental")]
+                    ("strings", "Plucked Strings"),
+                    ("drums", "Drum Rack"),
+                ]
+                .into_iter()
+                .map(|(kind, label)| add::TrackKind {
+                    kind: kind.into(),
+                    label: label.into(),
+                    unavailable_reason: None,
+                })
+                .collect(),
+            },
             solo: None,
             docking: false,
             dragging: None,
@@ -136,6 +160,38 @@ impl Default for State {
             picker: Default::default(),
             grains_loaded: false,
         }
+    }
+}
+
+impl add::CreateTrackHost for Studio {
+    fn create_track_ui(&self) -> &add::CreateTrackUi {
+        &self.workspace.add_ui
+    }
+    fn create_track_ui_mut(&mut self) -> &mut add::CreateTrackUi {
+        &mut self.workspace.add_ui
+    }
+    fn create_track_model(&self, key: &str) -> Option<&add::CreateTrackModel> {
+        (active(self) && key == self.workspace.add_model.key).then_some(&self.workspace.add_model)
+    }
+    fn emit_create_track(&mut self, intent: add::CreateTrackIntent) {
+        use crate::tracks::{self, Create};
+        let add::CreateTrackIntent::CreateRequested { strip, kind, .. } = intent;
+        if !active(self)
+            || strip != self.workspace.add_model.key
+            || self.prompt.is_some()
+            || self.project_path.active()
+        {
+            return;
+        }
+        let kind = match kind.as_str() {
+            "audio" => Create::Audio,
+            "forge" => Create::Forge,
+            "drums" => Create::Drums,
+            #[cfg(feature = "manifold-experimental")]
+            "strings" => Create::Strings,
+            _ => return,
+        };
+        tracks::create(self, kind);
     }
 }
 
@@ -415,12 +471,19 @@ pub fn maximized(s: &Studio) -> bool {
 }
 
 pub fn menu_open(s: &Studio) -> bool {
-    active(s) && (s.workspace.chrome.open_menu.is_some() || s.workspace.picker.visible())
+    active(s)
+        && (s.workspace.chrome.open_menu.is_some()
+            || s.workspace.picker.visible()
+            || s.workspace.chrome.overflow_open
+            || s.workspace.add_ui.open)
 }
 
 /// Only the Studio host owns transient interactions. Move no handlers,
 /// staged split transactions or keyboard focus to a new song.
 pub fn interrupt(s: &mut Studio) {
+    s.workspace.chrome.overflow_open = false;
+    s.workspace.add_ui.open = false;
+    s.workspace.add_model.revision = s.workspace.add_model.revision.wrapping_add(1);
     s.workspace.picker.dismiss();
     notes::interrupt_workspace(s);
     crate::audio_panel::interrupt(s);
@@ -439,6 +502,14 @@ pub fn interrupt(s: &mut Studio) {
 pub fn escape(s: &mut Studio, tx: &mut Tx) -> bool {
     if !active(s) {
         return false;
+    }
+    if tabs::escape(s, tx) {
+        return true;
+    }
+    if s.workspace.add_ui.open {
+        s.workspace.add_ui.open = false;
+        tx.focus("wui-ct-compose-trigger", true);
+        return true;
     }
     if s.workspace.docking || s.workspace.dragging.is_some() {
         interrupt(s);
@@ -546,17 +617,68 @@ fn show(s: &mut Studio, panel: Panel, maximize: bool) {
 pub fn view(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) -> El {
     let t = s.direction().tokens();
     let tools = region::toolbar_width(w, p.scale, s.workspace.solo.is_some());
-    let strip = row()
-        .size((w - tools - 112.).max(1.), 54.0_f32.max(36. * p.scale))
-        .scroll_x()
-        .child(ui::strip::view(s, t));
+    let bar = 54.0_f32.max(36. * p.scale);
+    let room = w - tools - 112.;
+    let chooser = room >= 252.;
+    let start = if chooser { 224. } else { 108. };
+    let strip = tabs::view(s, t, (w - tools - start - 4.).max(1.), bar).on_key_preview(
+        move |s: &mut Studio, ev, tx| {
+            use rizz_workspace_model::DropEdge;
+            if !ev.mods.alt
+                || ev.mods.ctrl
+                || ev.mods.cmd
+                || ev.mods.logo
+                || tx.text_focused()
+                || !active(s)
+                || menu_open(s)
+                || s.automation.active()
+                || s.workspace.solo.is_some()
+                || s.workspace.docking
+                || s.workspace.dragging.is_some()
+                || s.workspace.lower.previewing()
+            {
+                return false;
+            }
+            let direction = match ev.key {
+                rune::Key::Left => DropEdge::Left,
+                rune::Key::Right => DropEdge::Right,
+                rune::Key::Up => DropEdge::Top,
+                rune::Key::Down => DropEdge::Bottom,
+                _ => return false,
+            };
+            let size = [w, (h - bar).max(1.)];
+            let panel = if ev.mods.shift {
+                s.workspace
+                    .lower
+                    .move_direction(size, direction)
+                    .then(|| s.workspace.lower.left())
+            } else {
+                s.workspace.lower.focus_direction(size, direction)
+            };
+            if let Some(panel) = panel {
+                show(s, panel, false);
+                tx.focus(format!("wui-tab-{}", panel.key()), true);
+                tx.instant();
+            } else {
+                s.notice = "No available editor in this direction".into();
+            }
+            true
+        },
+    );
     let header = el()
         .key("bottom-slot")
         .size(w, h)
         .fill(p.panel)
-        .child(ui::menu::bar(s, t).absolute(4., 4.))
-        .child(strip.absolute(108., 0.));
-    let tree = content(s, cx, p, w, h, header).child(ui::menu::overlay(s, t));
+        .child(ui::menu::bar(s, t).absolute(4., 4.));
+    let mut tree = content(s, cx, p, w, h, header).child(strip.absolute(start, 0.));
+    if chooser || s.workspace.add_ui.open {
+        tree = tree.child(
+            add::view(s, cx, t, &s.workspace.add_model, "wui-ct-compose-trigger")
+                .fill(t.panel)
+                .absolute(108., 12.),
+        );
+    }
+    let tree = tree.child(ui::menu::overlay(s, t));
     if s.workspace.picker.visible() {
         tree.child(recall::picker::overlay(s, cx, w))
     } else {

@@ -596,6 +596,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
             .absolute(0., y),
     );
 
+    columns = columns.child(crate::session::path_button(p, false).absolute(0., y + 34. * u));
+
     // RECENT column.
     let recent_x = margin * 2. + col_w;
     let recent_rel = recent_x - margin;

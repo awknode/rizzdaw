@@ -183,6 +183,7 @@ pub struct Studio {
     drums: drums::State,
     recovery: rizzdaw_rune::controller::recovery::Recovery,
     session_id: rizz_core::ProjectId,
+    project_path: session::PathState,
     edit: edit::State,
     output: output::State,
     mix: mix::State,
@@ -497,6 +498,7 @@ impl Studio {
             drums: Default::default(),
             recovery: Default::default(),
             session_id: rizz_core::ProjectId::new(),
+            project_path: Default::default(),
             edit: Default::default(),
             output: Default::default(),
             mix: Default::default(),
@@ -1041,7 +1043,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     cx.help_look(s.direction().tokens().help_look());
     let palette = Palette::new(s.style, w, h, cx.env().scale);
     if s.welcome.is_some() {
-        return welcome::view(s, &palette, w, h, cx).on_key_preview(|s: &mut Studio, ev, tx| {
+        let tree = welcome::view(s, &palette, w, h, cx).on_key_preview(|s: &mut Studio, ev, tx| {
             if ev.key == rune::Key::Escape {
                 s.welcome = None;
                 tx.instant();
@@ -1049,6 +1051,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             }
             false
         });
+        return session::project_overlay(s, &palette, w, h, tree);
     }
     let scale = palette.scale;
     let top = 124.0 * scale;
@@ -1290,7 +1293,13 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     } else {
         w - 10. * scale
     };
-    let footer_text_w = (text_right - 16. * scale).max(24. * scale);
+    let paths_fit = text_right >= 360. * scale;
+    let path_x = if paths_fit {
+        text_right - 218. * scale
+    } else {
+        text_right
+    };
+    let footer_text_w = (path_x - 24. * scale).max(24. * scale);
     let mut footer_el = el()
         .absolute(0.0, h - footer)
         .size(w, footer)
@@ -1314,6 +1323,13 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                 .absolute(status_x, 7. * scale),
         );
     }
+    if paths_fit {
+        footer_el = footer_el
+            .child(session::path_button(&palette, false).absolute(path_x, 2.5 * scale))
+            .child(
+                session::path_button(&palette, true).absolute(path_x + 112. * scale, 2.5 * scale),
+            );
+    }
     tree = tree.child(footer_el);
     if s.link.open && s.prompt.is_none() && s.forge.replace.is_none() {
         tree = tree.child(link::view(s, &palette, w, h).absolute(0., 0.));
@@ -1331,16 +1347,16 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     if s.tour.is_some() && s.prompt.is_none() && s.forge.replace.is_none() {
         tree = tree.child(tour::view(s, &palette, w, h, cx).absolute(0., 0.));
     }
-    if s.prompt.is_some() {
-        tree = tree.child(session::confirmation(&palette, w, h));
-    }
     if s.forge.replace.is_some() && s.prompt.is_none() {
         tree = tree.child(forge::replace_view(s, &palette, w, h));
     }
-    tree
+    session::project_overlay(s, &palette, w, h, tree)
 }
 
 pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if s.project_path.active() {
+        return false;
+    }
     #[cfg(feature = "workspace-experimental")]
     if workspace::menu_open(s) {
         return false;
@@ -1410,6 +1426,9 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
 }
 
 pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if s.project_path.active() {
+        return false;
+    }
     #[cfg(feature = "workspace-experimental")]
     if workspace::menu_open(s) {
         return false;

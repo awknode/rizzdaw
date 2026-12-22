@@ -106,6 +106,9 @@ pub struct Layout {
     /// Detached panels reopen on launch (positions restored too, when known).
     pub float_mixer: bool,
     pub float_devices: bool,
+    #[cfg(feature = "workspace-experimental")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub float_mixer_devices: Option<crate::float::SavedGroup>,
     pub float_editor: bool,
     pub float_browser: bool,
     /// Last desktop placement of the main window and of each floating window.
@@ -160,6 +163,8 @@ impl Default for Layout {
             ui_zoom: None,
             float_mixer: false,
             float_devices: false,
+            #[cfg(feature = "workspace-experimental")]
+            float_mixer_devices: None,
             float_editor: false,
             float_browser: false,
             placement_main: None,
