@@ -1454,3 +1454,23 @@ Direct Studio join remains read-only pin `debfe99ba9591aed14dbd84bd218b80e4f99ba
 `experimental/rune/src/studio/forge/editor.rs::compare_surface` line544, key
 pattern `forge-compare-row-{key}`. No apply/cancel/audition execution, DSP
 change, fixture bundle or Rune mutation.
+
+## FW65–66 changed-control navigator reveal
+
+`project_changed_control_reveal(grouping, current_key, delta)` reuses the FW54
+navigator and projects the selected changed control into authoritative Studio
+identities. Ordinary canonical descriptors target the Sound page with exact
+`forge-deep-{key}` focus/scroll keys. Matrix structural rows (`matrix.N`)
+target `forge-tab-Matrix`, scroll `forge-matrix-row-N` and focus the row's
+authoritative destination control `forge-matrix-N-dest`; depth overrides
+(`matrix.N.depth`) focus `forge-matrix-N-depth`. Unknown matrix slots or
+noncanonical descriptors reject instead of guessing.
+
+Every reveal also resolves the same parameter ID as a baseline selection, so
+compare restore leaves it usable; FW57's zero-diff latent state remains
+available when restoration removes all differences. Stdout example
+`fw65_66_changed_control_reveal` uses the real FW63/64 Gold Finch comparison
+and reaches `matrix.1` deterministically. Studio `debfe99ba9591aed14dbd84bd218b80e4f99baa6` read-only evidence: `choose_page` line31,
+`compare_surface` line544, matrix row/depth/destination key patterns. Studio
+still owns focus, scrolling, input routing and mutation; no fixture bundle or
+Rune edit.

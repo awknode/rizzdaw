@@ -4802,3 +4802,137 @@ pub fn compare_factory_patch_to_draft(
         accessible_status,
     })
 }
+
+/// Authoritative Forge editor page targeted by a reveal action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForgeEditorPage {
+    Sound,
+    Matrix,
+}
+impl ForgeEditorPage {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Sound => "forge-tab-Sound",
+            Self::Matrix => "forge-tab-Matrix",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sound => "Sound",
+            Self::Matrix => "Matrix",
+        }
+    }
+}
+
+/// One host-consumable reveal action for a selected changed control. It only
+/// names authoritative page/focus/scroll identities; Studio retains actual
+/// focus, scrolling, input routing and document mutation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChangedControlReveal {
+    pub navigation: ChangedControlNavigation,
+    pub page: ForgeEditorPage,
+    pub page_key: String,
+    pub focus_key: String,
+    pub scroll_key: String,
+    pub matrix_slot: Option<u64>,
+    pub matrix_row_key: Option<String>,
+    pub control_section_title: Option<String>,
+    pub baseline_selection: ComparisonSelectionState,
+    pub baseline_selection_usable: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+fn matrix_reveal_slot(key: &str) -> Result<Option<(u64, bool)>, String> {
+    let Some(rest) = key.strip_prefix("matrix.") else {
+        return Ok(None);
+    };
+    let mut parts = rest.split('.');
+    let slot = parts
+        .next()
+        .and_then(|part| part.parse::<u64>().ok())
+        .filter(|slot| (1..=16).contains(slot))
+        .ok_or_else(|| format!("Unknown matrix comparison key: {key}"))?;
+    match (parts.next(), parts.next()) {
+        (None, None) => Ok(Some((slot, false))),
+        (Some("depth"), None) => Ok(Some((slot, true))),
+        _ => Err(format!("Unknown matrix comparison key: {key}")),
+    }
+}
+
+/// Project deterministic changed-control navigation into the authoritative
+/// Forge editor. Matrix scalar (`matrix.N.depth`) and structural row
+/// (`matrix.N`) changes target the Matrix page and exact occupied-row keys;
+/// ordinary canonical descriptors target the Sound page's exact deep-control
+/// key. The returned baseline selection is resolved against the same grouping
+/// so restoring compare leaves the same parameter ID usable instead of moving
+/// or dropping it.
+pub fn project_changed_control_reveal(
+    grouping: &ComparisonChangeGrouping,
+    current_key: Option<&str>,
+    delta: isize,
+) -> Result<Option<ChangedControlReveal>, String> {
+    let Some(navigation) = navigate_changed_control(grouping, current_key, delta)? else {
+        return Ok(None);
+    };
+    let key = navigation.key.as_str();
+    let (page, focus_key, scroll_key, matrix_slot, matrix_row_key, section_title) =
+        if let Some((slot, depth)) = matrix_reveal_slot(key)? {
+            let row_key = format!("forge-matrix-row-{slot}");
+            (
+                ForgeEditorPage::Matrix,
+                if depth {
+                    format!("forge-matrix-{slot}-depth")
+                } else {
+                    format!("forge-matrix-{slot}-dest")
+                },
+                row_key.clone(),
+                Some(slot),
+                Some(row_key),
+                Some("Matrix".to_owned()),
+            )
+        } else {
+            let section = rizz_vm::forge::control::control_section(key).ok_or_else(|| {
+                format!("Changed control {key} has no canonical editor reveal mapping")
+            })?;
+            (
+                ForgeEditorPage::Sound,
+                format!("forge-deep-{key}"),
+                format!("forge-deep-{key}"),
+                None,
+                None,
+                Some(section.title().to_owned()),
+            )
+        };
+    let baseline_selection = comparison_selection_state(key, grouping)?;
+    let baseline_selection_usable = baseline_selection.present_in_current_diff;
+    let compact = format!(
+        "reveal {} · {}{}",
+        key,
+        page.label(),
+        matrix_slot.map_or(String::new(), |slot| format!(" row {slot}"))
+    );
+    let accessible = format!(
+        "Reveal changed control {key} in the Forge {} page using focus key {focus_key} and scroll key {scroll_key}. Baseline selection {} usable after compare restore.",
+        page.label(),
+        if baseline_selection_usable {
+            "remains"
+        } else {
+            "is not"
+        }
+    );
+    Ok(Some(ChangedControlReveal {
+        navigation,
+        page,
+        page_key: page.key().to_owned(),
+        focus_key,
+        scroll_key,
+        matrix_slot,
+        matrix_row_key,
+        control_section_title: section_title,
+        baseline_selection,
+        baseline_selection_usable,
+        compact_text: compact,
+        accessible_text: accessible,
+    }))
+}

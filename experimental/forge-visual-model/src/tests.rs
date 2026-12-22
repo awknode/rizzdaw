@@ -5874,3 +5874,85 @@ fn factory_draft_comparison_adapter_returns_ordered_bounded_true_changes() {
         Err(FactoryDraftComparisonError::InvalidRowCap(_))
     ));
 }
+
+#[test]
+fn changed_control_reveal_targets_authoritative_sound_and_matrix_controls() {
+    let orders = [
+        ComparisonSectionOrder {
+            section_id: "oscillator1",
+            visual_title: "Oscillator 1",
+            accessibility_caption: "Oscillator 1",
+            ordered_keys: &["osc1.pos"],
+        },
+        ComparisonSectionOrder {
+            section_id: "matrix",
+            visual_title: "Matrix",
+            accessibility_caption: "Modulation matrix",
+            ordered_keys: &["matrix.1", "matrix.1.depth"],
+        },
+    ];
+    let changes = [
+        PatchComparisonChangedParameter {
+            key: "matrix.1".into(),
+            before: "a".into(),
+            after: "b".into(),
+        },
+        PatchComparisonChangedParameter {
+            key: "osc1.pos".into(),
+            before: "0.8".into(),
+            after: "0.7".into(),
+        },
+        PatchComparisonChangedParameter {
+            key: "matrix.1.depth".into(),
+            before: "+6%".into(),
+            after: "+8%".into(),
+        },
+    ];
+    let grouping = group_changed_parameters_by_section(&orders, &changes).unwrap();
+
+    let first = project_changed_control_reveal(&grouping, None, 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.navigation.key, "osc1.pos");
+    assert_eq!(first.page, ForgeEditorPage::Sound);
+    assert_eq!(first.page_key, "forge-tab-Sound");
+    assert_eq!(first.focus_key, "forge-deep-osc1.pos");
+    assert_eq!(first.matrix_slot, None);
+    assert!(first.baseline_selection_usable);
+
+    let matrix_row = project_changed_control_reveal(&grouping, Some("osc1.pos"), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(matrix_row.navigation.key, "matrix.1");
+    assert_eq!(matrix_row.page, ForgeEditorPage::Matrix);
+    assert_eq!(matrix_row.page_key, "forge-tab-Matrix");
+    assert_eq!(matrix_row.focus_key, "forge-matrix-1-dest");
+    assert_eq!(matrix_row.scroll_key, "forge-matrix-row-1");
+    assert_eq!(
+        matrix_row.matrix_row_key.as_deref(),
+        Some("forge-matrix-row-1")
+    );
+
+    let depth = project_changed_control_reveal(&grouping, Some("matrix.1"), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(depth.navigation.key, "matrix.1.depth");
+    assert_eq!(depth.focus_key, "forge-matrix-1-depth");
+    assert_eq!(depth.scroll_key, "forge-matrix-row-1");
+
+    assert!(
+        project_changed_control_reveal(&grouping, Some("missing"), 1)
+            .unwrap()
+            .is_some()
+    );
+    let empty = ComparisonChangeGrouping {
+        sections: vec![],
+        flattened_keys: vec![],
+        change_count: 0,
+    };
+    assert!(
+        project_changed_control_reveal(&empty, None, 1)
+            .unwrap()
+            .is_none()
+    );
+}
