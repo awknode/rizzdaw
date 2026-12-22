@@ -1,6 +1,7 @@
 //! Pattern-local edits, resolved against the exact snapshot in the batch.
 //! Preserve the original tone representation, note order and unrelated data.
 use rizz_engine::music::pattern::{MAX_NOTES, Note, Pattern, nearest};
+use rizz_engine::music::scale::{Scale, degree_to_key};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -10,6 +11,16 @@ const MAX_TIMING: u8 = 120;
 const MAX_VELOCITY: u8 = 32;
 
 pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
+    let diatonic = json!({
+        "type":"object","additionalProperties":false,"required":["steps"],
+        "description":"Move by signed scale steps after inversion, before semitone transpose. Use the clip's stored MIDI root and scale (Minor = natural minor, Pentatonic = major pentatonic, Chromatic = semitones), or supply both root and scale for this edit only. No project key lookup or metadata changes. An out-of-scale pitch entering this step rejects the whole edit. For thirds in a seven-note scale use edit.diatonic.steps:2 and edit.copy:true.",
+        "dependentRequired":{"root":["scale"],"scale":["root"]},
+        "properties":{
+            "steps":{"type":"integer","minimum":-127,"maximum":127,"not":{"const":0},"description":"+1 moves to the next scale tone; -1 to the previous. The result must fit MIDI 0..127 before transpose."},
+            "root":{"type":"integer","minimum":0,"maximum":11,"description":"Tonic pitch class: 0=C, 1=C#, ..., 11=B."},
+            "scale":{"type":"string","enum":Scale::ALL}
+        }
+    });
     let ratio = |description: &str| {
         json!({
             "type":"array","minItems":2,"maxItems":2,"description":description,
@@ -31,7 +42,7 @@ pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
     });
     json!({
         "op":"note_edit",
-        "description":"Select original attacks in [from_tick,to_tick) and the inclusive key range, 960 ticks/beat. Velocity ramps follow original attacks. Invert pitch before transposing. Mirror full notes, scale rhythm, snap onsets to the stored grid, shift, resize, then humanize. Copy appends in source order. Empty selections, collapsed notes, new unisons and out-of-range results reject the whole edit.",
+        "description":"Select original attacks in [from_tick,to_tick) and the inclusive key range, 960 ticks/beat. Velocity ramps follow original attacks. Invert pitch, move by scale steps, then transpose by semitones. Mirror full notes, scale rhythm, snap onsets to the stored grid, shift, resize, then humanize. Copy appends in source order. Empty selections, collapsed notes, new unisons and out-of-range results reject the whole edit.",
         "required":["track","edit"],
         "fields":{"track":track,"clip":clip,"edit":{
             "type":"object","additionalProperties":false,"required":["from_tick","to_tick"],
@@ -40,6 +51,7 @@ pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
                 "from_tick":{"type":"integer","minimum":0},"to_tick":{"type":"integer","minimum":1},
                 "low_key":{"type":"integer","minimum":0,"maximum":127},"high_key":{"type":"integer","minimum":0,"maximum":127},
                 "invert_key":{"type":"integer","minimum":0,"maximum":127,"description":"Reflect each MIDI pitch about this key: 2 * invert_key - key. The reflection must itself be in 0..127."},
+                "diatonic":diatonic,
                 "retrograde":{"type":"boolean","description":"Mirror each selected note within [from_tick,to_tick). A note ending at to_tick starts at from_tick; a note ending later rejects the edit."},
                 "rhythm_ratio":ratio("[numerator,denominator] scales both attack and release about from_tick, nearest tick (ties forward). [2,1] doubles time, [1,2] halves it. Results may extend past to_tick within the pattern."),
                 "length_ratio":ratio("[numerator,denominator] scales duration after rhythm scaling, nearest tick (ties up), without moving attacks. Exclusive with duration_ticks."),
@@ -51,8 +63,40 @@ pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
                 "quantize":{"type":"boolean"},"copy":{"type":"boolean"}
             }
         }},
-        "example":{"op":"note_edit","track":"Lead","edit":{"from_tick":0,"to_tick":960,"rhythm_ratio":[3,2],"length_ratio":[3,4],"transpose":7,"velocity_delta":-8,"copy":true}}
+        "example":{"op":"note_edit","track":"Lead","edit":{"from_tick":0,"to_tick":960,"rhythm_ratio":[3,2],"length_ratio":[3,4],"diatonic":{"steps":2},"velocity_delta":-8,"copy":true}}
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Diatonic {
+    steps: i8,
+    root: Option<u8>,
+    scale: Option<Scale>,
+}
+
+impl Diatonic {
+    fn move_key(&self, key: u8, pattern: &Pattern) -> Result<u8, String> {
+        let root = self.root.unwrap_or(pattern.root);
+        let scale = self.scale.unwrap_or_else(|| pattern.scale.into());
+        // Octaves for degree_to_key start at the tonic, including below MIDI C-1.
+        let relative = i32::from(key) - i32::from(root);
+        let octave = relative.div_euclid(12) - 1;
+        let interval = relative.rem_euclid(12) as u8;
+        let index = scale
+            .intervals()
+            .iter()
+            .position(|&i| i == interval)
+            .ok_or_else(|| {
+                format!(
+                    "diatonic: key {key} is outside the scale (root {root}, {})",
+                    json!(scale)
+                )
+            })?;
+        let degree = index as i32 + 1 + i32::from(self.steps);
+        degree_to_key(root, scale, degree, octave)
+            .ok_or_else(|| "diatonic: result outside MIDI 0..127".into())
+    }
 }
 
 #[derive(Deserialize)]
@@ -98,6 +142,7 @@ struct Edit {
     low_key: u8,
     high_key: Option<u8>,
     invert_key: Option<u8>,
+    diatonic: Option<Diatonic>,
     #[serde(default)]
     retrograde: bool,
     rhythm_ratio: Option<[u8; 2]>,
@@ -117,6 +162,21 @@ struct Edit {
 }
 
 impl Edit {
+    fn pitch(&self, mut key: u8, pattern: &Pattern) -> Result<u8, String> {
+        if let Some(pivot) = self.invert_key {
+            key = (2 * pivot)
+                .checked_sub(key)
+                .filter(|&k| k <= 127)
+                .ok_or("invert_key: result outside MIDI 0..127")?;
+        }
+        if let Some(diatonic) = &self.diatonic {
+            key = diatonic.move_key(key, pattern)?;
+        }
+        key.checked_add_signed(self.transpose)
+            .filter(|&k| k <= 127)
+            .ok_or_else(|| "transpose: result outside MIDI 0..127".into())
+    }
+
     fn change(&self, index: usize, note: Note, step: u32, first: u32, last: u32) -> Option<Note> {
         let mut velocity = if let Some([a, b]) = self.velocity_ramp {
             if first == last {
@@ -130,13 +190,6 @@ impl Edit {
             note.velocity
                 .checked_add_signed(self.velocity_delta.unwrap_or(0))?
         };
-        let mut key = note.key;
-        if let Some(pivot) = self.invert_key {
-            key = pivot.checked_mul(2)?.checked_sub(key)?;
-            if key > 127 {
-                return None;
-            }
-        }
         let mut start = note.start;
         if self.retrograde {
             // The gap after the original release becomes the leading gap.
@@ -170,7 +223,7 @@ impl Edit {
             velocity = velocity.checked_add_signed(dynamics)?;
         }
         Some(Note {
-            key: key.checked_add_signed(self.transpose)?,
+            key: note.key,
             velocity,
             start,
             duration: self.duration_ticks.unwrap_or(duration),
@@ -190,7 +243,26 @@ impl Edit {
         if object.get("humanize").is_some_and(|v| !v.is_object()) {
             return Err("edit.humanize: expected an object".into());
         }
+        if let Some(value) = object.get("diatonic") {
+            let fields = value
+                .as_object()
+                .ok_or("edit.diatonic: expected an object")?;
+            // Serde accepts object-form unit variants; the catalog requires a string.
+            if fields.values().any(Value::is_null)
+                || fields.get("scale").is_some_and(|s| !s.is_string())
+            {
+                return Err("edit.diatonic: omit unused fields and use a scale name string".into());
+            }
+        }
         let e = Self::deserialize(raw).map_err(|err| format!("edit: {err}"))?;
+        if let Some(d) = &e.diatonic {
+            if d.steps == 0 || d.steps == i8::MIN {
+                return Err("edit.diatonic.steps: expected a nonzero integer in -127..127".into());
+            }
+            if d.root.is_some() != d.scale.is_some() || d.root.is_some_and(|root| root > 11) {
+                return Err("edit.diatonic: supply both root (0..11) and scale, or neither".into());
+            }
+        }
         for (field, ratio) in [
             ("rhythm_ratio", e.rhythm_ratio),
             ("length_ratio", e.length_ratio),
@@ -264,23 +336,25 @@ pub(super) fn apply(midi: &mut Value, raw: &Value) -> Result<(), String> {
     // A pre-existing double can move together. Never combine distinct attacks
     // into a new unison, including collisions with unselected notes.
     let original = pattern.notes.clone();
-    for (index, note) in selected {
+    for (index, mut note) in selected {
         if e.retrograde && note.duration > e.to_tick - note.start {
             return Err(format!(
                 "edit.retrograde: notes[{index}] ends after to_tick"
             ));
         }
+        note.key = e
+            .pitch(note.key, &pattern)
+            .map_err(|err| format!("edit: notes[{index}] {err}"))?;
         let next = e
             .change(index, note, pattern.step, first, last)
             .filter(|n| {
-                n.key <= 127
-                    && (1..=127).contains(&n.velocity)
+                (1..=127).contains(&n.velocity)
                     && n.duration > 0
                     && n.start < end
                     && n.duration <= end - n.start
             })
             .ok_or_else(|| {
-                format!("edit: notes[{index}] would collapse or exceed pattern, pitch or velocity bounds")
+                format!("edit: notes[{index}] would collapse or exceed pattern or velocity bounds")
             })?;
         if e.copy {
             pattern.notes.push(next);

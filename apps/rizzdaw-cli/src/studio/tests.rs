@@ -162,6 +162,121 @@ fn phrase_reflections_reject_bad_types_bounds_and_new_unisons_atomically() {
 }
 
 #[test]
+fn phrase_diatonic_copy_adds_thirds_in_the_stored_mode_and_reverses_in_place() {
+    let mut source = pattern();
+    source[KEY]["midi"]["tone"] = json!({"preset":"Nova","patch":{"cutoff":58}});
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":360,"duration":100,"key":67,"velocity":70},
+        {"start":120,"duration":80,"key":69,"velocity":85},
+        {"start":480,"duration":90,"key":65,"velocity":95},
+        {"start":240,"duration":60,"key":62,"velocity":75}]);
+    let doc = project(&source);
+    let mut action = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":120,"to_tick":480,"diatonic":{"steps":2},"copy":true}});
+    let harmony = edit(&doc, &action).unwrap();
+    // A Dorian: G -> B crosses the tonic, A -> C, D -> F# (not F).
+    // The off-scale F at the exclusive end is not selected.
+    let mut expected = source.clone();
+    expected[KEY]["midi"]["notes"]
+        .as_array_mut()
+        .unwrap()
+        .extend([
+            json!({"start":360,"duration":100,"key":71,"velocity":70}),
+            json!({"start":120,"duration":80,"key":72,"velocity":85}),
+            json!({"start":240,"duration":60,"key":66,"velocity":75}),
+        ]);
+    assert_eq!(extra(&harmony), expected);
+    assert_eq!(extra(&doc), source);
+    action["edit"]["copy"] = json!(false);
+    let raised = edit(&doc, &action).unwrap();
+    action["edit"]["diatonic"]["steps"] = json!(-2);
+    assert_eq!(edit(&raised, &action).unwrap(), doc);
+}
+
+#[test]
+fn phrase_explicit_mode_acts_between_inversion_and_transpose_without_rekeying() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":0,"duration":80,"key":63,"velocity":90},
+        {"start":240,"duration":90,"key":67,"velocity":95}]);
+    let action = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":0,"to_tick":480,"high_key":67,"invert_key":68,
+        "diatonic":{"root":2,"scale":"harmonic-minor","steps":1},"transpose":1}});
+    let next = edit(&project(&source), &action).unwrap();
+    // Original Eb is outside D harmonic minor. Its reflection C# is valid:
+    // C# -> D -> Eb. The second reflection A moves to Bb, then B.
+    source[KEY]["midi"]["notes"][0]["key"] = json!(75);
+    source[KEY]["midi"]["notes"][1]["key"] = json!(71);
+    assert_eq!(extra(&next), source);
+}
+
+#[test]
+fn phrase_diatonic_rejects_accidentals_range_errors_and_copy_collisions_atomically() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":120,"duration":80,"key":62,"velocity":80},
+        {"start":240,"duration":80,"key":65,"velocity":80},
+        {"start":120,"duration":80,"key":66,"velocity":80},
+        {"start":300,"duration":80,"key":0,"velocity":80},
+        {"start":400,"duration":80,"key":127,"velocity":80}]);
+    let reject = |mut fields: Value| {
+        fields["from_tick"] = json!(0);
+        fields["to_tick"] = json!(480);
+        let mut draft = source[KEY]["midi"].clone();
+        let err = phrase::apply(&mut draft, &fields).unwrap_err();
+        assert_eq!(draft, source[KEY]["midi"], "{fields}");
+        err
+    };
+    let err = reject(json!({"diatonic":{"steps":2},"copy":true}));
+    assert!(err.contains("notes[1]") && err.contains("key 65 is outside the scale"));
+    let err = reject(json!({"low_key":62,"high_key":62,"diatonic":{"steps":2},"copy":true}));
+    assert!(err.contains("collision"));
+    // A later transpose cannot rescue an out-of-bounds scale step.
+    for fields in [
+        json!({"high_key":0,"diatonic":{"steps":-1},"transpose":12}),
+        json!({"low_key":127,"diatonic":{"steps":1},"transpose":-12}),
+    ] {
+        assert!(reject(fields).contains("diatonic: result outside MIDI"));
+    }
+    for bad in [
+        json!([1, 0, "major"]),
+        json!({"root":0,"scale":"major"}),
+        json!({"steps":0}),
+        json!({"steps":-128}),
+        json!({"steps":1.5}),
+        json!({"steps":1,"root":0}),
+        json!({"steps":1,"scale":"major"}),
+        json!({"steps":1,"root":12,"scale":"major"}),
+        json!({"steps":1,"root":0,"scale":"Major"}),
+        json!({"steps":1,"root":0,"scale":{"major":null}}),
+        json!({"steps":1,"root":null,"scale":null}),
+        json!({"steps":1,"snap":true}),
+    ] {
+        reject(json!({"low_key":62,"high_key":62,"transpose":1,"diatonic":bad}));
+    }
+}
+
+#[test]
+fn phrase_diatonic_catalog_lists_the_engine_modes_and_requires_a_paired_override() {
+    let entry = catalog()
+        .into_iter()
+        .find(|op| op["op"] == "note_edit")
+        .unwrap();
+    let spec = &entry["fields"]["edit"]["properties"]["diatonic"];
+    assert_eq!(spec["required"], json!(["steps"]));
+    assert_eq!(spec["additionalProperties"], false);
+    assert_eq!(
+        spec["dependentRequired"],
+        json!({"root":["scale"],"scale":["root"]})
+    );
+    assert_eq!(spec["properties"]["root"]["maximum"], 11);
+    assert_eq!(
+        spec["properties"]["scale"]["enum"],
+        json!(rizz_engine::music::scale::Scale::ALL)
+    );
+}
+
+#[test]
 fn phrase_exact_ratios_round_trip_sparse_unsorted_scores_about_the_selection_start() {
     let mut source = pattern();
     source[KEY]["midi"]["tone"] = json!({"preset":"Nova","patch":{"cutoff":58}});
