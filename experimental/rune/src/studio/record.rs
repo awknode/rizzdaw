@@ -24,6 +24,13 @@ pub struct State {
 }
 
 impl State {
+    /// Shared header identity: a new audio arm or MIDI take can reuse the
+    /// same device, track, start tick and unchanged document revision.
+    #[cfg(feature = "workspace-experimental")]
+    pub(super) fn next_capture(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
     fn next_length(&mut self) {
         let cfg = &mut self.settings;
         cfg.length = match cfg.length {
@@ -93,8 +100,7 @@ fn arm(s: &mut Studio) {
         Ok(()) => {
             #[cfg(feature = "workspace-experimental")]
             {
-                // A cancelled take and a new arm need not change the document.
-                s.record.generation = s.record.generation.wrapping_add(1);
+                s.record.next_capture();
                 s.record.punch = None;
             }
             "Armed. Start will open the selected input.".into()
@@ -161,7 +167,9 @@ fn commit(s: &mut Studio) {
         s.select_clip(track, clip);
         s.first = track;
         s.scroll(0);
-        s.switch(Page::Arrange);
+        if !s.midiin.active() {
+            s.switch(Page::Arrange);
+        }
         s.notice = if count > 1 {
             format!("{count} takes stacked · Last pass audible · Save to keep the edit")
         } else {
@@ -211,7 +219,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_millis(75));
     } else if s.record.take.phase() == Phase::Ready {
         s.notice = format!(
-            "{} pass(es) saved · Commit or cancel in Record",
+            "{} audio pass(es) saved · Commit or cancel in Record",
             s.record.take.pass()
         );
     }

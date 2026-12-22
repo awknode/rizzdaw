@@ -1,5 +1,6 @@
-//! Record's audio take and the project transport have independent clocks.
+//! Audio, MIDI and the project transport have independent clocks.
 use super::{Length, Page, Palette, Phase, Studio, cancel, commit, controls};
+use crate::midiin;
 use crate::workspace_ui::transport_header::{
     self, ClockState, DriverState, InputSignal, RecordState, TransportAction, TransportHeaderHost,
     TransportModel,
@@ -23,9 +24,44 @@ pub(super) fn configured_punch(s: &Studio) -> Option<(f64, f64)> {
 }
 
 fn key(s: &Studio) -> String {
-    // Keep the full open-session identity, even though the shared intent's
-    // session slot fits only half a UUID. A re-arm retires the old take.
-    format!("record-{}-{}", s.session_id, s.record.generation)
+    // A new take retires old controls even at the same tick on the same
+    // input. Also retire them when a decision changes hands without a new
+    // arm (e.g. both pending, then audio dismissed). Exclude telemetry.
+    let audio = match s.record.take.phase() {
+        Phase::Idle => "idle",
+        Phase::Armed => "armed",
+        Phase::Opening | Phase::Recording | Phase::Finalizing => "running",
+        Phase::Ready => "ready",
+        Phase::Unimportable => "recovery",
+    };
+    let midi = if s.midiin.input.recording() {
+        "recording"
+    } else if s.midiin.pending_notes().is_some() {
+        "pending"
+    } else {
+        "idle"
+    };
+    format!(
+        "record-{}-{}-{audio}-{midi}",
+        s.session_id, s.record.generation
+    )
+}
+
+// The shared header has one pair of decision buttons. Only offer a named
+// target, never a choice inferred from the selected track or last input.
+#[derive(Clone, Copy)]
+enum Decision {
+    Audio,
+    Midi(usize),
+}
+
+fn decision(phase: Phase, recording_midi: bool, notes: Option<usize>) -> Option<Decision> {
+    match phase {
+        _ if recording_midi => None,
+        Phase::Ready => Some(Decision::Audio),
+        Phase::Idle | Phase::Armed => notes.map(Decision::Midi),
+        _ => None,
+    }
 }
 
 fn record_state(phase: Phase, beats_left: u8, passes: u16) -> RecordState {
@@ -37,9 +73,9 @@ fn record_state(phase: Phase, beats_left: u8, passes: u16) -> RecordState {
         Phase::Finalizing => RecordState::Finalizing,
         Phase::Ready => RecordState::TakePending {
             take_label: if passes > 1 {
-                format!("{passes} takes · WAVs saved ·")
+                format!("Audio pending · {passes} WAVs saved ·")
             } else {
-                "Take · WAV saved ·".into()
+                "Audio pending · WAV saved ·".into()
             },
         },
         Phase::Unimportable => RecordState::Unimportable,
@@ -92,13 +128,42 @@ fn model(s: &Studio) -> TransportModel<Option<f64>> {
     } else {
         InputSignal::NoMeasurement
     };
+    let recording_midi = s.midiin.input.recording();
+    let notes = s.midiin.pending_notes();
+    let record = match decision(phase, recording_midi, notes) {
+        Some(Decision::Midi(n)) => RecordState::TakePending {
+            take_label: format!("MIDI pending · {n} notes ·"),
+        },
+        _ if recording_midi => RecordState::Capturing,
+        _ => record_state(phase, take.beats_left(), take.pass()),
+    };
+    let audio = match phase {
+        Phase::Idle => "Audio input",
+        Phase::Armed => "Audio armed",
+        Phase::Opening => "Audio opening",
+        Phase::Recording => "Audio recording",
+        Phase::Finalizing => "Audio finalizing",
+        Phase::Ready => "Audio pending",
+        Phase::Unimportable => "Audio WAV recovery",
+    };
+    let midi = if recording_midi {
+        Some("MIDI recording")
+    } else {
+        notes.map(|_| "MIDI pending")
+    };
+    let midi_only = midi.is_some() && phase == Phase::Idle;
+    let input_label = match midi {
+        Some(label) if midi_only => label.into(),
+        Some(label) => format!("{label} · {audio} · {device} · {route}"),
+        None => format!("{audio} · {device} · {route}"),
+    };
     TransportModel {
         key: key(s),
         session: s.session_id.as_uuid().as_u64_pair().0,
         revision: s.song.ctl.document_revision(),
         clock,
         seconds: frame.map(|f| f.status.position_samples as f64 / f64::from(f.status.sample_rate)),
-        record: record_state(phase, take.beats_left(), take.pass()),
+        record,
         driver,
         // Show the actual requested interval through finalization, even if
         // the user changes the project's loop on another page mid-take.
@@ -108,9 +173,9 @@ fn model(s: &Studio) -> TransportModel<Option<f64>> {
             s.record.punch
         },
         count_in_bars: (cfg.count_bars > 0).then_some(u32::from(cfg.count_bars)),
-        supports_punch: true,
-        supports_count_in: true,
-        input_label: Some(format!("Selected: {device} · {route}")),
+        supports_punch: !midi_only,
+        supports_count_in: !midi_only,
+        input_label: Some(input_label),
         input_signal,
         // Capture has no monitor path. MIDI monitoring is a separate control.
         monitor_muted: false,
@@ -156,16 +221,32 @@ impl TransportHeaderHost for Studio {
         {
             return;
         }
-        match action {
-            TransportAction::Stop { .. } => {
-                // Stop requests finalization; it never dismisses a saved WAV
-                // or commits a take. The ordinary poll still owns delivery.
+        let target = decision(
+            self.record.take.phase(),
+            self.midiin.input.recording(),
+            self.midiin.pending_notes(),
+        );
+        match (action, target) {
+            (TransportAction::Stop { .. }, _) => {
+                // The audio writer delivers on poll. MIDI closes held notes
+                // on its own clock and keeps its original placement tick.
                 self.record.take.stop();
+                let midi_notice = self.midiin.input.recording().then(|| {
+                    midiin::stop(self);
+                    std::mem::take(&mut self.notice)
+                });
                 self.stop_transport();
+                if self.notice.is_empty()
+                    && let Some(notice) = midi_notice
+                {
+                    self.notice = notice;
+                }
             }
-            _ if self.record.take.phase() != Phase::Ready => {}
-            TransportAction::CommitTake { .. } => commit(self),
-            TransportAction::DiscardTake { .. } => cancel(self),
+            (TransportAction::CommitTake { .. }, Some(Decision::Audio)) => commit(self),
+            (TransportAction::DiscardTake { .. }, Some(Decision::Audio)) => cancel(self),
+            (TransportAction::CommitTake { .. }, Some(Decision::Midi(_))) => midiin::commit(self),
+            (TransportAction::DiscardTake { .. }, Some(Decision::Midi(_))) => midiin::discard(self),
+            (_, None) => {}
         }
     }
 }
@@ -173,7 +254,14 @@ impl TransportHeaderHost for Studio {
 pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let model = model(s);
     let strip = transport_header::header(s, s.direction().tokens(), &model, (w - 24.).max(1.));
-    let session = s.session_id;
+    // The strip remounts when the capture identity changes, e.g. when
+    // Record disappears in favor of Stop. Meter/clock updates do not remount it.
+    let identity = model.key.clone();
+    let strip = strip.on_mount(move |s: &mut Studio, tx| {
+        if available(s) && key(s) == identity {
+            tx.focus_when_shown(format!("wui-tsp-{identity}-stop"), true);
+        }
+    });
     // Keep Stop above the scroll viewport. Allow room for the MIDI controls
     // after the audio section, including when its two columns stack.
     let width = w.max(456. * p.scale);
@@ -185,13 +273,6 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     col()
         .size(w, h)
         .fill(p.panel)
-        // This is the Record page root, not the changing take or telemetry
-        // subtree. A redraw must never pull focus off the user's controls.
-        .on_mount(move |s: &mut Studio, tx| {
-            if s.session_id == session && available(s) {
-                tx.focus_when_shown(format!("wui-tsp-{}-stop", key(s)), true);
-            }
-        })
         .child(col().w(w).padding(12.).child(strip))
         .child(
             col()

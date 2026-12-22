@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 type Ports = Vec<(String, String)>;
 
-/// A finished take awaiting the musician's decision: the target identity is
-/// captured at start so mid-take track selection changes never redirect it.
+/// Reserve the original destination at start. Only a successful stop fills
+/// the notes; an empty reservation must never be offered for commit.
 struct Pending {
     track: rizz_core::TrackId,
     start: i64,
@@ -223,6 +223,13 @@ impl State {
     pub fn active(&self) -> bool {
         self.input.recording() || self.pending.is_some()
     }
+
+    pub(super) fn pending_notes(&self) -> Option<usize> {
+        self.pending
+            .as_ref()
+            .filter(|p| !self.input.recording() && !p.notes.is_empty())
+            .map(|p| p.notes.len())
+    }
 }
 
 fn scan(s: &mut Studio) {
@@ -287,21 +294,27 @@ fn start(s: &mut Studio) {
     if s.midiin.monitor {
         crate::typing::reset_gates(s);
     }
-    s.midiin.pending = Some(Pending {
-        track,
-        start,
-        notes: Vec::new(),
-    });
     match s.midiin.input.start_take(Instant::now(), bpm, start) {
-        Ok(()) => s.notice = "Recording MIDI · Stop in Record".into(),
-        Err(e) => {
-            s.midiin.pending = None;
-            s.notice = e;
+        Ok(()) => {
+            s.midiin.pending = Some(Pending {
+                track,
+                start,
+                notes: Vec::new(),
+            });
+            #[cfg(feature = "workspace-experimental")]
+            s.record.next_capture();
+            s.notice = "Recording MIDI · Stop in Record".into();
         }
+        Err(e) => s.notice = e,
     }
 }
 
-fn stop(s: &mut Studio) {
+pub(super) fn stop(s: &mut Studio) {
+    // Stop can race the duration limit or a previous stop. Calling stop_take
+    // after delivery returns an error, not a reason to drop a finished take.
+    if !s.midiin.input.recording() {
+        return;
+    }
     disarm(s);
     match s.midiin.input.stop_take(Instant::now()) {
         Ok((start, notes)) => {
@@ -309,7 +322,7 @@ fn stop(s: &mut Studio) {
                 pending.start = start;
                 pending.notes = notes;
             }
-            s.notice = "Take captured · Commit or discard in Record".into();
+            s.notice = "MIDI take pending · Commit or discard in Record".into();
         }
         Err(e) => {
             s.midiin.pending = None;
@@ -318,16 +331,28 @@ fn stop(s: &mut Studio) {
     }
 }
 
-fn discard(s: &mut Studio) {
+fn cancel_recording(s: &mut Studio) {
+    if !s.midiin.input.recording() {
+        return;
+    }
     disarm(s);
     s.midiin.input.cancel_take();
     s.midiin.pending = None;
-    s.notice = "Take discarded".into();
+    s.notice = "MIDI recording cancelled".into();
 }
 
-fn commit(s: &mut Studio) {
-    let Some(pending) = s.midiin.pending.take() else {
-        s.notice = "No captured take".into();
+pub(super) fn discard(s: &mut Studio) {
+    if s.midiin.pending_notes().is_some() {
+        s.midiin.pending = None;
+        s.notice = "MIDI take discarded".into();
+    }
+}
+
+pub(super) fn commit(s: &mut Studio) {
+    if s.midiin.input.recording() {
+        return;
+    }
+    let Some(pending) = s.midiin.pending.take_if(|p| !p.notes.is_empty()) else {
         return;
     };
     let notes: Vec<Note> = pending
@@ -360,7 +385,9 @@ fn commit(s: &mut Studio) {
                 s.select_clip(track_i, clip_i);
                 s.first = track_i;
                 s.scroll(0);
-                s.switch(Page::Arrange);
+                if !s.record.active() {
+                    s.switch(Page::Arrange);
+                }
                 s.notice = "MIDI take added · Save the project to keep the edit".into();
             }
         }
@@ -463,8 +490,8 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         changed |= route_input(s, tx);
     }
     changed |= before != (s.midiin.input.activity(), held_count(s));
-    // An involuntary end (overflow, reset, panic, disconnect) drops the
-    // pending commit. This is an invariant, not a transition observation:
+    // An involuntary end (overflow, reset, panic, disconnect) drops only
+    // the empty reservation. This is an invariant, not a transition observation:
     // panics and disconnects raised inside event handlers never present a
     // recording frame for poll to compare against.
     if !s.midiin.input.recording()
@@ -522,17 +549,11 @@ pub fn section(s: &Studio, p: &Palette, u: f32) -> El {
             .map(|(_, pos)| (pos / rizz_core::time::TICKS_PER_BAR as f64) as u32 + 1)
             .unwrap_or(1);
         format!(
-            "Recording · bar {bars}/{MAX_TAKE_BARS} · {sounding} sounding · Sustain {}",
+            "MIDI recording · bar {bars}/{MAX_TAKE_BARS} · {sounding} sounding · Sustain {}",
             if pedal { "on" } else { "off" }
         )
-    } else if s.midiin.pending.is_some() {
-        let count = s
-            .midiin
-            .pending
-            .as_ref()
-            .map(|p| p.notes.len())
-            .unwrap_or(0);
-        format!("{count} notes captured · Commit or discard")
+    } else if let Some(count) = s.midiin.pending_notes() {
+        format!("MIDI pending · {count} notes · Commit or discard")
     } else if connected {
         format!(
             "Connected · {sounding} sounding · Sustain {}",
@@ -625,14 +646,14 @@ pub fn section(s: &Studio, p: &Palette, u: f32) -> El {
                     .absolute(28. * u, 476. * u),
             )
             .child(
-                p.control("midi-cancel-take", "Cancel", 85., false, discard)
+                p.control("midi-cancel-take", "Cancel", 85., false, cancel_recording)
                     .absolute(116. * u, 476. * u),
             )
             .child(
                 p.control("midi-panic", "Panic", 80., false, panic_input)
                     .absolute(209. * u, 476. * u),
             );
-    } else if s.midiin.pending.is_some() {
+    } else if s.midiin.pending_notes().is_some() {
         sect = sect
             .child(
                 p.control("midi-commit", "Commit take", 120., true, commit)
@@ -872,6 +893,36 @@ mod tests {
         let mut clips = usize::MAX;
         rt.update(|s, _| clips = s.song.doc().tracks()[0].clips().len());
         assert_eq!(clips, 0, "one undo reverts the whole take");
+        Ok(())
+    }
+
+    #[test]
+    fn late_stop_and_cancel_cannot_erase_a_take_waiting_for_retry() -> anyhow::Result<()> {
+        let (_folder, mut s) = studio("late-stop")?;
+        let mut writer = s.midiin.input.inject("Keys");
+        s.position = 3840;
+        for key in [60, 67] {
+            start(&mut s);
+            writer.receive(0, &[0x90, key, 89], Instant::now());
+            stop(&mut s);
+            commit(&mut s);
+        }
+        // Both takes started at the same tick. The second commit must fail
+        // on overlap and retain the complete take, even after a device loss.
+        assert_eq!(s.midiin.pending_notes(), Some(1));
+        s.midiin.input.disconnect("MIDI input lost");
+        stop(&mut s);
+        cancel_recording(&mut s);
+        let pending = s.midiin.pending.as_ref().unwrap();
+        assert_eq!(pending.notes[0].key, 67);
+        assert_eq!(pending.start, 3840);
+        assert_eq!(pending.track, s.song.doc().tracks()[0].id());
+        s.run(|ctl| ctl.undo().map(|_| ()));
+        commit(&mut s);
+        assert!(!s.midiin.active(), "{}", s.notice);
+        let clip = &s.song.doc().tracks()[0].clips()[0];
+        assert_eq!(clip.start().get(), 3840);
+        assert_eq!(Controller::midi_grid(clip)?.notes[0].key, 67);
         Ok(())
     }
 

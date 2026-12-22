@@ -21,6 +21,115 @@ fn press<S: 'static>(rt: &mut Runtime<S>, key: Key) {
 }
 
 #[test]
+fn keyboard_stop_finishes_held_midi_and_repeated_stop_preserves_commit() -> Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut s = studio(dir.path())?;
+    let mut writer = s.midiin.input.inject("Stage keys");
+    let doc = s.song.doc().clone();
+    let lane = s.track;
+    let mut rt = Runtime::new(s, crate::view, (1440., 1100.), Env::new(true, 1.));
+    rt.poll = Some(crate::poll);
+    rt.frame(0.016);
+    rt.click("midi-record");
+    rt.frame(0.016);
+    rt.frame(0.016);
+    let capturing = model(&rt.state);
+    assert_eq!(capturing.record, RecordState::Capturing);
+    assert!(capturing.input_label.unwrap().contains("MIDI recording"));
+    assert!(!capturing.supports_count_in && !capturing.supports_punch);
+    let stop = format!("wui-tsp-{}-stop", capturing.key);
+    assert_eq!(rt.presented_focus_key(), Some(stop.as_str()));
+    // No note off and no intervening poll: Stop must drain the callback
+    // queue and close the held gate before the pending decision appears.
+    writer.receive(0, &[0x90, 64, 93], Instant::now());
+    press(&mut rt, Key::Enter);
+    assert!(!rt.state.midiin.input.recording());
+    assert_eq!(rt.state.midiin.pending_notes(), Some(1));
+    assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+    let pending = model(&rt.state);
+    assert!(
+        matches!(pending.record, RecordState::TakePending { take_label }
+        if take_label.contains("MIDI pending"))
+    );
+    let prefix = format!("wui-tsp-{}", pending.key);
+    rt.click(&format!("{prefix}-stop"));
+    rt.frame(0.016);
+    assert_eq!(rt.state.midiin.pending_notes(), Some(1));
+    assert!(rt.state.midiin.active(), "must still block project changes");
+    rt.click(&format!("{prefix}-commit"));
+    rt.frame(0.016);
+    assert!(!rt.state.midiin.active(), "{}", rt.state.notice);
+    let clip = &rt.state.song.doc().tracks()[lane].clips()[0];
+    let notes = Controller::midi_grid(clip)?.notes;
+    assert_eq!(notes.len(), 1);
+    assert_eq!((notes[0].key, notes[0].velocity), (64, 93));
+    assert!(notes[0].duration > 0);
+    Ok(())
+}
+
+#[test]
+fn previous_midi_stop_and_decisions_cannot_follow_a_retake() -> Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut s = studio(dir.path())?;
+    let mut writer = s.midiin.input.inject("Keys");
+    let mut rt = Runtime::new(s, crate::view, (1440., 1100.), Env::new(true, 1.));
+    rt.frame(0.016);
+    rt.click("midi-record");
+    rt.frame(0.016);
+    let first = model(&rt.state);
+    let old_stop = TransportAction::Stop {
+        key: first.key,
+        session: first.session,
+        revision: first.revision,
+    };
+    writer.receive(0, &[0x90, 60, 85], Instant::now());
+    rt.click("midi-stop");
+    rt.frame(0.016);
+    let pending = model(&rt.state);
+    let old_discard = TransportAction::DiscardTake {
+        key: pending.key.clone(),
+        session: pending.session,
+        revision: pending.revision,
+    };
+    rt.click(&format!("wui-tsp-{}-discard", pending.key));
+    rt.frame(0.016);
+    assert!(!rt.state.midiin.active());
+    rt.click("midi-record");
+    rt.frame(0.016);
+    writer.receive(0, &[0x90, 67, 92], Instant::now());
+    rt.state.transport_intent(old_stop);
+    assert!(rt.state.midiin.input.recording());
+    rt.click("midi-stop");
+    assert_eq!(model(&rt.state).revision, pending.revision);
+    rt.state.transport_intent(old_discard);
+    rt.state.transport_intent(TransportAction::CommitTake {
+        key: pending.key,
+        session: pending.session,
+        revision: pending.revision,
+    });
+    assert_eq!(rt.state.midiin.pending_notes(), Some(1));
+    assert_eq!(model(&rt.state).revision, pending.revision);
+    Ok(())
+}
+
+#[test]
+fn simultaneous_captures_wait_for_audio_delivery_before_header_decisions() {
+    for phase in [Phase::Opening, Phase::Recording, Phase::Finalizing] {
+        assert!(decision(phase, true, None).is_none());
+        assert!(decision(phase, false, Some(3)).is_none());
+    }
+    assert!(decision(Phase::Ready, true, None).is_none());
+    assert!(matches!(
+        decision(Phase::Ready, false, Some(3)),
+        Some(Decision::Audio)
+    ));
+    assert!(matches!(
+        decision(Phase::Idle, false, Some(3)),
+        Some(Decision::Midi(3))
+    ));
+}
+
+#[test]
 fn compact_record_keyboard_stop_rewinds_real_null_transport() -> Result<()> {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
     let mut s = studio(dir.path())?;
