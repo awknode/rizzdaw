@@ -231,6 +231,18 @@ impl Rack {
         }
     }
     pub fn prepare(&mut self, doc: &Document) -> Result<()> {
+        // Restart and editor changes can arrive in the same host poll. Even
+        // during the capture debounce, an unrelated edit can submit a new
+        // plan. Check its actual retirement projection before touching the
+        // host: retiring a dirty instance would discard its only live state.
+        for instance in self.dirty.keys() {
+            ensure!(
+                self.loaded
+                    .get(instance)
+                    .is_some_and(|kind| slots(doc).any(|slot| slot.kind() == kind)),
+                "Wait for plugin changes before retiring this insert"
+            );
+        }
         for slot in slots(doc) {
             let DeviceKind::Clap {
                 plugin_id,
@@ -248,9 +260,9 @@ impl Rack {
             if self.loaded.contains_key(instance) {
                 continue;
             }
-            let retained_effect = self.activating != Some(*instance)
-                && !grant.instrument
-                && grant.plugin.starts_with("vst3:");
+            // Both CLAP and VST3 effects have an offline passthrough slot.
+            // Explicit activation and instrument restoration must still fail.
+            let retained_effect = self.activating != Some(*instance) && !grant.instrument;
             let restore = self.verify(*instance, plugin_id).and_then(|_| {
                 let outcome = self.host.restore_instance(
                     plugin_id,

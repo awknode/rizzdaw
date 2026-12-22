@@ -130,6 +130,107 @@ fn expired() -> Grant {
 }
 
 #[test]
+fn unrelated_rebuild_cannot_retire_a_dirty_keyed_processor() -> Result<()> {
+    let root = Staging::new(&std::env::temp_dir())?;
+    let (mut ctl, a, b) = session(&root)?;
+    let before = ctl.project().clone();
+    let revision = ctl.document_revision();
+    let plan = ctl.audio.plan.clone();
+    // Reproduce the rack state after one poll reports both an editor change
+    // and a restart. No native checkout is needed to exercise retirement.
+    let kind = before.track(a.owner).unwrap().devices()[0].kind().clone();
+    let rack = &mut ctl.audio.plugins;
+    rack.loaded.insert(a.instance, kind);
+    rack.dirty.insert(a.instance, std::time::Instant::now());
+    rack.restart.insert(a.instance);
+    let projection = rack.transition(&before).context("Missing restart plan")?;
+    a.assert_key(&projection, false);
+    b.assert_key(&projection, true);
+
+    let error = ctl.set_mute(b.owner, true).unwrap_err();
+    assert!(error.to_string().contains("before retiring"), "{error}");
+    assert!(Arc::ptr_eq(ctl.project(), &before));
+    assert!(Arc::ptr_eq(&ctl.audio.plan, &plan));
+    assert_eq!(ctl.document_revision(), revision);
+    assert!(ctl.plugin_live(a.instance));
+    assert!(ctl.audio.plugins.dirty.contains_key(&a.instance));
+    assert!(ctl.audio.plugins.restart.contains(&a.instance));
+    assert!(!ctl.audio.plugins.retiring.contains(&a.instance));
+    assert!(ctl.save_copy().is_err());
+
+    // Once capture has cleared the pending edit, the same rebuild can retire
+    // the old processor without removing the saved slot, lane or routing.
+    ctl.audio.plugins.dirty.remove(&a.instance);
+    ctl.set_mute(b.owner, true)?;
+    assert!(ctl.audio.plugins.retiring.contains(&a.instance));
+    assert_eq!(ctl.project().track(a.owner), before.track(a.owner));
+    assert_eq!(ctl.audio.plan.device_available(a.device), None);
+    assert!(ctl.poll_plugins().is_some());
+    assert_eq!(ctl.audio.plan.device_available(a.device), Some(false));
+    a.assert_key(ctl.project(), true);
+    b.assert_key(ctl.project(), true);
+    Ok(())
+}
+
+#[test]
+fn missing_clap_effect_does_not_block_undo_or_neighboring_key_repair() -> Result<()> {
+    let root = Staging::new(&std::env::temp_dir())?;
+    let (base, a, b) = session(&root)?;
+    let device = DeviceId::new();
+    let instance = Id::new();
+    let plugin = "org.rizzdaw.missing-effect";
+    let effect = DeviceSlot::new(
+        device,
+        DeviceKind::Clap {
+            plugin_id: plugin.into(),
+            plugin_name: "Missing CLAP effect".into(),
+            instance,
+            state: Some(Blob::new(vec![7, 0, 9, 255])),
+        },
+    );
+    let mut tracks = base.project().tracks().to_vec();
+    let owner = tracks.iter_mut().find(|t| t.id() == a.owner).unwrap();
+    let mut chain = owner.devices().to_vec();
+    chain.push(effect.into());
+    *owner = owner.as_ref().clone().with_devices(chain).into();
+    let doc = base.project().as_ref().clone().with_tracks(tracks);
+    let path = project::publish(
+        base.source(),
+        &root.path().join("Mixed.rizz"),
+        &doc,
+        base.extensions(),
+    )?;
+    let mut ctl = Controller::open_preserving(&path, true)?;
+    let original = ctl.project().clone();
+    ctl.change_effect(DeviceTarget::Track(a.owner), device, None)?;
+    // The effect was approved before removal, but its module has since
+    // disappeared. An empty cache makes the restore fail before any load.
+    let mut grant = expired();
+    grant.plugin = plugin.into();
+    grant.key.path = PathBuf::from("missing.clap");
+    ctl.audio.plugins.approve(instance, grant)?;
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(ctl.project(), &original));
+    assert!(!ctl.audio.plugins.grants.contains_key(&instance));
+    assert_eq!(ctl.audio.plan.device_available(device), Some(false));
+    assert!(ctl.activate_effect(device).is_err());
+    assert_eq!(ctl.offline_inserts(), 3);
+    let revision = ctl.document_revision();
+    a.disconnect(&mut ctl, revision)?;
+    a.assert_key(ctl.project(), false);
+    b.assert_key(ctl.project(), true);
+    let saved = Controller::open_preserving(&ctl.save_copy()?, true)?;
+    let old = original.track(a.owner).unwrap();
+    let new = saved.project().track(a.owner).unwrap();
+    assert_eq!(new.devices(), old.devices());
+    assert_eq!(Lanes::read(new).unwrap(), Lanes::read(old).unwrap());
+    assert_eq!(saved.offline_inserts(), 3);
+    a.assert_key(saved.project(), false);
+    b.assert_key(saved.project(), true);
+    Ok(())
+}
+
+#[test]
 fn retirement_is_per_instance_and_failed_rebind_does_not_block_repair() -> Result<()> {
     let root = Staging::new(&std::env::temp_dir())?;
     let (mut ctl, a, b) = session(&root)?;
