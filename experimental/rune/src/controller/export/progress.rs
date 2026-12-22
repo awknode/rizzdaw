@@ -24,6 +24,7 @@ struct State {
     publishing: OnceLock<Duration>,
     finished: OnceLock<Duration>,
     master: OnceLock<rizz_engine::MasterLevels>,
+    silent_stems: OnceLock<Vec<String>>,
     stage: AtomicU8,
     percent: AtomicU8,
 }
@@ -41,6 +42,7 @@ impl Default for ExportProgress {
             publishing: OnceLock::new(),
             finished: OnceLock::new(),
             master: OnceLock::new(),
+            silent_stems: OnceLock::new(),
             stage: AtomicU8::new(PREPARING),
             percent: AtomicU8::new(0),
         }))
@@ -48,6 +50,17 @@ impl Default for ExportProgress {
 }
 
 impl ExportProgress {
+    /// Names of delivered stems whose entire post-fader signal was zero
+    /// before encoding/dither. No report for unfinished jobs or master-only mixes.
+    pub fn completed_silent_stems(&self) -> Option<&[String]> {
+        self.0.finished.get()?;
+        self.0.silent_stems.get().map(Vec::as_slice)
+    }
+
+    pub(super) fn silent_stems(&self, names: Vec<String>) {
+        let _ = self.0.silent_stems.set(names);
+    }
+
     /// Only delivered master frames. A cancelled or failed publication and
     /// a stems-only job never yield a measurement, even after a full render.
     pub fn completed_master(&self) -> Option<rizz_engine::MasterLevels> {

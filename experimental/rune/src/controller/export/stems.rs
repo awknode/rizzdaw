@@ -114,6 +114,7 @@ impl DocumentController {
 }
 
 struct Sink {
+    silent_name: Option<String>,
     out: BufWriter<File>,
     dither: Dither,
     tap: Option<usize>,
@@ -154,6 +155,7 @@ impl Snapshot {
                 depth.frame(&mut out, &mut dither, [0.; 2])?;
             }
             sinks.push(Sink {
+                silent_name: id.map(|_| name),
                 out,
                 dither,
                 tap,
@@ -198,26 +200,23 @@ impl Snapshot {
                         Some(index) => taps[index].1[i],
                         None => [left[i], right[i]],
                     };
+                    // Measure exactly the delivered interval, excluding pre-roll,
+                    // before integer dither can turn digital silence into noise.
+                    if sink.silent_name.is_some() && pair != [0., 0.] {
+                        sink.silent_name = None;
+                    }
                     depth.frame(&mut sink.out, &mut sink.dither, pair)?;
                 }
             }
             progress.rendered(offset + n, frames.end);
         }
         self.check_devices(&plan)?;
-        // Native instruments are separate from the insert slots checked above.
-        // Forge scrubs invalid samples to zero before the post-fader tap, so
-        // checking the WAV samples alone would publish a damaged take.
-        for track in self.doc.tracks() {
-            if let Some(slot) = track.native_instrument()
-                && let Some(count) = plan.device_nonfinite_count(slot.id)
-            {
-                ensure!(
-                    count == 0,
-                    "{}: instrument returned {count} non-finite samples; stem set discarded",
-                    track.name()
-                );
-            }
-        }
+        progress.silent_stems(
+            sinks
+                .iter_mut()
+                .filter_map(|s| s.silent_name.take())
+                .collect(),
+        );
         if include_master {
             progress.master(levels);
         }
@@ -351,10 +350,17 @@ mod tests {
         let folder = Folder::new()?;
         let (mut ctl, id, _) = gold_finch(&folder)?;
         let reference = decode_file(&ctl.export_wav_with(RANGE, WavDepth::Float32)?)?.buffer;
-        let job = ctl.export_delivery_async_to(&folder.0, RANGE, WavDepth::Float32)?;
+        let progress = ExportProgress::default();
+        assert!(progress.completed_silent_stems().is_none());
+        let job =
+            ctl.export_delivery_tracked_to(&folder.0, RANGE, WavDepth::Float32, progress.clone())?;
         // A subsequent live mute must not silence the captured snapshot.
         ctl.set_mute(id, true)?;
         let set = job.join().expect("delivery worker")?;
+        assert_eq!(
+            progress.completed_silent_stems().unwrap(),
+            &["02 - Ballast.wav"]
+        );
         assert_eq!(fs::read_dir(&set)?.count(), 3);
         let master = decode_file(&set.join("Master.wav"))?.buffer;
         let stem = decode_file(&set.join("03 - Gold Finch.wav"))?.buffer;

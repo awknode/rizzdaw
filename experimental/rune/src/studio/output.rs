@@ -421,8 +421,19 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
                         "Silent master  ·  ".into()
                     }
                 });
+            let stems = match s.output.progress.completed_silent_stems() {
+                Some([first, rest @ ..]) => {
+                    let others = if rest.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" +{}", rest.len())
+                    };
+                    format!("Silent stem: {first}{others} · check mute, solo, notes and range · ")
+                }
+                _ => String::new(),
+            };
             format!(
-                "Rendered in {:.2} s  ·  {level}{name}",
+                "Rendered in {:.2} s  ·  {stems}{level}{name}",
                 s.output.progress.elapsed().as_secs_f64()
             )
         }
@@ -445,7 +456,8 @@ fn master_preview(s: &Studio) -> (String, String, bool) {
             return (text.clone(), text, true);
         }
         if s.output.product == Product::Stems {
-            let text = "Source stems bypass master inserts and master gain.".to_owned();
+            let text = "Stems follow mute, solo and faders; they bypass master inserts and gain."
+                .to_owned();
             return (text.clone(), text, false);
         }
     }
