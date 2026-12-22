@@ -14,6 +14,9 @@ use rune::{El, col, el, row, spacer, text};
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
+#[path = "changes.rs"]
+mod changes;
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Page {
     Sound,
@@ -63,6 +66,7 @@ pub(super) struct Editor {
     /// Loaded-patch inspection: explicit compare/restore actions over the
     /// shared machine. Session-local like the draft itself.
     pub(super) compare: rizz_vm::forge::compare::DraftCompare,
+    changes: changes::Navigation,
 }
 
 fn preset(name: &str) -> Result<Preset, String> {
@@ -169,6 +173,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         viz_grab: [0.; 2],
         audition: super::audition::Audition::new(s.song.doc(), target.track, slot_id, patch_json),
         compare: Default::default(),
+        changes: Default::default(),
     });
     if let Some(value) = cutoff {
         edit(s, target, |d| {
@@ -866,7 +871,18 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
                 .truncate()
                 .help_when_truncated(identity),
         );
-    if ready && h >= 182. && w >= 700. && (dock.enabled() || e.page == Page::Sound) {
+    let enlarge = (w < 436. || h < 182.) && s.page != crate::Page::Devices;
+    if ready
+        && !enlarge
+        && e.draft.dirty()
+        && let Some(view) = &compare_view
+    {
+        title = title
+            .sticky_top(36.)
+            .fill(t.panel)
+            .child(spacer())
+            .child(changes::view(s, e, view, t, &dock));
+    } else if ready && h >= 182. && w >= 700. && (dock.enabled() || e.page == Page::Sound) {
         title = title.child(spacer().key("forge-hint-space")).child(
             text(if dock.enabled() {
                 match e.page {
@@ -888,9 +904,6 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     }
     // The dock can promote to Devices. Once there, repeating that action
     // cannot make a short window any taller: scroll the minimum editor.
-    let narrow = w < 436.;
-    let short = h < 182.;
-    let enlarge = (narrow || short) && s.page != crate::Page::Devices;
     // 3 tabs, Compare, Audition, Cancel and Apply, 7 gaps and 16px inset.
     let width = w.max(516.);
     let mut height = h.max(if enlarge { 108. } else { 182. });
@@ -2268,6 +2281,81 @@ mod tests {
             .into_iter()
             .find(|e| e.focused)
             .and_then(|e| e.key)
+    }
+
+    #[test]
+    fn changed_controls_reveal_draft_sound_and_matrix_without_publishing() -> anyhow::Result<()> {
+        use rizz_vm::forge::modulation::RouteField;
+
+        let (_folder, mut s, track) = instrument()?;
+        let doc = s.song.doc().clone();
+        let target = Target {
+            track,
+            slot: doc.track(track).unwrap().native_instrument().unwrap().id,
+            revision: s.song.ctl.document_revision(),
+        };
+        open(&mut s, target, None);
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.016);
+        settle(&mut rt);
+        assert!(rt.find("forge-change-next").is_none());
+        rt.update(|s, _| {
+            edit(s, target, |d| {
+                d.set_plain("filter1.cutoff", 8000.)?;
+                d.set_plain("osc1.pos", 0.72)?;
+                d.set_route_field(1, RouteField::Destination, Some("osc1.pos"))?;
+                d.set_plain("matrix.1.depth", -0.125)?;
+                d.set_route_present(16, true)
+            });
+            assert!(s.notice.is_empty(), "{}", s.notice);
+        });
+        settle(&mut rt);
+        let draft = &rt.state.forge.editor.as_ref().unwrap().draft;
+        let original = draft.original().clone();
+        let edited = draft.patch().clone();
+        let revision = draft.edit_revision();
+        rt.click("forge-compare");
+        settle(&mut rt);
+        assert!(rt.state.forge.editor.as_ref().unwrap().compare.comparing());
+        for (button, expected) in [
+            ("forge-change-next", "forge-deep-osc1.pos"),
+            ("forge-change-next", "forge-deep-filter1.cutoff"),
+            ("forge-change-next", "forge-matrix-1-dest"),
+            ("forge-change-next", "forge-matrix-1-depth"),
+            ("forge-change-next", "forge-matrix-16-dest"),
+            ("forge-change-next", "forge-deep-osc1.pos"),
+            ("forge-change-prev", "forge-matrix-16-dest"),
+        ] {
+            rt.click(button);
+            settle(&mut rt);
+            assert_eq!(active_control(&rt), expected);
+            let e = rt.state.forge.editor.as_ref().unwrap();
+            assert!(!e.compare.comparing());
+            assert_eq!(e.draft.edit_revision(), revision);
+            assert_eq!(e.draft.original(), &original);
+            assert_eq!(e.draft.patch(), &edited);
+            assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        }
+        // A deleted route still counts in Compare but has no mounted draft
+        // destination. Do not redirect navigation to a different slot or Add.
+        rt.update(|s, _| {
+            edit(s, target, |d| {
+                d.cancel();
+                d.set_route_present(1, false)
+            });
+            assert!(s.notice.is_empty(), "{}", s.notice);
+        });
+        settle(&mut rt);
+        assert!(rt.find("forge-change-next").is_none());
+        assert!(rt.find("forge-change-prev").is_none());
+        assert!(rt.find("forge-changes-unavailable").is_some());
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        Ok(())
     }
 
     /// Keyboard traversal: every editor control — group/page navigation, the
