@@ -11353,3 +11353,191 @@ fn uiw288_populated_17track_walkthrough() {
     let glabel = exr_label(&rt, &exr_key("exr"));
     assert!(glabel.contains("17 stems") && glabel.contains("2 silent"), "accessible summary: {glabel}");
 }
+// ---- UIW289–300 recovery review Welcome/Relink extension ----
+
+fn rec_key(p: &str) -> String { format!("wui-rec-{}", p) }
+fn rec_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn rec_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw289_generation_explanation() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let gens = rec_text(&rt, &rec_key("rec-gens"));
+    // fixture: saved 3, recovery 5 — checkpoint 2 newer
+    assert!(gens.contains("2 generations newer"), "explains gap: {gens}");
+    assert!(gens.contains("saved gen 3") && gens.contains("recovery gen 5"), "exact numbers kept: {gens}");
+    // saved-newer variant warns about losing work
+    rt.update(|s, _| { s.recovery_reviews[0].recovery_generation = 1; });
+    rt.frame(0.016);
+    assert!(rec_text(&rt, &rec_key("rec-gens")).contains("recovery would lose saved work"), "saved-newer consequence");
+    // equal variant
+    rt.update(|s, _| { s.recovery_reviews[0].recovery_generation = 3; });
+    rt.frame(0.016);
+    assert!(rec_text(&rt, &rec_key("rec-gens")).contains("matches the last save"), "equal case exact");
+}
+
+#[test]
+fn uiw290_action_consequences_explicit() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let open = rec_label(&rt, &rec_key("rec-row-iss-vox-open-copy"));
+    assert!(open.contains("original project stays untouched"), "open consequence: {open}");
+    let keep = rec_label(&rt, &rec_key("rec-row-iss-vox-keep-original"));
+    assert!(keep.contains("discards the recovery copy"), "keep consequence: {keep}");
+    let locate = rec_label(&rt, &rec_key("rec-row-iss-vox-locate"));
+    assert!(locate.contains("nothing is copied yet"), "locate consequence: {locate}");
+}
+
+#[test]
+fn uiw291_changed_vs_missing_distinct() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rec_text(&rt, &rec_key("rec-row-iss-changed-title")).contains("changed file"), "changed distinct");
+    assert!(rec_text(&rt, &rec_key("rec-row-iss-vox-title")).contains("missing recording"), "missing distinct");
+    assert!(!rec_text(&rt, &rec_key("rec-row-iss-vox-title")).contains("changed"), "never conflated");
+}
+
+#[test]
+fn uiw292_recoverable_rescan_focus() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &rec_key("rec-rescan")).is_some(), "rescan mounted");
+    rt.click(&rec_key("rec-rescan"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.recovery_intents.iter().any(|i| i == "rescan"), "rescan intent: {:?}", rt.state.recovery_intents);
+}
+
+#[test]
+fn uiw293_busy_cancel_interaction() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // start scan -> busy; row actions retire, cancel offered
+    rt.click(&rec_key("rec-rescan"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.recovery_reviews[0].busy, "busy truth");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &rec_key("rec-cancel")).is_some(), "cancel offered while busy");
+    assert!(rect_of(&rt, &rec_key("rec-row-iss-vox-open-copy")).is_none(), "row actions retire while busy");
+    rt.click(&rec_key("rec-cancel"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.recovery_intents.iter().any(|i| i == "cancel-scan"), "cancel intent");
+    assert!(!rt.state.recovery_reviews[0].busy, "busy cleared");
+}
+
+#[test]
+fn uiw294_missing_unverified_external_distinct() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // external marked on meta line
+    assert!(rec_text(&rt, &rec_key("rec-row-iss-changed-meta")).contains("external"), "external distinct");
+    assert!(rec_text(&rt, &rec_key("rec-row-iss-vst-meta")).contains("external"), "vst external");
+    assert!(!rec_text(&rt, &rec_key("rec-row-iss-vox-meta")).contains("external"), "internal not marked");
+    // unverified candidate still distinct from missing
+    assert!(rec_label(&rt, &rec_key("rec-row-iss-grain-candidate")).contains("unverified"), "unverified distinct");
+}
+
+#[test]
+fn uiw295_portable_broken_link_summary() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let sum = rec_text(&rt, &rec_key("rec-portsummary"));
+    // broken: missing recording + changed file = 2; external: vst + changed = 2
+    assert!(sum.contains("2 broken links"), "exact broken count: {sum}");
+    assert!(sum.contains("2 external paths"), "exact external count: {sum}");
+}
+
+#[test]
+fn uiw296_copy_only_repair_disclosed() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rec_text(&rt, &rec_key("rec-row-iss-vox-copyonly")).contains("repair copies into project"), "copy-only disclosed");
+    // rows without candidates have no repair disclosure
+    assert!(rect_of(&rt, &rec_key("rec-row-iss-bus-copyonly")).is_none(), "no fabricated disclosure");
+}
+
+#[test]
+fn uiw297_clock_uncertainty_chronology() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &rec_key("rec-clockunc")).is_none(), "no false uncertainty");
+    rt.update(|s, _| { s.recovery_reviews[0].clock_uncertain = true; });
+    rt.frame(0.016);
+    assert!(rec_text(&rt, &rec_key("rec-clockunc")).contains("timestamps approximate"), "uncertainty disclosed");
+}
+
+#[test]
+fn uiw298_focus_retained_on_candidate_change() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // move cursor to iss-vox, then mutate its candidate — cursor retained
+    rt.update(|s, _| {
+        crate::workspace_ui::recovery_review::RecoveryReviewHost::recovery_review_ui_mut(s).cursor = Some("iss-vox".into());
+    });
+    rt.frame(0.016);
+    rt.update(|s, _| {
+        s.recovery_reviews[0].issues[0].candidate = Some(("/Volumes/other/vocal take 3.wav".into(), crate::workspace_ui::recovery_review::CandidateTrust::Unverified));
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.recovery_review_ui.cursor.as_deref(), Some("iss-vox"), "stable-id cursor retained across candidate change");
+}
+
+#[test]
+fn uiw299_keyboard_essentials_compact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // up/down cursor navigation focus-scoped on the review root
+    rt.update(|_s, tx| tx.focus(rec_key("rec"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert!(rt.state.recovery_review_ui.cursor.is_some(), "cursor moves by keyboard");
+    let first = rt.state.recovery_review_ui.cursor.clone();
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert_ne!(rt.state.recovery_review_ui.cursor, first, "cursor advances");
+    // rescan keyboard-activatable
+    rt.update(|_s, tx| tx.focus(rec_key("rec-rescan"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.recovery_intents.iter().any(|i| i == "rescan"), "keyboard rescan");
+}
+
+#[test]
+fn uiw300_additive_consumer_compat() {
+    // existing consumer surface unchanged: rows, actions, generation line,
+    // revision retirement all still present with extension mounted
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &rec_key("rec-row-iss-vox")).is_some(), "rows intact");
+    rt.click(&rec_key("rec-row-iss-vox-open-copy"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.recovery_intents.iter().any(|i| i == "open-copy:iss-vox"), "original intent flow intact");
+    {
+        use crate::workspace_ui::recovery_review::{RecoveryAction, RecoveryReviewHost};
+        rt.update(|s, _tx| s.recovery_review_intent(RecoveryAction::OpenCopy { key: "rec".into(), row_id: "iss-vox".into(), revision: 99 }));
+    }
+    assert!(rt.state.recovery_intents.iter().any(|i| i == "retired-stale:iss-vox"), "retirement intact");
+}
+
+#[test]
+fn uiw300_fallback_stale_scan_rejection() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    {
+        use crate::workspace_ui::recovery_review::{RecoveryAction, RecoveryReviewHost};
+        rt.update(|s, _tx| s.recovery_review_intent(RecoveryAction::Rescan { key: "rec".into(), revision: 99 }));
+    }
+    assert!(rt.state.recovery_intents.iter().any(|i| i == "retired-stale:scan"), "stale scan rejected: {:?}", rt.state.recovery_intents);
+    assert!(!rt.state.recovery_reviews[0].busy, "stale never started scan");
+}

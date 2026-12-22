@@ -551,7 +551,7 @@ impl Default for Preview {
                             size_bytes: Some(4823040), modified: Some("2026-12-20 18:41".into()),
                             source: "project reference".into(),
                             candidate: Some(("/Volumes/backup/paper-satellites/media/vocal take 3.wav".into(), workspace_ui::recovery_review::CandidateTrust::VerifiedReplacement)),
-                            available: true,
+                            available: true, external: false,
                         },
                         workspace_ui::recovery_review::RecoveryIssue {
                             row_id: "iss-grain".into(), kind: workspace_ui::recovery_review::IssueKind::GeneratedBacking,
@@ -559,7 +559,7 @@ impl Default for Preview {
                             path: None, size_bytes: None, modified: None,
                             source: "media scan".into(),
                             candidate: Some(("generated cache/grain-print-9f2.wav".into(), workspace_ui::recovery_review::CandidateTrust::Unverified)),
-                            available: true,
+                            available: true, external: false,
                         },
                         workspace_ui::recovery_review::RecoveryIssue {
                             row_id: "iss-vst".into(), kind: workspace_ui::recovery_review::IssueKind::MissingTrustedPlugin,
@@ -568,7 +568,7 @@ impl Default for Preview {
                             size_bytes: None, modified: Some("2026-11-02 10:00".into()),
                             source: "plugin registry".into(),
                             candidate: None,
-                            available: false,
+                            available: false, external: true,
                         },
                         workspace_ui::recovery_review::RecoveryIssue {
                             row_id: "iss-bus".into(), kind: workspace_ui::recovery_review::IssueKind::IncompatibleBus,
@@ -576,9 +576,21 @@ impl Default for Preview {
                             path: None, size_bytes: None, modified: None,
                             source: "project reference".into(),
                             candidate: None,
-                            available: true,
+                            available: true, external: false,
+                        },
+                        workspace_ui::recovery_review::RecoveryIssue {
+                            row_id: "iss-changed".into(), kind: workspace_ui::recovery_review::IssueKind::ChangedFile,
+                            label: "drum loop.wav".into(),
+                            path: Some("/Volumes/music/shared/drum loop.wav".into()),
+                            size_bytes: Some(1024000), modified: Some("2026-12-19 09:12".into()),
+                            source: "content hash".into(),
+                            candidate: Some(("/Volumes/music/projects/paper-satellites/media/drum loop (original).wav".into(), workspace_ui::recovery_review::CandidateTrust::VerifiedReplacement)),
+                            available: true, external: true,
                         },
                     ],
+                    busy: false,
+                    rescan_available: true,
+                    clock_uncertain: false,
                 },
             ],
             automation_strips: vec![
@@ -1935,8 +1947,26 @@ impl workspace_ui::recovery_review::RecoveryReviewHost for Preview {
                     A::OpenCopy { .. } => "open-copy",
                     A::Locate { .. } => "locate",
                     A::KeepOriginal { .. } => "keep-original",
+                    A::Rescan { .. } | A::Cancel { .. } => unreachable!(),
                 };
                 self.recovery_intents.push(format!("{tag}:{row_id}"));
+            }
+            A::Rescan { key, revision } | A::Cancel { key, revision } => {
+                let is_rescan = matches!(&action, A::Rescan { .. });
+                if let Some(m) = self.recovery_reviews.iter_mut().find(|m| m.key == *key) {
+                    if m.revision != *revision {
+                        self.recovery_intents.push("retired-stale:scan".to_owned());
+                        return;
+                    }
+                    if is_rescan {
+                        self.recovery_intents.push("rescan".to_owned());
+                        m.busy = true;
+                    } else {
+                        self.recovery_intents.push("cancel-scan".to_owned());
+                        m.busy = false;
+                    }
+                    m.revision += 1;
+                }
             }
         }
     }
