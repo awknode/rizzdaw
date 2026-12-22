@@ -5659,6 +5659,68 @@ mod tests {
     }
 
     #[test]
+    fn group_mix_keyboard_combines_absolute_gain_relative_pan_and_mixed_switches()
+    -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let ids @ [a, b] = [0, 1].map(|i| rt.state.song.doc().tracks()[i].id());
+        rt.state.song.ctl.set_volume(a, f32::NEG_INFINITY)?;
+        rt.state.song.ctl.set_volume(b, -6.)?;
+        rt.state.song.ctl.set_pan(a, -0.5)?;
+        rt.state.song.ctl.set_pan(b, 0.75)?;
+        rt.state.song.ctl.set_mute(a, true)?;
+        rt.state.song.ctl.set_solo(b, true)?;
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.frame(0.);
+        for id in ids {
+            rt.click(&format!("mix-mark-{id}"));
+            rt.frame(0.016);
+        }
+        key(&mut rt, Key::Text("g".into()));
+        for expected in [
+            "Mute 1/2 · Keep",
+            "Solo 1/2 · Keep",
+            "Gain -144.00…+12.00 dB · Pan -50.00…+25.00% · −∞ stays silent",
+        ] {
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| !e.exiting && e.text.as_deref() == Some(expected)),
+                "{expected}"
+            );
+        }
+        rt.paste("0 dB");
+        key(&mut rt, Key::Tab);
+        rt.paste("+25%");
+        for (control, presses) in [
+            ("gain-mode", 1),
+            ("pan-mode", 0),
+            ("mute", 2),
+            ("solo", 1),
+            ("clear", 0),
+            ("cancel", 0),
+            ("apply", 1),
+        ] {
+            key(&mut rt, Key::Tab);
+            assert_eq!(focused_key(&rt), Some(format!("mix-group-{control}")));
+            assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+            for _ in 0..presses {
+                key(&mut rt, Key::Enter);
+            }
+        }
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        for (id, pan) in [(a, -0.25), (b, 1.)] {
+            let track = rt.state.song.doc().track(id).unwrap();
+            assert_eq!((track.volume_db(), track.pan()), (Db::UNITY, pan));
+            assert!(!track.mute() && track.solo());
+        }
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
     fn group_mix_pointer_entry_rejects_whole_move_and_undo_aba() -> anyhow::Result<()> {
         let mut rt = studio_runtime()?;
         let [a, b] = [0, 1].map(|i| rt.state.song.doc().tracks()[i].id());
@@ -5673,6 +5735,8 @@ mod tests {
         rt.click("mix-group-edit");
         rt.frame(0.016);
         rt.paste("+2");
+        rt.click("mix-group-mute");
+        rt.frame(0.016);
         rt.click("mix-group-apply");
         rt.frame(0.016);
         assert!(rt.find("mix-group-error").is_some());
@@ -5701,9 +5765,9 @@ mod tests {
             .join("../../examples/afterglow/Afterglow.rizz.json");
         let mut s = Studio::new(super::super::score::Score::load(&path, true)?);
         let ids = [0, 1].map(|i| s.song.doc().tracks()[i].id());
-        for id in ids {
-            s.song.ctl.set_pan(id, 0.)?;
-        }
+        s.song.ctl.set_pan(ids[0], -0.75)?;
+        s.song.ctl.set_pan(ids[1], 1.)?;
+        s.song.ctl.set_mute(ids[0], true)?;
         let before = s.song.doc().clone();
         let mut rt = Runtime::new(
             s,
@@ -5724,6 +5788,8 @@ mod tests {
         assert_eq!(group::count(&rt.state), 2);
         rt.click("mix-group-edit");
         rt.frame(0.016);
+        rt.click("mix-group-pan-mode");
+        rt.frame(0.016);
         rt.click("mix-group-pan");
         rt.paste("12.5%");
         rt.click("mix-group-apply");
@@ -5737,6 +5803,7 @@ mod tests {
             let now = rt.state.song.doc().track(id).unwrap();
             assert_eq!(now.pan(), 0.125);
             assert_eq!(now.volume_db(), before.track(id).unwrap().volume_db());
+            assert_eq!(now.mute(), before.track(id).unwrap().mute());
         }
         key(&mut rt, Key::Text("x".into()));
         assert_eq!(group::count(&rt.state), 1);

@@ -120,6 +120,105 @@ fn linked_mix_changes_both_signals_in_one_undoable_plan() -> Result<()> {
 }
 
 #[test]
+fn absolute_base_mix_keeps_relative_automation_audible_across_history() -> Result<()> {
+    use crate::controller::routing::MixAutomationLane;
+    use rizz_engine::mix::Point;
+
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let (mut ctl, ids @ [a, b], bus) = routed_pair(&dir)?;
+    for (id, lane, value) in [
+        (a, MixAutomationLane::Volume, -6.),
+        (b, MixAutomationLane::Pan, -0.5),
+    ] {
+        ctl.edit_mix_automation(id, lane, None, Some(Point { tick: 0, value }))?;
+    }
+    ctl.set_mute(a, true)?;
+    ctl.set_solo(b, true)?;
+    let backend = stepped(&mut ctl)?;
+    ctl.play()?;
+    let original = settled(&backend);
+    assert!(original[0] == 0. && original[1] < -0.01);
+    let before = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    let settings = [
+        TrackMix::Volume(Db::UNITY),
+        TrackMix::Pan(0.),
+        TrackMix::Mute(false),
+        TrackMix::Solo(true),
+    ];
+    ctl.edit_group_mix(&before, ctl.document_revision(), &ids, 0., 0., &settings)?;
+    let after = ctl.project().clone();
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+    assert!(Arc::ptr_eq(
+        before.track(bus).unwrap(),
+        after.track(bus).unwrap()
+    ));
+    for id in ids {
+        let track = after.track(id).unwrap();
+        assert_eq!((track.volume_db().get(), track.pan()), (0., 0.));
+        assert!(track.solo() && !track.mute());
+        assert_eq!(track.passthrough(), before.track(id).unwrap().passthrough());
+    }
+    // The base pan is centred on both strips. The separate Mix Map lanes
+    // still attenuate A by 6 dB and balance B halfway to the left.
+    let mix = settled(&backend);
+    let center = std::f32::consts::FRAC_1_SQRT_2;
+    assert!((mix[0] - 0.25 * 10f32.powf(-6. / 20.) * center).abs() < 1e-6);
+    assert!((mix[1] + 0.125 * 0.5 * center).abs() < 1e-6);
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    assert_eq!(settled(&backend), original);
+    assert!(ctl.redo()?);
+    assert!(Arc::ptr_eq(&after, ctl.project()));
+    assert_eq!(settled(&backend), mix);
+    Ok(())
+}
+
+#[test]
+fn grouped_solo_and_mute_recompute_the_unmarked_gate_without_editing_it() -> Result<()> {
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let (mut ctl, [a, b], bus) = routed_pair(&dir)?;
+    let backend = stepped(&mut ctl)?;
+    ctl.play()?;
+    let original = settled(&backend);
+    assert!(original[0] > 0.01 && original[1] < -0.01);
+    let before = ctl.project().clone();
+    let targets = [a, bus];
+    ctl.edit_group_mix(
+        &before,
+        ctl.document_revision(),
+        &targets,
+        0.,
+        0.,
+        &[TrackMix::Solo(true)],
+    )?;
+    let isolated = ctl.project().clone();
+    assert_eq!(ctl.track_gate_open(b), Some(false));
+    assert_eq!(settled(&backend), [original[0], 0.]);
+    ctl.edit_group_mix(
+        &isolated,
+        ctl.document_revision(),
+        &targets,
+        0.,
+        0.,
+        &[TrackMix::Mute(true), TrackMix::Solo(false)],
+    )?;
+    assert_eq!(ctl.track_gate_open(b), Some(true));
+    assert!(Arc::ptr_eq(
+        before.track(b).unwrap(),
+        ctl.project().track(b).unwrap()
+    ));
+    assert_eq!(settled(&backend), [0., original[1]]);
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&isolated, ctl.project()));
+    assert_eq!(settled(&backend), [original[0], 0.]);
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    assert_eq!(settled(&backend), original);
+    Ok(())
+}
+
+#[test]
 fn saved_group_survives_pending_swap_reopen_and_fast_edits_after_undo() -> Result<()> {
     let dir = Staging::new(&std::env::temp_dir())?;
     let (mut ctl, ids @ [a, b], bus) = routed_pair(&dir)?;
@@ -213,7 +312,7 @@ fn locked_group_child_blocks_the_move_but_freeze_keeps_mix_live() -> Result<()> 
     let revision = loaded.document_revision();
     assert!(
         loaded
-            .adjust_group_mix(&locked, revision, &ids, 3., 0.25)
+            .edit_group_mix(&locked, revision, &ids, 3., 0.25, &[TrackMix::Solo(true)])
             .is_err()
     );
     assert!(Arc::ptr_eq(&locked, loaded.project()));
@@ -266,6 +365,37 @@ fn invalid_or_stale_group_never_changes_live_params_history_or_redo() -> Result<
             .is_err()
     );
     let missing = TrackId::new();
+    for invalid in [
+        TrackMix::Pan(f32::NAN),
+        TrackMix::Pan(1.01),
+        TrackMix::Volume(Db::new(6.01).unwrap()),
+        TrackMix::Volume(Db::new(-151.).unwrap()),
+        TrackMix::Mute(false), // duplicate, contradictory set
+    ] {
+        assert!(
+            ctl.edit_group_mix(
+                &snapshot,
+                revision,
+                &[a, b],
+                0.,
+                0.,
+                &[TrackMix::Mute(true), invalid]
+            )
+            .is_err()
+        );
+    }
+    assert!(
+        ctl.edit_group_mix(&snapshot, revision, &[a, b], 0., 0.1, &[TrackMix::Pan(0.)])
+            .is_err()
+    );
+    ctl.edit_group_mix(
+        &snapshot,
+        revision,
+        &[a, b],
+        0.,
+        0.,
+        &[TrackMix::Mute(false), TrackMix::Solo(false)],
+    )?;
     for (ids, db, pan) in [
         (&[][..], 1., 0.),
         (&[a, missing], 1., 0.),
@@ -324,7 +454,14 @@ fn full_plan_queue_rejects_the_entire_move_and_preserves_redo() -> Result<()> {
     }
     let plan = ctl.audio.plan.clone();
     let err = ctl
-        .adjust_group_mix(&snapshot, revision, &ids, 1., -0.25)
+        .edit_group_mix(
+            &snapshot,
+            revision,
+            &ids,
+            1.,
+            -0.25,
+            &[TrackMix::Mute(true)],
+        )
         .unwrap_err();
     assert_eq!(err.downcast_ref::<SinkError>(), Some(&SinkError::QueueFull));
     assert!(Arc::ptr_eq(&plan, &ctl.audio.plan));

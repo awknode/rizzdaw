@@ -1,7 +1,9 @@
 use super::DocumentController;
 use anyhow::{Context, Result, ensure};
+use rizz_core::document::MAX_VOLUME_DB;
 use rizz_core::edit::{EditCommand, TrackMix};
 use rizz_core::{Db, DeviceKind, Document, Track, TrackId};
+use rizz_engine::VOLUME_FLOOR_DB;
 use std::{collections::HashSet, sync::Arc};
 
 impl DocumentController {
@@ -18,6 +20,22 @@ impl DocumentController {
         tracks: &[TrackId],
         gain_delta_db: f32,
         pan_delta: f32,
+    ) -> Result<()> {
+        self.edit_group_mix(snapshot, revision, tracks, gain_delta_db, pan_delta, &[])
+    }
+
+    /// Apply relative offsets and/or absolute strip properties in one plan swap.
+    /// An axis can be offset OR set, never both. Absolute zero is a real set;
+    /// omitted properties keep each member's value, including mixed mute/solo.
+    /// These are base controls: Mix Map automation stays in the routing patch.
+    pub fn edit_group_mix(
+        &mut self,
+        snapshot: &Arc<Document>,
+        revision: u64,
+        tracks: &[TrackId],
+        gain_delta_db: f32,
+        pan_delta: f32,
+        absolute: &[TrackMix],
     ) -> Result<()> {
         ensure!(
             Arc::ptr_eq(snapshot, self.project()) && revision == self.document_revision(),
@@ -42,25 +60,66 @@ impl DocumentController {
             "Duplicate track in mix group"
         );
 
+        let (mut gain, mut balance, mut mute, mut solo) = (None, None, None, None);
+        for &property in absolute {
+            match property {
+                TrackMix::Volume(db) if gain.is_none() && gain_delta_db == 0. => {
+                    ensure!(
+                        db == Db::NEG_INF || (VOLUME_FLOOR_DB..=MAX_VOLUME_DB).contains(&db.get()),
+                        "Gain must be −∞ or {VOLUME_FLOOR_DB}…+{MAX_VOLUME_DB} dB"
+                    );
+                    gain = Some(db);
+                }
+                TrackMix::Pan(pan) if balance.is_none() && pan_delta == 0. => {
+                    ensure!((-1.0..=1.0).contains(&pan), "Pan must be −100…+100%");
+                    balance = Some(pan);
+                }
+                TrackMix::Mute(on) if mute.is_none() => mute = Some(on),
+                TrackMix::Solo(on) if solo.is_none() => solo = Some(on),
+                _ => anyhow::bail!("Choose only one change per mix control"),
+            }
+        }
+
         let mut staged = snapshot.tracks().to_vec();
         let mut changed = false;
         for track in &mut staged {
             if !remaining.remove(&track.id()) {
                 continue;
             }
-            ensure!(!self.track_locked(track.id())?, "Unlock the track first");
-            let mut volume = track.volume_db();
+            ensure!(
+                !self.track_locked(track.id())?,
+                "Unlock {} first",
+                track.name()
+            );
+            let mut volume = gain.unwrap_or(track.volume_db());
             if gain_delta_db != 0. && volume != Db::NEG_INF {
                 let db = volume.get() + gain_delta_db;
                 ensure!(
-                    db >= rizz_engine::VOLUME_FLOOR_DB,
-                    "Track volume below mixer floor"
+                    (VOLUME_FLOOR_DB..=MAX_VOLUME_DB).contains(&db),
+                    "Gain outside {VOLUME_FLOOR_DB}…+{MAX_VOLUME_DB} dB on {}",
+                    track.name()
                 );
                 volume = Db::new(db).context("Invalid track volume")?;
             }
-            let pan = track.pan() + pan_delta;
-            if volume != track.volume_db() || pan != track.pan() {
-                *track = Arc::new((**track).clone().with_volume_db(volume)?.with_pan(pan)?);
+            let pan = balance.unwrap_or(track.pan() + pan_delta);
+            ensure!(
+                (-1.0..=1.0).contains(&pan),
+                "Pan outside −100…+100% on {}",
+                track.name()
+            );
+            let mute = mute.unwrap_or(track.mute());
+            let solo = solo.unwrap_or(track.solo());
+            if (volume, pan, mute, solo)
+                != (track.volume_db(), track.pan(), track.mute(), track.solo())
+            {
+                *track = Arc::new(
+                    (**track)
+                        .clone()
+                        .with_volume_db(volume)?
+                        .with_pan(pan)?
+                        .with_mute(mute)
+                        .with_solo(solo),
+                );
                 changed = true;
             }
         }

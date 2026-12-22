@@ -1,4 +1,4 @@
-//! Explicit relative edits. Marks have no effect on the bank's single active
+//! Explicit group edits. Marks have no effect on the bank's single active
 //! descendant or on the ordinary per-strip controls.
 use super::*;
 
@@ -11,10 +11,76 @@ pub(super) struct State {
     generation: u64,
     editing: bool,
     drafts: [TextEdit; 2],
+    absolute: [bool; 2],
+    switches: [Option<bool>; 2],
+    stats: Stats,
     retired: TextEdit,
     error: Option<String>,
     #[cfg(feature = "workspace-experimental")]
     summary: rune::RetainedRegion,
+}
+
+// Captured once when opening the editor, from the guarded selection only.
+#[derive(Default)]
+struct Stats {
+    finite_db: Option<(f32, f32)>,
+    silent: usize,
+    pan: (f32, f32),
+    enabled: [usize; 2],
+}
+
+impl Stats {
+    fn read(group: &Selection) -> Self {
+        let mut stats = Self {
+            pan: (1., -1.),
+            ..Default::default()
+        };
+        for track in group
+            .snapshot
+            .tracks()
+            .iter()
+            .filter(|t| group.tracks.contains(&t.id()))
+        {
+            let db = track.volume_db().get();
+            if db.is_finite() {
+                let (min, max) = stats.finite_db.get_or_insert((db, db));
+                *min = min.min(db);
+                *max = max.max(db);
+            } else {
+                stats.silent += 1;
+            }
+            stats.pan.0 = stats.pan.0.min(track.pan());
+            stats.pan.1 = stats.pan.1.max(track.pan());
+            stats.enabled[0] += usize::from(track.mute());
+            stats.enabled[1] += usize::from(track.solo());
+        }
+        stats
+    }
+
+    fn gain_limits(&self, absolute: bool) -> Option<(f32, f32)> {
+        let (quiet, loud) = if absolute { (0., 0.) } else { self.finite_db? };
+        Some((
+            rizz_engine::VOLUME_FLOOR_DB - quiet,
+            Parameter::Volume.bounds().1 - loud,
+        ))
+    }
+
+    fn ranges(&self, [gain, pan]: [bool; 2]) -> String {
+        let db = match self.gain_limits(gain) {
+            Some((lo, hi)) => format!("{}{lo:+.2}…{hi:+.2} dB", if gain { "−∞ or " } else { "" }),
+            None => "silent · use Absolute".into(),
+        };
+        let (lo, hi) = if pan {
+            (-100., 100.)
+        } else {
+            ((-1. - self.pan.0) * 100., (1. - self.pan.1) * 100.)
+        };
+        let mut ranges = format!("Gain {db} · Pan {lo:+.2}…{hi:+.2}%");
+        if !gain && self.silent > 0 && self.finite_db.is_some() {
+            ranges.push_str(" · −∞ stays silent");
+        }
+        ranges
+    }
 }
 
 struct Selection {
@@ -95,7 +161,8 @@ fn busy(s: &Studio) -> bool {
     if s.mix.navigator.is_open() {
         return true;
     }
-    s.mix.entry.is_some()
+    s.automation.active()
+        || s.mix.entry.is_some()
         || s.mix.routing_entry.is_some()
         || s.mix.popup.is_some()
         || !s.mix.sends.gestures.is_empty()
@@ -180,14 +247,18 @@ fn open(s: &mut Studio, tx: &mut Tx) {
     if s.mix.group.editing || busy(s) || discard_stale(s, tx) {
         return;
     }
-    if count(s) == 0 {
+    let Some(group) = selection(s) else {
         s.notice = "Mark strips with X or their numbered buttons first".into();
         return;
-    }
+    };
+    let stats = Stats::read(group);
     let state = &mut s.mix.group;
     state.generation = state.generation.wrapping_add(1);
     state.editing = true;
     state.drafts = Default::default();
+    state.absolute = [false; 2];
+    state.switches = [None; 2];
+    state.stats = stats;
     tx.focus(GAIN, false);
     tx.instant();
 }
@@ -216,11 +287,12 @@ pub(super) fn trigger(s: &Studio, count: usize, t: Tokens) -> El {
         .child(
             route_text_button(
                 "mix-group-edit".into(),
-                format!("Adjust gain and pan for {count} marked strips (G)"),
+                format!("Edit gain, pan, mute and solo for {count} marked strips (G)"),
                 format!("Group {count} · G"),
                 true,
                 [82., 24.],
-                "Edit relative gain and pan · X toggles membership · Escape clears marks".into(),
+                "Relative or absolute gain and pan · Mute and solo · X marks · Escape clears"
+                    .into(),
                 t,
             )
             .focusable(false)
@@ -232,13 +304,9 @@ pub(super) fn trigger(s: &Studio, count: usize, t: Tokens) -> El {
         )
 }
 
-// These are signed offsets, not absolute Parameter values. A 120-point pan
-// move or +10 dB can be valid. The controller checks each resulting value.
-fn offset(edit: &TextEdit, unit: &str) -> Option<f32> {
+// A 120-point pan move or +10 dB can be valid in relative mode.
+fn signed(edit: &TextEdit, unit: &str) -> Option<f32> {
     let value = edit.text.trim().to_ascii_lowercase().replace('−', "-");
-    if value.is_empty() {
-        return Some(0.);
-    }
     value
         .strip_suffix(unit)
         .unwrap_or(&value)
@@ -248,6 +316,51 @@ fn offset(edit: &TextEdit, unit: &str) -> Option<f32> {
         .filter(|n| n.is_finite())
 }
 
+struct Request {
+    db: f32,
+    pan: f32,
+    set: Vec<TrackMix>,
+}
+
+fn request(state: &State) -> Result<Request, (&'static str, &'static str)> {
+    let [db, pan] = &state.drafts;
+    let mut edit = Request {
+        db: 0.,
+        pan: 0.,
+        set: Vec::new(),
+    };
+    if !db.text.trim().is_empty() {
+        if state.absolute[0] {
+            let value = Parameter::Volume
+                .parse(&db.text)
+                .ok()
+                .and_then(Db::new)
+                .ok_or(("Set gain to −∞ or −150…+6 dB", GAIN))?;
+            edit.set.push(TrackMix::Volume(value));
+        } else {
+            edit.db = signed(db, "db").ok_or(("Enter a finite gain offset in dB", GAIN))?;
+        }
+    }
+    if !pan.text.trim().is_empty() {
+        let value = signed(pan, "%").ok_or(("Enter signed pan in %", PAN))? / 100.;
+        if state.absolute[1] {
+            if !(-1.0..=1.0).contains(&value) {
+                return Err(("Set pan to −100…+100%", PAN));
+            }
+            edit.set.push(TrackMix::Pan(value));
+        } else {
+            edit.pan = value;
+        }
+    }
+    if let Some(on) = state.switches[0] {
+        edit.set.push(TrackMix::Mute(on));
+    }
+    if let Some(on) = state.switches[1] {
+        edit.set.push(TrackMix::Solo(on));
+    }
+    Ok(edit)
+}
+
 fn submit(s: &mut Studio, generation: u64, tx: &mut Tx) {
     if !s.mix.group.editing || generation != s.mix.group.generation || discard_stale(s, tx) {
         return;
@@ -255,21 +368,27 @@ fn submit(s: &mut Studio, generation: u64, tx: &mut Tx) {
     let Some(group) = selection(s) else {
         return;
     };
-    let [db, pan] = &s.mix.group.drafts;
-    let (message, focus) = match (offset(db, "db"), offset(pan, "%")) {
-        (None, _) => ("Enter a finite gain offset in dB".to_owned(), GAIN),
-        (_, None) => ("Enter a finite pan offset in %".to_owned(), PAN),
+    let (message, focus) = match request(&s.mix.group) {
+        Err((message, focus)) => (message.to_owned(), focus),
         _ if busy(s) => ("Finish the active edit first".to_owned(), GAIN),
-        (Some(db), Some(pan)) => {
+        Ok(edit) => {
             let snapshot = group.snapshot.clone();
             let revision = group.revision;
             let ids: Vec<_> = group.tracks.iter().copied().collect();
-            s.run(|ctl| ctl.adjust_group_mix(&snapshot, revision, &ids, db, pan / 100.));
+            s.run(|ctl| {
+                ctl.edit_group_mix(&snapshot, revision, &ids, edit.db, edit.pan, &edit.set)
+            });
             if s.notice.is_empty() {
                 close(s, tx, true);
                 return;
             }
-            (s.notice.clone(), GAIN)
+            let (min, max) = s.mix.group.stats.pan;
+            let focus = if min + edit.pan < -1. || max + edit.pan > 1. {
+                PAN
+            } else {
+                GAIN
+            };
+            (s.notice.clone(), focus)
         }
     };
     s.mix.group.error = Some(message);
@@ -280,13 +399,7 @@ fn submit(s: &mut Studio, generation: u64, tx: &mut Tx) {
 #[cfg(feature = "workspace-experimental")]
 fn summary(s: &Studio, t: Tokens, width: f32) -> El {
     use crate::workspace_ui::strip_meter::{GroupValue, NarrowGroupModel, group_view};
-    fn spread(values: impl Iterator<Item = f32>) -> GroupValue {
-        let Some((min, max)) = values
-            .map(|v| (v, v))
-            .reduce(|(lo, hi), (v, _)| (lo.min(v), hi.max(v)))
-        else {
-            return GroupValue::None;
-        };
+    fn spread(min: f32, max: f32) -> GroupValue {
         if min == max {
             GroupValue::Uniform(min)
         } else {
@@ -300,27 +413,30 @@ fn summary(s: &Studio, t: Tokens, width: f32) -> El {
             let Some(group) = selection(s) else {
                 return el();
             };
-            let tracks = group
-                .snapshot
-                .tracks()
-                .iter()
-                .filter(|track| group.tracks.contains(&track.id()));
-            let gains = tracks.clone().map(|track| track.volume_db().get());
-            // Silent members stay silent and impose no finite dB constraint.
-            let finite = gains.clone().filter(|db| db.is_finite());
-            let Some(loudest) = finite.clone().reduce(f32::max) else {
-                return text("All selected faders are silent · only pan can change")
+            let state = &s.mix.group;
+            let stats = &state.stats;
+            let Some((min_db, max_db)) = stats.gain_limits(state.absolute[0]) else {
+                return text("All selected faders are silent · use Absolute to set gain")
                     .font(CAPTION)
                     .color(t.text);
             };
-            let quietest = finite.reduce(f32::min).unwrap_or(loudest);
+            let (quiet, loud) = stats
+                .finite_db
+                .unwrap_or((f32::NEG_INFINITY, f32::NEG_INFINITY));
             let model = NarrowGroupModel {
                 key: "mix".into(),
                 count: group.tracks.len(),
-                gain: spread(gains),
-                pan: spread(tracks.map(|track| track.pan() * 100.)),
-                min_db: rizz_engine::VOLUME_FLOOR_DB - quietest,
-                max_db: Parameter::Volume.bounds().1 - loudest,
+                gain: spread(
+                    if stats.silent > 0 {
+                        f32::NEG_INFINITY
+                    } else {
+                        quiet
+                    },
+                    loud,
+                ),
+                pan: spread(stats.pan.0 * 100., stats.pan.1 * 100.),
+                min_db,
+                max_db,
                 revision: group.revision,
             };
             group_view(s, cx, t, &model, width)
@@ -338,13 +454,15 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
     let n = state.selection.as_ref()?.tracks.len();
     let width = (w - 8.).clamp(1., 552.);
     let inner = (width - 20.).max(1.);
-    let extra = if WORKSPACE && width >= 520. && h >= 188. {
+    let header = if h >= 160. { 22. } else { 0. };
+    let extra = if WORKSPACE && width >= 520. && h >= 206. {
         40.
     } else {
         0.
     };
-    let height = 136. + extra;
-    let title = format!("Relative mix · {n} marked");
+    let height = 136. + header + extra;
+    let top = 4. + header + extra;
+    let title = format!("{n} marked · Base mix · Blank keeps · Automation unchanged");
     let mut dialog = el()
         .key(format!("mix-group-dialog-{session}-{generation}"))
         .role("dialog")
@@ -358,21 +476,40 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
         .size(width, height)
         .fill(t.raised)
         .border(1., t.stroke)
-        .radius(6.)
-        .child(text(title).font(LABEL).color(t.text).absolute(10., 6.));
+        .radius(6.);
+    if header > 0. {
+        dialog = dialog.child(
+            text(title)
+                .font(CAPTION)
+                .color(t.text)
+                .w(inner)
+                .truncate_fade()
+                .absolute(10., 5.),
+        );
+    }
     #[cfg(feature = "workspace-experimental")]
     if extra > 0. {
         dialog = dialog.child(summary(s, t, inner).absolute(10., 26.));
     }
     let field_w = (inner - 10.).max(2.) / 2.;
-    for (i, (key, label)) in [(GAIN, "Gain offset (dB)"), (PAN, "Pan offset (%)")]
-        .into_iter()
-        .enumerate()
-    {
+    let axes = ["Gain dB", "Pan %"];
+    let labels = [0, 1].map(|i| {
+        format!(
+            "{} · {}",
+            axes[i],
+            if state.absolute[i] {
+                "Absolute"
+            } else {
+                "Relative"
+            }
+        )
+    });
+    // Keep the two fields adjacent in the tab order for quick offset edits.
+    for (i, key) in [GAIN, PAN].into_iter().enumerate() {
         let x = 10. + i as f32 * (field_w + 10.);
         let field = rune::text_input(&state.drafts[i], NUMBER)
             .key(key)
-            .label(label)
+            .label(labels[i].clone())
             .single_line()
             .size(field_w, 26.)
             .padding(3.)
@@ -381,7 +518,7 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
             .radius(3.)
             .border(1., t.stroke)
             .focus_ring(2., 1., t.accent)
-            .help("Signed offset · blank leaves this axis unchanged · Enter applies both offsets")
+            .help("Blank keeps this control · − left / + right · Enter applies all changes")
             .on_edit(move |s: &mut Studio| {
                 let state = &mut s.mix.group;
                 if s.session_id == session && state.editing && generation == state.generation {
@@ -404,14 +541,66 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
                 }
             });
         let field = if i == 0 { field.autofocus() } else { field };
-        dialog = dialog
-            .child(
-                text(label)
-                    .font(CAPTION)
-                    .color(t.text)
-                    .absolute(x, 26. + extra),
+        dialog = dialog.child(field.absolute(x, top + 28.));
+    }
+    for (index, key) in ["gain-mode", "pan-mode", "mute", "solo"]
+        .into_iter()
+        .enumerate()
+    {
+        let i = index % 2;
+        let mode = index < 2;
+        let (label, checked, help) = if mode {
+            (
+                labels[i].clone(),
+                state.absolute[i],
+                "Switch Relative (add to each) / Absolute (set all). Relative gain keeps −∞ silent.",
             )
-            .child(field.absolute(x, 44. + extra));
+        } else {
+            let name = ["Mute", "Solo"][i];
+            let choice = match state.switches[i] {
+                None => "Keep",
+                Some(true) => "Set on",
+                Some(false) => "Set off",
+            };
+            (
+                format!("{name} {}/{n} · {choice}", state.stats.enabled[i]),
+                state.switches[i].is_some(),
+                "Count currently on · cycle Keep / Set all on / Set all off",
+            )
+        };
+        let button = route_text_button(
+            format!("mix-group-{key}"),
+            label.clone(),
+            label,
+            checked,
+            [field_w, 24.],
+            help.into(),
+            t,
+        )
+        .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            if s.session_id != session
+                || s.mix.group.generation != generation
+                || discard_stale(s, tx)
+            {
+                return;
+            }
+            let state = &mut s.mix.group;
+            if mode {
+                state.absolute[i] = !state.absolute[i];
+            } else {
+                state.switches[i] = match state.switches[i] {
+                    None => Some(true),
+                    Some(true) => Some(false),
+                    Some(false) => None,
+                };
+            }
+            if state.error.take().as_deref() == Some(s.notice.as_str()) {
+                s.notice.clear();
+            }
+            tx.instant();
+        });
+        let x = 10. + i as f32 * (field_w + 10.);
+        dialog = dialog.child(button.absolute(x, if mode { top } else { top + 58. }));
     }
     let hint = if let Some(error) = &state.error {
         text(error.clone())
@@ -420,13 +609,17 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
             .color(t.danger)
             .help(error.clone())
     } else {
-        text("Blank = no change · − left / + right").color(t.secondary)
+        let ranges = state.stats.ranges(state.absolute);
+        text(ranges.clone())
+            .key("mix-group-limits")
+            .help(ranges)
+            .color(t.secondary)
     };
     dialog = dialog.child(
         hint.font(CAPTION)
             .w(inner)
             .truncate_fade()
-            .absolute(10., 76. + extra),
+            .absolute(10., top + 84.),
     );
     let button_w = ((inner - 12.) / 3.).clamp(1., 84.);
     for (i, (key, label)) in [
@@ -461,7 +654,7 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
         } else {
             width - 10. - button_w - (2 - i) as f32 * (button_w + 6.)
         };
-        dialog = dialog.child(button.absolute(x, 100. + extra));
+        dialog = dialog.child(button.absolute(x, top + 102.));
     }
     Some(dialog.absolute((w - width) / 2., ((h - height) / 2.).max(0.)))
 }
