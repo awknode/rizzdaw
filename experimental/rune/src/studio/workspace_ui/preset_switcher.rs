@@ -119,6 +119,27 @@ pub enum PresetIntent {
 /// Bounded names: no preset name exceeds this length through any path.
 pub const MAX_NAME_CHARS: usize = 64;
 
+/// Bounded layout (UIW38): at most this many rows mount however long the
+/// filtered list — the window follows the keyboard cursor so the revealed
+/// row is always visible, and the remainder is an honest count. The
+/// confirmation dialog renders BEFORE the list so low viewports never
+/// push destructive confirmation out of view.
+pub const MAX_VISIBLE_ROWS: usize = 10;
+
+/// Pure window math shared by render and tests: contiguous window of at
+/// most MAX_VISIBLE_ROWS containing `cursor` (or the top when no cursor).
+pub fn rows_window(count: usize, cursor: Option<usize>) -> (usize, usize) {
+    if count <= MAX_VISIBLE_ROWS {
+        return (0, count);
+    }
+    let focus = cursor.unwrap_or(0).min(count - 1);
+    let mut start = focus.saturating_sub(MAX_VISIBLE_ROWS / 2);
+    if start + MAX_VISIBLE_ROWS > count {
+        start = count - MAX_VISIBLE_ROWS;
+    }
+    (start, (start + MAX_VISIBLE_ROWS).min(count))
+}
+
 pub trait PresetSwitcherHost {
     fn preset_switcher_ui(&self) -> &PresetSwitcherUi;
     fn preset_switcher_ui_mut(&mut self) -> &mut PresetSwitcherUi;
@@ -411,7 +432,117 @@ pub fn view<S: PresetSwitcherHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
         );
     }
 
-    for (i, entry) in rows.iter().enumerate() {
+    // Confirmation dialog: each button activates ITSELF — Enter on the
+    // focused cancel button cancels, never deletes. Handlers capture the
+    // rendered arm token + target; the reducer requires exact match.
+    if let Some(p) = &pending {
+        let action = p.action;
+        let action_label = action.label();
+        let arm_token = p.token;
+        let arm_preset = p.preset.clone();
+        let arm_preset2 = p.preset.clone();
+        let pkey_c = model.key.clone();
+        let pkey_c2 = model.key.clone();
+        let pkey_c3 = model.key.clone();
+        let pkey_c4 = model.key.clone();
+        let pkey_c5 = model.key.clone();
+        let search_key = format!("{key}-search");
+        let search_key2 = format!("{key}-search");
+        let search_key3 = format!("{key}-search");
+        let search_key4 = format!("{key}-search");
+        let search_key5 = format!("{key}-search");
+        let dialog = col()
+            .key(format!("{key}-confirm"))
+            .role("alertdialog")
+            .label(format!("confirm {action_label}"))
+            .gap(S1)
+            .child(
+                text(format!("Really {action_label} {}?", p.preset))
+                    .font(CAPTION)
+                    .color(t.danger)
+                    .key(format!("{key}-confirm-label")),
+            )
+            .child(
+                row()
+                    .key(format!("{key}-confirm-yes"))
+                    .focusable(true)
+                    .role("button")
+                    .label(format!("confirm {action_label}"))
+                    .child(text(action_label).font(CAPTION).color(t.danger).key(format!("{key}-confirm-yes-label")))
+                    .on_press(move |s: &mut S, tx: &mut rune::Tx| {
+                        let live = match s.preset_switcher_model(&pkey_c) {
+                            Some(m) => m.revision,
+                            None => return,
+                        };
+                        dispatch_preset(s, PresetAction::ConfirmDestructive {
+                            switcher: pkey_c.clone(),
+                            revision: live,
+                            token: arm_token,
+                            preset: arm_preset.clone(),
+                        });
+                        tx.focus(&search_key, true);
+                    })
+                    .on_key_preview(move |s: &mut S, ev, tx| {
+                        if ev.key != Key::Enter {
+                            return false;
+                        }
+                        let live = match s.preset_switcher_model(&pkey_c4) {
+                            Some(m) => m.revision,
+                            None => return false,
+                        };
+                        dispatch_preset(s, PresetAction::ConfirmDestructive {
+                            switcher: pkey_c4.clone(),
+                            revision: live,
+                            token: arm_token,
+                            preset: arm_preset2.clone(),
+                        });
+                        tx.focus(&search_key3, true);
+                        true
+                    }),
+            )
+            .child(
+                row()
+                    .key(format!("{key}-confirm-no"))
+                    .focusable(true)
+                    .role("button")
+                    .label("cancel")
+                    .child(text("cancel").font(CAPTION).color(t.text).key(format!("{key}-confirm-no-label")))
+                    .on_press(move |s: &mut S, tx: &mut rune::Tx| {
+                        dispatch_preset(s, PresetAction::AbortDestructive {
+                            switcher: pkey_c2.clone(),
+                        });
+                        tx.focus(&search_key2, true);
+                    })
+                    .on_key_preview(move |s: &mut S, ev, tx| {
+                        // Enter on the focused CANCEL button cancels — never deletes.
+                        if ev.key != Key::Enter {
+                            return false;
+                        }
+                        dispatch_preset(s, PresetAction::AbortDestructive {
+                            switcher: pkey_c5.clone(),
+                        });
+                        tx.focus(&search_key4, true);
+                        true
+                    }),
+            )
+            .on_key_preview(move |s: &mut S, ev, tx| {
+                // Dialog-level keys: Escape aborts. NO dialog-level Enter —
+                // activation belongs to whichever button is focused.
+                if ev.key != Key::Escape {
+                    return false;
+                }
+                dispatch_preset(s, PresetAction::AbortDestructive {
+                    switcher: pkey_c3.clone(),
+                });
+                tx.focus(&search_key5, true);
+                true
+            });
+        panel = panel.child(dialog);
+    }
+
+    let (win_start, win_end) = rows_window(rows.len(), cursor);
+    let hidden_below = rows.len().saturating_sub(win_end);
+    for (i, entry) in rows.iter().enumerate().take(win_end).skip(win_start) {
         let kind = if entry.kind == PresetKind::Factory { "factory" } else { "custom" };
         let active = model.active.as_deref() == Some(&entry.preset_id);
         let mut label = super::label_fit::fit(&format!("{} ({kind}){}", entry.name, if active { " — active" } else { "" }), 48);
@@ -553,112 +684,13 @@ pub fn view<S: PresetSwitcherHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
         panel = panel.child(rowel);
     }
 
-    // Confirmation dialog: each button activates ITSELF — Enter on the
-    // focused cancel button cancels, never deletes. Handlers capture the
-    // rendered arm token + target; the reducer requires exact match.
-    if let Some(p) = &pending {
-        let action = p.action;
-        let action_label = action.label();
-        let arm_token = p.token;
-        let arm_preset = p.preset.clone();
-        let arm_preset2 = p.preset.clone();
-        let pkey_c = model.key.clone();
-        let pkey_c2 = model.key.clone();
-        let pkey_c3 = model.key.clone();
-        let pkey_c4 = model.key.clone();
-        let pkey_c5 = model.key.clone();
-        let search_key = format!("{key}-search");
-        let search_key2 = format!("{key}-search");
-        let search_key3 = format!("{key}-search");
-        let search_key4 = format!("{key}-search");
-        let search_key5 = format!("{key}-search");
-        let dialog = col()
-            .key(format!("{key}-confirm"))
-            .role("alertdialog")
-            .label(format!("confirm {action_label}"))
-            .gap(S1)
-            .child(
-                text(format!("Really {action_label} {}?", p.preset))
-                    .font(CAPTION)
-                    .color(t.danger)
-                    .key(format!("{key}-confirm-label")),
-            )
-            .child(
-                row()
-                    .key(format!("{key}-confirm-yes"))
-                    .focusable(true)
-                    .role("button")
-                    .label(format!("confirm {action_label}"))
-                    .child(text(action_label).font(CAPTION).color(t.danger).key(format!("{key}-confirm-yes-label")))
-                    .on_press(move |s: &mut S, tx: &mut rune::Tx| {
-                        let live = match s.preset_switcher_model(&pkey_c) {
-                            Some(m) => m.revision,
-                            None => return,
-                        };
-                        dispatch_preset(s, PresetAction::ConfirmDestructive {
-                            switcher: pkey_c.clone(),
-                            revision: live,
-                            token: arm_token,
-                            preset: arm_preset.clone(),
-                        });
-                        tx.focus(&search_key, true);
-                    })
-                    .on_key_preview(move |s: &mut S, ev, tx| {
-                        if ev.key != Key::Enter {
-                            return false;
-                        }
-                        let live = match s.preset_switcher_model(&pkey_c4) {
-                            Some(m) => m.revision,
-                            None => return false,
-                        };
-                        dispatch_preset(s, PresetAction::ConfirmDestructive {
-                            switcher: pkey_c4.clone(),
-                            revision: live,
-                            token: arm_token,
-                            preset: arm_preset2.clone(),
-                        });
-                        tx.focus(&search_key3, true);
-                        true
-                    }),
-            )
-            .child(
-                row()
-                    .key(format!("{key}-confirm-no"))
-                    .focusable(true)
-                    .role("button")
-                    .label("cancel")
-                    .child(text("cancel").font(CAPTION).color(t.text).key(format!("{key}-confirm-no-label")))
-                    .on_press(move |s: &mut S, tx: &mut rune::Tx| {
-                        dispatch_preset(s, PresetAction::AbortDestructive {
-                            switcher: pkey_c2.clone(),
-                        });
-                        tx.focus(&search_key2, true);
-                    })
-                    .on_key_preview(move |s: &mut S, ev, tx| {
-                        // Enter on the focused CANCEL button cancels — never deletes.
-                        if ev.key != Key::Enter {
-                            return false;
-                        }
-                        dispatch_preset(s, PresetAction::AbortDestructive {
-                            switcher: pkey_c5.clone(),
-                        });
-                        tx.focus(&search_key4, true);
-                        true
-                    }),
-            )
-            .on_key_preview(move |s: &mut S, ev, tx| {
-                // Dialog-level keys: Escape aborts. NO dialog-level Enter —
-                // activation belongs to whichever button is focused.
-                if ev.key != Key::Escape {
-                    return false;
-                }
-                dispatch_preset(s, PresetAction::AbortDestructive {
-                    switcher: pkey_c3.clone(),
-                });
-                tx.focus(&search_key5, true);
-                true
-            });
-        panel = panel.child(dialog);
+    if hidden_below > 0 {
+        panel = panel.child(
+            text(format!("{hidden_below} more — narrow the search or move the cursor"))
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-overflow")),
+        );
     }
     let _ = revision;
     panel
