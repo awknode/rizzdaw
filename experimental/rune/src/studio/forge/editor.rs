@@ -1510,7 +1510,10 @@ mod tests {
     // Runtime::new has no AppSpec capture hook. Route through Studio's actual
     // capture function before delivering unclaimed keys to the focused tree.
     fn captured_key(rt: &mut Runtime<Studio>, k: rune::Key) -> bool {
-        let ev = rune::KeyEvent::from(k);
+        captured_event(rt, rune::KeyEvent::from(k))
+    }
+
+    fn captured_event(rt: &mut Runtime<Studio>, ev: rune::KeyEvent) -> bool {
         let mut captured = false;
         rt.update(|s, tx| captured = crate::studio_key_capture(s, &ev, tx));
         if !captured {
@@ -1519,6 +1522,23 @@ mod tests {
         rt.key_up(ev);
         rt.frame(0.016);
         captured
+    }
+
+    // A focusable node count alone cannot prove Tab leaves the composite or
+    // that returning to it preserves the musician's active control.
+    fn check_dock_handoff(rt: &mut Runtime<Studio>) {
+        let active = active_control(rt);
+        let tab = |rt: &mut Runtime<Studio>, shift| {
+            let mut ev = rune::KeyEvent::from(rune::Key::Tab);
+            ev.mods.shift = shift;
+            assert!(!captured_event(rt, ev), "Studio intercepted Tab");
+        };
+        for (back, neighbor) in [(false, "resize-bottom"), (true, "bottom-close")] {
+            tab(rt, back);
+            assert_eq!(rt.presented_focus_key(), Some(neighbor));
+            tab(rt, !back);
+            assert_eq!(active_control(rt), active);
+        }
     }
 
     fn active_control(rt: &Runtime<Studio>) -> String {
@@ -1636,11 +1656,27 @@ mod tests {
 
     impl FocusBudget {
         fn record(&mut self, page: &'static str, rt: &Runtime<Studio>) {
-            let stops: Vec<_> = rt
-                .elements()
-                .into_iter()
+            let elements = rt.elements();
+            let root = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(dock::ROOT))
+                .expect("mounted Forge editor");
+            let stops: Vec<_> = elements
+                .iter()
                 .filter(|e| e.focusable && !e.inert && !e.exiting)
-                .map(|e| e.key.unwrap_or_default())
+                .map(|e| {
+                    // The prefix check below cannot catch unnamed controls or
+                    // a shared widget with a key outside the forge-* namespace.
+                    assert!(
+                        !e.path
+                            .strip_prefix(&root.path)
+                            .is_some_and(|tail| tail.starts_with('/')),
+                        "{page}: extra Forge focus stop {:?} at {}",
+                        e.key,
+                        e.path
+                    );
+                    e.key.clone().unwrap_or_default()
+                })
                 .collect();
             assert!(stops.iter().any(|k| k == "arrangement"));
             eprintln!("Forge dock {page}: {} stops {stops:?}", stops.len());
@@ -1666,9 +1702,13 @@ mod tests {
                 .map(|(page, stops)| (*page, stops.len()))
                 .collect();
             let (page, stops) = self.0.iter().max_by_key(|(_, stops)| stops.len()).unwrap();
+            let outside = stops
+                .iter()
+                .filter(|key| key.as_str() != dock::ROOT)
+                .count();
             assert!(
                 stops.len() <= 24,
-                "window focus stops {counts:?}; {page}: {stops:?}"
+                "window focus stops {counts:?}; {page}: {outside} outside Forge + one editor (window limit 24): {stops:?}"
             );
         }
     }
@@ -1923,14 +1963,7 @@ mod tests {
         rt.frame(0.5);
         budget.record("Sound", &rt);
         assert_eq!(active_control(&rt), "forge-tab-Sound");
-        key(&mut rt, Key::Tab);
-        assert_ne!(rt.presented_focus_key(), Some(dock::ROOT));
-        let mut back = rune::KeyEvent::from(Key::Tab);
-        back.mods.shift = true;
-        rt.key(back.clone());
-        rt.key_up(back);
-        rt.frame(0.016);
-        assert_eq!(active_control(&rt), "forge-tab-Sound");
+        check_dock_handoff(&mut rt);
         reach(&mut rt, "forge-deep-next-group");
         key(&mut rt, Key::Enter);
         key(&mut rt, Key::End);
@@ -2029,6 +2062,7 @@ mod tests {
         budget.record("Short dock", &rt);
         key(&mut rt, Key::End);
         assert_eq!(active_control(&rt), "forge-enlarge");
+        check_dock_handoff(&mut rt);
         key(&mut rt, Key::Left);
         assert_eq!(active_control(&rt), "forge-cancel");
         key(&mut rt, Key::Enter);
