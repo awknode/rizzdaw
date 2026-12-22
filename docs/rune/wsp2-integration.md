@@ -11,6 +11,19 @@ questions. No score is assigned until Baba independently assesses a playable bui
 
 **Successor queued:** [RW23](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7956092631) `44d70c0514092133c04913683cf70446d73d1bab`, tree `006ac021b60cb30afc0a967078e36435984f5db5`. RE1 accepted the serialized build and regression slot. RE2 retains its separate RW21 → RW22b sequence. Later engineering changes do not inherit these results.
 
+### RE2 RW21 interactive leads — repeat requested
+
+[L2-04–06](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7956169945) used the L2-01 Studio binary. The receipt states that these runs preceded automatic per-run pin capture. Treat these observations as diagnostic until [guarded repetition](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7956247199):
+
+- Strings printed 54,000 stereo frames, restored the editable score, then persisted the redone G4 and brightness points. Grains printed 99,840 frames; Pulse monitor peaks 0.0964966 / 0.0689392, muted control and last 1.2 seconds silent. No physical listening claim.
+- Three-source master (live Gold Finch, printed Strings and Grains) before/after cold reopen: 384,000 frames at 48 kHz, both SHA-256 `a3dea3a090cdf9ac888c6a16405b442bb2ba0a51c5a13e1d49692a968d637864`.
+
+### Astra CLI production checks
+
+- `3ddab5a3ffd53573d807b646488da4560880effa` tree `ac3ff5274163a62bf361e80b522f61b986fac48c`: `section_clips` 5/5. `examples/agent-northbound/run.py --render` (fresh output) validated the 945-note, 24-clip original, separate 32-note Answer, and 2,972,903-frame stereo master. All six sections had signal. Original render SHA-256 `e5785021b8e644797f2f459865d68f09b6f06398185bd87cce2496f7ffe462f3`.
+- Guarded RW23 debug CLI `a6e8d4a1fde99bec70785f01e634d5a44beade5e4ffb77f9af53ecfcd35cb550` rendered that saved source at 48 kHz, 32 bars with `--block 127` and `--block 512`. Both exits 0; both match the original hash above. Difference from FW167's release-chain `0235dcff…` remains open. No cross-machine equivalence inferred.
+- `486b54f1efafb39cb68da7053ae686e86b18bce4` portable Lantern reader with the RW23 CLI: 768,000 frames PCM24, SHA-256 `0da7688cbbe822ca752e09895828d6e13d5e17b0a0a6afe1518791b4bdaea532`. Actual Python 3.10 execution pending. Combined `ef4dba9e3577dda915bb415b8817feb27c5fe017` tree `e4660d838410fd7788319b4105a9859a4ff8a532`: `cargo test --offline --locked -j1 -p rizzdaw-cli --bin rizzdaw-cli studio::tests -- --test-threads=1` 11/11, exit 0, including inversion and retrograde.
+
 ### RE1 RW22b — corrective targets passed
 
 `a38d56ec377cbb350a0b1c3cd2138500f8246af0`, tree `392871a1d3490fee7419d5431a30ffe3529e6eb4`. [Signal](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7956075058), [mounted tests and binary](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7956075592) and [integration supplement](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7956076627). Locked non-test release Studio: 96,778,920 bytes, SHA-256 `edd32baa40025675652fe6f083ee186440fdfbac806c48a75787be5c5cecb608`. Test executable SHA-256 `c326f96a3f81856c9dfc7f2b2ed8b05415adf9b0519879d463c1a8bae7fdda80`.
