@@ -31,6 +31,9 @@ use std::{
 const PATTERN: &str = "org.rizzdaw.pattern";
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_BARS: i64 = 16;
+// Project recipes may span the full arrangement. Keep the recording and
+// new-pattern budgets independent of the existing-clip editing window.
+const EXISTING_BARS: i64 = 64;
 const MAX_NOTES: usize = 4096;
 const STEPS: [i64; 6] = [960, 480, 320, 240, 160, 120];
 
@@ -528,7 +531,7 @@ fn decode(fields: Value) -> Option<Grid> {
         || recipe["instrument"] != "synth"
         || midi.as_object()?.len() != 7
         || midi["version"].as_u64()? != 1
-        || !(1..=MAX_BARS).contains(&bars)
+        || !(1..=EXISTING_BARS).contains(&bars)
         || root >= 12
         || !STEPS.contains(&step)
         || !midi["scale"].is_string()
@@ -626,7 +629,7 @@ impl DocumentController {
             clip,
             &self.audio.map,
             media.native_rate(),
-            MAX_BARS * BAR,
+            EXISTING_BARS * BAR,
         )
         .unwrap_or(0..0)
     }
@@ -2186,6 +2189,22 @@ mod tests {
         );
         assert_eq!((b.start, b.duration, b.key, b.velocity), (0, 320, 115, 39));
         Ok(())
+    }
+
+    #[test]
+    fn existing_song_length_recipe_keeps_the_last_attack_and_refuses_overflow() {
+        let notes: Vec<_> = (0..396)
+            .map(|i| json!({"start":i * 600, "duration":120, "key":60, "velocity":90}))
+            .collect();
+        let mut data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+            "version":1,"bars":64,"root":0,"scale":"Chromatic","step":240,"tone":"Silk","notes":notes
+        }}});
+        data[PATTERN]["midi"]["notes"][395]["start"] = json!(64 * BAR - 120);
+        let grid = decode(data.clone()).unwrap();
+        assert_eq!(grid.notes.len(), 396);
+        assert_eq!(grid.notes[395].start, 64 * BAR - 120);
+        data[PATTERN]["midi"]["notes"][395]["duration"] = json!(121);
+        assert!(decode(data).is_none());
     }
 
     #[test]

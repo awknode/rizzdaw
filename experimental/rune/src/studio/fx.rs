@@ -573,7 +573,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             button(
                 t,
                 "fx-forge",
-                "Forge",
+                if forge_available { "Forge" } else { "No Forge" },
                 62.,
                 s.forge.open && forge_available,
                 forge_available,
@@ -581,6 +581,15 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                     s.forge.open = !s.forge.open;
                 },
             )
+            .help(if forge_available {
+                "Show or hide the track’s Forge controls"
+            } else if separate_forge {
+                "Forge is open in the workspace editor"
+            } else if master {
+                "Choose a Forge instrument track, not Master"
+            } else {
+                "This track has no Forge instrument. Create a Forge track to edit a patch."
+            })
             .h(control_h)
             .absolute(370., chrome_y),
         )

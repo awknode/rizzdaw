@@ -3193,6 +3193,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // out past the width a beat label needs, only bar starts are labelled —
     // the bar lines below keep the subdivision readable without overlap.
     let beat_w = cell_w * (cols / 4) as f32;
+    // A 64-bar clip may leave much less than a label width per bar. Keep
+    // the ruler anchored to bar one when panning, and retain all grid lines.
+    let label_w = (24. + 8. * grid.bars.max(1).to_string().len() as f32) * u;
+    let label_every = (label_w / (4. * beat_w).max(0.01)).ceil().max(1.) as i64;
     #[cfg(feature = "workspace-experimental")]
     {
         panel = performance::keybed(panel, p, low, rows, top, row_h);
@@ -3249,8 +3253,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         });
         if !cramped
             && beat
-            && (beat_w >= 40. * u || bar_start)
-            && (vis_cols - col) as f32 * cell_w >= 36. * u
+            && (beat_w >= label_w || (bar_start && (tick / BAR) % label_every == 0))
+            && (vis_cols - col) as f32 * cell_w >= label_w
         {
             let strong = bar_start || !cfg!(feature = "workspace-experimental");
             panel = panel.child(

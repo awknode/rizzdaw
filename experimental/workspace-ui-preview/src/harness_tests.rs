@@ -3053,7 +3053,7 @@ fn uiw24_device_loss_vs_silence_distinct() {
     rt.settle_all();
     rt.frame(0.016);
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
-    
+
     assert!(labels.iter().any(|l| l.contains("Audio device lost")), "loss disclosed exactly");
     assert!(!labels.iter().any(|l| l.starts_with("L peak") || l.starts_with("R peak")), "no fake peak during loss");
 }

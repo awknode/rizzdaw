@@ -202,6 +202,16 @@ pub struct Recovery {
 }
 
 impl Recovery {
+    // Start protection shortly after the first edit, including on a stopped
+    // transport. Subsequent snapshots stay coalesced; never write per gesture.
+    fn interval(&self) -> std::time::Duration {
+        if cfg!(feature = "workspace-experimental") {
+            std::time::Duration::from_secs(if self.saved.is_none() { 5 } else { 30 })
+        } else {
+            AutosavePolicy::DEFAULT_INTERVAL
+        }
+    }
+
     // Undo can restore the same Arc after an in-place save has made the
     // earlier checkpoint too old for discovery. Only coalesce within a revision.
     fn checkpointed(&self, ctl: &Controller) -> bool {
@@ -215,7 +225,7 @@ impl Recovery {
             return Some(std::time::Duration::from_millis(150));
         }
         self.since
-            .map(|t| AutosavePolicy::DEFAULT_INTERVAL.saturating_sub(t.elapsed()))
+            .map(|t| self.interval().saturating_sub(t.elapsed()))
     }
     fn bind(&mut self, ctl: &Controller) -> Result<()> {
         if self.source != ctl.source() {
@@ -264,8 +274,7 @@ impl Recovery {
             || self.checkpointed(ctl)
         {
             self.since = None;
-        } else if now.duration_since(*self.since.get_or_insert(now))
-            >= AutosavePolicy::DEFAULT_INTERVAL
+        } else if now.duration_since(*self.since.get_or_insert(now)) >= self.interval()
             && self.write.is_none()
         {
             self.since = Some(now);
@@ -392,9 +401,10 @@ mod tests {
         ctl.set_pan(track, 0.25)?;
         let start = Instant::now();
         state.poll(&ctl, start)?;
-        state.poll(&ctl, start + Duration::from_secs(119))?;
+        let interval = state.interval();
+        state.poll(&ctl, start + interval - Duration::from_millis(1))?;
         assert!(state.write.is_none());
-        state.poll(&ctl, start + Duration::from_secs(120))?;
+        state.poll(&ctl, start + interval)?;
         assert!(state.write.is_some());
         assert!(!state.snapshot(&ctl)?);
         settle(&mut state, &ctl)?;
