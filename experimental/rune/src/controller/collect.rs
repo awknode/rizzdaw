@@ -1,8 +1,8 @@
 //! Portable copies. Only media paths change; never rebase the live undo stack.
-use super::{DocumentController, project};
+use super::{DocumentController, generated, project};
 use anyhow::{Context, Result, bail, ensure};
 use rizz_core::{Document, ProjectId};
-use rizz_media::import::VerifiedSnapshot;
+use rizz_media::{ImportOptions, import::VerifiedSnapshot};
 use rizz_persist::{
     Extensions,
     collect::{media_dir_for, project_name},
@@ -23,14 +23,13 @@ impl DocumentController {
             "Wait for pending plugin changes before collecting"
         );
         let doc = self.captured_project()?;
-        super::drums::pending(&doc)?.publish()?;
         let source = self.source();
         let ext = self.extensions();
-        let limit = project::snapshot_limit(&doc, self.render_rate())?;
+        let rate = self.render_rate();
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .name("rune-collect".into())
-                .spawn_scoped(scope, move || collect(&doc, source, ext, parent, limit))?
+                .spawn_scoped(scope, move || collect(&doc, source, ext, parent, rate))?
                 .join()
                 .map_err(|_| anyhow::anyhow!("Collect worker failed"))?
         })
@@ -52,7 +51,7 @@ fn reserve_folder(parent: &Path, name: &str) -> Result<PathBuf> {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 ensure!(
-                    fs::symlink_metadata(&dir)?.is_dir()
+                    plain_directory(&dir)?
                         && matches!(fs::symlink_metadata(dir.join(format!("{name}.rizz"))),
                             Err(e) if e.kind() == ErrorKind::NotFound),
                     "Destination already exists: {}",
@@ -67,31 +66,116 @@ fn reserve_folder(parent: &Path, name: &str) -> Result<PathBuf> {
     bail!("Too many incomplete copies · choose another parent folder")
 }
 
+fn plain_directory(path: &Path) -> Result<bool> {
+    let meta = fs::symlink_metadata(path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Ok(false); // junction or other reparse point
+        }
+    }
+    Ok(meta.is_dir() && canonical_path(path)? == path)
+}
+
+// The staged pathname may have been replaced during verification. Only link
+// or clean up the regular file whose bytes we actually decoded.
+struct Stage {
+    path: PathBuf,
+    pin: File,
+    digest: String,
+}
+
+impl Stage {
+    fn prepare(target: &Path, copy: &Document, ext: &Extensions) -> Result<Self> {
+        let path = target.with_file_name(format!(".rune-{}.rizz", ProjectId::new()));
+        let path = project::publish(target, &path, copy, ext)?;
+        let pin = File::open(&path)?;
+        generated::Scratch::verify_file(&pin, &path)?;
+        let (loaded, digest) = project::read_session(&path, true)?;
+        let stage = Self {
+            path,
+            pin,
+            digest: digest.context("Expected a current collected project")?,
+        };
+        ensure!(
+            *loaded.document == *copy,
+            "Cannot preserve all project fields in the collected copy"
+        );
+        Ok(stage)
+    }
+
+    fn check(&self) -> Result<()> {
+        generated::Scratch::verify_file(&self.pin, &self.path)?;
+        ensure!(
+            hash_file(&self.path)? == self.digest,
+            "Collected project changed during verification"
+        );
+        Ok(())
+    }
+
+    fn publish(self, target: &Path, copy: &Document) -> Result<()> {
+        let dir = target.parent().context("Missing collection folder")?;
+        let media_dir = media_dir_for(target);
+        ensure!(
+            plain_directory(dir)? && plain_directory(&media_dir)?,
+            "Collection folder redirected"
+        );
+        // Recheck all bytes after the last decode. Never permit absolute-path
+        // fallback to hide a missing or redirected member of the portable set.
+        for media in copy.media().values() {
+            let relative = media
+                .path_relative()
+                .context("Missing portable media path")?;
+            let path = dir.join(relative);
+            ensure!(
+                Path::new(relative).is_relative()
+                    && path.parent() == Some(media_dir.as_path())
+                    && path == Path::new(media.path_absolute())
+                    && generated::regular(&fs::symlink_metadata(&path)?)
+                    && hash_file(&path)? == media.content_hash().as_str(),
+                "Collected media failed verification: {}",
+                path.display()
+            );
+        }
+        self.check()?;
+        fs::hard_link(&self.path, target).context("Publishing collected project")?;
+        Ok(())
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if self.check().is_ok() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 fn collect(
     doc: &Document,
     source: &Path,
     ext: &Extensions,
     parent: &Path,
-    limit: u64,
+    rate: u32,
 ) -> Result<PathBuf> {
     let name = project_name(source);
-    // Include the entire media table (also samples and frozen sources). Reject
-    // missing/changed inputs before allocating any destination names on disk.
-    let mut inputs = Vec::new();
-    for media in doc.media().values() {
-        let path = match resolve_verified_media(media, Some(source))? {
-            MediaLocation::Relative(p) | MediaLocation::Absolute(p) => p,
-            MediaLocation::Missing => bail!("Missing media: {}", media.path_absolute()),
-        };
-        inputs.push((media, path));
-    }
+    // Admission verifies the complete table, accounting for session-owned
+    // deferred prints without publishing them on an invalid request.
+    let limit = project::admission(doc, rate, source)?;
     let dir = reserve_folder(parent, &name)?;
     let target = dir.join(format!("{name}.rizz"));
     let media_dir = media_dir_for(&target);
     (|| -> Result<()> {
+        ensure!(plain_directory(&dir)?, "Collection folder redirected");
         fs::create_dir(&media_dir)?;
+        super::drums::pending(doc)?.publish()?;
         let mut copy = doc.clone();
-        for (media, path) in inputs {
+        for media in doc.media().values() {
+            let path = match resolve_verified_media(media, Some(source))? {
+                MediaLocation::Relative(p) | MediaLocation::Absolute(p) => p,
+                MediaLocation::Missing => bail!("Missing media: {}", media.path_absolute()),
+            };
             // Capture again after preflight. Only write the exact verified bytes,
             // never re-encode PCM or reopen a path between the check and the copy.
             let snapshot = VerifiedSnapshot::capture(&path, media, limit)?;
@@ -100,42 +184,31 @@ fn collect(
                 dest.set_extension(suffix);
             }
             ensure!(dest.to_str().is_some(), "Media path must be UTF-8");
+            ensure!(
+                plain_directory(&media_dir)?,
+                "Collection media folder redirected"
+            );
             let mut file = File::create_new(&dest)?;
             file.write_all(snapshot.bytes())?;
             file.sync_all()?;
+            drop(snapshot);
+            generated::Scratch::verify_file(&file, &dest)?;
+            // A matching hash alone does not prove the saved frame count,
+            // channels or rate can be reopened. Exercise the real import path
+            // one member at a time, without populating a second project cache.
+            VerifiedSnapshot::capture(&dest, media, limit)?
+                .import(ImportOptions {
+                    engine_rate: Some(rate),
+                    ..Default::default()
+                })
+                .with_context(|| format!("Cannot reopen collected audio: {}", dest.display()))?;
             copy = relocate_media(&copy, media.id(), &dest, Some(&target));
         }
         #[cfg(unix)]
         File::open(&media_dir)?.sync_all()?;
 
-        // Use the same codec and verified writer as Save As. Require strict snapshot
-        // equality here as well: even legacy extension merges must not change it.
-        let stage = dir.join(format!(".rune-{}.rizz", ProjectId::new()));
-        let stage = project::publish(&target, &stage, &copy, ext)?;
-        let result = (|| -> Result<()> {
-            let loaded = project::read_preserving(&stage)?;
-            ensure!(
-                *loaded.document == copy,
-                "Cannot preserve all project fields in the collected copy"
-            );
-            for media in loaded.document.media().values() {
-                let relative = media
-                    .path_relative()
-                    .context("Missing portable media path")?;
-                let path = dir.join(relative);
-                ensure!(
-                    path == Path::new(media.path_absolute())
-                        && fs::symlink_metadata(&path)?.is_file()
-                        && hash_file(&path)? == media.content_hash().as_str(),
-                    "Collected media failed verification: {}",
-                    path.display()
-                );
-            }
-            fs::hard_link(&stage, &target).context("Publishing collected project")?;
-            Ok(())
-        })();
-        let _ = fs::remove_file(stage);
-        result
+        ensure!(plain_directory(&dir)?, "Collection folder redirected");
+        Stage::prepare(&target, &copy, ext)?.publish(&target, &copy)
     })()
     .with_context(|| {
         format!(
@@ -259,6 +332,148 @@ mod tests {
         ctl.extensions.project.insert("stale".into(), json!(true));
         assert!(ctl.collect_copy(&folder.0).is_err());
         assert!(!folder.0.join("song Collected/song.rizz").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn matching_hash_with_wrong_geometry_leaves_only_an_incomplete_copy() -> Result<()> {
+        let (folder, ctl) = fixture()?;
+        let source = ctl.project().media().values().next().unwrap();
+        let mismatch = rizz_core::MediaRef::new(
+            source.id(),
+            source.path_absolute(),
+            source.content_hash().clone(),
+            source.channels(),
+            source.native_rate(),
+            source.length_frames() + 1,
+        )?;
+        let draft = ctl.project().as_ref().clone().with_media(mismatch.into());
+        let err = collect(
+            &draft,
+            ctl.source(),
+            ctl.extensions(),
+            &folder.0,
+            ctl.render_rate(),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("Cannot reopen collected audio"),
+            "{err:#}"
+        );
+        let partial = folder.0.join("song Collected");
+        assert!(!partial.join("song.rizz").exists());
+        let member = fs::read_dir(partial.join("song Media"))?
+            .next()
+            .unwrap()?
+            .path();
+        assert_eq!(hash_file(&member)?, source.content_hash().as_str());
+        let retry = ctl.collect_copy(&folder.0)?;
+        assert!(retry.ends_with("song Collected 2/song.rizz"));
+        DocumentController::open(retry, true)?;
+        assert_eq!(hash_file(&member)?, source.content_hash().as_str());
+        Ok(())
+    }
+
+    #[test]
+    fn changed_stage_is_neither_published_nor_removed_on_retry() -> Result<()> {
+        let folder = Folder(std::env::temp_dir().join(format!("collect-{}", ProjectId::new())));
+        fs::create_dir(&folder.0)?;
+        let source = DocumentController::create(&folder.0.join("Empty.rizz"))?;
+        let ctl = DocumentController::open(source, true)?;
+        let dir = reserve_folder(&folder.0, "Empty")?;
+        let target = dir.join("Empty.rizz");
+        fs::create_dir(media_dir_for(&target))?;
+        let stage = Stage::prepare(&target, ctl.project(), ctl.extensions())?;
+        let path = stage.path.clone();
+        // Same file identity and length, different bytes after project readback.
+        let mut changed = fs::read(&path)?;
+        changed[0] ^= 1;
+        fs::write(&path, &changed)?;
+        assert!(stage.publish(&target, ctl.project()).is_err());
+        assert!(!target.exists());
+        let retry = ctl.collect_copy(&folder.0)?;
+        assert!(retry.ends_with("Empty Collected 2/Empty.rizz"));
+        DocumentController::open(retry, true)?;
+        assert_eq!(fs::read(path)?, changed);
+        Ok(())
+    }
+
+    #[test]
+    fn pending_drum_print_retries_moves_and_reopens_alongside_imported_audio() -> Result<()> {
+        let (folder, mut ctl) = fixture()?;
+        let original = fs::read(ctl.source())?;
+        let imported = folder.0.join("break.wav");
+        let imported_bytes = fs::read(&imported)?;
+        let beat = ctl.add_drum_track()?;
+        let protected = ctl.save_copy_to(folder.0.join("Protected.rizz"))?;
+        let protected_bytes = fs::read(&protected)?;
+        let previous = ctl.project().tracks().last().unwrap().clips()[0].media();
+        let protected_wave = PathBuf::from(ctl.project().media()[&previous].path_absolute());
+        let previous_bytes = fs::read(&protected_wave)?;
+        ctl.set_drum_step(beat, 0, 0, 55)?;
+        let before = ctl.project().clone();
+        let revision = ctl.document_revision();
+        let print = before.tracks().last().unwrap().clips()[0].media();
+        assert_ne!(print, previous);
+        let pending = Path::new(before.media()[&print].path_absolute());
+        assert!(!pending.exists());
+
+        // Refusing a completed destination must not flush deferred audio.
+        let occupied = folder.0.join("occupied/song Collected");
+        fs::create_dir_all(&occupied)?;
+        let other = occupied.join("song.rizz");
+        fs::write(&other, b"keep this project")?;
+        assert!(ctl.collect_copy(occupied.parent().unwrap()).is_err());
+        assert!(!pending.exists());
+        assert_eq!(fs::read(&other)?, b"keep this project");
+
+        let partial = folder.0.join("song Collected/song Media");
+        fs::create_dir_all(&partial)?;
+        let interrupted = partial.join(format!("{print}.wav"));
+        fs::write(&interrupted, b"incomplete")?;
+        let target = ctl.collect_copy(&folder.0)?;
+        assert!(target.ends_with("song Collected 2/song.rizz"));
+        assert_eq!(fs::read(&interrupted)?, b"incomplete");
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        assert_eq!(ctl.document_revision(), revision);
+        assert!(ctl.undo_stack().is_dirty());
+        let native = ctl.native_audio(print).context("Missing generated PCM")?;
+        let moved = folder.0.join("Portable 曲");
+        fs::rename(target.parent().unwrap(), &moved)?;
+        let portable = moved.join("song.rizz");
+        let reopened = DocumentController::open(&portable, true)?;
+        assert_eq!(reopened.project().tracks(), before.tracks());
+        // Newly authored rack metadata also enters the compatibility map on
+        // load. Compare the original opaque project and media entries directly.
+        assert_eq!(
+            reopened.extensions().extensions,
+            ctl.extensions().extensions
+        );
+        assert_eq!(reopened.extensions().media, ctl.extensions().media);
+        assert_eq!(reopened.drum_rack(beat)?.pads[0].steps[0], 55);
+        assert_eq!(reopened.project().media().len(), before.media().len());
+        for (id, media) in reopened.project().media() {
+            assert!(!Path::new(media.path_absolute()).exists());
+            let MediaLocation::Relative(path) = resolve_verified_media(media, Some(&portable))?
+            else {
+                bail!("Relocated member did not resolve relatively");
+            };
+            assert_eq!(path.parent(), Some(moved.join("song Media").as_path()));
+            assert_eq!(
+                hash_file(&path)?,
+                before.media()[id].content_hash().as_str()
+            );
+        }
+        let decoded = reopened
+            .native_audio(print)
+            .context("Missing relocated PCM")?;
+        for channel in 0..2 {
+            assert_eq!(decoded.channel(channel), native.channel(channel));
+        }
+        assert_eq!(fs::read(ctl.source())?, original);
+        assert_eq!(fs::read(imported)?, imported_bytes);
+        assert_eq!(fs::read(protected)?, protected_bytes);
+        assert_eq!(fs::read(protected_wave)?, previous_bytes);
         Ok(())
     }
 }

@@ -24,7 +24,10 @@ pub fn start_path(s: &mut Studio, tx: &mut Tx) {
 pub(crate) fn collect_into(s: &mut Studio, parent: &Path) -> bool {
     match s.song.ctl.collect_copy(parent) {
         Ok(path) => {
-            s.notice = format!("Collected copy · {}", path.display());
+            s.notice = format!(
+                "Collected copy · Move the whole folder to keep the media with {}",
+                path.display()
+            );
             true
         }
         Err(e) => {
