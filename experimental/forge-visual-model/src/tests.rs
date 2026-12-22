@@ -5599,3 +5599,73 @@ fn comparison_activity_annotation_preserves_change_and_honest_badge() {
         oscillator_control_activity("osc1.pos", 0.5, ExternalLevelModulation::Absent).unwrap();
     assert!(annotate_comparison_change_activity(&change, &mismatched).is_err());
 }
+
+#[test]
+fn user_preset_load_missing_metadata_has_no_false_factory_association() {
+    let factories = ["Gold Finch", "Wobble 1/8T"];
+
+    let missing = user_preset_load_provenance(None, None, None, &factories).unwrap();
+    assert_eq!(
+        missing.kind,
+        UserPresetLoadProvenanceKind::UserMissingMetadata
+    );
+    assert_eq!(missing.display_name, "Unnamed user preset");
+    assert!(!missing.factory_provenance);
+    assert_eq!(
+        missing.factory_association,
+        UserPresetFactoryAssociation::None
+    );
+    assert!(missing.accessible_text.contains("missing"));
+
+    let exact_token =
+        user_preset_load_provenance(None, Some("Gold Finch"), None, &factories).unwrap();
+    assert_eq!(
+        exact_token.kind,
+        UserPresetLoadProvenanceKind::UserEmbeddedFactoryToken
+    );
+    assert_eq!(
+        exact_token.factory_association,
+        UserPresetFactoryAssociation::ExactFactoryTokenOnly
+    );
+    assert!(!exact_token.factory_provenance);
+    assert!(
+        exact_token
+            .accessible_text
+            .contains("not evidence of factory-library origin")
+    );
+
+    let case_variant =
+        user_preset_load_provenance(Some("gold finch"), None, None, &factories).unwrap();
+    assert_eq!(
+        case_variant.kind,
+        UserPresetLoadProvenanceKind::UserLibraryNamed
+    );
+    assert_eq!(
+        case_variant.factory_association,
+        UserPresetFactoryAssociation::CaseVariantOnly
+    );
+    assert!(!case_variant.factory_provenance);
+
+    let custom =
+        user_preset_load_provenance(None, Some("Bedroom Whistle"), None, &factories).unwrap();
+    assert_eq!(
+        custom.kind,
+        UserPresetLoadProvenanceKind::UserEmbeddedCustomToken
+    );
+    assert_eq!(
+        custom.factory_association,
+        UserPresetFactoryAssociation::None
+    );
+
+    let host_only =
+        user_preset_load_provenance(None, None, Some("Recovered performance"), &factories).unwrap();
+    assert_eq!(
+        host_only.kind,
+        UserPresetLoadProvenanceKind::UserHostDisplayOnly
+    );
+
+    assert!(user_preset_load_provenance(Some(""), None, None, &factories).is_err());
+    assert!(
+        user_preset_load_provenance(None, Some("Gold Finch"), None, &["", "Gold Finch"]).is_err()
+    );
+}

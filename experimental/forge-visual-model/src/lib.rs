@@ -4068,3 +4068,170 @@ pub fn annotate_comparison_change_activity(
         accessible_text: accessible,
     })
 }
+
+/// Provenance for a patch loaded through the user-preset path. Even an exact
+/// factory-looking token is only embedded metadata here: the user-library load
+/// itself must not be promoted to factory provenance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserPresetLoadProvenanceKind {
+    UserLibraryNamed,
+    UserEmbeddedFactoryToken,
+    UserEmbeddedCustomToken,
+    UserHostDisplayOnly,
+    UserMissingMetadata,
+}
+impl UserPresetLoadProvenanceKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::UserLibraryNamed => "user library name",
+            Self::UserEmbeddedFactoryToken => "user patch embedded factory-name token",
+            Self::UserEmbeddedCustomToken => "user patch embedded custom token",
+            Self::UserHostDisplayOnly => "host display name only",
+            Self::UserMissingMetadata => "missing preset metadata",
+        }
+    }
+}
+
+/// Factory-name relationship for a user-loaded patch. This is diagnostic only
+/// and never factory provenance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserPresetFactoryAssociation {
+    None,
+    ExactFactoryTokenOnly,
+    CaseVariantOnly,
+}
+impl UserPresetFactoryAssociation {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "no factory association",
+            Self::ExactFactoryTokenOnly => "exact factory-name token only",
+            Self::CaseVariantOnly => "case-only factory-name similarity",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserPresetLoadProvenance {
+    pub kind: UserPresetLoadProvenanceKind,
+    pub display_name: String,
+    pub selected_library_name: Option<String>,
+    pub patch_preset_token: Option<String>,
+    pub host_display_name: Option<String>,
+    pub factory_association: UserPresetFactoryAssociation,
+    /// Always false for this user-load projection, including exact token matches.
+    pub factory_provenance: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+fn optional_nonempty(field: &str, value: Option<&str>) -> Result<Option<String>, String> {
+    value
+        .map(|text| {
+            if text.trim().is_empty() {
+                Err(format!("{field} must be nonempty when supplied"))
+            } else {
+                Ok(text.to_owned())
+            }
+        })
+        .transpose()
+}
+
+/// Map a user-preset load to meaningful provenance without falsely associating
+/// it with the factory library. Priority is selected user-library name, then
+/// embedded patch token, then host display-only identity, then an explicit
+/// missing-metadata fallback. Exact factory-name matches remain token-only
+/// because user-library load provenance is not factory provenance.
+pub fn user_preset_load_provenance(
+    selected_library_name: Option<&str>,
+    patch_preset_token: Option<&str>,
+    host_display_name: Option<&str>,
+    factory_names: &[&str],
+) -> Result<UserPresetLoadProvenance, String> {
+    let library = optional_nonempty("Selected user preset library name", selected_library_name)?;
+    let token = optional_nonempty("Patch preset token", patch_preset_token)?;
+    let host = optional_nonempty("Host display name", host_display_name)?;
+    if factory_names.iter().any(|name| name.trim().is_empty()) {
+        return Err("Factory preset names must be nonempty".into());
+    }
+
+    let exact_factory = |candidate: &str| factory_names.contains(&candidate);
+    let case_variant = |candidate: &str| {
+        !exact_factory(candidate)
+            && factory_names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(candidate))
+    };
+    let token_association =
+        token
+            .as_deref()
+            .map_or(UserPresetFactoryAssociation::None, |candidate| {
+                if exact_factory(candidate) {
+                    UserPresetFactoryAssociation::ExactFactoryTokenOnly
+                } else if case_variant(candidate) {
+                    UserPresetFactoryAssociation::CaseVariantOnly
+                } else {
+                    UserPresetFactoryAssociation::None
+                }
+            });
+    let display_association = if token_association != UserPresetFactoryAssociation::None {
+        token_association
+    } else if let Some(candidate) = library.as_deref().or(host.as_deref()) {
+        if case_variant(candidate) {
+            UserPresetFactoryAssociation::CaseVariantOnly
+        } else {
+            UserPresetFactoryAssociation::None
+        }
+    } else {
+        UserPresetFactoryAssociation::None
+    };
+
+    let (kind, display_name) = if let Some(name) = &library {
+        (UserPresetLoadProvenanceKind::UserLibraryNamed, name.clone())
+    } else if let Some(name) = &token {
+        (
+            if exact_factory(name) {
+                UserPresetLoadProvenanceKind::UserEmbeddedFactoryToken
+            } else {
+                UserPresetLoadProvenanceKind::UserEmbeddedCustomToken
+            },
+            name.clone(),
+        )
+    } else if let Some(name) = &host {
+        (
+            UserPresetLoadProvenanceKind::UserHostDisplayOnly,
+            name.clone(),
+        )
+    } else {
+        (
+            UserPresetLoadProvenanceKind::UserMissingMetadata,
+            "Unnamed user preset".to_owned(),
+        )
+    };
+    let compact = format!("{display_name} · {}", kind.label());
+    let mut accessible = format!(
+        "User preset `{display_name}` provenance is {}. Factory association: {}. This is not factory preset provenance.",
+        kind.label(),
+        display_association.label()
+    );
+    if kind == UserPresetLoadProvenanceKind::UserMissingMetadata {
+        accessible.push_str(
+            " Embedded preset metadata is missing, so the display identity is an explicit unnamed-user-preset fallback.",
+        );
+    }
+    if display_association == UserPresetFactoryAssociation::ExactFactoryTokenOnly {
+        accessible.push_str(
+            " The exact factory-looking name is metadata carried by the user patch, not evidence of factory-library origin.",
+        );
+    }
+    Ok(UserPresetLoadProvenance {
+        kind,
+        display_name,
+        selected_library_name: library,
+        patch_preset_token: token,
+        host_display_name: host,
+        factory_association: display_association,
+        factory_provenance: false,
+        compact_text: compact,
+        accessible_text: accessible,
+    })
+}

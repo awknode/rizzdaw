@@ -1375,3 +1375,17 @@ enable-control and unknown rows. Direct Rune join site remains
 `experimental/rune/src/studio/forge/editor.rs` `compare_surface`, key pattern
 `forge-compare-row-{key}`. No live-audio/audition claim, fixture bundle or
 Rune mutation.
+
+## FW61 user-preset missing-metadata provenance
+
+`user_preset_load_provenance` maps a user-library load to explicit provenance
+without factory promotion. Priority is selected user-library name, embedded
+patch token, host display-only identity, then an explicit `Unnamed user preset`
+missing-metadata fallback. Exact factory-looking embedded tokens are reported
+as user-patch metadata only (`factoryProvenance` remains false); case-only
+similarity is disclosed as such and never exact factory identity. The stdout
+example `fw61_user_preset_provenance` uses real Gold Finch patch metadata and
+all 128 canonical factory names. Direct Rune join site remains
+`experimental/rune/src/studio/forge/editor.rs` `compare_surface`, key pattern
+`forge-compare-row-{key}`. No preset selection execution, audio/audition
+claim, fixture bundle or Rune mutation.
