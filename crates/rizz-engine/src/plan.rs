@@ -777,6 +777,13 @@ impl RenderPlan {
         self.output_latency().checked_sub(track.departure)
     }
 
+    /// Target of the compiled track mute/solo gate, including routes required
+    /// for a solo. This is not a level reading or the current ramp value.
+    #[must_use]
+    pub fn track_gate_open(&self, id: TrackId) -> Option<bool> {
+        Some(self.tracks[self.find_track(id)?].audible)
+    }
+
     /// Claims exclusive access to the real-time state. Succeeds once per plan.
     pub(crate) fn claim(&self) -> bool {
         !self.claimed.swap(true, Ordering::AcqRel)

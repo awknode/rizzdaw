@@ -6,6 +6,8 @@ use super::{
 use rizz_core::{Clip, Track, TrackId};
 use rune::{Anim, Color, Curve, Easing, El, Shape, TextStyle, canvas, el, text};
 
+#[path = "arrange_mix.rs"]
+pub(crate) mod arrange_mix;
 #[path = "art/envelopes.rs"]
 mod envelopes;
 #[path = "art/fade.rs"]
@@ -1380,6 +1382,7 @@ impl Palette {
         // Only share the non-interactive canvas leaf in this view build. Never
         // retain audio, a handler or a shape across changes to the document.
         let mut waveforms = std::collections::HashMap::new();
+        let mix = arrange_mix::Mix::new(&song.ctl);
         for (row, (i, t)) in tracks
             .iter()
             .enumerate()
@@ -1435,18 +1438,10 @@ impl Palette {
                     self.label(format!("{:02}", i + 1), 11., 600., color)
                         .absolute(12. * u, header_h * 0.5 - 7. * u),
                 )
-                .child(
-                    self.label(
-                        short(t.name(), if self.style == Style::Minimal { 12 } else { 17 }),
-                        13.,
-                        680.,
-                        self.ink,
-                    )
-                    .absolute(
-                        39. * u,
-                        header_h * 0.5 - if show_mix { 17. } else { 8. } * u,
-                    ),
-                );
+                .child(mix.name(self, t).absolute(
+                    39. * u,
+                    header_h * 0.5 - if show_mix { 17. } else { 8. } * u,
+                ));
             if show_mix {
                 header = header.child(
                     self.label(

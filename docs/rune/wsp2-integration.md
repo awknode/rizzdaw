@@ -1,13 +1,28 @@
 # WSP2 integration and acceptance ledger
 
-Current independent Studio baseline: `9f0897381281b1f6580d2e6ba3ff088d849bbde2`, tree
-`6378152efaaa48398e583a40cfb7fcb3f26ca5df` (RW17). See the
+Current independent combined build: `9e5692019697189d9aee5763f0bcd7c8fb2f6314`, tree
+`0c9ac9798eeb4cb44a44938c844385e71a63f840` (RW19; three mixer failures). See the
 [contributor reconciliation](wsp2-deliveries.md) for subsequent source changes.
 Record follow-ups against the revision actually run. A preview
 harness, a successful build, and a musician completing a task answer different
 questions. No score is assigned until Baba independently assesses a playable build.
 
+## Audio integrity gate — Round 10 held
+
+[RW19](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7952491541): 850 Studio tests discovered; release non-test Studio 96,283,808 bytes, SHA-256 `d634187d86f60fdc72552a21cc114ced33ff4469f3d9b8889c3b4dfdaf6437d7`. Mixer 58/61. [The original interactive smoke](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7952564053) used older RW14b. [Inspection of that retained song](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7952937509) found Gold Finch muted with one MIDI 60 note at tick 0, length 480, velocity 96. Plucked String had no notes. Both are expected silent controls. Collect succeeded on RW19. These controls do not prove the corresponding positive cases.
+
+1. Create an isolated enabled Gold Finch track, mute off, no other solo, 0 dB, C4 inside the export interval. Add a note via the Strings native grid on a separate project, then print. For Granular, print the prepared crop and mute the original. Confirm activity on the intended track and master during playback for each.
+2. Save, close, reopen and repeat playback. Render 32-bit float stereo master and standalone post-fader stems for the same interval. Require finite PCM, onset within the scheduled gate, nonzero peak and RMS; −6 dB track fader must reduce RMS by 6 dB within 0.15 dB. Mute must give exact zero. Check pre-roll and independent mute/solo exclusion. Silent stems are reported before dither and only after successful publication.
+3. Run the [RW20 suite](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953080469) at `85350a055f6bb21b67cb763c560c58f6fd3ee273`, tree `a806604bbe43d1134570bf27a6207ae93dd1156f`: `cargo test --manifest-path experimental/rune/Cargo.toml --release --locked -j1 -p rizzdaw-rune --features workspace-experimental,manifold-experimental --test instrument_signal -- --nocapture --test-threads=1`. Three tests required. Separately run lib `gold_finch_live_c4_` and Studio `score::waveforms`. Post-RW20 transport and native editor changes require a later run and a fresh interactive journey.
+4. Local CLI `--test live_forge` at `158958d3` passed 3/3. In the one-note case at tick 960/120 BPM, both master channels and both tap channels peaked at 0.036976118, first above 1e−5 at frame 24,002 for 127/512 blocks. Empty score exact zero. The test uses both engine capture APIs; Studio WAV publication, monitoring and the other instruments have separate gates.
+
+[Synthetic VST3 controller detector](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7952991413) ran explicitly on retained RW18b library SHA-256 `cc428d928cccc0d9842b499298cd63d916aa2db103195ca01c8079c8396328b1`, parent and child 1/1. External module qualification and subsequent retirement changes still require separate evidence.
+
+[RW19b](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953182468) exercised compare/restore, playable journeys (21), placement (3) and certified print (2) on `740ba44b`. The non-test build returned 101. [RW20](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953185783) stopped before any signal test: the fallback Save As verifier compared `Arc<Document>` to `Document`. `7b2bcd75` corrects the operand without changing the required digest. [RW20b](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953235045) at `3ff5ed0c93765a3025949111afe85f26d8baa647` also includes the Strings edit path, callback tests and compact cue adapter.
+
 ## Independent receipts since RW13b
+
+**Pin integrity:** [RW19b non-test diagnostic](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953259663) cites a line absent at `740ba44b` and introduced at `730ba95c`. Reject that attribution; treat the reported tests as provisional until checkout identity can be established for each stage. [Requested stage guards](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953313801).
 
 - [RW13b](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7950313657): 120→121 BPM, dirty title, abrupt process kill, original unchanged, cold Welcome recovery and fresh sibling matching checkpoint. Real tone → Grains → keys → `60 64 - 67` yielded 2.08 s of stereo audio on a new track.
 - [RW15](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7950693983) at `9b31016a7ff912852fe770da1f05fde25b2a50dd` closed all eight RW14b failures. [Pixel inspection](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7950877549) confirmed development branding and ENV1 controls; the audio scene instead showed MIDI.

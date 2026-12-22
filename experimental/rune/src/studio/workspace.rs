@@ -70,7 +70,7 @@ impl Panel {
         let (mw, mh) = self.minimum(p.scale);
         let (width, height) = (w.max(mw), h.max(mh));
         let body = match self {
-            Self::Notes => notes::view(s, p, width, height),
+            Self::Notes => crate::art::arrange_mix::notes(s, p, width, height),
             Self::Automation => automation::view(s, p, width, height),
             Self::Equalizer => crate::eq_panel::view(s, cx, width, height),
             Self::Precision => forge::precision::view(s, cx, width, height),
