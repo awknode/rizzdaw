@@ -5354,3 +5354,86 @@ fn uiw44_multipanel_focus_regression_sequence() {
     // And no stray model writes beyond the intended ones.
     let _ = writes_after_escape;
 }
+
+// ---------------------------------------------------------------------
+// Wave fallbacks: localization overflow, delayed completion after
+// session change, device-loss accessibility.
+
+#[test]
+fn fb_localized_overflow_windowing_honest() {
+    // UIW34 overflow after localization: long localized labels (German/
+    // Finnish compound nouns) still window within the width budget —
+    // the overflow button never clips off-screen.
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.chrome.tabs = (1..=13).map(|i| {
+            crate::workspace_ui::Tab::new(&format!("t{i}"), "Ansichtsverwaltung-Mixergeräte")
+        }).collect();
+        s.chrome.active = Some("t1".into());
+        s.chrome.focus = 0;
+        s.chrome.strip_width = 900.0; // narrow budget
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    // Overflow button exists and is inside the viewport.
+    let els = rt.elements();
+    let overflow = els.iter().find(|e| e.key.as_deref() == Some("wui-overflow"));
+    assert!(overflow.is_some(), "overflow button mounts with 13 long localized tabs");
+    let r = overflow.unwrap().rect;
+    assert!(r[0] + r[2] <= 1920.0 && r[0] >= 0.0, "overflow inside viewport: {r:?}");
+    // Every mounted tab face is inside the viewport too — no clipped controls.
+    for e in els.iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-tab-"))) {
+        let r = e.rect;
+        assert!(r[0] + r[2] <= 1920.0, "tab face inside viewport: {:?} {r:?}", e.key);
+    }
+}
+
+#[test]
+fn fb_delayed_completion_after_session_change() {
+    use crate::workspace_ui::progress_list::{ProgressListAction, reduce as pl_reduce, ProgressJob, ProgressListModel};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let stale_rev = rt.state.progress_lists[0].revision;
+    // Session change: the whole list is replaced — jobs complete, new
+    // jobs arrive, revision bumps.
+    rt.update(|s, _tx| {
+        let mut completed = ProgressJob::new_uncancellable("j1".into(), "Export master".into(), Some(1.0));
+        completed.state = crate::workspace_ui::progress_list::JobState::Finished;
+        completed.output_path = Some("mixdown.wav".into());
+        s.progress_lists[0] = ProgressListModel {
+            key: "prog".to_owned(),
+            jobs: vec![completed],
+            revision: s.progress_lists[0].revision + 1,
+        };
+    });
+    // A late cancellation issued against the pre-change session refuses:
+    // the revision guard is the session truth.
+    let intents = pl_reduce(&mut rt.state, ProgressListAction::Cancel { list: "prog".into(), job: "j1".into(), revision: stale_rev });
+    assert!(intents.is_empty(), "stale-session cancel refuses — job identity alone is not enough");
+    // And cancellation of the now-terminal job refuses even at current revision.
+    let live = rt.state.progress_lists[0].revision;
+    let intents = pl_reduce(&mut rt.state, ProgressListAction::Cancel { list: "prog".into(), job: "j1".into(), revision: live });
+    assert!(intents.is_empty(), "terminal job uncancellable after completion");
+}
+
+#[test]
+fn fb_device_loss_accessibility_exact() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.meters[0].status = crate::workspace_ui::meter_detail::MeterStatus::DeviceLoss;
+        s.meters[0].revision += 1;
+    });
+    rt.frame(0.016);
+    // The loss state is a labelled status region — assistive tech exact.
+    let els = rt.elements();
+    let region = els.iter().find(|e| e.key.as_deref() == Some("wui-meter-meter-devloss-region"));
+    assert!(region.is_some(), "status region mounted");
+    let label = region.unwrap().label.clone().unwrap_or_default();
+    assert!(label.contains("unavailable, not zero"), "a11y label exact: {label:?}");
+    // No stale peak/hold rows render as if live.
+    assert!(rt.find("wui-meter-meter-L-peak").is_none(), "no stale peak row");
+    assert!(rt.find("wui-meter-meter-L-hold").is_none(), "no stale hold row");
+    // No reset control — there is nothing live to reset.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(!labels.iter().any(|l| l == "reset"), "no reset under device loss");
+}
