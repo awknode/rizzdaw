@@ -1329,15 +1329,27 @@ mod tests {
         Studio::new(Score::load(&source, true).expect("demo loads"))
     }
 
+    // A build checkout (and its target/) can itself live under TMPDIR.
+    // Exercise real Recents admission in a child with a private profile and
+    // a scratch directory *beside* the projects, never by bypassing the filter.
+    macro_rules! recent_case {
+        ($name:ident, $run:ident) => {
+            #[test]
+            fn $name() -> anyhow::Result<()> {
+                isolated_scan(stringify!($name), |_| $run())
+            }
+        };
+    }
+
     fn iso_root(name: &str) -> PathBuf {
-        // Not the system temp dir: recent-project memory deliberately excludes
-        // temp-tree paths as test fixtures and transient copies, and these
-        // tests exercise the real recording path end to end. target/ is the
-        // repo's standard scratch space and is cleaned with the build tree.
-        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        manifest
-            .join("target")
-            .join(format!("welcome-test-{name}-{}", std::process::id()))
+        let root = std::env::current_dir()
+            .unwrap()
+            .join(format!("welcome-test-{name}"));
+        assert!(
+            !root.starts_with(std::env::temp_dir()),
+            "recent fixture is transient: {root:?}"
+        );
+        root
     }
 
     fn assert_build_label(rt: &Runtime<Studio>) {
@@ -1442,9 +1454,26 @@ mod tests {
         fields.next().unwrap().parse().unwrap()
     }
 
-    fn frames(rt: &mut Runtime<Studio>, n: usize) {
-        for i in 0..n {
-            rt.frame(0.016 * (i as f64 + 1.));
+    fn settle_recents(rt: &mut Runtime<Studio>) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            rt.frame(0.016);
+            let w = rt
+                .state
+                .welcome
+                .as_ref()
+                .expect("scan must leave Welcome open");
+            assert!(w.scan_error.is_none(), "unexpected recovery worker failure");
+            if w.scan_started && w.idle() {
+                // Present the retained tree after the host consumed the result.
+                rt.frame(0.016);
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "recent scan did not settle"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
 
@@ -1918,8 +1947,11 @@ mod tests {
         })
     }
 
-    #[test]
-    fn recovery_card_appears_for_crashed_recent_project() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_card_appears_for_crashed_recent_project,
+        crashed_recent
+    );
+    fn crashed_recent() -> anyhow::Result<()> {
         // QA journey E6: a project crashes with an autosave checkpoint beside
         // it; bare relaunch must surface the recovery card even though the
         // boot project (the demo) itself has no recovery candidate. The
@@ -1942,7 +1974,7 @@ mod tests {
         // the first frames, exactly as on a real launch — the memo
         // invalidation must repaint it.
         rt.poll = Some(crate::poll);
-        frames(&mut rt, 6);
+        settle_recents(&mut rt);
         assert!(
             rt.find("welcome-recovery").is_some(),
             "the recovery card must render for a crashed recent project"
@@ -1995,8 +2027,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn recovery_selects_newest_project_first_in_either_recent_order() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_selects_newest_project_first_in_either_recent_order,
+        newest_project
+    );
+    fn newest_project() -> anyhow::Result<()> {
         // QA's competing-checkpoint control: two genuinely recoverable
         // projects — alphabetical and recents order must be irrelevant, and
         // the musician must be able to choose either row.
@@ -2018,7 +2053,7 @@ mod tests {
             studio.layout.recents.record(order.1);
             let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
             rt.poll = Some(crate::poll);
-            frames(&mut rt, 6);
+            settle_recents(&mut rt);
             assert!(
                 rt.find("welcome-recovery").is_some(),
                 "chooser renders in either order"
@@ -2050,7 +2085,7 @@ mod tests {
         studio.layout.recents.record(&zeta);
         let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
         rt.poll = Some(crate::poll);
-        frames(&mut rt, 6);
+        settle_recents(&mut rt);
         rt.click("welcome-recover-open-1");
         rt.frame(0.2);
         assert_eq!(
@@ -2062,8 +2097,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn recovery_prefers_newest_generation_within_one_project() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_prefers_newest_generation_within_one_project,
+        newest_generation
+    );
+    fn newest_generation() -> anyhow::Result<()> {
         // Multiple generations of one project: the scan must offer the newest
         // valid edit, never the first directory entry. Both checkpoints are
         // genuine writer output; directory enumeration order is arbitrary.
@@ -2085,7 +2123,7 @@ mod tests {
         studio.layout.recents.record(&project);
         let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
         rt.poll = Some(crate::poll);
-        frames(&mut rt, 6);
+        settle_recents(&mut rt);
         assert!(rt.find("welcome-recovery").is_some());
         rt.click("welcome-recover-open");
         rt.frame(0.2);
@@ -2099,8 +2137,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn recovery_ignores_invalid_stale_and_reverted_checkpoints() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_ignores_invalid_stale_and_reverted_checkpoints,
+        invalid_checkpoints
+    );
+    fn invalid_checkpoints() -> anyhow::Result<()> {
         // The invalid matrix — each control exercises exactly one validation
         // path: torn bytes, wrong identity, future generation, a directory
         // wearing a checkpoint name, staleness and the reverted edit.
@@ -2162,7 +2203,7 @@ mod tests {
         studio.layout.recents.record(&project);
         let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
         rt.poll = Some(crate::poll);
-        frames(&mut rt, 6);
+        settle_recents(&mut rt);
         assert!(
             rt.find("welcome-recovery").is_none(),
             "invalid, stale and reverted checkpoints must produce no offer"
@@ -2171,8 +2212,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn recovery_chooser_rows_are_keyboard_reachable_in_scan_order() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_chooser_rows_are_keyboard_reachable_in_scan_order,
+        chooser_order
+    );
+    fn chooser_order() -> anyhow::Result<()> {
         // Keyboard traversal: the recover actions and the dismissal must be
         // reachable by Tab alone, in the scan's presentation order, and a
         // focused row must activate with Enter — recovery is never mouse-only.
@@ -2191,7 +2235,7 @@ mod tests {
         studio.layout.recents.record(&zeta);
         let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
         rt.poll = Some(crate::poll);
-        frames(&mut rt, 6);
+        settle_recents(&mut rt);
         assert!(rt.find("welcome-recovery").is_some());
         let tab = |rt: &mut Runtime<Studio>| {
             let event = rune::KeyEvent {
@@ -2235,8 +2279,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn recovery_within_project_follows_generation_not_mtime() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_within_project_follows_generation_not_mtime,
+        generation_order
+    );
+    fn generation_order() -> anyhow::Result<()> {
         // QA control 3: within one project, writer generation order decides —
         // even when file mtimes say otherwise. The older edit is stamped with
         // the NEWER mtime: selection must still restore the newer generation.
@@ -2265,7 +2312,7 @@ mod tests {
         studio.layout.recents.record(&project);
         let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
         rt.poll = Some(crate::poll);
-        frames(&mut rt, 6);
+        settle_recents(&mut rt);
         assert!(rt.find("welcome-recovery").is_some());
         rt.click("welcome-recover-open");
         rt.frame(0.2);
@@ -2343,8 +2390,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn recovered_session_saves_as_sibling_and_survives_rapid_close() -> anyhow::Result<()> {
+    recent_case!(
+        recovered_session_saves_as_sibling_and_survives_rapid_close,
+        save_sibling
+    );
+    fn save_sibling() -> anyhow::Result<()> {
         // QA control 6: recover, then explicit guarded Save As beside the
         // original — the save succeeds, recents persist through an immediate
         // close, and a reopen carries the recovered content.
@@ -2360,7 +2410,7 @@ mod tests {
         studio.layout.recents.record(&project);
         let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
         rt.poll = Some(crate::poll);
-        frames(&mut rt, 6);
+        settle_recents(&mut rt);
         rt.click("welcome-recover-open");
         rt.frame(0.2);
         assert_eq!(rt.state.song.doc().tempo().get(), 177.);
@@ -2405,8 +2455,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn welcome_columns_scroll_to_reveal_overflowed_controls() -> anyhow::Result<()> {
+    recent_case!(
+        welcome_columns_scroll_to_reveal_overflowed_controls,
+        scroll_columns
+    );
+    fn scroll_columns() -> anyhow::Result<()> {
         // The scroll region is functional, not decorative: in a cramped
         // window the Open-project control starts clipped below the visible
         // region and the wheel must bring it up. Measured in a no-offer
@@ -2423,7 +2476,7 @@ mod tests {
         studio.layout.recents.record(&project);
         let mut rt = Runtime::new(studio, view, (1280., 560.), Env::new(true, 1.));
         rt.poll = Some(crate::poll);
-        frames(&mut rt, 6);
+        settle_recents(&mut rt);
         assert!(rt.find("welcome-recovery").is_none());
         let (_, before) = rt.find("welcome-open").expect("open control exists");
         for step in 0..30 {
@@ -2533,8 +2586,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn columns_never_move_for_recovery() -> anyhow::Result<()> {
+    recent_case!(columns_never_move_for_recovery, fixed_columns);
+    fn fixed_columns() -> anyhow::Result<()> {
         // The modal design contract, measured: ordinary Welcome content holds
         // fixed positions whether or not offers exist — there is no in-flow
         // recovery band and no shift cascade. Two runs at the same size, one
@@ -2555,7 +2608,7 @@ mod tests {
             }
             let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
             rt.poll = Some(crate::poll);
-            frames(&mut rt, 8);
+            settle_recents(&mut rt);
             if with_offer {
                 assert!(
                     rt.find("welcome-recovery").is_some(),
@@ -2605,12 +2658,15 @@ mod tests {
         }
         let mut rt = Runtime::new(studio, view, viewport, Env::new(true, 1.));
         rt.poll = Some(crate::poll);
-        frames(&mut rt, 8);
+        settle_recents(&mut rt);
         Ok((root, projects, rt))
     }
 
-    #[test]
-    fn recovery_modal_operable_at_the_hardest_matrix_cell() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_modal_operable_at_the_hardest_matrix_cell,
+        compact_modal
+    );
+    fn compact_modal() -> anyhow::Result<()> {
         // QA's hardest cell first, behaviorally: 1024x640 logical under 150%
         // zoom lays out at h=426.7 — the geometry whose in-flow cap left
         // 18.2 units for the entire recovery surface. With the silent-audio
@@ -2678,8 +2734,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn recovery_modal_single_offer_never_needs_scrolling() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_modal_single_offer_never_needs_scrolling,
+        single_modal
+    );
+    fn single_modal() -> anyhow::Result<()> {
         // QA rubric row 2 at the hardest cell: the single-offer Recover is
         // fully visible and clickable without scrolling at every matrix
         // geometry — proven at the tightest one. Dismiss clickable too.
@@ -2707,8 +2766,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn recovery_controls_activate_from_the_keyboard() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_controls_activate_from_the_keyboard,
+        keyboard_activation
+    );
+    fn keyboard_activation() -> anyhow::Result<()> {
         // QA defect #3: focus traversal alone is insufficient — the focused
         // Recover and dismiss controls must activate on plain Enter and
         // Space. Covers keyboard selection of a NON-FIRST checkpoint and
@@ -2753,7 +2815,7 @@ mod tests {
         }
         let mut rt = Runtime::new(studio, view, (682.6667, 426.6667), Env::new(true, 1.));
         rt.poll = Some(crate::poll);
-        frames(&mut rt, 8);
+        settle_recents(&mut rt);
         // Autofocus lands on row 0; Tab once to row 1's Recover.
         key(&mut rt, rune::Key::Tab);
         assert_eq!(
@@ -2859,8 +2921,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn recovery_modal_long_project_title_never_crowds_the_dismiss() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_modal_long_project_title_never_crowds_the_dismiss,
+        long_title
+    );
+    fn long_title() -> anyhow::Result<()> {
         // P2 rubric row: a verbose project name must not push the dismiss
         // control out of the header. The title is hard-bounded short of the
         // dismiss slot; without that bound its centre would drift right with
@@ -2893,8 +2958,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn recovery_modal_scrolls_rows_into_reach_when_clamped() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_modal_scrolls_rows_into_reach_when_clamped,
+        scroll_modal
+    );
+    fn scroll_modal() -> anyhow::Result<()> {
         // Reachability when the viewport genuinely cannot show every row:
         // a very short logical height clamps the modal so the rows area
         // scrolls. The clipped rows must rise into view under the wheel and
@@ -2945,8 +3013,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn recovery_modal_isolates_input_and_preserves_checkpoints() -> anyhow::Result<()> {
+    recent_case!(
+        recovery_modal_isolates_input_and_preserves_checkpoints,
+        modal_input
+    );
+    fn modal_input() -> anyhow::Result<()> {
         // Modality is deliberate, not decorative: while the surface is open
         // no pointer input reaches the obscured Welcome controls, clicking
         // outside does NOT dismiss it (the surface is the only place to act
@@ -3049,8 +3120,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn template_flow_creates_configured_project() -> anyhow::Result<()> {
+    recent_case!(
+        template_flow_creates_configured_project,
+        configured_template
+    );
+    fn configured_template() -> anyhow::Result<()> {
         let root = iso_root("template");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root)?;
@@ -3089,8 +3163,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn empty_template_is_one_obvious_action() -> anyhow::Result<()> {
+    recent_case!(empty_template_is_one_obvious_action, empty_template);
+    fn empty_template() -> anyhow::Result<()> {
         let root = iso_root("empty");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root)?;
@@ -3109,10 +3183,10 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn pin_and_remove_update_recents() -> anyhow::Result<()> {
+    recent_case!(pin_and_remove_update_recents, pin_and_remove);
+    fn pin_and_remove() -> anyhow::Result<()> {
         let mut studio = demo_studio();
-        let song_path = PathBuf::from(r"C:\Songs\Test Song.rizz");
+        let song_path = iso_root("pinned").join("Test Song.rizz");
         studio.layout.recents.record(&song_path);
         studio.welcome = Some(crate::welcome::State::default());
         let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));

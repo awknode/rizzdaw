@@ -485,9 +485,24 @@ mod tests {
     fn reopened_recovery_and_backup_inputs_are_never_save_targets() -> Result<()> {
         let folder = Folder::new()?;
         let path = Controller::create(&folder.0.join("song.rizz"))?;
+        let owner = Controller::open_preserving(&path, true)?
+            .project()
+            .meta()
+            .id;
         let id = ProjectId::new();
+        // A legacy v4 token is valid, but a different owner is not. Refusing
+        // Open must not be mistaken for testing refusal of in-place Save.
+        let wrong = folder
+            .0
+            .join(format!("song.rizz.rune_{id}_172800_{id}.rizz"));
+        fs::copy(&path, &wrong)?;
+        let error = Controller::open_preserving(&wrong, true)
+            .err()
+            .expect("a mislabeled checkpoint must fail before adoption");
+        assert!(error.to_string().contains("Checkpoint identity changed"));
+        assert_eq!(fs::read(&wrong)?, fs::read(&path)?);
         for name in [
-            format!("song.rizz.rune_{id}_172800_{id}.rizz"),
+            format!("song.rizz.rune_{owner}_172800_{id}.rizz"),
             format!("Rune Backup {id}.rizz"),
             format!(".rune-save-{id}.rizz"),
             "autosave-20261217T201500000Z.rizz".into(),
@@ -495,7 +510,9 @@ mod tests {
             let copy = folder.0.join(&name);
             fs::copy(&path, &copy)?;
             let ctl = Controller::open_preserving(&copy, true)?;
+            assert_eq!(ctl.project().meta().id, owner);
             assert!(SaveTarget::adopt(&ctl).is_err(), "adopted {name}");
+            assert_eq!(fs::read(&copy)?, fs::read(&path)?);
         }
         Ok(())
     }
