@@ -8,6 +8,8 @@ mod compose;
 #[cfg(test)]
 #[path = "workspace/create_tests.rs"]
 mod create_tests;
+#[path = "workspace/placement.rs"]
+mod placement;
 #[path = "workspace/recall.rs"]
 mod recall;
 #[path = "workspace/region.rs"]
@@ -107,7 +109,9 @@ pub struct State {
     add_model: add::CreateTrackModel,
     add_session: Option<rizz_core::ProjectId>,
     solo: Option<Panel>,
-    docking: bool,
+    docking: Option<placement::Chooser>,
+    move_generation: u64,
+    reveal_pane: Option<Panel>,
     dragging: Option<region::Move>,
     focus_search: bool,
     picker: recall::picker::State,
@@ -162,7 +166,9 @@ impl Default for State {
                 .collect(),
             },
             solo: None,
-            docking: false,
+            docking: None,
+            move_generation: 0,
+            reveal_pane: None,
             dragging: None,
             focus_search: false,
             picker: Default::default(),
@@ -346,7 +352,7 @@ impl ui::Host for Studio {
                 "restore" => recall::restore(self),
                 "reset" => recall::reset(self),
                 "balance" => self.workspace.lower.balance(),
-                "move" => region::toggle_move(self),
+                "move" => placement::open(self, placement::Origin::Menu),
                 "exit" if can_leave(self) => {
                     self.workspace.enabled = false;
                     self.workspace.solo = None;
@@ -646,7 +652,8 @@ pub fn menu_open(s: &Studio) -> bool {
         && (s.workspace.chrome.open_menu.is_some()
             || s.workspace.picker.visible()
             || s.workspace.chrome.overflow_open
-            || s.workspace.add_ui.open)
+            || s.workspace.add_ui.open
+            || s.workspace.docking.is_some())
 }
 
 /// Only the Studio host owns transient interactions. Move no handlers,
@@ -666,7 +673,8 @@ pub fn interrupt(s: &mut Studio) {
     crate::eq_panel::interrupt(s);
     crate::grain_panel::interrupt(s);
     s.workspace.chrome.open_menu = None;
-    s.workspace.docking = false;
+    s.workspace.docking = None;
+    s.workspace.reveal_pane = None;
     s.workspace.lower.cancel();
 }
 
@@ -682,7 +690,11 @@ pub fn escape(s: &mut Studio, tx: &mut Tx) -> bool {
         dismiss_chooser(s, tx, revision);
         return true;
     }
-    if s.workspace.docking || s.workspace.dragging.is_some() {
+    if let Some(chooser) = s.workspace.docking {
+        chooser.cancel(s, tx);
+        return true;
+    }
+    if s.workspace.dragging.is_some() {
         interrupt(s);
         tx.focus("compose-move", true);
     } else if menu_open(s) {
@@ -804,11 +816,22 @@ pub fn view(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) 
                 || menu_open(s)
                 || s.automation.active()
                 || s.workspace.solo.is_some()
-                || s.workspace.docking
                 || s.workspace.dragging.is_some()
                 || s.workspace.lower.previewing()
             {
                 return false;
+            }
+            if ev.key == rune::Key::Enter && !ev.mods.shift {
+                let Some(panel) = tx
+                    .focused()
+                    .and_then(|key| key.strip_prefix("wui-tab-"))
+                    .and_then(Panel::from_key)
+                else {
+                    return false;
+                };
+                placement::open(s, placement::Origin::Tab(panel));
+                tx.instant();
+                return true;
             }
             let direction = match ev.key {
                 rune::Key::Left => DropEdge::Left,
@@ -827,9 +850,7 @@ pub fn view(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) 
                 s.workspace.lower.focus_direction(size, direction)
             };
             if let Some(panel) = panel {
-                show(s, panel, false);
-                tx.focus(format!("wui-tab-{}", panel.key()), true);
-                tx.instant();
+                placement::finish(s, panel, tx);
             } else {
                 s.notice = "No available editor in this direction".into();
             }
@@ -846,7 +867,9 @@ pub fn view(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) 
         tree = tree.child(create_chooser(s, cx, t).absolute(108., 12.));
     }
     let tree = tree.child(ui::menu::overlay(s, t));
-    if s.workspace.picker.visible() {
+    if let Some(chooser) = s.workspace.docking {
+        tree.child(chooser.view(s, p, w, h, bar))
+    } else if s.workspace.picker.visible() {
         tree.child(recall::picker::overlay(s, cx, w))
     } else {
         tree
@@ -916,19 +939,17 @@ fn content(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32, m
         tree = tree.child(
             p.control(
                 "compose-move",
-                if s.workspace.docking {
-                    "Cancel move"
-                } else {
-                    "Move tab"
-                },
-                if s.workspace.docking { 110. } else { 80. },
-                s.workspace.docking,
-                region::toggle_move,
+                "Move tab",
+                80.,
+                s.workspace.docking.is_some(),
+                |s| placement::open(s, placement::Origin::Toolbar),
             )
+            .help("Split or stack an editor · Alt+Enter on a focused tab")
+            .press_on_return()
             .disabled(s.automation.active())
             .absolute(w - 380. * u, (y - 28. * u) * 0.5),
         );
-        if !s.workspace.docking {
+        if s.workspace.docking.is_none() {
             tree = tree.child(region::grip(s, p, w, height, y));
         }
     }

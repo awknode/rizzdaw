@@ -298,7 +298,10 @@ impl Compose {
     }
 
     pub fn solution(&self, w: f32, h: f32) -> Option<(LayoutSolution, f32, f32)> {
-        let model = self.current();
+        self.solve_for(self.current(), w, h)
+    }
+
+    fn solve_for(&self, model: &Workspace, w: f32, h: f32) -> Option<(LayoutSolution, f32, f32)> {
         let bounds = Rect::new(0., 0., w.into(), h.into()).ok()?;
         match model.solve(&self.catalog, bounds).ok()? {
             SolveOutcome::Solved(solution) => Some((solution, w, h)),
@@ -337,18 +340,23 @@ impl Compose {
     }
 
     pub fn can_dock(&self, target: DropTarget) -> bool {
-        if target.window != WindowId::MAIN
+        self.can_place(self.selected, target)
+    }
+
+    pub fn can_place(&self, source: Panel, target: DropTarget) -> bool {
+        if source == Panel::Forge
+            || target.window != WindowId::MAIN
             || (target.group == SOUND && target.kind == DropZoneKind::Center)
         {
             return false;
         }
-        if self.group_of(self.selected) != Some(target.group) {
+        if self.group_of(source) != Some(target.group) {
             return true;
         }
         target.kind != DropZoneKind::Center
             && Panel::EDITORS
                 .iter()
-                .any(|&p| p != self.selected && self.group_of(p) == Some(target.group))
+                .any(|&p| p != source && self.group_of(p) == Some(target.group))
     }
 
     fn drop_ids(&self) -> DropCommandIds {
@@ -368,18 +376,12 @@ impl Compose {
         }
     }
 
-    fn stage_drop(&self, target: DropTarget) -> Option<WorkspaceTransaction> {
-        if !self.can_dock(target) {
+    fn stage_drop(&self, source: Panel, target: DropTarget) -> Option<WorkspaceTransaction> {
+        if !self.can_place(source, target) {
             return None;
         }
-        let plan = plan_panel_move_to_drop(
-            &self.model,
-            self.selected.id(),
-            target,
-            self.drop_ids(),
-            true,
-        )
-        .ok()?;
+        let plan = plan_panel_move_to_drop(&self.model, source.id(), target, self.drop_ids(), true)
+            .ok()?;
         let mut tx = self.model.begin_transaction();
         plan.execute(&mut tx, &self.catalog).ok()?;
         Some(tx)
@@ -416,14 +418,39 @@ impl Compose {
             Default::default(),
         )?
         .target;
-        let tx = self.stage_drop(target)?;
+        let tx = self.stage_drop(self.selected, target)?;
         Some((target, self.staged_drop_rect(&tx, bounds)?))
+    }
+
+    /// Unlike a pointer hit, an explicit choice can grow the scrollable surface.
+    /// Solve the staged tree without ever mounting or activating its editors.
+    pub fn placement_preview(
+        &self,
+        source: Panel,
+        target: DropTarget,
+        [w, h]: [f32; 2],
+    ) -> Option<(LayoutSolution, f32, f32)> {
+        let tx = self.stage_drop(source, target)?;
+        self.solve_for(tx.staged_workspace(), w, h)
     }
 
     pub fn dock(&mut self, target: DropTarget) -> bool {
         self.cancel();
-        self.stage_drop(target)
-            .is_some_and(|tx| tx.commit(&mut self.model, &self.catalog).is_ok())
+        self.place(self.selected, target)
+    }
+
+    pub fn place(&mut self, source: Panel, target: DropTarget) -> bool {
+        if self.previewing() {
+            return false;
+        }
+        let Some(tx) = self.stage_drop(source, target) else {
+            return false;
+        };
+        if tx.commit(&mut self.model, &self.catalog).is_err() {
+            return false;
+        }
+        self.selected = source;
+        true
     }
 
     pub fn encode(&self) -> Option<String> {

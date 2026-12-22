@@ -1,6 +1,6 @@
 //! Project only solved, active panes. A move chooses a destination without
 //! removing the source first; Escape needs no reverse edit or history entry.
-use super::{Palette, Studio, active, can_leave, compose::Compose, show};
+use super::{Palette, Studio, active, can_leave, compose::Compose, placement};
 use rizz_workspace_model::{
     Axis, DropEdge, DropTarget, DropZoneKind, SplitGroupGeometry, WindowId,
 };
@@ -40,7 +40,8 @@ pub(super) fn grip(s: &Studio, p: &Palette, w: f32, h: f32, header: f32) -> El {
         )
         .disabled(s.automation.active())
         .on_drag(move |s: &mut Studio, d, tx| {
-            if d.phase == Phase::Down && active(s) && !s.workspace.docking && can_leave(s) {
+            if d.phase == Phase::Down && active(s) && s.workspace.docking.is_none() && can_leave(s)
+            {
                 s.workspace.dragging = Some(Move {
                     source,
                     revision,
@@ -68,8 +69,7 @@ pub(super) fn grip(s: &Studio, p: &Palette, w: f32, h: f32, header: f32) -> El {
                 if let Some((target, _)) = drag.preview
                     && s.workspace.lower.dock(target)
                 {
-                    show(s, drag.source, false);
-                    tx.focus(format!("wui-tab-{}", drag.source.key()), true);
+                    placement::finish(s, drag.source, tx);
                 }
             } else {
                 s.workspace.dragging = Some(drag);
@@ -114,76 +114,6 @@ pub(super) fn toolbar_width(w: f32, u: f32, solo: bool) -> f32 {
     }
 }
 
-pub(super) fn toggle_move(s: &mut Studio) {
-    let begin = !s.workspace.docking;
-    if !active(s) || !can_leave(s) {
-        return;
-    }
-    s.workspace.solo = None;
-    s.workspace.chrome.active = Some(s.workspace.lower.left().key().into());
-    s.workspace.docking = begin;
-}
-
-fn targets(
-    s: &Studio,
-    p: &Palette,
-    group: rizz_workspace_model::GroupId,
-    width: f32,
-    height: f32,
-) -> El {
-    use DropEdge::*;
-    use DropZoneKind::*;
-    let panel = s.workspace.lower.left();
-    let revision = s.workspace.lower.current().revision();
-    let mut options = row().center_y().gap(4.);
-    for (label, kind) in [
-        ("Left", Edge(Left)),
-        ("Above", Edge(Top)),
-        ("Tab", Center),
-        ("Below", Edge(Bottom)),
-        ("Right", Edge(Right)),
-    ] {
-        let target = DropTarget {
-            window: WindowId::MAIN,
-            group,
-            kind,
-        };
-        if !s.workspace.lower.can_dock(target) {
-            continue;
-        }
-        let key = format!("compose-drop-{}-{label}", group.0);
-        options = options.child(
-            p.control_tx(&key, label, 68., kind == Center, move |s, tx| {
-                if !active(s)
-                    || !s.workspace.docking
-                    || s.automation.active()
-                    || s.workspace.lower.left() != panel
-                    || s.workspace.lower.current().revision() != revision
-                {
-                    return;
-                }
-                if s.workspace.lower.dock(target) {
-                    show(s, panel, false);
-                    tx.focus(format!("wui-tab-{}", panel.key()), true);
-                } else {
-                    s.notice = "Can't move this tab here · choose another panel".into();
-                }
-                tx.instant();
-            })
-            .help(format!("Move {} · {label} in this pane", panel.key())),
-        );
-    }
-    let bar = row()
-        .size(width, (40. * p.scale).min(height))
-        .scroll_x()
-        .child(options);
-    el().size(width, height)
-        .fill(p.panel.alpha(0.68))
-        .border(2., p.accent)
-        .center()
-        .child(bar.fill(p.panel))
-}
-
 fn divider(p: &Palette, split: SplitGroupGeometry, root: bool, revision: u64) -> El {
     let group = split.group;
     let vertical = split.axis == Axis::Vertical;
@@ -223,7 +153,7 @@ fn divider(p: &Palette, split: SplitGroupGeometry, root: bool, revision: u64) ->
     }
     let current = move |s: &Studio| {
         active(s)
-            && !s.workspace.docking
+            && s.workspace.docking.is_none()
             && s.workspace.solo.is_none()
             && s.workspace.lower.current().revision() == revision
     };
@@ -284,17 +214,29 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32)
             r.width() as f32,
             r.height() as f32,
         );
-        tree = tree.child(
-            el().key(format!("compose-pane-{}", panel.key()))
-                .size(pw, ph)
-                .absolute(x, y)
-                .child(panel.render(s, cx, p, pw, ph)),
-        );
-        if s.workspace.docking {
-            tree = tree.child(targets(s, p, pane.group, pw, ph).absolute(x, y));
+        let key = format!("compose-pane-{}", panel.key());
+        let mut pane = el()
+            .key(key.clone())
+            .size(pw, ph)
+            .absolute(x, y)
+            .child(panel.render(s, cx, p, pw, ph));
+        if s.workspace.reveal_pane == Some(panel) {
+            // A new split may extend past either edge. Wait for its measured
+            // bounds, and scroll only the lower region, never Arrangement.
+            let revision = host.current().revision();
+            pane = pane.on_layout_tx(move |s: &mut Studio, _, tx| {
+                if s.workspace.reveal_pane == Some(panel)
+                    && s.workspace.lower.current().revision() == revision
+                {
+                    s.workspace.reveal_pane = None;
+                    tx.scroll_into_view_in("bottom-slot", key.clone());
+                    tx.instant();
+                }
+            });
         }
+        tree = tree.child(pane);
     }
-    if !s.workspace.docking {
+    if s.workspace.docking.is_none() {
         let root = host.current().main().group_id();
         for &split in &solution.split_groups {
             if split.window == WindowId::MAIN && split.hit_rect.is_some() {
