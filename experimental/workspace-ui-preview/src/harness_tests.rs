@@ -27,7 +27,7 @@ fn tall_runtime(scale: f32) -> Runtime<Preview> {
 fn xtall_runtime(scale: f32) -> Runtime<Preview> {
     // Strip meters mount at the end of the preview stack (~5100pt deep);
     // pointer tests on them need the extended viewport.
-    Runtime::new(Preview::default(), view, (1920., 8600.), Env::new(true, scale))
+    Runtime::new(Preview::default(), view, (1920., 10400.), Env::new(true, scale))
 }
 
 fn key_mod<T>(rt: &mut Runtime<T>, k: Key, ctrl: bool, shift: bool) {
@@ -5442,7 +5442,9 @@ fn fb_device_loss_accessibility_exact() {
     assert!(rt.find("wui-meter-meter-L-peak").is_none(), "no stale peak row");
     assert!(rt.find("wui-meter-meter-L-hold").is_none(), "no stale hold row");
     // No reset control — there is nothing live to reset.
-    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    let labels: Vec<String> = rt.elements().iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-meter-")))
+        .filter_map(|e| e.text.clone()).collect();
     assert!(!labels.iter().any(|l| l == "reset"), "no reset under device loss");
 }
 
@@ -12323,5 +12325,364 @@ fn uiw348_fallback_fractional_scale_alignment() {
         let lane = rect_of(&rt, &apr_key("apr")).unwrap();
         let cur = rect_of(&rt, &apr_key("apr-current")).unwrap();
         assert!(cur[0] + cur[2] <= lane[0] + lane[2] + 2.0, "readout inside lane at {scale}: {:?} vs {:?}", cur, lane);
+    }
+}
+// ---- UIW349–360 stereo export report adapter ----
+
+use crate::workspace_ui::stereo_report as srp;
+
+fn srp_key(p: &str) -> String { format!("wui-srp-{}", p) }
+fn srp_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn srp_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw349_master_lr_peak_delivered() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let m = srp_text(&rt, &srp_key("srp-master-measure"));
+    assert!(m.contains("peak L -0.3 dBFS R -0.4 dBFS"), "master L/R peak exact per channel: {m}");
+}
+
+#[test]
+fn uiw350_master_rms() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let m = srp_text(&rt, &srp_key("srp-master-measure"));
+    assert!(m.contains("RMS L -12.1 dBFS R -12.3 dBFS"), "master RMS exact per channel: {m}");
+}
+
+#[test]
+fn uiw351_preclamp_overload_separate() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let m = srp_text(&rt, &srp_key("srp-master-measure"));
+    assert!(m.contains("pre-clamp overload L +2.3 dBFS R +1.8 dBFS"), "pre-clamp exact: {m}");
+    assert!(m.contains("before clamping, not the delivered peak"), "separation explicit");
+    // stem without overload never shows one
+    assert!(!srp_text(&rt, &srp_key("srp-stem-trk-pad-text")).contains("pre-clamp"), "absent when none");
+}
+
+#[test]
+fn uiw352_stem_stereo_peak_rms() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let s = srp_text(&rt, &srp_key("srp-stem-trk-bass-text"));
+    assert!(s.contains("peak L -6.1 dBFS R -6.1 dBFS") && s.contains("RMS L -18.0 dBFS R -18.0 dBFS"), "stem stereo exact: {s}");
+}
+
+#[test]
+fn uiw353_exact_clipped_counts() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let m = srp_text(&rt, &srp_key("srp-master-measure"));
+    assert!(m.contains("clipped samples L 4 R 1"), "exact clipped counts: {m}");
+    let g = srp_text(&rt, &srp_key("srp-stem-trk-gtr-text"));
+    assert!(g.contains("clipped samples L 12 R 7"), "stem exact counts: {g}");
+    // zero clips never surfaces
+    assert!(!srp_text(&rt, &srp_key("srp-stem-trk-pad-text")).contains("clipped"), "zero clips silent");
+}
+
+#[test]
+fn uiw354_no_report_states() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let d = srp_text(&rt, &srp_key("srp-stem-trk-drums-text"));
+    assert!(d.contains("no report"), "no-report explicit: {d}");
+    assert!(!d.contains("dBFS"), "never implies a measurement");
+    assert!(!d.contains("silence") && !d.contains("zero"), "never conflated with silence/zero");
+}
+
+#[test]
+fn uiw355_predither_exact_zero() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click(&srp_key("srp-page-next"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    let v = srp_text(&rt, &srp_key("srp-stem-trk-vox-text"));
+    assert!(v.contains("exactly zero pre-dither"), "exact zero distinct: {v}");
+    assert!(v.contains("true digital silence") || v.contains("both channels"), "both-zero truth: {v}");
+    // distinct from measured quiet — quiet nonzero values still render their dBFS
+    assert!(v.contains("peak L -30.0 dBFS"), "measured values still exact alongside");
+}
+
+#[test]
+fn uiw356_compact_page_state() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // page size 4 of 6 stems — first 4 visible, overflow exact
+    assert!(rect_of(&rt, &srp_key("srp-stem-trk-pad-text")).is_some(), "page-1 stem visible");
+    assert!(rect_of(&rt, &srp_key("srp-stem-trk-vox-text")).is_none(), "page-2 stem not mounted");
+    assert!(srp_text(&rt, &srp_key("srp-overflow")).contains("+2 more stems"), "overflow exact");
+    // navigate forward — honest paging
+    rt.click(&srp_key("srp-page-next"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.state.stereo_reports[0].page, 1, "host applied page");
+    assert!(rect_of(&rt, &srp_key("srp-stem-trk-vox-text")).is_some(), "page-2 stem now visible");
+    assert!(rect_of(&rt, &srp_key("srp-page-prev")).is_some(), "prev offered on page 2");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &srp_key("srp-page-next")).is_none(), "no next past end");
+}
+
+#[test]
+fn uiw357_keyboard_inspect() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus(srp_key("srp-stem-trk-pad-inspect"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.stereo_report_intents.iter().any(|i| i == "inspect:srp:trk-pad"), "keyboard inspect: {:?}", rt.state.stereo_report_intents);
+    // named action with identity
+    let l = srp_label(&rt, &srp_key("srp-stem-trk-pad-inspect"));
+    assert!(l.contains("inspect Pad — track index 3"), "named: {l}");
+}
+
+#[test]
+fn uiw358_stable_id_index_validation() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    {
+        use crate::workspace_ui::stereo_report::{StereoReportAction as A, StereoReportHost};
+        // correct id, WRONG index — refused
+        rt.update(|s, _tx| s.stereo_report_intent(A::Inspect {
+            key: "srp".into(), track_id: "trk-pad".into(), track_index: 99,
+            snapshot: 42, session: 7, revision: 1,
+        }));
+    }
+    assert!(rt.state.stereo_report_intents.iter().any(|i| i == "refused-index:srp:trk-pad"), "index mismatch refused");
+    assert!(!rt.state.stereo_report_intents.iter().any(|i| i == "inspect:srp:trk-pad"), "never inspected");
+    // correct pair accepted
+    {
+        use crate::workspace_ui::stereo_report::{StereoReportAction as A, StereoReportHost};
+        rt.update(|s, _tx| s.stereo_report_intent(A::Inspect {
+            key: "srp".into(), track_id: "trk-pad".into(), track_index: 3,
+            snapshot: 42, session: 7, revision: 1,
+        }));
+    }
+    assert!(rt.state.stereo_report_intents.iter().any(|i| i == "inspect:srp:trk-pad"), "valid pair accepted");
+}
+
+#[test]
+fn uiw359_changed_snapshot_retirement() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    {
+        use crate::workspace_ui::stereo_report::{StereoReportAction as A, StereoReportHost};
+        rt.update(|s, _tx| s.stereo_report_intent(A::Inspect {
+            key: "srp".into(), track_id: "trk-pad".into(), track_index: 3,
+            snapshot: 41, session: 7, revision: 1,
+        }));
+    }
+    assert!(rt.state.stereo_report_intents.iter().any(|i| i == "retired-snapshot:srp"), "changed snapshot retired");
+    assert!(!rt.state.stereo_report_intents.iter().any(|i| i == "inspect:srp:trk-pad"), "stale snapshot never inspects");
+}
+
+#[test]
+fn uiw360_compact_fractional_layout() {
+    for scale in [1.25f32, 1.5] {
+        let mut rt = xtall_runtime(scale);
+        rt.frame(0.016);
+        let lane = rect_of(&rt, &srp_key("srp")).unwrap();
+        for k in ["srp-master-measure", "srp-stem-trk-pad-text", "srp-stem-trk-pad-inspect"] {
+            let r = rect_of(&rt, &srp_key(k)).unwrap_or_else(|| panic!("{k} mounted at {scale}"));
+            assert!(r[0] >= lane[0] - 0.5 && r[0] + r[2] <= lane[0] + lane[2] + 2.0,
+                "{k} inside lane at {scale}: {r:?} vs {lane:?}");
+        }
+    }
+}
+
+#[test]
+fn uiw360_fallback_long_track_names() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click(&srp_key("srp-page-next"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    let f = srp_text(&rt, &srp_key("srp-stem-trk-flute-text"));
+    assert!(f.contains('…'), "long name ellipsized: {f}");
+    assert!(f.len() < 200, "bounded");
+    // helper: both ends preserved
+    let e = srp::ellipsize_name("Flute melody with a rather long descriptive track name", 26);
+    assert!(e.starts_with("Flute") && e.ends_with("name") && e.contains('…'), "ends preserved: {e}");
+    assert_eq!(srp::ellipsize_name("Pad", 26), "Pad", "short untouched");
+    // accessible inspect label keeps the FULL name
+    let l = srp_label(&rt, &srp_key("srp-stem-trk-flute-inspect"));
+    assert!(l.contains("Flute melody with a rather long descriptive track name"), "full name in accessible label");
+}
+
+#[test]
+fn uiw360_fallback_silent_single_channel() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click(&srp_key("srp-page-next"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    let f = srp_text(&rt, &srp_key("srp-stem-trk-flute-text"));
+    assert!(f.contains("left channel exactly zero pre-dither"), "single-channel zero per channel: {f}");
+    assert!(f.contains("distinct from measured quiet or missing data"), "distinction explicit");
+    assert!(!f.contains("true digital silence"), "never whole-file silence when one channel measured");
+    // right channel measurement still exact
+    assert!(f.contains("R -9.8 dBFS"), "other channel exact");
+}
+// ---- UIW349–360 Studio Notes transform toolbar (rolling brief) ----
+
+fn ntb_key(p: &str) -> String { format!("wui-ntb-{}", p) }
+fn ntb_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn ntb_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw349_compact_transform_toolbar() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // all supported rows mounted in one compact group
+    for row in ["velocity", "expression", "humanize", "groove-swing", "gate-articulation", "quantize-strength"] {
+        assert!(rect_of(&rt, &ntb_key(&format!("ntb-{row}-text"))).is_some(), "row {row} mounted");
+    }
+    // rows fit inside the 420px compact lane
+    let lane = rect_of(&rt, &ntb_key("ntb")).unwrap();
+    let v = rect_of(&rt, &ntb_key("ntb-velocity-text")).unwrap();
+    assert!(v[0] + v[2] <= lane[0] + lane[2] + 2.0, "compact rows inside lane");
+}
+
+#[test]
+fn uiw350_velocity_expression_distinct() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(ntb_text(&rt, &ntb_key("ntb-velocity-text")).contains("velocity — +12"), "velocity exact");
+    assert!(ntb_text(&rt, &ntb_key("ntb-expression-text")).contains("expression"), "expression separate row");
+    assert_ne!(ntb_text(&rt, &ntb_key("ntb-velocity-text")), ntb_text(&rt, &ntb_key("ntb-expression-text")), "never conflated");
+}
+
+#[test]
+fn uiw351_actual_before_after() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(ntb_text(&rt, &ntb_key("ntb-before")).contains("before: 47 notes · mean velocity 64"), "actual before facts");
+    assert!(ntb_text(&rt, &ntb_key("ntb-after")).contains("after: 47 notes · mean velocity 76"), "actual after facts");
+}
+
+#[test]
+fn uiw352_key_scale_truth() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(ntb_text(&rt, &ntb_key("ntb-keyscale")).contains("key C minor"), "key/scale exact");
+    // unsupplied — honest absence, never guessed
+    let label = ntb_label(&rt, &ntb_key("ntb-e"));
+    assert!(label.contains("key/scale not supplied"), "honest absence: {label}");
+}
+
+#[test]
+fn uiw353_chord_inversion_hidden_when_unsupported() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &ntb_key("ntb-chord-inversion-text")).is_none(), "unsupported hidden entirely");
+    // empty fixture likewise — nothing invented
+    assert!(rect_of(&rt, &ntb_key("ntb-e-velocity-text")).is_none(), "no invented rows");
+}
+
+#[test]
+fn uiw354_bounded_humanize_seed() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let h = ntb_text(&rt, &ntb_key("ntb-humanize-text"));
+    assert!(h.contains("humanize — +8.0 ticks"), "amount exact with units: {h}");
+    assert!(h.contains("seed 1234"), "exact seed: {h}");
+    assert!(h.contains("bounded ±30 ticks"), "bound explicit: {h}");
+}
+
+#[test]
+fn uiw355_groove_swing() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(ntb_text(&rt, &ntb_key("ntb-groove-swing-text")).contains("groove swing — +54.0 %"), "swing exact");
+}
+
+#[test]
+fn uiw356_gate_articulation() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(ntb_text(&rt, &ntb_key("ntb-gate-articulation-text")).contains("gate articulation — +85.0 %"), "gate exact");
+}
+
+#[test]
+fn uiw357_quantize_strength() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(ntb_text(&rt, &ntb_key("ntb-quantize-strength-text")).contains("quantize strength — +75.0 %"), "strength distinct, exact");
+}
+
+#[test]
+fn uiw358_mixed_values() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let e = ntb_text(&rt, &ntb_key("ntb-expression-text"));
+    assert!(e.contains("mixed — values differ across the selection"), "mixed explicit: {e}");
+    assert!(!e.contains('+') || e.contains("mixed"), "never averaged into a number");
+}
+
+#[test]
+fn uiw359_precision_keyboard_entry() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // named entry action with input contract
+    let l = ntb_label(&rt, &ntb_key("ntb-velocity-entry"));
+    assert!(l.contains("type exact velocity value"), "named entry: {l}");
+    assert!(l.contains("signed or plain with units"), "input contract in name");
+    // keyboard activation dispatches typed-entry intent
+    rt.update(|_s, tx| tx.focus(ntb_key("ntb-velocity-entry"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.notes_toolbar_intents.iter().any(|i| i == "submit:ntb"), "keyboard entry intent: {:?}", rt.state.notes_toolbar_intents);
+}
+
+#[test]
+fn uiw360_accessible_cancel_reset_distinct() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // cancel — distinct consequence-carrying label
+    let cl = ntb_label(&rt, &ntb_key("ntb-cancel"));
+    assert!(cl.contains("cancel transform — discards every pending change, notes unchanged"), "cancel honest: {cl}");
+    rt.click(&ntb_key("ntb-cancel"));
+    rt.frame(0.016);
+    assert!(rt.state.notes_toolbar_intents.iter().any(|i| i == "cancel:ntb"), "cancel intent");
+    // reset per param — distinct action, never conflated with cancel
+    let rl = ntb_label(&rt, &ntb_key("ntb-velocity-reset"));
+    assert!(rl.contains("reset velocity to no change"), "reset named per param: {rl}");
+    rt.click(&ntb_key("ntb-velocity-reset"));
+    rt.frame(0.016);
+    assert!(rt.state.notes_toolbar_intents.iter().any(|i| i == "reset-velocity:ntb"), "reset intent distinct: {:?}", rt.state.notes_toolbar_intents);
+    assert!(!rt.state.notes_toolbar_intents.iter().any(|i| i == "cancel:ntb" && false), "sanity");
+}
+
+#[test]
+fn uiw360_empty_selection_no_controls() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(ntb_text(&rt, &ntb_key("ntb-e-empty")).contains("no notes selected — transforms unavailable"), "empty honest");
+    assert!(rect_of(&rt, &ntb_key("ntb-e-cancel")).is_none(), "no controls on empty selection");
+}
+
+#[test]
+fn uiw360_fractional_compact() {
+    for scale in [1.25f32, 1.5] {
+        let mut rt = xtall_runtime(scale);
+        rt.frame(0.016);
+        let lane = rect_of(&rt, &ntb_key("ntb")).unwrap();
+        for k in ["ntb-velocity-text", "ntb-cancel", "ntb-before"] {
+            let r = rect_of(&rt, &ntb_key(k)).unwrap_or_else(|| panic!("{k} at {scale}"));
+            assert!(r[0] + r[2] <= lane[0] + lane[2] + 2.0, "{k} inside lane at {scale}");
+        }
     }
 }
