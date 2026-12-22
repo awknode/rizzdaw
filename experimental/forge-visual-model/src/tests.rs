@@ -6481,3 +6481,101 @@ fn expressive_patch_real_render_velocity_and_release_are_measurable_and_bounded(
         assert!(immediate_tail / pre < 1.5);
     }
 }
+
+#[test]
+fn expressive_patch_session_state_and_project_round_trip_restore_exactly() {
+    use rizz_core::{
+        DeviceId, Document, NativeInstrumentSlot, ProjectId, ProjectMeta, Rgb, Track, TrackId,
+    };
+    use rizz_engine::forge_live::{
+        RecipeStateClass, decode_session_state, encode_session_state, patch_parameters,
+    };
+    use rizz_persist::{Extensions, ParamCodec, SaveOptions, open_project, save_atomic};
+    use rizz_vm::forge::editor::SlotEditor;
+    use std::sync::Arc;
+
+    struct Codec {
+        patches: Vec<String>,
+    }
+    impl ParamCodec for Codec {
+        fn accepts_forge(&self, _: &Document, _: &Track, slot: &NativeInstrumentSlot) -> bool {
+            self.patches.contains(&slot.patch_json)
+        }
+        fn choices(&self, _: &str, _: &str) -> Option<&'static [&'static str]> {
+            None
+        }
+    }
+
+    let files = [
+        include_str!("../expressive-patches/velvet-anchor-bass.patch.json"),
+        include_str!("../expressive-patches/glass-velocity-keys.patch.json"),
+        include_str!("../expressive-patches/slow-horizon-pad.patch.json"),
+    ];
+    let mut compact = Vec::new();
+    for text in files {
+        let value: serde_json::Value = serde_json::from_str(text).unwrap();
+        let patch_json = serde_json::to_string(&value).unwrap();
+        let params = patch_parameters(&patch_json);
+        let encoded = encode_session_state(&patch_json, params, RecipeStateClass::Exact).unwrap();
+        let decoded = decode_session_state(encoded.as_bytes()).unwrap();
+        assert_eq!(decoded.patch_json, patch_json);
+        assert_eq!(decoded.params, params);
+        assert_eq!(decoded.recipe_state, RecipeStateClass::Exact);
+        compact.push(patch_json);
+    }
+
+    let codec = Codec {
+        patches: compact.clone(),
+    };
+    let tracks = compact
+        .iter()
+        .enumerate()
+        .map(|(index, patch_json)| {
+            Arc::new(
+                Track::new(
+                    TrackId::from_u128(8200 + index as u128),
+                    "FW81 test",
+                    Rgb::new(30, 180, 200),
+                )
+                .with_native_instrument(Some(NativeInstrumentSlot {
+                    id: DeviceId::from_u128(8300 + index as u128),
+                    enabled: true,
+                    patch_json: patch_json.clone(),
+                })),
+            )
+        })
+        .collect::<Vec<_>>();
+    let document = Document::new(ProjectMeta::new(
+        ProjectId::from_u128(8100),
+        "FW81 test",
+        "2026-12-22T00:00:00Z",
+        "0.9.2",
+    ))
+    .with_tracks(tracks);
+    let dir = std::env::temp_dir().join(format!("fw81-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("roundtrip.rizz");
+    save_atomic(
+        &path,
+        &document,
+        &Extensions::default(),
+        &codec,
+        &SaveOptions::default(),
+    )
+    .unwrap();
+    let loaded = open_project(&path, &codec).unwrap();
+    assert_eq!(loaded.document.tracks().len(), 3);
+    for (index, patch_json) in compact.iter().enumerate() {
+        let track = &loaded.document.tracks()[index];
+        let slot = track.native_instrument().unwrap();
+        assert_eq!(slot.patch_json, *patch_json);
+        let editor = SlotEditor::open(track, 900 + index as u64).unwrap();
+        assert_eq!(
+            serde_json::to_string(editor.draft().patch()).unwrap(),
+            *patch_json
+        );
+        editor.validate(track, 900 + index as u64).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1627,3 +1627,21 @@ bass/keys release and reduces selected modulation depths. `Brighter Open`
 raises cutoffs, increases keys chime level/modulation and shortens pad attack
 while increasing pad cutoff movement. Exact physical edits and stored wire
 values are printed for every control.
+
+## FW81–82 serialized state and project round-trip
+
+`cargo run --locked --release --example fw81_82_serialized_project_round_trip`
+uses only existing supported mechanisms. Session-state path: supplied compact
+patch JSON plus `patch_parameters` → `rizz_engine::forge_live::
+encode_session_state` → adapter-owned byte stream boundary →
+`decode_session_state`. Project path: host insertion into enabled
+`NativeInstrumentSlot.patch_json` → `rizz_persist::save_atomic(.rizz)` →
+`open_project` → `SlotEditor::open`.
+
+All three supplied patches restore exact patch JSON, exact 14-slot hosted
+parameter arrays and exact recipe identity classification through session
+state. The temporary three-track `.rizz` proof restores exact slot identity,
+enabled state, patch bytes, editor patch and target identity for every patch,
+then deletes the temporary file. No new public contract, fixture bundle or
+asset is added; adapters/hosts still own byte-stream framing, insertion,
+persistence and undo.

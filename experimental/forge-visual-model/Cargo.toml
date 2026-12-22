@@ -20,5 +20,6 @@ serde_json = "=1.0.157"
 [dev-dependencies]
 rizz-core = { path = "../../crates/rizz-core" }
 rizz-engine = { path = "../../crates/rizz-engine" }
+rizz-persist = { path = "../../crates/rizz-persist" }
 [lints.rust]
 unsafe_code = "forbid"
