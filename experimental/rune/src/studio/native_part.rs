@@ -51,7 +51,7 @@ fn selected(s: &Studio) -> Option<(TrackId, Instrument)> {
 }
 
 pub fn add(s: &mut Studio) {
-    if !crate::forge::can_add_track(s) {
+    if !crate::tracks::can_create(s) {
         return;
     }
     let snapshot = s.song.doc().clone();
@@ -69,12 +69,28 @@ pub fn add(s: &mut Studio) {
     {
         crate::forge::track_added(s);
         s.select_track(i);
-        s.switch(Page::Notes);
+        s.reveal_track();
         s.native.tone = false;
         s.native.bar = 0;
         s.native.octave = 0;
-        sync(s);
+        open_editor(s);
     }
+}
+
+pub(super) fn open_editor(s: &mut Studio) {
+    #[cfg(feature = "workspace-experimental")]
+    if crate::workspace::active(s) {
+        crate::workspace_ui::Host::emit(
+            s,
+            crate::workspace_ui::Intent::ActivateTab {
+                tab: crate::workspace::Panel::Strings.key().into(),
+            },
+        );
+        s.pending = s.pending.max(1);
+        return;
+    }
+    s.switch(Page::Notes);
+    sync(s);
 }
 
 fn array(v: Values) -> [f32; 7] {

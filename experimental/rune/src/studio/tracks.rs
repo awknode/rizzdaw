@@ -5,6 +5,77 @@ use rizz_engine::mix::Role;
 use rune::{Color, El, TextEdit, TextStyle, el, text_input};
 use std::sync::{Arc, Weak};
 
+/// Shared Interface chooser and command palette use the same transactions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Create {
+    Audio,
+    Forge,
+    Drums,
+    #[cfg(feature = "manifold-experimental")]
+    Strings,
+}
+
+pub(super) fn can_create(s: &mut Studio) -> bool {
+    if s.automation.active() {
+        s.notice = "Finish or discard the automation pass first".into();
+        return false;
+    }
+    #[cfg(feature = "workspace-experimental")]
+    if crate::workspace::active(s) && crate::forge::pending(s) {
+        // The ordinary Forge guard reveals the full Devices page. Keep the
+        // docked draft and its selection intact instead.
+        s.notice = "Finish the Forge edit before adding a track".into();
+        return false;
+    }
+    #[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
+    if crate::native_part::discovery::busy(s) {
+        s.notice = "Finish the Strings edit or print before adding a track".into();
+        return false;
+    }
+    crate::forge::can_add_track(s)
+}
+
+/// Select the actual new track or clip. Studio::switch routes Notes and
+/// Drums into Compose when mounted, and to the normal pages otherwise.
+pub(crate) fn create(s: &mut Studio, kind: Create) {
+    match kind {
+        Create::Drums => crate::drums::create(s),
+        #[cfg(feature = "manifold-experimental")]
+        Create::Strings => crate::native_part::add(s),
+        Create::Audio | Create::Forge => {
+            if !can_create(s) {
+                return;
+            }
+            let mut added = None;
+            s.run(|ctl| {
+                added = Some(if kind == Create::Forge {
+                    ctl.add_forge_track("Gold Finch")?
+                } else {
+                    let number = ctl.project().tracks().len() + 1;
+                    ctl.add_track(&format!("Audio {number}"))?
+                });
+                Ok(())
+            });
+            let Some(index) =
+                added.and_then(|id| s.song.doc().tracks().iter().position(|t| t.id() == id))
+            else {
+                return;
+            };
+            crate::forge::track_added(s);
+            if kind == Create::Forge {
+                s.select_clip(index, 0);
+                s.switch(crate::Page::Notes);
+                s.forge.open = true;
+                s.notice =
+                    "Forge · 4 bars · play A W S E D F T G Y H U J K · Browser for presets".into();
+            } else {
+                s.select_track(index);
+            }
+            s.reveal_track();
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     target: Option<TrackId>,
@@ -176,7 +247,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         });
         panel = panel.child(
             p.control(&format!("tracks-add-{i}"), title, 96., false, move |s| {
-                if !crate::forge::can_add_track(s) {
+                if !can_create(s) {
                     return;
                 }
                 add(s);
@@ -193,13 +264,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     #[cfg(feature = "manifold-experimental")]
     {
         panel = panel.child(
-            p.control(
-                "track-manifold",
-                "+ Plucked String",
-                150.,
-                false,
-                crate::native_part::add,
-            )
+            p.control("track-manifold", "+ Plucked String", 150., false, |s| {
+                create(s, Create::Strings)
+            })
             .absolute(238. * u, h - 42. * u),
         );
         if tracks

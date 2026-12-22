@@ -1,5 +1,10 @@
 //! Studio command search. Keep text focus in the field while browsing results.
-use super::{Page, Palette, Studio, edit::LoopAction, session};
+use super::{
+    Page, Palette, Studio,
+    edit::LoopAction,
+    session,
+    tracks::{self, Create},
+};
 use rune::{El, Key, TextEdit, TextStyle, Tx, el, text_input};
 
 #[derive(Default)]
@@ -53,10 +58,11 @@ impl State {
 #[derive(Clone, Copy)]
 enum Action {
     Show(Page),
+    Add(Create),
     Edit(&'static str),
     Run(fn(&mut Studio, &mut Tx)),
 }
-use Action::{Edit, Run, Show};
+use Action::{Add, Edit, Run, Show};
 
 const COMMANDS: &[(&str, &str, Action)] = &[
     ("Play / stop", "Space", Run(|s, _| s.play_stop())),
@@ -88,6 +94,19 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ),
     ("Export WAV / output", "Ctrl+8", Show(Page::Output)),
     ("Arrange", "Ctrl+1", Show(Page::Arrange)),
+    #[cfg(feature = "workspace-experimental")]
+    ("Open Compose workspace", "", Run(|s, _| open_compose(s))),
+    #[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
+    (
+        "Open Strings editor",
+        "",
+        Run(|s, _| {
+            open_compose(s);
+            if crate::workspace::active(s) && !s.automation.active() {
+                crate::native_part::open_editor(s);
+            }
+        }),
+    ),
     ("Mixer", "Ctrl+2", Show(Page::Mixer)),
     ("Devices / effects", "Ctrl+3", Show(Page::Devices)),
     ("Edit clips", "Ctrl+4", Show(Page::Edit)),
@@ -189,8 +208,11 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ("Bounce / consolidate / print", "", Show(Page::Bounce)),
     ("Comp takes / crossfade", "", Show(Page::Comp)),
     ("Relink missing media", "", Show(Page::Relink)),
-    ("Add audio track", "", Edit("track-add")),
-    ("Add instrument track · Forge", "", Edit("track-forge")),
+    ("Add audio track", "", Add(Create::Audio)),
+    ("Add instrument track · Forge", "", Add(Create::Forge)),
+    ("Add Drum Rack track", "", Add(Create::Drums)),
+    #[cfg(feature = "manifold-experimental")]
+    ("Add Plucked String track", "", Add(Create::Strings)),
     ("Move track up", "", Edit("track-up")),
     ("Move track down", "", Edit("track-down")),
     ("Freeze track", "", Run(|s, _| s.freeze_track())),
@@ -268,6 +290,30 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ),
 ];
 
+#[cfg(feature = "workspace-experimental")]
+fn open_compose(s: &mut Studio) {
+    use crate::layout::BottomTab;
+    if s.automation.active() {
+        s.notice = "Finish or discard the automation pass first".into();
+        return;
+    }
+    if s.layout.float_editor {
+        s.notice = "Dock the floating Editor before opening Compose".into();
+        return;
+    }
+    if crate::workspace::active(s) {
+        return;
+    }
+    // bottom::select zooms an already selected tab. Opening Compose should
+    // instead keep the current arrangement visible, even on a second press.
+    if !s.layout.bottom_open || s.layout.bottom_tab != BottomTab::Editor {
+        crate::bottom::select(s, BottomTab::Editor);
+    } else if s.page != Page::Arrange {
+        s.switch(Page::Arrange);
+    }
+    crate::workspace::open(s);
+}
+
 fn execute(s: &mut Studio, tx: &mut Tx, id: usize) {
     if !s.commands.is_open() || s.prompt.is_some() {
         return;
@@ -276,6 +322,15 @@ fn execute(s: &mut Studio, tx: &mut Tx, id: usize) {
     tx.instant();
     match COMMANDS[id].2 {
         Show(page) => s.switch(page),
+        Add(kind) => {
+            // Keep the existing audio-track landing page outside Arrange.
+            // Instruments choose their own editor only after a successful add.
+            let edit = kind == Create::Audio && !matches!(s.page, Page::Arrange | Page::Edit);
+            tracks::create(s, kind);
+            if edit && s.notice.is_empty() {
+                s.switch(Page::Edit);
+            }
+        }
         Edit(action) => {
             if !matches!(s.page, Page::Arrange | Page::Edit) || action == "step" {
                 s.switch(Page::Edit);
@@ -424,6 +479,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .fill(p.bg.alpha(0.72))
         .child(dialog)
 }
+
+#[cfg(all(test, feature = "workspace-experimental"))]
+#[path = "commands/create_in_place.rs"]
+mod create_in_place;
 
 #[cfg(test)]
 mod rehearse_tests {

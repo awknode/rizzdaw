@@ -198,9 +198,21 @@ fn select_beat(s: &mut Studio, lane: usize, index: usize) {
     s.drums.stroke = None;
 }
 
+/// Chooser/palette entry. The existing inline drum buttons already have an
+/// editor, so only this entry needs to request one after a successful add.
+pub(super) fn create(s: &mut Studio) {
+    if insert_beat(s, None) {
+        s.switch(crate::Page::Drums);
+    }
+}
+
 fn add_beat(s: &mut Studio, source: Option<ClipId>) {
-    if !crate::forge::can_add_track(s) {
-        return;
+    insert_beat(s, source);
+}
+
+fn insert_beat(s: &mut Studio, source: Option<ClipId>) -> bool {
+    if !crate::tracks::can_create(s) {
+        return false;
     }
     let mut created = None;
     s.run(|ctl| {
@@ -229,7 +241,9 @@ fn add_beat(s: &mut Studio, source: Option<ClipId>) {
             crate::forge::track_added(s);
         }
         select_beat(s, lane, index);
+        return true;
     }
+    false
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {

@@ -592,39 +592,10 @@ impl Studio {
                 });
             }
             "track-forge" => {
-                if !crate::forge::can_add_track(self) {
-                    return;
-                }
-                let mut new_track = None;
-                self.run(|c| {
-                    new_track = Some(c.add_forge_track("Gold Finch")?);
-                    Ok(())
-                });
-                if let Some(id) = new_track
-                    && let Some(lane) = self.song.doc().tracks().iter().position(|t| t.id() == id)
-                {
-                    crate::forge::track_added(self);
-                    self.select_clip(lane, 0);
-                    self.first = (lane + 1).saturating_sub(self.visible_rows.get());
-                    self.switch(crate::Page::Notes);
-                    self.forge.open = true;
-                    self.notice =
-                        "Forge · 4 bars · play A W S E D F T G Y H U J K · Browser for presets"
-                            .into();
-                }
-                return;
+                return crate::tracks::create(self, crate::tracks::Create::Forge);
             }
             "track-add" => {
-                if !crate::forge::can_add_track(self) {
-                    return;
-                }
-                self.run(|c| c.add_track(&format!("Audio {}", count + 1)).map(drop));
-                if self.song.doc().tracks().len() > count {
-                    crate::forge::track_added(self);
-                    self.select_track(count);
-                    self.first = (count + 1).saturating_sub(self.visible_rows.get());
-                }
-                return;
+                return crate::tracks::create(self, crate::tracks::Create::Audio);
             }
             _ => {}
         }
