@@ -6,11 +6,19 @@ use rizz_engine::{
     forge_node::lanes::Lanes,
 };
 
+#[cfg(feature = "workspace-experimental")]
+mod precision;
+
 pub(super) fn height(rows: usize) -> f32 {
     if rows == 0 {
         0.
     } else {
-        MATRIX_SECTION_SPACING + 28. + 36. * rows as f32
+        let lines = if cfg!(feature = "workspace-experimental") {
+            2.
+        } else {
+            1.
+        };
+        MATRIX_SECTION_SPACING + 28. + 36. * lines * rows as f32
     }
 }
 
@@ -29,15 +37,17 @@ struct Address {
 }
 
 impl Address {
+    fn current(self, s: &Studio) -> bool {
+        self.row.current(s)
+            && !s.playing
+            && !s.record.active()
+            && s.position.max(0) == self.tick
+            && s.song.ctl.document_revision() == self.revision
+            && s.forge.editor.as_ref().is_some_and(|e| !e.dirty())
+    }
+
     fn apply(self, s: &mut Studio, tx: &mut Tx, change: Change, action: &'static str) {
-        if tx.key_repeat()
-            || !self.row.current(s)
-            || s.playing
-            || s.record.active()
-            || s.position.max(0) != self.tick
-            || s.song.ctl.document_revision() != self.revision
-            || s.forge.editor.as_ref().is_none_or(|e| e.dirty())
-        {
+        if tx.key_repeat() || !self.current(s) {
             return;
         }
         let Ok(Some(binding)) = editor::prepare_binding(s) else {
@@ -81,8 +91,14 @@ impl Address {
             }
             ctl.edit_matrix_depth(target, slot as u8, points)
         });
-        if s.notice.is_empty() && s.song.ctl.document_revision() != self.revision {
-            if binding.finish(s) {
+        if s.notice.is_empty() {
+            let changed = s.song.ctl.document_revision() != self.revision;
+            if changed && !binding.finish(s) {
+                s.notice = "Depth edited · reopen Forge to refresh the editor".into();
+            } else if action == "exact" {
+                // Even an unchanged submission retires the input.
+                dock::focus(s, tx, format!("forge-deep-matrix.{slot}.depth"));
+            } else if changed {
                 let field = match (action, change) {
                     ("down", Change::Write(v)) if v > -1. => "down",
                     ("up", Change::Write(v)) if v < 1. => "up",
@@ -91,8 +107,6 @@ impl Address {
                 let focus = format!("forge-depth-{slot}-{field}");
                 dock::focus(s, tx, &focus);
                 tx.scroll_into_view(focus);
-            } else {
-                s.notice = "Depth edited · reopen Forge to refresh the editor".into();
             }
         }
         tx.instant();
@@ -231,6 +245,10 @@ pub(super) fn view(
             });
         }
         body = body.child(line);
+        #[cfg(feature = "workspace-experimental")]
+        {
+            body = body.child(precision::strip(s, address, points, manual, reason, dock));
+        }
     }
     body
 }

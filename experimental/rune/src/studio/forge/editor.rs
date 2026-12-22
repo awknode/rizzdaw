@@ -52,8 +52,13 @@ pub(super) struct Editor {
     pub(super) draft: Draft,
     original: Weak<Document>,
     // The VM target identifies the open control session. Its document binding
-    // can advance only across a verified Pattern commit (see prepare_pattern).
+    // can advance only across a verified Pattern or Matrix commit.
     source_revision: u64,
+    // The text itself uses Forge's normal control-entry buffer. Keep the
+    // original strip projection for the lifetime of that interaction only.
+    #[cfg(feature = "workspace-experimental")]
+    pub(super) depth_entry:
+        Option<Arc<crate::workspace_ui::automation_strip::AutomationStripModel>>,
     path: PathBuf,
     pub(super) page: Page,
     mappings: Vec<Mapping>,
@@ -171,6 +176,8 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         draft,
         original: Arc::downgrade(s.song.doc()),
         source_revision: target.revision,
+        #[cfg(feature = "workspace-experimental")]
+        depth_entry: None,
         path: s.song.ctl.source().to_owned(),
         page: Page::Sound,
         submitted: false,
