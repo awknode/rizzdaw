@@ -1,0 +1,50 @@
+{
+ "header": {
+  "studio_path": "C:\\Users\\kyle\\scratch\\man-ws2\\experimental\\rune\\target\\release\\studio.exe",
+  "studio_sha256": "54eb125082673dc27e1601214419a0b1222b987936753a1c549cc54dd59c3cdb",
+  "studio_bytes": 73586688,
+  "pipe": "ww18-78744",
+  "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww18",
+  "declared_backend": "ASUS VP28U HDMI loopback (system default output)",
+  "timestamp": "2026-12-22T14:19:48-0500"
+ },
+ "card": "WW18+P3-5",
+ "steps": [
+  {
+   "step": "blank-project-created",
+   "ok": true,
+   "detail": "exists=True"
+  },
+  {
+   "step": "tone-imported",
+   "ok": true,
+   "detail": "imported=True"
+  },
+  {
+   "step": "default-output-audible",
+   "ok": true,
+   "detail": "loopback rms=0.01239 peak=0.03708 frames=576000 (floor ~0.00003)"
+  },
+  {
+   "step": "silence-baseline",
+   "ok": true,
+   "detail": "silence rms=0.00000 vs playback 0.01239"
+  },
+  {
+   "step": "tracks-nav",
+   "ok": true,
+   "detail": "attempts ok=True"
+  },
+  {
+   "step": "forge-track-added",
+   "ok": true,
+   "detail": "visible=True"
+  }
+ ],
+ "verdict": "PASS",
+ "notes": [
+  "capture stats: {'peak': 0.037078857421875, 'rms': 0.012389913201332092, 'frames': 576000}",
+  "silence stats: {'peak': 0.0, 'rms': 0.0, 'frames': 144000}",
+  "forge surface keys: []"
+ ]
+}

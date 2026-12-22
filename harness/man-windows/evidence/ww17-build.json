@@ -1,0 +1,55 @@
+{
+ "card": "WW17",
+ "steps": [
+  {
+   "step": "studio-exists",
+   "ok": true,
+   "detail": "sha256=54eb125082673dc2 bytes=73586688"
+  },
+  {
+   "step": "rune_delivery-exists",
+   "ok": true,
+   "detail": "sha256=ad70dc46c2fa1202 bytes=8562176"
+  },
+  {
+   "step": "pin-head",
+   "ok": true,
+   "detail": "0c8c38715fc7984f355f88d05300876d849eb2f5"
+  },
+  {
+   "step": "pin-tree",
+   "ok": true,
+   "detail": "051e17e3324b211fb1784b582800f065c97dfd37"
+  },
+  {
+   "step": "pin-parent",
+   "ok": true,
+   "detail": "f5dd0413e9d692c548a0434dde248ca31447c281"
+  },
+  {
+   "step": "tracked-clean-post-build",
+   "ok": false,
+   "detail": "dirty='?? ww17_build2_err.log\\n?? ww17_build3_err.log\\n?? ww17_build4_err.log\\n?? ww17_build_err.log'"
+  },
+  {
+   "step": "cold-launch-window",
+   "ok": true,
+   "detail": "alive=True titles=['RizzDAW']"
+  },
+  {
+   "step": "clean-exit",
+   "ok": true,
+   "detail": "exited code=0"
+  }
+ ],
+ "verdict": "PARTIAL",
+ "notes": [
+  "studio sha256=54eb125082673dc27e1601214419a0b1222b987936753a1c549cc54dd59c3cdb bytes=73586688",
+  "rune_delivery sha256=ad70dc46c2fa12027cc5e37040a702ca6f4883390283b32264f37a7d4689d14b bytes=8562176"
+ ],
+ "provenance": {
+  "head": "0c8c38715fc7984f355f88d05300876d849eb2f5",
+  "tree": "051e17e3324b211fb1784b582800f065c97dfd37",
+  "parent": "f5dd0413e9d692c548a0434dde248ca31447c281"
+ }
+}
