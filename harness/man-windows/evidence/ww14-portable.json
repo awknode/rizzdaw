@@ -1,0 +1,71 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-ws\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "ab6e301430ad6522e99ffa5630107d000c49426476494fc055bf4021dfdc9c66",
+    "studio_bytes": 70766080,
+    "pipe": "manww14-69776",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww14",
+    "declared_backend": "file-flow, no audio capture",
+    "timestamp": "2026-12-22T09:08:40-0500"
+  },
+  "card": "WW14",
+  "steps": [
+    {
+      "step": "project-create",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "tone-imported",
+      "ok": true,
+      "detail": "imported=True"
+    },
+    {
+      "step": "portable-copy-staged",
+      "ok": true,
+      "detail": "proj_b exists=True"
+    },
+    {
+      "step": "portable-open-clean",
+      "ok": true,
+      "detail": "clip=True relink=False (absolute fallback dead)"
+    },
+    {
+      "step": "save-as-written",
+      "ok": true,
+      "detail": "answered=True fresh=True bytes=709"
+    },
+    {
+      "step": "saveas-reopens-clean",
+      "ok": true,
+      "detail": "clip=True relink=False"
+    },
+    {
+      "step": "find-stage-prepped",
+      "ok": true,
+      "detail": "proj_d=True exact copy=True"
+    },
+    {
+      "step": "relink-surface-truthful",
+      "ok": true,
+      "detail": "relink=True items=1 missing texts=4"
+    },
+    {
+      "step": "locate-exact-match",
+      "ok": true,
+      "detail": "verified=True"
+    },
+    {
+      "step": "find-recovery-published",
+      "ok": true,
+      "detail": "published=True file=C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\work-ww14\\stageD\\Rune Relinked 99539ae7-88e2-48cf-bcc6-e67d7fd9ebb7.rizz"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": [
+    "project bytes=709 mentions tone=False",
+    "portable open: relink=False clip=True",
+    "relink open: on=True items=['relink-item-0'] texts=['Missing', '?an-wt\\\\harness\\\\man-windows\\\\work-ww14\\\\stageA\\\\media\\\\tone-440.wav', '?   media/tone-440.wav', '?   media/tone-440.wav']",
+    "post-publish: newfiles=['Rune Relinked 99539ae7-88e2-48cf-bcc6-e67d7fd9ebb7.rizz'] clip=True"
+  ]
+}
