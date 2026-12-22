@@ -483,9 +483,14 @@ pub(super) fn view(
         // destination, depth, remove — before the visual layout composes
         // them. Direct Tab traversal follows the same order in both layouts.
         let (source_w, via_w, dest_w, depth_w) = if compact {
-            let gap = MATRIX_SECTION_CONTROL_SPACING;
-            let choice_width = (w - 28. - gap * 2.) / 2.;
-            (choice_width, choice_width, w, w - 64. - gap)
+            // Use the same two choice lines as the VM's compact_route_frame.
+            // Only the depth strip differs from the VM's rotary presentation.
+            (
+                row_view.source.bounds.width,
+                row_view.via.bounds.width,
+                row_view.destination.bounds.width,
+                w - 64. - MATRIX_SECTION_CONTROL_SPACING,
+            )
         } else {
             let spacing = MATRIX_SECTION_CONTROL_SPACING;
             let fixed = 28. + 64. + 160. + spacing * 5.;
@@ -527,10 +532,15 @@ pub(super) fn view(
                         .gap(MATRIX_SECTION_CONTROL_SPACING)
                         .items_center()
                         .child(slot_label)
-                        .child(source)
-                        .child(via),
+                        .child(source),
                 )
-                .child(dest)
+                .child(
+                    row()
+                        .gap(MATRIX_SECTION_CONTROL_SPACING)
+                        .child(el().w(row_view.source.bounds.x - MATRIX_SECTION_CONTROL_SPACING))
+                        .child(via)
+                        .child(dest),
+                )
                 .child(
                     row()
                         .gap(MATRIX_SECTION_CONTROL_SPACING)

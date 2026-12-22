@@ -3414,6 +3414,17 @@ mod tests {
             vrect[1] > srect[1] + 4.,
             "compact layout must stack via below source: source {srect:?} via {vrect:?}"
         );
+        let dest = geometry(&rt, &expected[2]).expect("destination painted");
+        let depth = geometry(&rt, &expected[3]).expect("depth painted");
+        assert!(
+            (srect[0] - vrect[0]).abs() <= 1.
+                && vrect[1] >= srect[1] + srect[3]
+                && (vrect[1] - dest[1]).abs() <= 1.
+                && dest[0] >= vrect[0] + vrect[2]
+                && dest[0] + dest[2] <= srect[0] + srect[2] + 1.
+                && depth[1] >= dest[1] + dest[3],
+            "compact controls must share a left edge and fit three distinct lines: {srect:?} {vrect:?} {dest:?} {depth:?}"
+        );
         let expected_compact = expected_sequence(&rt);
         assert_eq!(expected_compact, expected, "same rows survive compaction");
         let seen_compact = walk(&mut rt, &expected_compact);
