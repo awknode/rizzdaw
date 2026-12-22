@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rinspect import Inspect
 import manlaunch as ml
 from w03_musical_typing import route_realtek
+import subprocess
 
 
 def telemetry_pairs(insp):
@@ -49,6 +50,19 @@ def cpu_of(pid):
     except Exception:
         return {}
 
+def hardware_baseline():
+    try:
+        out = subprocess.check_output([
+            "powershell", "-NoProfile", "-Command",
+            "$c=Get-CimInstance Win32_Processor|Select-Object -First 1;"
+            "$os=Get-CimInstance Win32_OperatingSystem;"
+            "[pscustomobject]@{cpu=$c.Name.Trim();cores=$c.NumberOfCores;threads=$c.NumberOfLogicalProcessors;"
+            "ram_gb=[math]::Round($os.TotalVisibleMemorySize/1MB,1);os=$os.Caption.Trim();build=$os.BuildNumber}|ConvertTo-Json -Compress"
+        ], text=True).strip()
+        return json.loads(out)
+    except Exception as e:
+        return {"error": repr(e)}
+
 def main():
     studio = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ml.default_studio_path()
     duration = 90
@@ -61,7 +75,7 @@ def main():
     os.makedirs(profile, exist_ok=True)
 
     hdr = ml.evidence_header(studio, pipe, profile, "default output device (Realtek per inventory)")
-    result = {"header": hdr, "card": "W02", "samples": [], "verdict": "FAIL", "notes": []}
+    result = {"header": hdr, "card": "W02", "hardware": hardware_baseline(), "samples": [], "verdict": "FAIL", "notes": []}
 
     proc = ml.launch(studio, pipe, profile)
     time.sleep(3)

@@ -1,0 +1,61 @@
+{
+  "card": "MAN-WINDOWS-01",
+  "status": "DONE",
+  "branch": "task/man-windows-checks",
+  "head": "c93380019c78f2e125f2c9b7e281ca2fa2949a4d",
+  "tree": "e8b798723be735545379bca855da55d20041ad9f",
+  "parent": "f3ade3c55e545364cef614964e1611f52d065218",
+  "base_S": "0baab77ecffe394c8d6ac7697ab7958d112ef2d9",
+  "base_tree": "963200dd65c4210f7fc637d6cffc4ebb202ad229",
+  "provenance": "base worktree rev/tree exact-matched S at checkout; harness commits additive-only on top (harness/man-windows/ files only, zero source edits)",
+  "toolchain": {
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "python": "Python 3.13.7",
+    "os": "Windows 11 x64"
+  },
+  "exact_build_command": "cargo build --locked --release --manifest-path experimental/rune/Cargo.toml -p rizzdaw-rune --bin studio (CARGO_BUILD_JOBS=1)",
+  "build_result": {
+    "exit": 0,
+    "duration_s": 1448,
+    "finished": "release profile [optimized] in 24m 08s"
+  },
+  "executable": {
+    "path": "experimental/rune/target/release/studio.exe",
+    "bytes": 66554368,
+    "sha256": "c472a2170c7b60dd53628934c1d3092948ce5961b90afcaa935f79bcdfc1cf58",
+    "target": "base-S harness-validation binary (NOT integrated; integrated build held for Astra-pinned receipt per assignment)"
+  },
+  "harness": {
+    "location": "harness/man-windows/ on task/man-windows-checks",
+    "modules": [
+      "rinspect.py (rune-inspect v2 JSON-RPC client)",
+      "manlaunch.py (isolated-profile launcher)",
+      "manbuild.py (exact-build runner)",
+      "inventory.py (device/MIDI inventory)",
+      "cap_sync.py (synchronized Stereo Mix capture)",
+      "w02/w03/w05/w06 drivers",
+      "wa_pe.py (W-A fallback)"
+    ],
+    "isolated_profiles": "harness/man-windows/profiles/* \u2014 LOCALAPPDATA redirected per run; user state never touched"
+  },
+  "evidence": {
+    "provenance": "evidence/provenance.json \u2014 rev/tree exact match",
+    "inventory_w01": "evidence/inventory-w01.json \u2014 speakers: Realtek + ASUS VP28U; mics: Microphone Array + Stereo Mix; MIDI 3 in / 4 out, NO loopback hardware (Automap ports do not loop back; midiOut injection produced no input events in 0.9.2 cycle)",
+    "audio_backend": "declared backend cpal/WASAPI; output endpoints enumerated live in-app: System default / Speakers (Realtek) / ASUS VP28U; routing to Realtek applied live (W02/W03 evidence)",
+    "w02_validation": "evidence/w02-callback-baseline.json PASS vs base-S binary: Driver=Device 48000 Hz, transport advancing w/ live meters, xrun values ['0','0','0'], zero xruns",
+    "w03_validation": "evidence/w03-musical-typing.json PASS vs base-S binary: audio-oracle keybed \u2014 note onset/release, chord 1.85x amplitude, focus-loss cancels held note in 0.21s with key never released, refocus no stuck note (rms 0.00000)",
+    "w06_validation": "evidence/w06-resize-teardown.json PASS vs base-S binary: 4-step resize responsive, 3/3 editor resize/teardown cycles clean, process alive",
+    "w05_status": "impulse generator + cross-correlation measurement chain selftested offline (zero jitter); interactive drive sequence mapped (rec-scan/rec-device/rec-arm/rec-start), staged for the pinned target",
+    "wa_fallback": "evidence/wa-pe-imports.json \u2014 PE imports of retained candidate all stock Windows DLLs present in System32; VCRUNTIME140 not bundled (unchanged from accepted 0.9.2); notices carry msvc mentions; zero dependency delta",
+    "w07_assessment": "evidence/w07-host-assessment.json \u2014 FL Studio installation exists but owner directed it may not be used; no other licensed host; W07 environmentally blocked"
+  },
+  "expected_vs_actual": "expected: harness buildable/launchable with provenance, devices, validated drivers. actual: all achieved; driver mechanics validated against base-S build sha256 c472a2170c7b60dd53628934c1d3092948ce5961b90afcaa935f79bcdfc1cf58",
+  "limits": [
+    "MIDI physical event flow UNTESTED \u2014 no loopback hardware on this machine (W04 will be marked untested unless hardware appears)",
+    "W07 blocked \u2014 no usable licensed commercial host",
+    "integrated S+delta build NOT executed \u2014 awaits Astra-pinned receipt per assignment",
+    "driver evidence here validates harness mechanics against base-S only, never integrated-source behavior"
+  ],
+  "next": "ACK MAN-WINDOWS-02 (W02 card scope) per queue"
+}

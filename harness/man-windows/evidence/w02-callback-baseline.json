@@ -3,12 +3,20 @@
     "studio_path": "C:\\Users\\kyle\\scratch\\man-wt\\experimental\\rune\\target\\release\\studio.exe",
     "studio_sha256": "c472a2170c7b60dd53628934c1d3092948ce5961b90afcaa935f79bcdfc1cf58",
     "studio_bytes": 66554368,
-    "pipe": "manw02-36212",
+    "pipe": "manw02-55240",
     "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\w02",
     "declared_backend": "default output device (Realtek per inventory)",
-    "timestamp": "2026-12-22T01:58:39-0500"
+    "timestamp": "2026-12-22T02:04:09-0500"
   },
   "card": "W02",
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) i7-14650HX",
+    "cores": 16,
+    "threads": 24,
+    "ram_gb": 63.7,
+    "os": "Microsoft Windows 11 Home",
+    "build": "26300"
+  },
   "samples": [
     {
       "t": 15,
@@ -18,7 +26,7 @@
         "Sample rate": "48000 Hz",
         "Block size": "480 frames",
         "callback-avg": "0.96%",
-        "callback-peak": "2.67%",
+        "callback-peak": "2.84%",
         "Xruns": "0",
         "Missed plans": "0",
         "Clipped samples": "0"
@@ -26,13 +34,13 @@
     },
     {
       "t": 30,
-      "position": "018.2    /    -7.9 dB",
+      "position": "018.2    /    -8.8 dB",
       "telemetry": {
         "Driver": "Device",
         "Sample rate": "48000 Hz",
         "Block size": "480 frames",
         "callback-avg": "0.96%",
-        "callback-peak": "2.67%",
+        "callback-peak": "2.84%",
         "Xruns": "0",
         "Missed plans": "0",
         "Clipped samples": "0"
@@ -40,13 +48,55 @@
     },
     {
       "t": 45,
-      "position": "025.4    /    -19.4 dB",
+      "position": "025.4    /    -20.4 dB",
       "telemetry": {
         "Driver": "Device",
         "Sample rate": "48000 Hz",
         "Block size": "480 frames",
         "callback-avg": "0.96%",
-        "callback-peak": "2.67%",
+        "callback-peak": "2.84%",
+        "Xruns": "0",
+        "Missed plans": "0",
+        "Clipped samples": "0"
+      }
+    },
+    {
+      "t": 60,
+      "position": "033.2    /    \u2013 dB",
+      "telemetry": {
+        "Driver": "Device",
+        "Sample rate": "48000 Hz",
+        "Block size": "480 frames",
+        "callback-avg": "0.96%",
+        "callback-peak": "2.84%",
+        "Xruns": "0",
+        "Missed plans": "0",
+        "Clipped samples": "0"
+      }
+    },
+    {
+      "t": 75,
+      "position": "040.4    /    \u2013 dB",
+      "telemetry": {
+        "Driver": "Device",
+        "Sample rate": "48000 Hz",
+        "Block size": "480 frames",
+        "callback-avg": "0.96%",
+        "callback-peak": "2.84%",
+        "Xruns": "0",
+        "Missed plans": "0",
+        "Clipped samples": "0"
+      }
+    },
+    {
+      "t": 90,
+      "position": "048.2    /    \u2013 dB",
+      "telemetry": {
+        "Driver": "Device",
+        "Sample rate": "48000 Hz",
+        "Block size": "480 frames",
+        "callback-avg": "0.96%",
+        "callback-peak": "2.84%",
         "Xruns": "0",
         "Missed plans": "0",
         "Clipped samples": "0"
@@ -56,7 +106,7 @@
   "verdict": "PASS",
   "notes": [
     "route-realtek: output-pick-1; endpoints: ['System default, current output request', 'Speakers (Realtek(R) Audio)']",
-    "positions unique=3; telemetry rows=3; xrun values=['0', '0', '0']; zero-xruns=True"
+    "positions unique=6; telemetry rows=6; xrun values=['0', '0', '0', '0']; zero-xruns=True"
   ],
   "tracks": true,
   "diag_initial": [
@@ -223,12 +273,12 @@
     "Clipped samples"
   ],
   "cpu_start": {
-    "cpu_sec": "1.640625",
-    "rss_mb": "197"
+    "cpu_sec": "1.234375",
+    "rss_mb": "226"
   },
   "cpu_end": {
-    "cpu_sec": "12.171875",
-    "rss_mb": "218"
+    "cpu_sec": "15.78125",
+    "rss_mb": "205"
   },
   "positions": [
     [
@@ -237,14 +287,29 @@
     ],
     [
       30,
-      "018.2    /    -7.9 dB"
+      "018.2    /    -8.8 dB"
     ],
     [
       45,
-      "025.4    /    -19.4 dB"
+      "025.4    /    -20.4 dB"
+    ],
+    [
+      60,
+      "033.2    /    \u2013 dB"
+    ],
+    [
+      75,
+      "040.4    /    \u2013 dB"
+    ],
+    [
+      90,
+      "048.2    /    \u2013 dB"
     ]
   ],
   "xrun_values": [
+    "0",
+    "0",
+    "0",
     "0",
     "0",
     "0"
