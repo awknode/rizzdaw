@@ -338,7 +338,9 @@ fn off_grid_midi_reordering_preserves_source_and_reopens_at_exact_sample() {
     assert!(export.status.success(), "{export:?}");
     let mut wav = hound::WavReader::open(dir.join("Moved.wav")).unwrap();
     let onset = wav.samples::<f32>().position(|s| s.unwrap() != 0.).unwrap() / 2;
-    assert_eq!(onset, 8041 * 25 + 1);
+    // Zero-based frame at 48 kHz / 120 BPM / 960 PPQ. Do not add a
+    // one-frame synth attack: this patch produces signal on the onset.
+    assert_eq!(onset, 8041 * 25);
 }
 
 #[test]
