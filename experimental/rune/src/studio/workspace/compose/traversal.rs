@@ -154,11 +154,14 @@ mod tests {
         // needs three 560 pt editors plus the 440 pt Forge.
         for group in [host.group_of(Panel::Automation).unwrap(), SOUND] {
             let tx = host
-                .stage_drop(DropTarget {
-                    window: WindowId::MAIN,
-                    group,
-                    kind: DropZoneKind::Edge(Right),
-                })
+                .stage_drop(
+                    Panel::Notes,
+                    DropTarget {
+                        window: WindowId::MAIN,
+                        group,
+                        kind: DropZoneKind::Edge(Right),
+                    },
+                )
                 .unwrap();
             assert!(matches!(
                 tx.staged_workspace().solve(&host.catalog, bounds),
