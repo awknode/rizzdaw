@@ -108,6 +108,20 @@ fn report(s: &mut Studio, message: impl Into<String>) {
     s.notice.clone_from(&s.output.message);
 }
 
+// Studio::request uses this notice when a transition is blocked by the job.
+// It expires at join, unlike a save error or other intervening notice.
+pub(crate) const WAIT_NOTICE: &str = "Wait for WAV export to finish";
+
+fn begin_job(s: &mut Studio, progress: ExportProgress, job: JoinHandle<anyhow::Result<PathBuf>>) {
+    // The busy footer already shows render activity. Leave the notice slot
+    // free for work done while the snapshot renders on another thread.
+    s.notice.clear();
+    s.output.message = progress_text(&progress);
+    s.output.progress = progress;
+    s.output.job = Some(job);
+    s.output.manual = None;
+}
+
 fn clock(time: Duration) -> String {
     let seconds = time.as_secs();
     let minutes = seconds / 60;
@@ -322,7 +336,6 @@ fn start(s: &mut Studio, path: &Path, range: WavRange, depth: WavDepth) {
     };
     match job {
         Ok(job) => {
-            let message = progress_text(&progress);
             s.output.stamp = (s.output.product != Product::Stems).then(|| RenderStamp {
                 revision: ctl.document_revision(),
                 gain: ctl.project().master().volume_db().get(),
@@ -330,10 +343,7 @@ fn start(s: &mut Studio, path: &Path, range: WavRange, depth: WavDepth) {
                 range,
                 depth,
             });
-            s.output.job = Some(job);
-            s.output.progress = progress;
-            s.output.manual = None;
-            report(s, message);
+            begin_job(s, progress, job);
         }
         Err(e) => report(s, format!("Export failed: {e:#}")),
     }
@@ -392,7 +402,12 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         Ok(Err(e)) => format!("Export failed · check folder access and free space: {e:#}"),
         Err(_) => "Export worker failed".into(),
     };
-    report(s, message);
+    // A newer notice may not have been visible even once: the busy footer
+    // takes priority until this poll. Always retain the result on Output.
+    s.output.message = message;
+    if s.notice.is_empty() || s.notice == WAIT_NOTICE {
+        s.notice.clone_from(&s.output.message);
+    }
     true
 }
 

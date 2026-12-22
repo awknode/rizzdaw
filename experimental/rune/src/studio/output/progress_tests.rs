@@ -15,11 +15,11 @@ fn hold_worker(rt: &mut Runtime<Studio>) -> mpsc::Sender<()> {
     let (release, wait) = mpsc::channel();
     rt.poll = Some(crate::poll);
     rt.update(|s, tx| {
-        s.output.progress = ExportProgress::default();
-        s.output.job = Some(thread::spawn(move || {
+        let job = thread::spawn(move || {
             let _ = wait.recv();
             anyhow::bail!("Export cancelled")
-        }));
+        });
+        super::begin_job(s, ExportProgress::default(), job);
         tx.request_poll();
     });
     rt.frame(0.016);
@@ -103,6 +103,7 @@ fn master_ceiling_measurement_keeps_the_rendered_gain_after_edits() -> anyhow::R
 #[test]
 fn cancel_keeps_session_guarded_until_join_and_retry_has_fresh_progress() -> anyhow::Result<()> {
     let mut rt = runtime()?;
+    let session = rt.state.session_id;
     let last = rt.state.song.ctl.source().with_file_name("previous.wav");
     rt.state.output.last = Some(last.clone());
     let release = hold_worker(&mut rt);
@@ -112,9 +113,18 @@ fn cancel_keeps_session_guarded_until_join_and_retry_has_fresh_progress() -> any
     assert!(token.cancelled() && rt.state.output.busy());
     rt.update(|s, tx| {
         s.switch(Page::Arrange);
+        let other = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/night-market/Night Market.rizz.json");
+        s.request(crate::session::Transition::Open(other), tx);
+        assert_eq!(s.session_id, session);
+        assert_eq!(s.notice, super::WAIT_NOTICE);
         assert!(matches!(
             crate::session::close_request(s, tx),
             rune::CloseResponse::Defer
+        ));
+        assert!(matches!(
+            crate::session::quit_request(s, tx),
+            rune::QuitResponse::Defer
         ));
         assert!(s.prompt.is_none());
     });
@@ -122,6 +132,7 @@ fn cancel_keeps_session_guarded_until_join_and_retry_has_fresh_progress() -> any
     assert!(rt.state.output.busy());
     drop(release);
     finish(&mut rt);
+    assert_eq!(rt.state.session_id, session);
     assert_eq!(rt.state.notice, "Export cancelled");
     assert_eq!(rt.state.output.last, Some(last));
 
@@ -148,5 +159,73 @@ fn cancel_keeps_session_guarded_until_join_and_retry_has_fresh_progress() -> any
             .starts_with(&format!("Rendered in {:.2} s", total.as_secs_f64()))
     );
     std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
+fn cancelled_worker_does_not_erase_a_newer_notice_during_cleanup() -> anyhow::Result<()> {
+    let mut rt = runtime()?;
+    let release = hold_worker(&mut rt);
+    rt.click("cancel-render");
+    assert!(rt.state.output.progress.cancelled());
+    let error = "Save failed: disk full · use Save as";
+    rt.update(|s, _| {
+        s.switch(Page::Arrange);
+        s.notice = error.into();
+    });
+    drop(release);
+    finish(&mut rt);
+    assert_eq!(rt.state.notice, error);
+    assert_eq!(rt.state.output.message, "Export cancelled");
+    assert!(rt.state.output.last.is_none());
+    Ok(())
+}
+
+#[test]
+fn delayed_success_keeps_newer_notice_and_extensionless_retry_cannot_replace_wav()
+-> anyhow::Result<()> {
+    let mut rt = runtime()?;
+    let base = std::env::temp_dir().join(format!("snapshot-{}", rizz_core::ProjectId::new()));
+    let target = base.with_extension("wav");
+    rt.state.song.ctl.set_loop(Some((240, 480)), true)?;
+    rt.click("range-loop");
+    rt.click("render");
+    rt.resolve_file_dialog(Some(target.clone())).unwrap();
+    rt.frame(0.016);
+    // Delay installing the poll until after the edit. This exercises the
+    // same ordering even if the small loop has already finished on disk.
+    assert!(rt.state.output.busy());
+    let error = "Save failed: permission denied · use Save as";
+    rt.update(|s, tx| {
+        s.switch(Page::Arrange);
+        s.song.ctl.set_master_volume(-6.).unwrap();
+        s.notice = error.into();
+        tx.request_poll();
+    });
+    rt.poll = Some(crate::poll);
+    finish(&mut rt);
+    assert_eq!(rt.state.notice, error);
+    assert_eq!(rt.state.output.last.as_ref(), Some(&target));
+    let original = std::fs::read(&target)?;
+    assert!(original.starts_with(b"RIFF"));
+    rt.update(|s, _| s.switch(Page::Output));
+    rt.settle_all();
+    assert!(rt.elements().iter().any(|el| {
+        !el.exiting
+            && el.key.as_deref() == Some("export-status")
+            && el
+                .text
+                .as_deref()
+                .is_some_and(|text| text.starts_with("Earlier mix"))
+    }));
+    rt.click("render");
+    rt.resolve_file_dialog(Some(base.clone())).unwrap();
+    rt.frame(0.016);
+    assert!(!rt.state.output.busy());
+    assert!(rt.state.output.message.contains("already exists"));
+    assert_eq!(rt.state.output.last.as_ref(), Some(&target));
+    assert!(!base.exists());
+    assert_eq!(std::fs::read(&target)?, original);
+    std::fs::remove_file(target)?;
     Ok(())
 }
