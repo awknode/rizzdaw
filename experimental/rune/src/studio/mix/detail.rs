@@ -7,6 +7,10 @@ use crate::workspace_ui::meter_detail::{
 };
 use rizz_core::engine_api::MeterTarget;
 
+#[path = "detail/strip.rs"]
+mod strip;
+pub(super) use strip::strip_card;
+
 #[cfg(test)]
 #[path = "detail/tests.rs"]
 mod tests;
@@ -15,6 +19,7 @@ mod tests;
 pub(super) struct State {
     pub(super) open: bool,
     ui: MeterDetailUi,
+    strip: rune::RetainedRegion,
 }
 
 fn toggle(s: &mut Studio, tx: &mut Tx) {
@@ -73,7 +78,13 @@ fn bus(strip: MixerStrip) -> Option<TrackId> {
 
 struct Snapshot {
     model: MeterDetailModel,
-    held: bool,
+    stereo: Option<Stereo>,
+}
+
+struct Stereo {
+    peaks: [f32; 2],
+    hold_db: [f32; 2],
+    received: Instant,
 }
 
 impl Snapshot {
@@ -95,17 +106,22 @@ impl Snapshot {
         let peaks = reading
             .map(|m| [db(m.peak_l), db(m.peak_r)])
             .unwrap_or_default();
-        let held = reading
+        let stereo = reading
             .filter(|_| peaks.iter().all(Option::is_some))
-            .filter(|_| meters.last.is_some_and(|(n, _)| n == serial))
-            .and_then(|_| meters.buses.get(&bus(strip)))
-            .filter(|meter| meter.available())
-            .map(Meter::hold_db);
+            .and_then(|m| {
+                let (_, received) = meters.last.filter(|(n, _)| *n == serial)?;
+                let meter = meters.buses.get(&bus(strip)).filter(|m| m.available())?;
+                Some(Stereo {
+                    peaks: [m.peak_l, m.peak_r],
+                    hold_db: meter.hold_db(),
+                    received,
+                })
+            });
         let side = |i: usize| SideMeters {
             peak_db: peaks[i],
             rms_db: reading.and_then(|m| db([m.rms_l, m.rms_r][i])),
             // Meter::hold_db cannot distinguish silence from sub-floor audio.
-            hold_db: held.map(|h| h[i]).filter(|v| *v > -60.),
+            hold_db: stereo.as_ref().map(|h| h.hold_db[i]).filter(|v| *v > -60.),
         };
         let key = strip.key_part();
         Self {
@@ -125,7 +141,7 @@ impl Snapshot {
                 gain_reduction_db: None,
                 revision: serial,
             },
-            held: held.is_some(),
+            stereo,
         }
     }
 }
@@ -153,19 +169,19 @@ impl MeterDetailHost for Reset<'_> {
     }
 }
 
-fn reset(s: &mut Studio, strip: MixerStrip, tx: &mut Tx) {
+fn reset_meter(s: &mut Studio, strip: MixerStrip) -> bool {
     if !s.mix.detail.open
         || resolve_mixer_cursor(s, &bank::Projection::for_view(s).order) != Some(strip)
     {
-        return;
+        return false;
     }
     // Recheck availability on press, including loss between paint and input.
     let snapshot = Snapshot::read(s, strip);
-    if !snapshot.held {
-        return;
+    if snapshot.stereo.is_none() {
+        return false;
     }
     let Some(meter) = s.mix.meters.get_mut().buses.get_mut(&bus(strip)) else {
-        return;
+        return false;
     };
     let model = &snapshot.model;
     dispatch_meter_detail(
@@ -179,8 +195,14 @@ fn reset(s: &mut Studio, strip: MixerStrip, tx: &mut Tx) {
             revision: model.revision,
         },
     );
-    tx.focus("mix-bank", false);
-    tx.instant();
+    true
+}
+
+fn reset(s: &mut Studio, strip: MixerStrip, tx: &mut Tx) {
+    if reset_meter(s, strip) {
+        tx.focus("mix-bank", false);
+        tx.instant();
+    }
 }
 
 pub(super) fn view(s: &Studio, strip: MixerStrip, width: f32, t: Tokens) -> El {
@@ -253,7 +275,7 @@ pub(super) fn view(s: &Studio, strip: MixerStrip, width: f32, t: Tokens) -> El {
             .child(cell("peak", "Peak", dbfs(model.peak_db), 14.))
             .child(cell("rms", "RMS", dbfs(model.rms_db), 124.));
         if expanded {
-            let hold = if snapshot.held && model.hold_db.is_none() {
+            let hold = if snapshot.stereo.is_some() && model.hold_db.is_none() {
                 "≤-60 dBFS".into()
             } else {
                 dbfs(model.hold_db)
@@ -276,7 +298,7 @@ pub(super) fn view(s: &Studio, strip: MixerStrip, width: f32, t: Tokens) -> El {
             .help("No gain reduction reading for this strip.")
             .absolute(x + 344., 9.),
         );
-        if snapshot.held {
+        if snapshot.stereo.is_some() {
             let session = s.session_id;
             let revision = s.song.ctl.document_revision();
             // Rune resolves a held press by path on release. A new strip at

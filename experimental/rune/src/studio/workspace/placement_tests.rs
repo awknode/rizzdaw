@@ -107,11 +107,21 @@ fn stale_named_layout_refresh_keeps_typed_name_then_reveals_the_saved_split() ->
     assert!((0.0..960.).contains(&x));
     let arrangement = rt.find("arrangement").unwrap();
     for panel in ["automation", "notes"] {
-        click(&mut rt, &format!("wui-tab-{panel}"));
+        // The measured strip follows focus. At 960 px, selecting Automation
+        // can move Notes into the overflow menu while its pane stays mounted.
+        let tab = format!("wui-tab-{panel}");
+        if rt.find(&tab).is_some() {
+            click(&mut rt, &tab);
+        } else {
+            click(&mut rt, "wui-overflow");
+            click(&mut rt, &format!("wui-of-{panel}"));
+        }
         rt.update(|s, tx| {
             workspace::sync(s, tx);
         });
         settle(&mut rt);
+        assert!(rt.find(&tab).is_some());
+        assert!(rt.find("wui-overflow-list").is_none());
         let (x, _) = rt.find(&format!("compose-pane-{panel}")).unwrap();
         assert!((0.0..960.).contains(&x), "reveal the existing {panel} pane");
         assert_eq!(rt.find("arrangement"), Some(arrangement));

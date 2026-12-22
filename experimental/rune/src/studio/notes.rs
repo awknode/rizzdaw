@@ -4567,6 +4567,18 @@ mod tests {
             .len()
     }
 
+    // Night Market opens on track 01. Compact headers include the live
+    // count, so read it after the fixture's cell click.
+    pub(super) fn expected_title(s: &Studio, compact: bool) -> String {
+        let clip = current(s).expect("selected MIDI clip");
+        let title = format!("01    Lanterns    /    {}", clip.name());
+        if compact {
+            format!("{} notes · {title}", grid_len(s))
+        } else {
+            title
+        }
+    }
+
     fn note_shape(s: &Studio, key: u8, start: i64) -> Option<(i64, i64)> {
         let grid = Controller::midi_grid(&s.song.doc().tracks()[s.track].clips()[s.clip])
             .expect("midi clip");

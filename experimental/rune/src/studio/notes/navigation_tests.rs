@@ -9,17 +9,18 @@ fn history(s: &Studio) -> (usize, usize) {
     (stack.undo_len(), stack.redo_len())
 }
 
-fn check_title_band(w: f32, h: f32) -> anyhow::Result<()> {
+fn check_title_band(w: f32, h: f32, compact: bool) -> anyhow::Result<()> {
     let mut rt = studio_runtime_sized(w, h)?;
     rt.frame(0.);
     // Show the selection controls too, when the title has the least room.
     rt.click(&cell_key(&rt.state, 64, 240));
     rt.frame(0.016);
     let elements = rt.elements();
+    let expected = expected_title(&rt.state, compact);
     let title = elements
         .iter()
-        .find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("01    ")))
-        .expect("track title")
+        .find(|e| !e.exiting && e.text.as_deref() == Some(expected.as_str()))
+        .unwrap_or_else(|| panic!("{w}x{h}: missing track title {expected:?}"))
         .rect;
     assert!(title[2] > 0., "{w}x{h}: title still has room");
     for id in [PREV, NEXT] {
@@ -107,8 +108,8 @@ fn clip_navigation_moves_between_editable_clips_retaining_the_musical_cursor() -
     assert_eq!(step_tick(&rt.state, current(&rt.state).unwrap()), 1440);
     assert_eq!(rt.state.notes.window, Some(window));
 
-    for (w, h) in [(1100., 620.), (860., 330.), (640., 133.)] {
-        check_title_band(w, h)?;
+    for (w, h, compact) in [(1100., 620., false), (860., 330., true), (640., 133., true)] {
+        check_title_band(w, h, compact)?;
     }
     Ok(())
 }

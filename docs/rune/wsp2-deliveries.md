@@ -20,6 +20,11 @@ Astra owns integration on `task/astra093-studio-next` (Studio) and `task/astra09
 | `task/astra093-stem-sidechain` `2503e67d6a26ad69356492186fd9133d27b10f59`, `task/astra093-mixed-callback` `034daeb409ff9d8b68a60bfdbc39c98b5070ebf3` | Controller stem trims with key dependencies `fcebb784`; explicit mixed callback timing fixture `4afb1301`. Execution pending, no timing claims. |
 | `task/astra093-interop-life` `35efd3722bd99c9e429be236376bc27388dc9ca0` | Combined `4abf4743`, installed aux probe in controller interop tests. Trusted module and explicit opt-in required; no installed effect qualified. |
 
+| Forge `task/workspace-forge-visual-093` `f1c5edc5d2292b279122b8e11fdced3fbe8a8c37` | [FW141–156](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7954690088) Northbound Static, 32 bars, 945 notes and two returns. Contributor ran `85350a05`. `midi_clip` and depth targets are available in the newer CLI for FW157–168. Pattern extension and tempo lanes remain gaps. |
+| `task/astra093-cue-audit` `0f90b9e485d41236ee6185b7e22937385b6109c9` | `831f19a7` Grains retrigger, print and narrow cue row. New null callback and mounted interaction tests pending. |
+| `task/astra093-studio-check` `645daea446e5ad117ff0892e1f92fa52465adf1d` | Collect `be62a59c` pins at exclusive creation, including before readback of byte-identical replacements. Needs Unix and Windows filesystem verification. |
+| `task/astra093-stale-refresh` `f2030a497de3119546861432ada46b5f3fbf3240`, `task/astra093-slim-title` `095828b2b34627720020658582b92d59946ef39b` | `7ba948b6` exercises overflow selection when Notes leaves the inline tab strip; `b82f7da8` checks exact compact note count and title between navigation and Snap. RW20b failures await mounted rerun. |
+
 ## Forge and shared contracts
 
 | Contributor / branch / delivery | Scope and actual consumer | Disposition / Studio revision / evidence |

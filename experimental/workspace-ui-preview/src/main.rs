@@ -49,6 +49,11 @@ pub struct Preview {
     pub export_issues_width: f32,
     pub strip_meters: Vec<workspace_ui::strip_meter::StripMeterModel>,
     pub strip_intents: Vec<String>,
+    pub automation_strips: Vec<workspace_ui::automation_strip::AutomationStripModel>,
+    pub automation_intents: Vec<String>,
+    pub recovery_reviews: Vec<workspace_ui::recovery_review::RecoveryReviewModel>,
+    pub recovery_review_ui: workspace_ui::recovery_review::RecoveryReviewUi,
+    pub recovery_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -399,6 +404,76 @@ impl Default for Preview {
             cue_compact_width: 300.0,
             export_issues_width: 480.0,
             strip_intents: Vec::new(),
+            automation_intents: Vec::new(),
+            recovery_review_ui: workspace_ui::recovery_review::RecoveryReviewUi::default(),
+            recovery_intents: Vec::new(),
+            recovery_reviews: vec![
+                workspace_ui::recovery_review::RecoveryReviewModel {
+                    key: "rec".into(),
+                    project_path: "/Volumes/music/projects/paper-satellites.rizz".into(),
+                    saved_generation: 3, recovery_generation: 5,
+                    unsaved_secs: Some(132),
+                    revision: 1,
+                    issues: vec![
+                        workspace_ui::recovery_review::RecoveryIssue {
+                            row_id: "iss-vox".into(), kind: workspace_ui::recovery_review::IssueKind::MissingRecording,
+                            label: "vocal take 3.wav".into(),
+                            path: Some("/Volumes/music/projects/paper-satellites/media/vocal take 3.wav".into()),
+                            size_bytes: Some(4823040), modified: Some("2026-12-20 18:41".into()),
+                            source: "project reference".into(),
+                            candidate: Some(("/Volumes/backup/paper-satellites/media/vocal take 3.wav".into(), workspace_ui::recovery_review::CandidateTrust::VerifiedReplacement)),
+                            available: true,
+                        },
+                        workspace_ui::recovery_review::RecoveryIssue {
+                            row_id: "iss-grain".into(), kind: workspace_ui::recovery_review::IssueKind::GeneratedBacking,
+                            label: "grain cloud print.wav".into(),
+                            path: None, size_bytes: None, modified: None,
+                            source: "media scan".into(),
+                            candidate: Some(("generated cache/grain-print-9f2.wav".into(), workspace_ui::recovery_review::CandidateTrust::Unverified)),
+                            available: true,
+                        },
+                        workspace_ui::recovery_review::RecoveryIssue {
+                            row_id: "iss-vst".into(), kind: workspace_ui::recovery_review::IssueKind::MissingTrustedPlugin,
+                            label: "Gold Finch".into(),
+                            path: Some("C:\\VST3\\Gold Finch.vst3".into()),
+                            size_bytes: None, modified: Some("2026-11-02 10:00".into()),
+                            source: "plugin registry".into(),
+                            candidate: None,
+                            available: false,
+                        },
+                        workspace_ui::recovery_review::RecoveryIssue {
+                            row_id: "iss-bus".into(), kind: workspace_ui::recovery_review::IssueKind::IncompatibleBus,
+                            label: "sidechain reverb bus".into(),
+                            path: None, size_bytes: None, modified: None,
+                            source: "project reference".into(),
+                            candidate: None,
+                            available: true,
+                        },
+                    ],
+                },
+            ],
+            automation_strips: vec![
+                workspace_ui::automation_strip::AutomationStripModel {
+                    key: "atm".into(), param_id: "filter1.cutoff".into(), label: "Cutoff automation".into(),
+                    kind: workspace_ui::automation_strip::PointValueKind::Hz,
+                    playhead: workspace_ui::automation_strip::PlayheadValue::OnPoint { tick: 960, value: 1200.0 },
+                    playhead_tick: 960,
+                    points: vec![(0, 800.0), (960, 1200.0), (1920, 400.0)],
+                    focused_tick: Some(960),
+                    min: 20.0, max: 20000.0, enabled: true, read_only: false, stale: false,
+                    doc_revision: 1, revision: 1,
+                },
+                workspace_ui::automation_strip::AutomationStripModel {
+                    key: "atm-ro".into(), param_id: "master.pan".into(), label: "Pan automation".into(),
+                    kind: workspace_ui::automation_strip::PointValueKind::Percent,
+                    playhead: workspace_ui::automation_strip::PlayheadValue::Interpolated { value: -25.0 },
+                    playhead_tick: 480,
+                    points: vec![(0, -50.0), (960, 0.0)],
+                    focused_tick: None,
+                    min: -100.0, max: 100.0, enabled: true, read_only: true, stale: false,
+                    doc_revision: 1, revision: 1,
+                },
+            ],
             strip_meters: vec![
                 workspace_ui::strip_meter::StripMeterModel {
                     key: "stm".into(), label: "Pad".into(),
@@ -834,6 +909,12 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     root = root.child(workspace_ui::cue_meter::view::<Preview>(s, _cx, t, &s.cue_meters[0]));
     root = root.child(workspace_ui::cue_meter::view::<Preview>(s, _cx, t, &s.cue_meters[1]));
+    for m in s.recovery_reviews.iter() {
+        root = root.child(workspace_ui::recovery_review::view::<Preview>(s, _cx, t, m, 480.0));
+    }
+    for m in s.automation_strips.iter() {
+        root = root.child(workspace_ui::automation_strip::view::<Preview>(s, _cx, t, m, 480.0));
+    }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
         for (i, m) in s.strip_meters.iter().enumerate() {
@@ -1563,6 +1644,115 @@ impl workspace_ui::strip_meter::StripMeterHost for Preview {
                     m.pan = 0.0;
                     m.revision += 1;
                 }
+            }
+        }
+    }
+}
+
+impl workspace_ui::automation_strip::AutomationStripHost for Preview {
+    fn automation_strip_intent(&mut self, action: workspace_ui::automation_strip::AutomationStripAction) {
+        use workspace_ui::automation_strip::AutomationStripAction as A;
+        match action {
+            A::StepValue { key, delta, doc_revision, .. } => {
+                if let Some(m) = self.automation_strips.iter_mut().find(|m| m.key == key) {
+                    if m.doc_revision != doc_revision {
+                        self.automation_intents.push(format!("retired-stale-doc:{key}"));
+                        return;
+                    }
+                    self.automation_intents.push(format!("step:{key}:{delta:.2}"));
+                    if let workspace_ui::automation_strip::PlayheadValue::OnPoint { tick, value } = m.playhead.clone() {
+                        let nv = (value + delta).clamp(m.min, m.max);
+                        m.playhead = workspace_ui::automation_strip::PlayheadValue::OnPoint { tick, value: nv };
+                        m.revision += 1;
+                    }
+                }
+            }
+            A::InsertOrReplace { key, tick, value, doc_revision, .. } => {
+                if let Some(m) = self.automation_strips.iter_mut().find(|m| m.key == key) {
+                    if m.doc_revision != doc_revision {
+                        self.automation_intents.push(format!("retired-stale-doc:{key}"));
+                        return;
+                    }
+                    self.automation_intents.push(format!("write:{key}@{tick}:{value:.2}"));
+                    if let Some(p) = m.points.iter_mut().find(|(pt, _)| *pt == tick) {
+                        p.1 = value;
+                    } else {
+                        m.points.push((tick, value));
+                        m.points.sort_by_key(|(pt, _)| *pt);
+                    }
+                    m.playhead = workspace_ui::automation_strip::PlayheadValue::OnPoint { tick, value };
+                    m.revision += 1;
+                }
+            }
+            A::DeletePoint { key, tick, doc_revision, .. } => {
+                if let Some(m) = self.automation_strips.iter_mut().find(|m| m.key == key) {
+                    if m.doc_revision != doc_revision {
+                        self.automation_intents.push(format!("retired-stale-doc:{key}"));
+                        return;
+                    }
+                    self.automation_intents.push(format!("delete-point:{key}@{tick}"));
+                    m.points.retain(|(pt, _)| *pt != tick);
+                    m.playhead = workspace_ui::automation_strip::PlayheadValue::Interpolated { value: 0.0 };
+                    m.revision += 1;
+                }
+            }
+            A::ClearLane { key, doc_revision, .. } => {
+                if let Some(m) = self.automation_strips.iter_mut().find(|m| m.key == key) {
+                    if m.doc_revision != doc_revision {
+                        self.automation_intents.push(format!("retired-stale-doc:{key}"));
+                        return;
+                    }
+                    self.automation_intents.push(format!("clear-lane:{key}"));
+                    m.points.clear();
+                    m.playhead = workspace_ui::automation_strip::PlayheadValue::Empty;
+                    m.revision += 1;
+                }
+            }
+            A::Navigate { key, next, .. } => {
+                self.automation_intents.push(format!("nav:{key}:{}", if next { "next" } else { "prev" }));
+                if let Some(m) = self.automation_strips.iter_mut().find(|m| m.key == key) {
+                    let ticks: Vec<u64> = m.points.iter().map(|(pt, _)| *pt).collect();
+                    let cur = m.focused_tick.unwrap_or(m.playhead_tick);
+                    let target = if next {
+                        ticks.iter().copied().filter(|t| *t > cur).min()
+                    } else {
+                        ticks.iter().copied().filter(|t| *t < cur).max()
+                    };
+                    if let Some(tick) = target {
+                        m.focused_tick = Some(tick);
+                        if let Some((_, v)) = m.points.iter().find(|(pt, _)| *pt == tick) {
+                            m.playhead = workspace_ui::automation_strip::PlayheadValue::OnPoint { tick, value: *v };
+                            m.playhead_tick = tick;
+                        }
+                        m.revision += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl workspace_ui::recovery_review::RecoveryReviewHost for Preview {
+    fn recovery_review_ui(&self) -> &workspace_ui::recovery_review::RecoveryReviewUi { &self.recovery_review_ui }
+    fn recovery_review_ui_mut(&mut self) -> &mut workspace_ui::recovery_review::RecoveryReviewUi { &mut self.recovery_review_ui }
+    fn recovery_review_intent(&mut self, action: workspace_ui::recovery_review::RecoveryAction) {
+        use workspace_ui::recovery_review::RecoveryAction as A;
+        match &action {
+            A::OpenCopy { key, row_id, revision } | A::Locate { key, row_id, revision } | A::KeepOriginal { key, row_id, revision } => {
+                // Retire confirmation on project/revision swap (UIW224):
+                // intents carrying a stale revision are refused, never applied.
+                if let Some(m) = self.recovery_reviews.iter().find(|m| m.key == *key) {
+                    if m.revision != *revision {
+                        self.recovery_intents.push(format!("retired-stale:{row_id}"));
+                        return;
+                    }
+                }
+                let tag = match &action {
+                    A::OpenCopy { .. } => "open-copy",
+                    A::Locate { .. } => "locate",
+                    A::KeepOriginal { .. } => "keep-original",
+                };
+                self.recovery_intents.push(format!("{tag}:{row_id}"));
             }
         }
     }

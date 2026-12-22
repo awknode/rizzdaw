@@ -29,7 +29,7 @@ struct Address {
 }
 
 impl Address {
-    fn apply(self, s: &mut Studio, tx: &mut Tx, change: Change) {
+    fn apply(self, s: &mut Studio, tx: &mut Tx, change: Change, action: &'static str) {
         if tx.key_repeat()
             || !self.row.current(s)
             || s.playing
@@ -83,7 +83,12 @@ impl Address {
         });
         if s.notice.is_empty() && s.song.ctl.document_revision() != self.revision {
             if binding.finish(s) {
-                let focus = format!("forge-depth-{slot}-write");
+                let field = match (action, change) {
+                    ("down", Change::Write(v)) if v > -1. => "down",
+                    ("up", Change::Write(v)) if v < 1. => "up",
+                    _ => "write",
+                };
+                let focus = format!("forge-depth-{slot}-{field}");
                 dock::focus(s, tx, &focus);
                 tx.scroll_into_view(focus);
             } else {
@@ -220,7 +225,7 @@ pub(super) fn view(
                 .label(format!("Matrix {slot} · {help} · tick {tick}"))
                 .help(reason.unwrap_or(help));
             line = line.child(if active {
-                dock.button(button, key, move |s, tx| address.apply(s, tx, action))
+                dock.button(button, key, move |s, tx| address.apply(s, tx, action, id))
             } else {
                 button
             });
@@ -252,6 +257,12 @@ fn matrix_depth_writes_two_ticks_and_clears_without_losing_editor() -> anyhow::R
     rt.frame(0.016);
     let first = lanes(&rt.state)[0].points[0];
     assert_eq!(first.tick, 0);
+    for field in ["source", "via", "dest", "route"] {
+        rt.click(&format!("forge-matrix-1-{field}"));
+        rt.frame(0.016);
+        assert!(rt.state.notice.contains("Clear Matrix 1 depth automation"));
+        assert!(!rt.state.forge.editor.as_ref().unwrap().dirty());
+    }
     rt.update(|s, tx| {
         s.position = 960;
         tx.instant();

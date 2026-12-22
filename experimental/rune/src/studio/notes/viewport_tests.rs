@@ -1,5 +1,5 @@
 //! QA-ROLL-56: exercise the mounted roll and its input handlers at small sizes.
-use super::tests::{cell_key, key, studio_runtime_sized};
+use super::tests::{cell_key, expected_title, key, studio_runtime_sized};
 use super::{Studio, pitch, toolbar_model, visible_rows};
 use rune::{Mods, Runtime, WheelEvent};
 use std::collections::BTreeSet;
@@ -344,12 +344,23 @@ fn slim_layout_geometry_has_no_collisions() -> anyhow::Result<()> {
                 .find(|e| !e.exiting && e.key.as_deref() == Some(key))
                 .map(|e| e.rect)
         };
-        let title = elements
+        let headline = elements
             .iter()
-            .find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("01    ")))
-            .expect("track title")
-            .rect;
-        assert!(title[2] > 0. && title[0] + title[2] <= rect("notes-snap-50").unwrap()[0]);
+            .find(|e| !e.exiting && e.key.as_deref() == Some("notes-compact-count"))
+            .unwrap_or_else(|| panic!("{w}x{h}: missing compact track title"));
+        let expected = expected_title(&rt.state, true);
+        assert_eq!(headline.text.as_deref(), Some(expected.as_str()), "{w}x{h}");
+        let [x, _, width, height] = headline.rect;
+        let next_clip = rect("notes-clip-next").unwrap();
+        assert!(width > 0. && height > 0., "{w}x{h}: empty title");
+        assert!(
+            next_clip[0] + next_clip[2] <= x,
+            "{w}x{h}: clip navigation overlaps title"
+        );
+        assert!(
+            x + width <= rect("notes-snap-50").unwrap()[0],
+            "{w}x{h}: title overlaps Snap"
+        );
         let snap = rect("notes-snap-100").unwrap();
         let next = if w < 850. {
             "notes-new"

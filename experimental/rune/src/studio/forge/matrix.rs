@@ -103,6 +103,35 @@ impl Row {
         s.notice.is_empty()
     }
 
+    fn change_route(
+        self,
+        s: &mut Studio,
+        change: impl FnOnce(&mut Draft) -> Result<(), String>,
+    ) -> bool {
+        if !self.current(s) {
+            return false;
+        }
+        let Some(track) = s.song.doc().track(self.target.track) else {
+            return false;
+        };
+        let bank = match rizz_engine::forge_node::lanes::Lanes::read(track) {
+            Ok(bank) => bank,
+            Err(reason) => {
+                s.notice = reason;
+                return false;
+            }
+        };
+        let key = format!("forge.matrix.{}.depth", self.slot);
+        if bank.lanes.iter().any(|lane| lane.target == key) {
+            s.notice = format!(
+                "Clear Matrix {} depth automation before changing this route",
+                self.slot
+            );
+            return false;
+        }
+        self.edit(s, change)
+    }
+
     fn page(self, s: &mut Studio, tx: &mut Tx, field: &str, delta: isize) {
         if !self.current(s) {
             return;
@@ -154,7 +183,7 @@ impl Row {
         let slot = self.slot;
         let key = format!("forge-matrix-{slot}-{field}");
         let change = move |s: &mut Studio, back| {
-            self.edit(s, |d| cycle(d, slot, field, back));
+            self.change_route(s, |d| cycle(d, slot, field, back));
         };
         let face = fx::button(
             self.t,
@@ -472,7 +501,7 @@ pub(super) fn view(
             .help("Remove this route and its depth override.");
         let remove = if enabled {
             let remove = move |s: &mut Studio, tx: &mut Tx| {
-                if !tx.key_repeat() && r.edit(s, |d| populate(d, slot, false)) {
+                if !tx.key_repeat() && r.change_route(s, |d| populate(d, slot, false)) {
                     dock::focus(s, tx, "forge-matrix-add");
                     tx.scroll_into_view("forge-matrix-add");
                 }
