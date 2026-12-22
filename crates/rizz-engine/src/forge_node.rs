@@ -505,6 +505,8 @@ struct Edge {
 
 #[derive(Default)]
 struct Dependencies {
+    #[cfg(test)]
+    probe_local_cutoff: bool,
     low: Option<PreparedLow>,
     lfo: [bool; 4],
     // Positive tick period only for a routed, shared transport sine. Compiled
@@ -970,6 +972,19 @@ impl Slot {
                 }
                 plain as f32
             } else {
+                #[cfg(test)]
+                if let Some(cache) = frame.local_cutoff.as_ref().and_then(|pair| pair.get(i))
+                    && let Some((target, _)) = cache.target(
+                        &targets[i],
+                        frame.inputs[i],
+                        &patch.routes,
+                        used.routes[i],
+                        &self.sources,
+                    )
+                {
+                    self.values[i] = self.matrix[i].smooth(&targets[i], target) as f32;
+                    continue;
+                }
                 self.matrix[i].evaluate(&targets[i], frame.inputs[i], &patch.routes, |s| {
                     self.sources.read(s)
                 }) as f32
@@ -998,6 +1013,8 @@ impl Slot {
 }
 
 struct ControlFrame {
+    #[cfg(test)]
+    local_cutoff: Option<[local_cutoff::Memo; 2]>,
     clock: Clock,
     rate: u32,
     performance: [f32; 3],
@@ -1195,6 +1212,8 @@ impl ForgeNode {
             }
         }
         ControlFrame {
+            #[cfg(test)]
+            local_cutoff: self.dependencies.probe_local_cutoff.then(Default::default),
             clock,
             rate,
             performance: hooks.performance(),
@@ -1627,6 +1646,9 @@ mod sine_oracle;
 
 #[cfg(test)]
 mod direct_oracle;
+
+#[cfg(test)]
+mod local_cutoff;
 
 #[cfg(test)]
 mod tests {

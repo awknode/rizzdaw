@@ -69,6 +69,42 @@ enum Trial {
     Pitch,
     Swell,
     Census,
+    LocalCutoff(CutoffCase),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CutoffCase {
+    Stock,
+    Cohort,
+    Keyed,
+}
+
+impl CutoffCase {
+    fn patch(self, stock: String) -> String {
+        if self == Self::Stock {
+            return stock;
+        }
+        let mut patch: serde_json::Value = serde_json::from_str(&stock).unwrap();
+        let routes = patch["route"].as_array_mut().unwrap();
+        // Keep the factory LFO. Each gate cohort shares an envelope, but
+        // incoming attacks and older releases need not resolve alike.
+        for (slot, source, via, depth) in [
+            (4, "env1", "velocity", 0.12),
+            (11, "pressure", "velocity", -0.15),
+            (16, "bend", "wheel", 0.25),
+        ] {
+            routes.push(serde_json::json!({
+                "slot": slot, "source": source, "via": via,
+                "dest": "filter1.cutoff", "depth": depth
+            }));
+        }
+        if self == Self::Keyed {
+            routes.push(serde_json::json!({
+                "slot": 7, "source": "key", "dest": "filter1.cutoff", "depth": 0.35
+            }));
+        }
+        patch.to_string()
+    }
 }
 
 #[derive(Default, Debug)]
@@ -157,18 +193,29 @@ struct Part {
 }
 
 impl Part {
-    fn new(control: &mut ControlState, i: usize) -> Self {
+    fn new(control: &mut ControlState, i: usize, trial: Trial, candidate: bool) -> Self {
         let name = if i.is_multiple_of(2) {
             "Pine Resin"
         } else {
             "Soft Focus"
         };
-        let patch = presets::find(name).unwrap().patch_json();
+        let mut patch = presets::find(name).unwrap().patch_json();
+        if let Trial::LocalCutoff(case) = trial {
+            patch = case.patch(patch);
+        }
+        let mut generation = control
+            .prepare_generation(&patch, patch_parameters(&patch))
+            .unwrap();
+        if let Trial::LocalCutoff(case) = trial {
+            let node = generation.render.node.as_mut().unwrap();
+            assert_eq!(
+                node.probe_local_cutoff(candidate),
+                case != CutoffCase::Stock
+            );
+        }
         Self {
             work: Default::default(),
-            generation: control
-                .prepare_generation(&patch, patch_parameters(&patch))
-                .unwrap(),
+            generation,
             root: 36 + 12 * ((i / 2) % 3) as u8,
             left: [0.; N],
             right: [0.; N],
@@ -314,9 +361,9 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
     ))));
     control.sample_rate = 48_000;
     control.maxblock = N;
-    let mut pair = array::from_fn::<_, 2, _>(|_| {
+    let mut pair = array::from_fn::<_, 2, _>(|side| {
         (0..parts)
-            .map(|i| Part::new(&mut control, i))
+            .map(|i| Part::new(&mut control, i, trial, side == 1))
             .collect::<Vec<_>>()
     });
     let mut times = [Vec::with_capacity(blocks), Vec::with_capacity(blocks)];
@@ -347,11 +394,14 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
                     !moving && trial == Trial::Pitch && (!irregular || block % 3 == 1),
                 );
             }
+            // Local cutoff is selected at preparation. Both sides use the
+            // same unmodified adapter, including performance interpolation.
+            let hook = (side == 1 && !matches!(trial, Trial::LocalCutoff(_))).then_some(trial);
             let (valid, elapsed) = alloc_guard::assert_no_alloc(|| {
                 let start = Instant::now();
                 let mut ok = true;
                 for part in &mut pair[side] {
-                    ok &= part.render(base, frames, (side == 1).then_some(trial));
+                    ok &= part.render(base, frames, hook);
                 }
                 (ok, start.elapsed().as_nanos())
             });
@@ -437,6 +487,29 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
                 us(95),
                 us(99),
                 us(100)
+            );
+        }
+    }
+}
+
+#[test]
+fn local_cutoff_matches_moving_bases_expression_and_overlapping_releases() {
+    for case in [CutoffCase::Cohort, CutoffCase::Keyed] {
+        compare(2, 560, false, true, Trial::LocalCutoff(case));
+    }
+}
+
+#[test]
+#[ignore = "serialized release comparison: factory control, cohorts and distinct keys"]
+fn local_cutoff_service_time() {
+    for case in [CutoffCase::Stock, CutoffCase::Cohort, CutoffCase::Keyed] {
+        for dense in [false, true] {
+            compare(
+                8,
+                48_000usize.div_ceil(N) + 1125,
+                dense,
+                false,
+                Trial::LocalCutoff(case),
             );
         }
     }
