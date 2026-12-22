@@ -10,6 +10,9 @@ use rizzdaw_rune::controller::routing::MixAutomationLane;
 use rune::{El, Phase, Tx, canvas, el};
 use std::sync::Arc;
 
+#[path = "automation/grid.rs"]
+mod grid;
+use grid::{Axis, Snap};
 #[path = "automation/mix.rs"]
 mod mix;
 #[path = "automation/projection.rs"]
@@ -27,6 +30,7 @@ pub struct State {
     tick: Option<i64>,
     start: i64,
     zoom: u32,
+    snap: Snap,
     drag: Option<Drag>,
     pass: Option<Pass>,
     pub(super) macro_lanes: super::macro_lanes::State,
@@ -188,10 +192,12 @@ fn poll_effect(s: &mut Studio, tx: &mut Tx) -> bool {
 
 struct Drag {
     doc: Arc<Document>,
-    control: GraphControl,
+    graph: Graph,
     old: Option<Point>,
     point: Point,
     origin: [f32; 2],
+    axis: Axis,
+    snap: Snap,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -303,6 +309,7 @@ pub(super) fn surface_buttons(s: &Studio, p: &Palette) -> Vec<El> {
                     master: surface == 1,
                     rack: surface == 2,
                     mixer: (surface == 3).then_some(MixAutomationLane::Volume),
+                    snap: s.automation.snap,
                     macro_lanes: std::mem::take(&mut s.automation.macro_lanes),
                     ..Default::default()
                 };
@@ -368,7 +375,27 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         return editor.view(s, p, w, h);
     }
     if s.automation.rack {
-        return super::macro_lanes::view(s, p, w, h);
+        // The separate macro editor has a fixed eight-row parameter bank.
+        // Let that surface scroll without imposing its minimum on the graph.
+        let width = w.max(1080. * p.scale);
+        let height = h.max(460. * p.scale);
+        let mut body = super::macro_lanes::view(s, p, width, height)
+            .min_w(width)
+            .min_h(height);
+        if width > w {
+            body = rune::row()
+                .size(w, height)
+                .min_h(height)
+                .scroll_x()
+                .child(body);
+        }
+        if height > h {
+            body = rune::col()
+                .size(w, h)
+                .scroll(rune::ScrollSpec::default())
+                .child(body);
+        }
+        return body;
     }
     let u = p.scale;
     let doc = s.song.doc();
@@ -446,6 +473,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     s.select_track(i);
                     s.automation = State {
                         mixer: s.automation.mixer,
+                        snap: s.automation.snap,
                         ..State::default()
                     };
                 }
@@ -552,15 +580,25 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         );
     }
     if choices.is_empty() {
-        return panel.child(
-            p.label(
-                "Choose + Volume or + Pan to add Gain/Pan, or + Filter cutoff to add a filter.",
-                15.,
-                600.,
-                p.dim,
+        return panel
+            .child(
+                p.label(
+                    "Choose + Volume, + Pan or + Filter cutoff to start.",
+                    15.,
+                    600.,
+                    p.dim,
+                )
+                .absolute(300. * u, 42. * u),
             )
-            .absolute(300. * u, 42. * u),
-        ).child(p.label("Click the graph to add points. Drag to move. Select a point to change its curve.",14.,550.,p.dim).absolute(300.*u,78.*u));
+            .child(
+                p.label(
+                    "Click to add points. Drag to move. Shift locks one axis.",
+                    14.,
+                    550.,
+                    p.dim,
+                )
+                .absolute(300. * u, 78. * u),
+            );
     }
     let index = choices
         .iter()
@@ -607,8 +645,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let (control, title, _, base) = &choices[index];
     let c = *control;
     panel = panel.child(
-        p.label(title, 16., 700., p.accent)
-            .absolute(288. * u, 25. * u),
+        p.label(
+            if w < 900. * u {
+                c.desc.name
+            } else {
+                title.as_str()
+            },
+            15.,
+            700.,
+            p.accent,
+        )
+        .absolute(284. * u, 13. * u),
     );
     let lane = match s.song.ctl.automation_lane(target, c.device, c.desc.key) {
         Ok(lane) => lane,
@@ -647,19 +694,26 @@ fn editor(
     let start = state.start.min(i64::MAX - span);
     let graph = Graph {
         control: c,
+        selection: state.selected,
+        revision: s.song.ctl.document_revision(),
+        snap: state.snap,
         start,
         span,
-        w: w - 400. * u,
-        h: h - 254. * u,
+        w: w - 386. * u,
+        h: h - 208. * u,
         pad: 10. * u,
     };
     let drag = state
         .drag
         .as_ref()
-        .filter(|d| d.control == c && Arc::ptr_eq(&d.doc, doc));
+        .filter(|d| d.graph == graph && Arc::ptr_eq(&d.doc, doc));
     let mut tick = state.tick;
+    let mut replace = false;
     if let Some(d) = drag {
         points.retain(|x| Some(*x) != d.old);
+        replace = points
+            .binary_search_by_key(&d.point.tick, |p| p.tick)
+            .is_ok();
         let _ = rizz_engine::automation::put_point(&mut points, d.point);
         tick = Some(d.point.tick);
     }
@@ -669,9 +723,38 @@ fn editor(
         GraphControl::Mix(mixer) => range::Owner::Mix(mixer),
     };
     panel = panel.child(range::button(s, p, owner, selected, start, span, w));
+    panel = panel.child(
+        p.control(
+            "auto-snap",
+            state.snap.label(),
+            92.,
+            state.snap != Snap::Free,
+            |s| {
+                s.automation.snap = s.automation.snap.next();
+            },
+        )
+        .disabled(state.active() || drag.is_some())
+        .absolute(w - 218. * u, 8. * u),
+    );
     let hint = selected.map_or_else(
-        || format!("{} points   ·   Click to add, drag to move", points.len()),
-        |pt| format!("Tick {}    /    {}", pt.tick, c.value(pt.value)),
+        || {
+            format!(
+                "Bars {} → {}   ·   {} points   ·   Shift: lock axis   ·   Alt: free",
+                grid::position(start),
+                grid::position(start + span),
+                points.len()
+            )
+        },
+        |pt| {
+            let mode = drag.map_or("Shift: lock axis   ·   Alt: free", Drag::feedback);
+            let warning = if replace { "   ·   Replace" } else { "" };
+            format!(
+                "{}   ·   tick {}   ·   {}   ·   {mode}{warning}",
+                grid::position(pt.tick),
+                pt.tick,
+                c.value(pt.value)
+            )
+        },
     );
     let hint = match &state.pass {
         Some(pass) if !pass.written.points.is_empty() => format!(
@@ -683,78 +766,123 @@ fn editor(
         Some(_) => "Armed  ·  Drag Write value".into(),
         None => hint,
     };
-    if w >= 1100. * u && matches!(c, GraphControl::Fx(_)) {
-        panel = panel.child(
-            p.label(&hint, 13., 600., p.dim)
-                .absolute(w - 330. * u, 27. * u),
-        );
-    }
+    panel = panel.child(
+        p.label(
+            hint,
+            12.,
+            600.,
+            if drag.is_some() { p.accent } else { p.ink },
+        )
+        .key("auto-feedback")
+        .absolute(284. * u, h - 102. * u),
+    );
+    let compact = w < 900. * u;
+    let range_width = if compact { 66. } else { 90. };
+    let locate_width = if compact { 86. } else { 110. };
+    let locate_x = 284. + 2. * (range_width + 6.);
     for (key, label, x, next) in [
         (
             "auto-back",
             "‹ Range",
-            288.,
+            284.,
             start.saturating_sub(span).max(0),
         ),
-        ("auto-forward", "Range ›", 384., start.saturating_add(span)),
+        (
+            "auto-forward",
+            "Range ›",
+            290. + range_width,
+            start.saturating_add(span),
+        ),
     ] {
         panel = panel.child(
-            p.control(key, label, 90., false, move |s| s.automation.start = next)
-                .absolute(x * u, 62. * u),
+            p.control(key, label, range_width, false, move |s| {
+                s.automation.start = next
+            })
+            .disabled(next == start)
+            .absolute(x * u, 44. * u),
         );
     }
     panel = panel.child(
-        p.control("auto-locate", "At playhead", 110., false, |s| {
+        p.control("auto-locate", "At playhead", locate_width, false, |s| {
             s.automation.start = s.position.max(0) / PPQ * PPQ
         })
-        .absolute(480. * u, 62. * u),
+        .absolute(locate_x * u, 44. * u),
     );
     for (key, label, x, zoom) in [
-        ("auto-out", "−", 596., state.zoom.saturating_sub(1)),
-        ("auto-in", "+", 642., (state.zoom + 1).min(4)),
+        ("auto-out", "−", 6., state.zoom.saturating_sub(1)),
+        ("auto-in", "+", 46., (state.zoom + 1).min(4)),
     ] {
         panel = panel.child(
-            p.control(key, label, 40., false, move |s| s.automation.zoom = zoom)
-                .absolute(x * u, 62. * u),
+            p.control(key, label, 34., false, move |s| s.automation.zoom = zoom)
+                .disabled(zoom == state.zoom)
+                .absolute((locate_x + locate_width + x) * u, 44. * u),
         );
     }
-    // The current mix offset, never the static fader, is captured. Evaluate
-    // at click time, which may differ from the last painted transport tick.
-    let capture = matches!(c, GraphControl::Mix(_)).then(|| points.clone());
+    // Capture the running lane (including mix offsets), not its static control.
+    // Read at click time so a moving playhead doesn't require a per-frame copy.
     panel = panel.child(
-        p.control("auto-capture", "+ At playhead", 130., false, move |s| {
+        p.control("auto-capture", "+ At playhead", 104., false, move |s| {
+            if !graph.current(s) || s.automation.drag.is_some() {
+                return;
+            }
             let tick = s.position.max(0);
+            let capture = match owner.points(s) {
+                Ok(points) => points,
+                Err(e) => {
+                    s.notice = e.to_string();
+                    return;
+                }
+            };
             s.automation.start = tick / PPQ * PPQ;
+            let shape = match capture.binary_search_by_key(&tick, |pt| pt.tick) {
+                Ok(_) => {
+                    s.automation.tick = Some(tick);
+                    return;
+                }
+                Err(0) => Shape::Linear,
+                Err(i) => capture[i - 1].shape,
+            };
             c.commit(
                 s,
                 None,
                 Some(Point {
                     tick,
-                    value: capture
-                        .as_ref()
-                        .and_then(|pts| c.at(pts, tick))
-                        .unwrap_or(base),
-                    shape: Shape::Linear,
+                    value: c.at(&capture, tick).unwrap_or(base),
+                    shape,
                 }),
             );
         })
-        .disabled(state.active() || s.lost)
-        .absolute(w - 154. * u, 62. * u),
+        .disabled(state.active() || s.lost || drag.is_some())
+        .absolute(w - 120. * u, 44. * u),
     );
     for i in 0..=4 {
         let y = graph.pad + (graph.h - 2. * graph.pad) * i as f32 / 4.;
         let value = c.denormalize(1. - i as f32 / 4.);
         panel = panel.child(
             p.label(c.value(value), 11., 550., p.dim)
-                .absolute(284. * u, 120. * u + y),
+                .absolute(280. * u, 94. * u + y),
         );
     }
-    for i in 0..8 {
-        let beat = (start + span * i / 8) as f64 / PPQ as f64 + 1.;
-        panel = panel.child(p.label(format!("{beat:.2}"), 11., 550., p.dim).absolute(
-            370. * u + graph.pad + (graph.w - 2. * graph.pad) * i as f32 / 8.,
-            103. * u,
-        ));
+    panel = panel.child(
+        p.label("Bar.beat", 11., 600., p.dim)
+            .absolute(280. * u, 78. * u),
+    );
+    let mut interval = span / 16;
+    while interval < span && (graph.w - 2. * graph.pad) * interval as f32 / (span as f32) < 60. * u
+    {
+        interval *= 2;
+    }
+    for tick in graph.lines().filter(|tick| tick % interval == 0) {
+        let x = graph.x(tick);
+        if x > graph.w - 44. * u {
+            continue;
+        }
+        let color = if tick % (4 * PPQ) == 0 { p.ink } else { p.dim };
+        panel = panel.child(
+            p.label(grid::position(tick), 11., 600., color)
+                .key(format!("auto-grid-{tick}"))
+                .absolute(370. * u + x, 78. * u),
+        );
     }
     if let Some(pass) = &state.pass
         && let (Some(a), Some(b)) = (pass.written.points.first(), pass.written.points.last())
@@ -766,57 +894,74 @@ fn editor(
     }
     panel = panel.child(
         graph
-            .draw(p, points, selected, base)
+            .draw(p, points, selected, base, s.position, drag.is_some())
             .disabled(state.active() || s.lost)
-            .absolute(370. * u, 126. * u),
+            .absolute(370. * u, 100. * u),
     );
-    let y = h - 104. * u;
+    let y = h - 78. * u;
+    let bottom = h - 42. * u;
+    let point_width = if compact { 60. } else { 78. };
+    let stride = point_width + 6.;
+    let mode_width = if compact { 56. } else { 72. };
+    let slider_x = (290. + (mode_width + 6.) * 4.) * u;
     if let Some(pt) = selected.filter(|_| !state.active()) {
+        // An unselected lane opens Edit range on the entire visible phrase.
+        let (x, row) = match c {
+            GraphControl::Fx(_) => (slider_x, y),
+            GraphControl::Mix(_) => (284. * u, bottom),
+        };
         panel = panel.child(
-            p.control("auto-delete", "Delete point", 110., false, move |s| {
-                c.commit(s, Some(pt), None)
+            p.control("auto-deselect", "Deselect point", 112., false, |s| {
+                s.automation.tick = None;
+            })
+            .disabled(drag.is_some())
+            .absolute(x, row),
+        );
+        panel = panel.child(
+            p.control("auto-delete", "Delete point", 94., false, move |s| {
+                graph.edit(s, pt, None)
             })
             .disabled(s.lost)
-            .absolute(w - 140. * u, h - 60. * u),
+            .absolute(w - 110. * u, bottom),
         );
         for (key, label, x, delta) in [
-            ("auto-earlier", "−1 tick", 558., -1_i64),
-            ("auto-later", "+1 tick", 640., 1),
+            ("auto-earlier", "−1 tick", 3., -1_i64),
+            ("auto-later", "+1 tick", 4., 1),
         ] {
             let tick = pt.tick.saturating_add(delta).max(0);
             panel = panel.child(
-                p.control(key, label, 76., false, move |s| {
-                    c.commit(s, Some(pt), Some(Point { tick, ..pt }))
+                p.control(key, label, point_width, false, move |s| {
+                    graph.edit(s, pt, Some(Point { tick, ..pt }))
                 })
-                .disabled(s.lost)
-                .absolute(x * u, h - 60. * u),
+                .disabled(s.lost || tick == pt.tick)
+                .absolute((284. + x * stride) * u, bottom),
             );
         }
     }
     let GraphControl::Fx(c) = c else {
-        return panel.child(
-            p.label(hint, 13., 600., p.dim)
-                .absolute(288. * u, y + 6. * u),
-        );
+        return panel;
     };
     panel = panel.child(
-        p.control("auto-read", "Read", 72., !state.active(), finish)
-            .absolute(288. * u, y),
+        p.control("auto-read", "Read", mode_width, !state.active(), finish)
+            .absolute(284. * u, y),
     );
     for (key, label, x, mode) in [
-        ("auto-touch", "Touch", 366., Mode::Touch),
-        ("auto-latch", "Latch", 444., Mode::Latch),
-        ("auto-write", "Write", 522., Mode::Write),
+        ("auto-touch", "Touch", 1., Mode::Touch),
+        ("auto-latch", "Latch", 2., Mode::Latch),
+        ("auto-write", "Write", 3., Mode::Write),
     ] {
         let snapshot = doc.clone();
         panel = panel.child(
             p.control(
                 key,
                 label,
-                72.,
+                mode_width,
                 state.pass.as_ref().is_some_and(|a| a.mode == mode),
                 move |s| {
-                    if s.lost || s.automation.active() || !Arc::ptr_eq(&snapshot, s.song.doc()) {
+                    if !graph.current(s)
+                        || s.automation.drag.is_some()
+                        || !Arc::ptr_eq(&snapshot, s.song.doc())
+                    {
                         return;
                     }
                     let Ok(mut written) =
@@ -845,20 +990,20 @@ fn editor(
                 },
             )
             .disabled(!has_lane || s.lost || state.active())
-            .absolute(x * u, y),
+            .absolute((284. + x * (mode_width + 6.)) * u, y),
         );
     }
     if let Some(pass) = &state.pass {
-        let width = (w - 630. * u).max(80. * u);
+        let width = (w - slider_x - 16. * u).max(80. * u);
         let fill = c.desc.normalize(pass.value as f32) * width;
         return panel
             .child(
                 p.control("auto-discard", "Discard pass", 120., false, cancel)
-                    .absolute(288. * u, h - 60. * u),
+                    .absolute(284. * u, bottom),
             )
             .child(
                 p.label("Read or stop to finish", 13., 550., p.dim)
-                    .absolute(420. * u, h - 54. * u),
+                    .absolute(420. * u, bottom + 6. * u),
             )
             .child(
                 el().key("auto-value")
@@ -879,7 +1024,7 @@ fn editor(
                         )
                         .absolute(8. * u, 7. * u),
                     )
-                    .absolute(606. * u, y)
+                    .absolute(slider_x, y)
                     .on_drag(move |s: &mut Studio, d, tx| {
                         tx.instant();
                         if s.automation
@@ -914,49 +1059,53 @@ fn editor(
                     }),
             );
     }
-    panel = panel.child(
-        p.label(
-            if has_lane {
-                "Arm a mode to record"
-            } else {
-                "Create a point to arm"
-            },
-            13.,
-            550.,
-            p.dim,
-        )
-        .absolute(606. * u, y + 6. * u),
-    );
     if let Some(pt) = selected {
         for (key, label, x, shape) in [
-            ("auto-step", "Step", 288., Shape::Step),
-            ("auto-linear", "Linear", 376., Shape::Linear),
-            ("auto-curve", "Curved", 464., Shape::Curved),
+            ("auto-step", "Step", 0., Shape::Step),
+            ("auto-linear", "Linear", 1., Shape::Linear),
+            ("auto-curve", "Curved", 2., Shape::Curved),
         ] {
             panel = panel.child(
-                p.control(key, label, 82., pt.shape == shape, move |s| {
-                    c.commit(s, Some(pt), Some(Point { shape, ..pt }))
+                p.control(key, label, point_width, pt.shape == shape, move |s| {
+                    graph.edit(s, pt, Some(Point { shape, ..pt }))
                 })
-                .absolute(x * u, h - 60. * u),
+                .disabled(s.lost)
+                .absolute((284. + x * stride) * u, bottom),
             );
         }
     } else {
         panel = panel.child(
             p.label(
-                "Click to add · Drag to move · Select a point to edit its curve or delete it.",
+                if has_lane {
+                    "Arm a mode to record"
+                } else {
+                    "Create a point to arm"
+                },
                 13.,
                 550.,
                 p.dim,
             )
-            .absolute(288. * u, h - 54. * u),
+            .absolute(slider_x, y + 6. * u),
+        );
+        panel = panel.child(
+            p.label(
+                "Click to add · Drag to move · Select a point to edit its curve.",
+                13.,
+                550.,
+                p.dim,
+            )
+            .absolute(284. * u, bottom + 6. * u),
         );
     }
     panel
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Graph {
     control: GraphControl,
+    selection: Option<Control>,
+    revision: u64,
+    snap: Snap,
     start: i64,
     span: i64,
     w: f32,
@@ -965,9 +1114,48 @@ struct Graph {
 }
 
 impl Graph {
+    fn current(self, s: &Studio) -> bool {
+        let state = &s.automation;
+        if s.lost
+            || !s.automation_visible()
+            || state.active()
+            || state.rack
+            || state.range.is_some()
+            || self.revision != s.song.ctl.document_revision()
+            || self.start != state.start.min(i64::MAX - self.span)
+            || self.span != (16 * PPQ) >> state.zoom
+            || self.snap != state.snap
+        {
+            return false;
+        }
+        match self.control {
+            GraphControl::Mix(c) => c.current(s),
+            GraphControl::Fx(c) => {
+                let target = s
+                    .song
+                    .doc()
+                    .tracks()
+                    .get(s.track)
+                    .filter(|_| !state.master)
+                    .map_or(DeviceTarget::Master, |t| DeviceTarget::Track(t.id()));
+                state.mixer.is_none() && self.selection == state.selected && c.target == target
+            }
+        }
+    }
+
+    fn edit(self, s: &mut Studio, pt: Point, new: Option<Point>) {
+        if self.current(s) && s.automation.drag.is_none() && s.automation.tick == Some(pt.tick) {
+            self.control.commit(s, Some(pt), new);
+        }
+    }
+
+    fn x(self, tick: i64) -> f32 {
+        self.pad + (tick - self.start) as f32 / self.span as f32 * (self.w - 2. * self.pad)
+    }
+
     fn xy(self, tick: i64, value: f64) -> [f32; 2] {
         [
-            self.pad + (tick - self.start) as f32 / self.span as f32 * (self.w - 2. * self.pad),
+            self.x(tick),
             self.pad + (1. - self.control.normalize(value)) * (self.h - 2. * self.pad),
         ]
     }
@@ -983,14 +1171,21 @@ impl Graph {
         }
     }
 
-    fn draw(self, p: &Palette, points: Vec<Point>, selected: Option<Point>, base: f64) -> El {
+    fn draw(
+        self,
+        p: &Palette,
+        points: Vec<Point>,
+        selected: Option<Point>,
+        base: f64,
+        playhead: i64,
+        dragging: bool,
+    ) -> El {
         let u = p.scale;
         let mut art = rune::Shape::new();
-        for i in 0..=16 {
-            let x = self.pad + (self.w - 2. * self.pad) * i as f32 / 16.;
+        for tick in self.lines() {
             art = art.rect(
-                [x, self.pad, 1., self.h - 2. * self.pad],
-                p.dim.alpha(if i % 4 == 0 { 0.36 } else { 0.13 }),
+                [self.x(tick), self.pad, 1., self.h - 2. * self.pad],
+                p.dim.alpha(self.strength(tick)),
             );
         }
         for i in 0..=4 {
@@ -998,6 +1193,16 @@ impl Graph {
             art = art.rect([self.pad, y, self.w - 2. * self.pad, 1.], p.dim.alpha(0.24));
         }
         let end = self.start + self.span;
+        if (self.start..=end).contains(&playhead) {
+            art = art.rect([self.x(playhead), 0., 1.5 * u, self.h], p.ink.alpha(0.65));
+        }
+        if dragging && let Some(pt) = selected {
+            let [x, y] = self.xy(pt.tick, pt.value);
+            let guide = p.accent.alpha(0.6);
+            art = art
+                .rect([x, 0., 1.5 * u, self.h], guide)
+                .rect([0., y, self.w, 1.5 * u], guide);
+        }
         let visible = projection::visible(&points, self.start, end);
         let at = |tick| self.control.at(&points, tick).unwrap_or(base);
         let path: Vec<_> = if matches!(self.control, GraphControl::Mix(_)) {
@@ -1038,12 +1243,7 @@ impl Graph {
             .child(canvas(art.view_box(self.w, self.h)).size(self.w, self.h))
             .on_drag(move |s: &mut Studio, d, tx| {
                 tx.instant();
-                if d.cancelled()
-                    || s.lost
-                    || s.automation.active()
-                    || !s.automation_visible()
-                    || matches!(self.control, GraphControl::Mix(c) if !c.current(s))
-                {
+                if d.cancelled() || !self.current(s) {
                     s.automation.drag = None;
                     return;
                 }
@@ -1059,33 +1259,29 @@ impl Graph {
                         .map(|(_, pt)| pt);
                     s.automation.drag = Some(Drag {
                         doc: s.song.doc().clone(),
-                        control: self.control,
+                        graph: self,
                         old,
                         point: old.unwrap_or_else(|| self.point(d.x, d.y, Shape::Linear)),
                         origin: [d.x, d.y],
+                        axis: if d.press_mods().shift {
+                            Axis::Pending
+                        } else {
+                            Axis::Both
+                        },
+                        snap: if d.press_mods().alt {
+                            Snap::Free
+                        } else {
+                            self.snap
+                        },
                     });
                 }
                 let Some(mut drag) = s.automation.drag.take() else {
                     return;
                 };
-                if drag.control != self.control || !Arc::ptr_eq(&drag.doc, s.song.doc()) {
+                if drag.graph != self || !Arc::ptr_eq(&drag.doc, s.song.doc()) {
                     return;
                 }
-                let dx = d.x - drag.origin[0];
-                let dy = d.y - drag.origin[1];
-                drag.point = if let Some(pt) = drag.old {
-                    let [x, y] = self.xy(pt.tick, pt.value);
-                    let mut moved = self.point(x + dx, y + dy, pt.shape);
-                    if dx.abs() < 2. * u {
-                        moved.tick = pt.tick;
-                    }
-                    if dy.abs() < 2. * u {
-                        moved.value = pt.value;
-                    }
-                    moved
-                } else {
-                    self.point(d.x, d.y, Shape::Linear)
-                };
+                drag.update(d.x, d.y, u);
                 if d.phase == Phase::Up {
                     if drag.old == Some(drag.point) {
                         if let GraphControl::Fx(c) = self.control {
@@ -1140,6 +1336,158 @@ mod tests {
             played: false,
             failure: None,
         }
+    }
+
+    #[test]
+    fn compact_cutoff_drag_preserves_exact_value_curve_and_refuses_restored_revision()
+    -> anyhow::Result<()> {
+        use crate::{Controller, Score};
+        use rune::{Env, Mods, PhysicalInput, Runtime};
+        let path = std::env::temp_dir().join(format!("graph-{}.rizz", ProjectId::new()));
+        let file = Controller::create(&path)?;
+        let mut studio = Studio::new(Score::load(&file, true)?);
+        studio.switch(Page::Automation);
+        let mut rt = Runtime::new(
+            studio,
+            |s: &Studio, _: &mut rune::Cx<Studio>| {
+                view(s, &Palette::new(s.style, 760., 360., 1.), 760., 360.)
+            },
+            (760., 360.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        rt.click("auto-cutoff");
+        let c = rt.state.automation.selected.unwrap();
+        let key = c.desc.key;
+        let original = Point {
+            tick: 7680,
+            value: f64::from(c.desc.denormalize(0.5)).round() + 0.01,
+            shape: Shape::Curved,
+        };
+        rt.update(|s, _| {
+            s.song
+                .ctl
+                .edit_automation(c.target, c.device, key, None, Some(original))
+                .unwrap();
+        });
+        rt.frame(0.016);
+        rt.click("auto-snap");
+        rt.settle_all();
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let (x, y) = rt.find("automation-graph").unwrap();
+        rt.physical_input(PhysicalInput::Modifiers(Mods {
+            shift: true,
+            ..Default::default()
+        }));
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 30., y + 3.);
+        rt.frame(0.016);
+        rt.pointer_move(x + 60., y + 40.);
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert!(rt.elements().iter().any(|e| {
+            !e.exiting
+                && e.key.as_deref() == Some("auto-feedback")
+                && e.text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("Time only") && text.contains("10320"))
+        }));
+        rt.pointer_up(x + 60., y + 40.);
+        rt.frame(0.016);
+        rt.physical_input(PhysicalInput::Modifiers(Default::default()));
+        let points = |s: &Studio| {
+            s.song
+                .ctl
+                .automation_lane(c.target, c.device, key)
+                .unwrap()
+                .points
+        };
+        assert_eq!(
+            points(&rt.state),
+            [Point {
+                tick: 10320,
+                ..original
+            }]
+        );
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        rt.settle_all();
+        rt.frame(0.016);
+        // At the host minimum none of the selected-point controls overlap.
+        let elements = rt.elements();
+        let mut rects: Vec<[f32; 4]> = Vec::new();
+        for key in [
+            "auto-snap",
+            "auto-range",
+            "auto-back",
+            "auto-forward",
+            "auto-in",
+            "auto-out",
+            "auto-locate",
+            "auto-capture",
+            "automation-graph",
+            "auto-read",
+            "auto-touch",
+            "auto-latch",
+            "auto-write",
+            "auto-step",
+            "auto-linear",
+            "auto-curve",
+            "auto-earlier",
+            "auto-later",
+            "auto-delete",
+            "auto-deselect",
+        ] {
+            let [x, y, w, h] = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect;
+            assert!(
+                x >= 0. && y >= 0. && x + w <= 760. && y + h <= 360.,
+                "{key} out of bounds"
+            );
+            for &[a, b, c, d] in &rects {
+                assert!(
+                    x + w <= a || y + h <= b || a + c <= x || b + d <= y,
+                    "{key} overlaps another control"
+                );
+            }
+            rects.push([x, y, w, h]);
+        }
+        rt.click("auto-deselect");
+        rt.click("auto-range");
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(rt.elements().iter().any(|e| {
+            !e.exiting
+                && e.key.as_deref() == Some("range-musical")
+                && e.text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("1.1 → 5.1") && text.contains("15360 ticks"))
+        }));
+        rt.click("range-back");
+        rt.update(|s, _| assert!(s.song.ctl.undo().unwrap()));
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(points(&rt.state), [original]);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 50., y);
+        rt.frame(0.016);
+        assert!(rt.state.automation.drag.is_some());
+        let id = before.tracks()[0].id();
+        rt.state.song.ctl.set_pan(id, 0.25)?;
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.pointer_up(x + 50., y);
+        rt.frame(0.016);
+        assert!(rt.state.automation.drag.is_none());
+        assert_eq!(points(&rt.state), [original]);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        drop(rt);
+        std::fs::remove_file(file)?;
+        Ok(())
     }
 
     #[test]

@@ -161,8 +161,8 @@ pub(super) fn view(
         );
         if kind == lane {
             panel = panel.child(
-                p.label(format!("Mixer · {title}"), 16., 700., p.accent)
-                    .absolute(288. * u, 25. * u),
+                p.label(format!("Mixer · {title}"), 15., 700., p.accent)
+                    .absolute(284. * u, 13. * u),
             );
             selected = points;
         }
@@ -178,8 +178,19 @@ pub(super) fn view(
     };
     panel = panel.child(
         p.label(help, 13., 550., p.dim)
-            .absolute(288. * u, h - 54. * u),
+            .absolute(284. * u, h - 72. * u),
     );
+    if s.automation.tick.is_none() && s.automation.drag.is_none() {
+        panel = panel.child(
+            p.label(
+                "Click to add · Drag to move · Edit range for exact values.",
+                13.,
+                550.,
+                p.dim,
+            )
+            .absolute(284. * u, h - 36. * u),
+        );
+    }
     let points = graph_points(selected);
     super::editor(
         s,
@@ -283,6 +294,58 @@ mod tests {
         let midpoint = value_at(MixAutomationLane::Filter, &points, 50).unwrap();
         assert!((midpoint - 1000.).abs() < 1e-9);
         assert_eq!(rizz_engine::automation::evaluate(&points, 50), Some(5050.));
+    }
+
+    #[test]
+    fn snap_alt_and_shift_value_drag_keep_off_grid_time_and_undo_once() -> anyhow::Result<()> {
+        let (_dir, mut rt) = mixer()?;
+        rt.click("auto-param-2");
+        rt.click("auto-snap");
+        rt.settle_all();
+        let rect = graph_rect(&rt);
+        // 1/16 grid: 3900 rounds to 3840, Alt leaves 7740 untouched.
+        click_pos(&mut rt, graph_pos(rect, 3900. / 15360., 0.4));
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
+            alt: true,
+            ..Default::default()
+        }));
+        let (x, y) = graph_pos(rect, 7740. / 15360., 0.5);
+        click_pos(&mut rt, (x, y));
+        let before = mix_points(&rt, 2);
+        assert_eq!(
+            before.iter().map(|p| p.tick).collect::<Vec<_>>(),
+            [3840, 7740]
+        );
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
+            shift: true,
+            ..Default::default()
+        }));
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 3., y - 18.);
+        rt.frame(0.016);
+        // Once chosen, even a large horizontal excursion cannot switch axes.
+        rt.pointer_move(x + 72., y - 30.);
+        rt.frame(0.016);
+        assert!(rt.elements().iter().any(|e| {
+            !e.exiting
+                && e.key.as_deref() == Some("auto-feedback")
+                && e.text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("Value only") && text.contains("7740"))
+        }));
+        assert_eq!(mix_points(&rt, 2), before);
+        rt.pointer_up(x + 72., y - 30.);
+        rt.frame(0.016);
+        let after = mix_points(&rt, 2);
+        assert_eq!(after[0], before[0]);
+        assert_eq!(after[1].tick, 7740);
+        assert!(after[1].value > before[1].value);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        rt.physical_input(rune::PhysicalInput::Modifiers(Default::default()));
+        rt.click("Undo");
+        assert_eq!(mix_points(&rt, 2), before);
+        Ok(())
     }
 
     #[test]

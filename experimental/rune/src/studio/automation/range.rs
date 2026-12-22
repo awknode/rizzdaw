@@ -28,7 +28,7 @@ impl Owner {
             _ => false,
         }
     }
-    fn points(self, s: &Studio) -> Result<Vec<Point>> {
+    pub(super) fn points(self, s: &Studio) -> Result<Vec<Point>> {
         Ok(match self {
             Self::Fx(c) => {
                 s.song
@@ -115,6 +115,7 @@ pub(super) struct Editor {
     owner: Owner,
     scale: Option<Scale>,
     snapshot: Arc<Document>,
+    revision: u64,
     rate: u32,
     source: Vec<Point>,
     fields: [TextEdit; 4],
@@ -462,6 +463,7 @@ impl Editor {
             !s.lost
                 && !s.automation.active()
                 && s.automation.drag.is_none()
+                && self.revision == s.song.ctl.document_revision()
                 && Arc::ptr_eq(&self.snapshot, s.song.doc()),
             "Project changed · return to graph and select again"
         );
@@ -524,7 +526,7 @@ impl Editor {
     }
 
     pub(super) fn view(&self, s: &Studio, p: &Palette, w: f32, h: f32) -> El {
-        let u = p.scale.min(w / 790.).min(h / 365.);
+        let u = p.scale.min(w / 760.).min(h / 360.);
         let count = self
             .bounds()
             .map(|r| self.source.iter().filter(|pt| r.contains(&pt.tick)).count())
@@ -532,7 +534,20 @@ impl Editor {
         let mut panel=el().key("range-editor").size(w,h).fill(p.bg)
             .child(p.label(format!("Edit points  ·  {}",self.owner.label()),17.,700.,p.accent).absolute(24.*u,24.*u))
             .child(p.control("range-back","Back to graph",132.,false,|s|s.automation.range=None).absolute(622.*u,18.*u))
-            .child(p.label(format!("{count} selected  ·  end excluded  ·  {PPQ} ticks per beat  ·  playhead {}",s.position.max(0)),14.,550.,p.dim).absolute(24.*u,64.*u));
+            .child(p.label(format!("{count} selected  ·  end excluded  ·  {PPQ} ticks per beat  ·  playhead {}",s.position.max(0)),14.,550.,p.dim).absolute(24.*u,56.*u));
+        if let Ok(bounds) = self.bounds() {
+            let label = format!(
+                "Bar.beat   {} → {}   ·   {} ticks",
+                super::grid::position(bounds.start),
+                super::grid::position(bounds.end),
+                bounds.end - bounds.start
+            );
+            panel = panel.child(
+                p.label(label, 13., 600., p.ink)
+                    .key("range-musical")
+                    .absolute(24. * u, 80. * u),
+            );
+        }
         let units = match self.owner {
             Owner::Mix(c) => match c.lane {
                 MixAutomationLane::Volume => "Offset · dB",
@@ -688,13 +703,17 @@ pub(crate) fn button(
 ) -> El {
     let u = p.scale;
     let snapshot = s.song.doc().clone();
-    let (x, y) = if w / u >= 1100. {
+    let revision = s.song.ctl.document_revision();
+    let (x, y) = if !matches!(owner, Owner::Macro(..)) {
+        (w / u - 120., 8.)
+    } else if w / u >= 1100. {
         (692., 62.)
     } else {
         (w / u - 134., 20.)
     };
     p.control("auto-range", "Edit range", 104., false, move |s| {
         if !Arc::ptr_eq(&snapshot, s.song.doc())
+            || revision != s.song.ctl.document_revision()
             || s.automation.active()
             || s.lost
             || s.automation.drag.is_some()
@@ -728,6 +747,7 @@ pub(crate) fn button(
             rate: s.song.ctl.render_rate(),
             scale: Scale::for_owner(owner, &snapshot),
             snapshot: snapshot.clone(),
+            revision,
             source,
             fields,
             status: "Select a time range, or edit a single point by entering its exact value."
@@ -792,6 +812,7 @@ mod tests {
             rate: ctl.render_rate(),
             scale: None,
             snapshot: ctl.project().clone(),
+            revision: ctl.document_revision(),
             source: vec![Point {
                 tick: 125,
                 value: -6.,
@@ -939,6 +960,7 @@ mod tests {
             rate: s.song.ctl.render_rate(),
             scale: Scale::for_owner(owner, &snapshot),
             snapshot: snapshot.clone(),
+            revision: s.song.ctl.document_revision(),
             source: source.clone(),
             fields: ["0", "960", "840", "125"].map(TextEdit::new),
             status: String::new(),
@@ -988,6 +1010,7 @@ mod tests {
         assert!(s.song.ctl.redo()?);
         assert_eq!(owner.points(&s)?, result);
         editor.snapshot = s.song.doc().clone();
+        editor.revision = s.song.ctl.document_revision();
         editor.source = result.clone();
         editor.fields[3] = TextEdit::new("800 Hz");
         editor.apply(&mut s, Action::Value)?;
