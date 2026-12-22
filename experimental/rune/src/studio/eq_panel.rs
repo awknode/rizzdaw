@@ -3,7 +3,7 @@
 
 use crate::workspace_ui::eq::{self, EqBand, EqHost, EqIntent, EqModel, EqSize, EqUi};
 use crate::{Studio, eq_response};
-use rizz_core::{BuiltinKind, DeviceKind, DeviceSlot, ProjectId, TrackId};
+use rizz_core::{BuiltinKind, DeviceId, DeviceKind, DeviceSlot, ProjectId, TrackId};
 use rizz_dsp::{FilterMode, equalizer};
 use rune::{Cx, El, Tx, col, row, text};
 use std::sync::{Arc, mpsc};
@@ -12,6 +12,7 @@ use std::sync::{Arc, mpsc};
 struct Stamp {
     session: ProjectId,
     track: Option<TrackId>,
+    device: Option<DeviceId>,
     revision: u64,
     rate: u32,
 }
@@ -20,7 +21,12 @@ impl Stamp {
     fn read(s: &Studio) -> Self {
         Self {
             session: s.session_id,
-            track: s.song.doc().tracks().get(s.track).map(|t| t.id()),
+            track: s
+                .eq_panel
+                .pin
+                .map(|(track, _)| track)
+                .or_else(|| s.song.doc().tracks().get(s.track).map(|t| t.id())),
+            device: s.eq_panel.pin.map(|(_, device)| device),
             revision: s.song.ctl.document_revision(),
             rate: s.song.ctl.render_rate(),
         }
@@ -36,6 +42,9 @@ struct Gesture {
 
 #[derive(Default)]
 pub(crate) struct State {
+    // A pin is session-local. Never retarget to the first device when the
+    // original insert is bypassed, reordered or removed.
+    pin: Option<(TrackId, DeviceId)>,
     ui: EqUi,
     gesture: Option<Gesture>,
     stamp: Option<Stamp>,
@@ -46,15 +55,102 @@ pub(crate) struct State {
 }
 
 fn target(s: &Studio) -> Option<Arc<DeviceSlot>> {
-    let track = s.song.doc().tracks().get(s.track)?;
+    let stamp = Stamp::read(s);
+    let track = s.song.doc().track(stamp.track?)?;
     rizz_engine::freeze::ensure_editable(track).ok()?;
     track
         .devices()
         .iter()
-        .find(|slot| {
-            slot.enabled() && matches!(slot.kind(), DeviceKind::Builtin(BuiltinKind::Equalizer))
-        })
+        .find(|slot| stamp.device.is_none_or(|id| slot.id() == id) && available(slot))
         .cloned()
+}
+
+fn available(slot: &DeviceSlot) -> bool {
+    slot.enabled() && matches!(slot.kind(), DeviceKind::Builtin(BuiltinKind::Equalizer))
+}
+
+fn bind(s: &mut Studio, stamp: Stamp, pin: Option<(TrackId, DeviceId)>) {
+    if stamp != Stamp::read(s) || s.eq_panel.pin == pin {
+        return;
+    }
+    interrupt(s);
+    s.eq_panel.pin = pin;
+    update(s, false);
+}
+
+fn header(s: &Studio, stamp: Stamp) -> El {
+    use crate::design::CAPTION;
+    let t = s.direction().tokens();
+    let track = stamp.track.and_then(|id| s.song.doc().track(id));
+    let pinned = stamp.device.is_some();
+    let slot = s
+        .eq_panel
+        .slot
+        .as_ref()
+        .filter(|_| s.eq_panel.stamp == Some(stamp));
+    let here = slot.map(|slot| slot.id()).or(stamp.device);
+    let target = stamp.track.zip(here);
+    let mut index = None;
+    let mut next = None;
+    if let (Some(track), Some(id)) = (track, here) {
+        index = track.devices().iter().position(|slot| slot.id() == id);
+        let start = index.map_or(0, |i| i + 1);
+        next = track.devices()[start..]
+            .iter()
+            .chain(&track.devices()[..start])
+            .find(|d| d.id() != id && available(d))
+            .map(|d| (track.id(), d.id()));
+    }
+    let label = track.map_or_else(
+        || "No track".to_string(),
+        |track| {
+            let name = track.name().chars().take(18).collect::<String>();
+            index.map_or(name.clone(), |i| format!("{name} · #{}", i + 1))
+        },
+    );
+    let button = |key: &'static str,
+                  title: &'static str,
+                  enabled: bool,
+                  pin: Option<(TrackId, DeviceId)>| {
+        t.interactive(
+            row()
+                .key(key)
+                .role("button")
+                .label(title)
+                .size(70., 20.)
+                .center()
+                .radius(t.control_radius)
+                .fill(t.raised)
+                .child(text(title).font(CAPTION).color(if enabled {
+                    t.accent
+                } else {
+                    t.secondary
+                })),
+        )
+        .press_on_return()
+        .on_press(move |s: &mut Studio| bind(s, stamp, pin))
+        .disabled(!enabled)
+    };
+    row()
+        .h(20.)
+        .gap(8.)
+        .center_y()
+        .child(button(
+            "eq-follow",
+            if pinned { "Follow" } else { "Pin EQ" },
+            pinned || target.is_some(),
+            if pinned { None } else { target },
+        ))
+        .child(
+            button("eq-cycle", "Next EQ", next.is_some(), next)
+                .help("Pin the next enabled EQ on this track"),
+        )
+        .child(text(label).font(CAPTION).color(t.text))
+        .child(
+            text("Static EQ · Drag Hz / gain · Shift-drag Q · Enter Hz")
+                .font(CAPTION)
+                .color(t.secondary),
+        )
 }
 
 fn build(stamp: Stamp, slot: &DeviceSlot) -> Option<EqModel> {
@@ -307,20 +403,15 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         .key("eq-panel")
         .size(w, h)
         .scroll(rune::ScrollSpec::default());
-    let current = state.stamp == Some(Stamp::read(s));
+    let stamp = Stamp::read(s);
+    let current = state.stamp == Some(stamp);
+    panel = panel.child(header(s, stamp));
     if current && let Some(model) = &state.model {
-        let caption =
-            "Static EQ · Drag Hz / gain · Shift-drag Q · Enter Hz · Pass and notch: Hz / Q only";
         let size = canvas_size(w, h);
         let content = eq::view_sized(s, cx, t, model, size)
             .w(size.width)
             .min_w(size.width)
             .min_h(size.height);
-        panel = panel.child(
-            text(caption)
-                .font(crate::design::CAPTION)
-                .color(t.secondary),
-        );
         return panel.child(if w < size.width {
             row().w(w).scroll_x().child(content)
         } else {
@@ -329,6 +420,8 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
     }
     let status = if current && state.failed {
         "EQ response unavailable"
+    } else if current && state.slot.is_none() && state.pin.is_some() {
+        "Pinned EQ unavailable · choose Follow to use the selected track"
     } else if current && state.slot.is_none() {
         "Select an unfrozen track with an enabled Equalizer"
     } else {
@@ -356,6 +449,46 @@ mod tests {
         }
         s.track = 0;
         Ok(s)
+    }
+
+    #[test]
+    fn pinned_second_insert_survives_selection_and_never_writes_its_neighbor() -> anyhow::Result<()>
+    {
+        let mut s = fixture()?;
+        let id = s.song.doc().tracks()[0].id();
+        s.song
+            .ctl
+            .insert_builtin(DeviceTarget::Track(id), 1, BuiltinKind::Equalizer)?;
+        prepare_capture(&mut s);
+        let before = s.song.doc().clone();
+        let second = before.tracks()[0].devices()[1].id();
+        let old = Stamp::read(&s);
+        bind(&mut s, old, Some((id, second)));
+        s.track = 1;
+        prepare_capture(&mut s);
+        assert_eq!(s.eq_panel.slot.as_ref().unwrap().id(), second);
+        bind(&mut s, old, None);
+        assert_eq!(s.eq_panel.pin, Some((id, second)));
+        let rev = s.song.ctl.document_revision();
+        s.song
+            .ctl
+            .set_eq_band(id, second, rev, 4, [Some(800.), None, None])?;
+        let chain = s.song.doc().tracks()[0].devices();
+        assert!(Arc::ptr_eq(&chain[0], &before.tracks()[0].devices()[0]));
+        assert_eq!(chain[1].params().get("band5_freq_hz"), Some(800.));
+        assert!(s.song.ctl.undo()?);
+        let now = Stamp::read(&s);
+        bind(&mut s, now, Some((id, DeviceId::new())));
+        prepare_capture(&mut s);
+        assert!(s.eq_panel.slot.is_none() && s.eq_panel.model.is_none());
+        let now = Stamp::read(&s);
+        bind(&mut s, now, None);
+        prepare_capture(&mut s);
+        assert_eq!(
+            s.eq_panel.slot.as_ref().unwrap().id(),
+            before.tracks()[1].devices()[0].id()
+        );
+        Ok(())
     }
 
     #[test]
@@ -444,6 +577,7 @@ mod tests {
         let stamp = Stamp {
             session: ProjectId::new(),
             track: Some(TrackId::new()),
+            device: None,
             revision: 1,
             rate: 16_000,
         };

@@ -28,10 +28,11 @@ impl DocumentController {
             .editable_chain(target)?
             .iter()
             .find(|d| {
-                d.enabled() && matches!(d.kind(), DeviceKind::Builtin(BuiltinKind::Equalizer))
+                d.id() == device
+                    && d.enabled()
+                    && matches!(d.kind(), DeviceKind::Builtin(BuiltinKind::Equalizer))
             })
             .context("No active Equalizer")?;
-        ensure!(slot.id() == device, "Equalizer changed");
         let row = equalizer::ROWS.get(band).context("Unknown EQ band")?;
         let bands = equalizer::bands(|_, d| slot.params().get(d.key));
         let b = bands[band];
