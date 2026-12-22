@@ -1,0 +1,553 @@
+{
+  "assignment": "FW217-228 original expressive playable ensemble bank and short studies",
+  "bank": {
+    "catalog": {
+      "path": "experimental/forge-visual-model/expressive-patches/fw217-228-ensemble-bank.catalog.json",
+      "sha256": "3ed43ecbbdd363c5d7f8dd64ccac8bf5735f71717f991584d33ab18043ce536b"
+    },
+    "patchCount": 6,
+    "patches": [
+      {
+        "path": "experimental/forge-visual-model/expressive-patches/fw217-hush-felt-keys.patch.json",
+        "polyphony": 10,
+        "preset": "Hush Felt Keys",
+        "routeCount": 3,
+        "sha256": "ef24d169020dfdab88343816e013a4f322fe8602dd35ee5d5b73e862932f3821"
+      },
+      {
+        "path": "experimental/forge-visual-model/expressive-patches/fw218-lantern-field-pad.patch.json",
+        "polyphony": 8,
+        "preset": "Lantern Field Pad",
+        "routeCount": 4,
+        "sha256": "f6369080d812c92d54b76d1d7e8257d8d13fb534d340d517e88c365fefed7fe1"
+      },
+      {
+        "path": "experimental/forge-visual-model/expressive-patches/fw219-twine-octave-bass.patch.json",
+        "polyphony": 4,
+        "preset": "Twine Octave Bass",
+        "routeCount": 2,
+        "sha256": "cb1678e086957d8100da44e775ce5a2b2b8f551f82d1a7c924692d940a05a247"
+      },
+      {
+        "path": "experimental/forge-visual-model/expressive-patches/fw220-copper-rain-mallet.patch.json",
+        "polyphony": 8,
+        "preset": "Copper Rain Mallet",
+        "routeCount": 4,
+        "sha256": "0043b22b417087ec8e55f7cb39314b588491e1fbb4a10026e65319bbc014b95b"
+      },
+      {
+        "path": "experimental/forge-visual-model/expressive-patches/fw221-glass-meridian-lead.patch.json",
+        "polyphony": 5,
+        "preset": "Glass Meridian Lead",
+        "routeCount": 3,
+        "sha256": "2da1005639a749163be9c77419cc25c08b1bc946e79aa3bd8ae7f5ce7fab71ec"
+      },
+      {
+        "path": "experimental/forge-visual-model/expressive-patches/fw222-static-bloom-percussion.patch.json",
+        "polyphony": 8,
+        "preset": "Static Bloom Percussion",
+        "routeCount": 3,
+        "sha256": "12403eebf93caff351c41bea3b971eb2a8860f3aa8edc1c547138130cc18b2d9"
+      }
+    ],
+    "shortStudyCount": 6
+  },
+  "cli": {
+    "binarySha256": "a20e5d03aabecb9f9df6f3bd3fcac380ec2437f73f988fc046398f1cce7b2af4",
+    "commit": "ef4dba9e3577dda915bb415b8817feb27c5fe017",
+    "version": "rizzdaw-cli 0.9.2"
+  },
+  "commands": {
+    "chain": [
+      "blank",
+      "apply fw217-222-foundation-bank-recipe.json",
+      "apply fw224-complementary-voicing-study-recipe.json",
+      "validate dry",
+      "inspect dry",
+      "render dry",
+      "apply fw225-dry-return-balance-recipe.json",
+      "apply fw226-automated-depth-phrasing-recipe.json",
+      "validate wet",
+      "inspect wet",
+      "render wet",
+      "apply fw227-low-polyphony-variant-recipe.json",
+      "validate low",
+      "inspect low",
+      "render low",
+      "render dry repeat",
+      "render wet repeat",
+      "render low repeat"
+    ],
+    "exit0": 21,
+    "finalReproducibleValidationChainInvocations": 18,
+    "finalRunCliInvocationsTotal": 21,
+    "intentionalNonzero": 0,
+    "outputPreservationInspectInvocations": 3,
+    "renderFlags": "--rate 48000 --range 9 --block 512",
+    "unexpectedNonzero": 0
+  },
+  "limitations": [
+    "Offline hash/peak/RMS evidence only; no acoustic listening or realtime CPU claim.",
+    "Patch depth storage uses canonical matrix.N.depth wire values while route rows carry depth 0.0 metadata; musicians should edit documented signed depth or use automation, not hand-edit both representations.",
+    "The bank is original custom patch data, not a factory preset package or Studio browser integration.",
+    "Percussion is synthesized modulation noise/texture, not a dedicated drum-synthesis mode.",
+    "The low-polyphony variant is verified as a distinct deterministic render and patch-state mutation, but exact per-voice stealing order is not exposed by CLI inspection.",
+    "Only Pad/Mallet/Lead matrix.1 depth lanes are automated; automation remains project-timed and does not move automatically if clips move.",
+    "Pitch-range reduction and alternate response-curve fallbacks are documented but were not needed as separate corrective rows."
+  ],
+  "noUploads": "No audio, project, media or binary artifacts are committed or uploaded.",
+  "projectEvidence": {
+    "clipCount": 6,
+    "dryRevision": "7ba7de32e688ac8ed264d6579dca1c7b507cb2c17ecb1e7c77b784a8288065bb",
+    "lowRevision": "968cf333e2e5da22e5855470073cecf79525ea8dabfc9bc6dab28036afe73168",
+    "noteCount": 260,
+    "projectSha256": {
+      "a0": "5fe12dbe73ecaa5531510454d933be10fa3781e77d98b98237ea4d7daa7bfbde",
+      "a1": "e1cdd76581ed90bcff1cb46286298a3c34d266b91391ce8ceda9e0ee925d3dea",
+      "a2": "7464a4ec0e2460dc51ee2e9c1054ee907752e93b56a162aa2bddc81bc515888e",
+      "a3": "3faa35b238e61c44a53487f42caa71dabf6efad3ff5f94c694bf72f59b3d0419",
+      "a4": "7e77bbeca59a495bd25c9a418f26e30f76a40d323155562110b8ba4f8fbcc571",
+      "a5": "1fd8de30c32488e419ee2cd065d8a86d7207e7c41c38a55edaedebcfc6966214"
+    },
+    "trackCountDryWetLow": [
+      6,
+      7,
+      7
+    ],
+    "wetRevision": "6a8492f9ec581c8057898454a85ee180b6f7d2dc454d474fa1e8909ed7cab525"
+  },
+  "recipes": [
+    {
+      "actions": 8,
+      "path": "experimental/forge-visual-model/song-sketch/fw217-222-foundation-bank-recipe.json",
+      "sha256": "9e5a9369b040755bf2f0197ec2f9db56f2ef5e8c805d684784c6105128776e97"
+    },
+    {
+      "actions": 6,
+      "path": "experimental/forge-visual-model/song-sketch/fw224-complementary-voicing-study-recipe.json",
+      "sha256": "fdaa4c5d8b77059e14344f2697da39cac3f45ab94c37ac8dcc0012665c2a043b"
+    },
+    {
+      "actions": 6,
+      "path": "experimental/forge-visual-model/song-sketch/fw225-dry-return-balance-recipe.json",
+      "sha256": "2e9bfb42d3d0fc5ac602a2e0161923e639385bed16b546995ac0418e9e47d277"
+    },
+    {
+      "actions": 3,
+      "path": "experimental/forge-visual-model/song-sketch/fw226-automated-depth-phrasing-recipe.json",
+      "sha256": "75b8faa61cf6dca830169e70400f5bab60f7e04df3236340e942a4b59d9f09c7"
+    },
+    {
+      "actions": 6,
+      "path": "experimental/forge-visual-model/song-sketch/fw227-low-polyphony-variant-recipe.json",
+      "sha256": "9f86eebffb5972b29117c73b0e5c9819a8be988c932b182178c7c0f7877cb816"
+    }
+  ],
+  "rowEvidence": {
+    "fw217SoftAttackKeys": {
+      "attackSecondsAtWireLaw": 0.018,
+      "attackWire": 0.0018,
+      "patch": "Hush Felt Keys",
+      "routes": [
+        "velocity\u2192filter1.cutoff +0.34",
+        "velocity\u2192osc2.level +0.30",
+        "key\u2192filter1.cutoff +0.12"
+      ],
+      "usefulRange": "keys53..79"
+    },
+    "fw218EvolvingMidrangePad": {
+      "attackSecondsAtWireLaw": 1.15,
+      "attackWire": 0.115,
+      "modulation": [
+        "transport triangle lfo1\u2192filter1.cutoff +0.24",
+        "transport sine lfo2\u2192osc1.pos +0.18",
+        "env2\u2192filter1.cutoff +0.22"
+      ],
+      "patch": "Lantern Field Pad",
+      "usefulRange": "keys48..76"
+    },
+    "fw219RestrainedOctaveBass": {
+      "glideSecondsAtWireLaw": 0.026,
+      "mode": "legato",
+      "octaveUse": "root plus +12 answers with velocities 56..76",
+      "patch": "Twine Octave Bass",
+      "studyRange": "keys29..48"
+    },
+    "fw220VelocityAccentedMallet": {
+      "patch": "Copper Rain Mallet",
+      "routes": [
+        "velocity\u2192filter1.cutoff +0.48",
+        "velocity\u2192osc2.level +0.46"
+      ],
+      "studyRange": "keys72..85",
+      "velocityMinMax": [
+        64,
+        101
+      ]
+    },
+    "fw221ExpressiveLead": {
+      "glideSecondsAtWireLaw": 0.042,
+      "mode": "legato",
+      "notes": 15,
+      "patch": "Glass Meridian Lead",
+      "studyRange": "keys69..79"
+    },
+    "fw222PercussionFromModulation": {
+      "keys": "36..53",
+      "modulation": [
+        "synced steps lfo1\u2192filter1.cutoff +0.28",
+        "velocity\u2192filter1.cutoff +0.20",
+        "env1\u2192osc1.pos +0.16"
+      ],
+      "notes": 76,
+      "patch": "Static Bloom Percussion"
+    },
+    "fw223EditableMappingsRanges": {
+      "catalog": "catalog contains per-patch routes, signed depth decoding, safe edit ranges, useful pitch ranges, linear response disclosure and fallback strategies"
+    },
+    "fw224ComplementaryVoicingDemo": {
+      "noteCount": 260,
+      "recipe": "experimental/forge-visual-model/song-sketch/fw224-complementary-voicing-study-recipe.json",
+      "trackRows": [
+        {
+          "clip": "Keys",
+          "highestKey": 76,
+          "lowestKey": 53,
+          "maxHeldNotes": 1,
+          "notes": 48,
+          "polyphony": 10,
+          "sendDb": -14.5,
+          "track": "Keys",
+          "velocityMax": 63,
+          "velocityMin": 46
+        },
+        {
+          "clip": "Pad",
+          "highestKey": 69,
+          "lowestKey": 41,
+          "maxHeldNotes": 5,
+          "notes": 40,
+          "polyphony": 8,
+          "sendDb": -13.0,
+          "track": "Pad",
+          "velocityMax": 53,
+          "velocityMin": 48
+        },
+        {
+          "clip": "Bass",
+          "highestKey": 48,
+          "lowestKey": 29,
+          "maxHeldNotes": 1,
+          "notes": 32,
+          "polyphony": 4,
+          "sendDb": -12.0,
+          "track": "Bass",
+          "velocityMax": 76,
+          "velocityMin": 56
+        },
+        {
+          "clip": "Mallet",
+          "highestKey": 85,
+          "lowestKey": 72,
+          "maxHeldNotes": 1,
+          "notes": 49,
+          "polyphony": 8,
+          "sendDb": -16.0,
+          "track": "Mallet",
+          "velocityMax": 101,
+          "velocityMin": 64
+        },
+        {
+          "clip": "Lead",
+          "highestKey": 79,
+          "lowestKey": 69,
+          "maxHeldNotes": 1,
+          "notes": 15,
+          "polyphony": 5,
+          "sendDb": -12.0,
+          "track": "Lead",
+          "velocityMax": 92,
+          "velocityMin": 64
+        },
+        {
+          "clip": "Percussion",
+          "highestKey": 53,
+          "lowestKey": 36,
+          "maxHeldNotes": 1,
+          "notes": 76,
+          "polyphony": 8,
+          "sendDb": -19.0,
+          "track": "Percussion",
+          "velocityMax": 84,
+          "velocityMin": 34
+        }
+      ]
+    },
+    "fw225DryVersusReturnBalance": {
+      "dry": {
+        "bytes": 8294468,
+        "firstElapsedSeconds": 4.515,
+        "frames": 1036800,
+        "peak": 0.1290927231311798,
+        "repeatBitIdentical": true,
+        "repeatElapsedSeconds": 4.115,
+        "rms": 0.02077311810936108,
+        "seconds": 21.6,
+        "sha256": "629cfe21dd8c2d5ded3f0e86df306924cfb7be3c401a3fa4344f13aea21e6641"
+      },
+      "hashesDistinct": true,
+      "return": "Ensemble Air reverb",
+      "rmsIncrease": 0.00024483411868963037,
+      "sendDb": {
+        "Keys": -14.5,
+        "Lead": -12.0,
+        "Mallet": -16.0,
+        "Pad": -13.0,
+        "Percussion": -19.0
+      },
+      "wet": {
+        "bytes": 8294468,
+        "firstElapsedSeconds": 4.492,
+        "frames": 1036800,
+        "peak": 0.1290474236011505,
+        "repeatBitIdentical": true,
+        "repeatElapsedSeconds": 4.209,
+        "rms": 0.02101795222805071,
+        "seconds": 21.6,
+        "sha256": "7546b1586ee8e1bf00a27648a887fdc35f7559b40957d822b71851e1148f4ea4"
+      }
+    },
+    "fw226AutomatedDepthPhrasing": {
+      "occupiedRoutesOnly": true,
+      "targets": {
+        "Lead": {
+          "binding": {
+            "dest": "filter1.cutoff",
+            "instrument": "40364c23-afbe-4f46-b228-8577dd56d8cd",
+            "slot": 1,
+            "source": "velocity",
+            "via": null
+          },
+          "points": [
+            {
+              "shape": "linear",
+              "tick": 7680,
+              "value": 0.18
+            },
+            {
+              "shape": "linear",
+              "tick": 15360,
+              "value": 0.42
+            },
+            {
+              "shape": "linear",
+              "tick": 23040,
+              "value": 0.22
+            },
+            {
+              "shape": "linear",
+              "tick": 30720,
+              "value": 0.34
+            }
+          ]
+        },
+        "Mallet": {
+          "binding": {
+            "dest": "filter1.cutoff",
+            "instrument": "46a89989-5e0e-43cc-924f-45ec43121df0",
+            "slot": 1,
+            "source": "velocity",
+            "via": null
+          },
+          "points": [
+            {
+              "shape": "linear",
+              "tick": 3840,
+              "value": 0.28
+            },
+            {
+              "shape": "linear",
+              "tick": 11520,
+              "value": 0.48
+            },
+            {
+              "shape": "linear",
+              "tick": 19200,
+              "value": 0.24
+            },
+            {
+              "shape": "linear",
+              "tick": 30720,
+              "value": 0.38
+            }
+          ]
+        },
+        "Pad": {
+          "binding": {
+            "dest": "filter1.cutoff",
+            "instrument": "a6434242-c42c-4ff0-839d-5c9e7054326d",
+            "slot": 1,
+            "source": "lfo1",
+            "via": null
+          },
+          "points": [
+            {
+              "shape": "linear",
+              "tick": 0,
+              "value": 0.1
+            },
+            {
+              "shape": "linear",
+              "tick": 7680,
+              "value": 0.24
+            },
+            {
+              "shape": "linear",
+              "tick": 15360,
+              "value": 0.05
+            },
+            {
+              "shape": "linear",
+              "tick": 23040,
+              "value": 0.28
+            },
+            {
+              "shape": "linear",
+              "tick": 30720,
+              "value": 0.12
+            }
+          ]
+        }
+      }
+    },
+    "fw227LowPolyphonyVariant": {
+      "hashDistinctFromWet": true,
+      "polyphony": {
+        "Bass": 2,
+        "Keys": 4,
+        "Lead": 2,
+        "Mallet": 3,
+        "Pad": 3,
+        "Percussion": 4
+      },
+      "recipe": "experimental/forge-visual-model/song-sketch/fw227-low-polyphony-variant-recipe.json",
+      "render": {
+        "bytes": 8294468,
+        "firstElapsedSeconds": 2.924,
+        "frames": 1036800,
+        "peak": 0.12166418880224228,
+        "repeatBitIdentical": true,
+        "repeatElapsedSeconds": 3.287,
+        "rms": 0.0196316673299197,
+        "seconds": 21.6,
+        "sha256": "a33614cf34c8c3ec5fd5716b25760052a4e6f90afde9d90ed8d98f13989ebc19"
+      }
+    },
+    "fw228ReplayMeasurementLimitations": {
+      "elapsedSeconds": {
+        "dry": {
+          "first": 4.515,
+          "repeat": 4.115
+        },
+        "low": {
+          "first": 2.924,
+          "repeat": 3.287
+        },
+        "wet": {
+          "first": 4.492,
+          "repeat": 4.209
+        }
+      },
+      "realtimeFactorRange": "approximately 4.8x..7.4x on this VM for 21.6 output seconds; offline measurement only, not realtime CPU proof",
+      "renderSeconds": 21.6,
+      "repeatBitIdentical": {
+        "dry": true,
+        "low": true,
+        "wet": true
+      }
+    }
+  },
+  "schema": 1,
+  "study": {
+    "bars": 8,
+    "notes": 260,
+    "tempoBpm": 100,
+    "ticksPerBar": 3840,
+    "title": "Original Ensemble Bank Short Study",
+    "tracks": [
+      {
+        "clip": "Keys",
+        "highestKey": 76,
+        "lowestKey": 53,
+        "maxHeldNotes": 1,
+        "notes": 48,
+        "polyphony": 10,
+        "sendDb": -14.5,
+        "track": "Keys",
+        "velocityMax": 63,
+        "velocityMin": 46
+      },
+      {
+        "clip": "Pad",
+        "highestKey": 69,
+        "lowestKey": 41,
+        "maxHeldNotes": 5,
+        "notes": 40,
+        "polyphony": 8,
+        "sendDb": -13.0,
+        "track": "Pad",
+        "velocityMax": 53,
+        "velocityMin": 48
+      },
+      {
+        "clip": "Bass",
+        "highestKey": 48,
+        "lowestKey": 29,
+        "maxHeldNotes": 1,
+        "notes": 32,
+        "polyphony": 4,
+        "sendDb": -12.0,
+        "track": "Bass",
+        "velocityMax": 76,
+        "velocityMin": 56
+      },
+      {
+        "clip": "Mallet",
+        "highestKey": 85,
+        "lowestKey": 72,
+        "maxHeldNotes": 1,
+        "notes": 49,
+        "polyphony": 8,
+        "sendDb": -16.0,
+        "track": "Mallet",
+        "velocityMax": 101,
+        "velocityMin": 64
+      },
+      {
+        "clip": "Lead",
+        "highestKey": 79,
+        "lowestKey": 69,
+        "maxHeldNotes": 1,
+        "notes": 15,
+        "polyphony": 5,
+        "sendDb": -12.0,
+        "track": "Lead",
+        "velocityMax": 92,
+        "velocityMin": 64
+      },
+      {
+        "clip": "Percussion",
+        "highestKey": 53,
+        "lowestKey": 36,
+        "maxHeldNotes": 1,
+        "notes": 76,
+        "polyphony": 8,
+        "sendDb": -19.0,
+        "track": "Percussion",
+        "velocityMax": 84,
+        "velocityMin": 34
+      }
+    ],
+    "voicingPlan": "Pad occupies low/mid sustained keys41..69, Keys occupy broken midrange keys53..76, Bass remains keys29..48, Mallet keys72..85, Lead keys69..79, Percussion keys36..53 as timbral/noise rows. Overlap is complementary by function: sustained pad lows, broken keys mids, percussive mallet/lead highs."
+  }
+}

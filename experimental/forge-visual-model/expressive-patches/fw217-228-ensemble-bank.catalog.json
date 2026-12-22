@@ -1,0 +1,400 @@
+{
+  "editableMappings": {
+    "routes": [
+      {
+        "patch": "Hush Felt Keys",
+        "routes": [
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.34,
+            "slot": 1,
+            "source": "velocity"
+          },
+          {
+            "dest": "osc2.level",
+            "signedDepth": 0.3,
+            "slot": 2,
+            "source": "velocity"
+          },
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.12,
+            "slot": 3,
+            "source": "key"
+          }
+        ]
+      },
+      {
+        "patch": "Lantern Field Pad",
+        "routes": [
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.24,
+            "slot": 1,
+            "source": "lfo1"
+          },
+          {
+            "dest": "osc1.pos",
+            "signedDepth": 0.18,
+            "slot": 2,
+            "source": "lfo2"
+          },
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.22,
+            "slot": 3,
+            "source": "env2"
+          },
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.1,
+            "slot": 4,
+            "source": "velocity"
+          }
+        ]
+      },
+      {
+        "patch": "Twine Octave Bass",
+        "routes": [
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.24,
+            "slot": 1,
+            "source": "velocity"
+          },
+          {
+            "dest": "osc1.level",
+            "signedDepth": 0.14,
+            "slot": 2,
+            "source": "velocity"
+          }
+        ]
+      },
+      {
+        "patch": "Copper Rain Mallet",
+        "routes": [
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.48,
+            "slot": 1,
+            "source": "velocity"
+          },
+          {
+            "dest": "osc2.level",
+            "signedDepth": 0.46,
+            "slot": 2,
+            "source": "velocity"
+          },
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.24,
+            "slot": 3,
+            "source": "env2"
+          },
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.15,
+            "slot": 4,
+            "source": "key"
+          }
+        ]
+      },
+      {
+        "patch": "Glass Meridian Lead",
+        "routes": [
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.32,
+            "slot": 1,
+            "source": "velocity"
+          },
+          {
+            "dest": "osc1.pos",
+            "signedDepth": 0.1,
+            "slot": 2,
+            "source": "key"
+          },
+          {
+            "dest": "osc1.pos",
+            "signedDepth": 0.08,
+            "slot": 3,
+            "source": "lfo1"
+          }
+        ]
+      },
+      {
+        "patch": "Static Bloom Percussion",
+        "routes": [
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.28,
+            "slot": 1,
+            "source": "lfo1"
+          },
+          {
+            "dest": "filter1.cutoff",
+            "signedDepth": 0.2,
+            "slot": 2,
+            "source": "velocity"
+          },
+          {
+            "dest": "osc1.pos",
+            "signedDepth": 0.16,
+            "slot": 3,
+            "source": "env1"
+          }
+        ]
+      }
+    ],
+    "safeContinuousEdits": {
+      "env1.attack": "wire normalized seconds/10; 0.00005..0.15 covers 0.0005..1.5s",
+      "env1.release": "log-normalized control; 0.08..3.0s is approximately wire 0.765..0.857",
+      "filter1.cutoff": "keep wire 0.20..0.80 for the bank; lower values darken, higher values open",
+      "matrix depth": "prefer signed magnitudes 0.08..0.48 to preserve playable balance",
+      "osc1.pos": "0.10..0.70 is stable for the selected tables"
+    },
+    "sharedDepthLaw": "patch route entries carry depth 0.0 as route metadata; actual signed depth is stored in matrix.N.depth as (signed+1)/2",
+    "signedAutomation": "occupied forge:matrix.N.depth automation uses signed -1..1"
+  },
+  "fallbacks": {
+    "alternateResponseCurves": "scale matrix depth toward zero rather than editing oscillator tables when touch is too sensitive",
+    "pitchRangeReduction": "transpose any part by \u00b112 or narrow to catalog range; no retuning required"
+  },
+  "name": "FW217\u2013228 Original Playable Ensemble Bank",
+  "patchFiles": [
+    {
+      "file": "expressive-patches/fw217-hush-felt-keys.patch.json",
+      "name": "Hush Felt Keys",
+      "routeCount": 3,
+      "sha256": "ef24d169020dfdab88343816e013a4f322fe8602dd35ee5d5b73e862932f3821"
+    },
+    {
+      "file": "expressive-patches/fw218-lantern-field-pad.patch.json",
+      "name": "Lantern Field Pad",
+      "routeCount": 4,
+      "sha256": "f6369080d812c92d54b76d1d7e8257d8d13fb534d340d517e88c365fefed7fe1"
+    },
+    {
+      "file": "expressive-patches/fw219-twine-octave-bass.patch.json",
+      "name": "Twine Octave Bass",
+      "routeCount": 2,
+      "sha256": "cb1678e086957d8100da44e775ce5a2b2b8f551f82d1a7c924692d940a05a247"
+    },
+    {
+      "file": "expressive-patches/fw220-copper-rain-mallet.patch.json",
+      "name": "Copper Rain Mallet",
+      "routeCount": 4,
+      "sha256": "0043b22b417087ec8e55f7cb39314b588491e1fbb4a10026e65319bbc014b95b"
+    },
+    {
+      "file": "expressive-patches/fw221-glass-meridian-lead.patch.json",
+      "name": "Glass Meridian Lead",
+      "routeCount": 3,
+      "sha256": "2da1005639a749163be9c77419cc25c08b1bc946e79aa3bd8ae7f5ce7fab71ec"
+    },
+    {
+      "file": "expressive-patches/fw222-static-bloom-percussion.patch.json",
+      "name": "Static Bloom Percussion",
+      "routeCount": 3,
+      "sha256": "12403eebf93caff351c41bea3b971eb2a8860f3aa8edc1c547138130cc18b2d9"
+    }
+  ],
+  "provenance": "original visual-model patches authored from documented Forge controls; no factory preset mutation",
+  "responseCurves": "linear normalized routes; velocity is direct, key follows MIDI register, bipolar LFO depths center on the base value",
+  "schema": 1,
+  "shortPlayableStudies": [
+    {
+      "bars": 2,
+      "goal": "keep the same shape while velocity opens felt-key brightness",
+      "keys": [
+        60,
+        67,
+        72,
+        76
+      ],
+      "patch": "Hush Felt Keys",
+      "startBeats": [
+        1,
+        1.5,
+        2,
+        2.5,
+        3,
+        3.5
+      ],
+      "title": "two-touch broken triad",
+      "velocities": [
+        46,
+        53,
+        60,
+        53,
+        46,
+        60
+      ]
+    },
+    {
+      "bars": 2,
+      "goal": "hold five notes and listen/feel for transport-depth phrasing rather than attack",
+      "keys": [
+        48,
+        55,
+        60,
+        63,
+        67
+      ],
+      "patch": "Lantern Field Pad",
+      "startBeats": [
+        1
+      ],
+      "title": "slow register overlap",
+      "velocities": [
+        48,
+        48,
+        50,
+        50,
+        52
+      ]
+    },
+    {
+      "bars": 2,
+      "goal": "alternate root and octave without leaving keys28..48",
+      "keys": [
+        36,
+        48,
+        36,
+        43
+      ],
+      "patch": "Twine Octave Bass",
+      "startBeats": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "title": "restrained octave answer",
+      "velocities": [
+        72,
+        56,
+        76,
+        66
+      ]
+    },
+    {
+      "bars": 2,
+      "goal": "same pitches, deliberately contrasting velocities",
+      "keys": [
+        72,
+        76,
+        79,
+        81
+      ],
+      "patch": "Copper Rain Mallet",
+      "startBeats": [
+        1,
+        1.5,
+        2,
+        2.5,
+        3,
+        3.5,
+        4
+      ],
+      "title": "accented rain cell",
+      "velocities": [
+        84,
+        64,
+        92,
+        66,
+        96,
+        70,
+        82
+      ]
+    },
+    {
+      "bars": 2,
+      "goal": "overlap legato intervals so glide remains expressive but controlled",
+      "keys": [
+        72,
+        74,
+        76,
+        79,
+        76,
+        74
+      ],
+      "patch": "Glass Meridian Lead",
+      "startBeats": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "title": "legato meridian line",
+      "velocities": [
+        64,
+        72,
+        82,
+        88,
+        70,
+        78
+      ]
+    },
+    {
+      "bars": 2,
+      "goal": "use sparse low hits plus offbeat noise-like notes; pitch is timbral, not melodic",
+      "keys": [
+        36,
+        42,
+        49,
+        42
+      ],
+      "patch": "Static Bloom Percussion",
+      "startBeats": [
+        1,
+        1.5,
+        2,
+        2.5,
+        3,
+        3.5,
+        4,
+        4.5
+      ],
+      "title": "modulated noise grid",
+      "velocities": [
+        82,
+        34,
+        46,
+        58,
+        70,
+        38,
+        76,
+        84
+      ]
+    }
+  ],
+  "usefulPitchRanges": {
+    "Copper Rain Mallet": [
+      64,
+      88
+    ],
+    "Glass Meridian Lead": [
+      67,
+      91
+    ],
+    "Hush Felt Keys": [
+      53,
+      79
+    ],
+    "Lantern Field Pad": [
+      48,
+      76
+    ],
+    "Static Bloom Percussion": [
+      35,
+      72
+    ],
+    "Twine Octave Bass": [
+      28,
+      48
+    ]
+  }
+}

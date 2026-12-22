@@ -2180,3 +2180,25 @@ The three smallest usable one-action transformation recipes are published as
 
 No DSP/product/CLI/Studio/Rune or hosted implementation changed; no
 media/project/binary artifacts are committed.
+## FW217–228 original ensemble bank and short studies
+
+`cargo run --locked --release --example fw217_228_ensemble_bank` validates the
+original playable six-patch ensemble bank, short-study catalog, complementary
+voicing recipe, return/depth/low-polyphony recipes and render evidence. The
+walkthrough is `song-sketch/FW217-228-ENSEMBLE-BANK.md`; row-level hashes,
+commands, replay measurements and limitations are in
+`song-sketch/fw217-228-evidence.json`.
+
+The bank contains six original self-contained Forge v1 patches: Hush Felt Keys,
+Lantern Field Pad, Twine Octave Bass, Copper Rain Mallet, Glass Meridian Lead
+and Static Bloom Percussion. The catalog documents editable matrix mappings,
+canonical depth-wire representation, useful ranges, response assumptions,
+pitch-range reduction and alternate response-curve fallbacks.
+
+The executable eight-bar complementary study uses 260 notes at 100 BPM. Dry,
+return-balanced and low-polyphony renders are deterministic and repeat
+bit-identically; the three final render SHA-256 values are recorded in the
+evidence JSON. Matrix depth phrasing uses only occupied routes. The
+low-polyphony variant is 4/3/2/3/2/4 across Keys/Pad/Bass/Mallet/Lead/Percussion.
+No factory preset, DSP/product/CLI/Studio/Rune or hosted implementation changed;
+no audio/project/media/binary artifacts are committed.

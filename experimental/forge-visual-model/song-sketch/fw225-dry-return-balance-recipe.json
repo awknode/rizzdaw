@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "add_return",
+      "name": "Ensemble Air",
+      "effect": "reverb"
+    },
+    {
+      "op": "route",
+      "track": "Pad",
+      "send": "Ensemble Air",
+      "send_db": -13.0
+    },
+    {
+      "op": "route",
+      "track": "Keys",
+      "send": "Ensemble Air",
+      "send_db": -14.5
+    },
+    {
+      "op": "route",
+      "track": "Mallet",
+      "send": "Ensemble Air",
+      "send_db": -16.0
+    },
+    {
+      "op": "route",
+      "track": "Lead",
+      "send": "Ensemble Air",
+      "send_db": -12.0
+    },
+    {
+      "op": "route",
+      "track": "Percussion",
+      "send": "Ensemble Air",
+      "send_db": -19.0
+    }
+  ]
+}

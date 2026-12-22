@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "automate",
+      "track": "Pad",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.1
+        },
+        {
+          "tick": 7680,
+          "value": 0.24
+        },
+        {
+          "tick": 15360,
+          "value": 0.05
+        },
+        {
+          "tick": 23040,
+          "value": 0.28
+        },
+        {
+          "tick": 30720,
+          "value": 0.12
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 7680,
+          "value": 0.18
+        },
+        {
+          "tick": 15360,
+          "value": 0.42
+        },
+        {
+          "tick": 23040,
+          "value": 0.22
+        },
+        {
+          "tick": 30720,
+          "value": 0.34
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Mallet",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 3840,
+          "value": 0.28
+        },
+        {
+          "tick": 11520,
+          "value": 0.48
+        },
+        {
+          "tick": 19200,
+          "value": 0.24
+        },
+        {
+          "tick": 30720,
+          "value": 0.38
+        }
+      ]
+    }
+  ]
+}
