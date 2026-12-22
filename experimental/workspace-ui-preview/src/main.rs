@@ -811,7 +811,7 @@ impl RackGapsHost for Preview {
         self.log.push(format!("{intent:?}"));
         // Host truth: apply same-chain reorders; autoscroll/insert are
         // external concerns the fixture does not perform.
-        if let RackIntent::ReorderRequested { slot, gap, .. } = intent {
+        if let RackIntent::Reorder { slot, gap, .. } = intent {
             let slots = &mut self.racks[0].slots;
             if let Some(from) = slots.iter().position(|sl| sl.slot_id == slot) {
                 let item = slots.remove(from);

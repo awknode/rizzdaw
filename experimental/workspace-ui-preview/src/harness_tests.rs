@@ -2718,7 +2718,7 @@ fn uiw22_reorder_intent_typed_and_applied() {
         rack: "rack".into(), slot: "slot-eq".into(), x: 460.0, revision: rev,
     });
     assert_eq!(intents.len(), 1);
-    assert!(format!("{:?}", intents[0]).contains("ReorderRequested"));
+    assert!(format!("{:?}", intents[0]).contains("Reorder"));
     assert!(format!("{:?}", intents[0]).contains("gap: 3"), "exact gap: {:?}", intents[0]);
 }
 
@@ -2753,7 +2753,7 @@ fn uiw22_autoscroll_is_request_not_mutation() {
         rack: "rack".into(), slot: "slot-eq".into(), x: 5.0, revision: rev,
     });
     assert_eq!(intents.len(), 1);
-    assert!(format!("{:?}", intents[0]).contains("AutoScrollRequested"));
+    assert!(format!("{:?}", intents[0]).contains("AutoScroll"));
     assert!(format!("{:?}", intents[0]).contains("direction: -1"), "left edge scrolls left");
     let order_after: Vec<String> = rt.state.racks[0].slots.iter().map(|s| s.slot_id.clone()).collect();
     assert_eq!(order_before, order_after, "autoscroll never mutates the chain");
@@ -2779,7 +2779,7 @@ fn uiw22_gap_keyboard_chooser_exact() {
     // Confirm dispatches typed insertion at exact gap.
     let intents = rack_reduce(&mut rt.state, RackAction::GapConfirm { rack: "rack".into(), revision: rev });
     assert_eq!(intents.len(), 1);
-    assert!(format!("{:?}", intents[0]).contains("InsertRequested"));
+    assert!(format!("{:?}", intents[0]).contains("Insert"));
     assert!(format!("{:?}", intents[0]).contains("gap: 2"));
 }
 

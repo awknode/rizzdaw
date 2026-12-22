@@ -62,11 +62,11 @@ pub enum RackAction {
 #[derive(Clone, Debug, PartialEq)]
 pub enum RackIntent {
     /// Same-chain reorder request: move `slot` so it lands at gap index.
-    ReorderRequested { rack: String, slot: String, gap: usize, gesture_id: u64 },
+    Reorder { rack: String, slot: String, gap: usize, gesture_id: u64 },
     /// Pointer is in the edge band — host owns actual scrolling.
-    AutoScrollRequested { rack: String, direction: i32, gesture_id: u64 },
+    AutoScroll { rack: String, direction: i32, gesture_id: u64 },
     /// Keyboard insertion request at the chosen gap.
-    InsertRequested { rack: String, gap: usize, gesture_id: u64 },
+    Insert { rack: String, gap: usize, gesture_id: u64 },
 }
 
 pub trait RackGapsHost {
@@ -116,7 +116,7 @@ pub fn reduce<S: RackGapsHost>(s: &mut S, action: RackAction) -> Vec<RackIntent>
                 let ui = s.rack_ui_mut();
                 ui.gesture_seq += 1;
                 let id = ui.gesture_seq;
-                return vec![RackIntent::AutoScrollRequested { rack, direction, gesture_id: id }];
+                return vec![RackIntent::AutoScroll { rack, direction, gesture_id: id }];
             }
             vec![]
         }
@@ -135,7 +135,7 @@ pub fn reduce<S: RackGapsHost>(s: &mut S, action: RackAction) -> Vec<RackIntent>
             let ui = s.rack_ui_mut();
             ui.gesture_seq += 1;
             let id = ui.gesture_seq;
-            vec![RackIntent::ReorderRequested { rack, slot, gap, gesture_id: id }]
+            vec![RackIntent::Reorder { rack, slot, gap, gesture_id: id }]
         }
         RackAction::DragCancel { .. } => vec![], // cancelled drags emit nothing
         RackAction::GapKey { rack, dir, revision } => {
@@ -160,7 +160,7 @@ pub fn reduce<S: RackGapsHost>(s: &mut S, action: RackAction) -> Vec<RackIntent>
             let ui = s.rack_ui_mut();
             ui.gesture_seq += 1;
             let id = ui.gesture_seq;
-            vec![RackIntent::InsertRequested { rack, gap, gesture_id: id }]
+            vec![RackIntent::Insert { rack, gap, gesture_id: id }]
         }
     }
 }
