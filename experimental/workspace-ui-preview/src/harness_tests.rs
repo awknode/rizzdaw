@@ -23,6 +23,15 @@ fn tall_runtime(scale: f32) -> Runtime<Preview> {
     Runtime::new(Preview::default(), view, (1920., 4500.), Env::new(true, scale))
 }
 
+fn key_mod<T>(rt: &mut Runtime<T>, k: Key, ctrl: bool, shift: bool) {
+    let mut event = KeyEvent::from(k);
+    event.mods.ctrl = ctrl;
+    event.mods.shift = shift;
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.016);
+}
+
 fn key<T>(rt: &mut Runtime<T>, k: Key) {
     let event = KeyEvent::from(k);
     rt.key(event.clone());
@@ -4017,4 +4026,114 @@ fn uiw28d_long_names_bounded() {
     rt.update(|s, _tx| { s.preset_switcher_ui.save_edit.replace_text(&"y".repeat(100)); });
     let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
     assert!(intents.is_empty(), "save-as bounded the same way");
+}
+
+// ---------------------------------------------------------------------
+// UIW30b: graphical pointer gate/pitch editing + accessible alternatives.
+
+fn arp_surface_rect(rt: &Runtime<Preview>) -> [f32; 4] {
+    rt.elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some("wui-arp-arp-canvas"))
+        .expect("arp canvas")
+        .rect
+}
+
+#[test]
+fn uiw30b_pointer_drag_edits_pitch_and_gate_exactly_once() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rect = arp_surface_rect(&rt);
+    let (left, top, w, h) = (rect[0], rect[1], rect[2], rect[3]);
+    assert!((w - 480.0).abs() < 1.0, "lane width: {w}");
+    let n = 4.0_f32;
+    let step_w = 480.0 / n;
+    // Step 2 (index 1): offset 7, gate 0.5. Press at its center.
+    let step1_x = left + step_w * 1.5;
+    let mid_y = top + h / 2.0 - 7.0 * (h / 2.0 / 24.0); // exactly on the offset-7 line
+    let logs_before = rt.state.log.len();
+    rt.pointer_move(step1_x, mid_y);
+    rt.pointer_down(step1_x, mid_y);
+    rt.frame(0.016);
+    // Cursor keys the pressed step.
+    assert_eq!(rt.state.arp_lane_ui.cursor, Some(1), "pointer keys exact step");
+    // Drag UP by 3 semitones and RIGHT by half a step width.
+    let semitone_h = h / 2.0 / 24.0;
+    let target_y = mid_y - 3.0 * semitone_h;
+    let target_x = step1_x + step_w * 0.5;
+    for i in 1..=4 {
+        let f = i as f32 / 4.0;
+        rt.pointer_move(step1_x + (target_x - step1_x) * f, mid_y + (target_y - mid_y) * f);
+        rt.frame(0.016);
+    }
+    // Mid-gesture: NO host writes — the model is untouched.
+    assert_eq!(rt.state.arp_lanes[0].revision, 1, "no mid-gesture writes");
+    assert!(rt.state.arp_lane_ui.drag.is_some(), "gesture in flight");
+    rt.pointer_up(target_x, target_y);
+    rt.frame(0.016);
+    // Exactly-once commit: pitch 7+3=10, gate 0.5+0.5=1.0.
+    let pitches: Vec<_> = rt.state.log[logs_before..].iter().filter(|l| l.contains("PitchSet")).collect();
+    let gates: Vec<_> = rt.state.log[logs_before..].iter().filter(|l| l.contains("GateSet")).collect();
+    assert_eq!(pitches.len(), 1, "one pitch commit: {pitches:?}");
+    assert_eq!(gates.len(), 1, "one gate commit: {gates:?}");
+    assert!(pitches[0].contains("offset: 10"), "exact pitch 10: {}", pitches[0]);
+    assert!(gates[0].contains("gate: 1.0"), "exact gate clamped 1.0: {}", gates[0]);
+    // Host applied: model truth matches.
+    assert_eq!(rt.state.arp_lanes[0].steps[1].offset, Some(10));
+    assert_eq!(rt.state.arp_lanes[0].steps[1].gate, 1.0);
+}
+
+#[test]
+fn uiw30b_drag_on_rest_keys_cursor_but_edits_nothing() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rect = arp_surface_rect(&rt);
+    let step_w = 480.0 / 4.0;
+    // Step 3 (index 2) is a rest.
+    let x = rect[0] + step_w * 2.5;
+    let y = rect[1] + rect[3] / 2.0;
+    let logs_before = rt.state.log.len();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    assert_eq!(rt.state.arp_lane_ui.cursor, Some(2), "cursor keys the rest");
+    assert!(rt.state.arp_lane_ui.drag.is_none(), "no edit gesture on a rest — nothing truthful to drag");
+    rt.pointer_move(x + 40.0, y - 20.0);
+    rt.pointer_up(x + 40.0, y - 20.0);
+    rt.frame(0.016);
+    assert!(!rt.state.log[logs_before..].iter().any(|l| l.contains("PitchSet") || l.contains("GateSet")), "rest drag emits nothing");
+}
+
+#[test]
+fn uiw30b_keyboard_gate_alternative_exact() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-arp-arp-canvas", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Right); // first Right keys step zero (index 0)
+    key(&mut rt, Key::Right); // cursor step 2 (index 1), gate 0.5
+    rt.frame(0.016);
+    // Ctrl+Up raises gate by exact 1/20.
+    key_mod(&mut rt, Key::Up, true, false);
+    rt.frame(0.016);
+    let gate = rt.state.arp_lanes[0].steps[1].gate;
+    assert!((gate - 0.55).abs() < 1e-6, "exact gate step: {gate}");
+    assert!(rt.state.log.iter().any(|l| l.contains("GateSet")), "keyboard path emits");
+}
+
+#[test]
+fn uiw30b_noop_release_commits_nothing() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rect = arp_surface_rect(&rt);
+    let step_w = 480.0 / 4.0;
+    let x = rect[0] + step_w * 0.5;
+    let y = rect[1] + rect[3] / 2.0;
+    let logs_before = rt.state.log.len();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(!rt.state.log[logs_before..].iter().any(|l| l.contains("PitchSet") || l.contains("GateSet")), "no-op drag commits nothing");
 }
