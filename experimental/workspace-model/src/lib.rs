@@ -672,6 +672,59 @@ pub enum EqualArrangement {
     Grid2x2,
 }
 
+/// Deterministically chosen grid dimensions. Rows contain up to `columns`
+/// tiles in row-major order; the final row may be partial.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct GridShape {
+    pub rows: usize,
+    pub columns: usize,
+}
+
+/// Choose bounded grid dimensions for up to [`MAX_PANELS`] tiles. Candidate
+/// shapes are exhaustive (`1..=tile_count` columns) and scored by squared-off
+/// cell aspect under the available aspect ratio plus a deterministic penalty
+/// for vacant trailing cells. Exact ties choose the wider shape. This pure
+/// helper is exposed so hosts can preview the same shape a grid transaction
+/// will use.
+pub fn choose_grid_shape(tile_count: usize, available_size: Size) -> Option<GridShape> {
+    if tile_count == 0
+        || tile_count > MAX_PANELS
+        || available_size.width() <= 0.0
+        || available_size.height() <= 0.0
+    {
+        return None;
+    }
+    let aspect = available_size.width() / available_size.height();
+    if aspect == 0.0 {
+        return Some(GridShape {
+            rows: tile_count,
+            columns: 1,
+        });
+    }
+    if !aspect.is_finite() {
+        return Some(GridShape {
+            rows: 1,
+            columns: tile_count,
+        });
+    }
+    let mut best: Option<(f64, usize, usize)> = None;
+    for columns in 1..=tile_count {
+        let rows = tile_count.div_ceil(columns);
+        let slots = rows * columns;
+        let cell_aspect = aspect * rows as f64 / columns as f64;
+        let vacancy_fraction = (slots - tile_count) as f64 / slots as f64;
+        let score = cell_aspect.ln().abs() + 2.0 * vacancy_fraction;
+        let replace = best.as_ref().is_none_or(|(best_score, best_columns, _)| {
+            score < *best_score - 1e-12
+                || ((score - *best_score).abs() <= 1e-12 && columns > *best_columns)
+        });
+        if replace {
+            best = Some((score, columns, rows));
+        }
+    }
+    best.map(|(_, columns, rows)| GridShape { rows, columns })
+}
+
 /// Workspace topology: one main root plus bounded floating roots. Collapsed
 /// and maximized projections never destroy the underlying tree. Closed items
 /// are retained for reopen and remain bounded by the same panel budget. For
@@ -1698,6 +1751,22 @@ pub struct GatherToMainRequest {
     pub new_split_groups: Vec<GroupId>,
 }
 
+/// Request for arranging the terminal tab groups already owned by one target
+/// subtree into a grid. `groups` supplies the desired row-major order and must
+/// be exactly the target subtree's terminal tab groups as a set; duplicates or
+/// missing/extra groups are rejected before mutation, so panels are never
+/// duplicated. `available_size` is the host-supplied logical target extent used
+/// both for aspect-aware shape selection and minimum-size refusal.
+/// `new_split_groups` must contain exactly `groups.len() - 1` fresh IDs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GridArrangementRequest {
+    pub window: WindowId,
+    pub target_group: GroupId,
+    pub groups: Vec<GroupId>,
+    pub available_size: Size,
+    pub new_split_groups: Vec<GroupId>,
+}
+
 /// Transaction or move failure. Transaction operations transform and validate
 /// a candidate clone first; when any error is returned the staged workspace is
 /// left unchanged.
@@ -2390,6 +2459,171 @@ impl WorkspaceTransaction {
             }
         }
         prune_projection_state_to_visible(&mut detached);
+        self.replace_staged(detached, panels)
+    }
+
+    /// Arrange the existing terminal tab groups of one visible subtree into an
+    /// aspect-aware grid without duplicating panels. The supplied group order is
+    /// row-major. The candidate grid is minimum-fit checked against the supplied
+    /// logical extent and the complete workspace is validated once before
+    /// staging, so depth or structural failures are atomic.
+    pub fn arrange_grid(
+        &mut self,
+        panels: &PanelCatalog,
+        request: &GridArrangementRequest,
+    ) -> Result<(), TransactionError> {
+        if request.groups.len() < 2 {
+            return Err(TransactionError::InvalidArrangement {
+                reason: "grid requires at least two terminal tab groups",
+            });
+        }
+        if request.groups.len() > MAX_PANELS {
+            return Err(TransactionError::InvalidArrangement {
+                reason: "grid group count exceeds panel bound",
+            });
+        }
+        if request.available_size.width() <= 0.0 || request.available_size.height() <= 0.0 {
+            return Err(TransactionError::InvalidArrangement {
+                reason: "grid available size must be positive",
+            });
+        }
+        let needed = request.groups.len() - 1;
+        if request.new_split_groups.len() != needed {
+            return Err(TransactionError::ArrangementGroupCount {
+                needed,
+                provided: request.new_split_groups.len(),
+            });
+        }
+        let mut unique_groups = BTreeSet::new();
+        for group in &request.groups {
+            if !unique_groups.insert(*group) {
+                return Err(TransactionError::InvalidArrangement {
+                    reason: "duplicate grid group selection",
+                });
+            }
+        }
+
+        let root_in_window = if request.window == WindowId::MAIN {
+            Some(self.workspace.main())
+        } else {
+            self.workspace
+                .floats
+                .iter()
+                .find(|floating| floating.window == request.window)
+                .map(|floating| &floating.root)
+        };
+        let Some(root_in_window) = root_in_window else {
+            return Err(TransactionError::UnknownWindow {
+                window: request.window,
+            });
+        };
+        if !node_contains_group(root_in_window, request.target_group) {
+            if group_exists_in_workspace(&self.workspace, request.target_group) {
+                return Err(TransactionError::GroupNotInWindow {
+                    group: request.target_group,
+                    window: request.window,
+                });
+            }
+            return Err(TransactionError::TargetGroupNotFound {
+                group: request.target_group,
+            });
+        }
+        if group_is_projection_collapsed(&self.workspace, request.target_group) {
+            return Err(TransactionError::GroupCollapsed {
+                group: request.target_group,
+            });
+        }
+
+        let mut detached = detach_workspace(&self.workspace);
+        let target_node = if request.window == WindowId::MAIN {
+            detached
+                .main
+                .as_ref()
+                .and_then(|root| find_group_node(root, request.target_group).cloned())
+        } else {
+            detached
+                .floats
+                .iter()
+                .find(|floating| floating.window == request.window)
+                .and_then(|floating| floating.root.as_ref())
+                .and_then(|root| find_group_node(root, request.target_group).cloned())
+        };
+        let Some(target_node) = target_node else {
+            return Err(TransactionError::TargetGroupNotFound {
+                group: request.target_group,
+            });
+        };
+
+        let mut terminal = BTreeMap::new();
+        for node in terminal_tab_nodes(&target_node) {
+            let LayoutNode::Tabs(group) = &node else {
+                return Err(TransactionError::InvalidArrangement {
+                    reason: "terminal grid node is not a tab group",
+                });
+            };
+            terminal.insert(group.id, node);
+        }
+        if terminal.len() != request.groups.len() {
+            return Err(TransactionError::InvalidArrangement {
+                reason: "grid group selection does not match target terminal groups",
+            });
+        }
+        let mut tiles = Vec::with_capacity(request.groups.len());
+        for group in &request.groups {
+            let Some(node) = terminal.remove(group) else {
+                return Err(TransactionError::InvalidArrangement {
+                    reason: "grid group is missing from target terminal groups",
+                });
+            };
+            tiles.push(node);
+        }
+        if !terminal.is_empty() {
+            return Err(TransactionError::InvalidArrangement {
+                reason: "grid group selection does not match target terminal groups",
+            });
+        }
+        let Some(shape) = choose_grid_shape(tiles.len(), request.available_size) else {
+            return Err(TransactionError::InvalidArrangement {
+                reason: "grid shape is not representable",
+            });
+        };
+        let arranged = build_aspect_grid(&tiles, shape, &request.new_split_groups)?;
+        let required = minimum_size_with_state(&arranged, panels, &detached.collapsed)?;
+        if !fits(request.available_size, required) {
+            return Err(TransactionError::InvalidArrangement {
+                reason: "grid minimum size exceeds available size",
+            });
+        }
+
+        let replaced = if request.window == WindowId::MAIN {
+            let Some(root) = detached.main.as_mut() else {
+                return Err(TransactionError::EmptyMainWorkspace);
+            };
+            let mut replacement = Some(arranged);
+            replace_group_node_in_place(root, request.target_group, &mut replacement)
+        } else {
+            let Some(floating) = detached
+                .floats
+                .iter_mut()
+                .find(|floating| floating.window == request.window)
+            else {
+                return Err(TransactionError::UnknownWindow {
+                    window: request.window,
+                });
+            };
+            let Some(root) = floating.root.as_mut() else {
+                return Err(TransactionError::UnknownWindow {
+                    window: request.window,
+                });
+            };
+            let mut replacement = Some(arranged);
+            replace_group_node_in_place(root, request.target_group, &mut replacement)
+        };
+        if !replaced {
+            return Err(TransactionError::TargetGroupNotFound {
+                group: request.target_group,
+            });
+        }
         self.replace_staged(detached, panels)
     }
 
@@ -3359,6 +3593,36 @@ fn collect_terminal_tab_nodes(node: &LayoutNode, output: &mut Vec<LayoutNode>) {
             collect_terminal_tab_nodes(&group.second, output);
         }
     }
+}
+
+fn build_aspect_grid(
+    tiles: &[LayoutNode],
+    shape: GridShape,
+    ids: &[GroupId],
+) -> Result<LayoutNode, TransactionError> {
+    if tiles.is_empty() {
+        return Err(TransactionError::InvalidArrangement {
+            reason: "empty grid tile list",
+        });
+    }
+    let mut cursor = 0usize;
+    let mut rows = Vec::with_capacity(shape.rows);
+    for row in 0..shape.rows {
+        let start = row * shape.columns;
+        let end = ((row + 1) * shape.columns).min(tiles.len());
+        if start >= end {
+            return Err(TransactionError::InvalidArrangement {
+                reason: "grid shape exceeds tile count",
+            });
+        }
+        rows.push(build_balanced_arrangement(
+            &tiles[start..end],
+            Axis::Horizontal,
+            ids,
+            &mut cursor,
+        )?);
+    }
+    build_balanced_arrangement(&rows, Axis::Vertical, ids, &mut cursor)
 }
 
 fn build_equal_arrangement(
@@ -4721,6 +4985,9 @@ pub enum WorkspaceCommand {
         arrangement: EqualArrangement,
         new_split_groups: Vec<GroupId>,
     },
+    ArrangeGrid {
+        request: GridArrangementRequest,
+    },
     ActivateTab {
         panel: PanelId,
     },
@@ -4821,6 +5088,9 @@ impl WorkspaceCommandPlan {
                     arrangement,
                     new_split_groups,
                 } => transaction.arrange_window(panels, *window, *arrangement, new_split_groups),
+                WorkspaceCommand::ArrangeGrid { request } => {
+                    transaction.arrange_grid(panels, request)
+                }
                 WorkspaceCommand::ActivateTab { panel } => transaction.activate_tab(panels, *panel),
                 WorkspaceCommand::SetSplitRatio { group, ratio_bp } => {
                     transaction.set_split_ratio(panels, *group, *ratio_bp)
