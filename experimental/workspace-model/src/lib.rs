@@ -1036,6 +1036,175 @@ pub fn reconcile_legacy_floating_hints(
     Ok(result)
 }
 
+/// Delay reasons for a workspace restore that must not be applied yet. At
+/// least one reason must be true; the host still owns timers, Welcome lifetime
+/// and display-event handling.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct DelayedRestoreConditions {
+    pub display_topology_unavailable: bool,
+    pub welcome_active: bool,
+}
+
+impl DelayedRestoreConditions {
+    pub fn display_topology_unavailable() -> Self {
+        Self {
+            display_topology_unavailable: true,
+            welcome_active: false,
+        }
+    }
+
+    pub fn welcome_active() -> Self {
+        Self {
+            display_topology_unavailable: false,
+            welcome_active: true,
+        }
+    }
+
+    pub fn both() -> Self {
+        Self {
+            display_topology_unavailable: true,
+            welcome_active: true,
+        }
+    }
+
+    fn any(self) -> bool {
+        self.display_topology_unavailable || self.welcome_active
+    }
+}
+
+/// Lifecycle state of one delayed restore plan.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DelayedRestoreStatus {
+    Pending,
+    Consumed,
+    Cancelled,
+}
+
+/// Delayed restore construction failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DelayedRestoreError {
+    NoDelayCondition,
+}
+
+impl fmt::Display for DelayedRestoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoDelayCondition => {
+                f.write_str("delayed restore requires unavailable display topology or Welcome")
+            }
+        }
+    }
+}
+
+impl Error for DelayedRestoreError {}
+
+/// Result of attempting to consume the payload. Only the first correctly
+/// generated pending consumption yields the workspace; repeats are explicit
+/// no-ops so hosts cannot launch duplicates by retrying.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DelayedRestoreConsumeResult {
+    Consumed { workspace: Workspace },
+    AlreadyConsumed,
+    Cancelled,
+    StaleGeneration { expected: u64, actual: u64 },
+}
+
+/// Result of attempting to cancel a delayed restore plan.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DelayedRestoreCancelResult {
+    Cancelled,
+    AlreadyCancelled,
+    AlreadyConsumed,
+    StaleGeneration { expected: u64, actual: u64 },
+}
+
+/// Explicit delayed restore plan. The model stores one immutable workspace
+/// snapshot and a host session generation, but never decides when Welcome ends
+/// or when display topology becomes available. Hosts call `consume` once at
+/// that external transition, or `cancel` when the session becomes irrelevant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DelayedRestorePlan {
+    workspace: Workspace,
+    generation: u64,
+    conditions: DelayedRestoreConditions,
+    status: DelayedRestoreStatus,
+}
+
+impl DelayedRestorePlan {
+    pub fn new(
+        workspace: Workspace,
+        generation: u64,
+        conditions: DelayedRestoreConditions,
+    ) -> Result<Self, DelayedRestoreError> {
+        if !conditions.any() {
+            return Err(DelayedRestoreError::NoDelayCondition);
+        }
+        Ok(Self {
+            workspace,
+            generation,
+            conditions,
+            status: DelayedRestoreStatus::Pending,
+        })
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn conditions(&self) -> DelayedRestoreConditions {
+        self.conditions
+    }
+
+    pub fn status(&self) -> DelayedRestoreStatus {
+        self.status
+    }
+
+    pub fn workspace(&self) -> &Workspace {
+        &self.workspace
+    }
+
+    /// Consume the payload exactly once for the matching generation. Repeated
+    /// consumption is an explicit no-op rather than a duplicate payload.
+    pub fn consume(&mut self, generation: u64) -> DelayedRestoreConsumeResult {
+        if generation != self.generation {
+            return DelayedRestoreConsumeResult::StaleGeneration {
+                expected: self.generation,
+                actual: generation,
+            };
+        }
+        match self.status {
+            DelayedRestoreStatus::Pending => {
+                self.status = DelayedRestoreStatus::Consumed;
+                DelayedRestoreConsumeResult::Consumed {
+                    workspace: self.workspace.clone(),
+                }
+            }
+            DelayedRestoreStatus::Consumed => DelayedRestoreConsumeResult::AlreadyConsumed,
+            DelayedRestoreStatus::Cancelled => DelayedRestoreConsumeResult::Cancelled,
+        }
+    }
+
+    /// Cancel the plan for the matching generation. Repeated cancellation is
+    /// idempotent; cancellation after consumption is explicit and does not
+    /// retract the already consumed payload.
+    pub fn cancel(&mut self, generation: u64) -> DelayedRestoreCancelResult {
+        if generation != self.generation {
+            return DelayedRestoreCancelResult::StaleGeneration {
+                expected: self.generation,
+                actual: generation,
+            };
+        }
+        match self.status {
+            DelayedRestoreStatus::Pending => {
+                self.status = DelayedRestoreStatus::Cancelled;
+                DelayedRestoreCancelResult::Cancelled
+            }
+            DelayedRestoreStatus::Consumed => DelayedRestoreCancelResult::AlreadyConsumed,
+            DelayedRestoreStatus::Cancelled => DelayedRestoreCancelResult::AlreadyCancelled,
+        }
+    }
+}
+
 /// Workspace topology: one main root plus bounded floating roots. Collapsed
 /// and maximized projections never destroy the underlying tree. Closed items
 /// are retained for reopen and remain bounded by the same panel budget. For
