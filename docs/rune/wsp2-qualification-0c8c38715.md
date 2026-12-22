@@ -10,6 +10,85 @@ The [integration ledger](wsp2-integration.md) points to this exact engineering s
 | Previous product | `a43060880c24c75d9f69aca8321c229da6f7372d` tree `9648426af0cc4cb7a8790c068de42628545a7309`. Same production code through the failing test revision. |
 | Assignment | [RE1/RE2](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7961857679), [RE1 exact discovery](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7962008362), [Windows readiness](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7961857707) |
 
+## Acceptance matrix · 22 December 2026
+
+All current rows use the full product SHA, tree and parent above. A dash means no executable identified. Evidence from other revisions is historical. [Independent follow-up](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7963136724) · [Windows GO](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7963136732) · [owner session](wsp2-owner-session.md). GO covers execution of WW17–28 on the existing laptop. Private musician handoff remains on HOLD.
+
+| Milestone / required behavior | Owner · executable | Result and evidence | Remaining condition / scope blocked |
+|---|---|---|---|
+| A. Published source accounting | Astra · — | PASS: [inventories](wsp2-deliveries.md), audit amendments below; 452 remote heads refreshed | WS-MODEL successors, AWK01/Channel Rack, WT274 and Windows dispositions remain owner reservations; no claim of full contributor sign-off. |
+| B. Locked Linux production builds | RE1 · S/D/C below | PASS: [R1](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7962882111) | Retain exact feature/profile and parent guard transcript to close provenance. |
+| B. Program continuity and key graph | RE1 · release target hash requested; Astra · Engine below | PASS: [corrected target](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7962965303), named local confirmation below | Original R2 void. Fixture coverage only. |
+| B. Mounted retry, Notes, Welcome, save, recovery, record, import | RE1 · T | PASS: [R3](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7962888343) | Full executable workflow and physical recording separate. |
+| B. Persistence and routing fault paths | Astra · local tests below | PASS: persistence 88; engine controls below | Preserve ignored frozen CLI exception. |
+| B. Wider Forge editor/control | Astra · Studio test below | FAIL: Ensemble stale test and unavailable default output; details below | RE1 T output-backed confirmation pending. Test-only successor cannot qualify this pin. |
+| B. Same-pin CLI 396 notes, Mixer, monitoring, native print/restore, Grains, collected media and export | RE1 · T/L/C and individual targets pending | NOT RUN in available RE1 receipts | Nonzero exact discovery per executable before consolidated engineering close. |
+| B. Tidemarks paired deliveries | RE1 · C/D | PASS: [R4](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7962891427), numerical comparison below | Retain native peaks, overs and artifact identities. |
+| B. Genuine generated-song edit/undo/redo, cold reopen and changed delivery | RE1 · S/C/D | HISTORICAL EVIDENCE ONLY: `a43060880` below | Reproduce on a sibling project; unchanged original and undo, changed redo audio. Private gate. |
+| B. Strict recovery, live confirmation and paired Northbound profiles | RE2 · — | HISTORICAL EVIDENCE ONLY: `d7e072ad9` below, two premature exits; revised driver controls passed locally | VM admission pending. Run strict driver; repeat debug/release 127/512. Private gate. |
+| B. Callback deadlines, retirement, memory, shutdown and Grains audible timing | RE2 · — | NOT RUN on this pin; [workload](rw26-callback.md) | Repeat 64/128/256/512; isolate scheduler, allocations, peak RSS and shutdown. Measure press → audio vs displayed meter, release/cancel/retrigger and print. Private gate. |
+| C. Windows release build, real startup and complete workstation journey | Windows Integrator · — | NOT RUN for acceptance: [pin admitted; preparation started](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7963366113) | WW17–28 command/hash, first sound, edits, mix, transport, workspace, recovery, collection, relocation, delivery, UIA/DPI/lifecycle. Private gate. WW11 attribution pending. |
+| C. Restricted hardware and installed effects | Windows Integrator + Kyle · — | BLOCKED: approved inventory pending | Consolidated device/module authorization, then [probes](#installed-effect-boundary). Blocks affected workflows and compatibility claims. |
+| D. Local private evaluation entry | Windows Integrator + Kyle · — | BLOCKED: [session card](wsp2-owner-session.md) prepared | Verified local launch and project paths, technical gates and owner GO. |
+| E. Monitored listening and musical acceptance | Kyle; Baba only after explicit release of hold · — | NOT RUN | Record perceived timing, dynamics, usability and musical judgment separately. No new score. |
+| F. Repository and later distribution gates | Windows Integrator + Astra + Kyle · — | BLOCKED: full PowerShell check, native checks, notices and private extraction readiness outstanding | Preserve formatting finding below. No distribution approval. |
+
+### Windows admission and retained scope
+
+MAN-WINDOWS harness `task/man-windows-checks` at `89ca6019f4d910cdbaaa2074f81c12df210df2c1`. Operator verified the new commit/tree/parent; separate worktree, same laptop. [Current UIA check](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7963434317) requires descendants, roles, focus and actions before/after entry. Passive observation during operator input, trusted default output only. Inventory, build and current executable identities pending.
+
+**HISTORICAL EVIDENCE ONLY**: retained source `debfe99ba9591aed14dbd84bd218b80e4f99baa6`, WW07 SHA-256 `ab6e301430ad6522e99ffa5630107d000c49426476494fc055bf4021dfdc9c66`. [Operator breakdown](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7963366113): WW29 done via WW08 (zero descendants, not an accessibility pass); 30/32/34/37/38/39/41/45/46/47/49/52 partial; 31/33/35/36/40/42/43/44/48/50/51 open. WW34 panic credit is provisional because WW11's historical executable differs from WW07. These dispositions do not authorize a new queue.
+
+### Independent Linux receipts
+
+RE1 reports genuine builds with exit 0. R1–R4 print the full HEAD/tree and clean status before and after; the excerpts do not print the parent or Cargo profile JSON. The pinned Git object resolves to the recorded parent. Supplementary provenance requested, without rebuilding. These Linux identities do not identify Windows binaries.
+
+| ID | Target | Bytes | SHA-256 |
+|---|---|---:|---|
+| S | release Studio | 97959320 | `56cc9197ba79f41b1f6003159dae4d139afa264e5ba8225f245fd02043bc4e59` |
+| D | release rune_delivery | 14924128 | `aba08ce45d0ad6070ded66e8e1d8a3c84d79714511085071e4273260c9df7e4d` |
+| C | release CLI | 74624160 | `75ec1241d806e690644166bdc7fdd03938742eae6e79714ae8e52cb6865ee9e4` |
+| T | Studio test | — | `b980094c5cc580087405283326e9f23355b2761b1dc868376bbf1f0a05a831dc` |
+| L | Rune library test | — | `0f435a71de5e30a3c1b3b2ba8768987249abf2539e7dd359554aa32bd94532fb` |
+
+**[R2](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7962885335) invalid:** `cargo test --release --locked vst3_key_routes` filtered by function name. Exit 0, zero credit. RE1 corrected to `cargo test --release --locked -p rizz-engine --test vst3_key_routes -- --test-threads=1`, 9 passed. Astra reran the previously recorded Engine binary below with `--test-threads=1`, checking SHA-256, HEAD/tree/parent and tracked cleanliness before/after. Exit 0, nine passed, no failures, ignores or filtered cases. Named local results:
+
+```text
+clap_keys_bind_class_and_instance_and_survive_offline_retirement ok
+compensated_program_survives_detector_replacement ok
+feedback_crosses_output_second_send_duck_builtin_and_hosted_keys ok
+key_permission_does_not_extend_to_arbitrary_hosted_inserts ok
+missing_source_disables_the_edge_but_only_disconnect_erases_the_saved_key ok
+replacing_one_key_keeps_parallel_sibling_dependencies ok
+restart_removes_only_the_retiring_key_and_preserves_the_saved_document ok
+unavailable_vst3_keeps_the_aligned_key_but_passes_only_main_audio ok
+unknown_class_still_participates_in_self_and_transitive_cycle_checks ok
+```
+
+**R3**: T discovered 22 playable cases; 22 passed plus the inline and overflow pinned-expression returns (one each). Exact retry passed again within those 22. Other successful filters: `welcome` 34, `save` 33, `recovery` 28, `record::` 7, `import` 12. These filters can overlap. The marker belongs to the engine target above.
+
+**R4**: render, both native deliveries and `--reports` comparison exited 0. Master CLI/native and all six native/repeat pairs (Master, Drift, Plumb, Shingle, Skiff, Flint) reported peak and RMS residuals 0, no first differing frame. `passed=True`, `repeat_checked=True`. [Comparator](../../examples/agent-tidemarks/compare_delivery.py) requires verified encoder reports, same project digest, distinct directories/files, 215040 ticks, 6,720,000 stereo frames at 48 kHz and signal in every output. Matching samples alone cannot establish unclipped input, exact container hashes or listening quality.
+
+### Installed-effect boundary
+
+Use only named, owner-approved modules. Record OS, architecture, module version/hash, exact class or descriptor ID, reported latency, confirmed live auxiliary width (1 or 2), gain ParamID and safe A/B plus a distinct persistent control. No broad discovery. On the matched Rune library test binary use `--ignored --exact` with `controller::plugins::tests::interop::` followed by each suffix. Require one test executed per invocation:
+
+- [VST3](installed-vst3.md): `installed_vst3_two_instances_restore_independently` then `installed::installed_vst3_aux_input_journey` with the same eligible module. Check independent restore, source/tap changes, bypass, undo/redo, automation and offline WAV response.
+- [CLAP](installed-clap.md): `installed::clap::installed_clap_aux_input_journey`, `RIZZ_TEST_CLAP_ALLOW=trusted-installed-effect`, `RIZZ_CLAP_KEY=1`. Both keyed probes require `RIZZ_MAIN_ONLY` absent. CLAP's stepped callback comparison is virtual.
+
+For each format measure latency alignment against an impulse reference on both paths, individual stereo channels where present, live/offline response, editor lifecycle and offline missing-effect recovery on a copy. Never move an installed module to induce absence. Report unsupported widths explicitly. Use supported master export; project stems currently reject external inserts. No transfer of synthetic detector credit.
+
+### CLAP port invalidation challenge · defensive case
+
+`12a91d571` review amendment: reproduced the one-chunk exposure under an **invalid active LIST rescan**. [CLAP audio ports contract](https://github.com/free-audio/clap/blob/e0657772aac32bb40ab383d9bc2e342ee77aab6a/include/clap/ext/audio-ports.h) marks LIST `[!active]`. A normal restart request sets a different flag. Defer defensive hardening; no conforming-plugin failure established and no adoption of historical partial-key semantics.
+
+Astra, Rust 1.100.1, guarded direct `rustc --edition=2024 -Cdebuginfo=0` isolation with cached dependencies, compiling the pin's unmodified `crates/rizz-plugin-clap/src/lib.rs` as rlib (`101414c0e2f617ca23b920e8f24caea2fea65305db8917ed0c7e80d0b4e34799`). Synthetic gain fixture derived from `test-support/rizz-test-plugin` (`2b8117acb0a3a60c51a8781f055f1f2f48ca2cd90c034442f9af06a5809056f4`), driver `190b1104dbc64e34a3cd9dc7b5811e83eac87645abd1414706c91f3da20b929b`. Private probe retained locally. Diagnostic synchronization is confined to the fixture; no RT timing credit.
+
+Reproduce at 48 kHz / 64 frames with gain ID 1 queued at 0.5, verify save reports pending, feed 0.5. In separate processes pause the fixture once inside start or immediately before successful process return. Request a main-thread callback and wait for it to send NAMES or LIST through the host extension, then resume. Measure output, counter, errors and save before rendering again; drop processor, deactivate, reactivate, repeat. Both phases repeated twice:
+
+- NAMES: PASS, exit 0, no restart, 0.25 throughout, one initial process, zero errors and successful save.
+- LIST: FAIL against the stricter fail-closed expectation, exit 101. Restart observed, first chunk still 0.25, one process, zero initial errors and save succeeded. Following chunk silent with one error; reactivation restored 0.25. `processor.rs::process_chunk` checks before start only. This supersedes the earlier non-reproduction below.
+
 ## Audit amendments
 
 **First-pass denominator correction.** The private `wsp2-a-git.tsv` contains 3,079 records: 269 ref, 292 worktree and 2,518 commit rows. For the 184 local `task/astra093-*` tips recorded there, `git rev-list` excluding `0baab77ec` returns **719** Astra commits. The previously reported 714 accounted for 508 ancestors, two historical trees, 190 patches, twelve adaptations and two exceptions at `5fafdbfdd`. The inventory actually has 19 `review` rows, of which those last two groups account for only 14. The five additional rows have these patch witnesses by `f9ca439d7` in [local audit](wsp2-local-audit.tsv), columns `commit` and `target_match`:

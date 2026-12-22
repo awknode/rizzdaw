@@ -2,6 +2,8 @@
 
 ## Completion freeze — HOLD
 
+[Acceptance matrix and independent receipts](wsp2-qualification-0c8c38715.md) · [Windows execution GO](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7963136732) · [owner session preparation](wsp2-owner-session.md). RE1 reports release identities, corrected 9/9 routing, 22 playable + two Notes returns, affected mounted filters and paired Tidemarks exact comparison. Initial R2 zero-test result void. Interactive editing, hardware, remaining independent checks and acceptance remain open.
+
 **Current engineering pin: `0c8c38715fc7984f355f88d05300876d849eb2f5`, tree `051e17e3324b211fb1784b582800f065c97dfd37`, parent `f5dd0413e9d692c548a0434dde248ca31447c281`.** [Corrective qualification and exact evidence](wsp2-qualification-0c8c38715.md) · [Assignment](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7961857679). The dependency blobs, features and build commands below still apply. Use the full SHA, even after ledger updates. RE1 admitted the corrective pin after completing the previous build sequence. Gates: exact release and executable journey receipts, repeated callbacks and Grains timing, strict recovery/reopen, paired renders, native Windows and installed effects, listening and owner acceptance.
 
 ### Earlier engineering qualification — receipts limited to `a43060880`

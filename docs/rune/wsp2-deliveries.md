@@ -2,6 +2,8 @@
 
 ## Current corrective source `0c8c38715` — qualification pending
 
+[Corrective evidence](wsp2-qualification-0c8c38715.md#independent-linux-receipts): R7 compensated marker and WI-RETRYFOCUS-104 now disposition 1 for the covered regressions. [CLAP `12a91d571`](wsp2-qualification-0c8c38715.md#clap-port-invalidation-challenge--defensive-case) defensive active LIST challenge reproduced outside the valid lifecycle; defer (7), preserve current key semantics. WS-MODEL through `7c71e54b3` reconciled; later work unconfirmed. AWK01/Channel Rack reserved, WT274 two-file draft deferred for owner review. [WW17–28 admission and historical WW29–52 reconciliation](wsp2-qualification-0c8c38715.md#windows-admission-and-retained-scope) supersede the availability hold.
+
 [Audit amendments, source witnesses and executable evidence](wsp2-qualification-0c8c38715.md) supersede the earlier census interpretation and WI-RETRYFOCUS-104/R7 dispositions below. First-pass Astra total **719**, of which 714 were summarized previously and five were later matched by patch. Second snapshot 758. The seven original inventories at `95ae67955` remain intact. All 452 published heads were compared again at the corrective pin, including the sole advanced integration branch. The local reachability snapshot and owner reservations remain separate from acceptance.
 
 ## Second pass — engineering pin `a43060880`
