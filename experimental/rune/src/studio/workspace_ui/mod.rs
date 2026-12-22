@@ -37,6 +37,7 @@ pub mod strings;
 pub mod compare;
 pub mod export_issues;
 pub mod cue_meter;
+pub mod strip_meter;
 pub mod exact_entry;
 pub mod key_routes;
 pub mod param_list;

@@ -47,6 +47,8 @@ pub struct Preview {
     pub cue_compact_width: f32,
     pub export_issues: Vec<workspace_ui::export_issues::ExportIssueModel>,
     pub export_issues_width: f32,
+    pub strip_meters: Vec<workspace_ui::strip_meter::StripMeterModel>,
+    pub strip_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -379,6 +381,10 @@ impl Default for Preview {
                     key: "ee-gain-s1".into(), label: "send gain".into(), current_text: "-12.0 dB".into(),
                     parse_error: None, revision: 1,
                 },
+                workspace_ui::exact_entry::ExactEntryModel {
+                    key: "ee-stmgain-stm".into(), label: "strip gain".into(), current_text: "-6.0 dB".into(),
+                    parse_error: None, revision: 1,
+                },
             ],
             exact_entry_uis: std::collections::HashMap::new(),
             send_strips: vec![workspace_ui::send_strip::SendStripModel {
@@ -392,6 +398,36 @@ impl Default for Preview {
             send_strip_ui: workspace_ui::send_strip::SendStripUi::default(),
             cue_compact_width: 300.0,
             export_issues_width: 480.0,
+            strip_intents: Vec::new(),
+            strip_meters: vec![
+                workspace_ui::strip_meter::StripMeterModel {
+                    key: "stm".into(), label: "Pad".into(),
+                    levels: workspace_ui::cue_meter::CueLevels::Live([0.8, 0.35]),
+                    held_peaks: Some([0.95, 0.5]),
+                    overload_latched: [true, false],
+                    gain_db: -6.0, pan: -0.3,
+                    source_label: Some("Drum Rack".into()),
+                    enabled: true, revision: 1,
+                },
+                workspace_ui::strip_meter::StripMeterModel {
+                    key: "stm-v".into(), label: "Flute".into(),
+                    levels: workspace_ui::cue_meter::CueLevels::Live([0.4, 0.6]),
+                    held_peaks: None,
+                    overload_latched: [false, false],
+                    gain_db: 0.0, pan: 0.0,
+                    source_label: None,
+                    enabled: true, revision: 1,
+                },
+                workspace_ui::strip_meter::StripMeterModel {
+                    key: "stm-n".into(), label: "Bass narrow".into(),
+                    levels: workspace_ui::cue_meter::CueLevels::Live([0.5, 0.5]),
+                    held_peaks: None,
+                    overload_latched: [false, false],
+                    gain_db: 0.0, pan: 0.0,
+                    source_label: Some("sidechain comp".into()),
+                    enabled: true, revision: 1,
+                },
+            ],
             export_issues: vec![
                 workspace_ui::export_issues::ExportIssueModel {
                     key: "ex".into(), job: 1,
@@ -747,7 +783,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
         for line in s.log.iter().rev().take(8).rev() {
             log = log.child(text(line.clone()).font(CAPTION).color(t.accent));
         }
-        root = root.child(log);
+    root = root.child(log);
     }
     root = root.child(workspace_ui::value::view::<Preview>(s, _cx, t));
     root = root.child(workspace_ui::cloud::view::<Preview>(
@@ -798,6 +834,17 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     root = root.child(workspace_ui::cue_meter::view::<Preview>(s, _cx, t, &s.cue_meters[0]));
     root = root.child(workspace_ui::cue_meter::view::<Preview>(s, _cx, t, &s.cue_meters[1]));
+    // UIW199/200: compact strip numeric entry composed through exact_entry.
+    root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
+        for (i, m) in s.strip_meters.iter().enumerate() {
+        let orient = if i == 1 {
+            workspace_ui::strip_meter::StripOrientation::Vertical
+        } else {
+            workspace_ui::strip_meter::StripOrientation::Horizontal
+        };
+        let w = if i == 2 { 140.0 } else { 220.0 };
+        root = root.child(workspace_ui::strip_meter::view::<Preview>(s, _cx, t, m, orient, w));
+    }
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
 
@@ -1446,6 +1493,21 @@ impl workspace_ui::exact_entry::ExactEntryHost for Preview {
                 } else if let Some(m) = self.exact_entries.iter_mut().find(|m| m.key == *entry) {
                     m.parse_error = Some(format!("not a decibel value: {:?}", text));
                 }
+            } else if let Some(strip_key) = entry.strip_prefix("ee-stmgain-") {
+                let body = text.trim().trim_end_matches("dB").trim();
+                if let Ok(db) = body.parse::<f32>() {
+                    if let Some(m) = self.strip_meters.iter_mut().find(|m| m.key == strip_key) {
+                        m.gain_db = db;
+                        m.revision += 1;
+                    }
+                    if let Some(m) = self.exact_entries.iter_mut().find(|m| m.key == *entry) {
+                        m.current_text = format!("{:+.1} dB", db);
+                        m.parse_error = None;
+                        m.revision += 1;
+                    }
+                } else if let Some(m) = self.exact_entries.iter_mut().find(|m| m.key == *entry) {
+                    m.parse_error = Some(format!("not a decibel value: {:?}", text));
+                }
             }
         }
     }
@@ -1474,5 +1536,34 @@ impl workspace_ui::route_chooser::RouteChooserHost for Preview {
     }
     fn emit_route_chooser(&mut self, intent: workspace_ui::route_chooser::RouteChooserIntent) {
         self.log.push(format!("{intent:?}"));
+    }
+}
+
+impl workspace_ui::strip_meter::StripMeterHost for Preview {
+    fn strip_meter_intent(&mut self, action: workspace_ui::strip_meter::StripMeterAction) {
+        use workspace_ui::strip_meter::StripMeterAction as A;
+        match action {
+            A::ResetOverload { key } => {
+                self.strip_intents.push(format!("reset-overload:{key}"));
+                if let Some(m) = self.strip_meters.iter_mut().find(|m| m.key == key) {
+                    m.overload_latched = [false, false];
+                    m.revision += 1;
+                }
+            }
+            A::NudgeGain { key, delta_db } => {
+                self.strip_intents.push(format!("nudge:{key}:{delta_db}"));
+                if let Some(m) = self.strip_meters.iter_mut().find(|m| m.key == key) {
+                    m.gain_db = ((m.gain_db + delta_db) * 10.0).round() / 10.0;
+                    m.revision += 1;
+                }
+            }
+            A::CenterPan { key } => {
+                self.strip_intents.push(format!("center-pan:{key}"));
+                if let Some(m) = self.strip_meters.iter_mut().find(|m| m.key == key) {
+                    m.pan = 0.0;
+                    m.revision += 1;
+                }
+            }
+        }
     }
 }
