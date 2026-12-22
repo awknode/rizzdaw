@@ -32,6 +32,11 @@ pub struct ParamListModel {
 pub struct ParamListUi {
     pub focus: RowFocus,
     pub gesture_seq: u64,
+    /// Held pointer gesture binding (UIW105/106): the param id and model
+    /// revision captured at pointer-DOWN. A release after a same-ID
+    /// replacement validates against this — never against the re-rendered
+    /// closure's newer captured revision, which Rune may have rebound.
+    pub held: Option<(String, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -239,15 +244,33 @@ pub fn view<S: ParamListHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mode
         // move the cursor AND transfer real Rune focus to the row that
         // becomes hot — Enter activates exactly the focused identity.
         r = r
-            .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
-                if s.param_list_model(&lkey).is_none() {
-                    return;
+            .on_drag(move |s: &mut S, d: &mut rune::Drag, _tx| match d.phase {
+                rune::Phase::Down => {
+                    // Bind the hold to the CURRENT generation at down-time —
+                    // down on this device means this generation.
+                    if let Some(m) = s.param_list_model(&lkey) {
+                        let rev = m.revision;
+                        s.param_list_ui_mut().held = Some((pid.clone(), rev));
+                        // Selection keys the cursor at down — visible feedback.
+                        dispatch_param_list(s, ParamListAction::SelectOnly { list: lkey.clone(), param: pid.clone(), revision: rev });
+                    }
                 }
-                // UIW95/96: dispatch against the RENDERED revision, never the
-                // live one — a press landing after a same-ID replacement must
-                // not acquire the new generation; the reducer refuses it.
-                dispatch_param_list(s, ParamListAction::SelectOnly { list: lkey.clone(), param: pid.clone(), revision });
-                dispatch_param_list(s, ParamListAction::Choose { list: lkey.clone(), param: pid.clone(), revision });
+                rune::Phase::Up => {
+                    // UIW105/106: validate the HELD binding, not the closure's
+                    // revision — Rune re-renders on input, so a captured
+                    // revision alone can be silently rebound to the replaced
+                    // same-ID device. The held generation is immune.
+                    let held = s.param_list_ui().held.clone();
+                    s.param_list_ui_mut().held = None;
+                    if let Some((hparam, hrev)) = held {
+                        let current = s.param_list_model(&lkey).map(|m| m.revision);
+                        if hparam == pid && Some(hrev) == current {
+                            dispatch_param_list(s, ParamListAction::Choose { list: lkey.clone(), param: pid.clone(), revision: hrev });
+                        }
+                        // else: stale release retires silently — never activates replacement
+                    }
+                }
+                _ => {}
             })
             .on_key_preview(move |s: &mut S, ev, tx| {
                 if s.param_list_model(&lkey2).is_none() {
