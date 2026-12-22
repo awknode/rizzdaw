@@ -120,7 +120,7 @@ fn osc_shape(model: &OscillatorModel, t: Tokens) -> Shape {
     shape
 }
 
-pub fn view<S: OscillatorHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &OscillatorModel) -> El {
+pub fn view<S: OscillatorHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &OscillatorModel) -> El {
     let key = format!("wui-osc-{}", model.key);
     if model.slice.is_empty() {
         return col()
