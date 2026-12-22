@@ -132,6 +132,8 @@ pub(super) fn open(s: &mut Studio, strip: &RoutingStrip, index: usize, tx: &mut 
         },
         tx,
     );
+    #[cfg(feature = "workspace-experimental")]
+    chooser::open(s, strip, index, tx);
 }
 
 #[derive(Clone, Copy)]
@@ -204,8 +206,13 @@ pub(super) fn picker_edit(s: &mut Studio, address: Address, edit: Edit, tx: &mut
                 close_routing_popup(s, tx, true);
             } else {
                 // Only this popup's own successful edit may advance its binding.
-                s.mix.sends.picker =
-                    routing_strip(s, track).map(|next| Binding::capture(s, &next, index));
+                if let Some(next) = routing_strip(s, track) {
+                    s.mix.sends.picker = Some(Binding::capture(s, &next, index));
+                    #[cfg(feature = "workspace-experimental")]
+                    chooser::refresh(s, &next, index);
+                } else {
+                    close_routing_popup(s, tx, true);
+                }
                 tx.instant();
             }
         }
