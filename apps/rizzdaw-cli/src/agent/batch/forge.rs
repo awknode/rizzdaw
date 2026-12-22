@@ -283,7 +283,7 @@ impl<'a> Drafts<'a> {
         if !old.enabled || track.native_instrument() != Some(old) {
             return Err(expected.into());
         }
-        let (updated, asset) = edit::live_forge::add_clip(track, action)?;
+        let (updated, asset) = edit::live_forge::add_clip(doc, track, action)?;
         let mut tracks = doc.tracks().to_vec();
         tracks[i] = Arc::new(updated);
         let next = asset.stage(doc.clone().with_tracks(tracks))?;

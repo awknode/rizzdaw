@@ -1,6 +1,10 @@
 //! Each direct MIDI clip owns an editable pattern and a silent WAV. Only
 //! the track's native slot should sound, even after later note edits.
-use super::{Arc, Document, Track, Value, catalog, message, name, riser::Asset, text, track_name};
+use super::{
+    Arc, Document, Track, Value, catalog, clip_index, message, name,
+    riser::{Asset, RATE},
+    text, track_name,
+};
 use rizz_core::{
     Clip, ClipId, DeviceId, MediaId, NativeInstrumentSlot, Passthrough, Rgb, Ticks, TrackId,
     time::TICKS_PER_BAR,
@@ -26,16 +30,51 @@ fn pattern(name: &str, start: Ticks, bars: i64) -> Result<Arc<Clip>, String> {
     Ok(Arc::new(clip))
 }
 
-pub(in crate::agent) fn add_clip(track: &Track, a: &Value) -> Result<(Track, Asset), String> {
+// Copy the current snapshot, including any earlier notes/compose edits. A new
+// media ID requires a fresh Clip; keep the complete pattern and clip extensions.
+fn duplicate(source: &Clip, label: &str, start: Ticks) -> Result<Arc<Clip>, String> {
+    let clip = Clip::new(ClipId::new(), MediaId::new(), start, source.length())
+        .and_then(|c| c.with_source_offset(source.source_offset()))
+        .and_then(|c| c.with_gain_db(source.gain_db()))
+        .and_then(|c| c.with_fades(source.fade_in(), source.fade_out(), source.fade_shape()))
+        .map_err(message)?
+        .with_name(label)
+        .with_color(source.color())
+        .with_passthrough(source.passthrough().clone());
+    Ok(Arc::new(clip))
+}
+
+pub(in crate::agent) fn add_clip(
+    doc: &Document,
+    track: &Track,
+    a: &Value,
+) -> Result<(Track, Asset), String> {
     let label = name(text(a, "name")?)?;
     if label.parse::<ClipId>().is_ok() || track.clips().iter().any(|c| c.name() == label) {
         return Err("name: choose a unique clip name on this track distinct from a UUID".into());
     }
     let first = a["at_bar"].as_i64().ok_or("Missing at_bar")?;
-    let bars = a["bars"].as_i64().ok_or("Missing bars")?;
-    let clip = pattern(label, Ticks((first - 1) * TICKS_PER_BAR), bars)?;
-    if clip.end().get() > catalog::LAST_TICK {
-        return Err("bars: end exceeds project timeline".into());
+    let start = Ticks((first - 1) * TICKS_PER_BAR);
+    let (clip, rate) = if a.get("copy_from").is_some() {
+        let index =
+            clip_index(track, text(a, "copy_from")?).map_err(|e| format!("copy_from: {e}"))?;
+        let source = &track.clips()[index];
+        // A slipped clip's offset is measured in frames at its native rate.
+        let rate = if source.source_offset().get() == 0 {
+            RATE
+        } else {
+            doc.media()
+                .get(&source.media())
+                .ok_or("copy_from: missing media")?
+                .native_rate()
+        };
+        (duplicate(source, label, start)?, rate)
+    } else {
+        let bars = a["bars"].as_i64().ok_or("Missing bars")?;
+        (pattern(label, start, bars)?, RATE)
+    };
+    if clip.length().get() > catalog::LAST_TICK - start.get() {
+        return Err("midi_clip: end exceeds project timeline".into());
     }
     // Reserve the whole pattern, including rests, but allow touching edges.
     if let Some(other) = track
@@ -51,7 +90,7 @@ pub(in crate::agent) fn add_clip(track: &Track, a: &Value) -> Result<(Track, Ass
     }
     Ok((
         track.clone().with_clip(clip.clone()),
-        Asset::live(track.id(), clip),
+        Asset::live(track.id(), clip, rate),
     ))
 }
 
@@ -74,5 +113,5 @@ pub(in crate::agent) fn prepare(doc: &Document, a: &Value) -> Result<(Track, Ass
             enabled: true,
             patch_json,
         }));
-    Ok((track, Asset::live(owner, clip)))
+    Ok((track, Asset::live(owner, clip, RATE)))
 }

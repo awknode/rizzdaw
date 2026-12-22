@@ -8,14 +8,14 @@ use rizz_engine::rack::Rack;
 use serde_json::json;
 use std::{fs::File, path::Path};
 
-const RATE: u32 = 48000;
+pub(super) const RATE: u32 = 48000;
 const BAR: i64 = 3840;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Source {
     Rise,
     Section,
-    LiveMidi,
+    LiveMidi(u32),
 }
 
 pub(in crate::agent) struct Asset {
@@ -28,12 +28,12 @@ pub(in crate::agent) struct Asset {
 }
 
 impl Asset {
-    pub(in crate::agent) fn live(owner: TrackId, clip: Arc<Clip>) -> Self {
+    pub(super) fn live(owner: TrackId, clip: Arc<Clip>, rate: u32) -> Self {
         Self {
             owner,
             clip,
             rack: None,
-            source: Source::LiveMidi,
+            source: Source::LiveMidi(rate),
         }
     }
 
@@ -69,14 +69,26 @@ impl Asset {
         }
     }
 
+    fn rate(&self) -> u32 {
+        match self.source {
+            Source::LiveMidi(rate) => rate,
+            _ => RATE,
+        }
+    }
+
     fn frames(&self, doc: &Document) -> Result<u64, String> {
-        let map = ConstantTempoMap::new(doc.tempo(), RATE).map_err(message)?;
+        if !(8000..=192000).contains(&self.rate()) {
+            return Err("copy_from: unsupported backing sample rate".into());
+        }
+        let map = ConstantTempoMap::new(doc.tempo(), self.rate()).map_err(message)?;
         if self.source == Source::Section {
             return Ok(map.ticks_to_samples(self.clip.length()).get() as u64);
         }
         // Round both project edges, not each four-bar chunk in isolation.
         let at = |t| map.ticks_to_samples(t).get();
-        Ok((at(self.clip.end()) - at(self.clip.start())) as u64)
+        let span = (at(self.clip.end()) - at(self.clip.start())) as u64;
+        // Silent MIDI backings also need the full prefix before a source trim.
+        Ok(span + self.clip.source_offset().get() as u64)
     }
 
     pub(in crate::agent) fn cost(&self, doc: &Document) -> Result<u64, String> {
@@ -89,7 +101,7 @@ impl Asset {
         if clip.media() != self.clip.media()
             || (self.source != Source::Section && clip.start() != self.clip.start())
             || clip.length() != self.clip.length()
-            || clip.source_offset().get() != 0
+            || clip.source_offset() != self.clip.source_offset()
             || (self.rack.is_some() && clip.passthrough() != self.clip.passthrough())
         {
             return Err("Staged source changed length, offset, timing or content".into());
@@ -107,14 +119,17 @@ impl Asset {
                 );
             }
         }
-        Ok(4096 + self.frames(doc)? * 4 * u64::from(self.channels()))
+        self.frames(doc)?
+            .checked_mul(4 * u64::from(self.channels()))
+            .and_then(|bytes| bytes.checked_add(4096))
+            .ok_or_else(|| "Generated audio exceeds the recipe budget".into())
     }
 
     fn name(&self) -> String {
         let prefix = match self.source {
             Source::Section => "part",
             Source::Rise => "rise",
-            Source::LiveMidi => "midi",
+            Source::LiveMidi(_) => "midi",
         };
         format!("{prefix}-{}.wav", self.clip.media())
     }
@@ -125,7 +140,7 @@ impl Asset {
             self.name(),
             rizz_media::to_hex(&blake3::hash(&[])),
             self.channels(),
-            RATE,
+            self.rate(),
             self.frames(&doc)?,
         )
         .map_err(message)?;
@@ -141,10 +156,10 @@ impl Asset {
         let frames = self.frames(doc)? as usize;
         let path = dir.join(self.name());
         let mut file = File::create_new(&path).map_err(message)?;
-        if self.source == Source::LiveMidi {
+        if let Source::LiveMidi(rate) = self.source {
             // The direct slot owns playback. Do not bake the pattern's synth
             // fallback (or a snapshot of the Forge sound) into the WAV.
-            let mut wav = crate::wav::Wav::new(&mut file, RATE, false).map_err(message)?;
+            let mut wav = crate::wav::Wav::new(&mut file, rate, false).map_err(message)?;
             let silence = [0.; 1024];
             for start in (0..frames).step_by(silence.len()) {
                 let block = &silence[..(frames - start).min(silence.len())];
@@ -208,7 +223,7 @@ impl Asset {
             path.to_str().ok_or("Expected a UTF-8 path")?,
             hash,
             self.channels(),
-            RATE,
+            self.rate(),
             frames as u64,
         )
         .map_err(message)?

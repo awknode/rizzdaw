@@ -135,14 +135,22 @@ fn definitions() -> Vec<Value> {
                     "properties":{"version":{"const":1},"set":{"type":"object"},"route":{"type":"array","maxItems":16},"preset":{"type":"string"}}}}),
             json!({"op":"live_forge","name":"Bass","preset":"Deep Diction"}),
         ),
-        action(
-            "Add an empty MIDI pattern to an enabled live Forge track at a one-based project bar. Gaps and adjacent clips are allowed; overlaps are rejected. Choose a unique non-UUID name on this track. Pass it as clip to notes or compose; note ticks start at zero within the clip. Apply generates a silent backing WAV within the recipe audio budget.",
-            &["track", "name", "at_bar", "bars"],
-            json!({"track":track,"name":name,
-                "at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/rizz_core::time::TICKS_PER_BAR},
-                "bars":{"type":"integer","minimum":1,"maximum":rizz_engine::music::MAX_PATTERN_BARS}}),
-            json!({"op":"midi_clip","track":"Bass","name":"Chorus","at_bar":9,"bars":8}),
-        ),
+        {
+            let mut spec = action(
+                "Add a MIDI section to an enabled live Forge track at a one-based project bar. Use bars for an empty pattern OR replace bars with copy_from for an independent copy of an existing clip on this track. Gaps and adjacent clips are allowed; overlaps are rejected. Choose a unique non-UUID name for later notes or compose edits. Apply generates a fresh silent WAV within the recipe audio budget.",
+                &["track", "name", "at_bar", "bars"],
+                json!({"track":track,"name":name,"copy_from":clip,
+                    "at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/rizz_core::time::TICKS_PER_BAR},
+                    "bars":{"type":"integer","minimum":1,"maximum":rizz_engine::music::MAX_PATTERN_BARS}}),
+                json!({"op":"midi_clip","track":"Bass","name":"Chorus","at_bar":9,"bars":8}),
+            );
+            // Keep the original empty-clip signature for existing readers.
+            spec["copy_form"] = json!({
+                "required":["track","name","at_bar","copy_from"],"forbidden":["bars"],
+                "example":{"op":"midi_clip","track":"Bass","name":"Reprise","at_bar":9,"copy_from":"Bass"}
+            });
+            spec
+        },
         action(
             "Convert an editable synth track to Forge or edit a supported saved score. Direct Forge MIDI tracks keep their editable clips without a print. Plan validates the score without saving; apply writes one print per compatibility track, up to 64 MiB beside the new project.",
             &["track"],
@@ -404,7 +412,15 @@ pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
             }
         }
     }
-    let required = spec["required"].as_array().ok_or("invalid catalog")?;
+    let form = if op == "midi_clip" && fields.contains_key("copy_from") {
+        if fields.contains_key("bars") {
+            return Err("midi_clip: omit bars when using copy_from".into());
+        }
+        &spec["copy_form"]
+    } else {
+        spec
+    };
+    let required = form["required"].as_array().ok_or("invalid catalog")?;
     for key in required {
         if !fields.contains_key(key.as_str().ok_or("invalid field")?) {
             return Err(format!("{op}: missing field {key}"));
