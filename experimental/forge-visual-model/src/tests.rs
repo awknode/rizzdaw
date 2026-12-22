@@ -976,3 +976,106 @@ fn fw7_fixture_preserves_filter_response_curves_and_boundaries() {
     assert_eq!(witness["largeImpulsePeakDb"], 38.17418506227615);
     assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 6);
 }
+
+#[test]
+fn fw8_fixture_preserves_lfo_display_vectors_and_stochastic_boundary() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw8-lfo-display-vectors.json"))
+            .expect("valid FW8 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["pointsPerCurve"], 128);
+    assert_eq!(fixture["canonicalOracle"]["sampleBitsMismatched"], 0);
+    assert_eq!(fixture["curves"].as_array().unwrap().len(), 11);
+    assert_eq!(fixture["discontinuities"].as_array().unwrap().len(), 6);
+    assert_eq!(fixture["shapeOrder"].as_array().unwrap().len(), 9);
+    assert_eq!(
+        fixture["deterministicCurveShapes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+    assert_eq!(fixture["stochasticShapes"].as_array().unwrap().len(), 2);
+
+    let curve = |id: &str| {
+        fixture["curves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|curve| curve["id"] == id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+    };
+    assert_eq!(curve("shape-sine")["samples"][0], 0.0);
+    assert_eq!(curve("shape-sine")["samples"][32], 1.0);
+    assert_eq!(curve("shape-triangle")["samples"][0], -1.0);
+    assert_eq!(curve("shape-triangle")["samples"][64], 1.0);
+    assert_eq!(curve("shape-saw-up")["samples"][0], -1.0);
+    assert_eq!(curve("shape-saw-down")["samples"][0], 1.0);
+    assert_eq!(curve("shape-square")["samples"][0], 1.0);
+    assert_eq!(curve("shape-square")["samples"][64], -1.0);
+    assert_eq!(curve("shape-sine-unipolar")["samples"][0], 0.5);
+    assert_eq!(curve("shape-sine-unipolar")["samples"][32], 1.0);
+
+    let probe = |id: &str| {
+        fixture["discontinuities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|probe| probe["id"] == id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+    };
+    assert_eq!(probe("saw-up-cycle-edge")["atValue"], -1.0);
+    assert_eq!(probe("saw-down-cycle-edge")["atValue"], 1.0);
+    assert_eq!(probe("square-half-edge")["atValue"], -1.0);
+    assert_eq!(probe("pulse-width-025-edge")["atValue"], -1.0);
+    assert_eq!(probe("steps-custom-step0-to-step1")["atValue"], -0.25);
+
+    let phases = fixture["phaseVectors"].as_array().unwrap();
+    assert_eq!(phases[1]["tick0Value"], 1.0);
+    assert_eq!(phases[2]["tick0Value"], 1.2246468525851679e-16);
+    assert_eq!(phases[4]["tick0Value"], 0.0);
+    assert_eq!(phases[5]["tick0Value"], 0.0);
+    assert_eq!(phases[6]["tick0Value"], 0.0);
+    let origins = fixture["originVectors"].as_array().unwrap();
+    assert_eq!(origins[0]["anchorTick"], 0.0);
+    assert_eq!(origins[1]["anchorTick"], 960.0);
+    assert_eq!(origins[2]["anchorTick"], 1920.0);
+    assert!(origins.iter().all(|row| row["anchorPlus240Value"] == 1.0));
+    assert_eq!(fixture["patternPhaseVector"]["fraction025Value"], 1.0);
+    assert_eq!(fixture["patternPhaseVector"]["fraction075Value"], -1.0);
+
+    let divisions = fixture["divisionRows"].as_array().unwrap();
+    assert_eq!(divisions.len(), 22);
+    assert_eq!(divisions[0]["periodTicksAt120Bpm"], 1920.0);
+    assert_eq!(divisions[12]["wire"], "1/8T");
+    assert_eq!(divisions[12]["periodTicks"], 320);
+    assert_eq!(divisions[12]["framesAt120Bpm48k"], 8000);
+    let tempo = fixture["tempoVectors"].as_array().unwrap();
+    assert_eq!(tempo[0]["free1HzPeriodTicks"], 960.0);
+    assert_eq!(tempo[1]["free1HzPeriodTicks"], 1920.0);
+    assert_eq!(tempo[2]["free1HzPeriodTicks"], 3840.0);
+    assert!(tempo.iter().all(|row| row["syncedSquareAtTick480"] == -1.0));
+    assert_eq!(tempo[1]["free1HzSineAtTick480"], 1.0);
+    assert_eq!(tempo[2]["free1HzSineAtTick480"], 0.7071067690849304);
+
+    let frames = fixture["frameEdgeVectors"].as_array().unwrap();
+    assert_eq!(frames[0]["value"], 1.0);
+    assert_eq!(frames[1]["value"], -1.0);
+    assert_eq!(frames[2]["value"], -1.0);
+    assert_eq!(frames[3]["value"], 1.0);
+    let gate = fixture["gateVectors"].as_array().unwrap();
+    assert_eq!(gate[2]["depth"], 0.25);
+    assert_eq!(gate[2]["output"], 0.25);
+    assert_eq!(gate[4]["depth"], 1.0);
+    assert_eq!(gate[4]["output"], 1.0);
+
+    let stochastic = fixture["stochastic"].as_array().unwrap();
+    assert_eq!(stochastic.len(), 2);
+    assert_eq!(stochastic[0]["shape"], "hold");
+    assert_eq!(stochastic[0]["cycleStartValues"][0], 0.6966078281402588);
+    assert_eq!(stochastic[0]["midCycleValue"], 0.6966078281402588);
+    assert_eq!(stochastic[1]["shape"], "smooth-random");
+    assert_eq!(stochastic[1]["cycleStartValues"][0], 0.888155460357666);
+    assert_eq!(stochastic[1]["midCycleValue"], 0.023862004280090332);
+    assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
+}
