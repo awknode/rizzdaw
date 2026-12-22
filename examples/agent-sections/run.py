@@ -90,8 +90,15 @@ def verify(song):
     lanes = {lane["target"]: lane["points"] for lane in bank["lanes"]}
     for key, curve in CURVES.items():
         check(lanes["forge." + key] == [dict(tick=t, value=v, shape="linear") for t, v in curve], key)
+    # A solitary post-fader send may round-trip through the legacy wire form.
+    mix = lead["mix"]
+    if "sends" in mix:
+        sends = mix["sends"]
+    else:
+        check(mix["version"] == 1, "Unknown send representation")
+        sends = [dict(target=mix["send"], db=mix["send_db"], tap="PostFader")]
     check(room["mix"]["role"] == "Return" and room["devices"][0]["type"] == "builtin.reverb"
-          and lead["mix"]["sends"] == [dict(target=room["id"], db=-14, tap="PostFader")], "Cove send")
+          and sends == [dict(target=room["id"], db=-14, tap="PostFader")], "Cove send")
 
 
 def check_render(path):
