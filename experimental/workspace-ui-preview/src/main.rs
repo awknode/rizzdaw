@@ -38,6 +38,7 @@ use workspace_ui::surface_picker::{Destination, SurfaceEntry, SurfacePickerHost,
 use workspace_ui::preset_switcher::{PresetEntry, PresetIntent, PresetKind, PresetSwitcherHost, PresetSwitcherModel, PresetSwitcherUi};
 use workspace_ui::automation_list::{AutomationLane, AutomationListHost, AutomationListIntent, AutomationListModel, AutomationListUi};
 use workspace_ui::arp_lane::{ArpLaneHost, ArpLaneIntent, ArpLaneModel, ArpLaneUi, ArpStep};
+use workspace_ui::create_track::{CreateTrackHost, CreateTrackIntent, CreateTrackModel, CreateTrackUi, TrackKind};
 use workspace_ui::progress_list::{JobState, ProgressJob, ProgressListHost, ProgressListIntent, ProgressListModel, ProgressListUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
@@ -81,6 +82,8 @@ pub struct Preview {
     automation_lists: Vec<AutomationListModel>,
     arp_lane_ui: ArpLaneUi,
     arp_lanes: Vec<ArpLaneModel>,
+    create_track_ui: CreateTrackUi,
+    create_tracks: Vec<CreateTrackModel>,
     progress_list_ui: ProgressListUi,
     progress_lists: Vec<ProgressListModel>,
     /// Every emitted intent, newest last — visible proof of the typed
@@ -313,6 +316,16 @@ impl Default for Preview {
                     ],
                     revision: 1,
                 }
+            }],
+            create_track_ui: CreateTrackUi::default(),
+            create_tracks: vec![CreateTrackModel {
+                key: "ct".to_owned(),
+                kinds: vec![
+                    TrackKind { kind: "forge".into(), label: "Forge Instrument".into(), unavailable_reason: None },
+                    TrackKind { kind: "strings".into(), label: "Plucked Strings".into(), unavailable_reason: None },
+                    TrackKind { kind: "drumrack".into(), label: "Drum Rack".into(), unavailable_reason: Some("no kit loaded".into()) },
+                ],
+                revision: 1,
             }],
             arp_lane_ui: ArpLaneUi::default(),
             arp_lanes: vec![ArpLaneModel {
@@ -639,6 +652,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::preset_switcher::view::<Preview>(s, _cx, t, &s.preset_switchers[0]));
     root = root.child(workspace_ui::automation_list::view::<Preview>(s, _cx, t, &s.automation_lists[0]));
     root = root.child(workspace_ui::arp_lane::view::<Preview>(s, _cx, t, &s.arp_lanes[0]));
+    root = root.child(workspace_ui::create_track::view::<Preview>(s, _cx, t, &s.create_tracks[0], "wui-ct-ct-trigger"));
     root = root.child(workspace_ui::progress_list::view::<Preview>(s, _cx, t, &s.progress_lists[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
@@ -1206,5 +1220,21 @@ impl ProgressListHost for Preview {
     fn emit_progress_list(&mut self, intent: ProgressListIntent) {
         self.log.push(format!("{intent:?}"));
         self.progress_lists[0].revision += 1;
+    }
+}
+
+impl CreateTrackHost for Preview {
+    fn create_track_ui(&self) -> &CreateTrackUi {
+        &self.create_track_ui
+    }
+    fn create_track_ui_mut(&mut self) -> &mut CreateTrackUi {
+        &mut self.create_track_ui
+    }
+    fn create_track_model(&self, key: &str) -> Option<&CreateTrackModel> {
+        self.create_tracks.iter().find(|m| m.key == key)
+    }
+    fn emit_create_track(&mut self, intent: CreateTrackIntent) {
+        self.log.push(format!("{intent:?}"));
+        // Host truth: creation itself is Astra's; the harness records only.
     }
 }

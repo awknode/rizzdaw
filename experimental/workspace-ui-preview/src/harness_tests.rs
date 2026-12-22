@@ -4596,3 +4596,94 @@ fn uiwf_stale_drag_retirement_across_multiple_hosts() {
     assert!(dbg.contains("rack2"), "intent carries the exact instance key: {dbg}");
     assert!(!rt.state.log[logs_before..].iter().any(|l| l.contains("rack2") && l.contains("slot-eq")), "no cross-instance identity bleed");
 }
+
+// ---------------------------------------------------------------------
+// UIW35: create-track action strip.
+
+#[test]
+fn uiw35_open_click_choose_exact_kind() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-ct-ct-trigger");
+    rt.frame(0.016);
+    assert!(rt.state.create_track_ui.open, "trigger opens popover");
+    assert!(rt.find("wui-ct-ct-popover").is_some(), "popover mounts inline — no page switch");
+    // Single click chooses the exact kind.
+    rt.click("wui-ct-ct-kind-forge");
+    rt.frame(0.016);
+    let creates: Vec<_> = rt.state.log.iter().filter(|l| l.contains("CreateRequested")).collect();
+    assert_eq!(creates.len(), 1, "one typed intent: {creates:?}");
+    assert!(creates[0].contains("forge"), "exact kind key: {}", creates[0]);
+    assert!(creates[0].contains("gesture_id"), "stable gesture id");
+    assert!(!rt.state.create_track_ui.open, "choosing closes");
+}
+
+#[test]
+fn uiw35_keyboard_arrows_enter_escape_focus_return() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Open with Enter on the focused trigger.
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.create_track_ui.open, "Enter opens");
+    // Walk the list: arrows wrap; Enter confirms strings.
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-popover", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert_eq!(rt.state.create_track_ui.cursor, 1);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("CreateRequested") && l.contains("strings")), "Enter confirms exact kind: {:?}", rt.state.log);
+    // Reopen, Escape closes without emitting.
+    let before = rt.state.log.len();
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-popover", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(!rt.state.create_track_ui.open, "Escape closes");
+    assert!(!rt.state.log[before..].iter().any(|l| l.contains("CreateRequested")), "Escape emits nothing");
+}
+
+#[test]
+fn uiw35_unavailable_never_emits_through_any_path() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-ct-ct-trigger");
+    rt.frame(0.016);
+    // Unavailable kind visible with reason.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.contains("Drum Rack") && l.contains("unavailable") && l.contains("no kit loaded")), "honest reason: {:?}", labels.iter().filter(|l| l.contains("Drum")).collect::<Vec<_>>());
+    // Pointer click on it: nothing.
+    rt.click("wui-ct-ct-kind-drumrack");
+    rt.frame(0.016);
+    assert!(!rt.state.log.iter().any(|l| l.contains("CreateRequested")), "unavailable click inert");
+    // Keyboard cursor onto it + Enter: nothing.
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-popover", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert_eq!(rt.state.create_track_ui.cursor, 2, "unavailable stays focusable for discoverability");
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(!rt.state.log.iter().any(|l| l.contains("CreateRequested")), "unavailable Enter inert");
+}
+
+#[test]
+fn uiw35_no_model_writes() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let before = rt.state.create_tracks[0].clone();
+    rt.click("wui-ct-ct-trigger");
+    rt.frame(0.016);
+    rt.click("wui-ct-ct-kind-forge");
+    rt.frame(0.016);
+    assert_eq!(rt.state.create_tracks[0], before, "model never mutated — creation is the host's");
+}
