@@ -1,0 +1,679 @@
+//! Prepared monophonic source-mode adapter around Manifold's native granulator.
+//!
+//! The adapter owns note gating, root/pitch validation, deterministic generated
+//! source PCM and bounded planar processing. It does not copy the upstream
+//! grain DSP: all granulation is performed by `manifold_pack_spectral`'s
+//! `Granulator` at the exact pinned revision.
+
+use manifold_pack_spectral::granulator::{DEFAULTS, Granulator};
+use std::error::Error;
+use std::fmt;
+
+pub const MAX_EVENTS_PER_BLOCK: usize = 64;
+pub const ROOT_KEY_CONTROL: u32 = 11;
+pub const CONTROL_COUNT: usize = 12;
+pub const DEFAULT_SOURCE_SECONDS: f32 = 1.0;
+pub const MAX_SOURCE_SECONDS: f32 = 4.0;
+pub const DEFAULT_MEMORY_CEILING_BYTES: usize = 12 * 1024 * 1024;
+pub const ATTACK_SECONDS: f32 = 0.005;
+pub const RELEASE_SECONDS: f32 = 0.080;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ControlSpec {
+    pub id: u32,
+    pub key: &'static str,
+    pub name: &'static str,
+    pub minimum: f32,
+    pub maximum: f32,
+    pub default: f32,
+    pub discrete: bool,
+}
+
+pub const CONTROL_SPECS: [ControlSpec; CONTROL_COUNT] = [
+    ControlSpec {
+        id: 0,
+        key: "grainSize",
+        name: "Grain size",
+        minimum: 1.0,
+        maximum: 500.0,
+        default: 80.0,
+        discrete: false,
+    },
+    ControlSpec {
+        id: 1,
+        key: "density",
+        name: "Density",
+        minimum: 1.0,
+        maximum: 100.0,
+        default: 20.0,
+        discrete: false,
+    },
+    ControlSpec {
+        id: 2,
+        key: "position",
+        name: "Position",
+        minimum: 0.0,
+        maximum: 1.0,
+        default: 0.5,
+        discrete: false,
+    },
+    ControlSpec {
+        id: 3,
+        key: "pitch",
+        name: "Base pitch offset",
+        minimum: -24.0,
+        maximum: 24.0,
+        default: 0.0,
+        discrete: false,
+    },
+    ControlSpec {
+        id: 4,
+        key: "spray",
+        name: "Spray",
+        minimum: 0.0,
+        maximum: 1.0,
+        default: 0.2,
+        discrete: false,
+    },
+    ControlSpec {
+        id: 5,
+        key: "wetMix",
+        name: "Wet mix",
+        minimum: 0.0,
+        maximum: 1.0,
+        default: 1.0,
+        discrete: false,
+    },
+    ControlSpec {
+        id: 6,
+        key: "freeze",
+        name: "Freeze",
+        minimum: 0.0,
+        maximum: 1.0,
+        default: 0.0,
+        discrete: true,
+    },
+    ControlSpec {
+        id: 7,
+        key: "envelope",
+        name: "Grain envelope",
+        minimum: 0.0,
+        maximum: 4.0,
+        default: 0.0,
+        discrete: true,
+    },
+    ControlSpec {
+        id: 8,
+        key: "enabled",
+        name: "Granulator enable",
+        minimum: 0.0,
+        maximum: 1.0,
+        default: 1.0,
+        discrete: true,
+    },
+    ControlSpec {
+        id: 9,
+        key: "regionStart",
+        name: "Region start",
+        minimum: 0.0,
+        maximum: 1.0,
+        default: 0.0,
+        discrete: false,
+    },
+    ControlSpec {
+        id: 10,
+        key: "regionEnd",
+        name: "Region end",
+        minimum: 0.0,
+        maximum: 1.0,
+        default: 1.0,
+        discrete: false,
+    },
+    ControlSpec {
+        id: 11,
+        key: "rootKey",
+        name: "Root key",
+        minimum: 0.0,
+        maximum: 127.0,
+        default: 60.0,
+        discrete: true,
+    },
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GranularEvent {
+    /// Start or monophonically replace the single prepared voice. Velocity is
+    /// an adapter-level loudness scale; upstream has no velocity input.
+    NoteOn {
+        occurrence_id: u64,
+        pitch_midi: f32,
+        velocity: f32,
+    },
+    NoteOff {
+        occurrence_id: u64,
+    },
+    ControlChange {
+        control_id: u32,
+        value: f32,
+    },
+    Panic,
+    Reset,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimedEvent {
+    pub sample_offset: u32,
+    pub event: GranularEvent,
+}
+
+impl TimedEvent {
+    pub fn new(sample_offset: u32, event: GranularEvent) -> Self {
+        Self {
+            sample_offset,
+            event,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrepareConfig {
+    pub sample_rate: f32,
+    pub max_frames: usize,
+    pub source_seconds: f32,
+    pub memory_ceiling_bytes: usize,
+}
+
+impl PrepareConfig {
+    pub fn new(sample_rate: f32, max_frames: usize) -> Self {
+        Self {
+            sample_rate,
+            max_frames,
+            source_seconds: DEFAULT_SOURCE_SECONDS,
+            memory_ceiling_bytes: DEFAULT_MEMORY_CEILING_BYTES,
+        }
+    }
+
+    pub fn with_source_seconds(mut self, seconds: f32) -> Self {
+        self.source_seconds = seconds;
+        self
+    }
+
+    pub fn with_memory_ceiling_bytes(mut self, bytes: usize) -> Self {
+        self.memory_ceiling_bytes = bytes;
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryReport {
+    pub ring_frames: usize,
+    pub ring_bytes: usize,
+    pub stamp_bytes: usize,
+    pub source_frames: usize,
+    pub source_bytes: usize,
+    pub input_silence_bytes: usize,
+    pub total_bytes: usize,
+    pub ceiling_bytes: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PrepareError {
+    InvalidSampleRate,
+    InvalidMaxFrames,
+    InvalidSourceDuration,
+    MemoryCeilingExceeded { required: usize, ceiling: usize },
+    SourceRejected,
+}
+
+impl fmt::Display for PrepareError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl Error for PrepareError {}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ProcessError {
+    InvalidBlock,
+    TooManyEvents,
+    MisorderedEvents,
+    EventOutOfRange,
+    InvalidPitch,
+    PitchOutOfRange,
+    InvalidVelocity,
+    InvalidControl,
+    InvalidControlValue,
+    DuplicateOccurrence,
+    UnknownOccurrence,
+}
+
+impl fmt::Display for ProcessError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl Error for ProcessError {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GateStage {
+    Attack,
+    Sustain,
+    Release,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct VoiceState {
+    occurrence_id: u64,
+    pitch_midi: f32,
+    velocity: f32,
+    gain: f32,
+    stage: GateStage,
+}
+
+pub struct PreparedGranular {
+    kernel: Granulator,
+    sample_rate: f32,
+    max_frames: usize,
+    controls: [f32; CONTROL_COUNT],
+    voice: Option<VoiceState>,
+    input_left: Vec<f32>,
+    input_right: Vec<f32>,
+    memory: MemoryReport,
+}
+
+impl PreparedGranular {
+    pub fn prepare(config: PrepareConfig) -> Result<Self, PrepareError> {
+        if !config.sample_rate.is_finite()
+            || config.sample_rate < 8_000.0
+            || config.sample_rate > 192_000.0
+        {
+            return Err(PrepareError::InvalidSampleRate);
+        }
+        if config.max_frames == 0 || config.max_frames > 8192 {
+            return Err(PrepareError::InvalidMaxFrames);
+        }
+        if !config.source_seconds.is_finite()
+            || config.source_seconds <= 0.0
+            || config.source_seconds > MAX_SOURCE_SECONDS
+        {
+            return Err(PrepareError::InvalidSourceDuration);
+        }
+        let memory = memory_report(config);
+        if memory.total_bytes > memory.ceiling_bytes {
+            return Err(PrepareError::MemoryCeilingExceeded {
+                required: memory.total_bytes,
+                ceiling: memory.ceiling_bytes,
+            });
+        }
+
+        let mut kernel = Granulator::new(config.sample_rate, config.max_frames, DEFAULTS);
+        let source = generated_stereo(config.sample_rate, memory.source_frames);
+        if !kernel.load_stereo(source, config.sample_rate) {
+            return Err(PrepareError::SourceRejected);
+        }
+        kernel.set_parameter(8, 0.0);
+        Ok(Self {
+            kernel,
+            sample_rate: config.sample_rate,
+            max_frames: config.max_frames,
+            controls: CONTROL_SPECS.map(|spec| spec.default),
+            voice: None,
+            input_left: vec![0.0; config.max_frames],
+            input_right: vec![0.0; config.max_frames],
+            memory,
+        })
+    }
+
+    pub fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+
+    pub fn max_frames(&self) -> usize {
+        self.max_frames
+    }
+
+    pub fn memory_report(&self) -> MemoryReport {
+        self.memory
+    }
+
+    pub fn control_value(&self, control_id: u32) -> Option<f32> {
+        self.controls.get(control_id as usize).copied()
+    }
+
+    pub fn control_specs() -> &'static [ControlSpec] {
+        &CONTROL_SPECS
+    }
+
+    pub fn active_occurrence(&self) -> Option<u64> {
+        self.voice.map(|voice| voice.occurrence_id)
+    }
+
+    pub fn set_control(&mut self, control_id: u32, value: f32) -> bool {
+        let mut controls = self.controls;
+        let Some(value) = validated_control(&mut controls, control_id, value) else {
+            return false;
+        };
+        if self.combined_pitch_valid(controls) {
+            self.controls = controls;
+            self.apply_control(control_id, value);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn process_planar(
+        &mut self,
+        events: &[TimedEvent],
+        mut output: [&mut [f32]; 2],
+    ) -> Result<(), ProcessError> {
+        let frames = output[0].len();
+        if frames == 0 || frames > self.max_frames || output[1].len() != frames {
+            return Err(ProcessError::InvalidBlock);
+        }
+        self.validate_events(events, frames)?;
+
+        let [out_l, out_r] = &mut output;
+        let mut position = 0usize;
+        let mut event_index = 0usize;
+        while event_index < events.len() && events[event_index].sample_offset == 0 {
+            self.apply_event(events[event_index].event);
+            event_index += 1;
+        }
+        while position < frames {
+            let end = if event_index < events.len() {
+                events[event_index].sample_offset as usize
+            } else {
+                frames
+            };
+            if end > position {
+                self.render_segment(position, end, out_l, out_r);
+                position = end;
+            }
+            while event_index < events.len()
+                && events[event_index].sample_offset as usize == position
+            {
+                self.apply_event(events[event_index].event);
+                event_index += 1;
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_events(&self, events: &[TimedEvent], frames: usize) -> Result<(), ProcessError> {
+        if events.len() > MAX_EVENTS_PER_BLOCK {
+            return Err(ProcessError::TooManyEvents);
+        }
+        let mut previous = None;
+        let mut controls = self.controls;
+        let mut voice = self.voice;
+        for timed in events {
+            if timed.sample_offset as usize >= frames {
+                return Err(ProcessError::EventOutOfRange);
+            }
+            if let Some(previous) = previous
+                && timed.sample_offset < previous
+            {
+                return Err(ProcessError::MisorderedEvents);
+            }
+            previous = Some(timed.sample_offset);
+            match timed.event {
+                GranularEvent::NoteOn {
+                    occurrence_id,
+                    pitch_midi,
+                    velocity,
+                } => {
+                    if voice.is_some_and(|active| active.occurrence_id == occurrence_id) {
+                        return Err(ProcessError::DuplicateOccurrence);
+                    }
+                    validate_note(controls, pitch_midi, velocity)?;
+                    voice = Some(VoiceState {
+                        occurrence_id,
+                        pitch_midi,
+                        velocity,
+                        gain: voice.map_or(0.0, |old| old.gain),
+                        stage: GateStage::Attack,
+                    });
+                }
+                GranularEvent::NoteOff { occurrence_id } => {
+                    let Some(active) = voice else {
+                        return Err(ProcessError::UnknownOccurrence);
+                    };
+                    if active.occurrence_id != occurrence_id {
+                        return Err(ProcessError::UnknownOccurrence);
+                    }
+                    voice = Some(VoiceState {
+                        stage: GateStage::Release,
+                        ..active
+                    });
+                }
+                GranularEvent::ControlChange { control_id, value } => {
+                    if CONTROL_SPECS.get(control_id as usize).is_none() {
+                        return Err(ProcessError::InvalidControl);
+                    }
+                    validated_control(&mut controls, control_id, value)
+                        .ok_or(ProcessError::InvalidControlValue)?;
+                    if !self.combined_pitch_valid_for(controls, voice) {
+                        return Err(ProcessError::PitchOutOfRange);
+                    }
+                }
+                GranularEvent::Panic | GranularEvent::Reset => {
+                    voice = None;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn combined_pitch_valid(&self, controls: [f32; CONTROL_COUNT]) -> bool {
+        self.combined_pitch_valid_for(controls, self.voice)
+    }
+
+    fn combined_pitch_valid_for(
+        &self,
+        controls: [f32; CONTROL_COUNT],
+        voice: Option<VoiceState>,
+    ) -> bool {
+        let Some(voice) = voice else {
+            return true;
+        };
+        combined_pitch(controls, voice.pitch_midi).is_some()
+    }
+
+    fn apply_event(&mut self, event: GranularEvent) {
+        match event {
+            GranularEvent::NoteOn {
+                occurrence_id,
+                pitch_midi,
+                velocity,
+            } => {
+                let gain = self.voice.map_or(0.0, |voice| voice.gain);
+                self.voice = Some(VoiceState {
+                    occurrence_id,
+                    pitch_midi,
+                    velocity,
+                    gain,
+                    stage: if gain >= 1.0 {
+                        GateStage::Sustain
+                    } else {
+                        GateStage::Attack
+                    },
+                });
+                self.update_kernel_pitch();
+                self.sync_kernel_enable();
+            }
+            GranularEvent::NoteOff { .. } => {
+                if let Some(voice) = self.voice.as_mut() {
+                    voice.stage = GateStage::Release;
+                }
+            }
+            GranularEvent::ControlChange { control_id, value } => {
+                if let Some(value) = validated_control(&mut self.controls, control_id, value) {
+                    self.apply_control(control_id, value);
+                }
+            }
+            GranularEvent::Panic => {
+                self.voice = None;
+                self.kernel.set_parameter(8, 0.0);
+            }
+            GranularEvent::Reset => {
+                self.voice = None;
+                self.kernel.reset();
+                self.kernel.set_parameter(8, 0.0);
+                self.update_kernel_pitch();
+            }
+        }
+    }
+
+    fn apply_control(&mut self, control_id: u32, value: f32) {
+        match control_id {
+            0..=10 if control_id != 3 && control_id != 8 => {
+                self.kernel.set_parameter(control_id, value);
+            }
+            3 => self.update_kernel_pitch(),
+            8 => self.sync_kernel_enable(),
+            ROOT_KEY_CONTROL => self.update_kernel_pitch(),
+            _ => {}
+        }
+    }
+
+    fn update_kernel_pitch(&mut self) {
+        let pitch = self
+            .voice
+            .and_then(|voice| combined_pitch(self.controls, voice.pitch_midi))
+            .unwrap_or(self.controls[3]);
+        self.kernel.set_parameter(3, pitch);
+    }
+
+    fn sync_kernel_enable(&mut self) {
+        let enabled = self.controls[8] >= 0.5 && self.voice.is_some();
+        self.kernel
+            .set_parameter(8, if enabled { 1.0 } else { 0.0 });
+    }
+
+    fn render_segment(&mut self, start: usize, end: usize, out_l: &mut [f32], out_r: &mut [f32]) {
+        self.kernel.process_planar(
+            [&self.input_left[start..end], &self.input_right[start..end]],
+            [&mut out_l[start..end], &mut out_r[start..end]],
+        );
+        let attack_step = 1.0 / (ATTACK_SECONDS * self.sample_rate).max(1.0);
+        let release_step = 1.0 / (RELEASE_SECONDS * self.sample_rate).max(1.0);
+        for index in start..end {
+            let mut scale = 0.0;
+            if let Some(mut voice) = self.voice {
+                match voice.stage {
+                    GateStage::Attack => {
+                        voice.gain += attack_step;
+                        if voice.gain >= 1.0 {
+                            voice.gain = 1.0;
+                            voice.stage = GateStage::Sustain;
+                        }
+                    }
+                    GateStage::Sustain => {}
+                    GateStage::Release => {
+                        voice.gain -= release_step;
+                        if voice.gain <= 0.0 {
+                            voice.gain = 0.0;
+                        }
+                    }
+                }
+                scale = voice.gain * voice.velocity;
+                let finished = voice.stage == GateStage::Release && voice.gain == 0.0;
+                if finished {
+                    self.voice = None;
+                    self.sync_kernel_enable();
+                } else {
+                    self.voice = Some(voice);
+                }
+            }
+            out_l[index] *= scale;
+            out_r[index] *= scale;
+        }
+    }
+}
+
+fn validate_note(
+    controls: [f32; CONTROL_COUNT],
+    pitch_midi: f32,
+    velocity: f32,
+) -> Result<(), ProcessError> {
+    if !pitch_midi.is_finite() || !(0.0..=127.0).contains(&pitch_midi) {
+        return Err(ProcessError::InvalidPitch);
+    }
+    if !velocity.is_finite() || !(0.0..=1.0).contains(&velocity) {
+        return Err(ProcessError::InvalidVelocity);
+    }
+    if combined_pitch(controls, pitch_midi).is_none() {
+        return Err(ProcessError::PitchOutOfRange);
+    }
+    Ok(())
+}
+
+fn combined_pitch(controls: [f32; CONTROL_COUNT], pitch_midi: f32) -> Option<f32> {
+    let combined = controls[3] + pitch_midi - controls[ROOT_KEY_CONTROL as usize];
+    if combined.is_finite() && (-24.0..=24.0).contains(&combined) {
+        Some(combined)
+    } else {
+        None
+    }
+}
+
+fn validated_control(
+    controls: &mut [f32; CONTROL_COUNT],
+    control_id: u32,
+    value: f32,
+) -> Option<f32> {
+    let spec = CONTROL_SPECS.get(control_id as usize)?;
+    if !value.is_finite() || value < spec.minimum || value > spec.maximum {
+        return None;
+    }
+    let value = if spec.discrete { value.round() } else { value };
+    controls[control_id as usize] = value;
+    Some(value)
+}
+
+fn memory_report(config: PrepareConfig) -> MemoryReport {
+    let ring_frames =
+        ((config.sample_rate * 4.0) as usize + config.max_frames.max(16)).next_power_of_two();
+    let ring_bytes = ring_frames * 2 * std::mem::size_of::<f32>();
+    let stamp_bytes = ring_frames * std::mem::size_of::<u64>();
+    let source_frames = (config.sample_rate * config.source_seconds).round() as usize;
+    let source_bytes = source_frames * 2 * std::mem::size_of::<f32>();
+    let input_silence_bytes = config.max_frames * 2 * std::mem::size_of::<f32>();
+    let total_bytes = ring_bytes + stamp_bytes + source_bytes + input_silence_bytes;
+    MemoryReport {
+        ring_frames,
+        ring_bytes,
+        stamp_bytes,
+        source_frames,
+        source_bytes,
+        input_silence_bytes,
+        total_bytes,
+        ceiling_bytes: config.memory_ceiling_bytes,
+    }
+}
+
+fn generated_stereo(sample_rate: f32, frames: usize) -> Vec<f32> {
+    let seconds = frames as f32 / sample_rate;
+    let cycles = (261.625_58 * seconds).round().max(1.0);
+    let fundamental = cycles / seconds;
+    let mut stereo = vec![0.0; frames * 2];
+    for frame in 0..frames {
+        let t = frame as f32 / sample_rate;
+        let phase = std::f32::consts::TAU * fundamental * t;
+        let left = (phase.sin() * 0.52
+            + (phase * 2.0 + 0.31).sin() * 0.27
+            + (phase * 3.0 + 0.73).sin() * 0.15)
+            * 0.42;
+        let right = ((phase + 0.19).sin() * 0.50
+            + (phase * 2.0 - 0.41).sin() * 0.24
+            + (phase * 4.0 + 0.11).sin() * 0.14)
+            * 0.42;
+        stereo[frame * 2] = left;
+        stereo[frame * 2 + 1] = right;
+    }
+    stereo
+}
+
+#[cfg(test)]
+mod tests;

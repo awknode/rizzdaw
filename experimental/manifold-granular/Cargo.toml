@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "rizz-manifold-granular"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Prepared monophonic native source-mode adapter around the public Manifold granulator kernel"
+
+[dependencies]
+manifold-pack-spectral = { git = "https://github.com/ShamanicArts/manifold.git", rev = "cc42fb663b94811eea403b369a63cc8c53659d03", default-features = false }
+
+[dev-dependencies]
+blake3 = "=1.8.9"
+
+[profile.release]
+opt-level = 3
