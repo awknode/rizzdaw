@@ -2365,7 +2365,7 @@ impl EditorView {
     }
 
     fn on_ui_thread(&self) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", not(test)))]
         if !NativeWindow::runtime_available() {
             return false;
         }
