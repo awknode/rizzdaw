@@ -49,6 +49,163 @@ fn success(path: &Path, plugins: Vec<PluginDescriptor>) -> CacheEntry {
 }
 
 #[test]
+fn keyed_clap_requires_current_production_probe_and_explicit_opt_in() {
+    let Some(root) = env::var_os("RIZZ_KEY_CACHE_TEST_ROOT") else {
+        let root = env::temp_dir().join(format!("rizz-key-cache-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        for (key, main) in [
+            (Some("1"), None),
+            (None, None),
+            (Some("true"), None),
+            (Some("1"), Some("0")),
+            (Some("1"), Some("1")),
+            (Some("1"), Some("true")),
+        ] {
+            let mut child = Command::new(env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "keyed_clap_requires_current_production_probe_and_explicit_opt_in",
+                ])
+                .env("RIZZ_KEY_CACHE_TEST_ROOT", &root)
+                .env_remove("RIZZ_CLAP_KEY")
+                .env_remove("RIZZ_MAIN_ONLY");
+            if let Some(value) = key {
+                child.env("RIZZ_CLAP_KEY", value);
+            }
+            if let Some(value) = main {
+                child.env("RIZZ_MAIN_ONLY", value);
+            }
+            assert!(child.status().unwrap().success());
+        }
+        fs::remove_dir_all(root).unwrap();
+        return;
+    };
+    let root = Path::new(&root);
+    let path = root.join("effect.clap");
+    let vst = root.join("other.vst3");
+    fs::write(&path, b"metadata only").unwrap();
+    fs::write(&vst, b"metadata only").unwrap();
+    let allowed =
+        env::var("RIZZ_CLAP_KEY").as_deref() == Ok("1") && env::var_os("RIZZ_MAIN_ONLY").is_none();
+    let mut d = descriptor(&path, "org.example.compressor");
+    d.features.push("rizz:clap-key".into());
+    for width in [1, 2] {
+        d.audio_ports.as_mut().unwrap().inputs = vec![2, width];
+        let entry = success(&path, vec![d.clone()]);
+        let mut unstamped = ScanCache::new();
+        unstamped.entries.push(entry.clone());
+        assert!(unstamped.plugins().next().is_none());
+        let mut cache = ScanCache::new();
+        cache.upsert(entry.clone());
+        assert_eq!(cache.plugins().next().unwrap().is_supported(), allowed);
+        for generation in [None, Some(3), Some(4), Some(5), Some(6)] {
+            let mut json = serde_json::json!({"format_version": 2, "entries": [entry]});
+            if let Some(generation) = generation {
+                json["probe_generations"][path.to_str().unwrap()] = generation.into();
+            }
+            let cache = ScanCache::from_json(&json.to_string(), &path).unwrap();
+            let projected = cache.plugins().next().unwrap();
+            let current = allowed && generation == Some(5);
+            assert_eq!(projected.is_supported(), current);
+            assert!(!projected.is_supported_phase1());
+            assert_eq!(
+                layout_status(projected) == LayoutStatus::FullyRouted,
+                current
+            );
+            assert_eq!(cache.needs_probe(&entry.key), !current);
+            if current {
+                assert_eq!(projected, &d);
+                let mut legacy = json.clone();
+                legacy["format_version"] = 1.into();
+                let legacy = ScanCache::from_json(&legacy.to_string(), &path).unwrap();
+                assert!(!legacy.plugins().next().unwrap().is_supported());
+                assert!(legacy.needs_probe(&entry.key));
+            } else {
+                assert!(projected.audio_ports.is_none());
+                assert!(!projected.features.iter().any(|tag| tag == "rizz:clap-key"));
+            }
+        }
+    }
+    if !allowed {
+        return;
+    }
+    // An older production scanner had to reject even a valid mono key.
+    // Revisit that verdict once, without repeatedly retrying a genuine denial.
+    let mut denied = descriptor(&path, "org.example.extra");
+    denied.audio_ports = Some(AudioPortLayout::default());
+    denied
+        .features
+        .push("rizz:unsupported:CLAP layout: Extra(Input, 1)".into());
+    let old = success(&path, vec![denied]);
+    let mut json = serde_json::json!({"format_version": 2, "entries": [old]});
+    json["probe_generations"][path.to_str().unwrap()] = 5.into();
+    let mut cache = ScanCache::from_json(&json.to_string(), &path).unwrap();
+    assert!(cache.needs_probe(&old.key));
+    cache.upsert(old.clone());
+    let warm = ScanCache::from_json(&serde_json::to_string(&cache).unwrap(), &path).unwrap();
+    assert!(!warm.needs_probe(&old.key));
+    assert!(!warm.plugins().next().unwrap().is_supported());
+
+    let rejected = |bad: PluginDescriptor| {
+        let entry = success(&bad.path, vec![bad.clone()]);
+        let mut cache = ScanCache::new();
+        cache.upsert(entry.clone());
+        let projected = cache.plugins().next().unwrap();
+        assert!(!projected.is_supported(), "{bad:?}");
+        assert!(projected.audio_ports.is_none());
+        assert!(cache.needs_probe(&entry.key));
+    };
+    for tag in [
+        "rizz:main-only",
+        "rizz:clap-key",
+        "rizz:unsupported:bad",
+        "rizz:probe-failed:bad",
+        "instrument",
+    ] {
+        let mut bad = d.clone();
+        bad.features.push(tag.into());
+        rejected(bad);
+    }
+    for tag in [
+        "RIZZ:CLAP-KEY",
+        "rizz:clap-key:2",
+        "rizz:clap-key ",
+        "no-tag",
+    ] {
+        let mut bad = d.clone();
+        bad.features[1] = tag.into();
+        rejected(bad);
+    }
+    for inputs in [vec![2], vec![2, 0], vec![2, 3], vec![2, 1, 1], vec![1, 2]] {
+        let mut bad = d.clone();
+        bad.audio_ports.as_mut().unwrap().inputs = inputs;
+        rejected(bad);
+    }
+    let mut bad = d.clone();
+    bad.audio_ports.as_mut().unwrap().outputs.push(2);
+    rejected(bad);
+    let mut bad = d.clone();
+    bad.features.remove(0);
+    rejected(bad);
+    let mut bad = d.clone();
+    bad.id.clear();
+    rejected(bad);
+    d.is_instrument = true;
+    rejected(d);
+    let mut other = descriptor(&vst, "vst3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    other.audio_ports.as_mut().unwrap().inputs.push(1);
+    let entry = success(&vst, vec![other.clone()]);
+    let mut json = serde_json::json!({"format_version": 2, "entries": [entry]});
+    json["probe_generations"][vst.to_str().unwrap()] = 5.into();
+    let cache = ScanCache::from_json(&json.to_string(), &vst).unwrap();
+    assert!(!cache.needs_probe(&entry.key));
+    assert_eq!(cache.plugins().next(), Some(&other));
+    other.features.push("rizz:clap-key".into());
+    rejected(other);
+}
+
+#[test]
 fn legacy_success_including_stereo_is_revisited_once_but_current_and_quarantine_are_skipped() {
     let root = env::temp_dir().join(format!("rizz-legacy-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();

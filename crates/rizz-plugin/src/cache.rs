@@ -19,7 +19,7 @@
 //!       "status": { "kind": "failed", "reason": "crashed (exit code 0x00000003)", "retry": false } } ] }
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -63,6 +63,49 @@ pub const CACHE_FORMAT_VERSION: u32 = 2;
 const STRICT: u32 = 3;
 const MAIN_ONLY: u32 = 4;
 const PRODUCTION: u32 = 5;
+const CLAP_KEY: &str = "rizz:clap-key";
+
+// Match rizz-plugin-clap's inactive probe. Keep generation 5 for both
+// adapters: the CLAP opt-in does not change VST3 bus negotiation.
+fn clap_keys_enabled() -> bool {
+    std::env::var_os("RIZZ_MAIN_ONLY").is_none()
+        && std::env::var_os("RIZZ_CLAP_KEY").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+fn key_claim(tag: &str) -> bool {
+    tag.trim_start()
+        .get(..CLAP_KEY.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(CLAP_KEY))
+}
+
+// The native scanner strips plugin-provided rizz: features and appends
+// exactly one key tag. Counts alone are not a type or role check.
+fn valid_key(d: &PluginDescriptor) -> bool {
+    d.is_effect
+        && !d.is_instrument
+        && !d.id.is_empty()
+        && !d.id.chars().any(|c| c.is_whitespace() || c.is_control())
+        && has_extension(&d.path, "clap")
+        && descriptor_matches(&d.path, d)
+        && d.features.iter().any(|f| f == "audio-effect")
+        && !d
+            .features
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case("instrument"))
+        && d.features
+            .iter()
+            .filter(|f| {
+                f.trim_start()
+                    .get(..5)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("rizz:"))
+            })
+            .map(String::as_str)
+            .eq([CLAP_KEY])
+        && d.audio_ports
+            .as_ref()
+            .is_some_and(|p| matches!(p.inputs.as_slice(), [2, 1 | 2]) && p.outputs == [2])
+}
+
 pub(crate) fn probe_policy() -> u32 {
     match std::env::var("RIZZ_MAIN_ONLY").as_deref() {
         Ok("1") => MAIN_ONLY,
@@ -99,6 +142,13 @@ pub fn layout_status(d: &PluginDescriptor) -> LayoutStatus<'_> {
     let Some(ports) = &d.audio_ports else {
         return LayoutStatus::ProbeFailed("No layout result");
     };
+    if d.features.iter().any(|tag| key_claim(tag)) {
+        return if clap_keys_enabled() && valid_key(d) {
+            LayoutStatus::FullyRouted
+        } else {
+            LayoutStatus::Unsupported("Invalid or disabled CLAP auxiliary input")
+        };
+    }
     // Released VST3 descriptors record physical buses. The experimental
     // adapters instead project stereo mains and tag the hidden auxiliaries.
     if d.id.starts_with("vst3:") && d.is_supported() {
@@ -224,6 +274,15 @@ pub struct CacheEntry {
 }
 
 impl CacheEntry {
+    // Generation 5 predates the opt-in. A strict probe would have rejected
+    // the second input before recording its width or native port type.
+    fn rejected_clap_key(&self) -> bool {
+        has_extension(&self.key.path, "clap")
+            && matches!(&self.status, EntryStatus::Ok { plugins } if plugins.iter().any(|d|
+                d.is_effect && !d.is_instrument && d.features.iter().any(|f|
+                    f == "rizz:unsupported:CLAP layout: Extra(Input, 1)")))
+    }
+
     fn validate(&mut self) {
         if let EntryStatus::Ok { plugins } = &self.status
             && !plugins
@@ -265,7 +324,12 @@ impl CacheEntry {
             // Even an apparently stereo VST3 layout can be the result of a
             // policy-specific negotiation. Released v2 caches lack generation
             // metadata and are valid only under the CR-006 default.
-            let incompatible = if d.id.starts_with("vst3:") {
+            let incompatible = if d.features.iter().any(|tag| key_claim(tag)) {
+                generation != Some(PRODUCTION)
+                    || policy != PRODUCTION
+                    || !clap_keys_enabled()
+                    || !valid_key(d)
+            } else if d.id.starts_with("vst3:") {
                 generation.unwrap_or(PRODUCTION) != policy && d.audio_ports.is_some()
             } else {
                 // Never grant physical CLAP extras via CR-006's VST3 gate.
@@ -279,7 +343,8 @@ impl CacheEntry {
                 })
             };
             if stale_tag || incompatible {
-                d.features.retain(|f| f != "rizz:main-only");
+                d.features
+                    .retain(|f| f != "rizz:main-only" && !key_claim(f));
                 d.features
                     .push("rizz:unsupported:Layout policy changed; rescan plugins".into());
                 d.audio_ports = None;
@@ -319,6 +384,9 @@ pub struct ScanCache {
     // Per successful module, not a global stamp: canceled scans and mixed
     // old/new caches must never promote entries which were not examined.
     probe_generations: BTreeMap<PathBuf, u32>,
+    // Only a warm-cache hint for negative results; never grants capability.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    clap_key_rejections: BTreeSet<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -327,21 +395,34 @@ struct CacheDocument {
     entries: Vec<CacheEntry>,
     #[serde(default)]
     probe_generations: BTreeMap<PathBuf, u32>,
+    #[serde(default)]
+    clap_key_rejections: BTreeSet<PathBuf>,
 }
 
 impl From<CacheDocument> for ScanCache {
     fn from(mut doc: CacheDocument) -> Self {
         let policy = probe_policy();
+        let mut clap_key_rejections = BTreeSet::new();
         for entry in &mut doc.entries {
-            let generation = doc.probe_generations.get(&entry.key.path).copied();
+            let generation = doc
+                .probe_generations
+                .get(&entry.key.path)
+                .copied()
+                .filter(|_| doc.format_version == CACHE_FORMAT_VERSION);
             if !entry.project(generation, policy) {
                 doc.probe_generations.remove(&entry.key.path);
+            } else if generation == Some(PRODUCTION)
+                && doc.clap_key_rejections.contains(&entry.key.path)
+                && entry.rejected_clap_key()
+            {
+                clap_key_rejections.insert(entry.key.path.clone());
             }
         }
         Self {
             format_version: doc.format_version,
             entries: doc.entries,
             probe_generations: doc.probe_generations,
+            clap_key_rejections,
         }
     }
 }
@@ -352,6 +433,7 @@ impl Default for ScanCache {
             format_version: CACHE_FORMAT_VERSION,
             entries: Vec::new(),
             probe_generations: BTreeMap::new(),
+            clap_key_rejections: BTreeSet::new(),
         }
     }
 }
@@ -527,7 +609,11 @@ impl ScanCache {
             // how a VST3 layout was negotiated. Refresh the entire module.
             EntryStatus::Ok { .. } => {
                 refresh_policy
-                    && self.probe_generations.get(&entry.key.path).copied() != Some(probe_policy())
+                    && (self.probe_generations.get(&entry.key.path).copied()
+                        != Some(probe_policy())
+                        || (entry.rejected_clap_key()
+                            && clap_keys_enabled()
+                            && !self.clap_key_rejections.contains(&entry.key.path)))
             }
         }
     }
@@ -536,6 +622,11 @@ impl ScanCache {
     pub fn upsert(&mut self, mut entry: CacheEntry) {
         let policy = probe_policy();
         let valid = entry.project(Some(policy), policy);
+        if valid && entry.rejected_clap_key() && clap_keys_enabled() {
+            self.clap_key_rejections.insert(entry.key.path.clone());
+        } else {
+            self.clap_key_rejections.remove(&entry.key.path);
+        }
         if valid {
             self.probe_generations
                 .insert(entry.key.path.clone(), policy);
@@ -549,6 +640,7 @@ impl ScanCache {
         {
             if e.key.path != entry.key.path {
                 self.probe_generations.remove(&e.key.path);
+                self.clap_key_rejections.remove(&e.key.path);
             }
             *e = entry;
         } else {
@@ -589,6 +681,7 @@ impl ScanCache {
             let keep = present.iter().any(|p| e.key.same_path(p));
             if !keep {
                 self.probe_generations.remove(&e.key.path);
+                self.clap_key_rejections.remove(&e.key.path);
             }
             keep
         });
@@ -596,9 +689,17 @@ impl ScanCache {
 
     /// All plugins from successful entries, in entry order.
     pub fn plugins(&self) -> impl Iterator<Item = &PluginDescriptor> {
-        self.entries.iter().flat_map(|e| match &e.status {
+        // `entries` is public. Never promote a manually inserted or modified
+        // key claim bypassing project(), including one without a probe stamp.
+        self.entries.iter().flat_map(move |e| match &e.status {
             EntryStatus::Ok { plugins }
-                if plugins.iter().all(|d| descriptor_matches(&e.key.path, d)) =>
+                if plugins.iter().all(|d| {
+                    descriptor_matches(&e.key.path, d)
+                        && (!d.features.iter().any(|tag| key_claim(tag))
+                            || (self.probe_generations.get(&e.key.path) == Some(&PRODUCTION)
+                                && clap_keys_enabled()
+                                && valid_key(d)))
+                }) =>
             {
                 plugins.as_slice()
             }
