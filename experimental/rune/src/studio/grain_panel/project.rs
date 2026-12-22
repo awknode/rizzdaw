@@ -165,6 +165,8 @@ fn decode(
         origin: Origin::Clip {
             selection,
             name: clip.name().chars().take(48).collect(),
+            #[cfg(feature = "manifold-experimental")]
+            texture: super::texture::Texture::default(),
             crop: History::new(Span {
                 start: region.start,
                 end: region.end,

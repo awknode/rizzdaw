@@ -1,3 +1,4 @@
+use super::super::texture::{self, Field};
 use super::*;
 use crate::workspace_ui::{Host, Intent};
 use std::fs;
@@ -58,6 +59,10 @@ fn mount(song: crate::Score) -> Result<Studio> {
 }
 
 fn print_fixture(root: &Path) -> Result<Studio> {
+    fixture_with(root, |_| 2048)
+}
+
+fn fixture_with(root: &Path, sample: impl Fn(i32) -> i16) -> Result<Studio> {
     let path = crate::Controller::create(&root.join("Song.rizz"))?;
     let mut song = crate::Score::load(&path, true)?;
     let source = root.join("Source.wav");
@@ -70,8 +75,8 @@ fn print_fixture(root: &Path) -> Result<Studio> {
             sample_format: hound::SampleFormat::Int,
         },
     )?;
-    for _ in 0..48_000 {
-        wav.write_sample(2048_i16)?;
+    for i in 0..48_000 {
+        wav.write_sample(sample(i))?;
     }
     wav.finalize()?;
     let track = song.doc().tracks()[0].id();
@@ -115,6 +120,186 @@ fn fresh_studio_tap_sounds_about_50_ms_into_the_gate() -> Result<()> {
         .context("Silent until key release")?;
     let ms = first as f64 * 1000. / rate;
     assert!((49.0..=51.0).contains(&ms), "First signal at {ms} ms");
+    Ok(())
+}
+
+fn adjust(s: &mut Studio, field: Field, value: f32) {
+    let revision = s.grain_panel.revision;
+    texture::set(s, revision, field, value);
+}
+
+fn fresh_tap(s: &mut Studio, pitch: u8) -> Result<Vec<f32>> {
+    let revision = s.grain_panel.revision;
+    start(s, revision, false)?;
+    let job = s
+        .grain_panel
+        .instrument
+        .job
+        .take()
+        .context("Missing keys job")?;
+    let Output::Prepared(mut voice) = job.handle.join().unwrap()? else {
+        anyhow::bail!("Expected a keys voice");
+    };
+    let frames = job.stamp.rate as usize / 5;
+    let (mut left, mut right) = (vec![0.; frames], vec![0.; frames]);
+    voice.note_on(pitch, VELOCITY);
+    voice.render(&mut left, &mut right);
+    Ok(left)
+}
+
+#[test]
+fn texture_worker_changes_onset_duration_and_pitch_in_keys_and_print() -> Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    // Positive throughout to isolate spawn timing, varying to expose pitch.
+    let mut s = fixture_with(folder.path(), |i| 1024 + (i % 64) as i16 * 32)?;
+    let rate = s.song.ctl.render_rate() as usize;
+    adjust(&mut s, Field::Density, 8.);
+    adjust(&mut s, Field::Size, 20.);
+    let unity = fresh_tap(&mut s, 60)?;
+    let first = unity
+        .iter()
+        .position(|x| x.abs() > 1e-6)
+        .context("No grain")?;
+    let last = unity.iter().rposition(|x| x.abs() > 1e-6).unwrap();
+    let ms = |i: usize| i as f64 * 1000. / rate as f64;
+    assert!((124.0..=126.0).contains(&ms(first)), "onset {}", ms(first));
+    assert!((144.0..=146.0).contains(&ms(last)), "end {}", ms(last));
+    adjust(&mut s, Field::Pitch, 24.);
+    let shifted = fresh_tap(&mut s, 60)?;
+    assert_ne!(unity, shifted);
+    assert_eq!(
+        shifted,
+        fresh_tap(&mut s, 72)?,
+        "+36 should saturate at +24 st"
+    );
+    let job = print_job(&mut s)?;
+    let Output::Printed(file, _) = job.handle.join().unwrap()? else {
+        anyhow::bail!("Expected a published print");
+    };
+    let mut wav = hound::WavReader::open(file.import_path()?)?;
+    let printed = wav
+        .samples::<f32>()
+        .step_by(2)
+        .take(shifted.len())
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    assert_eq!(printed, shifted, "fresh monitor and dry print diverged");
+    Ok(())
+}
+
+#[test]
+fn texture_edit_retires_monitor_and_invalidates_old_jobs_and_reset_callbacks() -> Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut s = print_fixture(folder.path())?;
+    let doc = s.song.doc().clone();
+    let revision = s.grain_panel.revision;
+    start(&mut s, revision, false)?;
+    let job = s.grain_panel.instrument.job.take().unwrap();
+    finish(&mut s, job)?;
+    play(&mut s, revision, 60)?;
+    assert!(s.grain_panel.instrument.gate.is_some());
+    adjust(&mut s, Field::Pitch, -12.);
+    assert!(s.grain_panel.instrument.gate.is_none());
+    assert!(!ready(&s));
+    let revision = s.grain_panel.revision;
+    start(&mut s, revision, false)?;
+    adjust(&mut s, Field::Density, 4.);
+    let job = s.grain_panel.instrument.job.take().unwrap();
+    finish(&mut s, job)?;
+    assert!(s.grain_panel.instrument.ready.is_none());
+    let job = print_job(&mut s)?;
+    adjust(&mut s, Field::Size, 500.);
+    finish(&mut s, job)?;
+    assert!(!s.song.ctl.browser_import_active());
+    assert!(s.notice.contains("import skipped"));
+    let stale = s.grain_panel.revision;
+    super::super::reset(&mut s);
+    texture::set(&mut s, stale, Field::Size, 1.);
+    let capture = s.grain_panel.capture.as_ref().unwrap();
+    let Origin::Clip { texture, .. } = &capture.origin else {
+        unreachable!()
+    };
+    assert_eq!(
+        (texture.size_ms, texture.density, texture.pitch),
+        (80., 20., 0.)
+    );
+    assert!(capture.preview.voices.is_empty());
+    assert!(std::sync::Arc::ptr_eq(&doc, s.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn texture_compact_controls_support_drag_exact_entry_and_reset() -> Result<()> {
+    use rune::{Cx, Env, Key, KeyEvent, Runtime};
+    let mut rt = Runtime::new(
+        selected_project()?,
+        |s, cx: &mut Cx<Studio>| super::super::view(s, cx, 760., 320.),
+        (760., 320.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.016);
+    let press = |rt: &mut Runtime<Studio>, key| {
+        let event = KeyEvent::from(key);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    };
+    let label = |rt: &Runtime<Studio>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+            .unwrap_or_else(|| panic!("Missing {key}"))
+    };
+    for key in [
+        "grain-size",
+        "grain-density-value",
+        "grain-pitch",
+        "grain-reset",
+        "grain-prepare",
+        "grain-note-72",
+        "grain-phrase",
+        "grain-print",
+        "grain-onset",
+    ] {
+        let [x, y, w, h] = rt.presented(key).unwrap().0;
+        assert!(
+            x >= 0. && y >= 0. && w > 0. && h > 0. && x + w <= 760. && y + h <= 320.,
+            "{key}"
+        );
+    }
+    let old = rt.state.grain_panel.revision;
+    let [x, y, w, _] = rt.presented("grain-density").unwrap().0;
+    rt.pointer_down(x + w / 2., y + 22.);
+    rt.pointer_move(x + 1., y + 22.);
+    rt.frame(0.016);
+    assert_eq!(old, rt.state.grain_panel.revision);
+    rt.pointer_up(x + 1., y + 22.);
+    rt.frame(0.016);
+    assert_eq!(label(&rt, "grain-density-readout"), "4 grains/s");
+    assert!(label(&rt, "grain-onset").contains("250.0 ms"));
+    rt.click("grain-pitch-value");
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.presented_focus_key(), Some("grain-pitch-entry"));
+    rt.paste("-7.5 st");
+    press(&mut rt, Key::Enter);
+    assert_eq!(label(&rt, "grain-pitch-readout"), "-7.5 st");
+    press(&mut rt, Key::Up);
+    assert_eq!(label(&rt, "grain-pitch-readout"), "-6.5 st");
+    press(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    rt.paste("25");
+    press(&mut rt, Key::Enter);
+    assert!(rt.state.grain_panel.texture_edit.is_some());
+    press(&mut rt, Key::Escape);
+    assert_eq!(label(&rt, "grain-pitch-readout"), "-6.5 st");
+    rt.click("grain-reset");
+    rt.frame(0.016);
+    assert_eq!(label(&rt, "grain-pitch-readout"), "0 st");
+    assert!(label(&rt, "grain-onset").contains("50.0 ms"));
+    rt.click("grain-reference");
+    rt.frame(0.016);
+    assert!(rt.find("grain-texture").is_none());
     Ok(())
 }
 

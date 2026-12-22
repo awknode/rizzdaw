@@ -21,6 +21,9 @@ mod hints;
 mod instrument;
 #[path = "grain_panel/project.rs"]
 mod project;
+#[cfg(feature = "manifold-experimental")]
+#[path = "grain_panel/texture.rs"]
+mod texture;
 pub(crate) use project::request as request_clip;
 const KEY: &str = "f19";
 
@@ -31,8 +34,20 @@ pub(crate) struct State {
     loader: project::Loader,
     #[cfg(feature = "manifold-experimental")]
     instrument: instrument::State,
+    #[cfg(feature = "manifold-experimental")]
+    texture_edit: Option<texture::Edit>,
     entry: Option<editor::Entry>,
     revision: u64,
+}
+
+impl State {
+    fn editing(&self) -> bool {
+        #[cfg(feature = "manifold-experimental")]
+        if self.texture_edit.is_some() {
+            return true;
+        }
+        self.entry.is_some()
+    }
 }
 
 struct Capture {
@@ -52,6 +67,8 @@ enum Origin {
         selection: project::Selection,
         name: String,
         crop: frames::History,
+        #[cfg(feature = "manifold-experimental")]
+        texture: texture::Texture,
     },
 }
 
@@ -216,6 +233,10 @@ pub(crate) fn interrupt(s: &mut Studio) {
     let state = &mut s.grain_panel;
     state.ui.drag = None;
     state.entry = None;
+    #[cfg(feature = "manifold-experimental")]
+    {
+        state.texture_edit = None;
+    }
     state.revision = state.revision.wrapping_add(1);
     state.loader.cancel();
     if let Some(c) = &mut state.capture {
@@ -241,8 +262,18 @@ pub(crate) fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
 fn reset(s: &mut Studio) {
     interrupt(s);
     if let Some(c) = &mut s.grain_panel.capture {
-        if let Origin::Clip { crop, .. } = &mut c.origin {
+        if let Origin::Clip {
+            crop,
+            #[cfg(feature = "manifold-experimental")]
+            texture,
+            ..
+        } = &mut c.origin
+        {
             crop.set(crop.bounds);
+            #[cfg(feature = "manifold-experimental")]
+            {
+                *texture = texture::Texture::default();
+            }
         }
         c.preview.clone_from(&c.original);
         c.preview.data_revision = s.grain_panel.revision;
@@ -269,7 +300,7 @@ impl CloudHost for Studio {
     }
 
     fn cloud_model(&self, key: &str) -> Option<&CloudModel> {
-        if self.grain_panel.entry.is_some() {
+        if self.grain_panel.editing() {
             return None;
         }
         let c = self.grain_panel.capture.as_ref()?;
@@ -277,7 +308,7 @@ impl CloudHost for Studio {
     }
 
     fn emit_cloud(&mut self, intent: CloudIntent) {
-        if self.grain_panel.entry.is_some()
+        if self.grain_panel.editing()
             || !self
                 .grain_panel
                 .capture
@@ -520,26 +551,32 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
     };
     let width = w.max(304.);
     let inner = width - 24.;
-    let size = if inner >= 480. && ((inner >= 736. && h >= 312.) || h >= 482.) {
+    let playable =
+        cfg!(feature = "manifold-experimental") && matches!(c.origin, Origin::Clip { .. });
+    // The 760 × 320 split fits a compact wave and three texture rows in
+    // the usual 480pt waveform column. Keys and print sit directly below.
+    let compact = playable && inner >= 736. && h < 468.;
+    let size = if !compact && inner >= 480. && ((inner >= 736. && h >= 312.) || h >= 482.) {
         CloudSize::Standard
     } else {
         CloudSize::Compact
     };
     let (wave_w, wave_h) = size.dimensions();
-    let side = inner >= wave_w + 256.;
+    let source_w = if compact { 480. } else { wave_w };
+    let side = inner >= source_w + 256.;
     let control_w = if side {
-        (inner - wave_w - 16.).min(320.)
+        (inner - source_w - 16.).min(320.)
     } else {
         inner.min(480.)
     };
     let wave_row = wave_h + if size == CloudSize::Standard { 28. } else { 0. };
     let body_w = if side {
-        wave_w + 16. + control_w
+        source_w + 16. + control_w
     } else {
         control_w.max(wave_w)
     };
     let left = (width - body_w) * 0.5;
-    let controls_x = if side { left + wave_w + 16. } else { left };
+    let controls_x = if side { left + source_w + 16. } else { left };
     let controls_y = if side { 74. } else { 74. + wave_row + 10. };
     let controls_h = if matches!(c.origin, Origin::Clip { .. }) {
         222.
@@ -547,13 +584,30 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         170.
     };
     let height = (controls_y + controls_h).max(74. + wave_row + 10.);
-    let playable =
-        cfg!(feature = "manifold-experimental") && matches!(c.origin, Origin::Clip { .. });
     #[cfg(feature = "manifold-experimental")]
-    let (instrument_y, height) = (
-        height,
-        height + if playable { instrument::HEIGHT } else { 0. },
-    );
+    let (texture_x, texture_y, texture_w, instrument_y, instrument_w) = if compact {
+        (
+            left + wave_w + 12.,
+            74.,
+            source_w - wave_w - 12.,
+            192.,
+            source_w,
+        )
+    } else {
+        (
+            left,
+            height,
+            body_w,
+            height + texture::height(body_w) + 6.,
+            body_w,
+        )
+    };
+    #[cfg(feature = "manifold-experimental")]
+    let height = if playable {
+        height.max(instrument_y + instrument::height(instrument_w))
+    } else {
+        height
+    };
     let (subtitle, count, detail) = match &c.origin {
         Origin::Reference {
             occurrence,
@@ -617,7 +671,11 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 t,
                 "grain-reset",
                 "Reset",
-                "Reset this source preview",
+                if playable {
+                    "Reset crop, position, spray and grain texture"
+                } else {
+                    "Reset this source preview"
+                },
                 70.,
                 move |s| {
                     if editor::current(s, revision) {
@@ -641,8 +699,13 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         );
     }
     #[cfg(feature = "manifold-experimental")]
-    if playable {
-        panel = panel.child(instrument::view(s, t, body_w, revision).absolute(left, instrument_y));
+    if let Origin::Clip { texture, .. } = &c.origin {
+        let shown = texture::shown(s, *texture);
+        panel = panel
+            .child(texture::view(s, t, texture_w, revision, shown).absolute(texture_x, texture_y))
+            .child(
+                instrument::view(s, t, instrument_w, revision, shown).absolute(left, instrument_y),
+            );
     }
     if body_w >= 360. {
         panel = panel.child(

@@ -1,6 +1,6 @@
 //! Explicit, dry project-crop auditions. The shared monitor has a single
 //! owner; a finished worker never implies a note-on or permission to install.
-use super::{Origin, Studio, Tokens, button, editor, frames::Span, project};
+use super::{Origin, Studio, Tokens, button, editor, frames::Span, project, texture::Texture};
 use crate::design::{CAPTION, NUMBER};
 use crate::{browser, typing, workspace};
 use anyhow::{Context, Result, ensure};
@@ -21,7 +21,9 @@ use std::{
 
 const GATE: Duration = Duration::from_millis(450);
 const VELOCITY: f32 = 0.65;
-pub(super) const HEIGHT: f32 = 192.;
+pub(super) fn height(width: f32) -> f32 {
+    if width >= 480. { 118. } else { 162. }
+}
 
 #[cfg(test)]
 #[path = "instrument_tests.rs"]
@@ -53,6 +55,7 @@ impl Stamp {
         self.selection.current(s)
             && self.rate == s.song.ctl.render_rate()
             && editor::current(s, self.revision)
+            && s.grain_panel.texture_edit.is_none()
             && workspace::mounted(s, workspace::Panel::Grains)
     }
 }
@@ -100,11 +103,16 @@ fn prepare(
     rate: u32,
     position: f32,
     spray: f32,
+    texture: Texture,
 ) -> Result<GrainVoice> {
     let stereo = source.read_stereo(doc, project, project::BUDGET)?;
     let mut voice = GrainVoice::prepare(stereo, source.rate(), rate)?;
     ensure!(
-        voice.set_parameter(2, position) && voice.set_parameter(4, spray),
+        voice.set_parameter(0, texture.size_ms)
+            && voice.set_parameter(1, texture.density)
+            && voice.set_parameter(2, position)
+            && voice.set_parameter(3, texture.pitch)
+            && voice.set_parameter(4, spray),
         "Invalid grain controls"
     );
     Ok(voice)
@@ -148,7 +156,7 @@ fn start(s: &mut Studio, revision: u64, printing: bool) -> Result<()> {
     let state = &s.grain_panel;
     if state.instrument.busy()
         || state.loader.waiting()
-        || state.entry.is_some()
+        || state.editing()
         || state.ui.drag.is_some()
     {
         return Ok(());
@@ -157,7 +165,10 @@ fn start(s: &mut Studio, revision: u64, printing: bool) -> Result<()> {
         return Ok(());
     };
     let Origin::Clip {
-        selection, crop, ..
+        selection,
+        crop,
+        texture,
+        ..
     } = &capture.origin
     else {
         return Ok(());
@@ -189,6 +200,7 @@ fn start(s: &mut Studio, revision: u64, printing: bool) -> Result<()> {
     let path = selection.path.clone();
     let position = capture.preview.position;
     let spray = capture.preview.spray;
+    let texture = *texture;
     let phrase = if printing {
         Some((
             notes(&state.instrument.phrase.text, rate, doc.tempo().get())?,
@@ -200,7 +212,7 @@ fn start(s: &mut Studio, revision: u64, printing: bool) -> Result<()> {
     let handle = std::thread::Builder::new()
         .name("grain-instrument".into())
         .spawn(move || {
-            let voice = prepare(&doc, &source, &path, rate, position, spray)?;
+            let voice = prepare(&doc, &source, &path, rate, position, spray, texture)?;
             if let Some((notes, tick)) = phrase {
                 // write publishes a unique, no-replace name via an exclusive link.
                 let file = print::write(voice, rate, &notes, &path, doc.meta().id)?;
@@ -332,18 +344,22 @@ pub(super) fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     changed
 }
 
-pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64) -> El {
+pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Texture) -> El {
     let state = &s.grain_panel.instrument;
     let armed = ready(s);
-    let editing = s.grain_panel.entry.is_some() || s.grain_panel.ui.drag.is_some();
-    let status = if !state.message.is_empty() {
+    let editing = s.grain_panel.editing() || s.grain_panel.ui.drag.is_some();
+    let wide = width >= 480.;
+    let entry_hint = super::texture::entry_hint(s);
+    let status = if let Some(hint) = entry_hint.as_deref() {
+        hint
+    } else if !state.message.is_empty() {
         state.message.as_str()
     } else if state.busy() {
         "Finishing old job…"
     } else if armed {
         "Ready · 450 ms gate"
     } else {
-        "Dry · bypasses mixer"
+        "Prepare keys after edits"
     };
     let prepare = button(
         t,
@@ -388,7 +404,10 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64) -> El {
                 }
             },
         )
-        .help("A fresh tap starts its first grain after about 50 ms (20 grains/s). The key releases after 450 ms.")
+        .help(format!(
+            "Fresh gate: first grain after about {:.1} ms ({} grains/s). Gate 450 ms. MIDI note − 60 + trim is limited to ±24 st.",
+            texture.onset_ms(), texture.density,
+        ))
         .press_on_return()
         .disabled(!armed || editing);
         if state.gate.is_some_and(|(p, _)| p == pitch) {
@@ -414,25 +433,37 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64) -> El {
         if let Err(err) = start(s, revision, true) { report(s, err); }
     }).press_on_return().disabled(state.busy() || editing || state.phrase.text.trim().is_empty())
         .help("Prints a fresh dry cloud in the project's Rune Media folder. Each pitch or rest lasts one quarter note at project tempo. Up to 64 beats and 30 s; stops after the last note's release. The WAV remains if import is cancelled.");
-    let hint = |v: &'static str| text(v).font(CAPTION).color(t.secondary);
-    col()
+    let onset = text(format!("First grain ≈ {:.1} ms", texture.onset_ms()))
+        .font(CAPTION).color(t.secondary).key("grain-onset")
+        .help("First spawn after a fresh gate, not measured latency. Short notes or a silent crop may produce no sound.");
+    let head = row().gap(6.).center_y().child(prepare).child(
+        text(status.to_owned())
+            .key("grain-play-status")
+            .font(CAPTION)
+            .color(t.accent)
+            .w(width - if wide { 274. } else { 118. })
+            .truncate()
+            .help(status.to_owned()),
+    );
+    let mut body = col()
         .key("grain-instrument")
-        .size(width, HEIGHT)
-        .gap(6.)
-        .child(
-            row().gap(6.).center_y().child(prepare).child(
-                text(status.to_owned())
-                    .key("grain-play-status")
-                    .font(CAPTION)
-                    .color(t.accent)
-                    .w(width - 118.)
-                    .truncate()
-                    .help(status.to_owned()),
-            ),
-        )
+        .size(width, height(width))
+        .gap(6.);
+    body = if wide {
+        body.child(head.child(onset))
+    } else {
+        body.child(head).child(onset)
+    };
+    let hint = |v: &'static str| text(v).font(CAPTION).color(t.secondary);
+    let body = body
         .child(piano)
-        .child(hint("MIDI 36–84 · quarter notes · - rests"))
-        .child(row().gap(6.).child(phrase).child(print))
-        .child(hint("Dry crop · no clip gain or effects"))
-        .child(hint("Print → WAV + new track at playhead"))
+        .child(row().gap(6.).child(phrase).child(print));
+    if wide {
+        body.child(hint(
+            "MIDI 36–84 · quarter notes · - rests    |    Dry crop → new track at playhead",
+        ))
+    } else {
+        body.child(hint("MIDI 36–84 · quarter notes · - rests"))
+            .child(hint("Dry crop → new track at playhead"))
+    }
 }
