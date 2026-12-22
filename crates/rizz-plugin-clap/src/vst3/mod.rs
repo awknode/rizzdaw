@@ -143,6 +143,7 @@ impl Parameter {
 struct Active {
     tables: Option<audio::Tables>,
     retiring: bool,
+    key_width: Option<usize>,
 }
 
 pub(crate) struct VstInstance {
@@ -153,12 +154,32 @@ pub(crate) struct VstInstance {
     params: Vec<Parameter>,
     changes: Vec<PluginParamChange>,
     active: Option<Active>,
+    keyed: bool,
     latency: u32,
     tail: u32,
     pub(crate) keyboard: Option<Arc<Keyboard>>,
 }
 
 impl VstInstance {
+    pub(crate) fn active_key_width(&self) -> Option<usize> {
+        self.active
+            .as_ref()
+            .filter(|a| !a.retiring && !self.controls.suspended())?
+            .key_width
+    }
+    pub(crate) fn configure_key(&mut self, keyed: bool) -> Result<(), PluginError> {
+        if self.is_active() {
+            return Err(PluginError::AlreadyActivated);
+        }
+        if keyed && self.keyboard.is_some() {
+            return Err(PluginError::Unsupported(
+                "VST3 instrument cannot accept a key".into(),
+            ));
+        }
+        self.keyed = keyed;
+        Ok(())
+    }
+
     pub(crate) fn load(path: &Path, plugin_id: &str) -> Result<Self, PluginError> {
         Self::load_for_role(path, plugin_id, None)
     }
@@ -214,6 +235,7 @@ impl VstInstance {
             params,
             changes: Vec::new(),
             active: None,
+            keyed: false,
             latency: 0,
             tail: 0,
             keyboard: None,
@@ -356,14 +378,24 @@ impl PluginInstance for VstInstance {
         // negotiation so a reentrant restart cannot be erased on return.
         self.controls.check_parameters()?;
         self.controls.suspend(false);
-        let (latency, tail, tables) =
-            self.component
-                .activate(sample_rate, max_block as i32, self.keyboard.is_some())?;
+        let (latency, tail, tables) = self.component.activate(
+            sample_rate,
+            max_block as i32,
+            self.keyboard.is_some(),
+            self.keyed,
+        )?;
         if let Err(error) = self.refresh_parameters() {
             self.component.deactivate();
             return Err(error);
         }
-        if self.controls.suspended() {
+        // Cache capabilities before handing out the processor. UI reads must
+        // never enter a running native processor to query its bus layout.
+        let key_width = if self.keyboard.is_none() && tables.counts()[0] > 1 {
+            self.component.key_input().ok().map(|k| k.width)
+        } else {
+            None
+        };
+        if self.controls.suspended() || (self.keyed && key_width.is_none()) {
             self.component.deactivate();
             return Err(PluginError::ActivateFailed(
                 "VST3 layout invalidated during activation; retry activation".into(),
@@ -374,6 +406,7 @@ impl PluginInstance for VstInstance {
         self.active = Some(Active {
             tables: Some(tables),
             retiring: false,
+            key_width,
         });
         Ok(())
     }

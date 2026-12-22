@@ -10,6 +10,17 @@ use crate::{
 use rizz_core::plugin_api::{ParamEvent, PluginError, PluginInstance, PluginProcessor};
 
 pub(crate) trait NativeInstance: PluginInstance {
+    fn key_width(&self) -> Option<usize> {
+        None
+    }
+    fn set_keyed(&mut self, keyed: bool) -> Result<(), PluginError> {
+        if keyed {
+            return Err(PluginError::Unsupported(
+                "This format does not support external key input".into(),
+            ));
+        }
+        Ok(())
+    }
     fn is_active(&self) -> bool;
     fn supports_state(&self) -> bool;
     fn enable_instrument(&mut self) -> Result<(), PluginError>;
@@ -39,8 +50,9 @@ pub(crate) trait NativeProcessor: PluginProcessor {
 }
 
 macro_rules! backend {
-    ($instance:ty, $processor:ty) => {
+    ($instance:ty, $processor:ty $(, $key:item)*) => {
         impl NativeInstance for $instance {
+            $($key)*
             fn is_active(&self) -> bool {
                 <$instance>::is_active(self)
             }
@@ -91,4 +103,13 @@ macro_rules! backend {
 }
 
 backend!(ClapInstance, ClapProcessor);
-backend!(VstInstance, VstProcessor);
+backend!(
+    VstInstance,
+    VstProcessor,
+    fn set_keyed(&mut self, keyed: bool) -> Result<(), PluginError> {
+        self.configure_key(keyed)
+    },
+    fn key_width(&self) -> Option<usize> {
+        self.active_key_width()
+    }
+);

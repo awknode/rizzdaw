@@ -15,6 +15,7 @@ struct Probe {
     voice: Cell<(i32, i16, f32)>,
     events: Cell<i32>,
     buses: Cell<(i32, i32)>,
+    key: Cell<Option<super::super::component::KeyBus>>,
     context: Cell<Option<vst3::Steinberg::Vst::ProcessContext>>,
     last_ppq: Cell<f64>,
     remap_at_start: Option<Arc<Controls>>,
@@ -200,11 +201,43 @@ impl IAudioProcessorTrait for Probe {
             }
             // CR-006: inactive buses include *all* instrument inputs.
             let instrument = !d.inputEvents.is_null();
+            let mut detector = [[1.; 4]; 2];
+            if let Some(key) = self.key.get() {
+                if instrument || key.index >= ins as usize {
+                    return kResultFalse;
+                }
+                let entry = &mut *d.inputs.add(key.index);
+                let channels = entry.__field0.channelBuffers32;
+                if entry.numChannels != key.width as i32 || channels.is_null() {
+                    return kResultFalse;
+                }
+                for (ch, plane) in detector.iter_mut().enumerate() {
+                    let src = *channels.add(ch.min(key.width - 1));
+                    if src.is_null() {
+                        return kResultFalse;
+                    }
+                    for (i, x) in plane.iter_mut().take(d.numSamples as usize).enumerate() {
+                        *x = *src.add(i);
+                        if entry.silenceFlags != 0 && *x != 0. {
+                            return kResultFalse;
+                        }
+                    }
+                }
+                // Simulate native code scribbling over its mutable SDK view.
+                **channels = 999.;
+                *channels = null_mut();
+                entry.numChannels = 0;
+                entry.silenceFlags = u64::MAX;
+                entry.__field0.channelBuffers32 = null_mut();
+            }
             for (table, count, first_inactive) in [
                 (d.outputs, d.numOutputs, 1),
                 (d.inputs, d.numInputs, i32::from(!instrument)),
             ] {
                 for i in first_inactive..count {
+                    if table == d.inputs && self.key.get().is_some_and(|k| k.index == i as usize) {
+                        continue;
+                    }
                     let entry = &mut *table.add(i as usize);
                     if entry.numChannels != 0
                         || !entry.__field0.channelBuffers32.is_null()
@@ -288,7 +321,7 @@ impl IAudioProcessorTrait for Probe {
                         let input = *(*d.inputs).__field0.channelBuffers32.add(ch);
                         *input.add(i)
                     };
-                    *out.add(i) = src * gain[i];
+                    *out.add(i) = src * gain[i] * detector[ch][i];
                 }
             }
         }
@@ -315,6 +348,49 @@ impl IAudioProcessorTrait for Probe {
     }
     unsafe fn getTailSamples(&self) -> u32 {
         0
+    }
+}
+
+#[test]
+fn sidechain_planes_are_private_aligned_chunked_and_cleared_on_disconnect() {
+    for width in [1, 2] {
+        let probe = Probe::load();
+        let key = super::super::component::KeyBus { index: 2, width };
+        probe.buses.set((4, 2));
+        probe.key.set(Some(key));
+        probe.gain.set(1.);
+        let mut tables = Tables::production([4, 2], false, 4);
+        assert!(tables.enable_key(key));
+        let controls = Controls::new(&[10]);
+        let processor = probe.as_com_ref::<IAudioProcessor>().unwrap();
+        let mut p = VstProcessor::new(processor.as_ptr(), controls.clone(), tables);
+        let kick = [1., 0., 0.5, 0., 0., 0.25, 0., 1., 0.5];
+        let params = [ParamEvent {
+            sample_offset: 5,
+            param_id: 10,
+            value: 0.5,
+        }];
+        let (mut l, mut r) = ([0.; 9], [0.; 9]);
+        p.process(
+            &[&[0.5; 9], &[-1.; 9], &kick, &[0.; 9]],
+            &mut [&mut l, &mut r],
+            9,
+            &params,
+        );
+        assert_eq!(kick[0], 1.);
+        assert_eq!(probe.calls.get(), 3);
+        let expected = [1., 0., 0.5, 0., 0., 0.125, 0., 0.5, 0.25];
+        if width == 1 {
+            assert_eq!(l, expected.map(|v| v * 0.25));
+            assert_eq!(r, expected.map(|v| -v * 0.5));
+        } else {
+            assert_eq!(l, expected.map(|v| v * 0.5));
+            assert_eq!(r, [0.; 9]);
+        }
+        p.process(&[&[1.; 9], &[1.; 9]], &mut [&mut l, &mut r], 9, &[]);
+        assert_eq!((l, r), ([0.; 9], [0.; 9]));
+        assert_eq!(probe.calls.get(), 6);
+        assert!(!controls.failed());
     }
 }
 
