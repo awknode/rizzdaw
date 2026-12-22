@@ -6,7 +6,7 @@
 
 | origin branch | commit | tree |
 |---|---|---|
-| `task/macos-forge` | `ee2d3c9e3728f274202edfd9842e9f3514547809` | `1cae657ba5dc361d5359b452426d65693c40fae3` |
+| `task/macos-forge` | `3dcc0c70aff133f6c48bfb591c3ea5a9e7e7cd02` | `ea8cb8185a2fb36c0ef76f609c24e4c7b4c40517` |
 | `task/macos-studio` | `ff0e4bff0b1176b7a1caef199d50b4c1c7323a18` | `7cb5a44eb4f9d7c7c4be73f9a3fe0cd29e83282c` |
 
 Keep this handoff open; the Forge implementation pin contains the preceding documentation revision. Forge descends from PR #6 `12ec8f6be5f175dba7f296e6b31cb9ac3982c414`; Studio descends from `v0.9.2` `0baab77ecffe394c8d6ac7697ab7958d112ef2d9`. The tag does not contain the plugin workspace. Do not merge or substitute either history. The shared UI branch is not an additional dependency. For reasoning and official links see [architecture](macos-architecture.md), [audit](macos-compatibility.json), [signing](../../tools/macos/README.md).
@@ -21,11 +21,11 @@ export PATH="$HOME/.cargo/bin:$PATH"
 REPO=${REPO:-"$PWD/rizzdaw"}
 if [ ! -e "$REPO" ]; then git clone --no-checkout https://github.com/mojomast/rizzdaw.git "$REPO"; fi
 git -C "$REPO" fetch origin task/macos-forge task/macos-studio
-F=ee2d3c9e3728f274202edfd9842e9f3514547809
+F=3dcc0c70aff133f6c48bfb591c3ea5a9e7e7cd02
 S=ff0e4bff0b1176b7a1caef199d50b4c1c7323a18
 if [ ! -e mac-forge ]; then git -C "$REPO" worktree add --detach "$PWD/mac-forge" "$F"; fi
 if [ ! -e mac-studio ]; then git -C "$REPO" worktree add --detach "$PWD/mac-studio" "$S"; fi
-test "$(git -C mac-forge show -s --format='%H %T')" = "$F 1cae657ba5dc361d5359b452426d65693c40fae3"
+test "$(git -C mac-forge show -s --format='%H %T')" = "$F ea8cb8185a2fb36c0ef76f609c24e4c7b4c40517"
 test "$(git -C mac-studio show -s --format='%H %T')" = "$S 7cb5a44eb4f9d7c7c4be73f9a3fe0cd29e83282c"
 test -z "$(git -C mac-forge status --porcelain)"
 test -z "$(git -C mac-studio status --porcelain)"
@@ -99,10 +99,11 @@ export CARGO_BUILD_TARGET="$(rustc -vV | awk '/^host:/ {print $2}')"
 "$PY" -B "$P/scripts/verify_portable.py" run target/mac-a
 "$PY" -B "$P/scripts/verify_portable.py" run target/mac-b
 "$PY" -B "$P/scripts/verify_portable.py" compare target/mac-a target/mac-b
+"$PY" -B "$P/scripts/verify_portable.py" compare-hashes "$P/fixtures/portable-linux-reference.json" target/mac-a
 unset CARGO_TARGET_DIR CARGO_BUILD_TARGET
 ```
 
-Use fresh evidence names. The plan checks 352 positive and 15 negative fixture records, the two exchange containers and 128 ordered patches. Expect 26 required adapter tests plus the capture test and 129 stereo files. The capture uses the shared runtime; host testing is separate. Compare against RE's same-pin Linux reference with `"$PY" -B "$P/scripts/verify_portable.py" compare "$LINUX_REF" target/mac-a` only when supplied privately under the owner's transfer policy. No PCM reference has been certified by the bootstrap itself. Exit 1 = differences, 2 = invalid/incomplete evidence. Reject nonfinite samples, missing tests and any bit difference including signed zero. Retain first frame/channel, peak, RMS and spectral residual. Classify repeatability, onset/timing, pitch, release and tail before investigating CPU math, SIMD or libm; a perceptual explanation is not a waiver.
+Use fresh evidence names. The plan checks 352 positive and 15 negative fixture records, the two exchange containers and 128 ordered patches. Expect 26 required adapter tests plus the capture test and 129 stereo files. The capture uses the shared runtime; host testing is separate. The [Linux digest set](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7930856583) is bound to the exact plan and requires no audio transfer. Exit 1 = differences, 2 = invalid/incomplete evidence. Reject nonfinite samples, missing tests and any bit difference including signed zero. If digests diverge, use `"$PY" -B "$P/scripts/verify_portable.py" compare "$LINUX_REF" target/mac-a` only with a privately supplied reference under the owner's transfer policy. Record first frame/channel, peak, RMS and spectral residual. Classify repeatability, onset/timing, pitch, release and tail before investigating CPU math, SIMD or libm; a perceptual explanation is not a waiver.
 
 ## Triage, release boundary and return
 
@@ -118,4 +119,6 @@ CHECKS RUN: `python3 -B tools/macos/audit.py --studio ../mac-studio --offline` m
 
 Synthetic legacy packaging comparison on Linux: `python3 -B /tmp/opencode/mac-graphs/compare-packagers.py` (local harness) ran the baseline and final `package.py` with identical provenance and generated format-only ELF/PE inputs. After restoring the original non-Mac limitation and newline policy, 12 Windows, 12 Linux and 13 combined output files including archives matched byte-for-byte. This is packaging evidence only.
 
-NOT RUN / BLOCKED: Linux `build_slot.py --quick` denied admission below 6 GiB. [RE acknowledged](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7930352355) Studio and the identical Forge Rust sources at `6447fa51` (subsequent changes: only this handoff and non-Mac package metadata); compilation, Clippy, regression tests and actual renders need separate evidence. `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1` unavailable on this host. Windows QA suspended. All Apple execution outstanding. CONTRACT CHANGE REQUESTS: none; protected paths unchanged vs bases. DEPENDENCIES REQUESTED: none in the product graphs. OPEN FINDINGS / RISKS: see triage above. CLEAN-ROOM ATTESTATION: I did not access forbidden sources (§0.2). NEXT READY TASK SUGGESTION: native thin build and first UI smoke.
+[RE Forge Linux](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7930934644): after a test-only OnceLock fix for a staged file repeatedly replaced during parallel authorization, `cargo test --locked` 299 passed / 0 failed / 1 ignored; native host 12/12 twice; strict Clippy and restaging regression passed at `967d220f`. A reused capture destination correctly failed closed. A fresh run passed all 27 required tests and matched all 129 reference renders byte for byte. The next commit adds the digest file, comparison utility and tests, and only reformats one Rust assertion. [Initial checks](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7930764578): `cargo check --locked --all-targets` and both geometry tests passed, Darwin cross-check stopped in a C dependency, MSVC cross-check lacked ml64.exe.
+
+NOT RUN / BLOCKED: local Linux `build_slot.py --quick` denied admission below 6 GiB. `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1` unavailable on this host. Windows QA suspended. All Apple execution outstanding. CONTRACT CHANGE REQUESTS: none; protected paths unchanged vs bases. DEPENDENCIES REQUESTED: none in the product graphs. OPEN FINDINGS / RISKS: see triage above. CLEAN-ROOM ATTESTATION: I did not access forbidden sources (§0.2). NEXT READY TASK SUGGESTION: native thin build and first UI smoke.
