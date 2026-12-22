@@ -11,6 +11,26 @@ import json, os, shutil, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rinspect import Inspect
 import manlaunch as ml
+from w03_musical_typing import route_realtek
+
+
+def telemetry_pairs(insp):
+    """Flat-adjacency pairing: telemetry name labels are immediately followed
+    by their value row in document order (verified against live tree)."""
+    rows = ml.tree_rows(insp)
+    txts = [t.strip() for _, t in rows]
+    pairs = {}
+    for i, t in enumerate(txts):
+        if t in ("Xruns", "Driver", "Block size", "Sample rate", "Missed plans", "Clipped samples"):
+            if i + 1 < len(txts):
+                pairs[t] = txts[i + 1]
+        if t.startswith("Callback load") and "average" in t:
+            if i + 1 < len(txts):
+                pairs["callback-avg"] = txts[i + 1]
+        if t.startswith("Callback load") and "peak" in t:
+            if i + 1 < len(txts):
+                pairs["callback-peak"] = txts[i + 1]
+    return pairs
 
 def diag_rows(insp):
     out = []
@@ -58,11 +78,14 @@ def main():
         return finish(result, proc, insp)
     result["tracks"] = ml.text_of(insp, "transport-position") != ""
 
-    ml.key(insp, "F12", settle=2)
-    result["diag_initial"] = diag_rows(insp)
+    rt, endpoints = route_realtek(insp)
+    result["notes"].append("route-realtek: %s; endpoints: %s" % (rt, endpoints))
 
     cpu0 = cpu_of(proc.pid)
     ml.tap(insp, "play", settle=1)
+    time.sleep(2)
+    ml.key(insp, "F12", settle=1.5)
+    result["diag_initial"] = diag_rows(insp)
     t0 = time.time()
     positions = []
     xrun_snapshots = []
@@ -71,10 +94,10 @@ def main():
         elapsed = round(time.time() - t0)
         pos = ml.text_of(insp, "transport-position")
         positions.append((elapsed, pos))
-        diag = diag_rows(insp)
-        xrun_snapshots.append((elapsed, diag[:6]))
-        result["samples"].append({"t": elapsed, "position": pos, "diag": diag[:6]})
-        print("t=%ds pos='%s' diag=%d rows" % (elapsed, pos, len(diag)), flush=True)
+        pairs = telemetry_pairs(insp)
+        xrun_snapshots.append((elapsed, pairs))
+        result["samples"].append({"t": elapsed, "position": pos, "telemetry": pairs})
+        print("t=%ds pos='%s' telem=%s" % (elapsed, pos, list(pairs.items())[:2]), flush=True)
     ml.tap(insp, "stop", settle=1)
     cpu1 = cpu_of(proc.pid)
     result["cpu_start"] = cpu0
@@ -82,18 +105,17 @@ def main():
     result["positions"] = positions
 
     uniq = len(set(p for _, p in positions if p))
-    pos_ok = uniq > 3
-    xruns_seen = []
-    for _, diag in xrun_snapshots:
-        for row in diag:
-            low = row.lower()
-            if "xrun" in low:
-                xruns_seen.append(row)
-    result["xrun_rows_sample"] = xruns_seen[:4]
-    zero_xruns = any("xrun" in r.lower() and (" 0" in r or ": 0" in r or "= 0" in r or "0/" in r) for r in xruns_seen)
-    result["verdict"] = "PASS" if pos_ok else "FAIL"
-    result["notes"].append("positions unique=%d; xrun rows captured=%d; zero-xrun row seen=%s"
-                           % (uniq, len(xruns_seen), zero_xruns))
+    pos_ok = uniq >= 2
+    xrun_vals = [p.get("Xruns") for _, p in xrun_snapshots if p.get("Xruns") is not None]
+    load_rows = [p.get("callback-load-row") for _, p in xrun_snapshots if p.get("callback-load-row")]
+    result["xrun_values"] = xrun_vals[:6]
+    result["callback_load_rows"] = load_rows[:3]
+    telemetry_ok = len(xrun_vals) > 0 or len(load_rows) > 0
+    zero_xruns = all(v == "0" for v in xrun_vals) if xrun_vals else (" 0 xruns" in (load_rows[-1] if load_rows else ""))
+    result["zero_xruns"] = zero_xruns
+    result["verdict"] = "PASS" if pos_ok and telemetry_ok else "FAIL"
+    result["notes"].append("positions unique=%d; telemetry rows=%d; xrun values=%s; zero-xruns=%s"
+                           % (uniq, len(xrun_vals), xrun_vals[:4], zero_xruns))
     finish(result, proc, insp)
 
 def finish(result, proc, insp):

@@ -1,0 +1,41 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-wt\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "c472a2170c7b60dd53628934c1d3092948ce5961b90afcaa935f79bcdfc1cf58",
+    "studio_bytes": 66554368,
+    "pipe": "manw06-47332",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\w06",
+    "declared_backend": "default output",
+    "timestamp": "2026-12-22T02:00:00-0500"
+  },
+  "card": "W06",
+  "steps": [
+    {
+      "step": "demo-loaded",
+      "ok": true,
+      "detail": "play key present"
+    },
+    {
+      "step": "resize-arrangement-sequence",
+      "ok": true,
+      "detail": "4 resize steps, responsive"
+    },
+    {
+      "step": "snap-diff-captured",
+      "ok": true,
+      "detail": "{\"bytes_a\": 248575, \"bytes_b\": 248575, \"differ\": false}"
+    },
+    {
+      "step": "editor-resize-teardown-x3",
+      "ok": true,
+      "detail": "3/3 cycles clean"
+    },
+    {
+      "step": "process-alive-end",
+      "ok": true,
+      "detail": "poll=None"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": []
+}

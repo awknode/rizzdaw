@@ -1,0 +1,11 @@
+t=15s pos='001.1    /    – dB' diag=153 rows
+t=30s pos='001.1    /    – dB' diag=153 rows
+t=45s pos='001.1    /    – dB' diag=153 rows
+t=60s pos='001.1    /    – dB' diag=153 rows
+{
+ "verdict": "FAIL",
+ "notes": [
+  "positions unique=1; xrun rows captured=0; zero-xrun row seen=False"
+ ]
+}
+evidence: C:\Users\kyle\scratch\man-wt\harness\man-windows\evidence\w02-callback-baseline.json
