@@ -20,12 +20,15 @@ use design::{CAPTION, Direction};
 use rune::tok::space::{S2, S6};
 use rune::{Cx, El, col, text};
 use workspace_ui::cloud::{CloudHost, CloudIntent, CloudModel, CloudSize, CloudUi, GrainVoice};
+use workspace_ui::precision::{PrecisionControl, PrecisionHost, PrecisionIntent, PrecisionUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
     chrome: State,
     cloud_ui: CloudUi,
     clouds: Vec<CloudModel>,
+    precision_ui: PrecisionUi,
+    precision: Vec<PrecisionControl>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -151,10 +154,40 @@ impl Default for Preview {
             frame_count: sample_count as u64,
             data_revision: 1,
         }];
+        let precision = vec![
+            PrecisionControl {
+                key: "cutoff".to_owned(),
+                label: "Cutoff".to_owned(),
+                unit: Some("Hz".to_owned()),
+                min: 20.0,
+                max: 20000.0,
+                default: 1200.0,
+                step: 10.0,
+                value: 1200.0,
+                bipolar: false,
+                rotary: false,
+                revision: 1,
+            },
+            PrecisionControl {
+                key: "pan".to_owned(),
+                label: "Pan".to_owned(),
+                unit: None,
+                min: -1.0,
+                max: 1.0,
+                default: 0.0,
+                step: 0.05,
+                value: 0.0,
+                bipolar: true,
+                rotary: true,
+                revision: 1,
+            },
+        ];
         Self {
             chrome,
             cloud_ui: CloudUi::default(),
             clouds,
+            precision_ui: PrecisionUi::default(),
+            precision,
             log: Vec::new(),
             direction: Direction::Instrument,
         }
@@ -226,6 +259,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
         &s.clouds[0],
         CloudSize::Standard,
     ));
+    root = root.child(workspace_ui::precision::view_all::<Preview>(s, _cx, t, &s.precision));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -275,6 +309,27 @@ impl CloudHost for Preview {
                     m.spray = value;
                     m.data_revision += 1;
                 }
+            }
+        }
+    }
+}
+
+impl PrecisionHost for Preview {
+    fn precision_ui(&self) -> &PrecisionUi {
+        &self.precision_ui
+    }
+    fn precision_ui_mut(&mut self) -> &mut PrecisionUi {
+        &mut self.precision_ui
+    }
+    fn precision_model(&self, key: &str) -> Option<&PrecisionControl> {
+        self.precision.iter().find(|c| c.key == key)
+    }
+    fn emit_precision(&mut self, intent: PrecisionIntent) {
+        self.log.push(format!("{intent:?}"));
+        if let PrecisionIntent::SetValue { control, value, .. } = intent {
+            if let Some(m) = self.precision.iter_mut().find(|c| c.key == control) {
+                m.value = value;
+                m.revision += 1;
             }
         }
     }
