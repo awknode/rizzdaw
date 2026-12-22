@@ -34,6 +34,7 @@ pub struct State {
     /// touches the checkpoints or projects on disk.
     pub recovery_dismissed: bool,
     scan: Option<JoinHandle<Vec<RecentOffer>>>,
+    scan_error: Option<String>,
     scan_started: bool,
 }
 
@@ -77,10 +78,13 @@ impl State {
             return;
         }
         let paths = recents.to_vec();
-        self.scan = std::thread::Builder::new()
+        match std::thread::Builder::new()
             .name("welcome-recovery-scan".into())
             .spawn(move || recent_offers(&paths))
-            .ok();
+        {
+            Ok(worker) => self.scan = Some(worker),
+            Err(error) => self.scan_error = Some(format!("could not start scan: {error}")),
+        }
     }
 
     /// Join the scan worker when it finishes. True means offers changed and
@@ -92,7 +96,10 @@ impl State {
             return false;
         }
         if let Some(worker) = self.scan.take() {
-            self.recovery = worker.join().unwrap_or_default();
+            match worker.join() {
+                Ok(offers) => self.recovery = offers,
+                Err(_) => self.scan_error = Some("checkpoint scan stopped unexpectedly".into()),
+            }
         }
         true
     }
@@ -1077,6 +1084,10 @@ pub fn poll(s: &mut Studio) -> bool {
     if let Some(welcome) = &mut s.welcome
         && welcome.collect_scan()
     {
+        dirty = true;
+    }
+    if let Some(error) = s.welcome.as_mut().and_then(|w| w.scan_error.take()) {
+        s.notice = format!("Recovery: {error}. Open the original project to check its snapshots.");
         dirty = true;
     }
     if dirty {

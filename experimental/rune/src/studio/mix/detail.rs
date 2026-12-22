@@ -3,7 +3,7 @@
 use super::*;
 use crate::workspace_ui::meter_detail::{
     MeterDetailAction, MeterDetailHost, MeterDetailIntent, MeterDetailModel, MeterDetailUi,
-    MeterStatus, db_text, dispatch_meter_detail,
+    MeterStatus, SideMeters, db_text, dispatch_meter_detail,
 };
 use rizz_core::engine_api::MeterTarget;
 
@@ -53,11 +53,11 @@ fn db(amplitude: f32) -> Option<f32> {
 }
 
 fn dbfs(value: Option<f32>) -> String {
-    let mut text = db_text(value);
-    if value.is_some() {
-        text.push_str("FS");
+    match value {
+        None => "no reading".into(),
+        Some(f32::NEG_INFINITY) => "-inf dBFS".into(),
+        _ => db_text(value),
     }
-    text
 }
 
 fn bus(strip: MixerStrip) -> Option<TrackId> {
@@ -68,7 +68,7 @@ fn bus(strip: MixerStrip) -> Option<TrackId> {
 }
 
 struct Snapshot {
-    sides: [MeterDetailModel; 2],
+    model: MeterDetailModel,
     held: bool,
 }
 
@@ -97,26 +97,30 @@ impl Snapshot {
             .and_then(|_| meters.buses.get(&bus(strip)))
             .filter(|meter| meter.available())
             .map(Meter::hold_db);
-        let sides = std::array::from_fn(|i| {
-            let side = ["L", "R"][i];
-            MeterDetailModel {
-                key: format!("{}-{side}", strip.key_part()),
-                channel: side.into(),
+        let side = |i: usize| SideMeters {
+            peak_db: peaks[i],
+            rms_db: reading.and_then(|m| db([m.rms_l, m.rms_r][i])),
+            // Meter::hold_db cannot distinguish silence from sub-floor audio.
+            hold_db: held.map(|h| h[i]).filter(|v| *v > -60.),
+        };
+        let key = strip.key_part().to_string();
+        Self {
+            model: MeterDetailModel {
+                channel: key.clone(),
+                key,
                 status: if lost {
                     MeterStatus::DeviceLoss
                 } else {
                     MeterStatus::Live
                 },
-                peak_db: peaks[i],
-                rms_db: reading.and_then(|m| db([m.rms_l, m.rms_r][i])),
-                // Meter::hold_db cannot distinguish silence from sub-floor audio.
-                hold_db: held.map(|h| h[i]).filter(|v| *v > -60.),
+                left: side(0),
+                right: side(1),
+                muted: bus(strip)
+                    .and_then(|id| s.song.doc().track(id))
+                    .is_some_and(|track| track.mute()),
                 gain_reduction_db: None,
                 revision: serial,
-            }
-        });
-        Self {
-            sides,
+            },
             held: held.is_some(),
         }
     }
@@ -159,7 +163,7 @@ fn reset(s: &mut Studio, strip: MixerStrip, tx: &mut Tx) {
     let Some(meter) = s.mix.meters.get_mut().buses.get_mut(&bus(strip)) else {
         return;
     };
-    let model = &snapshot.sides[0];
+    let model = &snapshot.model;
     dispatch_meter_detail(
         &mut Reset {
             model,
@@ -203,12 +207,16 @@ pub(super) fn view(s: &Studio, strip: MixerStrip, width: f32, t: Tokens) -> El {
                 .absolute(0., 0.),
         )
         .child(
-            text("METER · dBFS")
-                .font(MICRO)
-                .color(t.secondary)
-                .absolute(0., 18.),
+            text(if snapshot.model.muted {
+                "MUTED · dBFS"
+            } else {
+                "METER · dBFS"
+            })
+            .font(MICRO)
+            .color(t.secondary)
+            .absolute(0., 18.),
         );
-    if snapshot.sides[0].status == MeterStatus::DeviceLoss {
+    if snapshot.model.status == MeterStatus::DeviceLoss {
         return panel.child(
             text("Audio lost · no readings")
                 .key("mix-detail-loss")
@@ -217,15 +225,12 @@ pub(super) fn view(s: &Studio, strip: MixerStrip, width: f32, t: Tokens) -> El {
                 .absolute(x, 8.),
         );
     }
-    for (i, model) in snapshot.sides.iter().enumerate() {
+    for (i, (side, model)) in [("L", &snapshot.model.left), ("R", &snapshot.model.right)]
+        .into_iter()
+        .enumerate()
+    {
         let y = 1. + 16. * i as f32;
-        let side = &model.channel;
-        panel = panel.child(
-            text(side.clone())
-                .font(SMALL_NUMBER)
-                .color(t.accent)
-                .absolute(x, y),
-        );
+        panel = panel.child(text(side).font(SMALL_NUMBER).color(t.accent).absolute(x, y));
         let cell = |key: &str, title: &str, value: String, dx: f32| {
             text(format!("{title} {value}"))
                 .key(format!("mix-detail-{key}-{side}"))
@@ -251,7 +256,10 @@ pub(super) fn view(s: &Studio, strip: MixerStrip, width: f32, t: Tokens) -> El {
         panel = panel.child(
             text(format!(
                 "GR {}",
-                db_text(snapshot.sides[0].gain_reduction_db)
+                snapshot
+                    .model
+                    .gain_reduction_db
+                    .map_or_else(|| "no reading".to_owned(), |db| format!("{db:+.1} dB"))
             ))
             .key("mix-detail-gr")
             .font(SMALL_NUMBER)
