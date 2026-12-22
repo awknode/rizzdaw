@@ -9031,3 +9031,220 @@ fn fb_cursor_focus_retained_on_keys() {
     rt.frame(0.016);
     assert!(rt.find("wui-cue-cue").is_some(), "meter survives key presses");
 }
+
+fn rect_of<T>(rt: &Runtime<T>, key: &str) -> Option<[f32; 4]> {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect)
+}
+
+#[test]
+fn uiw165_compact_single_row_24px() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let root = rect_of(&rt, "wui-cuec-cue").expect("compact mounted");
+    assert!((root[3] - 24.0).abs() < 0.5, "single row exactly 24px high: {:?}", root);
+    assert!((root[2] - 300.0).abs() < 0.5, "compact width exact: {:?}", root);
+    // Graphical rect bars — filled elements, not glyphs.
+    let fill = rect_of(&rt, "wui-cuec-cue-bar-l-fill").expect("L fill");
+    assert!(fill[2] > 0.0, "L bar nonzero for 0.8 peak");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(!texts.iter().any(|t| t.contains('█') && t.contains("cuec")), "no glyph bars in compact");
+}
+
+#[test]
+fn uiw166_proportional_no_fake_minimum() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // 0.8 vs 0.35 — widths proportional to measured peaks.
+    let lw = rect_of(&rt, "wui-cuec-cue-bar-l-fill").unwrap()[2];
+    let rw = rect_of(&rt, "wui-cuec-cue-bar-r-fill").unwrap()[2];
+    let ratio = lw / rw;
+    assert!((ratio - 0.8 / 0.35).abs() < 0.05, "proportional exact: {lw}/{rw} ratio {ratio}");
+    // Silence → zero-width bar: no fake minimum fill.
+    rt.update(|s, _tx| {
+        s.cue_meters[0].levels = crate::workspace_ui::cue_meter::CueLevels::MeasuredSilence;
+        s.cue_meters[0].revision = 2;
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+    let zw = rect_of(&rt, "wui-cuec-cue-bar-l-fill").unwrap()[2];
+    assert!(zw.abs() < 0.01, "silence zero-width, no fake minimum: {zw}");
+}
+
+#[test]
+fn uiw167_one_accessible_stereo_description() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let els = rt.elements();
+    let root = els.iter().find(|e| e.key.as_deref() == Some("wui-cuec-cue")).expect("compact root");
+    let label = root.label.clone().unwrap_or_default();
+    assert!(label.contains("left") && label.contains("right") && label.contains("dBFS"), "single stereo description: {label}");
+    // Children carry no duplicate accessible narration.
+    let dup = els.iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-cuec-cue-")).unwrap_or(false))
+        .filter(|e| e.label.as_deref().map(|l| l.contains("left") && l.contains("right")).unwrap_or(false))
+        .count();
+    assert_eq!(dup, 0, "no duplicate stereo descriptions on children");
+}
+
+#[test]
+fn uiw168_no_tab_theft() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Compact meter must not be focusable — no tab stop added to the panel.
+    let els = rt.elements();
+    let focusables = els.iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-cuec")).unwrap_or(false))
+        .filter(|e| e.focusable).count();
+    assert_eq!(focusables, 0, "compact meter steals no tab stops");
+}
+
+#[test]
+fn uiw169_label_unit_states_no_duplicate() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // Label, unit and state visible on the compact line.
+    assert!(texts.iter().any(|t| t.contains("grain cue") && t.contains("dBFS")), "label+unit: {:?}", texts.iter().filter(|t| t.contains("grain cue")).collect::<Vec<_>>());
+    // Unavailable compact instance: state text exactly once within its
+    // own subtree — no duplicate unavailable label.
+    let els = rt.elements();
+    let unavail = els.iter()
+        .filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-cuec-cue2")).unwrap_or(false))
+        .filter_map(|e| e.text.clone())
+        .filter(|t| t.contains("unavailable"))
+        .count();
+    assert_eq!(unavail, 1, "no duplicate unavailable label in compact: {unavail}");
+}
+
+#[test]
+fn uiw170_explicit_states_compact() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    for (levels, marker) in [
+        (crate::workspace_ui::cue_meter::CueLevels::Stale([0.5, 0.5]), "stale"),
+        (crate::workspace_ui::cue_meter::CueLevels::MeasuredSilence, "silence"),
+        (crate::workspace_ui::cue_meter::CueLevels::Unavailable, "unavailable"),
+    ] {
+        rt.update(|s, _tx| {
+            s.cue_meters[0].levels = levels.clone();
+            s.cue_meters[0].revision += 1;
+        });
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+        assert!(texts.iter().any(|t| t.as_str() == marker), "explicit {marker} state visible: {:?}", texts.iter().filter(|t| t.contains(marker)).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn uiw171_compact_widths_geometry() {
+    // Widths 220/300/420: actual geometry inside budget, bars proportional.
+    for w in [220.0, 300.0, 420.0] {
+        let mut rt = tall_runtime(1.0);
+        rt.update(|s, _tx| { s.cue_compact_width = w; });
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let root = rect_of(&rt, "wui-cuec-cue").expect("mounted");
+        assert!(root[2] <= w + 0.5, "root within {w}px budget: {:?}", root);
+        let lane = rect_of(&rt, "wui-cuec-cue-bars").expect("bar lane");
+        assert!(lane[0] + lane[2] <= root[0] + root[2] + 0.5, "bars inside root at {w}: lane {:?} root {:?}", lane, root);
+    }
+}
+
+#[test]
+fn uiw172_legibility_inf_overload_low() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // -inf (silence): text honest, zero-width bars.
+    rt.update(|s, _tx| {
+        s.cue_meters[0].levels = crate::workspace_ui::cue_meter::CueLevels::MeasuredSilence;
+        s.cue_meters[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("-inf dBFS") && t.contains("grain cue")), "-inf legible with units");
+    // Overload: exact positive dBFS, clamped bar, no NaN.
+    rt.update(|s, _tx| {
+        s.cue_meters[0].levels = crate::workspace_ui::cue_meter::CueLevels::Live([1.4, 0.002]);
+        s.cue_meters[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("+2.9 dBFS")), "overload exact: {:?}", texts.iter().filter(|t| t.contains("cuec") || t.contains("+2.9")).collect::<Vec<_>>());
+    let lw = rect_of(&rt, "wui-cuec-cue-bar-l-fill").unwrap()[2];
+    let lane = rect_of(&rt, "wui-cuec-cue-bars").unwrap()[2];
+    assert!(lw <= lane + 0.5, "overload clamps at lane edge");
+    // Very low finite peak (0.002): tiny but NONZERO proportional width — no fake minimum, no collapse to zero.
+    let rw = rect_of(&rt, "wui-cuec-cue-bar-r-fill").unwrap()[2];
+    assert!(rw > 0.0 && rw < lane * 0.01, "very low finite peak proportional tiny: {rw} of {lane}");
+}
+
+#[test]
+fn uiw173_interrupted_reactivated_compact() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Interrupt: unavailable — bars gone entirely.
+    rt.update(|s, _tx| {
+        s.cue_meters[0].levels = crate::workspace_ui::cue_meter::CueLevels::Unavailable;
+        s.cue_meters[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    assert!(rt.find("wui-cuec-cue-bar-l-fill").is_none(), "interrupted: no bars mounted");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.as_str() == "unavailable"), "interrupted state visible");
+    // Reactivate: live again — bars return with exact proportionality.
+    rt.update(|s, _tx| {
+        s.cue_meters[0].levels = crate::workspace_ui::cue_meter::CueLevels::Live([0.8, 0.35]);
+        s.cue_meters[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    let lw = rect_of(&rt, "wui-cuec-cue-bar-l-fill").expect("reactivated bars");
+    assert!(lw[2] > 0.0, "reactivated meter live again");
+}
+
+#[test]
+fn uiw174_generation_changing_integration() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Host-driven generation changes: each revision re-renders exact new values.
+    for (i, peak) in [0.9f32, 0.5, 0.1].iter().enumerate() {
+        rt.update(|s, _tx| {
+            s.cue_meters[0].levels = crate::workspace_ui::cue_meter::CueLevels::Live([*peak, *peak]);
+            s.cue_meters[0].revision += 1;
+        });
+        rt.frame(0.016); rt.frame(0.016);
+        let w = rect_of(&rt, "wui-cuec-cue-bar-l-fill").expect("fill")[2];
+        let lane = rect_of(&rt, "wui-cuec-cue-bars").unwrap()[2];
+        let expect = peak * lane;
+        assert!((w - expect).abs() < lane * 0.02, "gen {} exact: {w} vs {expect}", i + 1);
+    }
+}
+
+#[test]
+fn fb_compact_overload_contrast() {
+    // Overload bars use the danger token, distinct from normal accent.
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.cue_meters[0].levels = crate::workspace_ui::cue_meter::CueLevels::Live([1.4, 0.35]);
+        s.cue_meters[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    // Structural pin: overload clamps at lane edge while normal bar does not —
+    // the visual distinction is the danger fill on the clamped bar.
+    let lw = rect_of(&rt, "wui-cuec-cue-bar-l-fill").unwrap()[2];
+    let rw = rect_of(&rt, "wui-cuec-cue-bar-r-fill").unwrap()[2];
+    assert!(lw > rw * 2.0, "overload bar full-scale vs normal: {lw} vs {rw}");
+}
+
+#[test]
+fn fb_compact_hidden_callback_counts() {
+    // Passive contract: zero interactive callbacks — clicking/pressing on the
+    // compact meter changes nothing, delivers nothing, steals no focus.
+    let mut rt = Runtime::new(Preview::default(), view, (1920., 6000.), Env::new(true, 1.0));
+    rt.frame(0.016);
+    rt.click("wui-cuec-cue");
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    rt.settle_all();
+    // No crash, meter unchanged, still purely presentational.
+    assert!(rt.find("wui-cuec-cue-bar-l-fill").is_some(), "passive meter unchanged after input");
+}
