@@ -483,6 +483,47 @@ impl Grid {
         Ok(copies)
     }
 
+    /// Preview selected Snap in caller order with the same trim and unison
+    /// checks as publication. Existing doubles can move together.
+    pub fn quantize_plan(
+        &self,
+        indices: &[usize],
+        window: std::ops::Range<i64>,
+        strength: u8,
+    ) -> Result<Vec<Note>> {
+        ensure!(
+            (1..=100).contains(&strength),
+            "Quantize strength must be 1–100%"
+        );
+        ensure!(STEPS.contains(&self.step), "Unsupported quantize grid");
+        let selected = self.selection_mask(indices)?;
+        let mut origins = HashMap::with_capacity(self.notes.len());
+        for (note, moving) in self.notes.iter().zip(selected) {
+            if !moving {
+                origins.insert((note.start, note.key), note.start);
+            }
+        }
+        let mut result = Vec::with_capacity(indices.len());
+        for &index in indices {
+            let before = self.notes[index];
+            let mut note = before;
+            let delta = (note.start + self.step / 2) / self.step * self.step - note.start;
+            let distance = (delta.abs() * i64::from(strength) + 50) / 100;
+            note.start += delta.signum() * distance;
+            ensure!(note.fits(self.bars * BAR), "Quantized note outside pattern");
+            before.check_timing(&window, note)?;
+            let origin = origins
+                .entry((note.start, note.key))
+                .or_insert(before.start);
+            ensure!(
+                *origin == before.start,
+                "A note already starts here at this pitch"
+            );
+            result.push(note);
+        }
+        Ok(result)
+    }
+
     /// Shorten each playable sustain independently. Match the caller's index
     /// order even for unsorted chords and doubles. Round down so every gate
     /// below 100% shortens a multi-tick note; retain one tick at minimum.
@@ -1402,31 +1443,13 @@ impl DocumentController {
         strength: u8,
     ) -> Result<()> {
         self.ensure_midi_batch_ready()?;
-        ensure!(
-            (1..=100).contains(&strength),
-            "Quantize strength must be 1–100%"
-        );
         let window = self.midi_window(source);
         self.change_midi(source, "Quantize notes", |grid| {
-            let selected = grid.selection_mask(indices)?;
-            let length = grid.bars * BAR;
-            let step = grid.step;
-            let mut origins = HashMap::with_capacity(grid.notes.len());
+            let notes = grid.quantize_plan(indices, window, strength)?;
             let mut changed = false;
-            for (note, moving) in grid.notes.iter_mut().zip(selected) {
-                let start = note.start;
-                if moving {
-                    let before = *note;
-                    let delta = (start + step / 2) / step * step - start;
-                    let distance = (delta.abs() * i64::from(strength) + 50) / 100;
-                    note.start += delta.signum() * distance;
-                    ensure!(note.fits(length), "Quantized note outside pattern");
-                    before.check_timing(&window, *note)?;
-                    changed |= note.start != start;
-                }
-                // A shared destination is legal only for an existing double.
-                let origin = origins.entry((note.start, note.key)).or_insert(start);
-                ensure!(*origin == start, "A note already starts here at this pitch");
+            for (&index, note) in indices.iter().zip(notes) {
+                changed |= grid.notes[index] != note;
+                grid.notes[index] = note;
             }
             Ok(changed)
         })

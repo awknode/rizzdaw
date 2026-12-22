@@ -44,6 +44,144 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
 
 #[cfg(feature = "workspace-experimental")]
 #[test]
+fn mounted_transform_tools_preview_reset_cancel_and_publish_only_selected_velocity()
+-> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let original = published(&rt.state);
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    rt.click("notes-transforms");
+    rt.settle_all();
+    assert!(rt.find("wui-ntb-selection-keyscale").is_some());
+    for unsupported in ["expression", "humanize", "groove-swing", "chord-inversion"] {
+        assert!(
+            rt.find(&format!("wui-ntb-selection-{unsupported}-entry"))
+                .is_none()
+        );
+    }
+    rt.click("wui-ntb-selection-velocity-entry");
+    rt.settle_all();
+    rt.paste("101");
+    rt.frame(0.016);
+    for text in ["before: velocity 87–96", "after: velocity 101"] {
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.text.as_deref() == Some(text))
+        );
+    }
+    rt.click("wui-ntb-selection-velocity-reset");
+    rt.settle_all();
+    assert!(rt.find("notes-transform-value").is_none());
+    assert!(rt.find("wui-ntb-selection-after").is_none());
+    rt.click("wui-ntb-selection-cancel");
+    rt.settle_all();
+    assert!(rt.find("notes-transform-panel").is_none());
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    rt.click("notes-transforms");
+    rt.settle_all();
+    rt.click("wui-ntb-selection-velocity-entry");
+    rt.settle_all();
+    rt.paste("101");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    let next = published(&rt.state);
+    assert_eq!(next[..2], [(64, 240, 360, 101), (66, 720, 194, 101)]);
+    assert_eq!(next[2..], original[2..]);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn compact_tools_reject_invalid_entry_and_escape_without_publishing() -> anyhow::Result<()> {
+    let mut rt = super::tests::studio_runtime_sized(740., 220.)?;
+    rt.frame(0.);
+    rt.click(&cell_key(&rt.state, 64, 240));
+    rt.frame(0.016);
+    let before = rt.state.song.doc().clone();
+    rt.click("notes-transforms");
+    rt.settle_all();
+    rt.click("wui-ntb-selection-velocity-entry");
+    rt.settle_all();
+    rt.paste("128");
+    key(&mut rt, rune::Key::Enter);
+    assert!(rt.find("notes-transform-value").is_some());
+    assert!(rt.find("wui-ntb-selection-after").is_none());
+    key(&mut rt, rune::Key::Escape);
+    rt.settle_all();
+    assert!(rt.find("notes-transform-panel").is_none());
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn mounted_transform_keyboard_gate_and_snap_share_real_plans_and_retire_stale_entries()
+-> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    rt.click("notes-grid-320");
+    rt.frame(0.016);
+    let before = rt.state.song.doc().clone();
+    rt.update(|s, tx| {
+        s.notes.toolbar_cursor = Some("notes-snap-100".into());
+        tx.focus("notes-toolbar", true);
+    });
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Right);
+    assert_eq!(
+        rt.state.notes.toolbar_cursor.as_deref(),
+        Some("notes-transforms")
+    );
+    key(&mut rt, rune::Key::Enter);
+    rt.settle_all();
+    key(&mut rt, rune::Key::Home);
+    key(&mut rt, rune::Key::Down);
+    key(&mut rt, rune::Key::Down);
+    key(&mut rt, rune::Key::Enter);
+    rt.settle_all();
+    rt.paste("50%");
+    rt.frame(0.016);
+    assert!(rt.find("wui-ntb-selection-after").is_some());
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        published(&rt.state)[..2],
+        [(64, 240, 180, 87), (66, 720, 97, 96)]
+    );
+    assert_pair_selected(&rt.state);
+    rt.click("notes-transforms");
+    rt.settle_all();
+    rt.click("wui-ntb-selection-quantize-strength-entry");
+    rt.settle_all();
+    rt.paste("25%");
+    rt.frame(0.016);
+    assert!(rt.find("wui-ntb-selection-after").is_some());
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        published(&rt.state)[..2],
+        [(64, 260, 180, 87), (66, 700, 97, 96)]
+    );
+    assert_pair_selected(&rt.state);
+    rt.click("notes-transforms");
+    rt.settle_all();
+    rt.click("wui-ntb-selection-gate-articulation-entry");
+    rt.settle_all();
+    rt.paste("10");
+    rt.frame(0.016);
+    rt.state.song.ctl.set_loop(Some((123, 2345)), false)?;
+    let changed = rt.state.song.doc().clone();
+    key(&mut rt, rune::Key::Enter);
+    assert!(rt.find("notes-transform-panel").is_none());
+    assert!(Arc::ptr_eq(&changed, rt.state.song.doc()));
+    Ok(())
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
 fn workspace_interrupt_retires_pointer_edits_even_if_the_same_grid_stays_mounted()
 -> anyhow::Result<()> {
     let mut rt = selected_pair()?;

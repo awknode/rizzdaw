@@ -41,6 +41,9 @@ mod performance;
 #[path = "notes/ruler.rs"]
 pub(super) mod ruler;
 #[cfg(feature = "workspace-experimental")]
+#[path = "notes/tools.rs"]
+mod tools;
+#[cfg(feature = "workspace-experimental")]
 pub(super) use performance::sync_playhead;
 #[cfg(test)]
 #[path = "notes/viewport_tests.rs"]
@@ -255,6 +258,8 @@ pub struct State {
     /// Roving cursor of the toolbar composite: the key of the control arrows
     /// last moved to. `None` resolves to the first enabled control.
     toolbar_cursor: Option<String>,
+    #[cfg(feature = "workspace-experimental")]
+    tools: Option<tools::Draft>,
     length: length::Entry,
     tiers: Cell<NotesTiers>,
     /// Sub-notch wheel remainders (keys, bars, zoom lines) so high-resolution
@@ -295,6 +300,7 @@ pub(crate) fn interrupt_workspace(s: &mut Studio) {
     let notes = &mut s.notes;
     notes.pointer.epoch = notes.pointer.epoch.wrapping_add(1);
     notes.pointer.released_cell = None;
+    notes.tools = None;
     notes.drag = None;
     notes.create = None;
     notes.stroke = None;
@@ -470,12 +476,21 @@ pub fn export(s: &mut Studio, tx: &mut Tx) {
 }
 
 fn select(s: &mut Studio, index: usize) {
+    #[cfg(feature = "workspace-experimental")]
+    {
+        s.notes.tools = None;
+    }
     length::cancel(s);
     s.notes.batch.clear();
     s.notes.selected = current(s).map(|c| (Arc::downgrade(c), index));
 }
 
 pub(super) fn dismiss_entry(s: &mut Studio, tx: &mut Tx) -> bool {
+    #[cfg(feature = "workspace-experimental")]
+    if tx.focus_within("notes-transform-panel") && s.notes.tools.take().is_some() {
+        tx.focus("notes-toolbar", true);
+        return true;
+    }
     length::dismiss(s, tx)
 }
 
@@ -1630,6 +1645,8 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
     }
     if selected.is_some() {
         items.extend(SNAP_ACTIONS.map(|(key, _)| (key.to_owned(), true)));
+        #[cfg(feature = "workspace-experimental")]
+        items.push((tools::BUTTON.into(), tools::ready(s)));
     }
     #[cfg(feature = "workspace-experimental")]
     if !tiers.cramped {
@@ -1758,6 +1775,7 @@ fn toolbar_cursor_index(s: &Studio, items: &[(String, bool)]) -> Option<usize> {
                         | "notes-clip-prev"
                         | "notes-clip-next"
                         | "notes-length"
+                        | "notes-transforms"
                         | "notes-staccato"
                 ))
                 && Some(key) == s.notes.toolbar_cursor.as_ref()
@@ -1782,6 +1800,7 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         | "notes-ghost-track"
         | "notes-scale-velocity"
         | "notes-ramp-velocity"
+        | "notes-transforms"
         | "notes-length"
         | "notes-staccato"
         | "notes-step-back"
@@ -2058,6 +2077,11 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
 }
 
 fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
+    #[cfg(feature = "workspace-experimental")]
+    if key == tools::BUTTON {
+        tools::open(s, tx);
+        return true;
+    }
     #[cfg(feature = "workspace-experimental")]
     if key == comparison::BUTTON {
         length::comparison_entry(s, tx);
@@ -2770,20 +2794,41 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 );
             }
         }
-        // Keep both selection snap actions beside the file controls at all widths.
-        for (j, (key, strength)) in SNAP_ACTIONS.into_iter().enumerate() {
-            let source = clip.clone();
-            let width = if tiers.slim { 72. } else { 82. };
+        // Share the existing Snap footprint even in the narrowest tier.
+        let width = if tiers.slim { 72. } else { 82. };
+        #[cfg(feature = "workspace-experimental")]
+        let width = {
+            let width = width - 26.;
+            let button = tools::button(s, p, clip, primary);
             toolbar = toolbar.child(
                 toolbar_wire(
-                    p.control(key, &format!("Snap {strength}%"), width, false, move |s| {
+                    button,
+                    tools::BUTTON,
+                    cursor_key.as_deref() == Some(tools::BUTTON),
+                    p.accent,
+                )
+                .absolute(snap_x + 2. * (width + 4.) * u, 10. * u),
+            );
+            width
+        };
+        for (j, (key, strength)) in SNAP_ACTIONS.into_iter().enumerate() {
+            let source = clip.clone();
+            let face = if cfg!(feature = "workspace-experimental") {
+                format!("{strength}%")
+            } else {
+                format!("Snap {strength}%")
+            };
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(key, &face, width, false, move |s| {
                         if selected_note_index(s, &source) == Some(primary) {
                             batch::snap(s, &source, strength);
                         }
                     })
                     .label(format!(
-                        "Move selected notes {strength}% toward the nearest grid step"
-                    )),
+                        "Snap selected notes {strength}% toward the nearest grid step"
+                    ))
+                    .help(format!("Snap selected notes {strength}% toward the grid")),
                     key,
                     cursor_key.as_deref() == Some(key),
                     p.accent,
@@ -4585,10 +4630,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // overridden transparent in this flow. The early-return flows above
     // keep the panel fill: they nest the toolbar inside the panel, where
     // the fill already paints beneath it.
-    el().size(w, h)
+    let editor = el()
+        .size(w, h)
         .fill(p.bg)
         .child(toolbar)
-        .child(panel.fill(rune::Color::TRANSPARENT))
+        .child(panel.fill(rune::Color::TRANSPARENT));
+    #[cfg(feature = "workspace-experimental")]
+    if let Some(tools) = tools::view(s, p, &grid, w, h) {
+        return editor.child(tools);
+    }
+    editor
 }
 
 #[cfg(test)]

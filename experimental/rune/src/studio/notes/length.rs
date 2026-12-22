@@ -195,6 +195,11 @@ pub(super) struct Entry {
     message: String,
 }
 
+#[cfg(feature = "workspace-experimental")]
+pub(super) fn active(s: &Studio) -> bool {
+    s.notes.length.target.is_some()
+}
+
 pub(super) fn cancel(s: &mut Studio) {
     let entry = &mut s.notes.length;
     entry.moved.clear();
