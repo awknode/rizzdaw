@@ -103,11 +103,12 @@ fn tab_face<S: Host + 'static>(state: &State, t: Tokens, index: usize, tab: &Tab
     let tab_key = tab.key.clone();
     face
         .on_press(move |s: &mut S| dispatch(s, Action::ClickTab(tab_key.clone())))
-        .on_key_preview(move |s: &mut S, ev, _tx| {
+        .on_key_preview(move |s: &mut S, ev, tx| {
             if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
                 return false;
             }
-            match ev.key {
+            let moved = matches!(ev.key, Key::Left | Key::Right | Key::Home | Key::End);
+            let handled = match ev.key {
                 Key::Left => {
                     dispatch(s, Action::MoveFocus(-1));
                     true
@@ -129,7 +130,19 @@ fn tab_face<S: Host + 'static>(state: &State, t: Tokens, index: usize, tab: &Tab
                     true
                 }
                 _ => false,
+            };
+            if moved {
+                // UIW54: framework focus must follow the roving focus — the
+                // width-aware window moves to keep the roving tab mounted,
+                // which can unmount the element focus was sitting on. Focus
+                // the newly-selected tab explicitly or keyboard traversal
+                // dies stranded on a hidden element.
+                let st = s.workspace_ui();
+                if let Some(tab) = st.tabs.get(st.focus) {
+                    tx.focus(format!("wui-tab-{}", tab.key), true);
+                }
             }
+            handled
         })
 }
 

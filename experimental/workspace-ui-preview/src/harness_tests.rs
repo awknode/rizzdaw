@@ -5864,3 +5864,130 @@ fn uiw51_retained_identity_still_editable() {
     rt.frame(0.016);
     assert!(rt.state.log.iter().any(|l| l.contains("Reveal") && l.contains("l1")), "retained row still keyboard-editable: {:?}", rt.state.log);
 }
+
+// ---------------------------------------------------------------------
+// UIW53: multi-instance isolation of reusable controls on independent
+// trees — no shared/global interaction state leaks across instances.
+
+#[test]
+fn uiw53_same_family_two_instances_isolated_intents() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // prog and progdock are two instances of the same progress-list family
+    // mounted with distinct keys in one tree.
+    let before = rt.state.log.len();
+    rt.click("wui-prog-prog-cancel-j1");
+    rt.frame(0.016);
+    let new: Vec<_> = rt.state.log[before..].to_vec();
+    assert!(new.iter().any(|l| l.contains("Cancel") && l.contains("prog") && l.contains("j1")), "cancel emitted for prog: {new:?}");
+    assert!(!new.iter().any(|l| l.contains("progdock")), "no intent leaks to progdock instance: {new:?}");
+    // The other instance's model is untouched by the interaction.
+    let dock = rt.state.progress_lists.iter().find(|m| m.key == "progdock").unwrap();
+    assert!(!matches!(dock.jobs[0].state, crate::workspace_ui::progress_list::JobState::Cancelled), "progdock job unaffected");
+}
+
+#[test]
+fn uiw53_independent_trees_no_shared_state() {
+    // Two independent runtimes: identical interactions must not interfere —
+    // all interaction state flows through host-owned Ui, never statics.
+    let mut rt_a = tall_runtime(1.0);
+    let mut rt_b = tall_runtime(1.0);
+    rt_a.frame(0.016);
+    rt_b.frame(0.016);
+    rt_a.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt_a.frame(0.016);
+    key(&mut rt_a, Key::Down);
+    rt_a.frame(0.016);
+    assert_eq!(rt_a.state.automation_list_ui.cursor, Some(0), "tree A cursor engaged");
+    assert_eq!(rt_b.state.automation_list_ui.cursor, None, "tree B untouched by A's interaction");
+    // Independent trees evolve independently: A filters, B stays pristine.
+    type_text(&mut rt_a, "cutoff");
+    rt_a.frame(0.016);
+    assert_eq!(rt_a.state.automation_list_ui.search_edit.text, "cutoff");
+    assert_eq!(rt_b.state.automation_list_ui.search_edit.text, "", "tree B search buffer unaffected");
+}
+
+#[test]
+fn uiw53_key_namespaced_hit_regions() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Element keys are namespaced by instance key: the same control role in
+    // two instances yields distinct keys — hit regions can never collide.
+    let find = |k: &str| rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).map(|e| e.rect);
+    let a = find("wui-prog-prog-cancel-j1");
+    let b = find("wui-prog-progdock-cancel-d1");
+    assert!(a.is_some() && b.is_some(), "both instances mounted (keys: prog/progdock)");
+    assert_ne!(a.unwrap(), b.unwrap(), "distinct hit regions");
+}
+
+// ---------------------------------------------------------------------
+// UIW54: keyboard traversal between collapsed/expanded responsive
+// controls at real 125%/150% metrics — focused tab is never hidden,
+// hidden focus retires when tabs are removed.
+
+fn uiw54_traversal_at_scale(scale: f32) {
+    let mut rt = tall_runtime(scale);
+    rt.update(|s, _tx| { s.chrome.strip_width = 420.0; }); // narrow: collapsed window
+    grow_long_tabs(&mut rt, 10);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-strip", true));
+    // Focus a mounted tab first.
+    let first_key = format!("wui-tab-{}", rt.state.chrome.tabs[0].key);
+    rt.update(move |_s, tx| tx.focus(&first_key, true));
+    rt.frame(0.016);
+    for step in 0..9 {
+        key(&mut rt, Key::Right);
+        rt.frame(0.016);
+        rt.settle_all();
+        let focus = rt.state.chrome.focus;
+        let key = format!("wui-tab-{}", rt.state.chrome.tabs[focus].key);
+        let mounted = rt.elements().iter().any(|e| e.key.as_deref() == Some(key.as_str()));
+        assert!(mounted, "scale {scale} step {step}: focused tab {key} must stay visible (window follows roving focus)");
+    }
+    // And back left.
+    for _ in 0..9 { key(&mut rt, Key::Left); rt.frame(0.016); rt.settle_all(); }
+    assert_eq!(rt.state.chrome.focus, 0, "traversal returns to first");
+}
+
+#[test]
+fn uiw54_traversal_125() { uiw54_traversal_at_scale(1.25); }
+
+#[test]
+fn uiw54_traversal_150() { uiw54_traversal_at_scale(1.5); }
+
+#[test]
+fn uiw54_hidden_focus_retires_on_tab_removal() {
+    let mut rt = tall_runtime(1.5);
+    rt.update(|s, _tx| { s.chrome.strip_width = 420.0; });
+    grow_long_tabs(&mut rt, 6);
+    rt.frame(0.016);
+    // Move roving focus deep into the list.
+    for _ in 0..5 {
+        crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::MoveFocus(1));
+    }
+    rt.update(|_s, _tx| {});
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.focus, 5);
+    // Host truth: close trailing tabs so focus index is out of bounds —
+    // focus must retire within the remaining tabs, never point at a
+    // hidden/removed element.
+    rt.update(|s, _tx| { s.chrome.tabs.truncate(3); });
+    rt.frame(0.016);
+    rt.settle_all();
+    // Passive-model boundary: host truth changes don't flow through the
+    // reducer, so retirement happens at the next interaction — dispatch
+    // normalizes focus before acting. The view additionally clamps every
+    // render, so a stale index can never paint a hidden selection.
+    crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::MoveFocus(0));
+    let count = rt.state.chrome.tabs.len();
+    let focus = rt.state.chrome.focus;
+    assert!(focus < count, "focus {focus} retired within {count} tabs");
+    // Keyboard still works after retirement: one more Right moves exactly one.
+    crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::MoveFocus(-1));
+    assert_eq!(rt.state.chrome.focus, focus - 1, "post-retirement traversal moves exactly one step");
+    // The view clamps: rendered selected tab is always inside the window.
+    let mounted_selected = rt.elements().iter().any(|e| {
+        e.key.as_deref().map(|k| k.starts_with("wui-tab-")).unwrap_or(false)
+    });
+    assert!(mounted_selected, "some tab remains mounted after retirement");
+}

@@ -52,6 +52,19 @@ pub trait Host {
 /// Run one operator action: reduce interaction state, then deliver every
 /// emitted intent to the host in order.
 pub fn dispatch<S: Host>(s: &mut S, action: Action) {
+    // UIW54: retire hidden focus — host truth (tab close/replacement) can
+    // shrink the list out from under the roving focus without any action
+    // flowing through here. Normalize on every dispatch so the next key
+    // press never moves focus deeper into unmounted territory.
+    {
+        let st = s.workspace_ui_mut();
+        let count = st.tabs.len();
+        if count == 0 {
+            st.focus = 0;
+        } else if st.focus >= count {
+            st.focus = count - 1;
+        }
+    }
     let intents = reduce(s.workspace_ui_mut(), action);
     for intent in intents {
         s.emit(intent);
