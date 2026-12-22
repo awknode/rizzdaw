@@ -201,6 +201,11 @@ pub enum Action {
     // Presets.
     SelectPreset(usize),
     ToggleFavorite(usize),
+    ToggleFavoritesOnly,
+    MoveListCursor(isize),
+    /// Choose the highlighted visible preset — same protection semantics as
+    /// clicking it.
+    ChooseHighlighted,
     ConfirmSwitch,
     DeclineSwitch,
     // Host notifications.
@@ -325,6 +330,12 @@ pub struct State {
     pub editor: Option<Editor>,
     pub add_flow: AddFlow,
     pub presets: Vec<Preset>,
+    /// Unified preset search text (case-insensitive Unicode substring).
+    pub preset_search: TextEdit,
+    /// When true the list shows favorites only; composes with search.
+    pub favorites_only: bool,
+    /// Keyboard cursor over the *visible* (filtered) preset list.
+    pub list_cursor: usize,
     /// Last refusal, surfaced in the panel instead of dropped.
     pub notice: Option<String>,
 }
@@ -370,8 +381,26 @@ impl State {
                     favorite: false,
                 },
             ],
+            preset_search: TextEdit::default(),
+            favorites_only: false,
+            list_cursor: 0,
             notice: None,
         }
+    }
+
+    /// The visible preset list after search + favorites filtering, as
+    /// (real index, preset) pairs in stable contract order. Search is a
+    /// case-insensitive Unicode substring match on the preset name.
+    pub fn visible_presets(&self) -> Vec<(usize, &Preset)> {
+        let query = preset_search_text(&self.preset_search).to_lowercase();
+        self.presets
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !self.favorites_only || p.favorite)
+            .filter(|(_, p)| {
+                query.is_empty() || p.name.to_lowercase().contains(&query)
+            })
+            .collect()
     }
 
     pub fn instance(&self, id: InstanceId) -> Option<&Instance> {
@@ -380,6 +409,12 @@ impl State {
     fn instance_mut(&mut self, id: InstanceId) -> Option<&mut Instance> {
         self.instances.iter_mut().find(|i| i.id == id)
     }
+}
+
+/// TextEdit content helper kept in one place so filter and tests read the
+/// same source of truth.
+pub fn preset_search_text(edit: &TextEdit) -> &str {
+    edit.text.as_str()
 }
 
 fn param_at(index: usize) -> Option<&'static Param> {
@@ -717,6 +752,29 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             }
             Ok(vec![])
         }
+        ToggleFavoritesOnly => {
+            state.favorites_only = !state.favorites_only;
+            state.list_cursor = 0;
+            Ok(vec![])
+        }
+        MoveListCursor(delta) => {
+            let count = state.visible_presets().len();
+            if count > 0 {
+                state.list_cursor =
+                    (state.list_cursor as isize + delta).rem_euclid(count as isize) as usize;
+            } else {
+                state.list_cursor = 0;
+            }
+            Ok(vec![])
+        }
+        ChooseHighlighted => {
+            let visible = state.visible_presets();
+            let Some((real, _)) = visible.get(state.list_cursor).copied() else {
+                return Ok(vec![]);
+            };
+            // Recurse through the exact same protection path as a click.
+            reduce_inner(state, SelectPreset(real))
+        }
         ConfirmSwitch => {
             let editor = state.editor.as_mut().ok_or(Refusal::NoEditor)?;
             let index = editor.pending_switch.take().ok_or(Refusal::NoEditor)?;
@@ -1024,6 +1082,53 @@ mod tests {
         reduce(&mut s, Action::CommitEntry).unwrap_err();
         let entry = s.editor.as_ref().unwrap().entry.as_ref().unwrap();
         assert!(entry.error.is_some());
+    }
+
+
+    #[test]
+    fn unified_search_filters_case_insensitive_unicode() {
+        let mut s = open();
+        assert_eq!(s.visible_presets().len(), 4, "empty search shows all");
+        s.preset_search.replace_text("LONG");
+        assert_eq!(s.visible_presets().len(), 1);
+        assert_eq!(s.visible_presets()[0].1.name, "Long ring");
+        s.preset_search.replace_text("ring");
+        assert_eq!(s.visible_presets().len(), 1, "case-insensitive substring");
+        s.preset_search.replace_text("");
+        assert_eq!(s.visible_presets().len(), 4);
+    }
+
+    #[test]
+    fn favorites_only_composes_with_search() {
+        let mut s = open();
+        reduce(&mut s, Action::ToggleFavoritesOnly).unwrap();
+        assert_eq!(s.visible_presets().len(), 1, "one factory favorite");
+        assert_eq!(s.visible_presets()[0].1.name, "Factory default");
+        // Star another and it joins the filtered list.
+        reduce(&mut s, Action::ToggleFavorite(2)).unwrap();
+        assert_eq!(s.visible_presets().len(), 2);
+        // Search narrows inside the favorites view.
+        s.preset_search.replace_text("dull");
+        assert_eq!(s.visible_presets().len(), 1);
+        assert_eq!(s.visible_presets()[0].1.name, "Dull snap");
+    }
+
+    #[test]
+    fn list_cursor_wraps_and_choose_uses_protection() {
+        let mut s = open();
+        // Cursor walks the visible list with wraparound.
+        reduce(&mut s, Action::MoveListCursor(-1)).unwrap();
+        assert_eq!(s.list_cursor, 3, "wraps to last");
+        reduce(&mut s, Action::MoveListCursor(1)).unwrap();
+        assert_eq!(s.list_cursor, 0);
+        // Clean choose loads directly through the same path as a click.
+        reduce(&mut s, Action::ChooseHighlighted).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().draft, s.presets[0].values);
+        // Dirty choose arms the guard instead of discarding.
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        reduce(&mut s, Action::MoveListCursor(1)).unwrap();
+        reduce(&mut s, Action::ChooseHighlighted).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().pending_switch, Some(1));
     }
 
     #[test]
