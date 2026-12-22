@@ -9,7 +9,7 @@
 
 use crate::design::{CAPTION, Tokens};
 use rune::tok::space::S1;
-use rune::{Cx, El, Key, col, row, text};
+use rune::{Cx, El, col, row, text};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SurfaceStatus {
