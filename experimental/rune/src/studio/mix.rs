@@ -21,6 +21,13 @@ use std::{
     time::Instant,
 };
 
+#[path = "mix/bank.rs"]
+mod bank;
+#[path = "mix/console.rs"]
+mod console;
+
+const WORKSPACE: bool = cfg!(feature = "workspace-experimental");
+
 const MICRO: TextStyle = TextStyle::new(9.0, 600.0).mono().lh(11.0);
 const SMALL_NUMBER: TextStyle = TextStyle::new(11.0, 600.0).mono().lh(14.0);
 const HEADER_H: f32 = 52.0;
@@ -101,6 +108,7 @@ impl Sections {
 
 #[derive(Default)]
 pub struct State {
+    bank: RefCell<Option<Arc<bank::Projection>>>,
     controls: RefCell<HashMap<Target, Control>>,
     routing_controls: RefCell<HashMap<RoutingTarget, Control>>,
     meters: RefCell<Meters>,
@@ -1223,6 +1231,14 @@ impl Geometry {
             7.0
         };
         let meter_gap = if master { 4.0 } else { 2.0 };
+        let (meter_x, meter_w) = if WORKSPACE {
+            let gap = if narrow { 5.0 } else { (width * 0.075).round() };
+            let x = (fader_x + cap_w / 2.0 + gap).round();
+            let lane = ((width - x - meter_gap - 25.0) * 0.5).floor();
+            (x, lane.clamp(7.0, if master { 16.0 } else { 12.0 }))
+        } else {
+            (meter_x, meter_w)
+        };
         let meter_label_x = meter_x + meter_w * 2.0 + meter_gap + 4.0;
         let button_w = if narrow { 26.0 } else { 29.0 };
         let button_gap = 5.0;
@@ -1235,6 +1251,15 @@ impl Geometry {
         // collapses first (see routing_layout), so this point is only reached
         // in genuinely degenerate heights.
         let fader_bottom = (height - sections.bottom_h).max(fader_top);
+        // Leave space for the entire cap above +6 and below silence, and
+        // for L/R outside the measured area. The hit area and both maps
+        // consume this same travel, including on dense bottom-slot panels.
+        let (fader_top, fader_bottom) = if WORKSPACE && fader_bottom - fader_top >= 24.0 {
+            let head = if routing_height > 0.0 { 10.0 } else { 2.0 };
+            (fader_top + head, fader_bottom - 6.0)
+        } else {
+            (fader_top, fader_bottom)
+        };
         Self {
             width,
             fader_top,
@@ -1289,23 +1314,22 @@ fn routing_layout(strip: &RoutingStrip, expanded: bool, strip_height: f32) -> Ro
     let content_height = routing_content_height(visible);
     let pinned_height = ROUTE_ROW_H * 2.0 + ROUTE_GAP * 2.0;
     let natural_height = content_height + pinned_height;
+    RoutingLayout {
+        visible,
+        content_height,
+        viewport_height: natural_height.min(routing_budget(strip_height)),
+    }
+}
+
+fn routing_budget(strip_height: f32) -> f32 {
     let sections = Sections::for_height(strip_height);
     let available = strip_height - sections.bottom_h - sections.fader_top - MIN_FADER_TRAVEL;
     // The bottom-slot mixer can be shorter than the console's minimum useful
     // routing block. Hide routing there rather than overlapping the pinned
     // rows or stealing the last of the fader travel; the full-page mixer keeps
     // the complete control set.
-    let minimum = pinned_height + ROUTE_ROW_H + ROUTE_PAD;
-    let viewport_height = if available < minimum {
-        0.0
-    } else {
-        natural_height.min(available)
-    };
-    RoutingLayout {
-        visible,
-        content_height,
-        viewport_height,
-    }
+    let minimum = ROUTE_ROW_H * 3.0 + ROUTE_GAP * 2.0 + ROUTE_PAD;
+    if available < minimum { 0.0 } else { available }
 }
 
 fn compact_db(db: f32) -> String {
@@ -1447,37 +1471,43 @@ fn paint_fader(mut shape: Shape, g: Geometry, value: f32, color: Color, t: Token
     let travel = g.travel();
     let x = g.fader_x;
     shape = shape.rounded_rect([x - 3.5, top, 7.0, travel], 3.5, t.background);
-    shape = shape.rect([x - 0.5, top + 2.0, 1.0, travel - 4.0], t.stroke.alpha(0.7));
-    for db in [
-        -60.0, -48.0, -36.0, -24.0, -18.0, -12.0, -6.0, -3.0, 0.0, 6.0,
-    ] {
-        let y = fader_y(db, top, travel);
-        let major = matches!(db, -60.0 | -24.0 | -12.0 | -6.0 | 0.0 | 6.0);
-        let len = if major { 10.0 } else { 6.0 };
+    if travel > 4.0 {
+        shape = shape.rect([x - 0.5, top + 2.0, 1.0, travel - 4.0], t.stroke.alpha(0.7));
+    }
+    if !WORKSPACE {
+        for db in [
+            -60.0, -48.0, -36.0, -24.0, -18.0, -12.0, -6.0, -3.0, 0.0, 6.0,
+        ] {
+            let y = fader_y(db, top, travel);
+            let major = matches!(db, -60.0 | -24.0 | -12.0 | -6.0 | 0.0 | 6.0);
+            let len = if major { 10.0 } else { 6.0 };
+            shape = shape.line(
+                [x - len - 8.0, y],
+                [x - 8.0, y],
+                if db == 0.0 { 2.0 } else { 1.0 },
+                LineCap::Butt,
+                if db == 0.0 { t.accent } else { t.stroke },
+            );
+        }
+        let unity = fader_y(0.0, top, travel);
         shape = shape.line(
-            [x - len - 8.0, y],
-            [x - 8.0, y],
-            if db == 0.0 { 2.0 } else { 1.0 },
+            [x - g.cap_w / 2.0 - 4.0, unity],
+            [x + g.cap_w / 2.0 + 4.0, unity],
+            1.5,
             LineCap::Butt,
-            if db == 0.0 { t.accent } else { t.stroke },
+            t.accent.alpha(0.72),
         );
     }
-    let unity = fader_y(0.0, top, travel);
-    shape = shape.line(
-        [x - g.cap_w / 2.0 - 4.0, unity],
-        [x + g.cap_w / 2.0 + 4.0, unity],
-        1.5,
-        LineCap::Butt,
-        t.accent.alpha(0.72),
-    );
     let y = fader_y(value, top, travel);
-    shape = shape.line(
-        [x, y + g.cap_h * 0.35],
-        [x, bottom - 2.0],
-        1.2,
-        LineCap::Round,
-        color.alpha(0.22),
-    );
+    if y + g.cap_h * 0.35 < bottom - 2.0 {
+        shape = shape.line(
+            [x, y + g.cap_h * 0.35],
+            [x, bottom - 2.0],
+            if WORKSPACE { 2.5 } else { 1.2 },
+            LineCap::Round,
+            color.alpha(if WORKSPACE { 0.74 } else { 0.22 }),
+        );
+    }
     let cap_x = x - g.cap_w / 2.0;
     let cap_y = y - g.cap_h / 2.0;
     shape = shape.rounded_rect(
@@ -1491,6 +1521,17 @@ fn paint_fader(mut shape: Shape, g: Geometry, value: f32, color: Color, t: Token
         3.0,
         t.text,
     );
+    if WORKSPACE {
+        // A single full-width hairline points to the scale, even over a
+        // dark track colour. Keep the colour on the finger grip instead.
+        return shape
+            .rect([cap_x + 2.0, cap_y + 2.0, g.cap_w - 4.0, 2.5], color)
+            .rect([cap_x + 1.0, y - 1.0, g.cap_w - 2.0, 2.0], t.background)
+            .rect(
+                [cap_x + 4.0, y + 4.0, g.cap_w - 8.0, 1.5],
+                t.background.alpha(0.4),
+            );
+    }
     shape = shape.rect([cap_x + 5.0, y - 1.0, g.cap_w - 10.0, 2.0], t.background);
     shape = shape.rect(
         [x - 2.0, cap_y + 3.0, 4.0, g.cap_h - 6.0],
@@ -1570,10 +1611,19 @@ fn paint_meter(mut shape: Shape, g: Geometry, meter: Meter, master: bool, t: Tok
         };
         shape = shape.rect(
             [x0 - 1.0, y0, pair_w + 2.0, y1 - y0],
-            color.alpha(if master { 0.038 } else { 0.026 }),
+            color.alpha(if WORKSPACE {
+                0.065
+            } else if master {
+                0.038
+            } else {
+                0.026
+            }),
         );
     }
     for db in [6.0, 0.0, -6.0, -12.0, -24.0, -36.0, -48.0, -60.0] {
+        if WORKSPACE && height < 48.0 && db != 0.0 {
+            continue;
+        }
         let y = meter_y(db, top, height);
         shape = shape.line(
             [x0 - 1.0, y],
@@ -1590,8 +1640,36 @@ fn paint_meter(mut shape: Shape, g: Geometry, meter: Meter, master: bool, t: Tok
     let hold_db = meter.hold_db();
     for side in 0..2 {
         let x = x0 + side as f32 * (g.meter_w + g.meter_gap);
-        shape = paint_meter_level(shape, g, side, meter.peak_db[side], 0.27, 0.0, t);
-        shape = paint_meter_level(shape, g, side, meter.rms_db[side], 0.88, 1.0, t);
+        shape = paint_meter_level(
+            shape,
+            g,
+            side,
+            meter.peak_db[side],
+            if WORKSPACE { 0.42 } else { 0.27 },
+            0.0,
+            t,
+        );
+        shape = paint_meter_level(
+            shape,
+            g,
+            side,
+            meter.rms_db[side],
+            if WORKSPACE { 0.94 } else { 0.88 },
+            1.0,
+            t,
+        );
+        if WORKSPACE && meter.peak_db[side] > -60.0 {
+            let peak = meter.peak_db[side];
+            let y = meter_y(peak, top, height);
+            let color = if peak > 0.0 {
+                t.danger
+            } else if peak >= -12.0 {
+                t.warning
+            } else {
+                t.ok
+            };
+            shape = shape.rect([x, y, g.meter_w, 1.5], color);
+        }
         if hold_db[side] > -60.0 {
             let y = meter_y(hold_db[side], top, height);
             shape = shape.rect([x - 0.5, y - 0.7, g.meter_w + 1.0, 1.4], t.text);
@@ -1612,7 +1690,7 @@ fn paint_meter(mut shape: Shape, g: Geometry, meter: Meter, master: bool, t: Tok
             t.background,
         );
     }
-    if master || g.width >= 120.0 {
+    if !WORKSPACE && (master || g.width >= 120.0) {
         for side in 0..2 {
             let x = x0 + side as f32 * (g.meter_w + g.meter_gap);
             shape = shape.rounded_rect(
@@ -1634,8 +1712,6 @@ fn paint_strip(
     selected: bool,
     pan: Option<f32>,
     mute_solo: Option<(bool, bool)>,
-    volume: f32,
-    meter: Meter,
     master: bool,
     t: Tokens,
 ) -> Shape {
@@ -1645,8 +1721,25 @@ fn paint_strip(
         t.panel.mix(t.background, 0.16)
     };
     let mut shape = Shape::with_capacity(96).rect([0.0, 0.0, width, height], base);
+    if WORKSPACE {
+        let header = if master || selected { t.accent } else { color };
+        let opacity = if selected {
+            0.13
+        } else if master {
+            0.085
+        } else {
+            0.038
+        };
+        shape = shape.rect([0.0, 0.0, width, HEADER_H], header.alpha(opacity));
+        if master {
+            shape = shape.rect([0.0, 0.0, 1.0, height], t.accent.alpha(0.55));
+        }
+    }
     if selected {
-        shape = shape.rect([0.0, 0.0, width, height], t.accent.alpha(0.045));
+        shape = shape.rect(
+            [0.0, 0.0, width, height],
+            t.accent.alpha(if WORKSPACE { 0.027 } else { 0.045 }),
+        );
     }
     shape = shape.rect(
         [0.0, 0.0, width, 3.0],
@@ -1692,8 +1785,7 @@ fn paint_strip(
             t,
         );
     }
-    shape = paint_fader(shape, g, volume, color, t);
-    paint_meter(shape, g, meter, master, t)
+    shape
 }
 
 fn scale_overlay(g: Geometry, mode: WidthMode, height: f32, master: bool, t: Tokens) -> El {
@@ -2456,6 +2548,21 @@ fn routing_section(
                 .child(content)
                 .absolute(0.0, 0.0),
         );
+    } else if WORKSPACE && scroll_h >= ROUTE_ROW_H {
+        let output = match strip.output {
+            Some(id) => track_label(&strip.sources, id).unwrap_or("Unknown"),
+            None => "Master",
+        };
+        let label = format!("Out → {output}");
+        section = section.child(
+            text(label.clone())
+                .font(SMALL_NUMBER)
+                .color(t.secondary)
+                .w(width - 6.0)
+                .truncate_fade()
+                .help_when_truncated(label)
+                .absolute(3.0, scroll_h - 17.0),
+        );
     }
     section
         .child(
@@ -3083,6 +3190,7 @@ struct StripSpec {
     mode: WidthMode,
     position: usize,
     active: MixerStrip,
+    routing_height: f32,
 }
 
 fn strip(
@@ -3098,6 +3206,7 @@ fn strip(
         mode,
         position: strip_position,
         active: active_strip,
+        routing_height,
     } = spec;
     let id = channel.map(|(_, track)| track.id());
     let key = id.map_or_else(|| "master".to_owned(), |id| id.to_string());
@@ -3111,7 +3220,13 @@ fn strip(
     let master = channel.is_none();
     let routing = route_strip.filter(|_| !master);
     let routing_expanded = routing.is_some_and(|strip| s.mix.expanded_sends.contains(&strip.track));
-    let routing_layout = routing.map(|strip| routing_layout(strip, routing_expanded, h));
+    let routing_layout = routing.map(|strip| {
+        let mut layout = routing_layout(strip, routing_expanded, h);
+        if WORKSPACE {
+            layout.viewport_height = routing_height;
+        }
+        layout
+    });
     let strip_cursor = id.map_or(MixerStrip::Master, MixerStrip::Track);
     let roving_rows = control_rows(master, routing, routing_expanded, routing_layout);
     let roving = StripRoving {
@@ -3128,7 +3243,7 @@ fn strip(
         width,
         h,
         master,
-        routing_layout.map_or(0.0, |layout| layout.viewport_height),
+        routing_layout.map_or(routing_height, |layout| layout.viewport_height),
     );
     let meter = s
         .mix
@@ -3156,11 +3271,16 @@ fn strip(
         selected,
         pan_control.as_ref().map(|(_, control, _)| control.value()),
         channel.map(|(_, track)| (track.mute(), track.solo())),
-        volume.value(),
-        meter,
         master,
         t,
     );
+    let (shape, scales) = if WORKSPACE {
+        console::rulers(shape, g, h, t)
+    } else {
+        (shape, scale_overlay(g, mode, h, master, t))
+    };
+    let shape = paint_fader(shape, g, volume.value(), color, t);
+    let shape = paint_meter(shape, g, meter, master, t);
     let mut body = el()
         .key(format!("mix-strip-{key}"))
         .role("group")
@@ -3172,7 +3292,7 @@ fn strip(
         .size(width, h)
         .min_w(width)
         .child(canvas(shape).size(width, h).a11y_hidden())
-        .child(scale_overlay(g, mode, h, master, t));
+        .child(scales);
 
     if let (Some(route), Some(layout)) = (routing, routing_layout)
         && layout.viewport_height > 0.0
@@ -3204,25 +3324,36 @@ fn strip(
         } else {
             12.0
         };
+        let tag = if WORKSPACE && !g.sections.peak_visible && meter.clipped() {
+            ("CLIP", t.danger)
+        } else if WORKSPACE && !g.sections.peak_visible && !meter.available() {
+            ("PK N/A", t.secondary)
+        } else if kind == ChannelKind::Instrument {
+            (kind.tag(), t.accent)
+        } else {
+            (kind.tag(), t.secondary)
+        };
         body = body
             .child(
                 text(format!("{:02}", i + 1))
-                    .font(MICRO)
-                    .color(t.secondary)
-                    .absolute(title_x, 12.0)
-                    .a11y_hidden(),
-            )
-            .child(
-                text(kind.tag())
-                    .font(MICRO)
-                    .color(if kind == ChannelKind::Instrument {
+                    .font(if WORKSPACE { SMALL_NUMBER } else { MICRO })
+                    .color(if selected && WORKSPACE {
                         t.accent
                     } else {
                         t.secondary
                     })
-                    .w(48.0)
+                    .w((width - 45.0 - title_x).max(18.0))
                     .truncate_fade()
-                    .absolute(width - 54.0, 12.0)
+                    .absolute(title_x, 12.0)
+                    .a11y_hidden(),
+            )
+            .child(
+                text(tag.0)
+                    .font(MICRO)
+                    .color(tag.1)
+                    .w(38.0)
+                    .truncate_fade()
+                    .absolute(width - 42.0, 12.0)
                     .a11y_hidden(),
             )
             .child(
@@ -3232,7 +3363,7 @@ fn strip(
                     .truncate_fade()
                     .help_when_truncated(full_name.clone())
                     .color(if selected { t.accent } else { t.text })
-                    .absolute(title_x, 29.0),
+                    .absolute(if WORKSPACE { 12.0 } else { title_x }, 29.0),
             )
             .child(
                 roving_item(
@@ -3334,6 +3465,21 @@ fn strip(
             );
     } else {
         let clips = s.frame.as_ref().map_or(0, |f| f.status.master_clip_count);
+        let counter_missing = WORKSPACE
+            && s.frame
+                .as_ref()
+                .is_none_or(|frame| s.lost || frame.device_lost || frame.status.fault_reset);
+        let counter = if counter_missing {
+            "N/A".into()
+        } else {
+            clips.to_string()
+        };
+        let counter_label = if counter_missing {
+            "Device clip counter unavailable".into()
+        } else {
+            format!("{clips} clipped samples at the final device output")
+        };
+        let overload = !counter_missing && clips > 0;
         let (detail, compact_title) = if s.lost {
             ("OFFLINE", "MASTER · OFFLINE")
         } else if s.null {
@@ -3350,16 +3496,27 @@ fn strip(
                     .absolute(13.0, 13.0),
             )
             .child(
-                text("CLIPPED SAMPLES")
-                    .font(MICRO)
-                    .color(if clips > 0 { t.danger } else { t.secondary })
-                    .absolute(13.0, g.sections.button_y + 4.0),
+                text(if WORKSPACE {
+                    "CLIPS"
+                } else {
+                    "CLIPPED SAMPLES"
+                })
+                .font(MICRO)
+                .color(if overload { t.danger } else { t.secondary })
+                .absolute(13.0, g.sections.button_y + 4.0),
             )
             .child(
-                text(clips.to_string())
+                text(counter)
+                    .label(counter_label.clone())
+                    .help(counter_label)
                     .font(SMALL_NUMBER)
-                    .color(if clips > 0 { t.danger } else { t.text })
-                    .absolute(width - 34.0, g.sections.button_y + 3.0),
+                    .color(if overload { t.danger } else { t.text })
+                    .w(if WORKSPACE { width - 68.0 } else { 32.0 })
+                    .truncate_fade()
+                    .absolute(
+                        if WORKSPACE { 57.0 } else { width - 34.0 },
+                        g.sections.button_y + 3.0,
+                    ),
             );
         if !compact {
             body = body.child(
@@ -3371,6 +3528,9 @@ fn strip(
                     .absolute(13.0, 35.0)
                     .a11y_hidden(),
             );
+        }
+        if WORKSPACE && routing_height >= 56.0 {
+            body = body.child(console::bridge(meter, width - 18.0, t).absolute(9.0, ROUTE_Y));
         }
         // Imported gain may exceed the fader travel. Use the graphical
         // value only during a gesture, including in the compact header.
@@ -3505,7 +3665,7 @@ fn strip(
     let peak = hold_db[0].max(hold_db[1]);
     let value = if !meter.available() {
         "N/A".to_owned()
-    } else if meter.clipped() {
+    } else if meter.clipped() && !WORKSPACE {
         "CLIP".to_owned()
     } else if peak > -60.0 {
         format!("{peak:+.1}")
@@ -3517,6 +3677,8 @@ fn strip(
             "{name} peak measurement unavailable · {}",
             rizz_vm::forge::peak::ClippingHoldState::Unavailable.accessibility_caption()
         )
+    } else if meter.clipped() && WORKSPACE {
+        format!("Clear {name} peak hold and clip indicator: {value} dBFS, clipping held")
     } else if meter.clipped() || peak > -60.0 {
         format!("Clear {name} peak hold and clip indicator: {value} dBFS")
     } else {
@@ -3537,7 +3699,11 @@ fn strip(
                 t.stroke.alpha(0.58)
             },
         )
-        .fill(t.background.alpha(0.24))
+        .fill(if WORKSPACE && meter.clipped() {
+            t.danger.alpha(0.11)
+        } else {
+            t.background.alpha(0.24)
+        })
         .hover_fill(t.text.alpha(0.04))
         .focus_ring(2.0, 1.0, t.text)
         .help(if meter.available() {
@@ -3549,7 +3715,17 @@ fn strip(
             row()
                 .center()
                 .gap(4.0)
-                .child(text("PK").font(MICRO).color(t.secondary))
+                .child(if WORKSPACE && meter.clipped() {
+                    text("CLIP").font(MICRO).color(t.danger)
+                } else {
+                    text(if WORKSPACE && width >= 128.0 {
+                        "PK dBFS"
+                    } else {
+                        "PK"
+                    })
+                    .font(MICRO)
+                    .color(t.secondary)
+                })
                 .child(text(value).font(SMALL_NUMBER).color(if meter.clipped() {
                     t.danger
                 } else if meter.available() {
@@ -3977,9 +4153,9 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .borrow_mut()
         .update(s.frame.as_ref().filter(|_| !s.lost));
     let tracks = s.song.doc().tracks();
-    let (channel_indices, bus_indices) = arrange_mixer_channels(tracks, &s.mix.folded_groups);
-    let channel_indices = Arc::new(channel_indices);
-    let bus_indices = Arc::new(bus_indices);
+    let projection = bank::Projection::for_view(s);
+    let channel_indices = &projection.channels;
+    let bus_indices = &projection.returns;
     let mode = width_mode(w);
     let strip_w = strip_width(mode, w, channel_indices.len() + bus_indices.len(), t.inset);
     let master_w = master_width(strip_w, mode);
@@ -4001,21 +4177,18 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     // The strip fills whatever height the panel client offers. Sections compress
     // in tiers (see Sections::for_height) instead of forcing a floor the bank
     // cannot contain.
-    let strip_h = (h - 56.0 - t.inset).max(1.0);
-    let routing_strips = Arc::new(s.song.ctl.mixer_strips());
+    let compact = WORKSPACE && h < 360.0;
+    let top = if compact { 36.0 } else { 56.0 };
+    let strip_h = (h - top - if compact { 6.0 } else { t.inset }).max(1.0);
+    let routing_height = projection.routing_height(strip_h);
     let selected_key = tracks
         .get(s.track)
         .map(|track| format!("mix-strip-{}", track.id()));
-    let strip_order: Vec<_> = channel_indices
-        .iter()
-        .chain(bus_indices.iter())
-        .map(|&index| MixerStrip::Track(tracks[index].id()))
-        .chain(std::iter::once(MixerStrip::Master))
-        .collect();
-    let active_strip = resolve_mixer_cursor(s, &strip_order).unwrap_or(MixerStrip::Master);
+    let strip_order = &projection.order;
+    let active_strip = resolve_mixer_cursor(s, strip_order).unwrap_or(MixerStrip::Master);
     let active_control = resolve_mixer_control(
         tracks,
-        routing_strips.as_slice(),
+        &projection.routes,
         &s.mix.expanded_sends,
         active_strip,
         s.mix.control_row,
@@ -4023,32 +4196,13 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         strip_h,
     );
     let active_key = active_control.as_ref().map(|control| control.item.key());
-    let row_count = strip_order
-        .iter()
-        .filter_map(|&strip| {
-            let context = mixer_context(
-                tracks,
-                routing_strips.as_slice(),
-                &s.mix.expanded_sends,
-                strip,
-                strip_h,
-            )?;
-            Some(control_rows(
-                matches!(strip, MixerStrip::Master),
-                context.route,
-                context.expanded,
-                context.layout,
-            ))
-        })
-        .fold(0usize, |rows, strip_rows| rows.max(strip_rows.len()))
-        .max(1);
+    let row_count = projection.row_count(strip_h);
     // Each visual strip occupies a sparse pair of grid columns so two-item
     // rows (pan/readout, mute/solo, send target/level) have distinct cells.
     let column_count = strip_order.len().max(1) * 2;
 
-    let channel_key_indices = channel_indices.clone();
-    let channel_build_indices = channel_indices.clone();
-    let channel_projections = routing_strips.clone();
+    let channel_keys = projection.clone();
+    let channel_bank_data = projection.clone();
     let strips = row()
         .key("mix-strips")
         .h_full()
@@ -4057,15 +4211,13 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             channel_indices.len(),
             strip_w,
             move |s: &Studio, i| {
-                let doc_index = channel_key_indices[i];
+                let doc_index = channel_keys.channels[i];
                 format!("mix-strip-{}", s.song.doc().tracks()[doc_index].id()).into()
             },
             move |s: &Studio, i| {
-                let doc_index = channel_build_indices[i];
+                let doc_index = channel_bank_data.channels[i];
                 let track = &s.song.doc().tracks()[doc_index];
-                let route = channel_projections
-                    .iter()
-                    .find(|strip| strip.track == track.id());
+                let route = channel_bank_data.route(track.id());
                 strip(
                     s,
                     Some((doc_index, track)),
@@ -4076,6 +4228,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                         mode,
                         position: i,
                         active: active_strip,
+                        routing_height,
                     },
                     t,
                 )
@@ -4093,9 +4246,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .child(strips);
 
     let channel_count = channel_indices.len();
-    let bus_key_indices = bus_indices.clone();
-    let bus_build_indices = bus_indices.clone();
-    let bus_projections = routing_strips.clone();
+    let bus_keys = projection.clone();
+    let bus_bank_data = projection.clone();
     let bus_strips = row()
         .key("mix-bus-strips")
         .h_full()
@@ -4104,15 +4256,13 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             bus_indices.len(),
             strip_w,
             move |s: &Studio, i| {
-                let doc_index = bus_key_indices[i];
+                let doc_index = bus_keys.returns[i];
                 format!("mix-strip-{}", s.song.doc().tracks()[doc_index].id()).into()
             },
             move |s: &Studio, i| {
-                let doc_index = bus_build_indices[i];
+                let doc_index = bus_bank_data.returns[i];
                 let track = &s.song.doc().tracks()[doc_index];
-                let route = bus_projections
-                    .iter()
-                    .find(|strip| strip.track == track.id());
+                let route = bus_bank_data.route(track.id());
                 strip(
                     s,
                     Some((doc_index, track)),
@@ -4123,6 +4273,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                         mode,
                         position: channel_count + i,
                         active: active_strip,
+                        routing_height,
                     },
                     t,
                 )
@@ -4140,7 +4291,13 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .scroll_edge_fade(18.0)
         .focusable(false)
         .child(bus_strips);
-    let hint = "M mute · S solo · ←/→ channel · drag · Shift fine · double-click reset · click a value to type";
+    let hint = if WORKSPACE && w >= 920.0 {
+        "Gain dB  /  Meter dBFS · bright RMS · line holds peak     M mute · S solo · Shift fine · double-click reset"
+    } else if WORKSPACE {
+        "Gain dB  /  Meter dBFS · bright RMS · line holds peak"
+    } else {
+        "M mute · S solo · ←/→ channel · drag · Shift fine · double-click reset · click a value to type"
+    };
     let bus_present = !bus_indices.is_empty();
     let bus_x = t.inset + bank_w + bus_gap;
     let master_x = bus_x + bus_bank_w + gutter;
@@ -4156,6 +4313,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             mode,
             position: master_position,
             active: active_strip,
+            routing_height,
         },
         t,
     );
@@ -4208,7 +4366,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let add_x = (w - t.inset - 76.0).max(t.inset) - t.inset;
     let bank = bank
         .child(master_strip.absolute(master_x - t.inset, 0.0))
-        .child(add_return.absolute(add_x, -42.0));
+        .child(add_return.absolute(add_x, if compact { -29.0 } else { -42.0 }));
 
     let mut root = el()
         .key("mix-panel")
@@ -4220,36 +4378,38 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             text(format!("Mixer   /   {} channels", tracks.len()))
                 .font(SECTION)
                 .color(t.text)
-                .absolute(t.inset, 17.0),
+                .absolute(t.inset, if compact { 8.0 } else { 17.0 }),
         )
         .child(
             text(hint)
                 .font(CAPTION)
                 .color(t.secondary)
-                .absolute(t.inset + 210.0, 20.0),
+                .w((console_w - 302.0).max(0.0))
+                .truncate_fade()
+                .absolute(t.inset + 210.0, if compact { 10.0 } else { 20.0 }),
         )
         .child(
-            el().absolute(t.inset, 56.0)
+            el().absolute(t.inset, top)
                 .size(console_w, strip_h)
                 .fill(t.panel)
                 .a11y_hidden(),
         )
-        .child(bank.absolute(t.inset, 56.0))
+        .child(bank.absolute(t.inset, top))
         .child(
-            el().absolute(t.inset + bank_w + 2.0, 56.0)
+            el().absolute(t.inset + bank_w + 2.0, top)
                 .size(1.0, strip_h)
                 .fill(t.stroke)
                 .a11y_hidden(),
         );
     if bus_present {
         root = root.child(
-            el().absolute(master_x - gutter + 2.0, 56.0)
+            el().absolute(master_x - gutter + 2.0, top)
                 .size(1.0, strip_h)
                 .fill(t.stroke)
                 .a11y_hidden(),
         );
     }
-    root.child(routing_overlay(s, w, h, t, routing_strips.as_slice()))
+    root.child(routing_overlay(s, w, h, t, &projection.routes))
 }
 
 pub(super) fn ceiling_caption(state: MasterCeiling, gain: f32) -> (String, String, bool) {
@@ -4634,6 +4794,76 @@ mod tests {
         assert_eq!(meter_y(6.0, 10.0, 330.0), 10.0);
         assert_eq!(meter_y(-60.0, 10.0, 330.0), 340.0);
         assert!((meter_y(0.0, 10.0, 330.0) - (10.0 + 330.0 / 11.0)).abs() < 0.001);
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn bank_reuses_routing_across_meter_frames_but_invalidates_on_edits_and_folds()
+    -> anyhow::Result<()> {
+        let (mut rt, originals, group, _) = grouped_runtime()?;
+        rt.frame(0.0);
+        let original = bank::Projection::for_view(&rt.state);
+        assert_eq!(original.route(originals[0]).unwrap().output, Some(group));
+        rt.state.frame = Some(master_overload());
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(
+            &original,
+            &bank::Projection::for_view(&rt.state)
+        ));
+        let tree = rt.accessibility_json();
+        let label = accessibility_node(&tree, "mix-peak-master").unwrap()["name"]
+            .as_str()
+            .unwrap();
+        assert!(
+            label.contains("+1.6 dBFS") && label.contains("clipping held"),
+            "{label}"
+        );
+
+        rt.state.mix.folded_groups.insert(group);
+        let folded = bank::Projection::for_view(&rt.state);
+        assert!(!folded.order.contains(&MixerStrip::Track(originals[0])));
+        rt.state.song.ctl.set_mix_output(originals[0], None)?;
+        let edited = bank::Projection::for_view(&rt.state);
+        assert_eq!(edited.route(originals[0]).unwrap().output, None);
+        assert!(edited.order.contains(&MixerStrip::Track(originals[0])));
+        assert!(rt.state.song.ctl.undo()?);
+        let restored = bank::Projection::for_view(&rt.state);
+        assert_eq!(restored.order, folded.order);
+        assert_ne!(
+            restored.route(group).unwrap().revision,
+            folded.route(group).unwrap().revision
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn channels_returns_and_master_share_travel_when_send_rows_expand() -> anyhow::Result<()> {
+        let (mut rt, source, returns) = routing_runtime(4)?;
+        for expanded in [false, true] {
+            if expanded {
+                rt.click(&format!("mix-send-expander-{source}"));
+            }
+            rt.frame(0.016);
+            let elements = rt.elements();
+            let travel = |key: &str| {
+                let rect = elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap()
+                    .rect;
+                (rect[1], rect[3])
+            };
+            let master = travel("mix-volume-master");
+            assert!(master.1 >= 72.0);
+            for id in [source, returns[0]] {
+                assert_eq!(travel(&format!("mix-volume-{id}")), master);
+            }
+            let bank = bank::Projection::for_view(&rt.state);
+            assert_eq!(bank.row_count(620.0), if expanded { 12 } else { 10 });
+            assert_eq!(bank.row_count(178.0), 6);
+        }
+        Ok(())
     }
 
     #[test]
