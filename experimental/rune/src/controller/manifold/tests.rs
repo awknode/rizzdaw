@@ -336,6 +336,51 @@ fn incomplete_or_stale_worker_never_publishes() -> Result<()> {
 }
 
 #[test]
+fn granular_region_relocates_with_collected_strings_and_rejects_replaced_bytes() -> Result<()> {
+    use granular::GrainSource;
+    let dir = folder()?;
+    let (mut ctl, id, instance) = part(&dir)?;
+    let job = ctl
+        .prepare_manifold_print(id, instance, 960)?
+        .render_native()?;
+    ctl.commit_manifold_print(job)?;
+    let doc = ctl.project();
+    let media = &doc.media()[&doc.track(id).unwrap().clips()[0].media()];
+    assert!(GrainSource::new(media, 1..2).is_err());
+    assert!(GrainSource::new(media, 0..media.length_frames() + 1).is_err());
+    let source = GrainSource::new(media, 121..1121)?;
+    let wire = serde_json::to_string(&source)?;
+    assert!(!wire.contains(".wav"));
+    let source: GrainSource = serde_json::from_str(&wire)?;
+    assert!(source.read_stereo(doc, ctl.source(), 64).is_err());
+    let budget = 8 * 1024 * 1024;
+    let audio = source.read_stereo(doc, ctl.source(), budget)?;
+    assert_eq!(audio.len(), 2000);
+    assert!(audio.iter().any(|x| x.abs() > 0.0001));
+    let collected = ctl.collect_copy(&dir.0)?;
+    let moved = dir.0.join("Relocated");
+    std::fs::rename(collected.parent().unwrap(), &moved)?;
+    let project = moved.join(collected.file_name().unwrap());
+    let reopened = DocumentController::open(&project, true)?;
+    assert_eq!(
+        source.read_stereo(reopened.project(), &project, budget)?,
+        audio
+    );
+    let copy = &reopened.project().media()[&source.media_id()];
+    std::fs::write(
+        moved.join(copy.path_relative().unwrap()),
+        b"changed test asset",
+    )?;
+    assert!(
+        source
+            .read_stereo(reopened.project(), &project, budget)
+            .is_err()
+    );
+    assert_eq!(source.read_stereo(doc, ctl.source(), budget)?, audio);
+    Ok(())
+}
+
+#[test]
 fn real_native_part_prints_and_reopens_bit_identically() -> Result<()> {
     let dir = folder()?;
     let (mut ctl, id, instance) = part(&dir)?;

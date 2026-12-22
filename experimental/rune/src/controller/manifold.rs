@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
+pub mod granular;
 pub mod print;
 pub mod score;
 pub mod voice;
