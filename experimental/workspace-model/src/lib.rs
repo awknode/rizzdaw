@@ -6171,6 +6171,144 @@ pub fn directional_drop_target(
     choose_directional_target(&facts, source.rect, &excluded, direction)
 }
 
+/// Plan keyboard directional focus from the currently active panel using only
+/// solved active panel rectangles. Hidden and collapsed content is absent from
+/// the solution and inactive tab members are ignored. `window_order` is the
+/// host's back-to-front main/floating window order; exact geometric ties prefer
+/// the frontmost (later) window, then stable group/panel IDs. Candidates with
+/// perpendicular overlap are preferred, with the same diagonal fallback rule as
+/// directional move targeting. `Ok(None)` means there is no directional target.
+pub fn plan_directional_focus(
+    solution: &LayoutSolution,
+    active_panel: PanelId,
+    direction: DropEdge,
+    window_order: &[WindowId],
+) -> Result<Option<WorkspaceCommandPlan>, CommandPlanError> {
+    if window_order.is_empty() {
+        return Err(CommandPlanError::InvalidCommand {
+            reason: "window order is empty",
+        });
+    }
+    let mut unique_windows = BTreeSet::new();
+    for window in window_order {
+        if !unique_windows.insert(*window) {
+            return Err(CommandPlanError::InvalidCommand {
+                reason: "duplicate window in focus order",
+            });
+        }
+    }
+    let rank_of = |window: WindowId| {
+        window_order
+            .iter()
+            .position(|candidate| *candidate == window)
+            .ok_or(CommandPlanError::InvalidCommand {
+                reason: "solution window missing from focus order",
+            })
+    };
+    let active_entries = solution
+        .panels
+        .iter()
+        .copied()
+        .filter(|entry| entry.active)
+        .collect::<Vec<_>>();
+    for entry in &active_entries {
+        rank_of(entry.window)?;
+    }
+    let Some(source) = active_entries
+        .iter()
+        .copied()
+        .find(|entry| entry.panel == active_panel)
+    else {
+        if solution
+            .panels
+            .iter()
+            .any(|entry| entry.panel == active_panel)
+        {
+            return Err(CommandPlanError::InvalidCommand {
+                reason: "focus source is not the active tab",
+            });
+        }
+        return Err(CommandPlanError::UnknownPanel {
+            panel: active_panel,
+        });
+    };
+
+    #[derive(Clone, Copy)]
+    struct FocusCandidate {
+        score: f64,
+        rank: usize,
+        group: GroupId,
+        panel: PanelId,
+    }
+    fn better(candidate: FocusCandidate, best: Option<FocusCandidate>) -> bool {
+        best.is_none_or(|best| {
+            candidate.score < best.score
+                || (candidate.score == best.score
+                    && (candidate.rank > best.rank
+                        || (candidate.rank == best.rank
+                            && (candidate.group < best.group
+                                || (candidate.group == best.group
+                                    && candidate.panel < best.panel)))))
+        })
+    }
+
+    let (source_x, source_y) = rect_center(source.rect);
+    let mut overlapped: Option<FocusCandidate> = None;
+    let mut fallback: Option<FocusCandidate> = None;
+    for candidate in active_entries
+        .iter()
+        .copied()
+        .filter(|entry| entry.panel != active_panel)
+    {
+        let (candidate_x, candidate_y) = rect_center(candidate.rect);
+        let distance = match direction {
+            DropEdge::Left => source_x - candidate_x,
+            DropEdge::Right => candidate_x - source_x,
+            DropEdge::Top => source_y - candidate_y,
+            DropEdge::Bottom => candidate_y - source_y,
+        };
+        if distance <= 0.0 {
+            continue;
+        }
+        let perpendicular_overlap = match direction {
+            DropEdge::Left | DropEdge::Right => overlap_length(
+                source.rect.y(),
+                source.rect.y() + source.rect.height(),
+                candidate.rect.y(),
+                candidate.rect.y() + candidate.rect.height(),
+            ),
+            DropEdge::Top | DropEdge::Bottom => overlap_length(
+                source.rect.x(),
+                source.rect.x() + source.rect.width(),
+                candidate.rect.x(),
+                candidate.rect.x() + candidate.rect.width(),
+            ),
+        };
+        let perpendicular_distance = match direction {
+            DropEdge::Left | DropEdge::Right => (candidate_y - source_y).abs(),
+            DropEdge::Top | DropEdge::Bottom => (candidate_x - source_x).abs(),
+        };
+        let rank = rank_of(candidate.window)?;
+        let scored = FocusCandidate {
+            score: distance + perpendicular_distance,
+            rank,
+            group: candidate.group,
+            panel: candidate.panel,
+        };
+        if better(scored, fallback) {
+            fallback = Some(scored);
+        }
+        if perpendicular_overlap > 0.0 && better(scored, overlapped) {
+            overlapped = Some(scored);
+        }
+    }
+    Ok(overlapped.or(fallback).map(|candidate| {
+        WorkspaceCommandPlan::single(WorkspaceCommand::ActivateTab {
+            panel: candidate.panel,
+        })
+    }))
+}
+
 fn terminal_tab_group_ids(node: &LayoutNode, groups: &mut BTreeSet<GroupId>) {
     match node {
         LayoutNode::Tabs(group) => {
