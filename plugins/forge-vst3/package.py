@@ -19,6 +19,7 @@ import io
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -36,7 +37,15 @@ EXPORTS = {
     "windows": [b"GetPluginFactory"],
 }
 MAGICS = {"linux": b"\x7fELF", "windows": b"MZ"}
-MODULE_NAMES = {"linux": "Forge.so", "windows": "Forge.vst3"}
+MODULE_NAMES = {"linux": "Forge.so", "windows": "Forge.vst3", "macos": "Forge"}
+MAC_ID = "io.github.mojomast.rizzdaw.forge.vst3"
+MAC_INSTALL = """macOS: quit all hosts. In Finder, Go > Go to Folder, open
+~/Library/Audio/Plug-Ins/VST3/ (create if missing), or for all users
+/Library/Audio/Plug-Ins/VST3/ with administrator approval. Choose only one.
+Copy the whole Forge.vst3 bundle there; replace rather than merge older copies.
+Reopen the host and rescan. To uninstall, quit hosts, move only Forge.vst3
+from that folder to Trash, then rescan. Keep projects and presets.
+"""
 OS_SUFFIXES = {"linux": "linux", "windows": "win"}
 LINUX_BANNED_DEPENDENCY_PREFIXES = (
     "libasound",
@@ -486,6 +495,52 @@ def copy_module(staging: Path, source: Path, platform: str) -> dict:
     }
 
 
+def stage_macos(staging: Path, args: argparse.Namespace) -> dict:
+    sys.path.insert(0, str(REPO / "tools/macos"))
+    import macho
+
+    contents = staging / "Forge.vst3/Contents"
+    destination = contents / "MacOS/Forge"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if args.macos:
+        source = logical_input_path(args.macos.resolve())
+        shutil.copyfile(args.macos, destination)
+        info = macho.inspect(destination, plugin=True)
+    else:
+        arm, intel = args.macos_arm64.resolve(), args.macos_x86_64.resolve()
+        source = "lipo"
+        info = macho.universal(arm, intel, destination, plugin=True)
+    destination.chmod(0o755)
+    if args.macos_arch and info["architecture"] != args.macos_arch:
+        raise ValueError(f"expected {args.macos_arch}, got {info['architecture']}")
+    version = plugin_version()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("macOS packaging requires a numeric X.Y.Z plugin version")
+    plist = contents / "Info.plist"
+    plist.write_bytes(plistlib.dumps({
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleExecutable": "Forge",
+        "CFBundleIdentifier": MAC_ID,
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleName": "Forge",
+        "CFBundlePackageType": "BNDL",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version,
+    }))
+    resources = contents / "Resources"
+    copy_text(resources, "INSTALL.txt", MAC_INSTALL)
+    for name in ("LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_LICENSES.md"):
+        shutil.copyfile(staging / name, resources / name)
+    return {
+        **info, "source": source, "bundle_path": "Contents/MacOS/Forge",
+        "sha256": sha256(destination), "bytes": destination.stat().st_size,
+        "bundle_identifier": MAC_ID, "version": version,
+        "info_plist_sha256": sha256(plist),
+        "resources_sha256": {p.name: sha256(p) for p in sorted(resources.iterdir())},
+        "distribution_signing": "not_performed",
+    }
+
+
 def replace_output(build_root: Path, output: Path) -> None:
     backup = output.with_name(output.name + ".previous-" + build_root.name.rsplit(".", 1)[-1])
     if output.exists():
@@ -539,7 +594,9 @@ metadata. See RELEASE-NOTES.txt for alpha scope and known limitations.
 """
 
 
-def release_notes_text() -> str:
+def release_notes_text(*, macos: bool = False) -> str:
+    mac_scope = ("macOS engineering preview: native validation and signing pending."
+                 if macos else "macOS is not included or supported.")
     return f"""Forge VST3 {plugin_version()} alpha notes
 
 Scope:
@@ -557,7 +614,7 @@ Scope:
   only as queue-only eventual input without deterministic offline-render timing.
 
 Known alpha limitations:
-- macOS is not included or supported.
+- {mac_scope}
 - Windows x64 currently has native MSVC build and bounded editor/factory probe
   evidence, not a completed interactive host matrix. Windows QA requires
   separate owner authorization.
@@ -580,6 +637,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--linux", type=Path, help="Linux libforge_vst3.so to package")
     parser.add_argument("--windows", type=Path, help="Windows forge_vst3.dll to package")
+    parser.add_argument("--macos", type=Path, help="macOS thin or universal2 libforge_vst3.dylib")
+    parser.add_argument("--macos-arm64", type=Path, help="thin Apple Silicon input for lipo")
+    parser.add_argument("--macos-x86_64", type=Path, help="thin Intel input for lipo")
+    parser.add_argument("--macos-arch", choices=("arm64", "x86_64", "universal2"),
+                        help="require this macOS output architecture")
     parser.add_argument("--parity-report", type=Path, help="fresh forge-parity-report.json evidence")
     parser.add_argument(
         "--third-party-notices",
@@ -604,8 +666,11 @@ def main() -> int:
 
     supplied = {"linux": args.linux, "windows": args.windows}
     supplied = {platform: path for platform, path in supplied.items() if path}
-    if not supplied:
-        parser.error("supply at least one of --linux or --windows")
+    macos = args.macos or args.macos_arm64 or args.macos_x86_64
+    if bool(args.macos_arm64) != bool(args.macos_x86_64) or (args.macos and args.macos_arm64):
+        parser.error("use --macos alone or both --macos-arm64 and --macos-x86_64")
+    if not macos and (args.macos_arch or not supplied):
+        parser.error("supply a module with --linux, --windows or --macos (required for --macos-arch)")
 
     if args.output.is_symlink():
         print(f"refusing to replace symlink output directory: {args.output}", file=sys.stderr)
@@ -668,6 +733,12 @@ def main() -> int:
             print(f"cannot prepare third-party notices: {error}", file=sys.stderr)
             return 2
         shutil.copy2(notices, staging / "THIRD_PARTY_LICENSES.md")
+        if macos:
+            try:
+                modules["macos"] = stage_macos(staging, args)
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                print(f"macOS packaging failed: {error}", file=sys.stderr)
+                return 2
 
         validation = {"status": "not_supplied"}
         validation_evidence = {"status": "not_supplied"}
@@ -715,13 +786,14 @@ def main() -> int:
             "limitations": [
                 "package assembly is not host compatibility evidence",
                 "Windows MSVC/actual-host validation is authoritative for Windows release",
-                "macOS modules, signing and notarization are not included",
+                ("macOS Developer ID signing and notarization are separate release steps"
+                 if macos else "macOS modules, signing and notarization are not included"),
             ],
         }
-        copy_text(staging, "README.txt", readme_text())
-        copy_text(staging, "RELEASE-NOTES.txt", release_notes_text())
+        copy_text(staging, "README.txt", readme_text() + ("\n" + MAC_INSTALL if macos else ""))
+        copy_text(staging, "RELEASE-NOTES.txt", release_notes_text(macos=bool(macos)))
         (staging / "manifest.json").write_text(
-            json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n" if macos else None
         )
         zip_path = build_root / "Forge-vst3.zip"
         tar_path = build_root / "Forge-vst3.tar.gz"

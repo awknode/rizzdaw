@@ -1,10 +1,8 @@
-//! Minimal native editor shell used to validate VST3 attachment and lifetime.
-//! The shared visual editor remains Interface-owned; this shell is only a
-//! native child surface with minimal platform-specific placeholder identification.
+//! Native child surfaces for the shared editor. On macOS the shared command
+//! coordinates are points; only rasterization uses the backing pixel scale.
 
-/// Platform-native paint primitives in physical pixels. Logical-to-physical
-/// conversion and visual semantics remain above this backend; these commands
-/// only map shared geometry onto native windowing primitives.
+/// Platform-native paint primitives in the host's ViewRect units: points on
+/// macOS, physical pixels on Windows and X11.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PaintCommand {
     FillRect {
@@ -84,7 +82,7 @@ pub(crate) enum NativeInputEvent {
         state: u32,
     },
     CaptureLost,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Timer,
 }
 
@@ -1847,39 +1845,7 @@ mod x11 {
     }
 }
 
+#[cfg(any(test, target_os = "macos"))]
+mod cocoa_geometry;
 #[cfg(target_os = "macos")]
-mod macos {
-    pub(crate) struct NativeWindow;
-
-    impl NativeWindow {
-        pub(crate) fn runtime_available() -> bool {
-            false
-        }
-
-        pub(crate) fn create_child(_: *mut std::ffi::c_void, _: u32, _: u32) -> Option<Self> {
-            None
-        }
-
-        #[cfg(test)]
-        pub(crate) fn create_test_parent(_: u32, _: u32) -> Option<Self> {
-            None
-        }
-
-        #[cfg(test)]
-        pub(crate) fn handle(&self) -> usize {
-            0
-        }
-
-        #[cfg(test)]
-        pub(crate) fn child_size(&self, _: usize) -> Option<(u32, u32)> {
-            None
-        }
-
-        #[cfg(test)]
-        pub(crate) fn has_child(&self, _: usize) -> bool {
-            false
-        }
-
-        pub(crate) fn resize(&self, _: u32, _: u32) {}
-    }
-}
+mod macos;

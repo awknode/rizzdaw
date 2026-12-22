@@ -2365,6 +2365,10 @@ impl EditorView {
     }
 
     fn on_ui_thread(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if !NativeWindow::runtime_available() {
+            return false;
+        }
         std::thread::current().id() == self.ui_thread
     }
 
@@ -14396,7 +14400,7 @@ impl EditorView {
                 }
                 self.refresh_visual();
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             NativeInputEvent::Timer => self.process_visual_timer(),
             _ => {}
         }
@@ -15331,8 +15335,8 @@ impl EditorView {
         }
         #[cfg(target_os = "macos")]
         {
-            let _ = platform;
-            false
+            (unsafe { same_c_string(platform, kPlatformTypeNSView) })
+                && NativeWindow::runtime_available()
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
@@ -15344,6 +15348,17 @@ impl EditorView {
 
 impl Drop for EditorView {
     fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            let state = self.state.get_mut().unwrap_or_else(|err| err.into_inner());
+            if let Some(native) = state.native.take() {
+                native.enable_events(false);
+                drop(native);
+                if self.on_ui_thread() {
+                    self.close_gesture_without_writeback();
+                }
+            }
+        }
         // Host teardown paths differ in whether `removed` is delivered before
         // the final reference is dropped. Exact-token release is idempotent,
         // so this close fallback cannot duplicate an already-published note-off.
@@ -15408,6 +15423,12 @@ impl IPlugViewContentScaleSupportTrait for EditorView {
         if self.ui_thread_error() {
             return kResultFalse;
         }
+        // NSView sizes, pointer positions and shared commands are points.
+        // AppKit's backing scale is authoritative even if a host supplies a
+        // content factor as well. Never multiply the frame twice.
+        if cfg!(target_os = "macos") {
+            return kResultOk;
+        }
         let scale = effective_scale_factor(Some(factor));
         let (frame, view, mut rect) = {
             let mut state = self.state.lock().unwrap();
@@ -15464,8 +15485,36 @@ impl IPlugViewTrait for EditorView {
         }
         let width = u32::try_from(state.size.right.saturating_sub(state.size.left)).unwrap_or(0);
         let height = u32::try_from(state.size.bottom.saturating_sub(state.size.top)).unwrap_or(0);
+        #[cfg(not(target_os = "macos"))]
         let Some(native) = NativeWindow::create_child(parent, width, height) else {
             return kResultFalse;
+        };
+        #[cfg(target_os = "macos")]
+        let (mut state, native) = {
+            if state.parent != 0 || state.view == 0 {
+                return kResultFalse;
+            }
+            state.parent = parent as usize; // reserve against nested attach
+            let interface = state.view as *mut IPlugView;
+            drop(state); // addSubview: may re-enter the host
+            let editor = self as *const Self;
+            let handler = Box::new(move |event| {
+                // SAFETY: VST owns a live interface throughout attachment.
+                // Main-thread callbacks are disabled before removal or final
+                // destruction. Pin the same COM object across host reentry.
+                let _pin = unsafe { ComRef::from_raw_unchecked(interface) }.to_com_ptr();
+                unsafe { &*editor }.handle_native_event(event);
+            });
+            // SAFETY: attached validated the platform; VST supplies a valid
+            // borrowed NSView, not an integer window ID.
+            let child = unsafe { NativeWindow::create_child(parent, width, height, handler) };
+            let mut state = self.state.lock().unwrap();
+            let Some(child) = child else {
+                state.parent = 0;
+                return kResultFalse;
+            };
+            child.enable_events(true);
+            (state, child)
         };
         let native = Rc::new(native);
         state.native = Some(Rc::clone(&native));
@@ -15485,6 +15534,16 @@ impl IPlugViewTrait for EditorView {
         }
         {
             let mut state = self.state.lock().unwrap();
+            #[cfg(target_os = "macos")]
+            {
+                if !state.attached || state.parent == 0 {
+                    return kResultFalse;
+                }
+                state.parent = 0;
+                if let Some(native) = &state.native {
+                    native.enable_events(false);
+                }
+            }
             state.pointer_drag.take();
             state.exact_entry = None;
             state.exact_key_consumed = None;
@@ -15501,7 +15560,12 @@ impl IPlugViewTrait for EditorView {
         }
         state.attached = false;
         state.parent = 0;
-        state.native = None;
+        #[cfg(target_os = "macos")]
+        let detached = state.native.take();
+        #[cfg(not(target_os = "macos"))]
+        {
+            state.native = None;
+        }
         // IPlugFrame remains owned by setFrame until the host explicitly
         // clears it. Detachment must not discard it: hosts may reattach the
         // same view without calling setFrame again, and run-loop callbacks
@@ -15562,6 +15626,11 @@ impl IPlugViewTrait for EditorView {
         state.lfo_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.pointer_drag = None;
         state.pointer_grabbed = false;
+        #[cfg(target_os = "macos")]
+        {
+            drop(state);
+            drop(detached); // removeFromSuperview: may call back into the host
+        }
         kResultOk
     }
 
@@ -15951,13 +16020,26 @@ impl IPlugViewTrait for EditorView {
         if new_size.right <= new_size.left || new_size.bottom <= new_size.top {
             return kInvalidArgument;
         }
+        #[cfg(target_os = "macos")]
+        if new_size.right.saturating_sub(new_size.left) > MAX_WIDTH
+            || new_size.bottom.saturating_sub(new_size.top) > MAX_HEIGHT
+        {
+            return kInvalidArgument;
+        }
         let mut state = self.state.lock().unwrap();
         state.size = new_size;
-        if let Some(native) = state.native.as_ref() {
+        #[cfg(target_os = "macos")]
+        let native = state.native.clone();
+        #[cfg(target_os = "macos")]
+        drop(state);
+        #[cfg(not(target_os = "macos"))]
+        let native = state.native.as_ref();
+        if let Some(native) = native {
             let width = u32::try_from(new_size.right.saturating_sub(new_size.left)).unwrap_or(0);
             let height = u32::try_from(new_size.bottom.saturating_sub(new_size.top)).unwrap_or(0);
             native.resize(width, height);
         }
+        #[cfg(not(target_os = "macos"))]
         drop(state);
         self.refresh_visual();
         kResultOk
@@ -16023,9 +16105,12 @@ impl IPlugViewTrait for EditorView {
         } else {
             unsafe { ComRef::from_raw(frame) }.map(|frame| frame.to_com_ptr())
         };
+        #[cfg(not(target_os = "macos"))]
         let run_loop = frame
             .as_ref()
             .and_then(|frame| frame.cast::<Linux::IRunLoop>());
+        #[cfg(target_os = "macos")]
+        let run_loop = None;
         self.unregister_run_loop();
         {
             let mut state = self.state.lock().unwrap();
