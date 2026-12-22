@@ -734,6 +734,8 @@ impl Studio {
         }
         if track != self.track {
             typing::cancel(self);
+            #[cfg(feature = "workspace-experimental")]
+            discovery::interrupt(self);
         }
         self.edit.group.clear();
         if let Some(c) = self.song.doc().tracks()[track].clips().get(clip) {
@@ -792,6 +794,8 @@ impl Studio {
     fn select_track(&mut self, track: usize) {
         if track != self.track {
             typing::cancel(self);
+            #[cfg(feature = "workspace-experimental")]
+            discovery::interrupt(self);
             self.automation.cancel_range();
         }
         self.edit.group.clear();

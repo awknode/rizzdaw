@@ -175,6 +175,10 @@ impl ui::Host for Studio {
 
 /// Capture an actual project, matching the first eligible editor's track.
 pub fn capture(s: &mut Studio) {
+    capture_midi(s, true);
+}
+
+fn capture_midi(s: &mut Studio, edit_patch: bool) -> bool {
     let selected = s
         .song
         .doc()
@@ -195,15 +199,18 @@ pub fn capture(s: &mut Studio) {
         });
     let Some((track, Some(clip))) = selected else {
         s.notice = "Compose capture requires editable MIDI on the first Forge track".into();
-        return;
+        return false;
     };
     s.select_clip(track, clip);
-    forge::open_first_editor_env1(s);
+    if edit_patch {
+        forge::open_first_editor_env1(s);
+    }
     s.switch(crate::Page::Arrange);
     s.layout.bottom_tab = BottomTab::Editor;
     s.layout.bottom_open = true;
     s.layout.bottom_height_editor = 420.;
     open(s);
+    true
 }
 
 pub fn active(s: &Studio) -> bool {
@@ -329,8 +336,9 @@ pub fn capture_audio(s: &mut Studio) {
 }
 
 pub fn capture_sounds(s: &mut Studio) {
-    capture(s);
-    show(s, Panel::Sounds, false);
+    if capture_midi(s, false) {
+        show(s, Panel::Sounds, false);
+    }
 }
 
 #[cfg(feature = "manifold-experimental")]
