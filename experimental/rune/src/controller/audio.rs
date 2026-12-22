@@ -513,6 +513,20 @@ impl Audio {
     }
 
     pub fn rebuild(&mut self, doc: &Document) -> Result<()> {
+        // Compilation can fall back to the compatibility WAV, or skip a
+        // disabled slot. Neither permits an unsavable wrapper in history.
+        // Check the score in memory before touching the host or live plan.
+        for track in doc.tracks() {
+            if let Some(slot) = track.native_instrument()
+                && !super::forge::live_midi(track)
+            {
+                let map = ConstantTempoMap::new(doc.tempo(), self.config.sample_rate)?;
+                rizz_engine::forge_score::read(doc, track, slot.id, &map, &mut Default::default())
+                    .map_err(|why| {
+                        anyhow!("Keep the Forge print on {} intact: {why}", track.name())
+                    })?;
+            }
+        }
         self.ensure_ready()?;
         let transition = self.plugins.transition(doc);
         let doc = transition.as_ref().unwrap_or(doc);

@@ -379,6 +379,16 @@ impl DocumentController {
     }
 
     fn edit(&mut self, command: EditCommand) -> Result<()> {
+        // Direct Forge playback schedules notes, not the clip's audio envelope.
+        if let EditCommand::SetClipGain { clip, .. } | EditCommand::SetFade { clip, .. } = &command
+            && self.project().tracks().iter().any(|track| {
+                track.clip(*clip).is_some()
+                    && track.native_instrument().is_some()
+                    && forge::live_midi(track)
+            })
+        {
+            anyhow::bail!("Live Forge uses note velocity and track volume, not clip gain or fades");
+        }
         let next = apply(self.project(), &command)?;
         if !self.audio.fast_mix(&command)? {
             self.audio.rebuild(&next)?;

@@ -1921,6 +1921,12 @@ mod tests {
         assert!(ctl.duplicate_clip(id).is_err());
         assert!(ctl.delete_clip(id).is_err());
         assert!(Arc::ptr_eq(ctl.project(), &before));
+        ctl.set_forge_enabled(track, false)?;
+        let disabled = ctl.project().clone();
+        assert!(ctl.delete_clip(id).is_err());
+        assert!(Arc::ptr_eq(ctl.project(), &disabled));
+        DocumentController::open(ctl.save_copy()?, true)?;
+        assert!(ctl.undo()?);
         ctl.set_tempo(120.)?;
         assert!(
             ctl.set_tempo(118.)
