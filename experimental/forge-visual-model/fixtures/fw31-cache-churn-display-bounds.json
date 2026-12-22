@@ -1,0 +1,131 @@
+{
+  "boundaries": [
+    "exact counters are deterministic oracle data; no wall-clock performance claim is made",
+    "structural mirror uses the same public canonical settings equality and sample builders but does not run egui layout/painting",
+    "worker-thread asynchronous frame preparation is modeled only after completion",
+    "cache staleness while inactive is bounded and corrected lazily on redisplay; it is not eager invalidation"
+  ],
+  "cachePredicates": {
+    "envelope": "cache rebuilds only when EnvelopeShape::read for the currently drawn envelope number differs; samples192",
+    "filter": "cache rebuilds only when Response::read for that filter differs; curve_analysis samples128",
+    "oscillatorFrame": "cache holds Frames by oscillator slot/table; morph position x is evaluated every draw and is not an invalidation key; plot uses at most2048 samples"
+  },
+  "consolidatedBounds": {
+    "currentlyDisplayedEditedEnvelope": "initial1 + one build per distinct settings-changing displayed frame; static displayed frames hit",
+    "displayedFilterIsolation": "edited filter rebuilds independently; unedited displayed filter hits",
+    "inactiveEditedEnvelope": "zero accesses/builds while inactive; one catchup build on redisplay regardless of inactive edit count",
+    "inactivePage": "zero accesses/builds because Studio only reads/draws active plots",
+    "oscillatorMorph": "zero rebuilds for morph-position edits with static table identity"
+  },
+  "fixture": "fw31-cache-churn-display-bounds",
+  "scenarios": [
+    {
+      "churnBound": "one rebuild per visible settings-changing edit plus one initial build; inactive envelope caches are not even accessed",
+      "env1": {
+        "accesses": 181,
+        "builds": 121,
+        "hits": 60
+      },
+      "env2Inactive": {
+        "accesses": 0,
+        "builds": 0,
+        "hits": 0
+      },
+      "env3Inactive": {
+        "accesses": 0,
+        "builds": 0,
+        "hits": 0
+      },
+      "expectedBuilds": 121,
+      "expectedHits": 60,
+      "samplesPerBuild": 192,
+      "scenario": "currently displayed ENV1 edited every displayed frame then held static"
+    },
+    {
+      "churnBound": "inactive edits cause zero cache work because inactive plots are not read; arbitrarily many inactive edits collapse to at most one rebuild on redisplay",
+      "env1AfterRedisplayAndStatic": {
+        "accesses": 61,
+        "builds": 1,
+        "hits": 60
+      },
+      "env1BeforeRedisplay": {
+        "accesses": 0,
+        "builds": 0,
+        "hits": 0
+      },
+      "env2Displayed": {
+        "accesses": 121,
+        "builds": 1,
+        "hits": 120
+      },
+      "env3Inactive": {
+        "accesses": 0,
+        "builds": 0,
+        "hits": 0
+      },
+      "inactiveEditBuilds": 0,
+      "redisplayCatchupBuilds": 1,
+      "samplesPerBuild": 192,
+      "scenario": "ENV1 edited 120 times while ENV2 is currently displayed, then ENV1 redisplayed"
+    },
+    {
+      "churnBound": "per-filter settings keys isolate churn; editing filter1 does not rebuild filter2",
+      "expectedFilter1Builds": 121,
+      "expectedFilter1Hits": 60,
+      "expectedFilter2Builds": 1,
+      "expectedFilter2Hits": 180,
+      "filter1EditedDisplayed": {
+        "accesses": 181,
+        "builds": 121,
+        "hits": 60
+      },
+      "filter2UneditedDisplayed": {
+        "accesses": 181,
+        "builds": 1,
+        "hits": 180
+      },
+      "samplesPerBuild": 128,
+      "scenario": "both filters displayed; filter1 cutoff edited every displayed frame then held static"
+    },
+    {
+      "asyncBoundary": "actual Studio builds Frames on worker threads and may show Preparing table until completion; this measurement models steady-state completed cache behavior",
+      "churnBound": "morph position does not rebuild Frames; the table cache hits and x is evaluated live. Inactive pages perform zero frame-cache accesses/builds",
+      "inactivePageAccesses": [
+        {
+          "accesses": 0,
+          "builds": 0,
+          "hits": 0
+        },
+        {
+          "accesses": 0,
+          "builds": 0,
+          "hits": 0
+        }
+      ],
+      "osc1Displayed": {
+        "accesses": 181,
+        "builds": 1,
+        "hits": 180
+      },
+      "osc2DisplayedUnedited": {
+        "accesses": 1,
+        "builds": 1,
+        "hits": 0
+      },
+      "samplesPerDraw": 2048,
+      "scenario": "osc1 morph position edited every displayed frame; oscillator2/static frame cache remains resident; then oscillator page inactive"
+    }
+  ],
+  "schema": 1,
+  "source": "direct canonical EnvelopeShape/Response/Frames execution in an exact structural mirror of Studio cache predicates from crates/rizz-ui/src/views/forge/sound.rs; no egui rendering",
+  "studioSizeFixture": {
+    "editFrames": 120,
+    "envelopePlotHeight": 112,
+    "filterPlotHeight": 202,
+    "height": 720,
+    "layout": "two columns at this width; plot pixel width does not key or rebuild these caches",
+    "oscillatorPlotHeight": 84,
+    "staticFrames": 60,
+    "width": 1280
+  }
+}

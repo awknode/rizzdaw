@@ -3960,3 +3960,82 @@ fn fw30_fixture_preserves_gold_finch_display_label_roundtrip() {
     assert_eq!(variants[4]["error"], "Expected Forge v1");
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw31_fixture_preserves_cache_churn_display_bounds() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw31-cache-churn-display-bounds.json"
+    ))
+    .expect("valid FW31 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["studioSizeFixture"]["width"], 1280.0);
+    assert_eq!(fixture["studioSizeFixture"]["height"], 720.0);
+    assert_eq!(fixture["studioSizeFixture"]["editFrames"], 120);
+    assert_eq!(fixture["studioSizeFixture"]["staticFrames"], 60);
+
+    let scenarios = fixture["scenarios"].as_array().unwrap();
+    assert_eq!(scenarios.len(), 4);
+    let env = &scenarios[0];
+    assert_eq!(
+        env["env1"],
+        serde_json::json!({"accesses":181,"hits":60,"builds":121})
+    );
+    assert_eq!(
+        env["env2Inactive"],
+        serde_json::json!({"accesses":0,"hits":0,"builds":0})
+    );
+    assert_eq!(
+        env["env3Inactive"],
+        serde_json::json!({"accesses":0,"hits":0,"builds":0})
+    );
+    assert_eq!(env["samplesPerBuild"], 192);
+
+    let inactive = &scenarios[1];
+    assert_eq!(
+        inactive["env1BeforeRedisplay"],
+        serde_json::json!({"accesses":0,"hits":0,"builds":0})
+    );
+    assert_eq!(
+        inactive["env1AfterRedisplayAndStatic"],
+        serde_json::json!({"accesses":61,"hits":60,"builds":1})
+    );
+    assert_eq!(
+        inactive["env2Displayed"],
+        serde_json::json!({"accesses":121,"hits":120,"builds":1})
+    );
+    assert_eq!(inactive["inactiveEditBuilds"], 0);
+    assert_eq!(inactive["redisplayCatchupBuilds"], 1);
+
+    let filter = &scenarios[2];
+    assert_eq!(
+        filter["filter1EditedDisplayed"],
+        serde_json::json!({"accesses":181,"hits":60,"builds":121})
+    );
+    assert_eq!(
+        filter["filter2UneditedDisplayed"],
+        serde_json::json!({"accesses":181,"hits":180,"builds":1})
+    );
+    assert_eq!(filter["samplesPerBuild"], 128);
+
+    let osc = &scenarios[3];
+    assert_eq!(
+        osc["osc1Displayed"],
+        serde_json::json!({"accesses":181,"hits":180,"builds":1})
+    );
+    assert_eq!(
+        osc["osc2DisplayedUnedited"],
+        serde_json::json!({"accesses":1,"hits":0,"builds":1})
+    );
+    assert_eq!(osc["samplesPerDraw"], 2048);
+    assert_eq!(
+        osc["inactivePageAccesses"][0],
+        serde_json::json!({"accesses":0,"hits":0,"builds":0})
+    );
+    assert!(
+        osc["asyncBoundary"]
+            .as_str()
+            .unwrap()
+            .contains("Preparing table")
+    );
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
+}
