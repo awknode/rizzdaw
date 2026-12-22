@@ -425,6 +425,7 @@ impl Workspace {
     pub fn begin_transaction(&self) -> WorkspaceTransaction {
         WorkspaceTransaction {
             base_revision: self.revision,
+            base_workspace: self.clone(),
             workspace: self.clone(),
         }
     }
@@ -1199,6 +1200,7 @@ pub enum TransactionError {
         expected: u64,
         actual: u64,
     },
+    WorkspaceBaseMismatch,
     RevisionOverflow,
     UnknownPanel {
         panel: PanelId,
@@ -1267,6 +1269,9 @@ impl fmt::Display for TransactionError {
                 f,
                 "transaction expected workspace revision {expected}, found {actual}"
             ),
+            Self::WorkspaceBaseMismatch => f.write_str(
+                "transaction base revision matches, but the target workspace topology differs",
+            ),
             Self::RevisionOverflow => f.write_str("workspace revision overflow"),
             Self::UnknownPanel { panel } => {
                 write!(f, "panel {} is not owned by the workspace", panel.0)
@@ -1334,10 +1339,13 @@ pub struct TransactionPreview {
 ///
 /// A transaction clones the base workspace. `preview` solves the staged clone,
 /// `cancel` drops it, and `commit` validates it before atomically replacing the
-/// target workspace if its revision still equals `base_revision`.
+/// target workspace if its revision still equals `base_revision` and its value
+/// still equals the exact base topology. This rejects wrong-document commits
+/// that merely reuse the same revision number.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkspaceTransaction {
     base_revision: u64,
+    base_workspace: Workspace,
     workspace: Workspace,
 }
 
@@ -1743,6 +1751,9 @@ impl WorkspaceTransaction {
                 expected: self.base_revision,
                 actual,
             });
+        }
+        if target != &self.base_workspace {
+            return Err(TransactionError::WorkspaceBaseMismatch);
         }
         self.workspace.validate(panels)?;
         let Some(next_revision) = actual.checked_add(1) else {
