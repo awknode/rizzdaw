@@ -1790,3 +1790,167 @@ fn fw12_fixture_preserves_reduction_peaks_and_cache_invalidation() {
     assert_eq!(boundary["singleColumnUniformUsesFirstSample"], true);
     assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw13_fixture_preserves_envelope_fit_tiers_and_breakpoint_geometry() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw13-envelope-fit-tiers.json"))
+            .expect("valid FW13 fixture");
+    assert_eq!(fixture["schema"], 1);
+    let constants = &fixture["publishedConstants"];
+    assert_eq!(constants["minimumWidth"], 280.0);
+    assert_eq!(constants["compactBreakpointWidth"], 560.0);
+    assert_eq!(constants["compactRequiredHeight"], 390.0);
+    assert_eq!(constants["expandedRequiredHeight"], 454.0);
+    assert_eq!(constants["compactPreviewHeight"], 96.0);
+    assert_eq!(constants["expandedPreviewHeight"], 128.0);
+    assert_eq!(constants["previewPoints"], 192);
+    assert_eq!(constants["rotaryMinimumSize"]["width"], 56.0);
+    assert_eq!(constants["rotaryMinimumSize"]["height"], 90.0);
+    assert_eq!(constants["rotaryCompactSize"]["width"], 60.0);
+    assert_eq!(constants["rotaryCompactSize"]["height"], 94.0);
+    assert_eq!(constants["rotaryExpandedSize"]["width"], 76.0);
+    assert_eq!(constants["rotaryExpandedSize"]["height"], 110.0);
+    assert_eq!(constants["compactControlMarginAboveMinimum"]["width"], 4.0);
+    assert_eq!(constants["compactControlMarginAboveMinimum"]["height"], 4.0);
+    assert_eq!(
+        constants["expandedControlMarginAboveMinimum"]["width"],
+        20.0
+    );
+    assert_eq!(
+        constants["expandedControlMarginAboveMinimum"]["height"],
+        20.0
+    );
+    assert_eq!(constants["embeddingPreferredLogicalSize"]["width"], 1280.0);
+    assert_eq!(constants["embeddingMinimumLogicalSize"]["width"], 420.0);
+
+    let probes = fixture["widthProbes"].as_array().unwrap();
+    assert_eq!(probes.len(), 7);
+    assert_eq!(probes[0]["width"], 279.0);
+    assert_eq!(probes[0]["accepted"], false);
+    assert!(
+        probes[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("at least 280")
+    );
+    assert_eq!(probes[1]["width"], 280.0);
+    assert_eq!(probes[1]["mode"], "compact");
+    assert_eq!(probes[1]["requiredHeight"], 390.0);
+    assert_eq!(probes[1]["adsrRowRight"], 264.0);
+    assert_eq!(probes[1]["adsrRowWidthSlack"], 16.0);
+    assert_eq!(probes[1]["curveRowRight"], 212.0);
+    assert_eq!(probes[1]["curveRowWidthSlack"], 68.0);
+    assert_eq!(probes[1]["retriggerResetRight"], 278.0);
+    assert_eq!(probes[1]["retriggerResetWidthSlack"], 2.0);
+    assert_eq!(probes[1]["adsrRowBottom"], 244.0);
+    assert_eq!(probes[1]["curveRowBottom"], 350.0);
+    assert_eq!(probes[1]["curveBottomToRequiredBottomGap"], 40.0);
+    assert_eq!(probes[1]["retriggerResetBottom"], 390.0);
+    assert_eq!(probes[1]["controlWidth"], 60.0);
+    assert_eq!(probes[1]["controlHeight"], 94.0);
+    assert_eq!(
+        probes[1]["adsrXs"],
+        serde_json::json!([0.0, 68.0, 136.0, 204.0])
+    );
+    assert_eq!(probes[1]["curveXs"], serde_json::json!([0.0, 76.0, 152.0]));
+    assert_eq!(probes[2]["width"], 559.0);
+    assert_eq!(probes[2]["mode"], "compact");
+    assert_eq!(probes[2]["requiredHeight"], 390.0);
+    assert_eq!(probes[3]["width"], 560.0);
+    assert_eq!(probes[3]["mode"], "expanded");
+    assert_eq!(probes[3]["requiredHeight"], 454.0);
+    assert_eq!(probes[3]["previewHeight"], 128.0);
+    assert_eq!(probes[3]["controlWidth"], 76.0);
+    assert_eq!(probes[3]["controlHeight"], 110.0);
+    assert_eq!(probes[3]["adsrRowRight"], 328.0);
+    assert_eq!(probes[3]["adsrRowWidthSlack"], 232.0);
+    assert_eq!(probes[3]["curveRowRight"], 260.0);
+    assert_eq!(probes[3]["retriggerResetWidthSlack"], 282.0);
+    assert_eq!(probes[3]["adsrRowBottom"], 292.0);
+    assert_eq!(probes[3]["curveRowBottom"], 414.0);
+    assert_eq!(probes[3]["curveBottomToRequiredBottomGap"], 40.0);
+    assert_eq!(probes[3]["retriggerResetBottom"], 454.0);
+
+    let heights = fixture["heightProbes"].as_array().unwrap();
+    assert_eq!(heights.len(), 5);
+    assert_eq!(heights[0]["accepted"], false);
+    assert_eq!(
+        heights[0]["error"],
+        "Forge envelope ADSR height must be at least 390 logical points"
+    );
+    assert_eq!(heights[1]["accepted"], true);
+    assert_eq!(heights[1]["mode"], "compact");
+    assert_eq!(heights[3]["accepted"], false);
+    assert_eq!(
+        heights[3]["error"],
+        "Forge envelope ADSR height must be at least 454 logical points"
+    );
+    assert_eq!(heights[4]["accepted"], true);
+    assert_eq!(heights[4]["mode"], "expanded");
+
+    let scenarios = fixture["split1080pScaleScenarios"].as_array().unwrap();
+    assert_eq!(scenarios.len(), 4);
+    let expected = [
+        (1.0, 960.0, 1080.0, "expanded", "expanded-full", 454.0),
+        (1.25, 768.0, 864.0, "expanded", "expanded-full", 454.0),
+        (1.5, 640.0, 720.0, "expanded", "expanded-full", 454.0),
+        (2.0, 480.0, 540.0, "compact", "compact-full", 390.0),
+    ];
+    for (row, (scale, width, height, mode, tier, required)) in scenarios.iter().zip(expected) {
+        assert_eq!(row["scaleFactor"], scale);
+        assert_eq!(row["logicalWidth"], width);
+        assert_eq!(row["logicalHeight"], height);
+        assert_eq!(row["mode"], mode);
+        assert_eq!(row["fitTier"], tier);
+        assert_eq!(row["requiredHeight"], required);
+    }
+
+    let examples = fixture["fitTierExamples"].as_array().unwrap();
+    assert_eq!(examples[3]["fitTier"], "compact-scroll");
+    assert_eq!(examples[4]["fitTier"], "expanded-scroll");
+    assert_eq!(examples[5]["fitTier"], "unsupported-narrow");
+    assert_eq!(examples[5]["requiredHeight"], serde_json::Value::Null);
+
+    let sections = fixture["envSectionWitnesses"].as_array().unwrap();
+    assert_eq!(sections.len(), 4);
+    assert_eq!(sections[0]["title"], "ENV 1 / ADSR");
+    assert_eq!(sections[1]["title"], "ENV 1 / ADSR");
+    assert_eq!(sections[2]["title"], "ENV 2 / ADSR");
+    assert_eq!(sections[3]["title"], "ENV 2 / ADSR");
+    assert_eq!(sections[0]["compact"], true);
+    assert_eq!(sections[1]["compact"], false);
+    assert_eq!(sections[0]["previewPointCount"], 192);
+    assert_eq!(sections[0]["previewHandleCount"], 3);
+    assert_eq!(sections[0]["adsrControls"][0]["key"], "env1.attack");
+    assert_eq!(sections[0]["adsrControls"][0]["focusOrder"], 1);
+    assert_eq!(sections[0]["adsrControls"][0]["bounds"]["x"], 0.0);
+    assert_eq!(sections[0]["adsrControls"][0]["bounds"]["y"], 150.0);
+    assert_eq!(sections[0]["adsrControls"][0]["bounds"]["width"], 60.0);
+    assert_eq!(sections[0]["adsrControls"][0]["bounds"]["height"], 94.0);
+    assert_eq!(sections[0]["adsrControls"][3]["key"], "env1.release");
+    assert_eq!(sections[0]["adsrControls"][3]["bounds"]["x"], 204.0);
+    assert_eq!(sections[0]["curveControls"][2]["key"], "env1.release_curve");
+    assert_eq!(sections[0]["curveControls"][2]["focusOrder"], 7);
+    assert_eq!(sections[0]["curveControls"][2]["bounds"]["x"], 152.0);
+    assert_eq!(sections[0]["retrigger"]["key"], "env1.retrigger");
+    assert_eq!(sections[0]["retrigger"]["focusOrder"], 8);
+    assert_eq!(sections[0]["retrigger"]["bounds"]["y"], 362.0);
+    assert_eq!(sections[0]["reset"]["focusOrder"], 9);
+    assert_eq!(sections[0]["reset"]["bounds"]["x"], 186.0);
+    assert_eq!(sections[1]["adsrControls"][0]["bounds"]["y"], 182.0);
+    assert_eq!(sections[1]["adsrControls"][0]["bounds"]["width"], 76.0);
+    assert_eq!(sections[1]["curveControls"][2]["bounds"]["x"], 184.0);
+    assert_eq!(sections[1]["retrigger"]["bounds"]["y"], 426.0);
+    assert_eq!(sections[2]["adsrControls"][0]["key"], "env2.attack");
+    assert_eq!(sections[2]["curveControls"][0]["key"], "env2.attack_curve");
+    assert_eq!(sections[2]["retrigger"]["key"], "env2.retrigger");
+    assert!(
+        sections
+            .iter()
+            .all(|section| section["retrigger"]["choices"]
+                == serde_json::json!(["restart", "legato", "reset-to-zero"]))
+    );
+    assert_eq!(fixture["proposedFitTiers"].as_array().unwrap().len(), 6);
+    assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
+}

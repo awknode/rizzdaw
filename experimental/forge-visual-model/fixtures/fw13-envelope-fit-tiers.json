@@ -1,0 +1,976 @@
+{
+  "envSectionWitnesses": [
+    {
+      "adsrControls": [
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 0.0,
+            "y": 150.0
+          },
+          "caption": "Attack",
+          "focusOrder": 1,
+          "key": "env1.attack",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 68.0,
+            "y": 150.0
+          },
+          "caption": "Decay",
+          "focusOrder": 2,
+          "key": "env1.decay",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 136.0,
+            "y": 150.0
+          },
+          "caption": "Sustain",
+          "focusOrder": 3,
+          "key": "env1.sustain",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 204.0,
+            "y": 150.0
+          },
+          "caption": "Release",
+          "focusOrder": 4,
+          "key": "env1.release",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        }
+      ],
+      "compact": true,
+      "curveControls": [
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 0.0,
+            "y": 256.0
+          },
+          "caption": "Attack bend",
+          "focusOrder": 5,
+          "key": "env1.attack_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 76.0,
+            "y": 256.0
+          },
+          "caption": "Decay bend",
+          "focusOrder": 6,
+          "key": "env1.decay_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 152.0,
+            "y": 256.0
+          },
+          "caption": "Release bend",
+          "focusOrder": 7,
+          "key": "env1.release_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        }
+      ],
+      "height": 390.0,
+      "number": 1,
+      "previewBounds": {
+        "height": 96.0,
+        "width": 280.0,
+        "x": 0.0,
+        "y": 24.0
+      },
+      "previewHandleCount": 3,
+      "previewPointCount": 192,
+      "requiredHeight": 390.0,
+      "reset": {
+        "bounds": {
+          "height": 28.0,
+          "width": 92.0,
+          "x": 186.0,
+          "y": 362.0
+        },
+        "enabled": false,
+        "focusOrder": 9
+      },
+      "retrigger": {
+        "bounds": {
+          "height": 28.0,
+          "width": 180.0,
+          "x": 0.0,
+          "y": 362.0
+        },
+        "choices": [
+          "restart",
+          "legato",
+          "reset-to-zero"
+        ],
+        "focusOrder": 8,
+        "key": "env1.retrigger",
+        "value": "restart"
+      },
+      "title": "ENV 1 / ADSR",
+      "width": 280.0
+    },
+    {
+      "adsrControls": [
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 0.0,
+            "y": 182.0
+          },
+          "caption": "Attack",
+          "focusOrder": 1,
+          "key": "env1.attack",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 84.0,
+            "y": 182.0
+          },
+          "caption": "Decay",
+          "focusOrder": 2,
+          "key": "env1.decay",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 168.0,
+            "y": 182.0
+          },
+          "caption": "Sustain",
+          "focusOrder": 3,
+          "key": "env1.sustain",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 252.0,
+            "y": 182.0
+          },
+          "caption": "Release",
+          "focusOrder": 4,
+          "key": "env1.release",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        }
+      ],
+      "compact": false,
+      "curveControls": [
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 0.0,
+            "y": 304.0
+          },
+          "caption": "Attack bend",
+          "focusOrder": 5,
+          "key": "env1.attack_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 92.0,
+            "y": 304.0
+          },
+          "caption": "Decay bend",
+          "focusOrder": 6,
+          "key": "env1.decay_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 184.0,
+            "y": 304.0
+          },
+          "caption": "Release bend",
+          "focusOrder": 7,
+          "key": "env1.release_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        }
+      ],
+      "height": 454.0,
+      "number": 1,
+      "previewBounds": {
+        "height": 128.0,
+        "width": 560.0,
+        "x": 0.0,
+        "y": 24.0
+      },
+      "previewHandleCount": 3,
+      "previewPointCount": 192,
+      "requiredHeight": 454.0,
+      "reset": {
+        "bounds": {
+          "height": 28.0,
+          "width": 92.0,
+          "x": 186.0,
+          "y": 426.0
+        },
+        "enabled": false,
+        "focusOrder": 9
+      },
+      "retrigger": {
+        "bounds": {
+          "height": 28.0,
+          "width": 180.0,
+          "x": 0.0,
+          "y": 426.0
+        },
+        "choices": [
+          "restart",
+          "legato",
+          "reset-to-zero"
+        ],
+        "focusOrder": 8,
+        "key": "env1.retrigger",
+        "value": "restart"
+      },
+      "title": "ENV 1 / ADSR",
+      "width": 560.0
+    },
+    {
+      "adsrControls": [
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 0.0,
+            "y": 150.0
+          },
+          "caption": "Attack",
+          "focusOrder": 1,
+          "key": "env2.attack",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 68.0,
+            "y": 150.0
+          },
+          "caption": "Decay",
+          "focusOrder": 2,
+          "key": "env2.decay",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 136.0,
+            "y": 150.0
+          },
+          "caption": "Sustain",
+          "focusOrder": 3,
+          "key": "env2.sustain",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 204.0,
+            "y": 150.0
+          },
+          "caption": "Release",
+          "focusOrder": 4,
+          "key": "env2.release",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        }
+      ],
+      "compact": true,
+      "curveControls": [
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 0.0,
+            "y": 256.0
+          },
+          "caption": "Attack bend",
+          "focusOrder": 5,
+          "key": "env2.attack_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 76.0,
+            "y": 256.0
+          },
+          "caption": "Decay bend",
+          "focusOrder": 6,
+          "key": "env2.decay_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 94.0,
+            "width": 60.0,
+            "x": 152.0,
+            "y": 256.0
+          },
+          "caption": "Release bend",
+          "focusOrder": 7,
+          "key": "env2.release_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        }
+      ],
+      "height": 390.0,
+      "number": 2,
+      "previewBounds": {
+        "height": 96.0,
+        "width": 280.0,
+        "x": 0.0,
+        "y": 24.0
+      },
+      "previewHandleCount": 3,
+      "previewPointCount": 192,
+      "requiredHeight": 390.0,
+      "reset": {
+        "bounds": {
+          "height": 28.0,
+          "width": 92.0,
+          "x": 186.0,
+          "y": 362.0
+        },
+        "enabled": false,
+        "focusOrder": 9
+      },
+      "retrigger": {
+        "bounds": {
+          "height": 28.0,
+          "width": 180.0,
+          "x": 0.0,
+          "y": 362.0
+        },
+        "choices": [
+          "restart",
+          "legato",
+          "reset-to-zero"
+        ],
+        "focusOrder": 8,
+        "key": "env2.retrigger",
+        "value": "restart"
+      },
+      "title": "ENV 2 / ADSR",
+      "width": 280.0
+    },
+    {
+      "adsrControls": [
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 0.0,
+            "y": 182.0
+          },
+          "caption": "Attack",
+          "focusOrder": 1,
+          "key": "env2.attack",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 84.0,
+            "y": 182.0
+          },
+          "caption": "Decay",
+          "focusOrder": 2,
+          "key": "env2.decay",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 168.0,
+            "y": 182.0
+          },
+          "caption": "Sustain",
+          "focusOrder": 3,
+          "key": "env2.sustain",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 252.0,
+            "y": 182.0
+          },
+          "caption": "Release",
+          "focusOrder": 4,
+          "key": "env2.release",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        }
+      ],
+      "compact": false,
+      "curveControls": [
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 0.0,
+            "y": 304.0
+          },
+          "caption": "Attack bend",
+          "focusOrder": 5,
+          "key": "env2.attack_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 92.0,
+            "y": 304.0
+          },
+          "caption": "Decay bend",
+          "focusOrder": 6,
+          "key": "env2.decay_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        },
+        {
+          "bounds": {
+            "height": 110.0,
+            "width": 76.0,
+            "x": 184.0,
+            "y": 304.0
+          },
+          "caption": "Release bend",
+          "focusOrder": 7,
+          "key": "env2.release_curve",
+          "keyboardFineStep": 0.001,
+          "keyboardStep": 0.01
+        }
+      ],
+      "height": 454.0,
+      "number": 2,
+      "previewBounds": {
+        "height": 128.0,
+        "width": 560.0,
+        "x": 0.0,
+        "y": 24.0
+      },
+      "previewHandleCount": 3,
+      "previewPointCount": 192,
+      "requiredHeight": 454.0,
+      "reset": {
+        "bounds": {
+          "height": 28.0,
+          "width": 92.0,
+          "x": 186.0,
+          "y": 426.0
+        },
+        "enabled": false,
+        "focusOrder": 9
+      },
+      "retrigger": {
+        "bounds": {
+          "height": 28.0,
+          "width": 180.0,
+          "x": 0.0,
+          "y": 426.0
+        },
+        "choices": [
+          "restart",
+          "legato",
+          "reset-to-zero"
+        ],
+        "focusOrder": 8,
+        "key": "env2.retrigger",
+        "value": "restart"
+      },
+      "title": "ENV 2 / ADSR",
+      "width": 560.0
+    }
+  ],
+  "fitTierExamples": [
+    {
+      "fitTier": "expanded-full",
+      "height": 1080.0,
+      "hostAction": "canonical expanded section fits without vertical scrolling",
+      "requiredHeight": 454.0,
+      "width": 960.0
+    },
+    {
+      "fitTier": "expanded-full",
+      "height": 720.0,
+      "hostAction": "canonical expanded section fits without vertical scrolling",
+      "requiredHeight": 454.0,
+      "width": 640.0
+    },
+    {
+      "fitTier": "compact-full",
+      "height": 540.0,
+      "hostAction": "canonical compact section fits without vertical scrolling",
+      "requiredHeight": 390.0,
+      "width": 480.0
+    },
+    {
+      "fitTier": "compact-scroll",
+      "height": 389.0,
+      "hostAction": "canonical width but insufficient height; host must preserve geometry and scroll or allocate height",
+      "requiredHeight": 390.0,
+      "width": 559.0
+    },
+    {
+      "fitTier": "expanded-scroll",
+      "height": 453.0,
+      "hostAction": "canonical width but insufficient height; host must preserve geometry and scroll or allocate height",
+      "requiredHeight": 454.0,
+      "width": 560.0
+    },
+    {
+      "fitTier": "unsupported-narrow",
+      "height": 1080.0,
+      "hostAction": "do not shrink hit targets; host needs horizontal scroll, pagination or a separately designed narrow surface",
+      "requiredHeight": null,
+      "width": 279.0
+    }
+  ],
+  "fixture": "fw13-envelope-fit-tiers",
+  "heightProbes": [
+    {
+      "accepted": false,
+      "error": "Forge envelope ADSR height must be at least 390 logical points",
+      "height": 389.0,
+      "width": 280.0
+    },
+    {
+      "accepted": true,
+      "height": 390.0,
+      "mode": "compact",
+      "requiredHeight": 390.0,
+      "width": 280.0
+    },
+    {
+      "accepted": true,
+      "height": 390.0,
+      "mode": "compact",
+      "requiredHeight": 390.0,
+      "width": 559.0
+    },
+    {
+      "accepted": false,
+      "error": "Forge envelope ADSR height must be at least 454 logical points",
+      "height": 453.0,
+      "width": 560.0
+    },
+    {
+      "accepted": true,
+      "height": 454.0,
+      "mode": "expanded",
+      "requiredHeight": 454.0,
+      "width": 560.0
+    }
+  ],
+  "proposedFitTiers": [
+    {
+      "heightDomain": "height >= 454",
+      "hostAction": "use canonical expanded frame",
+      "tier": "expanded-full",
+      "widthDomain": "width >= 560"
+    },
+    {
+      "heightDomain": "height < 454",
+      "hostAction": "preserve geometry and scroll or allocate height",
+      "tier": "expanded-scroll",
+      "widthDomain": "width >= 560"
+    },
+    {
+      "heightDomain": "height >= 390",
+      "hostAction": "use canonical compact frame",
+      "tier": "compact-full",
+      "widthDomain": "280 <= width < 560"
+    },
+    {
+      "heightDomain": "height < 390",
+      "hostAction": "preserve geometry and scroll or allocate height",
+      "tier": "compact-scroll",
+      "widthDomain": "280 <= width < 560"
+    },
+    {
+      "heightDomain": "any",
+      "hostAction": "do not shrink hit targets; use horizontal scrolling, pagination or a separately designed narrow surface",
+      "tier": "unsupported-narrow",
+      "widthDomain": "width < 280"
+    },
+    {
+      "heightDomain": "non-finite",
+      "hostAction": "reject host extent",
+      "tier": "unsupported-invalid-extent",
+      "widthDomain": "non-finite"
+    }
+  ],
+  "publishedConstants": {
+    "compactBreakpointWidth": 560.0,
+    "compactControlMarginAboveMinimum": {
+      "height": 4.0,
+      "width": 4.0
+    },
+    "compactModeRule": "width < 560 is compact; exactly 560 is expanded",
+    "compactPreviewHeight": 96.0,
+    "compactRequiredHeight": 390.0,
+    "curveSpacing": 16.0,
+    "embeddingMinimumLogicalSize": {
+      "height": 280.0,
+      "width": 420.0
+    },
+    "embeddingPreferredLogicalSize": {
+      "height": 720.0,
+      "width": 1280.0
+    },
+    "expandedControlMarginAboveMinimum": {
+      "height": 20.0,
+      "width": 20.0
+    },
+    "expandedPreviewHeight": 128.0,
+    "expandedRequiredHeight": 454.0,
+    "minimumWidth": 280.0,
+    "previewPoints": 192,
+    "retriggerHeight": 28.0,
+    "rotaryCompactSize": {
+      "height": 94.0,
+      "width": 60.0
+    },
+    "rotaryExpandedSize": {
+      "height": 110.0,
+      "width": 76.0
+    },
+    "rotaryMinimumSize": {
+      "height": 90.0,
+      "width": 56.0
+    },
+    "spacing": 6.0,
+    "statusHeight": 18.0,
+    "titleHeight": 18.0
+  },
+  "schema": 1,
+  "source": "published rizz-vm envelope/rotary/embedding geometry APIs only; no Studio or application layout inspection",
+  "split1080pScaleScenarios": [
+    {
+      "display": "1920x1080 physical, two-column split host",
+      "fitTier": "expanded-full",
+      "hostAction": "canonical expanded section fits without vertical scrolling",
+      "logicalHeight": 1080.0,
+      "logicalWidth": 960.0,
+      "mode": "expanded",
+      "physicalHeight": 1080.0,
+      "physicalWidth": 960.0,
+      "requiredHeight": 454.0,
+      "scaleFactor": 1.0
+    },
+    {
+      "display": "1920x1080 physical, two-column split host",
+      "fitTier": "expanded-full",
+      "hostAction": "canonical expanded section fits without vertical scrolling",
+      "logicalHeight": 864.0,
+      "logicalWidth": 768.0,
+      "mode": "expanded",
+      "physicalHeight": 1080.0,
+      "physicalWidth": 960.0,
+      "requiredHeight": 454.0,
+      "scaleFactor": 1.25
+    },
+    {
+      "display": "1920x1080 physical, two-column split host",
+      "fitTier": "expanded-full",
+      "hostAction": "canonical expanded section fits without vertical scrolling",
+      "logicalHeight": 720.0,
+      "logicalWidth": 640.0,
+      "mode": "expanded",
+      "physicalHeight": 1080.0,
+      "physicalWidth": 960.0,
+      "requiredHeight": 454.0,
+      "scaleFactor": 1.5
+    },
+    {
+      "display": "1920x1080 physical, two-column split host",
+      "fitTier": "compact-full",
+      "hostAction": "canonical compact section fits without vertical scrolling",
+      "logicalHeight": 540.0,
+      "logicalWidth": 480.0,
+      "mode": "compact",
+      "physicalHeight": 1080.0,
+      "physicalWidth": 960.0,
+      "requiredHeight": 390.0,
+      "scaleFactor": 2.0
+    }
+  ],
+  "unavailable": [
+    "these are fit measurements and host-policy proposals only; no Studio/Astra layout fix is implemented here",
+    "the published envelope contract has no independent platform accessibility minimum for choice or reset lanes beyond their exact canonical bounds",
+    "widths below280 have no canonical ENV1/ENV2 frame in the published API",
+    "physical 1080p split-host results depend on host scale negotiation; the fixture measures canonical logical outcomes at scale factors 1,1.25,1.5 and2"
+  ],
+  "widthProbes": [
+    {
+      "accepted": false,
+      "error": "Forge envelope ADSR width must be at least 280 logical points",
+      "width": 279.0
+    },
+    {
+      "accepted": true,
+      "adsrRowBottom": 244.0,
+      "adsrRowRight": 264.0,
+      "adsrRowWidthSlack": 16.0,
+      "adsrXs": [
+        0.0,
+        68.0,
+        136.0,
+        204.0
+      ],
+      "controlHeight": 94.0,
+      "controlWidth": 60.0,
+      "curveBottomToRequiredBottomGap": 40.0,
+      "curveRowBottom": 350.0,
+      "curveRowRight": 212.0,
+      "curveRowWidthSlack": 68.0,
+      "curveXs": [
+        0.0,
+        76.0,
+        152.0
+      ],
+      "mode": "compact",
+      "previewHeight": 96.0,
+      "requiredHeight": 390.0,
+      "resetWidth": 92.0,
+      "retriggerResetBottom": 390.0,
+      "retriggerResetHeight": 28.0,
+      "retriggerResetRight": 278.0,
+      "retriggerResetWidthSlack": 2.0,
+      "retriggerWidth": 180.0,
+      "width": 280.0
+    },
+    {
+      "accepted": true,
+      "adsrRowBottom": 244.0,
+      "adsrRowRight": 264.0,
+      "adsrRowWidthSlack": 295.0,
+      "adsrXs": [
+        0.0,
+        68.0,
+        136.0,
+        204.0
+      ],
+      "controlHeight": 94.0,
+      "controlWidth": 60.0,
+      "curveBottomToRequiredBottomGap": 40.0,
+      "curveRowBottom": 350.0,
+      "curveRowRight": 212.0,
+      "curveRowWidthSlack": 347.0,
+      "curveXs": [
+        0.0,
+        76.0,
+        152.0
+      ],
+      "mode": "compact",
+      "previewHeight": 96.0,
+      "requiredHeight": 390.0,
+      "resetWidth": 92.0,
+      "retriggerResetBottom": 390.0,
+      "retriggerResetHeight": 28.0,
+      "retriggerResetRight": 278.0,
+      "retriggerResetWidthSlack": 281.0,
+      "retriggerWidth": 180.0,
+      "width": 559.0
+    },
+    {
+      "accepted": true,
+      "adsrRowBottom": 292.0,
+      "adsrRowRight": 328.0,
+      "adsrRowWidthSlack": 232.0,
+      "adsrXs": [
+        0.0,
+        84.0,
+        168.0,
+        252.0
+      ],
+      "controlHeight": 110.0,
+      "controlWidth": 76.0,
+      "curveBottomToRequiredBottomGap": 40.0,
+      "curveRowBottom": 414.0,
+      "curveRowRight": 260.0,
+      "curveRowWidthSlack": 300.0,
+      "curveXs": [
+        0.0,
+        92.0,
+        184.0
+      ],
+      "mode": "expanded",
+      "previewHeight": 128.0,
+      "requiredHeight": 454.0,
+      "resetWidth": 92.0,
+      "retriggerResetBottom": 454.0,
+      "retriggerResetHeight": 28.0,
+      "retriggerResetRight": 278.0,
+      "retriggerResetWidthSlack": 282.0,
+      "retriggerWidth": 180.0,
+      "width": 560.0
+    },
+    {
+      "accepted": true,
+      "adsrRowBottom": 292.0,
+      "adsrRowRight": 328.0,
+      "adsrRowWidthSlack": 312.0,
+      "adsrXs": [
+        0.0,
+        84.0,
+        168.0,
+        252.0
+      ],
+      "controlHeight": 110.0,
+      "controlWidth": 76.0,
+      "curveBottomToRequiredBottomGap": 40.0,
+      "curveRowBottom": 414.0,
+      "curveRowRight": 260.0,
+      "curveRowWidthSlack": 380.0,
+      "curveXs": [
+        0.0,
+        92.0,
+        184.0
+      ],
+      "mode": "expanded",
+      "previewHeight": 128.0,
+      "requiredHeight": 454.0,
+      "resetWidth": 92.0,
+      "retriggerResetBottom": 454.0,
+      "retriggerResetHeight": 28.0,
+      "retriggerResetRight": 278.0,
+      "retriggerResetWidthSlack": 362.0,
+      "retriggerWidth": 180.0,
+      "width": 640.0
+    },
+    {
+      "accepted": true,
+      "adsrRowBottom": 292.0,
+      "adsrRowRight": 328.0,
+      "adsrRowWidthSlack": 440.0,
+      "adsrXs": [
+        0.0,
+        84.0,
+        168.0,
+        252.0
+      ],
+      "controlHeight": 110.0,
+      "controlWidth": 76.0,
+      "curveBottomToRequiredBottomGap": 40.0,
+      "curveRowBottom": 414.0,
+      "curveRowRight": 260.0,
+      "curveRowWidthSlack": 508.0,
+      "curveXs": [
+        0.0,
+        92.0,
+        184.0
+      ],
+      "mode": "expanded",
+      "previewHeight": 128.0,
+      "requiredHeight": 454.0,
+      "resetWidth": 92.0,
+      "retriggerResetBottom": 454.0,
+      "retriggerResetHeight": 28.0,
+      "retriggerResetRight": 278.0,
+      "retriggerResetWidthSlack": 490.0,
+      "retriggerWidth": 180.0,
+      "width": 768.0
+    },
+    {
+      "accepted": true,
+      "adsrRowBottom": 292.0,
+      "adsrRowRight": 328.0,
+      "adsrRowWidthSlack": 632.0,
+      "adsrXs": [
+        0.0,
+        84.0,
+        168.0,
+        252.0
+      ],
+      "controlHeight": 110.0,
+      "controlWidth": 76.0,
+      "curveBottomToRequiredBottomGap": 40.0,
+      "curveRowBottom": 414.0,
+      "curveRowRight": 260.0,
+      "curveRowWidthSlack": 700.0,
+      "curveXs": [
+        0.0,
+        92.0,
+        184.0
+      ],
+      "mode": "expanded",
+      "previewHeight": 128.0,
+      "requiredHeight": 454.0,
+      "resetWidth": 92.0,
+      "retriggerResetBottom": 454.0,
+      "retriggerResetHeight": 28.0,
+      "retriggerResetRight": 278.0,
+      "retriggerResetWidthSlack": 682.0,
+      "retriggerWidth": 180.0,
+      "width": 960.0
+    }
+  ]
+}
