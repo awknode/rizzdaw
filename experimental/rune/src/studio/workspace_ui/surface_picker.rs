@@ -9,7 +9,7 @@
 
 use crate::design::{CAPTION, Tokens};
 use rune::tok::space::S1;
-use rune::{Cx, El, col, row, text};
+use rune::{Cx, El, Key, col, row, text, text_input};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SurfaceStatus {
@@ -67,18 +67,25 @@ pub struct SurfacePickerModel {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SurfacePickerUi {
-    pub query: String,
+    pub search_edit: rune::TextEdit,
     pub cursor: Option<usize>,
+    /// Destination cursor within the cursor row — truthful: indexes the
+    /// surface's own supplied destination list.
+    pub dest_cursor: usize,
     pub gesture_seq: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SurfacePickerAction {
-    /// Search text edited (view-local truth, reducer-owned).
-    EditQuery { picker: String, text: String },
+    /// Search text changed in the edit — reducer-owned truth.
+    SearchChanged { picker: String },
     CursorKey { picker: String, dir: i32, revision: u64 },
+    /// Move the destination cursor within the cursor row.
+    DestKey { picker: String, dir: i32, revision: u64 },
     /// Confirm the cursor entry with a specific destination.
     Confirm { picker: String, destination: Destination, revision: u64 },
+    /// Confirm the cursor entry with its currently-keyed destination.
+    ConfirmKeyed { picker: String, revision: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,13 +113,13 @@ pub fn matches<'a>(model: &'a SurfacePickerModel, query: &str) -> Vec<&'a Surfac
 
 pub fn reduce<S: SurfacePickerHost>(s: &mut S, action: SurfacePickerAction) -> Vec<SurfacePickerIntent> {
     match action {
-        SurfacePickerAction::EditQuery { picker, text } => {
+        SurfacePickerAction::SearchChanged { picker } => {
             if s.surface_picker_model(&picker).is_none() {
                 return vec![];
             }
             let ui = s.surface_picker_ui_mut();
-            ui.query = text;
             ui.cursor = None; // narrowing invalidates the cursor honestly
+            ui.dest_cursor = 0;
             vec![]
         }
         SurfacePickerAction::CursorKey { picker, dir, revision } => {
@@ -120,7 +127,7 @@ pub fn reduce<S: SurfacePickerHost>(s: &mut S, action: SurfacePickerAction) -> V
             if model.revision != revision {
                 return vec![];
             }
-            let query = s.surface_picker_ui().query.clone();
+            let query = s.surface_picker_ui().search_edit.text.clone();
             let n = matches(model, &query).len();
             if n == 0 {
                 return vec![];
@@ -131,14 +138,50 @@ pub fn reduce<S: SurfacePickerHost>(s: &mut S, action: SurfacePickerAction) -> V
                 Some(c) => (c as i32 + dir).clamp(0, n as i32 - 1) as usize,
             };
             ui.cursor = Some(next);
+            ui.dest_cursor = 0; // row change resets the destination cursor
             vec![]
+        }
+        SurfacePickerAction::DestKey { picker, dir, revision } => {
+            let Some(model) = s.surface_picker_model(&picker) else { return vec![] };
+            if model.revision != revision {
+                return vec![];
+            }
+            let query = s.surface_picker_ui().search_edit.text.clone();
+            let cursor = s.surface_picker_ui().cursor;
+            let Some(c) = cursor else { return vec![] };
+            let rows = matches(model, &query);
+            let Some(entry) = rows.get(c) else { return vec![] };
+            let n = entry.destinations.len();
+            if n == 0 {
+                return vec![];
+            }
+            let ui = s.surface_picker_ui_mut();
+            ui.dest_cursor = ((ui.dest_cursor as i32 + dir).rem_euclid(n as i32)) as usize;
+            vec![]
+        }
+        SurfacePickerAction::ConfirmKeyed { picker, revision } => {
+            let destination = {
+                let Some(model) = s.surface_picker_model(&picker) else { return vec![] };
+                if model.revision != revision {
+                    return vec![];
+                }
+                let query = s.surface_picker_ui().search_edit.text.clone();
+                let cursor = s.surface_picker_ui().cursor;
+                let dest = s.surface_picker_ui().dest_cursor;
+                let Some(c) = cursor else { return vec![] };
+                let rows = matches(model, &query);
+                let Some(entry) = rows.get(c) else { return vec![] };
+                let Some(destination) = entry.destinations.get(dest).copied() else { return vec![] };
+                destination
+            };
+            reduce(s, SurfacePickerAction::Confirm { picker, destination, revision })
         }
         SurfacePickerAction::Confirm { picker, destination, revision } => {
             let Some(model) = s.surface_picker_model(&picker) else { return vec![] };
             if model.revision != revision {
                 return vec![];
             }
-            let query = s.surface_picker_ui().query.clone();
+            let query = s.surface_picker_ui().search_edit.text.clone();
             let cursor = s.surface_picker_ui().cursor;
             let Some(c) = cursor else { return vec![] };
             let rows = matches(model, &query);
@@ -173,9 +216,12 @@ pub fn dispatch_surface_picker<S: SurfacePickerHost>(s: &mut S, action: SurfaceP
 
 pub fn view<S: SurfacePickerHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &SurfacePickerModel) -> El {
     let key = format!("wui-sp-{}", model.key);
-    let query = s.surface_picker_ui().query.clone();
+    let query = s.surface_picker_ui().search_edit.text.clone();
     let cursor = s.surface_picker_ui().cursor;
+    let dest_cursor = s.surface_picker_ui().dest_cursor;
     let rows = matches(model, &query);
+    let spkey = model.key.clone();
+    let spkey2 = model.key.clone();
 
     let mut panel = col()
         .key(key.clone())
@@ -183,10 +229,44 @@ pub fn view<S: SurfacePickerHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, m
         .label("Surface picker")
         .gap(S1)
         .child(
-            text(if query.is_empty() { "all surfaces".to_owned() } else { format!("search: {query}") })
-                .font(CAPTION)
-                .color(t.secondary)
-                .key(format!("{key}-query")),
+            text_input(&s.surface_picker_ui().search_edit, CAPTION)
+                .key(format!("{key}-search"))
+                .label("search surfaces")
+                .single_line()
+                .h(26.0)
+                .on_edit(|s: &mut S| &mut s.surface_picker_ui_mut().search_edit)
+                .on_input_change(move |s: &mut S, _tx| {
+                    dispatch_surface_picker(s, SurfacePickerAction::SearchChanged { picker: spkey.clone() });
+                })
+                .on_input_key(move |s: &mut S, ev, _tx| {
+                    let live = match s.surface_picker_model(&spkey2) {
+                        Some(m) => m.revision,
+                        None => return false,
+                    };
+                    match ev.key {
+                        Key::Down => {
+                            dispatch_surface_picker(s, SurfacePickerAction::CursorKey { picker: spkey2.clone(), dir: 1, revision: live });
+                            true
+                        }
+                        Key::Up => {
+                            dispatch_surface_picker(s, SurfacePickerAction::CursorKey { picker: spkey2.clone(), dir: -1, revision: live });
+                            true
+                        }
+                        Key::Right => {
+                            dispatch_surface_picker(s, SurfacePickerAction::DestKey { picker: spkey2.clone(), dir: 1, revision: live });
+                            true
+                        }
+                        Key::Left => {
+                            dispatch_surface_picker(s, SurfacePickerAction::DestKey { picker: spkey2.clone(), dir: -1, revision: live });
+                            true
+                        }
+                        Key::Enter => {
+                            dispatch_surface_picker(s, SurfacePickerAction::ConfirmKeyed { picker: spkey2.clone(), revision: live });
+                            true
+                        }
+                        _ => false,
+                    }
+                }),
         );
 
     if rows.is_empty() {
@@ -205,12 +285,7 @@ pub fn view<S: SurfacePickerHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, m
             SurfaceStatus::OpenFocused => "focused",
             SurfaceStatus::Disabled(_) => "unavailable",
         };
-        let dests = entry.destinations.iter().map(|d| d.label()).collect::<Vec<_>>().join("/");
-        let mut label = if dests.is_empty() {
-            format!("{} — {status}", entry.title)
-        } else {
-            format!("{} — {status} · {dests}", entry.title)
-        };
+        let mut label = format!("{} — {status}", entry.title);
         if let SurfaceStatus::Disabled(reason) = &entry.status {
             label = format!("{label}: {reason}");
         }
@@ -218,16 +293,71 @@ pub fn view<S: SurfacePickerHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, m
             label = format!("› {label}");
         }
         let enabled = !matches!(entry.status, SurfaceStatus::Disabled(_));
-        panel = panel.child(
-            row()
-                .key(format!("{key}-row-{}", entry.surface_id))
-                .child(
-                    text(label)
-                        .font(CAPTION)
-                        .color(if enabled { t.text } else { t.secondary })
-                        .key(format!("{key}-label-{i}")),
-                ),
-        );
+        let surface_id = entry.surface_id.clone();
+        let pkey_row = model.key.clone();
+
+        let mut rowel = row()
+            .key(format!("{key}-row-{}", entry.surface_id))
+            .gap(S1)
+            .child(
+                text(label)
+                    .font(CAPTION)
+                    .color(if enabled { t.text } else { t.secondary })
+                    .key(format!("{key}-label-{i}")),
+            );
+
+        // Truthful destination buttons: exactly the supplied destinations,
+        // clickable; disabled surfaces get none at all. The keyboard-keyed
+        // destination is marked.
+        if enabled {
+            for (di, dest) in entry.destinations.iter().enumerate() {
+                let keyed = cursor == Some(i) && dest_cursor == di;
+                let dest = *dest;
+                let surface_id2 = surface_id.clone();
+                let pkey_d = pkey_row.clone();
+                rowel = rowel.child(
+                    row()
+                        .key(format!("{key}-dest-{}-{di}", entry.surface_id))
+                        .focusable(true)
+                        .role("button")
+                        .label(format!("{} {}", entry.title, dest.label()))
+                        .child(
+                            text(format!("{}{}", if keyed { "›" } else { "" }, dest.label()))
+                                .font(CAPTION)
+                                .color(if keyed { t.accent } else { t.secondary })
+                                .key(format!("{key}-dest-label-{i}-{di}")),
+                        )
+                        .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                            let live = match s.surface_picker_model(&pkey_d) {
+                                Some(m) => m.revision,
+                                None => return,
+                            };
+                            // Pointer truth: clicking a destination keys the
+                            // row+destination, then confirms it.
+                            let idx = rows_index_of(s, &pkey_d, &surface_id2);
+                            {
+                                let ui = s.surface_picker_ui_mut();
+                                ui.cursor = Some(idx);
+                                ui.dest_cursor = di;
+                            }
+                            dispatch_surface_picker(s, SurfacePickerAction::Confirm {
+                                picker: pkey_d.clone(),
+                                destination: dest,
+                                revision: live,
+                            });
+                        }),
+                );
+            }
+        }
+        panel = panel.child(rowel);
     }
     panel
+}
+
+/// Index of a surface within the current filtered rows — pointer clicks
+/// key the exact row the user sees.
+fn rows_index_of<S: SurfacePickerHost>(s: &S, picker: &str, surface_id: &str) -> usize {
+    let Some(model) = s.surface_picker_model(picker) else { return 0 };
+    let query = s.surface_picker_ui().search_edit.text.clone();
+    matches(model, &query).iter().position(|e| e.surface_id == surface_id).unwrap_or(0)
 }
