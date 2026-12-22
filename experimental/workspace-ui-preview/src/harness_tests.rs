@@ -11182,3 +11182,174 @@ fn uiw276_compact_fractional_accessible() {
         assert!(relup[0] >= root[0] - 0.5 && relup[0] + relup[2] <= root[0] + root[2] + 0.5, "controls inside at {scale}x");
     }
 }
+// ---- UIW277–288 Studio Output export report ----
+
+fn exr_key(p: &str) -> String { format!("wui-exr-{}", p) }
+fn exr_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn exr_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw277_master_vs_stem_distinct() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let master = exr_text(&rt, &exr_key("exr-master"));
+    assert!(master.contains("master") && master.contains("-1.2") && master.contains("dBFS"), "master summary: {master}");
+    // master is never a stem row
+    assert!(rt.elements().iter().all(|e| e.key.as_deref().map(|k| !k.contains("stem-master")).unwrap_or(true)), "master not among stems");
+    assert!(rect_of(&rt, &exr_key("exr-stem-s01")).is_some(), "individual stems present");
+}
+
+#[test]
+fn uiw278_silence_vs_missing_distinct() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let bass = exr_text(&rt, &exr_key("exr-stem-s02-text"));
+    assert!(bass.contains("silent pre-dither"), "measured silence named: {bass}");
+    let perc = exr_text(&rt, &exr_key("exr-stem-s07-text"));
+    assert!(perc.contains("no measurement"), "missing measurement distinct: {perc}");
+    assert!(!perc.contains("silent"), "missing never implied silent: {perc}");
+}
+
+#[test]
+fn uiw279_context_supplied_not_guessed() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(exr_text(&rt, &exr_key("exr-stem-s02-text")).contains("muted"), "muted context");
+    assert!(exr_text(&rt, &exr_key("exr-stem-s08-text")).contains("key-only"), "key-only context");
+    assert!(exr_text(&rt, &exr_key("exr-stem-s09-text")).contains("soloed"), "soloed context");
+    assert!(!exr_text(&rt, &exr_key("exr-stem-s01-text")).contains("muted"), "no fabricated context on normal");
+}
+
+#[test]
+fn uiw280_predither_silence_vs_quiet_tails() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let keys = exr_text(&rt, &exr_key("exr-stem-s04-text"));
+    assert!(keys.contains("quiet tail"), "quiet tail distinct: {keys}");
+    assert!(keys.contains("-58.2") && keys.contains("-71.4"), "exact tail values in dBFS: {keys}");
+    assert!(!keys.contains("silent pre-dither"), "quiet tail never conflated with silence");
+}
+
+#[test]
+fn uiw281_actionable_navigation_intent() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click(&exr_key("exr-stem-s02"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.export_report_intents.iter().any(|i| i == "navigate:s02:track=1:job=3"), "exact navigation intent: {:?}", rt.state.export_report_intents);
+}
+
+#[test]
+fn uiw282_postfader_stereo_units() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let pad = exr_text(&rt, &exr_key("exr-stem-s01-text"));
+    assert!(pad.contains("L-6.2") && pad.contains("R-6.8"), "stereo peak exact: {pad}");
+    assert!(pad.contains("RMS") && pad.contains("dBFS"), "rms units: {pad}");
+}
+
+#[test]
+fn uiw283_clipping_invalid_samples_reported() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let lead = exr_text(&rt, &exr_key("exr-stem-s03-text"));
+    assert!(lead.contains("CLIPPED"), "clip surfaced: {lead}");
+    assert!(lead.contains("12 invalid samples"), "exact invalid count: {lead}");
+    assert!(!exr_text(&rt, &exr_key("exr-stem-s01-text")).contains("invalid"), "no fabricated invalid counts");
+}
+
+#[test]
+fn uiw284_selection_preserved_across_scrolling() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // select a stem via navigation, then scroll frames — selection stable
+    rt.click(&exr_key("exr-stem-s02"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.state.export_report_selection.as_deref(), Some("s02"), "selection recorded");
+    for _ in 0..30 { rt.frame(0.016); }
+    assert_eq!(rt.state.export_report_selection.as_deref(), Some("s02"), "selection stable across frames/scrolling");
+}
+
+#[test]
+fn uiw285_keyboard_navigation() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus(exr_key("exr-stem-s02"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.export_report_intents.iter().any(|i| i.starts_with("navigate:s02:")), "keyboard activation");
+    // rows focusable for traversal
+    let count = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.contains("-stem-")).unwrap_or(false) && e.focusable).count();
+    assert!(count >= 8, "stem rows focusable: {count}");
+}
+
+#[test]
+fn uiw286_stale_report_disables_actions() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &exr_key("exr-stalemark")).is_none(), "fresh report unmarked");
+    rt.update(|s, _| { s.export_report.stale = true; });
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &exr_key("exr-stalemark")).is_some(), "stale identity surfaced");
+    // stale report rows carry no navigation handlers — clicking does nothing
+    let before = rt.state.export_report_intents.len();
+    let (x, y) = rt.find(&exr_key("exr-stem-s02")).expect("row");
+    rt.pointer_move(x, y); rt.pointer_down(x, y); rt.frame(0.016); rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert_eq!(rt.state.export_report_intents.len(), before, "stale report actions disabled");
+    // revision mismatch also retires in-flight intents
+    {
+        use crate::workspace_ui::export_issues::{ExportReportAction, ExportReportHost};
+        rt.update(|s, _tx| s.export_report_intent(ExportReportAction::NavigateToTrack {
+            report: "exr".into(), stem: "s01".into(), track_index: 0, job: 3, revision: 99,
+        }));
+    }
+    assert!(rt.state.export_report_intents.iter().any(|i| i == "retired-stale:s01"), "revision retired");
+}
+
+#[test]
+fn uiw287_compact_under_500pt() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let root = rect_of(&rt, &exr_key("exr")).expect("report");
+    assert!(root[2] <= 481.0, "compact width: {:?}", root);
+    // bounded mounting: 8 rows + honest overflow
+    assert!(rect_of(&rt, &exr_key("exr-overflow")).is_some(), "overflow count");
+    assert!(exr_text(&rt, &exr_key("exr-overflow")).contains("+9 more stems"), "17-8=9 honest overflow");
+}
+
+#[test]
+fn uiw288_populated_17track_walkthrough() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // fixture truth: 17 stems, 2 returns
+    assert_eq!(rt.state.export_report.stems.len(), 17, "17-track fixture");
+    assert_eq!(rt.state.export_report.stems.iter().filter(|s| s.is_return).count(), 2, "2 returns");
+    // returns beyond the bounded mount limit are in the model; mounted
+    // stems carry labels. Verify a synthetic visible return by mutation.
+    rt.update(|s, _| {
+        let r = s.export_report.stems[15].clone();
+        s.export_report.stems[0] = r;
+    });
+    rt.frame(0.016);
+    assert!(exr_text(&rt, &exr_key("exr-stem-r01-text")).contains("(return)"), "return labeled when mounted");
+    // incomplete guidance distinct
+    let comp = exr_text(&rt, &exr_key("exr-completion"));
+    assert!(comp.contains("incomplete") && comp.contains("Percussion"), "incomplete guidance exact: {comp}");
+    // cancelled variant distinct
+    rt.update(|s, _| { s.export_report.completion = crate::workspace_ui::export_issues::ReportCompletion::Cancelled; });
+    rt.frame(0.016);
+    assert!(exr_text(&rt, &exr_key("exr-completion")).contains("cancelled — re-export"), "cancelled distinct guidance");
+    // full output path disambiguation fallback
+    assert!(exr_label(&rt, &exr_key("exr-outpath")).contains("/Volumes/music/projects/paper/Rune Stems/paper-2024"), "full path in label");
+    // accessible group summary
+    let glabel = exr_label(&rt, &exr_key("exr"));
+    assert!(glabel.contains("17 stems") && glabel.contains("2 silent"), "accessible summary: {glabel}");
+}

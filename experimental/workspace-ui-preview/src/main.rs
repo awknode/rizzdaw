@@ -60,6 +60,9 @@ pub struct Preview {
     pub native_part_intents: Vec<String>,
     pub group_precision: Vec<workspace_ui::strip_meter::GroupPrecisionModel>,
     pub group_precision_intents: Vec<String>,
+    pub export_report_intents: Vec<String>,
+    pub export_report_selection: Option<String>,
+    pub export_report: workspace_ui::export_issues::ExportReportModel,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -424,6 +427,9 @@ impl Default for Preview {
             narrow_intents: Vec::new(),
             native_part_intents: Vec::new(),
             group_precision_intents: Vec::new(),
+            export_report_intents: Vec::new(),
+            export_report_selection: None,
+
             group_precision: vec![workspace_ui::strip_meter::GroupPrecisionModel {
                 key: "gp".into(),
                 members: vec![
@@ -438,6 +444,41 @@ impl Default for Preview {
                 draft_delta_db: Some(4.0),
                 revision: 1,
             }],
+            export_report: {
+                use workspace_ui::export_issues as ex;
+                let stem = |key: &str, label: &str, meas: ex::StemMeasurement, ctx: ex::StemContext, clip: bool, inv: Option<u64>, idx: usize, ret: bool| ex::StemResult {
+                    key: key.into(), label: label.into(), measurement: meas, context: ctx,
+                    clipped: clip, invalid_samples: inv, track_index: Some(idx), is_return: ret,
+                };
+                ex::ExportReportModel {
+                    key: "exr".into(), job: 3,
+                    master_peak_dbfs: Some([-1.2, -1.4]),
+                    master_clipped: false,
+                    stems: vec![
+                        stem("s01", "Pad", ex::StemMeasurement::Measured { peak_dbfs: [-6.2, -6.8], rms_dbfs: [-18.1, -18.4] }, ex::StemContext::Normal, false, None, 0, false),
+                        stem("s02", "Bass", ex::StemMeasurement::SilentPreDither, ex::StemContext::Muted, false, None, 1, false),
+                        stem("s03", "Lead", ex::StemMeasurement::Measured { peak_dbfs: [-3.1, -3.0], rms_dbfs: [-14.2, -14.0] }, ex::StemContext::Normal, true, Some(12), 2, false),
+                        stem("s04", "Keys", ex::StemMeasurement::QuietTail { peak_dbfs: -58.2, rms_dbfs: -71.4 }, ex::StemContext::Normal, false, None, 3, false),
+                        stem("s07", "Percussion", ex::StemMeasurement::Missing, ex::StemContext::Normal, false, None, 6, false),
+                        stem("s06", "Drums", ex::StemMeasurement::Measured { peak_dbfs: [-2.0, -2.1], rms_dbfs: [-12.0, -12.1] }, ex::StemContext::Normal, false, None, 5, false),
+                        stem("s09", "Guitar", ex::StemMeasurement::Measured { peak_dbfs: [-7.7, -7.9], rms_dbfs: [-19.0, -19.3] }, ex::StemContext::Soloed, false, None, 8, false),
+                        stem("s08", "Vocal", ex::StemMeasurement::SilentPreDither, ex::StemContext::KeyOnly, false, None, 7, false),
+                        stem("s05", "Flute", ex::StemMeasurement::Measured { peak_dbfs: [-9.0, -9.3], rms_dbfs: [-21.0, -21.2] }, ex::StemContext::Normal, false, None, 4, false),
+                        stem("s10", "Strings", ex::StemMeasurement::Measured { peak_dbfs: [-8.0, -8.2], rms_dbfs: [-20.0, -20.1] }, ex::StemContext::Normal, false, None, 9, false),
+                        stem("s11", "Brass", ex::StemMeasurement::Measured { peak_dbfs: [-5.5, -5.6], rms_dbfs: [-16.0, -16.2] }, ex::StemContext::Normal, false, None, 10, false),
+                        stem("s12", "Arp", ex::StemMeasurement::Measured { peak_dbfs: [-10.1, -10.0], rms_dbfs: [-22.0, -21.8] }, ex::StemContext::Normal, false, None, 11, false),
+                        stem("s13", "Pluck", ex::StemMeasurement::Measured { peak_dbfs: [-11.0, -11.2], rms_dbfs: [-23.0, -23.1] }, ex::StemContext::Normal, false, None, 12, false),
+                        stem("s14", "Noise", ex::StemMeasurement::Measured { peak_dbfs: [-15.0, -15.1], rms_dbfs: [-28.0, -28.2] }, ex::StemContext::Normal, false, None, 13, false),
+                        stem("s15", "Sub", ex::StemMeasurement::Measured { peak_dbfs: [-4.0, -4.0], rms_dbfs: [-13.0, -13.0] }, ex::StemContext::Normal, false, None, 14, false),
+                        stem("r01", "RTN A", ex::StemMeasurement::Measured { peak_dbfs: [-12.0, -12.4], rms_dbfs: [-24.0, -24.3] }, ex::StemContext::Normal, false, None, 15, true),
+                        stem("r02", "RTN B", ex::StemMeasurement::Measured { peak_dbfs: [-13.0, -12.8], rms_dbfs: [-25.0, -24.8] }, ex::StemContext::Normal, false, None, 16, true),
+                    ],
+                    completion: ex::ReportCompletion::Incomplete { missing: vec!["Percussion".into()] },
+                    output_path: Some("/Volumes/music/projects/paper/Rune Stems/paper-2024".into()),
+                    stale: false,
+                    revision: 1,
+                }
+            },
             native_parts: vec![
                 workspace_ui::native_part::NativePartModel {
                     key: "np-str".into(), label: "Strings A".into(),
@@ -1023,6 +1064,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     for m in s.group_precision.iter() {
         root = root.child(workspace_ui::strip_meter::precision_view::<Preview>(s, _cx, t, m, 420.0));
     }
+    root = root.child(workspace_ui::export_issues::report_view::<Preview>(s, _cx, t, &s.export_report, 480.0));
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
         for (i, m) in s.strip_meters.iter().enumerate() {
@@ -2006,6 +2048,25 @@ impl workspace_ui::strip_meter::GroupPrecisionHost for Preview {
                 _ => {}
             }
             m.revision += 1;
+        }
+    }
+}
+
+impl workspace_ui::export_issues::ExportReportHost for Preview {
+    fn export_report_intent(&mut self, action: workspace_ui::export_issues::ExportReportAction) {
+        use workspace_ui::export_issues::ExportReportAction as A;
+        match action {
+            A::NavigateToTrack { report, stem, track_index, job, revision } => {
+                let m = &self.export_report;
+                if m.revision != revision || m.job != job {
+                    self.export_report_intents.push(format!("retired-stale:{stem}"));
+                    return;
+                }
+                self.export_report_intents.push(format!("navigate:{stem}:track={track_index}:job={job}"));
+                self.export_report_selection = Some(stem);
+                let _ = report;
+                self.export_report.revision += 1;
+            }
         }
     }
 }
