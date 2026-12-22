@@ -352,13 +352,7 @@ pub(super) fn view(
                 active: true,
             }),
             dock,
-        ))
-        .child(
-            text(view.retrigger_text.clone())
-                .font(CAPTION)
-                .color(t.secondary)
-                .max_lines(1),
-        );
+        ));
 
     // Canonical reset lane, scoped to the eight controls of the inspected
     // envelope exactly: matrix routes and the other two envelopes are
@@ -385,7 +379,22 @@ pub(super) fn view(
     } else {
         reset_face
     };
+    // Give the action precedence over the variable-length explanation.
+    // In a split the old intrinsic text width pushed Reset outside the pane.
+    let control_width = side.map_or(width, |left| width - left - COLUMN_GAP);
     let retrig = retrig.child(reset);
+    let retrig = if control_width >= 400. {
+        retrig.child(
+            text(view.retrigger_text.clone())
+                .font(CAPTION)
+                .color(t.secondary)
+                .w(control_width - 352.)
+                .truncate()
+                .help_when_truncated(view.retrigger_text.clone()),
+        )
+    } else {
+        retrig.help(view.retrigger_text.clone())
+    };
 
     // Independent target selection: choosing an envelope only inspects it —
     // the selection is pager navigation state, never a patch mutation, and
