@@ -317,7 +317,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "manifold-core"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "manifold-node",
  "serde_json",
@@ -326,7 +326,7 @@ dependencies = [
 [[package]]
 name = "manifold-native"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "base64 0.23.1",
  "crossbeam-queue",
@@ -348,7 +348,7 @@ dependencies = [
 [[package]]
 name = "manifold-node"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "serde_json",
 ]
@@ -356,7 +356,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-compose"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "manifold-node",
 ]
@@ -364,7 +364,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-daw"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "manifold-node",
 ]
@@ -372,7 +372,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-fx"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "manifold-node",
 ]
@@ -380,7 +380,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-looper"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "manifold-node",
 ]
@@ -388,7 +388,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-main"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "manifold-core",
  "manifold-node",
@@ -399,7 +399,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-sampler"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "manifold-node",
 ]
@@ -407,7 +407,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-spatial"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "manifold-node",
 ]
@@ -415,7 +415,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-spectral"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "manifold-node",
  "manifold-pack-sampler",
@@ -424,7 +424,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-synth"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "manifold-node",
 ]
@@ -432,7 +432,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-tape"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=119d16625d8c21408d167c763361ae72e1418253#119d16625d8c21408d167c763361ae72e1418253"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c#86e9c1b76ecf9f8f2fe96f5403cdd6e8102ae34c"
 dependencies = [
  "manifold-node",
  "manifold-pack-looper",

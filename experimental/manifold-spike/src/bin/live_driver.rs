@@ -841,13 +841,28 @@ impl CustomNode for RizzForgeNode {
         }
         self.pending_point_count = 0;
         if let Some(sustain_val) = overflow_sustain_up {
+            let before = render.automation.count[live::SUSTAIN];
             render.automation.push(live::SUSTAIN, 0, sustain_val, n);
+            if render.automation.count[live::SUSTAIN] == before && before > 0 {
+                // Destination sustain lane was itself saturated (`MAX_POINTS`);
+                // replace the final sustain point at this offset so pedal-up
+                // is never silently dropped.
+                render.automation.points[live::SUSTAIN][before - 1] = (0, sustain_val);
+            }
         }
         if overflow_all_off {
+            let before = render.automation.count[live::ALL_NOTES_OFF];
             render.automation.push(live::ALL_NOTES_OFF, 0, 0.0, n);
+            if render.automation.count[live::ALL_NOTES_OFF] == before && before > 0 {
+                render.automation.points[live::ALL_NOTES_OFF][before - 1] = (0, 0.0);
+            }
         }
         if overflow_panic {
+            let before = render.automation.count[live::PANIC];
             render.automation.push(live::PANIC, 0, 0.0, n);
+            if render.automation.count[live::PANIC] == before && before > 0 {
+                render.automation.points[live::PANIC][before - 1] = (0, 0.0);
+            }
         }
 
         render.sort_adapter_events();
@@ -3483,5 +3498,128 @@ mod tests {
                 _ => unreachable!(),
             }
         }
+    }
+
+    #[test]
+    fn sustain_lane_full_cc64_up_releases_pedalled_keeps_held_and_persists_low() {
+        let patch = live::factory_patch();
+        let params = live::patch_parameters(&patch);
+        let cursor = Arc::new(AtomicI64::new(0));
+        let factory = RizzForgeFactory::new(patch, params, Arc::clone(&cursor));
+        let mut plan = compile_forge_plan(&factory, false).unwrap();
+
+        let sil = [0.0f32; 64];
+        let mut l = [0.0f32; 64];
+        let mut r = [0.0f32; 64];
+
+        // Start with voice 101 pedalled (note on + sustain down + note off)
+        // and voice 102 directly held.
+        let setup = [
+            TimedEvent {
+                offset: 0,
+                node: 1,
+                kind: EventKind::ControlChange {
+                    channel: 0,
+                    controller: 64,
+                    value: 127,
+                },
+            },
+            TimedEvent {
+                offset: 0,
+                node: 1,
+                kind: EventKind::NoteOnId {
+                    channel: 0,
+                    note: 48,
+                    note_id: 101,
+                    velocity: 0.8,
+                },
+            },
+            TimedEvent {
+                offset: 1,
+                node: 1,
+                kind: EventKind::NoteOffId {
+                    channel: 0,
+                    note: 48,
+                    note_id: 101,
+                },
+            },
+            TimedEvent {
+                offset: 1,
+                node: 1,
+                kind: EventKind::NoteOnId {
+                    channel: 0,
+                    note: 55,
+                    note_id: 102,
+                    velocity: 0.75,
+                },
+            },
+        ];
+        plan.process_with_events([&sil, &sil], [&mut l, &mut r], &setup)
+            .unwrap();
+
+        // Fill all 128 point slots AND the destination SUSTAIN automation lane
+        // itself with CC64=127 at offset 0, then send CC64=0.
+        let mut events = Vec::with_capacity(PENDING_EVENT_CAP + 1);
+        for _ in 0..PENDING_EVENT_CAP {
+            events.push(TimedEvent {
+                offset: 0,
+                node: 1,
+                kind: EventKind::ControlChange {
+                    channel: 0,
+                    controller: 64,
+                    value: 127,
+                },
+            });
+        }
+        events.push(TimedEvent {
+            offset: 0,
+            node: 1,
+            kind: EventKind::ControlChange {
+                channel: 0,
+                controller: 64,
+                value: 0,
+            },
+        });
+        plan.apply_node_command(1, CMD_CLEAR_GATES, &[]);
+        plan.process_with_events([&sil, &sil], [&mut l, &mut r], &events)
+            .unwrap();
+
+        let mut meta = [0.0f32; 16];
+        let mut data = [0.0f32; 1024];
+        plan.export_node_resource(1, RES_FORGE_TELEMETRY, 0, 0, &mut meta, &mut data)
+            .unwrap();
+        let dropped = meta[1] as u64;
+        let sustain = meta[3] >= 0.5;
+        assert!(dropped >= 1, "expected overflow count >= 1, got {dropped}");
+        assert!(!sustain, "sustain must be low on the pedal-up block");
+        let active_ids: Vec<i32> = data
+            .iter()
+            .take(32)
+            .map(|raw| raw.to_bits() as i32)
+            .filter(|&id| id != -1)
+            .collect();
+        assert_eq!(
+            active_ids,
+            vec![102],
+            "pedalled voice 101 must release while held voice 102 stays active"
+        );
+
+        // Next block with no events: final sustain must stay low (`false`) and
+        // held voice 102 stays active.
+        plan.process_with_events([&sil, &sil], [&mut l, &mut r], &[])
+            .unwrap();
+        plan.export_node_resource(1, RES_FORGE_TELEMETRY, 0, 0, &mut meta, &mut data)
+            .unwrap();
+        assert!(
+            meta[3] < 0.5,
+            "sustain must remain low through the next block"
+        );
+        let next_ids: Vec<i32> = data
+            .iter()
+            .take(32)
+            .map(|raw| raw.to_bits() as i32)
+            .filter(|&id| id != -1)
+            .collect();
+        assert_eq!(next_ids, vec![102]);
     }
 }

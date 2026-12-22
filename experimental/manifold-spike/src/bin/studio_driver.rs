@@ -184,10 +184,14 @@ fn run_project(name: &str, path: &Path, expected_re_sha: &str, dump_dir: Option<
         let plan =
             Arc::new(compile(doc, &provider, &DspProcessorFactory, &NoPlugins, cfg).unwrap());
         let mut rizz = OfflineRenderer::new(plan, BLOCK).unwrap();
+        let mut l = vec![0.0f32; FRAMES];
+        let mut r = vec![0.0f32; FRAMES];
         let prep_ms = t_prep.elapsed().as_secs_f64() * 1000.0;
 
         let t_ren = Instant::now();
-        let (l, r) = rizz.render(FRAMES);
+        assert_no_alloc(|| {
+            rizz.render_into(&mut l, &mut r);
+        });
         let ren_ms = t_ren.elapsed().as_secs_f64() * 1000.0;
         (prep_ms, ren_ms, l, r)
     };
@@ -210,14 +214,14 @@ fn run_project(name: &str, path: &Path, expected_re_sha: &str, dump_dir: Option<
         let prep_ms = t_prep.elapsed().as_secs_f64() * 1000.0;
 
         let t_ren = Instant::now();
-        let mut done = 0;
-        while done < FRAMES {
-            let n = (FRAMES - done).min(BLOCK);
-            assert_no_alloc(|| {
+        assert_no_alloc(|| {
+            let mut done = 0;
+            while done < FRAMES {
+                let n = (FRAMES - done).min(BLOCK);
                 backend.process_block(&mut man_l[done..done + n], &mut man_r[done..done + n]);
-            });
-            done += n;
-        }
+                done += n;
+            }
+        });
         let ren_ms = t_ren.elapsed().as_secs_f64() * 1000.0;
         (prep_ms, ren_ms, man_l, man_r)
     };
