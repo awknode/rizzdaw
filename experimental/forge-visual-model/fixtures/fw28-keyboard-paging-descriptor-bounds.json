@@ -1,0 +1,884 @@
+{
+  "boundaries": [
+    "structural Studio comparison only; no egui frame/tab traversal was rendered",
+    "focus_order is canonical view metadata, not a claim that Studio exposes the same accessibility ordering API",
+    "keyboard step values are canonical control metadata; actual Studio Knob consumes them through f32 conversion as documented in FW26/FW27",
+    "no Studio behavior changed and no product UI joined"
+  ],
+  "canonicalSections": {
+    "compactSparseSlots1And16": {
+      "addRoute": {
+        "focusOrder": 11,
+        "label": "Add route",
+        "slot": 2
+      },
+      "full": false,
+      "height": 416.0,
+      "inputSlots": [
+        1,
+        16
+      ],
+      "rowCount": 2,
+      "rows": [
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 4,
+          "destinationFocusOrder": 3,
+          "removeFocusOrder": 5,
+          "slot": 1,
+          "sourceFocusOrder": 1,
+          "viaFocusOrder": 2
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 9,
+          "destinationFocusOrder": 8,
+          "removeFocusOrder": 10,
+          "slot": 16,
+          "sourceFocusOrder": 6,
+          "viaFocusOrder": 7
+        }
+      ],
+      "statusText": "2 of 16 modulation routes · 14 slots available",
+      "width": 300.0
+    },
+    "empty": {
+      "addRoute": {
+        "focusOrder": 1,
+        "label": "Add route",
+        "slot": 1
+      },
+      "full": false,
+      "height": 78.0,
+      "inputSlots": [],
+      "rowCount": 0,
+      "rows": [],
+      "statusText": "No modulation routes · 16 slots available",
+      "width": 800.0
+    },
+    "full1Through16": {
+      "addRoute": null,
+      "full": true,
+      "height": 1898.0,
+      "inputSlots": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16
+      ],
+      "rowCount": 16,
+      "rows": [
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 4,
+          "destinationFocusOrder": 3,
+          "removeFocusOrder": 5,
+          "slot": 1,
+          "sourceFocusOrder": 1,
+          "viaFocusOrder": 2
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 9,
+          "destinationFocusOrder": 8,
+          "removeFocusOrder": 10,
+          "slot": 2,
+          "sourceFocusOrder": 6,
+          "viaFocusOrder": 7
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 14,
+          "destinationFocusOrder": 13,
+          "removeFocusOrder": 15,
+          "slot": 3,
+          "sourceFocusOrder": 11,
+          "viaFocusOrder": 12
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 19,
+          "destinationFocusOrder": 18,
+          "removeFocusOrder": 20,
+          "slot": 4,
+          "sourceFocusOrder": 16,
+          "viaFocusOrder": 17
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 24,
+          "destinationFocusOrder": 23,
+          "removeFocusOrder": 25,
+          "slot": 5,
+          "sourceFocusOrder": 21,
+          "viaFocusOrder": 22
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 29,
+          "destinationFocusOrder": 28,
+          "removeFocusOrder": 30,
+          "slot": 6,
+          "sourceFocusOrder": 26,
+          "viaFocusOrder": 27
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 34,
+          "destinationFocusOrder": 33,
+          "removeFocusOrder": 35,
+          "slot": 7,
+          "sourceFocusOrder": 31,
+          "viaFocusOrder": 32
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 39,
+          "destinationFocusOrder": 38,
+          "removeFocusOrder": 40,
+          "slot": 8,
+          "sourceFocusOrder": 36,
+          "viaFocusOrder": 37
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 44,
+          "destinationFocusOrder": 43,
+          "removeFocusOrder": 45,
+          "slot": 9,
+          "sourceFocusOrder": 41,
+          "viaFocusOrder": 42
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 49,
+          "destinationFocusOrder": 48,
+          "removeFocusOrder": 50,
+          "slot": 10,
+          "sourceFocusOrder": 46,
+          "viaFocusOrder": 47
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 54,
+          "destinationFocusOrder": 53,
+          "removeFocusOrder": 55,
+          "slot": 11,
+          "sourceFocusOrder": 51,
+          "viaFocusOrder": 52
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 59,
+          "destinationFocusOrder": 58,
+          "removeFocusOrder": 60,
+          "slot": 12,
+          "sourceFocusOrder": 56,
+          "viaFocusOrder": 57
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 64,
+          "destinationFocusOrder": 63,
+          "removeFocusOrder": 65,
+          "slot": 13,
+          "sourceFocusOrder": 61,
+          "viaFocusOrder": 62
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 69,
+          "destinationFocusOrder": 68,
+          "removeFocusOrder": 70,
+          "slot": 14,
+          "sourceFocusOrder": 66,
+          "viaFocusOrder": 67
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 74,
+          "destinationFocusOrder": 73,
+          "removeFocusOrder": 75,
+          "slot": 15,
+          "sourceFocusOrder": 71,
+          "viaFocusOrder": 72
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 79,
+          "destinationFocusOrder": 78,
+          "removeFocusOrder": 80,
+          "slot": 16,
+          "sourceFocusOrder": 76,
+          "viaFocusOrder": 77
+        }
+      ],
+      "statusText": "16 of 16 modulation routes · matrix full",
+      "width": 800.0
+    },
+    "sparseSlots1And16": {
+      "addRoute": {
+        "focusOrder": 11,
+        "label": "Add route",
+        "slot": 2
+      },
+      "full": false,
+      "height": 304.0,
+      "inputSlots": [
+        1,
+        16
+      ],
+      "rowCount": 2,
+      "rows": [
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 4,
+          "destinationFocusOrder": 3,
+          "removeFocusOrder": 5,
+          "slot": 1,
+          "sourceFocusOrder": 1,
+          "viaFocusOrder": 2
+        },
+        {
+          "choiceCounts": {
+            "destination": 7,
+            "source": 22,
+            "via": 23
+          },
+          "choiceKeyboardSteps": {
+            "destination": 0.16666666666666666,
+            "source": 0.047619047619047616,
+            "via": 0.045454545454545456
+          },
+          "depth": {
+            "baseDepth": 0.0,
+            "depthOverridden": false,
+            "keyboardFineStep": 0.001,
+            "keyboardStep": 0.01,
+            "normalized": 0.5,
+            "physicalValue": 0.0,
+            "unit": "r",
+            "valueText": "0.000"
+          },
+          "depthFocusOrder": 9,
+          "destinationFocusOrder": 8,
+          "removeFocusOrder": 10,
+          "slot": 16,
+          "sourceFocusOrder": 6,
+          "viaFocusOrder": 7
+        }
+      ],
+      "statusText": "2 of 16 modulation routes · 14 slots available",
+      "width": 800.0
+    }
+  },
+  "driftByKey": {
+    "matrix.1.depth": "descriptor exists when empty but control/write unavailable until route exists; occupied focus order matches actual occupied-row structure",
+    "matrix.16.depth": "same empty-route unavailability; sparse canonical focus order compacts to6–10 instead of preserving numeric slot position",
+    "matrix.focusOrder": "canonical exposes explicit stable focus_order values; actual Studio leaves exact focus order to egui traversal and does not publish equivalent indices",
+    "matrix.paging": "no PageUp/PageDown empty-slot paging exists in either implementation"
+  },
+  "emptyRouteDescriptorMatrix": [
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.1.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 1
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.2.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 2
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.3.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 3
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.4.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 4
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.5.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 5
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.6.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 6
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.7.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 7
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.8.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 8
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.9.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 9
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.10.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 10
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.11.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 11
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.12.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 12
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.13.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 13
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.14.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 14
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.15.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 15
+    },
+    {
+      "controlBindableWhenRouteEmpty": false,
+      "descriptorExists": true,
+      "descriptorRange": {
+        "default": 0.0,
+        "max": 1.0,
+        "min": -1.0,
+        "unit": "r"
+      },
+      "key": "matrix.16.depth",
+      "setPlainWhenRouteEmptyError": "Choose a populated matrix slot for depth",
+      "slot": 16
+    }
+  ],
+  "fixture": "fw28-keyboard-paging-descriptor-bounds",
+  "keyboardPagingFindings": {
+    "actualStudio": "matrix() iterates d.routes().to_vec() only; empty slots are not instantiated as rows. It relies on egui focus order for emitted controls rather than exposing explicit focus indices, and likewise skips empty slots",
+    "canonicalEmpty": "zero route rows are emitted, so there are no dead focus stops for empty slots1–16; only Add route has focus order1",
+    "canonicalFull": "16 rows produce focus orders1–80, row-major source/via/destination/depth/remove; Add route absent when full",
+    "canonicalSparse": "occupied route rows are compacted into contiguous row-major focus order; slot16 follows slot1 immediately as focus orders6–10 rather than occupying order76–80",
+    "emptySlotControl": "matrix.N.depth descriptors exist for slots1–16, but ScalarControl is not bindable and Draft::set_plain fails while the route is absent",
+    "pagingBoundary": "neither canonical matrix_section_view nor actual Studio matrix() implements PageUp/PageDown route paging; keyboard paging here means focus traversal across row controls"
+  },
+  "physicalDescriptorSupport": {
+    "choiceRanges": {
+      "destination": "canonical destination registry count reported per row",
+      "source": "22 canonical sources",
+      "via": "None plus 22 canonical sources =23 options"
+    },
+    "emptyRouteWrites": "direct physical writes to depth for absent routes are rejected; a route must exist before depth override editing",
+    "matrixDepthRange": "physical -1..1, normalized canonical scalar domain, coarse keyboard step0.01 and fine0.001 for occupied rows at depth0"
+  },
+  "schema": 1,
+  "source": "direct canonical matrix_section_view, V1 descriptor and ScalarControl execution compared with the actual Studio matrix editor structure in crates/rizz-ui/src/views/forge/modulation.rs; Studio keyboard behavior is structurally extracted, not rendered"
+}

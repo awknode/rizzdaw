@@ -3730,3 +3730,67 @@ fn fw27_fixture_preserves_studio_osc_phase_sync_comparison() {
     );
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw28_fixture_preserves_keyboard_paging_descriptor_bounds() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw28-keyboard-paging-descriptor-bounds.json"
+    ))
+    .expect("valid FW28 fixture");
+    assert_eq!(fixture["schema"], 1);
+    let empty_matrix = fixture["emptyRouteDescriptorMatrix"].as_array().unwrap();
+    assert_eq!(empty_matrix.len(), 16);
+    for row in empty_matrix {
+        assert_eq!(row["descriptorExists"], true);
+        assert_eq!(row["controlBindableWhenRouteEmpty"], false);
+        assert_eq!(row["descriptorRange"]["min"], -1.0);
+        assert_eq!(row["descriptorRange"]["max"], 1.0);
+        assert_eq!(row["descriptorRange"]["default"], 0.0);
+        assert_eq!(row["descriptorRange"]["unit"], "r");
+        assert_eq!(
+            row["setPlainWhenRouteEmptyError"],
+            "Choose a populated matrix slot for depth"
+        );
+    }
+    assert_eq!(empty_matrix[0]["key"], "matrix.1.depth");
+    assert_eq!(empty_matrix[15]["key"], "matrix.16.depth");
+
+    let sections = &fixture["canonicalSections"];
+    assert_eq!(sections["empty"]["rowCount"], 0);
+    assert_eq!(sections["empty"]["addRoute"]["slot"], 1);
+    assert_eq!(sections["empty"]["addRoute"]["focusOrder"], 1);
+    assert_eq!(
+        sections["empty"]["statusText"],
+        "No modulation routes · 16 slots available"
+    );
+
+    let sparse_rows = sections["sparseSlots1And16"]["rows"].as_array().unwrap();
+    assert_eq!(sparse_rows.len(), 2);
+    assert_eq!(sparse_rows[0]["slot"], 1);
+    assert_eq!(sparse_rows[0]["sourceFocusOrder"], 1);
+    assert_eq!(sparse_rows[0]["removeFocusOrder"], 5);
+    assert_eq!(sparse_rows[1]["slot"], 16);
+    assert_eq!(sparse_rows[1]["sourceFocusOrder"], 6);
+    assert_eq!(sparse_rows[1]["removeFocusOrder"], 10);
+    for row in sparse_rows {
+        assert_eq!(row["depth"]["physicalValue"], 0.0);
+        assert_eq!(row["depth"]["normalized"], 0.5);
+        assert_eq!(row["depth"]["keyboardStep"], 0.01);
+        assert_eq!(row["depth"]["keyboardFineStep"], 0.001);
+        assert_eq!(row["choiceCounts"]["source"], 22);
+        assert_eq!(row["choiceCounts"]["via"], 23);
+        assert_eq!(row["choiceCounts"]["destination"], 7);
+    }
+
+    let full_rows = sections["full1Through16"]["rows"].as_array().unwrap();
+    assert_eq!(full_rows.len(), 16);
+    assert_eq!(full_rows[15]["slot"], 16);
+    assert_eq!(full_rows[15]["sourceFocusOrder"], 76);
+    assert_eq!(full_rows[15]["removeFocusOrder"], 80);
+    assert!(sections["full1Through16"]["addRoute"].is_null());
+    assert_eq!(
+        fixture["keyboardPagingFindings"]["pagingBoundary"],
+        "neither canonical matrix_section_view nor actual Studio matrix() implements PageUp/PageDown route paging; keyboard paging here means focus traversal across row controls"
+    );
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
+}
