@@ -34,6 +34,9 @@ mod history;
 #[cfg(feature = "workspace-experimental")]
 #[path = "mix/navigator.rs"]
 mod navigator;
+#[cfg(feature = "workspace-experimental")]
+#[path = "mix/send_entry.rs"]
+mod send_entry;
 #[path = "mix/sends.rs"]
 mod sends;
 
@@ -134,6 +137,8 @@ pub struct State {
     expanded_sends: HashSet<TrackId>,
     folded_groups: HashSet<TrackId>,
     sends: sends::State,
+    #[cfg(feature = "workspace-experimental")]
+    send_entry: send_entry::State,
     duck_trigger_drafts: HashMap<TrackId, bool>,
     popup: Option<RoutingPopup>,
     cursor: Option<MixerStrip>,
@@ -750,6 +755,10 @@ fn open_routing_entry(s: &mut Studio, target: RoutingTarget, seed: String, tx: &
         let Some(strip) = routing_strip(s, track) else {
             return;
         };
+        #[cfg(feature = "workspace-experimental")]
+        if !send_entry::begin(s, &strip, index, &seed) {
+            return;
+        }
         Some(sends::Binding::capture(s, &strip, index))
     } else {
         None
@@ -980,6 +989,8 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         .and_then(|entry| entry.send.as_ref())
         .is_some_and(|binding| !binding.current(s))
     {
+        #[cfg(feature = "workspace-experimental")]
+        s.mix.send_entry.ui.active = false;
         s.mix.routing_entry = None;
         s.notice = sends::STALE.into();
         tx.focus("mix-bank", false);
@@ -1111,6 +1122,33 @@ fn submit_routing_entry(s: &mut Studio, target: RoutingTarget, tx: &mut Tx) {
     }
 }
 
+fn routing_input_face(
+    edit: &TextEdit,
+    target: RoutingTarget,
+    width: f32,
+    height: f32,
+    label: String,
+    error: Option<&str>,
+    t: Tokens,
+) -> El {
+    rune::text_input(edit, SMALL_NUMBER)
+        .key(routing_entry_key(target))
+        .label(label)
+        .single_line()
+        .size(width, height)
+        .padding(3.0)
+        .color(t.text)
+        .fill(t.background)
+        .radius(3.0)
+        .border(1.0, if error.is_some() { t.danger } else { t.accent })
+        .focus_ring(2.0, 1.0, if error.is_some() { t.danger } else { t.text })
+        .help(
+            error
+                .unwrap_or("Type a value and press Enter. Units dB and ms are optional.")
+                .to_owned(),
+        )
+}
+
 fn routing_entry_field(
     s: &Studio,
     target: RoutingTarget,
@@ -1124,24 +1162,14 @@ fn routing_entry_field(
         .routing_entry
         .as_ref()
         .filter(|entry| entry.target == target)?;
-    let key = routing_entry_key(target);
-    let error = entry.error.is_some();
-    let field = rune::text_input(&entry.edit, SMALL_NUMBER)
-        .key(key)
-        .label(label)
-        .single_line()
-        .size(width, height)
-        .padding(3.0)
-        .color(t.text)
-        .fill(t.background)
-        .radius(3.0)
-        .border(1.0, if error { t.danger } else { t.accent })
-        .focus_ring(2.0, 1.0, if error { t.danger } else { t.text })
-        .help(if error {
-            "Invalid or out-of-range value. Correct it, or press Escape to cancel."
-        } else {
-            "Type a value and press Enter. Units dB and ms are optional."
-        })
+    #[cfg(feature = "workspace-experimental")]
+    if entry.send.is_some() {
+        return send_entry::field(s, target, width, height, t);
+    }
+    let error = entry
+        .error
+        .map(|_| "Invalid or out-of-range value. Correct it, or press Escape to cancel.");
+    let field = routing_input_face(&entry.edit, target, width, height, label, error, t)
         .on_edit(|s: &mut Studio| {
             &mut s
                 .mix
@@ -6247,6 +6275,95 @@ mod tests {
         assert_ne!(patch.sends[0].db, -12.0);
         assert!((-60.0..=6.0).contains(&patch.sends[0].db));
         assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before_undo + 1);
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn keyboard_send_entry_retains_bad_gain_and_returns_focus_to_the_bank() -> anyhow::Result<()> {
+        let (mut rt, track, _) = routing_runtime(1)?;
+        let target = RoutingTarget::SendLevel { track, index: 0 };
+        let original = rt.state.song.doc().clone();
+        let before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.frame(0.);
+        rt.click(&format!("mix-select-{track}"));
+        rt.frame(0.016);
+        // Navigate to Solo, then down into the second column of send 1.
+        for k in [Key::Down, Key::Down, Key::Right, Key::Down] {
+            key(&mut rt, k);
+        }
+        assert_eq!(bank_active_descendant(&rt), Some(target.control_key()));
+        key(&mut rt, Key::Enter);
+        assert_eq!(focused_key(&rt), Some(routing_entry_key(target)));
+        let seed = rt.state.mix.send_entry.ui.draft.text.clone();
+        assert_eq!(seed, "-12");
+        rt.paste("+6.01 dB");
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        let state = &rt.state.mix.send_entry;
+        assert_eq!(state.ui.draft.text, "+6.01 dB");
+        assert!(state.ui.active);
+        assert!(
+            state
+                .model
+                .as_ref()
+                .unwrap()
+                .parse_error
+                .as_deref()
+                .unwrap()
+                .contains("+6 dB")
+        );
+        assert_eq!(focused_key(&rt), Some(routing_entry_key(target)));
+        key(&mut rt, Key::Escape);
+        assert_eq!(rt.state.mix.send_entry.ui.draft.text, seed);
+        assert!(!rt.state.mix.send_entry.ui.active);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+        key(&mut rt, Key::Enter);
+        rt.paste("−3.125 dB");
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(bank_active_descendant(&rt), Some(target.control_key()));
+        assert_eq!(routing_strip(&rt.state, track).unwrap().sends[0].db, -3.125);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before + 1);
+        assert_eq!(rt.state.mix.sends.ui.gesture_seq, 1);
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn delayed_submit_and_blur_cannot_consume_a_reopened_send_draft() -> anyhow::Result<()> {
+        let (mut rt, track, _) = routing_runtime(1)?;
+        let target = RoutingTarget::SendLevel { track, index: 0 };
+        let original = rt.state.song.doc().clone();
+        rt.frame(0.);
+        rt.click(&target.control_key());
+        key(&mut rt, Key::Enter);
+        let old = rt.state.mix.send_entry.ui.session_seq;
+        key(&mut rt, Key::Escape);
+        key(&mut rt, Key::Enter);
+        rt.paste("-7.25 dB");
+        rt.frame(0.016);
+        assert_ne!(old, rt.state.mix.send_entry.ui.session_seq);
+        let gestures = rt.state.mix.send_entry.ui.gesture_seq;
+        // Replay callbacks captured by the previous mount at the same revision.
+        rt.update(move |s, tx| {
+            for how in [
+                send_entry::Finish::Submit,
+                send_entry::Finish::Blur,
+                send_entry::Finish::Escape,
+            ] {
+                send_entry::finish(s, target, old, how, tx);
+            }
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.state.mix.send_entry.ui.gesture_seq, gestures);
+        assert_eq!(rt.state.mix.send_entry.ui.draft.text, "-7.25 dB");
+        assert_eq!(focused_key(&rt), Some(routing_entry_key(target)));
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+        key(&mut rt, Key::Enter);
+        assert_eq!(routing_strip(&rt.state, track).unwrap().sends[0].db, -7.25);
         Ok(())
     }
 

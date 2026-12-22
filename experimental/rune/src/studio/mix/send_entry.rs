@@ -1,0 +1,211 @@
+//! UIW107/108: the shared exact-entry session owns the editable text. The
+//! mixer owns physical dB validation, routing identity and composite focus.
+use super::*;
+use crate::workspace_ui::exact_entry::{
+    ExactEntryAction as Action, ExactEntryHost, ExactEntryIntent as Intent, ExactEntryModel,
+    ExactEntryUi, dispatch_exact_entry,
+};
+
+#[derive(Default)]
+pub(super) struct State {
+    pub ui: ExactEntryUi,
+    pub model: Option<ExactEntryModel>,
+    // Rune may still request a writable buffer during a focus-off transition.
+    // Never hand an old widget the replacement session's live draft.
+    retired: TextEdit,
+    reply: Option<Intent>,
+}
+
+impl ExactEntryHost for State {
+    fn exact_entry_ui(&self, key: &str) -> Option<&ExactEntryUi> {
+        self.exact_entry_model(key).map(|_| &self.ui)
+    }
+    fn exact_entry_ui_mut(&mut self, key: &str) -> Option<&mut ExactEntryUi> {
+        self.exact_entry_model(key)?;
+        Some(&mut self.ui)
+    }
+    fn exact_entry_model(&self, key: &str) -> Option<&ExactEntryModel> {
+        self.model.as_ref().filter(|model| model.key == key)
+    }
+    fn emit_exact_entry(&mut self, intent: Intent) {
+        self.reply = Some(intent);
+    }
+}
+
+pub(super) fn begin(s: &mut Studio, strip: &RoutingStrip, index: usize, seed: &str) -> bool {
+    let Some(slot) = strip.sends.get(index) else {
+        return false;
+    };
+    let entry = format!("send-gain-{}-{}", strip.track, slot.target);
+    let revision = s.song.ctl.document_revision();
+    if strip.revision != revision {
+        return false;
+    }
+    let state = &mut s.mix.send_entry;
+    state.model = Some(ExactEntryModel {
+        key: entry.clone(),
+        label: format!(
+            "Send gain to {} in dB",
+            track_label(&strip.destinations, slot.target).unwrap_or("missing destination")
+        ),
+        current_text: seed.to_owned(),
+        parse_error: None,
+        revision: strip.revision,
+    });
+    dispatch_exact_entry(state, Action::Begin { entry, revision });
+    state.ui.draft.anchor = 0;
+    state.ui.draft.focus = state.ui.draft.text.len();
+    state.ui.active
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Finish {
+    Submit,
+    Escape,
+    Blur,
+}
+
+fn clear_error(s: &mut Studio) {
+    if let Some(model) = &mut s.mix.send_entry.model
+        && model.parse_error.take().as_deref() == Some(s.notice.as_str())
+    {
+        s.notice.clear();
+    }
+}
+
+pub(super) fn finish(
+    s: &mut Studio,
+    target: RoutingTarget,
+    generation: u64,
+    how: Finish,
+    tx: &mut Tx,
+) {
+    let RoutingTarget::SendLevel { track, index } = target else {
+        return;
+    };
+    let Some(binding) = s
+        .mix
+        .routing_entry
+        .as_ref()
+        .filter(|entry| entry.target == target)
+        .and_then(|entry| entry.send.as_ref())
+    else {
+        return;
+    };
+    let Some(strip) = routing_strip(s, track).filter(|strip| binding.matches(s, strip, index))
+    else {
+        if s.mix.send_entry.ui.session_seq == generation {
+            s.mix.send_entry.ui.active = false;
+            s.mix.routing_entry = None;
+            s.notice = sends::STALE.into();
+            if !matches!(how, Finish::Blur) {
+                tx.focus("mix-bank", false);
+            }
+        }
+        return;
+    };
+    let state = &mut s.mix.send_entry;
+    let Some(model) = &state.model else {
+        return;
+    };
+    let entry = model.key.clone();
+    let action = match how {
+        Finish::Submit => Action::Submit { entry, generation },
+        Finish::Escape | Finish::Blur => Action::Cancel { entry, generation },
+    };
+    dispatch_exact_entry(state, action);
+    let Some(reply) = state.reply.take() else {
+        return;
+    };
+    clear_error(s);
+    if let Intent::SubmitText { text, .. } = reply {
+        let result = if s
+            .mix
+            .routing_controls
+            .borrow()
+            .get(&target)
+            .is_some_and(Control::active)
+        {
+            Err(EntryError::Busy)
+        } else {
+            Parameter::SendLevel.parse(&text)
+        };
+        let error = match result {
+            Err(EntryError::Invalid) => {
+                Some("Enter a number with an optional dB suffix".to_owned())
+            }
+            Err(EntryError::OutsideRange) => {
+                Some("Send gain must be between −60 and +6 dB".to_owned())
+            }
+            Err(EntryError::Busy) => Some("Finish the active adjustment first".to_owned()),
+            Ok(db) => {
+                let slot = strip.sends[index];
+                if slot.db == db {
+                    None
+                } else if !strip.permits_send(index, slot.target) {
+                    Some("Choose a valid send destination first".to_owned())
+                } else if sends::apply(s, &strip, index, sends::Edit::Gain(db)) {
+                    None
+                } else {
+                    Some(s.notice.clone())
+                }
+            }
+        };
+        if let Some(message) = error {
+            if let Some(model) = &mut s.mix.send_entry.model {
+                model.parse_error = Some(message.clone());
+            }
+            s.notice = message;
+            tx.focus(routing_entry_key(target), false);
+            return;
+        }
+    }
+    s.mix.send_entry.ui.active = false;
+    s.mix.routing_entry = None;
+    if !matches!(how, Finish::Blur) {
+        tx.focus("mix-bank", false);
+    }
+}
+
+pub(super) fn field(
+    s: &Studio,
+    target: RoutingTarget,
+    width: f32,
+    height: f32,
+    t: Tokens,
+) -> Option<El> {
+    let state = &s.mix.send_entry;
+    let model = state.model.as_ref()?;
+    let generation = state.ui.session_seq;
+    let field = routing_input_face(
+        &state.ui.draft,
+        target,
+        width,
+        height,
+        model.label.clone(),
+        model.parse_error.as_deref(),
+        t,
+    )
+    .on_edit(move |s: &mut Studio| {
+        if !s.mix.send_entry.ui.active || s.mix.send_entry.ui.session_seq != generation {
+            return &mut s.mix.send_entry.retired;
+        }
+        clear_error(s);
+        &mut s.mix.send_entry.ui.draft
+    })
+    .on_submit(move |s: &mut Studio, tx| finish(s, target, generation, Finish::Submit, tx))
+    .on_focus_change(move |s: &mut Studio, focused, tx| {
+        if !focused {
+            finish(s, target, generation, Finish::Blur, tx);
+        }
+    })
+    .on_key_preview(move |s: &mut Studio, event, tx| {
+        if event.key == Key::Escape {
+            finish(s, target, generation, Finish::Escape, tx);
+            true
+        } else {
+            false
+        }
+    });
+    Some(field)
+}
