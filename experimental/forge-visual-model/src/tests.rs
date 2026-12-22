@@ -1079,3 +1079,165 @@ fn fw8_fixture_preserves_lfo_display_vectors_and_stochastic_boundary() {
     assert_eq!(stochastic[1]["midCycleValue"], 0.023862004280090332);
     assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw9_fixture_preserves_env2_and_matrix_destination_truth() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw9-env2-matrix-destination-curves.json"
+    ))
+    .expect("valid FW9 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["canonicalOracle"]["sampleBitsMismatched"], 0);
+    assert_eq!(fixture["canonicalOracle"]["matrixBaseBitsMismatched"], 0);
+    assert_eq!(fixture["canonicalOracle"]["matrixDestinationCount"], 7);
+    assert_eq!(
+        fixture["canonicalOracle"]["matrixZeroSumExactBaseBits"],
+        true
+    );
+
+    let default = &fixture["env2"]["default"];
+    assert_eq!(default["attackS"], 0.004999999888241291);
+    assert_eq!(default["decayS"], 0.20000000298023224);
+    assert_eq!(default["sustain"], 0.800000011920929);
+    assert_eq!(default["releaseS"], 0.20000000298023224);
+    assert_eq!(default["previewTotalSeconds"], 0.6549999713897705);
+    assert_eq!(default["sampleCount"], 192);
+    assert_eq!(default["peak"], 1.0);
+    assert_eq!(default["peakIndex"], 1);
+    assert_eq!(default["rawLandmarks"]["first"], 0.1666666716337204);
+    assert_eq!(default["rawLandmarks"]["attackEnd"], 1.0);
+    assert_eq!(default["rawLandmarks"]["gateOff"], 0.79666668176651);
+    assert_eq!(default["rawLandmarks"]["last"], 0.0);
+    assert_eq!(fixture["env2"]["customCurved"]["retrigger"], "legato");
+    assert!(
+        fixture["env2"]["previewRetriggerTruth"]
+            .as_str()
+            .unwrap()
+            .contains("Retrigger::Restart")
+    );
+
+    let frames = fixture["env2"]["frameRows"].as_array().unwrap();
+    assert_eq!(frames[0]["attackFrames"], 220);
+    assert_eq!(frames[0]["matrixRampSamples"], 221);
+    assert_eq!(frames[1]["attackFrames"], 240);
+    assert_eq!(frames[1]["matrixRampSamples"], 240);
+    assert_eq!(frames[2]["attackFrames"], 480);
+    assert_eq!(frames[2]["matrixRampSamples"], 480);
+
+    let curves = fixture["env2"]["curveVectors"].as_array().unwrap();
+    assert_eq!(curves[0]["fw1Shape025"], 0.5714285714285714);
+    assert_eq!(curves[0]["progress025"], 0.5714285969734192);
+    assert_eq!(curves[1]["progress050"], 0.5);
+    assert_eq!(curves[2]["fw1Shape025"], 0.07692307692307693);
+    assert_eq!(curves[2]["progress025"], 0.07692307978868484);
+
+    let retriggers = fixture["env2"]["retriggerVectors"].as_array().unwrap();
+    assert_eq!(retriggers[0]["afterRetriggerFirst6"][0], 0.2503645420074463);
+    assert_eq!(
+        retriggers[1]["afterRetriggerFirst6"][0],
+        0.25041666626930237
+    );
+    assert_eq!(
+        retriggers[2]["afterRetriggerFirst6"][0],
+        0.00020833333837799728
+    );
+    assert_eq!(fixture["env2"]["earlyRelease"]["levelAtGateOff"], 0.25);
+    assert_eq!(
+        fixture["env2"]["earlyRelease"]["releaseFirst6"][0],
+        0.2499479204416275
+    );
+    assert_eq!(
+        fixture["env2"]["fw1InverseWitness"]["progress"],
+        0.2500000007916242
+    );
+
+    assert_eq!(
+        fixture["matrix"]["destinationOrder"],
+        serde_json::json!([
+            "filter1.cutoff",
+            "filter2.cutoff",
+            "osc1.pos",
+            "osc2.pos",
+            "osc1.level",
+            "osc2.level",
+            "glide.time"
+        ])
+    );
+    let destinations = fixture["matrix"]["destinations"].as_array().unwrap();
+    assert_eq!(destinations.len(), 7);
+    let cutoff = &destinations[0];
+    assert_eq!(cutoff["curves"][1]["target"], 20.0);
+    assert_eq!(cutoff["curves"][2]["target"], 31.62277660168379);
+    assert_eq!(cutoff["curves"][3]["target"], 1000.0);
+    assert_eq!(cutoff["curves"][4]["target"], 20000.0);
+    assert_eq!(cutoff["denseCurve"]["pointCount"], 65);
+    assert_eq!(cutoff["denseCurve"]["step"], 0.03125);
+    assert_eq!(cutoff["denseCurve"]["rows"].as_array().unwrap().len(), 65);
+    assert_eq!(cutoff["denseCurve"]["rows"][16]["sum"], -0.5);
+    assert_eq!(
+        cutoff["denseCurve"]["rows"][16]["target"],
+        31.62277660168379
+    );
+    assert_eq!(cutoff["denseCurve"]["rows"][32]["sum"], 0.0);
+    assert_eq!(cutoff["denseCurve"]["rows"][32]["target"], 1000.0);
+    assert_eq!(cutoff["denseCurve"]["rows"][48]["sum"], 0.5);
+    assert_eq!(cutoff["denseCurve"]["rows"][48]["target"], 20000.0);
+    let osc_level = &destinations[4];
+    assert_eq!(osc_level["curves"][3]["target"], 0.5);
+    assert_eq!(osc_level["curves"][4]["target"], 1.0);
+    let glide = &destinations[6];
+    assert_eq!(glide["curves"][5]["target"], 2.0);
+
+    let roundtrips = fixture["canonicalOracle"]["descriptorRoundtripAtZero"]
+        .as_array()
+        .unwrap();
+    assert_eq!(roundtrips[0]["matrixTarget"], 1000.0);
+    assert!(
+        include_str!("../fixtures/fw9-env2-matrix-destination-curves.json")
+            .contains("\"descriptorRoundtrip\": 999.9999999999999")
+    );
+    assert!(
+        include_str!("../fixtures/fw9-env2-matrix-destination-curves.json")
+            .contains("\"signedDelta\": 1.1368683772161603e-13")
+    );
+    assert_eq!(roundtrips[0]["bitExact"], false);
+    assert_eq!(roundtrips[4]["bitExact"], true);
+
+    let sources = fixture["matrix"]["sourceDomains"].as_array().unwrap();
+    assert_eq!(sources.len(), 10);
+    assert_eq!(sources[7]["exactMidiPitchDomain"][0], -0.6075949367088608);
+    assert_eq!(sources[7]["exactMidiPitchDomain"][1], 1.0);
+    assert_eq!(
+        sources[8]["exactSeededDiscreteDomain"][1],
+        0.9999998807907104
+    );
+
+    let witnesses = &fixture["matrix"]["routeWitnesses"];
+    assert_eq!(
+        witnesses["cutoffLfoPositiveDepthSourceMinus1"],
+        31.62277660168379
+    );
+    assert_eq!(witnesses["cutoffLfoPositiveDepthSourceZero"], 1000.0);
+    assert_eq!(witnesses["cutoffLfoPositiveDepthSourcePlus1"], 20000.0);
+    assert_eq!(witnesses["cutoffLfoNegativeDepthSourceMinus1"], 20000.0);
+    assert_eq!(
+        witnesses["cutoffLfoNegativeDepthSourcePlus1"],
+        31.62277660168379
+    );
+    let corners = witnesses["env2ViaBendCorners"].as_array().unwrap();
+    assert_eq!(corners[0]["target"], 1000.0);
+    assert_eq!(corners[2]["target"], 125.89253081256167);
+    assert_eq!(corners[3]["target"], 7943.283001347199);
+
+    let smoothing = &fixture["matrix"]["smoothing"];
+    assert_eq!(smoothing["rampSamples"], 240);
+    assert_eq!(smoothing["initialTargetImmediate"], 1000.0);
+    assert_eq!(
+        smoothing["changeBase1000To2000"]["step1"],
+        1004.1666666666666
+    );
+    assert_eq!(smoothing["changeBase1000To2000"]["step120"], 1500.0);
+    assert_eq!(smoothing["changeBase1000To2000"]["step240"], 2000.0);
+    assert_eq!(smoothing["interruptedToward500FirstOutput"], 1993.75);
+    assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 5);
+}
