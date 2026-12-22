@@ -10,6 +10,10 @@ use rune::{Cx, El, Phase, el, text};
 #[path = "strings/hints.rs"]
 mod hints;
 
+#[cfg(test)]
+#[path = "strings/parity.rs"]
+mod parity;
+
 #[derive(Default)]
 pub(super) struct State {
     ui: StringsUi,
@@ -18,6 +22,7 @@ pub(super) struct State {
     bound: Option<(super::TrackId, super::DeviceId, u64)>,
     handle: Option<ui::InstanceId>,
     attack: Attack,
+    last_release: Option<i64>,
     browser: bool,
 }
 
@@ -97,6 +102,7 @@ pub(crate) fn workspace_sync(s: &mut Studio) -> bool {
         s.native.strings.model = None;
         if let Some((_, part)) = selected(s) {
             s.native.strings.attack = part.attack();
+            s.native.strings.last_release = part.notes().iter().map(|n| n.start + n.duration).max();
         }
     }
     project(s, false) || changed
@@ -202,6 +208,7 @@ fn perform(s: &mut Studio, revision: u64, action: ui::Action) {
     }
     let allowed = match action {
         ui::Action::Cancel => true,
+        ui::Action::CancelEntry => e.entry.is_some(),
         ui::Action::ConfirmSwitch | ui::Action::DeclineSwitch => {
             !e.stale && e.pending_switch.is_some()
         }
@@ -212,10 +219,60 @@ fn perform(s: &mut Studio, revision: u64, action: ui::Action) {
     if !allowed {
         return;
     }
-    // Only Apply emits SetParam intents, routed by the existing Studio host.
+    // The shared reducer optimistically advances applied/undo before the
+    // host sees SetParam. A rejected batch can even rebind the Notes panel.
+    // Keep the exact editor (including its history) if no commit occurred.
+    let rollback = matches!(action, ui::Action::Apply).then(|| (panel.clone(), s.native.bound));
     ui::dispatch(s, action);
+    if let Some((panel, Some(bound))) = rollback
+        && s.song.ctl.document_revision() == bound.2
+        && s.song
+            .doc()
+            .tracks()
+            .get(s.track)
+            .is_some_and(|t| t.id() == bound.0)
+    {
+        s.native.panel = Some(panel);
+        s.native.bound = Some(bound);
+    }
     s.native.strings.model = None;
     workspace_sync(s);
+}
+
+fn print_refusal(s: &Studio) -> Option<String> {
+    if draft_pending(s) {
+        return Some("Apply or cancel the instrument draft before printing".into());
+    }
+    let Some(last) = s.native.strings.last_release else {
+        return Some("Add notes before printing".into());
+    };
+    // Same release tail and job owner as Notes. Never allocate a print job
+    // from view construction or treat a stale presentation as permission.
+    let Some(end) = last.checked_add(960) else {
+        return Some("Print range exceeds the timeline".into());
+    };
+    let Some((track, owner, _)) = s.native.bound else {
+        return Some("Select a Strings part".into());
+    };
+    s.song
+        .ctl
+        .check_manifold_print(track, owner, end)
+        .err()
+        .map(|e| e.to_string())
+}
+
+fn request_print(s: &mut Studio, revision: u64) {
+    let Some((model, _, editor)) = current(s) else {
+        return;
+    };
+    if model.revision != revision || !editable(editor) {
+        return;
+    }
+    if let Some(reason) = print_refusal(s) {
+        s.notice = reason;
+        return;
+    }
+    super::print(s);
 }
 
 fn articulation(attack: Attack, pressure: f32) -> &'static str {
@@ -370,9 +427,9 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
             )
         } else {
             (
-                "Finish numeric entry in Notes, or discard the draft.".into(),
-                "Discard",
-                ui::Action::Cancel,
+                "Finish numeric entry in Notes, or close it and keep the draft.".into(),
+                "Close entry",
+                ui::Action::CancelEntry,
             )
         };
         return root
@@ -408,6 +465,8 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
         .child(
             text(saved)
                 .key("strings-applied-attack")
+                .role("note")
+                .label(format!("Current attack: {saved}"))
                 .font(LABEL)
                 .color(t.text)
                 .absolute(0., 30.),
@@ -453,6 +512,12 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
             .child(
                 text(articulation(proposed, model.values[4]))
                     .key("strings-draft-attack")
+                    .role("note")
+                    .label(format!(
+                        "{}: {}",
+                        if dirty { "On Apply" } else { "Applied" },
+                        articulation(proposed, model.values[4])
+                    ))
                     .font(LABEL)
                     .color(if silent { t.warning } else { t.accent })
                     .absolute(0., 88.),
@@ -486,14 +551,52 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
             }
         }
     }
-    let half = (width - 8.) * 0.5;
+    let cell = (width - 12.) / 3.;
+    let refusal = print_refusal(s);
+    let help = refusal.as_ref().map_or_else(
+        || "Print the applied Strings part to this track".to_owned(),
+        |reason| format!("Print unavailable: {reason}"),
+    );
+    if let Some(reason) = &refusal {
+        side = side.child(
+            text(reason.clone())
+                .key("strings-print-reason")
+                .role("note")
+                .label(help.clone())
+                .help(help.clone())
+                .font(CAPTION)
+                .color(t.warning)
+                .w(width)
+                .truncate_fade()
+                .absolute(0., h - 66.),
+        );
+    }
+    let print = el()
+        .key("strings-print")
+        .role("button")
+        .label("Print to track")
+        .help(help)
+        .size(cell, 28.)
+        .center()
+        .radius(4.)
+        .fill(t.raised)
+        .border(1., t.stroke)
+        .hover_border(t.accent)
+        .focus_ring(2., 1., t.accent)
+        .focusable(true)
+        .child(text("Print").font(CAPTION).color(t.text));
+    let print = if refusal.is_some() {
+        print.disabled(true)
+    } else {
+        print.on_press(move |s: &mut Studio| request_print(s, revision))
+    };
     side = side
         .child(
             button(
                 t,
                 "strings-cancel",
                 "Cancel",
-                half,
+                cell,
                 revision,
                 ui::Action::Cancel,
             )
@@ -505,13 +608,14 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
                 t,
                 "strings-apply",
                 "Apply",
-                half,
+                cell,
                 revision,
                 ui::Action::Apply,
             )
             .disabled(!dirty)
-            .absolute(half + 8., h - 44.),
-        );
+            .absolute(cell + 6., h - 44.),
+        )
+        .child(print.absolute(2. * (cell + 6.), h - 44.));
     root.child(side)
 }
 

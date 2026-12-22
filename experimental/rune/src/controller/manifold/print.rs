@@ -287,14 +287,23 @@ impl DocumentController {
         Ok(())
     }
 
-    /// `end_tick` is the explicit render range including the release tail.
-    pub fn prepare_manifold_print(
-        &mut self,
+    /// Read-only eligibility for Strings controls. The actual submission also
+    /// checks audio readiness and repeats these checks against the live part.
+    pub fn check_manifold_print(
+        &self,
         owner: TrackId,
         instance: DeviceId,
         end_tick: i64,
-    ) -> Result<Request> {
-        self.audio.ensure_ready()?;
+    ) -> Result<()> {
+        self.string_print_plan(owner, instance, end_tick).map(drop)
+    }
+
+    fn string_print_plan(
+        &self,
+        owner: TrackId,
+        instance: DeviceId,
+        end_tick: i64,
+    ) -> Result<(Instrument, u32)> {
         let doc = self.project();
         let Source::Native(state) = inspect(doc, owner, true)? else {
             anyhow::bail!("Missing native instrument")
@@ -334,13 +343,25 @@ impl DocumentController {
                 && u64::from(frames) * 16 + 128 <= self.import_remaining,
             "Insufficient dry print workspace"
         );
+        Ok((state, frames))
+    }
+
+    /// `end_tick` is the explicit render range including the release tail.
+    pub fn prepare_manifold_print(
+        &mut self,
+        owner: TrackId,
+        instance: DeviceId,
+        end_tick: i64,
+    ) -> Result<Request> {
+        self.audio.ensure_ready()?;
+        let (state, frames) = self.string_print_plan(owner, instance, end_tick)?;
         Ok(Request {
-            original: doc.clone(),
+            original: self.project().clone(),
             revision: self.document_revision(),
             source: self.source.clone(),
             cache: self.audio.cache.clone(),
             state,
-            rate,
+            rate: self.render_rate(),
             end_tick,
             frames,
         })
@@ -451,6 +472,10 @@ impl DocumentController {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "print/parity.rs"]
+mod parity;
 
 #[cfg(test)]
 mod tests {

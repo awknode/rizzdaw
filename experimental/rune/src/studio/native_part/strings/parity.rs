@@ -1,0 +1,251 @@
+use super::*;
+use crate::{Controller, Score, native_part};
+use anyhow::Result;
+use rizzdaw_cli::Staging;
+use rune::{Env, Key, KeyEvent, Runtime};
+
+fn studio(dir: &Staging) -> Result<Studio> {
+    let path = Controller::create(&dir.path().join("Strings.rizz"))?;
+    let mut s = Studio::new(Score::load(&path, true)?);
+    capture_strings(&mut s);
+    Ok(s)
+}
+
+fn compose(s: Studio) -> Runtime<Studio> {
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| workspace_view(s, cx, 760., 340.),
+        (760., 340.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    rt
+}
+
+fn click(rt: &mut Runtime<Studio>, key: &str) {
+    assert!(rt.find(key).is_some(), "missing {key}");
+    rt.click(key);
+    rt.frame(0.016);
+}
+
+fn label(rt: &Runtime<Studio>, key: &str) -> String {
+    rt.elements()
+        .iter()
+        .find(|el| el.key.as_deref() == Some(key))
+        .and_then(|el| el.text.clone())
+        .unwrap_or_else(|| panic!("missing {key}"))
+}
+
+fn draft(s: &mut Studio, values: [f32; 7]) {
+    let model = current(s).unwrap().0.clone();
+    for (param, value) in values.into_iter().enumerate() {
+        strip::dispatch_strings(
+            s,
+            strip::StringsAction::Set {
+                strings: model.key.clone(),
+                revision: model.revision,
+                param,
+                value,
+            },
+        );
+    }
+    assert_eq!(current(s).unwrap().2.draft, values);
+}
+
+#[test]
+fn seven_real_bindings_and_five_presets_disclose_saved_and_proposed_attack() -> Result<()> {
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let mut rt = compose(studio(&dir)?);
+    for (index, adapter) in rizz_manifold_instrument::CONTROL_DESCRIPTORS
+        .iter()
+        .enumerate()
+    {
+        let (key, _, min, max, default, _) = strip::STRING_PARAMS[index];
+        assert_eq!(adapter.kernel_id as usize, index + 1);
+        assert_eq!(
+            (key, min, max, default),
+            (
+                adapter.key,
+                adapter.minimum,
+                adapter.maximum,
+                adapter.default
+            )
+        );
+        assert_eq!(adapter.initially_automatable, index < 2);
+    }
+    let before = selected(&rt.state).unwrap().1;
+    let presets = rizz_manifold_instrument::FACTORY_PRESETS;
+    assert_eq!(current(&rt.state).unwrap().1.presets.len(), 5);
+    for (i, preset) in presets.iter().enumerate() {
+        let model = current(&rt.state).unwrap().0.clone();
+        click(&mut rt, &format!("wui-strings-{}-presets", model.key));
+        click(&mut rt, &format!("strings-preset-{i}"));
+        let (model, _, _) = current(&rt.state).unwrap();
+        assert_eq!(model.preset.as_deref(), Some(preset.name));
+        assert_eq!(
+            model.values,
+            ui::descriptor::parse_core_state(preset.state_json).unwrap()
+        );
+        assert_eq!(label(&rt, "strings-applied-attack"), "Pluck · no bow");
+        let expected = if matches!(preset.name, "Glass Bow" | "Velvet Bow") {
+            "Bow · velocity controls pressure"
+        } else {
+            "Pluck · no bow"
+        };
+        assert_eq!(label(&rt, "strings-draft-attack"), expected);
+        if draft_pending(&rt.state) {
+            click(&mut rt, "strings-cancel");
+        }
+        assert_eq!(selected(&rt.state).unwrap().1, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn decline_and_refused_apply_preserve_the_full_draft_and_print_guard() -> Result<()> {
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let mut s = studio(&dir)?;
+    let (track, part) = selected(&s).unwrap();
+    s.song.ctl.set_track_locked(track, true)?;
+    workspace_sync(&mut s);
+    let rev = s.song.ctl.document_revision();
+    let values = [3.5, 0.31, 0.6, 0.25, 0.44, 0.86, 0.5];
+    draft(&mut s, values);
+    let key = current(&s).unwrap().0.key.clone();
+    let mut rt = compose(s);
+    assert_eq!(label(&rt, "strings-draft-attack"), "Pluck + bow");
+    click(&mut rt, &format!("wui-strings-{key}-presets"));
+    click(&mut rt, "strings-preset-3");
+    click(&mut rt, "strings-keep");
+    assert_eq!(current(&rt.state).unwrap().2.draft, values);
+    click(&mut rt, "strings-apply");
+    assert!(rt.state.notice.contains("Unlock"), "{}", rt.state.notice);
+    let (_, panel, e) = current(&rt.state).unwrap();
+    assert_eq!(e.draft, values);
+    assert!(e.dirty(panel.instance(e.instance).unwrap()));
+    assert_eq!(selected(&rt.state).unwrap().1, part);
+    assert_eq!(rt.state.song.ctl.document_revision(), rev);
+    assert!(label(&rt, "strings-print-reason").contains("Apply or cancel"));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("strings-print") && el.disabled)
+    );
+    click(&mut rt, "strings-print");
+    assert!(rt.state.native.job.is_none());
+    Ok(())
+}
+
+#[test]
+fn numeric_entry_loses_focus_without_committing_or_discarding_other_controls() -> Result<()> {
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let mut s = studio(&dir)?;
+    let before = s.song.ctl.document_revision();
+    let values = [4.25, 0.32, 0.35, 0.12, 0.38, 0.77, 1.];
+    draft(&mut s, values);
+    s.native.tone = true;
+    let mut rt = Runtime::new(
+        s,
+        |s: &Studio, cx| {
+            if s.native.tone {
+                ui::panel::view(s, cx, s.direction().tokens(), false)
+            } else {
+                workspace_view(s, cx, 1024., 740.)
+            }
+        },
+        (1024., 740.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    rt.update(|_, tx| tx.focus("manifold-param-decay", true));
+    rt.frame(0.016);
+    for key in [Key::Enter, Key::Text("99".into()), Key::Enter] {
+        let event = KeyEvent::from(key);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.presented_focus_key(), Some("manifold-entry-decay"));
+    assert!(
+        current(&rt.state)
+            .unwrap()
+            .2
+            .entry
+            .as_ref()
+            .unwrap()
+            .error
+            .is_some()
+    );
+    rt.update(|_, tx| tx.focus("manifold-preset-search", true));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.presented_focus_key(), Some("manifold-preset-search"));
+    assert_eq!(current(&rt.state).unwrap().2.draft, values);
+    rt.update(|s, _| {
+        s.native.tone = false;
+        workspace_sync(s);
+    });
+    rt.frame(0.016);
+    click(&mut rt, "strings-resolve");
+    assert!(current(&rt.state).unwrap().2.entry.is_none());
+    assert_eq!(current(&rt.state).unwrap().2.draft, values);
+    assert_eq!(rt.state.song.ctl.document_revision(), before);
+    Ok(())
+}
+
+#[test]
+fn print_refusal_tracks_controller_then_click_uses_the_native_job() -> Result<()> {
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let mut rt = compose(studio(&dir)?);
+    let (track, part) = selected(&rt.state).unwrap();
+    assert!(label(&rt, "strings-print-reason").contains("Add notes"));
+    let old = current(&rt.state).unwrap().0.revision;
+    let doc = rt.state.song.doc().clone();
+    rt.state.song.ctl.replace_manifold_notes(
+        &doc,
+        track,
+        part.instance(),
+        vec![super::super::Note {
+            occurrence: 1,
+            channel: 0,
+            key: 60,
+            velocity: 96,
+            start: 0,
+            duration: 240,
+        }],
+    )?;
+    rt.state.song.ctl.set_track_locked(track, true)?;
+    rt.update(|s, _| {
+        workspace_sync(s);
+    });
+    rt.frame(0.016);
+    let error = rt
+        .state
+        .song
+        .ctl
+        .prepare_manifold_print(track, part.instance(), 1200)
+        .err()
+        .unwrap();
+    assert_eq!(label(&rt, "strings-print-reason"), error.to_string());
+    rt.state.song.ctl.set_track_locked(track, false)?;
+    rt.update(|s, _| {
+        workspace_sync(s);
+    });
+    rt.frame(0.016);
+    assert!(rt.find("strings-print-reason").is_none());
+    request_print(&mut rt.state, old);
+    assert!(rt.state.native.job.is_none());
+    click(&mut rt, "strings-print");
+    assert!(rt.state.native.job.is_some());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while rt.state.native.job.is_some() {
+        assert!(std::time::Instant::now() < deadline);
+        rt.update(|s, tx| {
+            native_part::poll(s, tx);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.song.doc().track(track).unwrap().clips().len(), 1);
+    Ok(())
+}
