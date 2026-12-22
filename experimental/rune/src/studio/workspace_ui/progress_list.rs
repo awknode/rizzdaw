@@ -184,6 +184,9 @@ pub fn view<S: ProgressListHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, m
                     .color(if active { t.text } else { t.secondary })
                     .key(format!("{key}-label-{i}")),
             );
+        // UIW50: the generation this row was rendered with — cancellation
+        // dispatches against it, never the latest token at event time.
+        let rendered_revision = model.revision;
         // Cancel button: present ONLY for cancellable running jobs — a
         // terminal or uncancellable job renders no dead control.
         if cancellable {
@@ -195,13 +198,16 @@ pub fn view<S: ProgressListHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, m
                     .label(format!("cancel {}", job.label))
                     .child(text("cancel").font(CAPTION).color(t.danger).key(format!("{key}-cancel-label-{i}")))
                     .on_press(move |s: &mut S, tx: &mut rune::Tx| {
-                        let live = match s.progress_list_model(&lkey) {
-                            Some(m) => m.revision,
-                            None => return,
-                        };
+                        if s.progress_list_model(&lkey).is_none() {
+                            return;
+                        }
                         let gkey = format!("wui-prog-{}", lkey);
+                        // UIW50: dispatch against the RENDERED generation,
+                        // never the latest token at click time — a click
+                        // landing after job replacement cancels exactly
+                        // what the user saw or nothing at all.
                         dispatch_progress_list(s, ProgressListAction::Cancel {
-                            list: lkey.clone(), job: jid.clone(), revision: live,
+                            list: lkey.clone(), job: jid.clone(), revision: rendered_revision,
                         });
                         // Cancellation focus recovery: the clicked button
                         // ceases to exist — focus returns to the list root
@@ -212,13 +218,12 @@ pub fn view<S: ProgressListHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, m
                         if ev.key != Key::Enter {
                             return false;
                         }
-                        let live = match s.progress_list_model(&lkey2) {
-                            Some(m) => m.revision,
-                            None => return false,
-                        };
+                        if s.progress_list_model(&lkey2).is_none() {
+                            return false;
+                        }
                         let gkey = format!("wui-prog-{}", lkey2);
                         dispatch_progress_list(s, ProgressListAction::Cancel {
-                            list: lkey2.clone(), job: jid2.clone(), revision: live,
+                            list: lkey2.clone(), job: jid2.clone(), revision: rendered_revision,
                         });
                         tx.focus(&gkey, true);
                         true

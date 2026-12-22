@@ -5776,3 +5776,47 @@ fn uiw49_validation_error_exact_and_focused() {
     let v = rt.state.preset_switcher_ui.save_validation.clone().unwrap_or_default();
     assert!(v.contains("100") && v.contains("64"), "exact counts in validation: {v}");
 }
+
+// ---------------------------------------------------------------------
+// UIW50: delayed stale cancellation checks rendered generation.
+
+#[test]
+fn uiw50_rendered_generation_binding() {
+    use crate::workspace_ui::progress_list::{ProgressListAction, reduce as pl_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Reducer truth: a cancellation carrying the pre-replacement
+    // generation refuses after job replacement — job identity is never
+    // enough. (The view binds the rendered generation at render time;
+    // the harness re-renders on input events, so the race itself is
+    // structural, but the guard is the load-bearing truth either way.)
+    let stale_rev = rt.state.progress_lists[0].revision;
+    rt.update(|s, _tx| {
+        s.progress_lists[0].jobs[0].label = "Export master REPLACED".into();
+        s.progress_lists[0].revision += 1;
+    });
+    let intents = pl_reduce(&mut rt.state, ProgressListAction::Cancel { list: "prog".into(), job: "j1".into(), revision: stale_rev });
+    assert!(intents.is_empty(), "stale-generation cancel refuses");
+    // No over-refusal: after re-render the fresh cancel control works.
+    rt.settle_all();
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    rt.click("wui-prog-prog-cancel-j1");
+    rt.frame(0.016);
+    let cancels: Vec<_> = rt.state.log[before..].iter().filter(|l| l.contains("Cancel") && l.contains("j1")).collect();
+    assert_eq!(cancels.len(), 1, "fresh-rendered cancel emits exactly once");
+}
+
+#[test]
+fn uiw50_keyboard_path_same_guard() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-prog-prog-cancel-j1", true));
+    rt.frame(0.016);
+    // Replacement lands; the focused stale render still has the key focus.
+    rt.state.progress_lists[0].revision += 1;
+    let before = rt.state.log.len();
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(!rt.state.log[before..].iter().any(|l| l.contains("Cancel")), "keyboard path refuses stale generation too");
+}
