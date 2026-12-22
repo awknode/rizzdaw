@@ -1610,3 +1610,20 @@ The same example compares the seven documented hosted scalar defaults
 fallback path and the VST3 hosted scalar identity path. Hosted normalized and
 physical values match canonical descriptor conversion exactly; this is an
 adapter identity comparison, not a commercial-host load.
+
+## FW79–80 four-bar musical use and contrasting variations
+
+`cargo run --locked --release --example fw79_80_four_bar_arrangement` arranges
+an original four-bar, 16-beat minor-key loop titled `Northbound Circuit` at
+120 BPM: a 31-note legato bass riff, 16 syncopated key answers and 18 slow pad
+chord tones. It renders each supplied patch through the canonical Forge node,
+mixes them with fixed numeric gains and reports finite bounded peaks/RMS/FNV
+bit hashes. This is numeric offline evidence only, not an audio asset or
+listening claim.
+
+The example also derives two contrasting in-memory variations without modifying
+factory or patch files. `Darker Close` lowers bass/keys/pad cutoff, shortens
+bass/keys release and reduces selected modulation depths. `Brighter Open`
+raises cutoffs, increases keys chime level/modulation and shortens pad attack
+while increasing pad cutoff movement. Exact physical edits and stored wire
+values are printed for every control.
