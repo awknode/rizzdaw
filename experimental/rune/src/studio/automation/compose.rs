@@ -295,8 +295,20 @@ mod tests {
         assert_eq!(rt.presented_focus_key(), Some("auto-nav-search"));
         key(&mut rt, Key::Escape);
         assert_eq!(rt.presented_focus_key(), Some("auto-nav-open"));
-        rt.click("wui-tab-notes");
-        rt.settle_all();
+        // The measured strip follows Automation. At 1080p Piano Roll can
+        // be in the overflow menu rather than the inline window of faces.
+        if rt.find("wui-tab-notes").is_some() {
+            rt.click("wui-tab-notes");
+        } else {
+            rt.click("wui-overflow");
+            settle(&mut rt);
+            rt.click("wui-of-notes");
+        }
+        settle(&mut rt);
+        assert!(workspace::mounted(&rt.state, workspace::Panel::Notes));
+        assert!(rt.find("wui-tab-notes").is_some());
+        assert!(rt.find("wui-overflow-list").is_none());
+        assert!(rt.find("arrangement").is_some());
         assert!(!rt.state.automation_visible());
         rt.update(|s, _| s.switch(Page::Automation));
         settle(&mut rt);
