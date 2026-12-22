@@ -234,6 +234,10 @@ fn devices_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 }
 
 fn editor_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    #[cfg(feature = "workspace-experimental")]
+    if !group::owns(s, Panel::Editor, cx.window_key()) {
+        return rune::el();
+    }
     configure_help(s, cx);
     let (w, h) = cx.window_size();
     let p = Palette::new(s.style, w, h, cx.env().scale);
@@ -245,6 +249,10 @@ fn editor_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         super::bottom::editor_pub(s, &p, w, h - 32.),
     )
     .on_window_focus(|s: &mut Studio, focused, tx| {
+        #[cfg(feature = "workspace-experimental")]
+        if !group::owns(s, Panel::Editor, tx.window_key()) {
+            return;
+        }
         // Native deactivation retains the text field's logical focus in Rune.
         if !focused && s.edit.cancel_fade(true) {
             tx.instant();
@@ -253,6 +261,10 @@ fn editor_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 }
 
 fn browser_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    #[cfg(feature = "workspace-experimental")]
+    if !group::owns(s, Panel::Browser, cx.window_key()) {
+        return rune::el();
+    }
     configure_help(s, cx);
     let (w, h) = cx.window_size();
     let p = Palette::new(s.style, w, h, cx.env().scale);
@@ -299,7 +311,7 @@ fn frame(s: &Studio, w: f32, h: f32, panel: Panel, content: El) -> El {
 
 fn mixer_poll(s: &mut Studio, _dt: f64, tx: &mut Tx) -> bool {
     #[cfg(feature = "workspace-experimental")]
-    if !s.layout.float_mixer || !group::current(s, tx.window_key()) {
+    if !s.layout.float_mixer || !group::owns(s, Panel::Mixer, tx.window_key()) {
         return false;
     }
     let finished = mix::poll(s, tx);
@@ -315,6 +327,10 @@ fn mixer_poll(s: &mut Studio, _dt: f64, tx: &mut Tx) -> bool {
 }
 
 fn browser_poll(s: &mut Studio, _dt: f64, tx: &mut Tx) -> bool {
+    #[cfg(feature = "workspace-experimental")]
+    if !s.layout.float_browser || !group::owns(s, Panel::Browser, tx.window_key()) {
+        return false;
+    }
     browser::poll(s, tx)
 }
 
@@ -340,23 +356,22 @@ fn close_devices(s: &mut Studio, _tx: &mut Tx) {
     Panel::Devices.set_floated(s, false);
     s.layout.mark();
 }
+#[cfg(not(feature = "workspace-experimental"))]
 fn close_editor(s: &mut Studio, _tx: &mut Tx) {
     s.edit.cancel_fade(true);
     Panel::Editor.set_floated(s, false);
     s.layout.mark();
 }
+#[cfg(not(feature = "workspace-experimental"))]
 fn close_browser(s: &mut Studio, _tx: &mut Tx) {
     Panel::Browser.set_floated(s, false);
     s.layout.mark();
 }
 
+#[cfg(not(feature = "workspace-experimental"))]
 fn close_for(panel: Panel) -> fn(&mut Studio, &mut Tx) {
     match panel {
-        #[cfg(feature = "workspace-experimental")]
-        Panel::Mixer | Panel::Devices => group::close,
-        #[cfg(not(feature = "workspace-experimental"))]
         Panel::Mixer => close_mixer,
-        #[cfg(not(feature = "workspace-experimental"))]
         Panel::Devices => close_devices,
         Panel::Editor => close_editor,
         Panel::Browser => close_browser,
@@ -391,15 +406,15 @@ fn open_host(s: &mut Studio, panel: Panel, tx: &mut Tx, inactive: bool) {
     let key = panel.key();
     let mut spec = SharedWindowSpec::new(key, panel.title(), (920., 640.), view_for(panel))
         .poll(poll_for(panel))
-        .on_placement(record_placement)
-        .on_close(close_for(panel));
+        .on_placement(record_placement);
     #[cfg(feature = "workspace-experimental")]
     {
-        spec = group::configure(spec, panel);
+        spec = group::configure(spec, panel).on_close(group::close);
     }
     #[cfg(not(feature = "workspace-experimental"))]
     {
         spec = spec
+            .on_close(close_for(panel))
             .on_key(crate::studio_key)
             .on_key_capture(crate::studio_key_capture)
             .on_key_up_capture(|s, event, tx| {
@@ -429,9 +444,7 @@ pub fn toggle_float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
     if panel.floated(s) {
         if let Some(handle) = s.float_handles.get(panel.key()) {
             #[cfg(feature = "workspace-experimental")]
-            if matches!(panel, Panel::Mixer | Panel::Devices) {
-                s.float_group.request_close(panel);
-            }
+            s.float_group.request_close(panel);
             handle.close();
         } else {
             tx.focus_window(panel.key());

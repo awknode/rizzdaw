@@ -18,6 +18,9 @@ pub(crate) struct GroupState {
     // WindowHandle::close is queued. A project open in the same turn must
     // honour the redock instead of recreating that host.
     closing: std::collections::HashSet<&'static str>,
+    // The first Editor and Browser hosts retain their historical native
+    // keys. Never reuse those keys after close or project replacement.
+    issued: std::collections::HashSet<&'static str>,
 }
 
 impl GroupState {
@@ -57,7 +60,7 @@ pub(crate) fn project_replaced(s: &mut Studio, tx: &mut Tx) {
         split.cancel();
     }
     s.float_group.revision += 1;
-    for panel in [Panel::Mixer, Panel::Devices] {
+    for panel in Panel::all() {
         let Some(old) = s.float_handles.get(panel.key()) else {
             continue;
         };
@@ -66,7 +69,7 @@ pub(crate) fn project_replaced(s: &mut Studio, tx: &mut Tx) {
             continue;
         }
         // The old key becomes stale in this same turn, before Rune drains
-        // either request. Its late close cannot cancel the new Mixer.
+        // either request. Its late close cannot cancel the new host's edit.
         old.close();
         super::open_host(s, panel, tx, true);
     }
@@ -108,21 +111,28 @@ pub(super) fn open_key(s: &mut Studio, panel: Panel) -> String {
     match panel {
         Panel::Mixer => mix::cancel_gestures(s), // wheel deadlines use the owning Tx clock
         Panel::Devices => release_devices(s),
-        _ => return panel.key().into(),
+        Panel::Editor | Panel::Browser if s.float_group.issued.insert(panel.key()) => {
+            return panel.key().into();
+        }
+        Panel::Editor | Panel::Browser => {}
     }
     format!("{}:{}", panel.key(), NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 pub(super) fn base_key(key: &str) -> &str {
     match key.split_once(':') {
-        Some((base @ ("float-mixer" | "float-devices"), id)) if id.parse::<u64>().is_ok() => base,
+        Some((base, id)) if id.parse::<u64>().is_ok() => base,
         _ => key,
     }
 }
 
 pub(super) fn current(s: &Studio, key: Option<&str>) -> bool {
-    Panel::from_window_key(key)
-        .and_then(|panel| s.float_handles.get(panel.key()))
+    Panel::from_window_key(key).is_some_and(|panel| owns(s, panel, key))
+}
+
+pub(super) fn owns(s: &Studio, panel: Panel, key: Option<&str>) -> bool {
+    s.float_handles
+        .get(panel.key())
         .is_some_and(|handle| Some(handle.key()) == key)
 }
 
@@ -134,7 +144,7 @@ pub(super) fn configure(
         spec = spec.min_size((720., 300.));
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if matches!(panel, Panel::Mixer | Panel::Devices) {
+    {
         // A queued close can race one last native pointer-up. Stop it before
         // Rune dispatches the retired tree's retained drag or text handler.
         spec = spec
@@ -197,7 +207,10 @@ fn retire(s: &mut Studio, panel: Panel) {
             redock_devices(s);
         }
         Panel::Devices => release_devices(s),
-        _ => return,
+        Panel::Editor => {
+            s.edit.cancel_fade(true);
+        }
+        Panel::Browser => {}
     }
     panel.set_floated(s, false);
     s.layout.mark();
@@ -216,9 +229,9 @@ fn close_key(s: &mut Studio, key: Option<&str>) {
 }
 
 // A rejected request may never install a host or run on_close. Run this
-// from the existing primary poll before deciding who owns mixer polling.
+// from the existing primary poll before deciding who owns Mixer/Browser polling.
 pub(super) fn reconcile(s: &mut Studio) {
-    for panel in [Panel::Mixer, Panel::Devices] {
+    for panel in Panel::all() {
         if s.float_handles
             .get(panel.key())
             .is_some_and(rune::WindowHandle::is_closed)
@@ -233,6 +246,7 @@ pub(crate) fn detached_page(s: &Studio, p: &Palette, w: f32, h: f32) -> Option<E
     let (panel, label) = match s.page {
         crate::Page::Mixer => (Panel::Mixer, "Focus floating Mixer"),
         crate::Page::Devices => (Panel::Devices, "Focus floating Devices"),
+        crate::Page::Browser => (Panel::Browser, "Focus floating Browser"),
         _ => return None,
     };
     panel.floated(s).then(|| {
@@ -551,6 +565,82 @@ mod tests {
         rt.update(|s, tx| s.request(crate::Transition::Open(fixture()), tx));
         rt.frame(0.016);
         assert_ne!(rt.state.session_id, previous);
+    }
+
+    #[test]
+    fn late_editor_close_cannot_cancel_the_reopened_projects_fade() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        let old = detach(&mut rt, Panel::Editor);
+        let edit_fade = |w: &mut Runtime<Studio>, value: &str| {
+            w.window_focus(true);
+            w.frame(0.);
+            w.click("inspector-fade-out");
+            w.frame(0.016);
+            w.paste(value);
+            w.frame(0.016);
+            assert_eq!(w.state.edit.fade_entry.as_ref().unwrap().edit.text, value);
+        };
+        rt.with_window(&old, |w| edit_fade(w, "101")).unwrap();
+        reopen(&mut rt);
+        assert!(rt.state.edit.fade_entry.is_none());
+        let new = rt.state.float_handles[Panel::Editor.key()].key().to_owned();
+        assert_ne!(new, old);
+        assert_eq!(rt.shared_window_keys(), [new.as_str()]);
+        let doc = rt.state.song.doc().clone();
+        rt.with_window(&new, |w| {
+            edit_fade(w, "204");
+            w.update(|s, _| close_key(s, Some(&old)));
+            w.frame(0.016);
+            assert_eq!(w.state.edit.fade_entry.as_ref().unwrap().edit.text, "204");
+            assert!(w.state.layout.float_editor);
+        })
+        .unwrap();
+        assert!(rt.request_close_window(&new));
+        assert!(rt.state.edit.fade_entry.is_none());
+        assert!(!rt.state.layout.float_editor);
+        assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn browser_replacement_drops_search_focus_and_hands_polling_to_one_generation()
+    -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        let old = detach(&mut rt, Panel::Browser);
+        rt.with_window(&old, |w| {
+            w.window_focus(true);
+            w.frame(0.);
+            w.click("browser-search");
+            w.frame(0.016);
+            w.paste("old search");
+            w.frame(0.016);
+            assert_eq!(crate::browser::search_edit(&w.state).text, "old search");
+        })
+        .unwrap();
+        reopen(&mut rt);
+        let new = rt.state.float_handles[Panel::Browser.key()]
+            .key()
+            .to_owned();
+        assert_ne!(new, old);
+        assert!(Panel::from_window_key(Some(&new)) == Some(Panel::Browser));
+        assert!(!owns(&rt.state, Panel::Browser, Some(&old)));
+        assert!(owns(&rt.state, Panel::Browser, Some(&new)));
+        rt.with_window(&new, |w| {
+            w.frame(0.);
+            w.update(|s, tx| {
+                assert!(!tx.focus_within("browser-search"));
+                close_key(s, Some(&old));
+                float(s, Panel::Browser, tx);
+            });
+            assert!(crate::browser::search_edit(&w.state).text.is_empty());
+        })
+        .unwrap();
+        assert_eq!(rt.shared_window_keys(), [new.as_str()]);
+        assert!(rt.state.layout.float_browser);
+        assert!(rt.request_close_window(&new));
+        assert!(!rt.state.layout.float_browser);
+        assert!(!owns(&rt.state, Panel::Browser, Some(&new)));
+        Ok(())
     }
 
     #[test]
