@@ -394,5 +394,6 @@ mod tests {
                 .set_eq_band(track, slot.id(), revision, 4, [Some(900.), None, None])
                 .is_err()
         );
+        Ok(())
     }
 }
