@@ -1,0 +1,38 @@
+"""Control experiments for the Linux operator harness, without Studio or audio."""
+import io
+import unittest
+from unittest.mock import Mock, patch
+
+import re2
+
+
+class Reopen(unittest.TestCase):
+    def confirm(self, statuses, answer='opened\n', ready=True):
+        child = Mock(pid=456)
+        child.poll.side_effect = statuses
+        with patch.object(re2.sys, 'stdin', io.StringIO(answer)), \
+                patch.object(re2.select, 'select', return_value=([1] if ready else [], [], [])):
+            re2.confirm_live(child, 'opened', 'Control')
+
+    def test_exit_before_prompt(self):
+        with self.assertRaisesRegex(SystemExit, 'exited 0 before opened'):
+            self.confirm([0])
+
+    def test_exit_without_terminal_input(self):
+        with self.assertRaisesRegex(SystemExit, 'exited 0 before opened'):
+            self.confirm([None, 0], ready=False)
+
+    def test_exit_during_confirmation(self):
+        with self.assertRaisesRegex(SystemExit, 'exited -9 before opened'):
+            self.confirm([None, -9])
+
+    def test_stale_answer(self):
+        with self.assertRaisesRegex(SystemExit, 'Stopped'):
+            self.confirm([None, None], 'exported\n')
+
+    def test_live_confirmation(self):
+        self.confirm([None, None])
+
+
+if __name__ == '__main__':
+    unittest.main()

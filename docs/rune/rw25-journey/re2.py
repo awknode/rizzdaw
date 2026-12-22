@@ -5,9 +5,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import subprocess as sp
+import sys
 import tempfile
+import time
 import wave
 
 
@@ -52,6 +55,33 @@ def measure(path):
     return rate
 
 
+def confirm_live(child, milestone, prompt):
+    """A clean exit alone cannot establish that the new window was usable."""
+    def check():
+        status = child.poll()
+        require(status is None,
+                f'reopen pid={child.pid} exited {status} before {milestone} confirmation')
+
+    check()
+    print(f'{prompt} Type {milestone}: ', end='', flush=True)
+    while not select.select([sys.stdin], [], [], 0.25)[0]:
+        check()
+    answer = sys.stdin.readline().strip()
+    check()
+    require(answer == milestone, 'Stopped')
+    print('reopen', child.pid, milestone, 'monotonic_ns', time.monotonic_ns(), flush=True)
+
+
+def delivery_files(delivery):
+    sets = list(delivery.glob('Rune Stems *'))
+    require(len(sets) == 1, 'Expected one delivery')
+    files = sorted(sets[0].glob('*.wav'))
+    require(len(files) == 3 and files[0].name.startswith('02 - ')
+            and files[1].name.startswith('03 - ') and files[2].name == 'Master.wav',
+            'Unexpected master/stem inventory')
+    return files
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('receipt', type=Path)
@@ -92,13 +122,16 @@ def main():
     def launch(stage, *paths):
         guard(pin, exe)
         with (root / f'{stage}.log').open('xb') as log:
+            start = time.monotonic_ns()
             child = sp.Popen([exe, *paths], cwd=root, env=env, stdout=log, stderr=sp.STDOUT)
-        print(stage, 'cwd', root, 'argv', child.args, 'pid', child.pid, flush=True)
+        print(stage, 'cwd', root, 'argv', child.args, 'pid', child.pid,
+              'spawn_monotonic_ns', start, flush=True)
         return child
 
     def finish(child, expected=0):
         status = child.wait()
-        print('exit', status)
+        print('pid', child.pid, 'exit', status, 'observed_monotonic_ns', time.monotonic_ns(),
+              flush=True)
         guard(pin, exe)
         require(status == expected, 'Unexpected Studio exit')
 
@@ -122,15 +155,24 @@ def main():
     finish(launch('recovery'))
     require(digest(project) == original, 'Original changed on recovery')
     saved = digest(recovered)
-    print('Step 8: verify reopened session, export, quit.', saved)
-    finish(launch('reopen', recovered))
+    print('Step 8: verify reopened session and export.', saved)
+    require(input('Release keys and buttons, end the recovery driver, then type reopen: ')
+            == 'reopen', 'Stopped')
+    require(not any(delivery.iterdir()), 'Delivery folder already in use')
+    child = launch('reopen', recovered)
+    try:
+        confirm_live(child, 'opened', 'Verify the new window PID and recovered controls.')
+        confirm_live(child, 'exported', 'Wait for Mix + stems completion. Keep Studio open.')
+        files = delivery_files(delivery)
+        print('Inventory present. Quit the reopened Studio now.', flush=True)
+        status = child.wait()
+    finally:
+        print('reopen pid', child.pid, 'exit', child.poll(), 'observed_monotonic_ns',
+              time.monotonic_ns(), flush=True)
+        guard(pin, exe)
+    require(status == 0, 'Unexpected Studio exit')
     require(digest(project) == original and digest(recovered) == saved, 'Project changed')
-    sets = list(delivery.glob('Rune Stems *'))
-    require(len(sets) == 1, 'Expected one delivery')
-    files = sorted(sets[0].glob('*.wav'))
-    require(len(files) == 3 and files[0].name.startswith('02 - ')
-            and files[1].name.startswith('03 - ') and files[2].name == 'Master.wav',
-            'Unexpected master/stem inventory')
+    require(delivery_files(delivery) == files, 'Delivery inventory changed during quit')
     require(len({measure(path) for path in files}) == 1, 'Rates differ')
 
 

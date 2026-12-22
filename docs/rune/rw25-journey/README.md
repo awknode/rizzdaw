@@ -1,6 +1,6 @@
 # RW25 · RE2 blank-to-delivery probe
 
-**Pending interactive verification.** Source review base `9bb29827bb2b7a2d4c12ccca34335113688cd566`, tree `07fcb62414a73f256cf60f94f54f111e9b906faf`. Local `studio-{4e7bc8d,hover,paint-before,paint-opt}` ELF files predate the base; the 0.9.2 draft `studio.exe` is Windows. No matching Linux build receipt or desktop here. No Studio launch, build, listening, recovery or render result is claimed.
+**Strict run pending.** [RE2 on d7e072ad9](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7961225689) saw the third child exit 0 before interaction twice. Manual reopen and export worked. The cause remains open. This revision separates the launches and distinguishes an early exit from a completed session with missing output. Keep the original results. Use the pinned Studio checkout as cwd, even if running this script by absolute path from a separate harness revision. Record both revisions and the script SHA-256.
 
 ## What to probe
 
@@ -24,6 +24,10 @@ python3 -Bu docs/rune/rw25-journey/re2.py --commit "$ASSIGNED_SHA" "$RECEIPT_JSO
 Three launches, one new private run directory. Use only the printed paths. The harness copies the verified executable, stages the pinned Night Market backdrop via `git archive`, and isolates profile directories. `Song.rizz` **must be outside the child TMPDIR**: `studio/recents.rs::is_internal_path` filters transient files out of Welcome recovery discovery. The harness prints stage cwd, commit/tree/parents, tracked status, process and exit; it rechecks pin and executable before and after each stage. On an abort close any remaining test window manually. Preserve the directory and transcript for review.
 
 ## One continuous project
+
+Use an interactive terminal. After step 7, finish the previous driver, release all keys and buttons and type `reopen` in the terminal. Target the **new** printed PID and matching mapped window, not a reused title. Log the window ID, focus and observed input/close times relative to the printed monotonic timestamps. Type `opened` after verifying the recovered controls with the window open. Type `exported` only after successful step 8 publication with Studio still open. Wait for the inventory acknowledgement before quitting. An exit before either confirmation fails the run even at status 0. These confirmations record operator observations, not automatic verification of window state.
+
+For step 4, **Alt+E, D duplicates**; use Ctrl+K → `drum rack` → Add Drum Rack track → Enter to create the instrument. The menu route for Forge is different.
 
 1. **Cold launch.** Confirm Welcome, no stale Recents/recovery, and no autoplay. Choose **Empty project**, save as the printed `Song.rizz`. Record any dialog fallback and whether creation is clear at 1280×720. Check Audio 1, 120 BPM, 4/4, loop off. Confirm the virtual output is live, not the silent driver.
 2. **Draw.** Use the new Edit action. Check four empty bars and the selected instrument, then Undo once and check the blank returns. Repeat via the mnemonic. In MIDI notes draw C4, E4, G4, E4 on the first beat of bars 1–4, one beat each. Check visual placement. Use Arrange → Home → Space and stop after the phrase.
