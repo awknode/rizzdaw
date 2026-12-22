@@ -1635,6 +1635,8 @@ fn clean(frame: Stereo, count: &mut u64) -> Stereo {
 mod sine_oracle;
 
 #[cfg(test)]
+mod depth_tests;
+#[cfg(test)]
 mod direct_oracle;
 
 #[cfg(test)]

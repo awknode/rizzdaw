@@ -13,9 +13,12 @@ use rizz_persist::AutosavePolicy;
 
 use super::{Controller, project};
 
+mod identity;
+pub(super) use identity::verify as verify_checkpoint;
+
 // Include the exact original filename: Save As and Save Copy preserve the UUID.
 // Strip just our own strictly parsed suffix when checkpointing a recovered file.
-fn checkpoint_parts(path: &Path) -> Option<(PathBuf, ProjectId, u128)> {
+fn checkpoint_parts(path: &Path) -> Option<(PathBuf, ProjectId, u128, ProjectId)> {
     if path.extension()? != "rizz" {
         return None;
     }
@@ -26,15 +29,15 @@ fn checkpoint_parts(path: &Path) -> Option<(PathBuf, ProjectId, u128)> {
     }
     let id = fields.next()?.parse::<ProjectId>().ok()?;
     let time = fields.next()?.parse().ok()?;
-    fields.next()?.parse::<ProjectId>().ok()?;
+    let tag = fields.next()?.parse::<ProjectId>().ok()?;
     if fields.next().is_some() {
         return None;
     }
-    Some((path.with_file_name(stem.file_stem()?), id, time))
+    Some((path.with_file_name(stem.file_stem()?), id, time, tag))
 }
 
 fn generation(path: &Path, id: ProjectId) -> Option<(PathBuf, u128)> {
-    let (owner, actual, time) = checkpoint_parts(path)?;
+    let (owner, actual, time, _) = checkpoint_parts(path)?;
     (actual == id).then_some((owner, time))
 }
 
@@ -55,11 +58,17 @@ fn captured_since_save(time: u128, modified: SystemTime) -> bool {
         .as_nanos()
 }
 
-fn destination(source: &Path, id: ProjectId, time: u128) -> PathBuf {
+fn tagged_path(source: &Path, id: ProjectId, time: u128, tag: ProjectId) -> PathBuf {
     let mut base = generation(source, id).map_or_else(|| source.to_owned(), |(base, _)| base);
     base.as_mut_os_string()
-        .push(format!(".rune_{id}_{time}_{}.rizz", ProjectId::new()));
+        .push(format!(".rune_{id}_{time}_{tag}.rizz"));
     base
+}
+
+#[cfg(test)]
+fn destination(source: &Path, id: ProjectId, time: u128) -> PathBuf {
+    // Legacy writers used a random v4 suffix.
+    tagged_path(source, id, time, ProjectId::new())
 }
 
 fn discover(source: &Path, original: &Document, before: u128) -> Result<Option<PathBuf>> {
@@ -91,8 +100,9 @@ fn newest_edit(mut found: Vec<(u128, PathBuf)>, original: &Document) -> Option<(
     found.sort_unstable();
     // Ignore torn, unsupported or misnamed containers, not all earlier generations.
     for (time, path) in found.into_iter().rev() {
-        if let Ok(loaded) = project::read_preserving(&path)
+        if let Ok((loaded, digest)) = project::read_session(&path, true)
             && loaded.document.meta().id == original.meta().id
+            && verify_checkpoint(&path, original.meta().id, digest.as_deref()).is_ok()
         {
             return (loaded.document.as_ref() != original).then_some((time, path));
         }
@@ -148,7 +158,7 @@ pub fn recent_offers(sources: &[PathBuf]) -> Vec<RecentOffer> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if let Some((owner, id, time)) = checkpoint_parts(&path)
+            if let Some((owner, id, time, _)) = checkpoint_parts(&path)
                 && time > 0
                 && time <= before
                 && let Some((modified, found)) = projects.get_mut(&owner)
@@ -216,6 +226,8 @@ const HARVEST: Duration = Duration::from_millis(150);
 #[derive(Default)]
 pub struct Recovery {
     source: PathBuf,
+    #[cfg(any(unix, windows))]
+    session: std::sync::Weak<()>,
     scan: Option<Scan>,
     candidate: Option<PathBuf>,
     write: Option<Write>,
@@ -254,7 +266,15 @@ impl Recovery {
         due
     }
     fn bind(&mut self, ctl: &Controller) -> Result<()> {
-        if self.source != ctl.source() {
+        // A second Open can have the same path, project ID and revision. Only
+        // the per-open token survives history staging without crossing opens.
+        #[cfg(any(unix, windows))]
+        let session = Arc::downgrade(&ctl.history.save_session);
+        #[cfg(any(unix, windows))]
+        let same_session = self.session.ptr_eq(&session);
+        #[cfg(not(any(unix, windows)))]
+        let same_session = true;
+        if self.source != ctl.source() || !same_session {
             // A detached writer still owns the old source and snapshot. Its result
             // must never mark a new Save As destination as checkpointed.
             let source = ctl.source().to_owned();
@@ -263,10 +283,15 @@ impl Recovery {
             let cutoff = timestamp();
             *self = Self {
                 source: source.clone(),
+                #[cfg(any(unix, windows))]
+                session,
                 last_time: generation(&source, doc.meta().id)
                     .map_or(cutoff, |(_, t)| t.max(cutoff)),
                 ..Self::default()
             };
+            // The chosen path may have changed since the worker offered it.
+            // Check the exact bytes loaded by Open, without any UI-thread I/O.
+            verify_checkpoint(&source, doc.meta().id, ctl.history.opened_digest.as_deref())?;
             self.scan = Some(Builder::new().name("rune-discover".into()).spawn(move || {
                 // A first poll can already contain edits. Compare old
                 // offers against the disk baseline, not those edits.
@@ -399,13 +424,13 @@ impl Recovery {
                 .checked_add(1)
                 .context("snapshot time overflow")?,
         );
-        let target = destination(&source, doc.meta().id, self.last_time);
+        let time = self.last_time;
         self.write = Some(
             Builder::new()
                 .name("rune-checkpoint".into())
                 .spawn(move || {
                     drums.publish()?;
-                    let path = project::publish(&source, &target, &doc, &extensions)?;
+                    let path = identity::publish(&source, time, &doc, &extensions)?;
                     // Persist edits even if an external drive was disconnected.
                     // Resident PCM is not proof the checkpoint can be reopened.
                     let media = project::admission(&doc, rate, &path)
@@ -455,6 +480,118 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(10));
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    #[cfg(any(unix, windows))]
+    fn second_open_of_same_path_gets_its_own_writer_and_offer() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("Session.rizz"))?;
+        let original = fs::read(&source)?;
+        let mut a = Controller::open(&source, true)?;
+        let mut b = Controller::open(&source, true)?;
+        a.set_tempo(141.)?;
+        b.set_tempo(158.)?;
+        assert_eq!(a.document_revision(), b.document_revision());
+        let mut state = Recovery::default();
+        assert!(state.snapshot(&a)?);
+        // The first result is ready but still occupies the writer slot. A new
+        // session cannot inherit that slot, its scheduling delay or dismissal.
+        state.dismiss();
+        let limit = Instant::now() + Duration::from_secs(10);
+        while !state.write.as_ref().unwrap().is_finished() {
+            assert!(Instant::now() < limit);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let sources = std::slice::from_ref(&source);
+        let first = recent_candidate(sources).unwrap();
+        let protected = fs::read(&first)?;
+        assert!(state.snapshot(&b)?);
+        settle(&mut state, &b)?;
+        assert!(state.checkpointed(&b) && !state.checkpointed(&a));
+        assert_eq!(state.candidate(), Some(first.as_path()));
+        let second = recent_candidate(sources).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(project::load(&first)?.document, *a.project());
+        assert_eq!(project::load(&second)?.document, *b.project());
+        assert_eq!(fs::read(first)?, protected);
+        assert_eq!(fs::read(source)?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn replaced_same_project_checkpoint_cannot_hide_the_last_good_take() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("Takes.rizz"))?;
+        let baseline = fs::read(&source)?;
+        let mut ctl = Controller::open(&source, true)?;
+        let original = ctl.project().clone();
+        let mut state = Recovery::default();
+        let sources = std::slice::from_ref(&source);
+        ctl.set_tempo(133.)?;
+        assert!(state.snapshot(&ctl)?);
+        settle(&mut state, &ctl)?;
+        let first = recent_candidate(sources).unwrap();
+        let first_bytes = fs::read(&first)?;
+        ctl.set_tempo(166.)?;
+        assert!(state.snapshot(&ctl)?);
+        settle(&mut state, &ctl)?;
+        let latest = recent_candidate(sources).unwrap();
+        assert_ne!(latest, first);
+        let displaced = folder.0.join("Displaced.rizz");
+        fs::rename(&latest, &displaced)?;
+
+        // An older valid edit under the new name must not win. A copy of the
+        // saved original there must not masquerade as an intentional revert.
+        for replacement in [&first_bytes, &baseline] {
+            fs::write(&latest, replacement)?;
+            assert_eq!(recent_candidate(sources).as_ref(), Some(&first));
+            assert_eq!(
+                discover(&source, &original, u128::MAX)?.as_ref(),
+                Some(&first)
+            );
+            assert_eq!(fs::read(&latest)?, *replacement);
+        }
+        // Check the exact generation Open decoded, even if the pathname is
+        // repaired after opening and before the first UI recovery poll.
+        let swapped = Controller::open_preserving(&latest, true);
+        fs::rename(&latest, folder.0.join("Replacement.rizz"))?;
+        fs::rename(&displaced, &latest)?;
+        let error = swapped
+            .err()
+            .expect("Open must reject a substituted checkpoint before installing the session");
+        assert!(format!("{error:#}").contains("Checkpoint identity changed"));
+        assert_eq!(recent_candidate(sources).as_ref(), Some(&latest));
+        assert_eq!(project::load(&latest)?.document, *ctl.project());
+        assert_eq!(fs::read(first)?, first_bytes);
+        assert_eq!(fs::read(source)?, baseline);
+        Ok(())
+    }
+
+    #[test]
+    fn simultaneous_generations_never_replace_one_another_or_legacy_input() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("Duo.rizz"))?;
+        let mut ctl = Controller::open(&source, true)?;
+        let id = ctl.project().meta().id;
+        ctl.set_tempo(139.)?;
+        let legacy = destination(&source, id, timestamp());
+        project::publish(&source, &legacy, ctl.project(), ctl.extensions())?;
+        assert_eq!(
+            recent_candidate(std::slice::from_ref(&source)).as_ref(),
+            Some(&legacy)
+        );
+        let protected = fs::read(&legacy)?;
+        let time = timestamp();
+        let first = identity::publish(&source, time, ctl.project(), ctl.extensions())?;
+        let bytes = fs::read(&first)?;
+        ctl.set_tempo(174.)?;
+        let second = identity::publish(&source, time, ctl.project(), ctl.extensions())?;
+        assert_ne!(first, second);
+        assert_eq!(project::load(&second)?.document, *ctl.project());
+        assert_eq!(fs::read(first)?, bytes);
+        assert_eq!(fs::read(legacy)?, protected);
+        Ok(())
     }
 
     #[test]

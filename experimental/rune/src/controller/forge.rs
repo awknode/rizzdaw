@@ -9,6 +9,7 @@
 #[cfg(test)]
 mod freeze_probe;
 mod live;
+mod matrix_depth;
 pub use live::instrument_name;
 pub(super) use live::pin_name;
 mod retained;

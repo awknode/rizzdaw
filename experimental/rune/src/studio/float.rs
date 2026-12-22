@@ -18,6 +18,9 @@ use rune::{Cx, El, SharedWindowSpec, Tx};
 #[path = "float/group.rs"]
 mod group;
 #[cfg(feature = "workspace-experimental")]
+#[path = "float/placement.rs"]
+mod placement;
+#[cfg(feature = "workspace-experimental")]
 #[path = "float/transfer.rs"]
 mod transfer;
 #[cfg(feature = "workspace-experimental")]
@@ -141,24 +144,6 @@ fn usable_float_placement(saved: &SavedPlacement) -> bool {
     valid(saved.content_size) && saved.restore.is_none_or(|(_, size)| valid(size))
 }
 
-// Only compare live physical coordinates on the host's own display. A
-// negative origin is ordinary; a partially visible title bar is intentional.
-#[cfg(feature = "workspace-experimental")]
-fn unreachable_frame(p: rune::WindowPlacement) -> bool {
-    let Some(((left, top), (width, height))) = p.work_area else {
-        return false;
-    };
-    if width == 0 || height == 0 || p.maximized || p.full_screen {
-        return false;
-    }
-    let x = i64::from(p.position.0) - i64::from(left);
-    let y = i64::from(p.position.1) - i64::from(top);
-    x >= i64::from(width)
-        || x + i64::from(p.content_size.0) <= 0
-        || y >= i64::from(height)
-        || y + (32. * p.scale).ceil() as i64 <= 0
-}
-
 /// An unbound Tx or an unrelated shared window owns no Studio placement slot.
 fn store_placement(layout: &mut Layout, key: Option<&str>, saved: SavedPlacement) {
     let slot = if key == Some(PRIMARY_KEY) {
@@ -199,23 +184,22 @@ pub fn record_placement(s: &mut Studio, placement: rune::WindowPlacement, tx: &m
         return false;
     }
     #[cfg(feature = "workspace-experimental")]
-    if let Some(panel) = panel
-        && let Some(size) = s.float_group.grip.fit_once(panel, placement)
-    {
-        if panel == Panel::Mixer {
-            let (mw, mh) = group::MIXER_MIN;
-            tx.set_window_size_limits(Some((mw.min(size.0), mh.min(size.1))), None);
+    if let Some(panel) = panel {
+        match s.float_group.grip.fit_once(panel, placement) {
+            placement::Action::Wait => return false,
+            placement::Action::Correct(size) => {
+                if panel == Panel::Mixer {
+                    let (mw, mh) = group::MIXER_MIN;
+                    tx.set_window_size_limits(Some((mw.min(size.0), mh.min(size.1))), None);
+                }
+                if size != placement.logical_content_size() {
+                    tx.resize_window_instant(size);
+                }
+                tx.center_window();
+                return false;
+            }
+            placement::Action::Store => {}
         }
-        if size != placement.logical_content_size() {
-            tx.resize_window_instant(size);
-        }
-        tx.center_window();
-        // Wait for the corrected sample before replacing a usable placement.
-        return false;
-    }
-    #[cfg(feature = "workspace-experimental")]
-    if panel.is_some() && unreachable_frame(placement) {
-        return false;
     }
     store_placement(&mut s.layout, tx.window_key(), saved);
     false

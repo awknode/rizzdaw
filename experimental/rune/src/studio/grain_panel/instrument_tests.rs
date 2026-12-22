@@ -63,20 +63,26 @@ fn print_fixture(root: &Path) -> Result<Studio> {
 }
 
 fn fixture_with(root: &Path, sample: impl Fn(i32) -> i16) -> Result<Studio> {
+    fixture_frames(root, |i| [sample(i)])
+}
+
+fn fixture_frames<const N: usize>(root: &Path, frame: impl Fn(i32) -> [i16; N]) -> Result<Studio> {
     let path = crate::Controller::create(&root.join("Song.rizz"))?;
     let mut song = crate::Score::load(&path, true)?;
     let source = root.join("Source.wav");
     let mut wav = hound::WavWriter::create(
         &source,
         hound::WavSpec {
-            channels: 1,
+            channels: N.try_into()?,
             sample_rate: 48_000,
             bits_per_sample: 16,
             sample_format: hound::SampleFormat::Int,
         },
     )?;
     for i in 0..48_000 {
-        wav.write_sample(sample(i))?;
+        for sample in frame(i) {
+            wav.write_sample(sample)?;
+        }
     }
     wav.finalize()?;
     let track = song.doc().tracks()[0].id();
@@ -545,6 +551,156 @@ fn reference_is_inert_and_superseded_preparation_never_installs() -> Result<()> 
     finish(&mut s, job)?;
     assert!(s.grain_panel.instrument.ready.is_none());
     assert!(s.grain_panel.instrument.gate.is_none());
+    Ok(())
+}
+
+#[test]
+fn mounted_grain_cue_follows_null_callback_across_repeated_pad_presses() -> Result<()> {
+    use rune::{Cx, Env, Runtime};
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    // Real stereo PCM: a swapped, summed or duplicated channel cannot pass.
+    let mut s = fixture_frames(folder.path(), |_| [16_384, -8_192])?;
+    s.paths.local = folder.path().join("profile");
+    let mut rt = Runtime::new(
+        s,
+        |s, cx: &mut Cx<Studio>| {
+            let (w, h) = cx.window_size();
+            super::super::view(s, cx, w, h)
+        },
+        (760., 320.),
+        Env::new(true, 1.),
+    );
+    rt.poll = Some(crate::poll);
+    rt.frame(0.016);
+    assert!(!ready(&rt.state));
+    rt.click("grain-prepare");
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        rt.frame(0.016);
+        if ready(&rt.state) {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "prepare: {}",
+            rt.state.grain_panel.instrument.message
+        );
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert!(rt.find("wui-cuec-grain").is_none());
+    assert!(!rt.state.playing);
+    let pad = rt.presented("grain-note-60").unwrap().0;
+    rt.click("grain-note-60");
+    // Drive the normal Studio poll and invalidation, without injecting a
+    // peak, consuming the mailbox in the test, or forcing a view rebuild.
+    let until = Instant::now() + Duration::from_secs(5);
+    let (pair, measured) = loop {
+        rt.frame(0.016);
+        let state = &rt.state.grain_panel.instrument;
+        if let Some((pair, at)) = state.peaks
+            && pair[0] > 0.005
+            && !state.stale
+            && state.gate.is_some()
+        {
+            break (pair, at);
+        }
+        assert!(
+            Instant::now() < until,
+            "no live callback: {:?}, {}",
+            state.peaks,
+            state.message
+        );
+        std::thread::sleep(Duration::from_millis(4));
+    };
+    assert!((pair[1] - 0.5 * pair[0]).abs() < 1e-6, "{pair:?}");
+    assert_eq!(rt.presented("grain-note-60").unwrap().0, pad);
+    let line = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("wui-cuec-grain-line"))
+        .and_then(|e| e.text)
+        .context("No mounted stereo readout")?;
+    assert!(
+        line.contains(&format!(
+            "L{:+.1} R{:+.1} dBFS",
+            20. * pair[0].log10(),
+            20. * pair[1].log10()
+        )),
+        "{line}"
+    );
+    for ch in ["l", "r"] {
+        let [x, y, w, h] = rt
+            .presented(&format!("wui-cuec-grain-bar-{ch}-fill"))
+            .unwrap()
+            .0;
+        assert!(x >= 0. && y >= 0. && w > 0. && h > 0. && x + w <= 760. && y + h <= 320.);
+    }
+
+    // Isolate two UI presses between reads. Neither may blank the previous
+    // callback's display or renew its freshness in lieu of another block.
+    rt.poll = None;
+    for pitch in [60, 67] {
+        rt.click(&format!("grain-note-{pitch}"));
+        rt.frame(0.016);
+        let state = &rt.state.grain_panel.instrument;
+        assert_eq!(state.gate.unwrap().0, pitch);
+        assert_eq!(state.peaks, Some((pair, measured)));
+        assert!(rt.find("wui-cuec-grain-bar-r").is_some());
+    }
+    rt.poll = Some(crate::poll);
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        rt.frame(0.016);
+        if rt
+            .state
+            .grain_panel
+            .instrument
+            .peaks
+            .is_some_and(|(p, t)| t > measured && p[1] > 0.)
+        {
+            break;
+        }
+        assert!(Instant::now() < until, "no new reading after retrigger");
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    rt.click("grain-prepare");
+    rt.frame(0.016);
+    assert!(!ready(&rt.state));
+    assert!(rt.state.grain_panel.instrument.cue.is_none());
+    assert!(rt.find("wui-cuec-grain").is_none());
+    Ok(())
+}
+
+#[test]
+fn narrow_grain_pads_stay_put_and_show_cue_during_print() -> Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut s = print_fixture(folder.path())?;
+    let revision = s.grain_panel.revision;
+    start(&mut s, revision, false)?;
+    let job = s.grain_panel.instrument.job.take().unwrap();
+    finish(&mut s, job)?;
+    // Hold the print result for the normal poll. The armed dry monitor
+    // remains playable, even when the print thread has already returned.
+    let mut rt = rune::Runtime::new(
+        s,
+        |s, cx: &mut rune::Cx<Studio>| super::super::view(s, cx, 304., 900.),
+        (304., 900.),
+        rune::Env::new(true, 1.),
+    );
+    rt.frame(0.016);
+    let pad = rt.presented("grain-note-60").unwrap().0;
+    rt.click("grain-print");
+    rt.frame(0.016);
+    rt.click("grain-note-60");
+    rt.frame(0.016);
+    assert!(rt.state.grain_panel.instrument.busy());
+    assert!(rt.state.grain_panel.instrument.gate.is_some());
+    assert_eq!(rt.presented("grain-note-60").unwrap().0, pad);
+    assert!(rt.find("wui-cuec-grain").is_some());
+    assert!(rt.find("wui-cuec-grain-bars-empty").is_some());
+    let job = rt.state.grain_panel.instrument.job.take().unwrap();
+    assert!(matches!(job.handle.join().unwrap()?, Output::Printed(..)));
+    interrupt(&mut rt.state);
     Ok(())
 }
 

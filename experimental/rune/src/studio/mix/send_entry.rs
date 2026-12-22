@@ -164,24 +164,27 @@ pub(super) fn finish(
     s.mix.routing_entry = None;
     if !matches!(how, Finish::Blur) {
         tx.focus("mix-bank", false);
+        tx.scroll_into_view(target.control_key());
     }
 }
 
-pub(super) fn field(
-    s: &Studio,
-    target: RoutingTarget,
-    width: f32,
-    height: f32,
-    t: Tokens,
-) -> Option<El> {
+// The 32 pt gain cell can disappear entirely when a floating mixer shrinks
+// into the compact dock. Keep the same input mounted across that transition.
+pub(super) fn overlay(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
+    let entry = s.mix.routing_entry.as_ref()?;
+    entry.send.as_ref()?;
+    let target = entry.target;
     let state = &s.mix.send_entry;
     let model = state.model.as_ref()?;
     let generation = state.ui.session_seq;
+    let width = (w - 12.).clamp(1., 308.);
+    let inner = (width - 20.).max(1.);
+    let height = 90.;
     let field = routing_input_face(
         &state.ui.draft,
         target,
-        width,
-        height,
+        inner,
+        28.,
         model.label.clone(),
         model.parse_error.as_deref(),
         t,
@@ -213,5 +216,42 @@ pub(super) fn field(
             false
         }
     });
-    Some(field)
+    let hint = model
+        .parse_error
+        .as_deref()
+        .unwrap_or("−60 to +6 dB · Enter applies · Esc cancels");
+    Some(
+        el().key("mix-send-editor")
+            .role("group")
+            .label(model.label.clone())
+            .size(width, height)
+            .absolute(((w - width) * 0.5).max(0.), ((h - height) * 0.5).max(0.))
+            .fill(t.panel)
+            .border(1., t.stroke)
+            .radius(7.)
+            .shadow(8., 24., t.background.alpha(0.5))
+            .child(
+                text(model.label.clone())
+                    .font(CAPTION)
+                    .color(t.text)
+                    .w(inner)
+                    .truncate_fade()
+                    .help_when_truncated(model.label.clone())
+                    .absolute(10., 7.),
+            )
+            .child(field.absolute(10., 29.))
+            .child(
+                text(hint.to_owned())
+                    .key("mix-send-entry-hint")
+                    .font(MICRO)
+                    .color(if model.parse_error.is_some() {
+                        t.warning
+                    } else {
+                        t.secondary
+                    })
+                    .w(inner)
+                    .max_lines(2)
+                    .absolute(10., 62.),
+            ),
+    )
 }

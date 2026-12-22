@@ -764,6 +764,11 @@ fn open_routing_entry(s: &mut Studio, target: RoutingTarget, seed: String, tx: &
         if !send_entry::begin(s, &strip, index, &seed) {
             return;
         }
+        // Exact entry can also originate in the destination popup. Return to
+        // the gain column in that case, so Enter edits the same value again.
+        s.mix.cursor = Some(MixerStrip::Track(track));
+        s.mix.control_row = MixerControlRow::Send(index);
+        s.mix.control_column = 1;
         Some(sends::Binding::capture(s, &strip, index))
     } else {
         None
@@ -1169,10 +1174,6 @@ fn routing_entry_field(
         .routing_entry
         .as_ref()
         .filter(|entry| entry.target == target)?;
-    #[cfg(feature = "workspace-experimental")]
-    if entry.send.is_some() {
-        return send_entry::field(s, target, width, height, t);
-    }
     let error = entry
         .error
         .map(|_| "Invalid or out-of-range value. Correct it, or press Escape to cancel.");
@@ -2244,7 +2245,22 @@ fn open_routing_popup(s: &mut Studio, popup: RoutingPopup, tx: &mut Tx) {
 }
 
 fn close_routing_popup(s: &mut Studio, tx: &mut Tx, restore_focus: bool) {
-    s.mix.popup.take();
+    if let Some(RoutingPopup::Send { track, index }) = s.mix.popup.take()
+        && restore_focus
+        && let Some(strip) = routing_strip(s, track)
+    {
+        // The add button can turn into an expander and removal shifts the
+        // following slots. Reveal a mounted target, not a vanished row.
+        let visible = strip.visible(s.mix.expanded_sends.contains(&track));
+        s.mix.cursor = Some(MixerStrip::Track(track));
+        s.mix.control_column = 0;
+        s.mix.control_row = if index < visible {
+            tx.scroll_into_view(send_target_key(track, index));
+            MixerControlRow::Send(index)
+        } else {
+            MixerControlRow::SendControl
+        };
+    }
     s.mix.sends.picker = None;
     #[cfg(feature = "workspace-experimental")]
     s.mix.chooser.dismiss();
@@ -2365,6 +2381,7 @@ fn send_level_control(
     };
     let destination = track_label(&strip.destinations, slot.target).unwrap_or("Missing");
     let label = format!("Send {} level to {destination}", index + 1);
+    #[cfg(not(feature = "workspace-experimental"))]
     if let Some(field) = routing_entry_field(s, target, width, height, label.clone(), t) {
         return field;
     }
@@ -2684,6 +2701,26 @@ fn routing_section(
     }
     let control_y = (layout.viewport_height - ROUTE_ROW_H * 2.0 - ROUTE_GAP).max(0.0);
     let scroll_h = (control_y - ROUTE_GAP).max(0.0);
+    // Shrinking the viewport can clip a selected send without any key event.
+    // Re-key only the separator so a resize never remounts gesture controls.
+    let track = strip.track;
+    let mut divider = el()
+        .key(format!("mix-send-divider-{track}-{scroll_h}"))
+        .absolute(0.0, control_y - 1.0)
+        .size(width, 1.0)
+        .fill(t.stroke.alpha(0.32))
+        .a11y_hidden();
+    if roving.active_strip == MixerStrip::Track(track)
+        && let MixerControlRow::Send(index) = s.mix.control_row
+        && index < layout.visible
+    {
+        divider = divider.on_mount(move |_: &mut Studio, tx| {
+            tx.scroll_into_view_in(
+                format!("mix-send-scroll-{track}"),
+                send_target_key(track, index),
+            );
+        });
+    }
     let mut section = el()
         .key(format!("mix-routes-{}", strip.track))
         .role("group")
@@ -2719,12 +2756,7 @@ fn routing_section(
         );
     }
     section
-        .child(
-            el().absolute(0.0, control_y - 1.0)
-                .size(width, 1.0)
-                .fill(t.stroke.alpha(0.32))
-                .a11y_hidden(),
-        )
+        .child(divider)
         .child(send_control_row(s, strip, expanded, width, roving, t).absolute(0.0, control_y))
         .child(
             duck_row(s, strip, width, roving, t)
@@ -2768,13 +2800,16 @@ fn popup_row_scroll(
         .child(content.size(width, content_height))
 }
 
-fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
+fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, w: f32, h: f32, t: Tokens) -> El {
     let track = strip.track;
     let address = sends::Address::new(strip, index);
     let old = strip.sends.get(index).copied();
     let selected_pre = old.map_or(s.mix.sends.draft_pre, |slot| slot.pre);
-    let width = if WORKSPACE { 308.0 } else { 272.0 };
+    let width = (w - 12.).clamp(216., if WORKSPACE { 308. } else { 272. });
     let inner = width - 20.0;
+    let disconnect_h = if old.is_some() { 32.0 } else { 0.0 };
+    let list_y = if old.is_some() { 111.0 } else { 80.0 };
+    let available = h - 12. - list_y - disconnect_h - 9.;
     #[cfg(not(feature = "workspace-experimental"))]
     let choices: Vec<_> = strip
         .destinations
@@ -2785,12 +2820,10 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
     #[cfg(not(feature = "workspace-experimental"))]
     let (row_h, row_step, list_content_h, list_h) = {
         let height = choices.len().max(1) as f32 * 25.0 - 1.0;
-        (24., 25., height, height.min(104.))
+        (24., 25., height, height.min(available.clamp(24., 104.)))
     };
     #[cfg(feature = "workspace-experimental")]
-    let list_h = chooser::HEIGHT - 16.;
-    let disconnect_h = if old.is_some() { 32.0 } else { 0.0 };
-    let list_y = if old.is_some() { 111.0 } else { 80.0 };
+    let list_h = chooser::height(available + 16.) - 16.;
     let height = list_y + list_h + disconnect_h + 9.0;
     let own = track_label(&strip.sources, strip.track).unwrap_or("Channel");
     let heading = match old {
@@ -2800,22 +2833,18 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
         ),
         None => format!("Add send {} · {own}", index + 1),
     };
-    // The picker has fixed tap, gain and remove rows. Fitting below a mid-bank
-    // trigger can shorten the frame without moving its footer. Anchor beside
-    // the strip so Rune shifts the entire picker vertically and flips sides.
-    let mut popup = popup_frame(width, height, format!("Send {} options", index + 1), t)
-        .anchored(send_target_key(track, index), Side::Left, Align::Start, 3.)
-        .anchored_margin(6.)
-        .child(
-            text(heading.clone())
-                .font(LABEL)
-                .w(inner)
-                .truncate_fade()
-                .help_when_truncated(heading)
-                .color(t.text)
-                .absolute(10.0, 9.0)
-                .a11y_hidden(),
-        );
+    // A narrow split may have no room beside the trigger. A short dock can
+    // unmount it altogether. Keep the picker in panel coordinates there.
+    let mut popup = popup_frame(width, height, format!("Send {} options", index + 1), t).child(
+        text(heading.clone())
+            .font(LABEL)
+            .w(inner)
+            .truncate_fade()
+            .help_when_truncated(heading)
+            .color(t.text)
+            .absolute(10.0, 9.0)
+            .a11y_hidden(),
+    );
     #[cfg(not(feature = "workspace-experimental"))]
     {
         popup = popup.child(
@@ -2862,7 +2891,9 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
     }
     #[cfg(feature = "workspace-experimental")]
     {
-        popup = popup.child(chooser::view(s, strip, index, inner, t).absolute(10., list_y - 16.));
+        popup = popup.child(
+            chooser::view(s, strip, index, inner, list_h + 16., t).absolute(10., list_y - 16.),
+        );
     }
     #[cfg(not(feature = "workspace-experimental"))]
     if choices.is_empty() {
@@ -2923,7 +2954,21 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
             .absolute(10.0, list_y + list_h + 5.0),
         );
     }
-    popup
+    if w >= 2. * width + 180. && h >= 430. {
+        popup
+            .anchored(send_target_key(track, index), Side::Left, Align::Start, 3.)
+            .anchored_margin(6.)
+    } else {
+        let x = ((w - width) * 0.5).max(0.);
+        if height > h {
+            el().absolute(x, 0.)
+                .size(width, h.max(1.))
+                .scroll(ScrollSpec::default())
+                .child(popup.min_h(height))
+        } else {
+            popup.absolute(x, (h - height) * 0.5)
+        }
+    }
 }
 
 fn routing_slider_control(
@@ -3271,7 +3316,7 @@ fn routing_overlay(s: &Studio, w: f32, h: f32, t: Tokens, strips: &[RoutingStrip
             else {
                 return el();
             };
-            send_popup(s, strip, index, t)
+            send_popup(s, strip, index, w, h, t)
         }
         RoutingPopup::Duck { track } => {
             let Some(strip) = strips.iter().find(|strip| strip.track == track) else {
@@ -4301,20 +4346,26 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let strip_w = strip_width(mode, w, channel_indices.len() + bus_indices.len(), t.inset);
     let master_w = master_width(strip_w, mode);
     let gutter = 12.0;
-    let available_w = (w - master_w - gutter - 2.0 * t.inset).max(160.0);
+    // Both banks scroll independently. A minimum on the channel viewport
+    // after reserving returns used to push the pinned master out of a split.
+    let available_w = (w - master_w - gutter - 2.0 * t.inset).max(1.0);
     let bus_content_w = bus_indices.len() as f32 * strip_w;
+    let bus_gap = if bus_indices.is_empty() || channel_indices.is_empty() {
+        0.0
+    } else {
+        gutter
+    };
     let bus_cap = if channel_indices.is_empty() {
         available_w
     } else {
-        available_w * 0.4
+        (available_w * 0.4).min((available_w - bus_gap - strip_w).max(available_w * 0.25))
     };
     let bus_bank_w = if bus_indices.is_empty() {
         0.0
     } else {
         bus_content_w.min(bus_cap)
     };
-    let bus_gap = if bus_indices.is_empty() { 0.0 } else { gutter };
-    let bank_w = (available_w - bus_bank_w - bus_gap).max(160.0);
+    let bank_w = (available_w - bus_bank_w - bus_gap).max(0.0);
     // The strip fills whatever height the panel client offers. Sections compress
     // in tiers (see Sections::for_height) instead of forcing a floor the bank
     // cannot contain.
@@ -4601,6 +4652,10 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         if let Some(panel) = navigator::overlay(s, &projection, w, h, top, t) {
             root = root.child(panel);
         }
+    }
+    #[cfg(feature = "workspace-experimental")]
+    if let Some(editor) = send_entry::overlay(s, w, h, t) {
+        root = root.child(editor);
     }
     root.child(routing_overlay(s, w, h, t, &projection.routes))
 }
@@ -5948,6 +6003,167 @@ mod tests {
 
     #[cfg(feature = "workspace-experimental")]
     #[test]
+    fn active_send_survives_resize_and_removal_returns_to_the_append_button() -> anyhow::Result<()>
+    {
+        let (mut rt, track, _) = routing_runtime(4)?;
+        let target = send_target_key(track, 3);
+        let before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.set_viewport((1100., 760.), 1.);
+        rt.frame(0.);
+        rt.click(&format!("mix-send-expander-{track}"));
+        rt.frame(0.016);
+        rt.click(&target);
+        rt.frame(0.016);
+        rt.set_viewport((430., 430.), 1.);
+        for _ in 0..30 {
+            rt.frame(0.016);
+        }
+        key(&mut rt, Key::Escape);
+        key(&mut rt, Key::Escape);
+        assert_eq!(
+            bank_active_descendant(&rt).as_deref(),
+            Some(target.as_str())
+        );
+        // Hit the actual trigger, not a clipped row under the pinned buttons.
+        rt.click(&target);
+        rt.frame(0.016);
+        rt.click(&format!("mix-send-disconnect-{track}-3"));
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(bank_active_descendant(&rt), Some(target));
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::SendControl);
+        assert_eq!(routing_strip(&rt.state, track).unwrap().sends.len(), 3);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before + 1);
+        key(&mut rt, Key::Enter);
+        assert_eq!(detail_text(&rt, "mix-send-connection"), "Disconnected");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Already on send 1"))
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn send_picker_reveals_saved_route_across_pages_and_dock_resize() -> anyhow::Result<()> {
+        let (mut rt, source, _) = routing_runtime(1)?;
+        // Route to the last of 20 buses: page two, outside the initial four
+        // visible rows. The route must survive Enter without a new gesture.
+        for _ in 0..17 {
+            rt.state.song.ctl.add_return(ReturnKind::Empty)?;
+        }
+        let last = rt.state.song.ctl.add_return(ReturnKind::Empty)?;
+        let strip = routing_strip(&rt.state, source).unwrap();
+        let intent = strip
+            .intent(Action::Send {
+                index: 0,
+                value: Some(SendSlot {
+                    target: last,
+                    ..strip.sends[0]
+                }),
+            })
+            .unwrap();
+        rt.state.song.ctl.apply_mixer_intent(intent)?;
+        let original = rt.state.song.doc().clone();
+        let picker = send_target_key(source, 0);
+        let current = format!("mix-send-choice-{source}-0-{last}");
+        let scroll = format!("mix-send-choice-scroll-{source}-0");
+        let remove = format!("mix-send-disconnect-{source}-0");
+        rt.frame(0.);
+        rt.click(&picker);
+        rt.frame(0.016);
+        for size in [(430., 430.), (300., 220.), (1100., 430.)] {
+            rt.set_viewport(size, 1.);
+            for _ in 0..30 {
+                rt.frame(0.016);
+            }
+            assert_eq!(focused_key(&rt).as_deref(), Some("mix-send-search"));
+            let tree = rt.accessibility_json();
+            assert_eq!(
+                accessibility_node(&tree, "mix-send-search").unwrap()["activeDescendant"].as_str(),
+                Some(current.as_str())
+            );
+            let elements = rt.elements();
+            let rect = |key: &str| {
+                elements
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("{key} missing at {size:?}"))
+                    .rect
+            };
+            let [_, y, _, height] = rect(&scroll);
+            let [_, top, _, row] = rect(&current);
+            assert!(
+                top >= y && top + row <= y + height,
+                "routed row clipped at {size:?}"
+            );
+            for id in [
+                "mix-routing-popup",
+                "mix-send-search",
+                &remove,
+                "mix-strip-master",
+            ] {
+                let [x, y, w, h] = rect(id);
+                assert!(
+                    x >= 0. && y >= 0. && x + w <= size.0 && y + h <= size.1,
+                    "{id} outside {size:?}"
+                );
+            }
+            assert!(
+                elements
+                    .iter()
+                    .any(|e| !e.exiting && e.text.as_deref() == Some("Routed"))
+            );
+        }
+        key(&mut rt, Key::Enter);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(bank_active_descendant(&rt), Some(picker));
+        assert_eq!(rt.state.mix.chooser.ui.gesture_seq, 0);
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn send_picker_gain_draft_survives_compact_resize_and_returns_to_gain() -> anyhow::Result<()> {
+        let (mut rt, track, returns) = routing_runtime(1)?;
+        let target = RoutingTarget::SendLevel { track, index: 0 };
+        let before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.frame(0.);
+        rt.click(&send_target_key(track, 0));
+        rt.frame(0.016);
+        rt.click(&format!("wui-send-{track}-gain-{}", returns[0]));
+        rt.frame(0.016);
+        rt.paste("+61");
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        for size in [(300., 220.), (430., 430.)] {
+            rt.set_viewport(size, 1.);
+            rt.frame(0.016);
+            assert_eq!(focused_key(&rt), Some(routing_entry_key(target)));
+            assert_eq!(rt.state.mix.send_entry.ui.draft.text, "+61");
+            assert_eq!(
+                detail_text(&rt, "mix-send-entry-hint"),
+                "Send gain must be between −60 and +6 dB"
+            );
+            assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before);
+        }
+        key(&mut rt, Key::Backspace);
+        key(&mut rt, Key::Enter);
+        assert_eq!(routing_strip(&rt.state, track).unwrap().sends[0].db, 6.);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(bank_active_descendant(&rt), Some(target.control_key()));
+        key(&mut rt, Key::Enter);
+        assert_eq!(focused_key(&rt), Some(routing_entry_key(target)));
+        key(&mut rt, Key::Escape);
+        assert_eq!(bank_active_descendant(&rt), Some(target.control_key()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before + 1);
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
     fn send_chooser_shows_device_loss_and_blocks_feedback_before_an_intent() -> anyhow::Result<()> {
         let (mut rt, source, returns) = routing_runtime(0)?;
         let bus = returns[0];
@@ -5964,6 +6180,13 @@ mod tests {
         );
         rt.click(&format!("mix-send-choice-{source}-0-{bus}"));
         rt.frame(0.016);
+        assert_eq!(
+            detail_text(&rt, "mix-send-count"),
+            "Feeds this track · pick another"
+        );
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-send-search"));
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.mix.chooser.ui.pending_source.is_some());
         assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
         assert_eq!(rt.state.mix.chooser.ui.gesture_seq, 0);
         rt.update(|s, _| s.lost = true);

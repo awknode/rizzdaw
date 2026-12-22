@@ -270,6 +270,18 @@ fn silent_stem_report_tracks_the_delivered_job_and_retires_on_master_export() ->
     let key = format!("wui-exi-stems-{id}-name-0");
     assert!(rt.find(&key).is_some());
     assert!(rt.state.output.message.contains(&names[0]));
+    let last = rt.state.output.last.clone().unwrap();
+    rt.update(|s, tx| {
+        s.song.ctl.set_loop(None, false).unwrap();
+        s.output.region = 1;
+        super::choose(s, tx, super::Product::Stems, false);
+        tx.instant();
+    });
+    rt.frame(0.016);
+    assert!(rt.find(&key).is_none());
+    assert!(rt.state.output.message.contains("no loop range"));
+    assert_eq!(rt.state.output.last.as_ref(), Some(&last));
+    rt.state.song.ctl.set_loop(Some((240, 480)), true)?;
     rt.click("render");
     rt.resolve_file_dialog(Some(folder.path().join("master.wav")))
         .unwrap();

@@ -103,15 +103,21 @@ struct Stage {
 impl Stage {
     fn prepare(target: &Path, copy: &Document, ext: &Extensions) -> Result<Self> {
         let path = target.with_file_name(format!(".rune-{}.rizz", ProjectId::new()));
-        let path = project::publish(target, &path, copy, ext)?;
+        let (path, digest) = project::publish_generation(target, &path, copy, ext)?;
+        Self::adopt(path, digest, copy)
+    }
+
+    fn adopt(path: PathBuf, digest: String, copy: &Document) -> Result<Self> {
         let pin = File::open(&path)?;
         generated::Scratch::verify_file(&pin, &path)?;
-        let (loaded, digest) = project::read_session(&path, true)?;
-        let stage = Self {
-            path,
-            pin,
-            digest: digest.context("Expected a current collected project")?,
-        };
+        let (loaded, observed) = project::read_session(&path, true)?;
+        // A different valid project may have acquired the name before open.
+        // Never give Drop permission to unlink it based on its own readback.
+        ensure!(
+            observed.as_ref() == Some(&digest),
+            "Collected project replaced before verification"
+        );
+        let stage = Self { path, pin, digest };
         ensure!(
             *loaded.document == *copy,
             "Cannot preserve all project fields in the collected copy"
@@ -416,6 +422,58 @@ mod tests {
         let retry = ctl.collect_copy(&folder.0)?;
         assert!(retry.ends_with("song Collected 2/song.rizz"));
         DocumentController::open(retry, true)?;
+        Ok(())
+    }
+
+    #[test]
+    fn valid_replacement_before_stage_readback_is_not_owned_or_deleted() -> Result<()> {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let source = DocumentController::create(&folder.path().join("Song.rizz"))?;
+        let ctl = DocumentController::open(source, true)?;
+        let dir = reserve_folder(folder.path(), "Song")?;
+        let target = dir.join("Song.rizz");
+        let (path, digest) = project::publish_generation(
+            &target,
+            &dir.join(".rune-stage.rizz"),
+            ctl.project(),
+            ctl.extensions(),
+        )?;
+        let displaced = dir.join("displaced.rizz");
+        fs::rename(&path, &displaced)?;
+        let replacement = DocumentController::create(&dir.join("Other.rizz"))?;
+        let other = fs::read(&replacement)?;
+        fs::rename(replacement, &path)?;
+        assert!(Stage::adopt(path.clone(), digest.clone(), ctl.project()).is_err());
+        assert_eq!(fs::read(&path)?, other);
+        assert_eq!(hash_file(&displaced)?, digest);
+        assert!(!target.exists());
+        let retry = ctl.collect_copy(folder.path())?;
+        assert!(retry.ends_with("Song Collected 2/Song.rizz"));
+        assert_eq!(fs::read(path)?, other);
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_collection_drops_only_its_private_project() -> Result<()> {
+        let (folder, ctl) = fixture()?;
+        let dir = reserve_folder(&folder.0, "song")?;
+        let target = dir.join("song.rizz");
+        let media_dir = media_dir_for(&target);
+        fs::create_dir(&media_dir)?;
+        let member = media_dir.join("break.wav");
+        fs::copy(folder.0.join("break.wav"), &member)?;
+        let media = ctl.project().media().values().next().unwrap();
+        let copy = relocate_media(ctl.project(), media.id(), &member, Some(&target));
+        let stage = Stage::prepare(&target, &copy, ctl.extensions())?;
+        let private = stage.path.clone();
+        drop(stage);
+        assert!(!private.exists() && !target.exists());
+        assert_eq!(hash_file(&member)?, media.content_hash().as_str());
+        assert!(
+            ctl.collect_copy(&folder.0)?
+                .ends_with("song Collected 2/song.rizz")
+        );
+        assert_eq!(hash_file(&member)?, media.content_hash().as_str());
         Ok(())
     }
 
