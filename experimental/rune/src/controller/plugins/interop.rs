@@ -17,6 +17,11 @@ mod detector {
     include!("interop/detector.rs");
 }
 
+// Separate opt-in for a real auxiliary input; see docs/rune/installed-vst3.md.
+mod installed {
+    include!("interop/installed.rs");
+}
+
 const EPS: f64 = 1e-5;
 
 fn positions(text: &str) -> Result<[f64; 2]> {
@@ -31,11 +36,26 @@ fn positions(text: &str) -> Result<[f64; 2]> {
     Ok(values)
 }
 
+fn parameter_id(text: &str) -> Result<u32> {
+    let param = text
+        .parse::<u32>()
+        .context("Expected a decimal VST3 ParamID")?;
+    ensure!(param != u32::MAX, "Reserved VST3 parameter ID");
+    Ok(param)
+}
+
+fn parameter_probe() -> Result<(u32, [f64; 2])> {
+    let param =
+        parameter_id(&env::var("RIZZ_TEST_VST3_PARAM_ID").context("RIZZ_TEST_VST3_PARAM_ID")?)?;
+    let values = positions(&env::var("RIZZ_TEST_VST3_VALUES").context("RIZZ_TEST_VST3_VALUES")?)?;
+    Ok((param, values))
+}
+
 fn scan_effect() -> Result<(ScanCache, String)> {
     let module =
         PathBuf::from(env::var_os("RIZZ_TEST_VST3_EFFECT").context("RIZZ_TEST_VST3_EFFECT")?);
     ensure!(
-        module.is_absolute() && rizz_plugin::is_vst3_binary(&module),
+        module.is_absolute() && rizz_plugin::is_vst3_binary(&module) && module.is_file(),
         "Expected the absolute path of a native VST3 module file"
     );
     let class = env::var_os("RIZZ_TEST_VST3_CLASS_ID")
@@ -60,6 +80,10 @@ fn scan_effect() -> Result<(ScanCache, String)> {
     ensure!(
         effects.next().is_none(),
         "Ambiguous effect: set RIZZ_TEST_VST3_CLASS_ID"
+    );
+    ensure!(
+        !effect.id.starts_with("vst3:52495a5a4658545242555353"),
+        "The in-tree bus fixture is not an installed third-party effect"
     );
     eprintln!("VST3 effect: {} ({})", effect.name, effect.id);
     let id = effect.id.clone();
@@ -93,15 +117,15 @@ fn binding(doc: &Document, id: DeviceId, plugin: &str) -> Result<(Id, Blob)> {
     Ok((*instance, blob.clone()))
 }
 
-fn read(ctl: &Controller, instance: Id, param: u32) -> Result<f64> {
+fn read_control(ctl: &Controller, instance: Id, param: u32, allow_switch: bool) -> Result<f64> {
     let p = ctl
         .effect_params(instance)?
         .into_iter()
         .find(|p| p.info.id == param)
         .with_context(|| format!("Missing parameter {param} on {instance}"))?;
     ensure!(
-        p.is_editable() && !p.info.is_hidden && !p.info.is_stepped,
-        "Parameter {param} ({}) must be visible, writable and continuous",
+        p.is_editable() && !p.info.is_hidden && (allow_switch || !p.info.is_stepped),
+        "Parameter {param} ({}) must be visible, writable and of the requested kind",
         p.info.name
     );
     let value = p
@@ -110,6 +134,10 @@ fn read(ctl: &Controller, instance: Id, param: u32) -> Result<f64> {
         .context("No finite normalized parameter readback")?;
     eprintln!("{instance} · {param} ({}) = {value:.8}", p.info.name);
     Ok(value)
+}
+
+fn read(ctl: &Controller, instance: Id, param: u32) -> Result<f64> {
+    read_control(ctl, instance, param, false)
 }
 
 fn expect(ctl: &Controller, instance: Id, param: u32, expected: f64) -> Result<()> {
@@ -124,12 +152,7 @@ fn expect(ctl: &Controller, instance: Id, param: u32, expected: f64) -> Result<(
 #[test]
 #[ignore = "requires a trusted installed VST3 effect, explicit parameter ID and two safe values"]
 fn installed_vst3_two_instances_restore_independently() -> Result<()> {
-    let param = env::var("RIZZ_TEST_VST3_PARAM_ID")
-        .context("RIZZ_TEST_VST3_PARAM_ID")?
-        .parse::<u32>()
-        .context("Expected a decimal VST3 ParamID")?;
-    ensure!(param != u32::MAX, "Reserved VST3 parameter ID");
-    let [a, b] = positions(&env::var("RIZZ_TEST_VST3_VALUES").context("RIZZ_TEST_VST3_VALUES")?)?;
+    let (param, [a, b]) = parameter_probe()?;
     let (cache, plugin) = scan_effect()?;
     let path = env::temp_dir().join(format!("rune-interop-{}", Id::new()));
     fs::create_dir(&path)?;
