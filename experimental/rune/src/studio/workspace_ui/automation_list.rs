@@ -40,6 +40,10 @@ pub struct AutomationListUi {
     pub search_edit: rune::TextEdit,
     pub cursor: Option<usize>,
     pub gesture_seq: u64,
+    /// Last keyboard traversal direction (+1 down / -1 up), cleared by
+    /// search edits, clears and pointer selection — honest in-flight
+    /// state so compact layouts can show which way the cursor is moving.
+    pub last_dir: Option<i32>,
 }
 
 /// Bounded rendering: at most this many rows mount, however long the
@@ -90,6 +94,7 @@ pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) ->
             }
             let ui = s.automation_list_ui_mut();
             ui.cursor = None;
+            ui.last_dir = None;
             vec![]
         }
         AutomationListAction::ClearSearch { list } => {
@@ -99,6 +104,7 @@ pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) ->
             let ui = s.automation_list_ui_mut();
             ui.search_edit.replace_text("");
             ui.cursor = None;
+            ui.last_dir = None;
             vec![]
         }
         AutomationListAction::CursorKey { list, dir, revision } => {
@@ -117,6 +123,7 @@ pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) ->
                 Some(c) => (c as i32 + dir).clamp(0, n as i32 - 1) as usize,
             };
             ui.cursor = Some(next);
+            ui.last_dir = Some(dir.signum());
             vec![]
         }
         AutomationListAction::Confirm { list, revision } => {
@@ -157,6 +164,7 @@ pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) ->
             {
                 let ui = s.automation_list_ui_mut();
                 ui.cursor = Some(index);
+                ui.last_dir = None;
                 ui.gesture_seq += 1;
             }
             let id = s.automation_list_ui().gesture_seq;
@@ -171,7 +179,41 @@ pub fn dispatch_automation_list<S: AutomationListHost>(s: &mut S, action: Automa
     }
 }
 
-pub fn view<S: AutomationListHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &AutomationListModel) -> El {
+/// Compact layout contract: the host states how many rows fit its
+/// viewport height and the character budget its width affords — the
+/// navigator windows mounting around the cursor within those bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AutomationNavLayout {
+    /// Rows that fit the host viewport height.
+    pub visible_rows: usize,
+    /// Character budget for one row label at the host width.
+    pub label_budget: usize,
+}
+
+impl AutomationNavLayout {
+    /// 320pt-wide side pane: narrow labels, moderate height.
+    pub const PANE_320: Self = Self { visible_rows: 12, label_budget: 48 };
+    /// 220pt-high shelf: very few rows, narrow labels.
+    pub const SHELF_220: Self = Self { visible_rows: 5, label_budget: 48 };
+}
+
+/// Windowed mounting: which rows mount, keeping the cursor always inside
+/// the window (reveal exact item). Returns `(start, len)`; rows outside
+/// are reported by honest counts, never phantom-mounted.
+pub fn rows_window(count: usize, cursor: Option<usize>, budget: usize) -> (usize, usize) {
+    let budget = budget.max(1);
+    if count <= budget {
+        return (0, count);
+    }
+    let Some(c) = cursor else { return (0, budget) };
+    let c = c.min(count - 1);
+    // Keep cursor centered where possible, clamped to both ends.
+    let half = budget / 2;
+    let start = c.saturating_sub(half).min(count - budget);
+    (start, budget)
+}
+
+pub fn view<S: AutomationListHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &AutomationListModel, layout: AutomationNavLayout) -> El {
     let key = format!("wui-al-{}", model.key);
     let query = s.automation_list_ui().search_edit.text.clone();
     let cursor = s.automation_list_ui().cursor;
@@ -230,11 +272,26 @@ pub fn view<S: AutomationListHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
         );
     }
 
-    // Bounded: at most MAX_ROWS mount; the remainder is an honest count.
-    let bounded: Vec<_> = rows.iter().take(MAX_ROWS).collect();
-    let overflow = rows.len().saturating_sub(MAX_ROWS);
+    // Bounded: at most MAX_ROWS mount, windowed around the cursor within
+    // the host's visible-row budget — the cursor row always mounts.
+    let hard: Vec<_> = rows.iter().take(MAX_ROWS).collect();
+    let hard_overflow = rows.len().saturating_sub(MAX_ROWS);
+    let (wstart, wlen) = rows_window(hard.len(), cursor, layout.visible_rows);
+    let bounded: Vec<_> = hard.iter().skip(wstart).take(wlen).enumerate().map(|(wi, l)| (wi + wstart, *l)).collect();
+    let above = wstart;
+    let below = hard.len().saturating_sub(wstart + wlen);
+    let last_dir = s.automation_list_ui().last_dir;
 
-    for (i, lane) in bounded.iter().enumerate() {
+    if above > 0 {
+        panel = panel.child(
+            text(format!("{above} more above"))
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-above")),
+        );
+    }
+
+    for (i, lane) in bounded.iter() {
         let device = lane.device.as_deref().map(|d| format!(" · {d}")).unwrap_or_default();
         let caps = format!(
             "{}{}{}",
@@ -246,9 +303,19 @@ pub fn view<S: AutomationListHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
             .map(|(a, b)| format!(" · sel {a:.2}–{b:.2}"))
             .unwrap_or_default();
         let empty = if lane.has_data { "" } else { " · empty" };
-        let mut label = format!("{}{device} · {} — {caps}{range}{empty}", lane.track, lane.parameter);
-        if cursor == Some(i) {
-            label = format!("› {label}");
+        // Exactness contract: capability/range suffix is musical truth and
+        // is never truncated — only the track/device/parameter head elides.
+        let tail = format!(" — {caps}{range}{empty}");
+        let head = format!("{}{device} · {}", lane.track, lane.parameter);
+        let head_budget = layout.label_budget.saturating_sub(tail.chars().count()).max(8);
+        let mut label = format!("{}{tail}", super::label_fit::fit(&head, head_budget));
+        if cursor == Some(*i) {
+            let dir = match last_dir {
+                Some(d) if d < 0 => " ↑",
+                Some(_) => " ↓",
+                None => "",
+            };
+            label = format!("› {label}{dir}");
         }
         let lane_id = lane.lane_id.clone();
         let alkey_row = model.key.clone();
@@ -277,9 +344,17 @@ pub fn view<S: AutomationListHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
                 }),
         );
     }
-    if overflow > 0 {
+    if below > 0 {
         panel = panel.child(
-            text(format!("{overflow} more lanes not shown — narrow the search"))
+            text(format!("{below} more below — narrow the search or keep moving"))
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-below")),
+        );
+    }
+    if hard_overflow > 0 {
+        panel = panel.child(
+            text(format!("{hard_overflow} more lanes not shown — narrow the search"))
                 .font(CAPTION)
                 .color(t.secondary)
                 .key(format!("{key}-overflow")),

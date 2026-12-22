@@ -3900,11 +3900,17 @@ fn uiw29b_bounded_rows_honest_overflow() {
     let row_count = rt.elements().iter()
         .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-al-al-row-")))
         .count();
-    assert_eq!(row_count, MAX_ROWS, "exactly MAX_ROWS mount: {row_count}");
+    // UIW40: rows mount windowed within the host visible-row budget
+    // (PANE_320 = 12); hard cap MAX_ROWS still bounds the filtered set.
+    let budget = crate::workspace_ui::automation_list::AutomationNavLayout::PANE_320.visible_rows;
+    assert_eq!(row_count, budget.min(MAX_ROWS), "windowed rows mount: {row_count}");
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
-    // 3 fixture lanes + 97 added = 100 total; overflow is exact.
-    let expected = format!("{} more lanes not shown — narrow the search", 100 - MAX_ROWS);
-    assert!(labels.iter().any(|l| l == &expected), "honest overflow count: {:?}", labels.iter().filter(|l| l.contains("not shown")).collect::<Vec<_>>());
+    // 3 fixture lanes + 97 added = 100 total; below count is exact within
+    // the hard cap, and the hard overflow beyond MAX_ROWS is honest too.
+    let below = format!("{} more below — narrow the search or keep moving", MAX_ROWS - budget);
+    assert!(labels.iter().any(|l| l == &below), "honest below count: {:?}", labels.iter().filter(|l| l.contains("more below")).collect::<Vec<_>>());
+    let hard = format!("{} more lanes not shown — narrow the search", 100 - MAX_ROWS);
+    assert!(labels.iter().any(|l| l == &hard), "honest hard overflow: {:?}", labels.iter().filter(|l| l.contains("not shown")).collect::<Vec<_>>());
 }
 
 // ---------------------------------------------------------------------
@@ -4958,4 +4964,112 @@ fn uiw39_error_slot_and_cancel_focus_recovery() {
     // Focus recovery: the group root is focusable and the harness doesn't
     // panic — the focus target exists.
     assert!(rt.find("wui-prog-prog").is_some(), "focus recovery target mounted");
+}
+
+// ---------------------------------------------------------------------
+// UIW40: automation navigator compact pane/shelf layouts.
+
+#[test]
+fn uiw40_rows_window_math_exact() {
+    use crate::workspace_ui::automation_list::rows_window;
+    // Small list: everything mounts.
+    assert_eq!(rows_window(3, None, 5), (0, 3));
+    // No cursor: top of list.
+    assert_eq!(rows_window(20, None, 5), (0, 5));
+    // Cursor deep in list: window contains it.
+    for c in 0..20usize {
+        let (start, len) = rows_window(20, Some(c), 5);
+        assert!(c >= start && c < start + len, "cursor {c} inside window ({start},{len})");
+        assert_eq!(len, 5, "full window when list exceeds budget");
+    }
+    // End clamped.
+    let (start, len) = rows_window(20, Some(19), 5);
+    assert_eq!((start, len), (15, 5), "tail-clamped");
+}
+
+#[test]
+fn uiw40_shelf_windowed_reveal_exact_item() {
+    let mut rt = tall_runtime(1.0);
+    // Host docked the navigator into a 220pt shelf with 20 lanes.
+    rt.update(|s, _tx| {
+        s.automation_layout = crate::workspace_ui::automation_list::AutomationNavLayout::SHELF_220;
+        s.automation_lists[0].lanes = (0..20).map(|i| crate::workspace_ui::automation_list::AutomationLane {
+            lane_id: format!("sl{i}"),
+            track: format!("Shelf track {i}"),
+            device: None,
+            parameter: if i % 2 == 0 { "cutoff".into() } else { "resonance".into() },
+            writable: true, readable: true, bypassable: true, bypassed: false,
+            has_data: i % 3 != 0, selected_range: None,
+        }).collect();
+        s.automation_lists[0].revision += 1;
+    });
+    rt.frame(0.016);
+    // Budget 5: only windowed rows mount, honest counts.
+    assert!(rt.find("wui-al-al-row-sl0").is_some(), "first row mounted");
+    assert!(rt.find("wui-al-al-row-sl6").is_none(), "outside window unmounted");
+    assert!(rt.find("wui-al-al-below").is_some(), "honest below count");
+    // Navigate deep: cursor row always mounts — reveal exact item.
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    for _ in 0..12 {
+        key(&mut rt, Key::Down);
+    }
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor, Some(11), "cursor deep — first press selects row 0");
+    assert!(rt.find("wui-al-al-row-sl11").is_some(), "cursor row mounted after deep navigation");
+    assert!(rt.find("wui-al-al-row-sl0").is_none(), "top row scrolled out");
+    assert!(rt.find("wui-al-al-above").is_some(), "honest above count");
+    // Counts exact: window 5 + above + below = 20.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    let above_txt = labels.iter().find(|l| l.ends_with("more above")).expect("above label");
+    let below_txt = labels.iter().find(|l| l.contains("more below")).expect("below label");
+    let a: usize = above_txt.split(' ').next().unwrap().parse().unwrap();
+    let b: usize = below_txt.split(' ').next().unwrap().parse().unwrap();
+    assert_eq!(a + 5 + b, 20, "window honesty exact: {a}+5+{b}");
+}
+
+#[test]
+fn uiw40_direction_indicator_and_escape() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.automation_layout = crate::workspace_ui::automation_list::AutomationNavLayout::SHELF_220;
+    });
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    let cursor_row = labels.iter().find(|l| l.starts_with('›')).expect("cursor row");
+    assert!(cursor_row.ends_with('↓'), "moving down shows ↓: {cursor_row:?}");
+    key(&mut rt, Key::Up);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    let cursor_row = labels.iter().find(|l| l.starts_with('›')).expect("cursor row");
+    assert!(cursor_row.ends_with('↑'), "reversing shows ↑: {cursor_row:?}");
+    // Typing clears direction (search edit resets traversal state).
+    type_text(&mut rt, "cut");
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(!labels.iter().any(|l| l.starts_with('›') && (l.ends_with('↓') || l.ends_with('↑'))), "direction cleared on search edit");
+    // Escape clears search entirely.
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.search_edit.text, "", "escape cleared search");
+    assert!(rt.find("wui-al-al-row-l1").is_some(), "full list restored");
+}
+
+#[test]
+fn uiw40_compact_label_budget_honest() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.automation_layout = crate::workspace_ui::automation_list::AutomationNavLayout::SHELF_220;
+        s.automation_lists[0].lanes[0].track = "A very long track name that would overflow narrow panes".into();
+        s.automation_lists[0].revision += 1;
+    });
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    let row = labels.iter().find(|l| l.contains("A very long track")).expect("row present");
+    assert!(row.chars().count() <= 50, "bounded at shelf budget: {row:?}");
+    assert!(row.contains('…'), "honest truncation ellipsis: {row:?}");
 }
