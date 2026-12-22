@@ -546,12 +546,21 @@ fn upstream_level_zero_idle_cleanup_is_documented_and_adapter_mitigated() {
     let mut direct = PluckedString::new(48_000.0, manifold_pack_synth::plucked_string::DEFAULTS);
     assert!(direct.set_parameter(7, 0.0));
     direct.pluck(0.95);
+    let mut control = PluckedString::new(48_000.0, manifold_pack_synth::plucked_string::DEFAULTS);
+    control.pluck(0.95);
     let mut left = vec![0.0f32; 8192];
     let mut right = vec![0.0f32; 8192];
+    let mut control_left = vec![0.0f32; 8192];
+    let mut control_right = vec![0.0f32; 8192];
     for _ in 0..3 {
         direct.process_planar(None, None, [&mut left, &mut right]);
+        control.process_planar(None, None, [&mut control_left, &mut control_right]);
         assert_eq!(peak(&left), 0.0);
     }
+    assert!(
+        peak(&control_left) > 0.001,
+        "positive control decayed unexpectedly fast"
+    );
     assert!(direct.set_parameter(7, 1.0));
     direct.process_planar(None, None, [&mut left, &mut right]);
     assert_eq!(
