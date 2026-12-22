@@ -7601,3 +7601,63 @@ fn uiw94_compare_controls_render_and_activate_mounted() {
     rt.frame(0.016);
     assert!(rt.state.log[before..].iter().any(|l| l.contains("BeginCompare")), "mounted press begins compare: {:?}", &rt.state.log[before..]);
 }
+
+#[test]
+fn uiw97_exact_entry_mounted_draft_submit_cancel() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Control renders with current truth.
+    assert!(rt.find("wui-ee-ee-begin").is_some(), "begin control mounted");
+    // Press begin — session opens, draft seeds.
+    let (bx, by) = rt.find("wui-ee-ee-begin").unwrap();
+    rt.pointer_move(bx, by); rt.pointer_down(bx, by); rt.frame(0.016); rt.pointer_up(bx, by);
+    rt.frame(0.016);
+    assert!(rt.state.exact_entry_uis.get("ee").map(|u| u.active).unwrap_or(false), "session active");
+    assert_eq!(rt.state.exact_entry_uis["ee"].draft.text, "1.500 kHz", "draft seeded exact");
+    // Submit button fires through the real mounted path.
+    rt.settle_all();
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    if let Some((sx, sy)) = rt.find("wui-ee-ee-submit") {
+        rt.pointer_move(sx, sy); rt.pointer_down(sx, sy); rt.frame(0.016); rt.pointer_up(sx, sy);
+        rt.frame(0.016);
+    } else {
+        panic!("submit control not mounted while active");
+    }
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("SubmitText") && l.contains("1.500 kHz")), "mounted submit: {:?}", &rt.state.log[before..]);
+    // Cancel restores byte-exact and closes.
+    rt.frame(0.016);
+    if let Some((cx2, cy2)) = rt.find("wui-ee-ee-cancel") {
+        rt.pointer_move(cx2, cy2); rt.pointer_down(cx2, cy2); rt.frame(0.016); rt.pointer_up(cx2, cy2);
+        rt.frame(0.016);
+    }
+    assert!(!rt.state.exact_entry_uis.get("ee").map(|u| u.active).unwrap_or(false), "cancel closed");
+    assert_eq!(rt.state.exact_entry_uis["ee"].draft.text, "1.500 kHz", "byte-exact restore");
+}
+
+#[test]
+fn uiw98_second_session_invalidates_delayed_first_submit() {
+    use crate::workspace_ui::exact_entry::{dispatch_exact_entry, reduce as ee_reduce2, ExactEntryAction};
+    let mut h = EeHost {
+        model: crate::workspace_ui::exact_entry::ExactEntryModel {
+            key: "ee".into(), label: "cutoff".into(),
+            current_text: "1.500 kHz".into(), parse_error: None, revision: 1,
+        },
+        ui: crate::workspace_ui::exact_entry::ExactEntryUi::default(),
+        log: vec![],
+    };
+    // First session at revision 1 — generation token 1.
+    ee_reduce2(&mut h, ExactEntryAction::Begin { entry: "ee".into(), revision: 1 });
+    assert_eq!(h.ui.session_seq, 1);
+    let first_gen = h.ui.session_seq;
+    // Second session opened on the SAME model revision — no host write in between.
+    ee_reduce2(&mut h, ExactEntryAction::Begin { entry: "ee".into(), revision: 1 });
+    assert_eq!(h.ui.session_seq, 2, "second session increments");
+    // Delayed first submit must reject even though revision never moved.
+    let before = h.log.len();
+    ee_reduce2(&mut h, ExactEntryAction::Submit { entry: "ee".into(), generation: first_gen });
+    assert_eq!(h.log.len(), before, "delayed first submit rejected despite same revision");
+    // Second session's own submit passes.
+    dispatch_exact_entry(&mut h, ExactEntryAction::Submit { entry: "ee".into(), generation: 2 });
+    assert!(h.log.iter().any(|l| l.contains("SubmitText")), "second session submits");
+}

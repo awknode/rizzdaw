@@ -7,6 +7,8 @@
 //! byte-exact, because the draft buffer is permanent interaction state the
 //! host never writes through.
 
+use crate::design::{CAPTION, Tokens};
+use rune::{Cx, El};
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactEntryModel {
     pub key: String,
@@ -27,10 +29,12 @@ pub struct ExactEntryUi {
     pub draft: rune::TextEdit,
     /// Whether the entry overlay is active.
     pub active: bool,
-    /// Generation captured when the current entry session began — submit
-    /// and cancel validate against it, so a session predating a replacement
-    /// can neither write nor clear newer state.
-    pub session_generation: u64,
+    /// Monotonic session counter — increments on EVERY Begin, so a second
+    /// session opened on the same model revision invalidates the first
+    /// session's delayed submit (UIW97/98).
+    pub session_seq: u64,
+    /// Model revision captured when the current session began.
+    pub begin_revision: u64,
     pub gesture_seq: u64,
 }
 
@@ -74,16 +78,19 @@ pub fn reduce<S: ExactEntryHost>(s: &mut S, action: ExactEntryAction) -> Vec<Exa
             let Some(ui) = s.exact_entry_ui_mut(&entry) else { return vec![] };
             ui.draft.replace_text(&seed);
             ui.active = true;
-            ui.session_generation = session_rev;
+            ui.session_seq += 1;
+            ui.begin_revision = session_rev;
             vec![]
         }
         ExactEntryAction::Submit { entry, generation } => {
             let valid = {
                 let Some(model) = s.exact_entry_model(&entry) else { return vec![] };
                 let Some(ui) = s.exact_entry_ui(&entry) else { return vec![] };
-                // Generation-safe: a session predating a replacement writes
-                // nothing — the host's replacement moved the revision.
-                ui.active && ui.session_generation == generation && model.revision == generation
+                // Generation-safe: the generation token is the session
+                // counter captured at render — a second session on the same
+                // revision invalidates the first's delayed submit; a model
+                // replacement invalidates both via begin_revision.
+                ui.active && ui.session_seq == generation && model.revision == ui.begin_revision
             };
             if !valid {
                 return vec![];
@@ -102,7 +109,7 @@ pub fn reduce<S: ExactEntryHost>(s: &mut S, action: ExactEntryAction) -> Vec<Exa
             let valid = {
                 let Some(model) = s.exact_entry_model(&entry) else { return vec![] };
                 let Some(ui) = s.exact_entry_ui(&entry) else { return vec![] };
-                ui.active && ui.session_generation == generation && model.revision == generation
+                ui.active && ui.session_seq == generation && model.revision == ui.begin_revision
             };
             if !valid {
                 return vec![];
@@ -123,4 +130,92 @@ pub fn dispatch_exact_entry<S: ExactEntryHost>(s: &mut S, action: ExactEntryActi
     for intent in reduce(s, action) {
         s.emit_exact_entry(intent);
     }
+}
+
+/// Real mounted exact-entry control (UIW97/98): draft editing bound to the
+/// permanent buffer, host validation error rendered exactly, submit/cancel
+/// wired through real input. Enter submits, Escape cancels.
+pub fn view<S: ExactEntryHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &ExactEntryModel) -> El {
+    use rune::*;
+    let _ = s;
+    let key = format!("wui-ee-{}", model.key);
+    let keyc = model.key.clone();
+    let keyc2 = model.key.clone();
+    let keyc3 = model.key.clone();
+    let keyc4 = model.key.clone();
+    let keyc5 = model.key.clone();
+    // The generation token is the session counter — captured at render.
+    let gen_token = s.exact_entry_ui(&model.key).map(|u| u.session_seq).unwrap_or(0);
+    let active = s.exact_entry_ui(&model.key).map(|u| u.active).unwrap_or(false);
+    let mut face = col()
+        .key(key.clone())
+        .role("group")
+        .label(format!("exact entry — {}", model.label));
+    // Current truth display.
+    face = face.child(text(format!("{}: {}", model.label, model.current_text)).key(format!("{key}-current")));
+    if active {
+        // Draft editing — real text_input widget on the permanent buffer.
+        let input = text_input(&s.exact_entry_ui(&model.key).map(|u| u.draft.clone()).unwrap_or_default(), CAPTION)
+            .key(format!("{key}-draft"))
+            .label(format!("{} draft", model.label))
+            .on_edit(move |s: &mut S| &mut s.exact_entry_ui_mut(&keyc5).expect("mounted entry").draft)
+            .on_key_preview(move |s: &mut S, ev, _tx| {
+                if ev.key == Key::Enter {
+                    dispatch_exact_entry(s, ExactEntryAction::Submit { entry: keyc.clone(), generation: gen_token });
+                    true
+                } else if ev.key == Key::Escape {
+                    dispatch_exact_entry(s, ExactEntryAction::Cancel { entry: keyc.clone(), generation: gen_token });
+                    true
+                } else {
+                    false
+                }
+            });
+        face = face.child(input);
+    }
+    // Host validation error — exact, rendered in place.
+    if let Some(err) = &model.parse_error {
+        face = face.child(text(format!("invalid: {err}")).key(format!("{key}-error")));
+    }
+    // Submit control.
+    let mut submit = col()
+        .key(format!("{key}-submit"))
+        .role("button")
+        .focusable(active)
+        .label("submit exact value")
+        .child(text("Submit"));
+    if active {
+        submit = submit.on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+            dispatch_exact_entry(s, ExactEntryAction::Submit { entry: keyc2.clone(), generation: gen_token });
+        });
+    }
+    face = face.child(submit);
+    // Cancel control.
+    let mut cancel = col()
+        .key(format!("{key}-cancel"))
+        .role("button")
+        .focusable(active)
+        .label("cancel exact entry")
+        .child(text("Cancel"));
+    if active {
+        cancel = cancel.on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+            dispatch_exact_entry(s, ExactEntryAction::Cancel { entry: keyc3.clone(), generation: gen_token });
+        });
+    }
+    face = face.child(cancel);
+    // Begin control — opens the entry session.
+    let revision = model.revision;
+    let begin = col()
+        .key(format!("{key}-begin"))
+        .role("button")
+        .focusable(true)
+        .label("begin exact entry")
+        .child(text("Edit exactly"))
+        .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+            if s.exact_entry_model(&keyc4).is_none() {
+                return;
+            }
+            dispatch_exact_entry(s, ExactEntryAction::Begin { entry: keyc4.clone(), revision });
+        });
+    let _ = t;
+    face.child(begin)
 }

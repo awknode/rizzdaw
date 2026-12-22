@@ -43,6 +43,8 @@ use workspace_ui::progress_list::{JobState, ProgressJob, ProgressListHost, Progr
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
+    pub exact_entries: Vec<workspace_ui::exact_entry::ExactEntryModel>,
+    pub exact_entry_uis: std::collections::HashMap<String, workspace_ui::exact_entry::ExactEntryUi>,
     pub compares: Vec<workspace_ui::compare::CompareModel>,
     pub compare_ui: workspace_ui::compare::CompareUi,
     pub param_lists: Vec<workspace_ui::param_list::ParamListModel>,
@@ -357,6 +359,11 @@ impl Default for Preview {
                 key: "cmp".into(), unavailable_reason: None, active: false, revision: 1,
             }],
             compare_ui: workspace_ui::compare::CompareUi::default(),
+            exact_entries: vec![workspace_ui::exact_entry::ExactEntryModel {
+                key: "ee".into(), label: "cutoff".into(), current_text: "1.500 kHz".into(),
+                parse_error: None, revision: 1,
+            }],
+            exact_entry_uis: std::collections::HashMap::new(),
             arp_lane_ui: ArpLaneUi::default(),
             arp_lanes: vec![ArpLaneModel {
                 key: "arp".to_owned(),
@@ -699,6 +706,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root = root.child(workspace_ui::compare::view::<Preview>(s, _cx, t, &s.compares[0]));
+    root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[0]));
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
 
@@ -1311,3 +1319,21 @@ impl workspace_ui::compare::CompareHost for Preview {
         self.log.push(format!("{intent:?}"));
     }
 }
+
+
+impl workspace_ui::exact_entry::ExactEntryHost for Preview {
+    fn exact_entry_ui(&self, key: &str) -> Option<&workspace_ui::exact_entry::ExactEntryUi> {
+        self.exact_entry_uis.get(key)
+    }
+    fn exact_entry_ui_mut(&mut self, key: &str) -> Option<&mut workspace_ui::exact_entry::ExactEntryUi> {
+        if key == "ee" { Some(self.exact_entry_uis.entry(key.to_owned()).or_default()) } else { None }
+    }
+    fn exact_entry_model(&self, key: &str) -> Option<&workspace_ui::exact_entry::ExactEntryModel> {
+        self.exact_entries.iter().find(|m| m.key == key)
+    }
+    fn emit_exact_entry(&mut self, intent: workspace_ui::exact_entry::ExactEntryIntent) {
+        self.log.push(format!("{intent:?}"));
+    }
+}
+
+
