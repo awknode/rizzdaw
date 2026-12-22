@@ -1,0 +1,180 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-int\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "bc91a596fcae7d73097c179aaf1eae17208960eb7094c7ff266ed9864c4b72e2",
+    "studio_bytes": 67155456,
+    "pipe": "manwi08-64156",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\wi08",
+    "declared_backend": "Realtek endpoint, Stereo Mix capture",
+    "timestamp": "2026-12-22T03:13:30-0500"
+  },
+  "card": "WI08",
+  "steps": [
+    {
+      "step": "project-open",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "route-realtek",
+      "ok": true,
+      "detail": "['System default, current output request', 'Speakers (Realtek(R) Audio)', 'ASUS VP28U (NVIDIA High Definition Audio)']"
+    },
+    {
+      "step": "forge-track",
+      "ok": true,
+      "detail": "['Forge \u00b7 4 bars \u00b7 play A W S E D F T G Y H U J K \u00b7 Browser for presets']"
+    },
+    {
+      "step": "forge-baseline-quiet",
+      "ok": true,
+      "detail": "rms 0.00004"
+    },
+    {
+      "step": "forge-note-sounds",
+      "ok": true,
+      "detail": "rms 0.00095 vs floor 0.00004"
+    },
+    {
+      "step": "forge-release-settles",
+      "ok": true,
+      "detail": "settle t=3.70"
+    },
+    {
+      "step": "forge-chord-louder",
+      "ok": true,
+      "detail": "rms 0.00132 vs 0.00095"
+    },
+    {
+      "step": "forge-focus-loss-cancels",
+      "ok": true,
+      "detail": "note 0.00091, settled 12.12 after loss 11.90"
+    },
+    {
+      "step": "forge-refocus-no-stuck",
+      "ok": true,
+      "detail": "rms 0.00003"
+    },
+    {
+      "step": "forge-rearm-note-sounds",
+      "ok": true,
+      "detail": "rms 0.00090"
+    },
+    {
+      "step": "forge-panic-cancels-held",
+      "ok": true,
+      "detail": "settle 25.48 after stop 25.47"
+    },
+    {
+      "step": "forge-post-panic-quiet",
+      "ok": true,
+      "detail": "rms 0.00003"
+    },
+    {
+      "step": "plucked-string-track",
+      "ok": true,
+      "detail": "['03    Plucked String', 'Notes']"
+    },
+    {
+      "step": "native-baseline-quiet",
+      "ok": true,
+      "detail": "rms 0.00003"
+    },
+    {
+      "step": "native-note-sounds",
+      "ok": true,
+      "detail": "rms 0.00070 vs floor 0.00003"
+    },
+    {
+      "step": "native-release-settles",
+      "ok": true,
+      "detail": "settle t=3.32"
+    },
+    {
+      "step": "native-chord-polyphonic",
+      "ok": true,
+      "detail": "attack transients ['6.000s@0.00338', '6.080s@0.00310'] (expect 2 at ~80ms spacing)"
+    },
+    {
+      "step": "native-focus-loss-cancels",
+      "ok": true,
+      "detail": "note 0.00080, settled 11.86 after loss 11.85"
+    },
+    {
+      "step": "native-refocus-no-stuck",
+      "ok": true,
+      "detail": "rms 0.00003"
+    },
+    {
+      "step": "native-rearm-note-sounds",
+      "ok": true,
+      "detail": "rms 0.00063"
+    },
+    {
+      "step": "native-panic-cancels-held",
+      "ok": true,
+      "detail": "settle 25.40 after stop 25.40"
+    },
+    {
+      "step": "native-post-panic-quiet",
+      "ok": true,
+      "detail": "rms 0.00003"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": [
+    "physical listening: output was routed to real Realtek endpoint; loopback capture is the objective record. Owner listening optional."
+  ],
+  "injection_forge": {
+    "a-down": 1.51,
+    "a-up": 3.32,
+    "chord-down": 6.0,
+    "chord-up": 7.98,
+    "s-down": 10.49,
+    "focus-lost": 11.9,
+    "s-up-lost": 13.3,
+    "focus-regained": 13.81,
+    "f-rearm": 15.55,
+    "f-down": 23.56,
+    "stop-tapped": 25.47,
+    "f-up-late": 27.48
+  },
+  "measures_forge": {
+    "baseline": 4e-05,
+    "note_a": 0.00095,
+    "chord": 0.00132,
+    "note_s": 0.00091,
+    "a_settle": 3.7,
+    "focus_settle": 12.12,
+    "refocus_floor": 3e-05,
+    "note_f": 0.0009,
+    "panic_settle": 25.48,
+    "post_panic": 3e-05
+  },
+  "injection_native": {
+    "a-down": 1.5,
+    "a-up": 3.31,
+    "chord-down": 5.98,
+    "chord-up": 7.95,
+    "s-down": 10.45,
+    "focus-lost": 11.85,
+    "s-up-lost": 13.26,
+    "focus-regained": 13.76,
+    "f-rearm": 15.49,
+    "f-down": 23.49,
+    "stop-tapped": 25.4,
+    "f-up-late": 27.4
+  },
+  "measures_native": {
+    "baseline": 3e-05,
+    "note_a": 0.0007,
+    "chord": 0.00054,
+    "note_s": 0.0008,
+    "a_settle": 3.32,
+    "focus_settle": 11.86,
+    "refocus_floor": 3e-05,
+    "note_f": 0.00063,
+    "panic_settle": 25.4,
+    "post_panic": 3e-05
+  }
+}

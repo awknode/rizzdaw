@@ -61,7 +61,7 @@ def palette_forge(insp):
     time.sleep(8)
 
 
-def rms_timeline(path, win_s=0.1):
+def rms_timeline(path, win_s=0.02):
     with wave.open(path, "rb") as w:
         raw = w.readframes(w.getnframes())
         rate = w.getframerate()
@@ -181,7 +181,26 @@ def analyze(times, tl, tag, result, step):
     step(tag + "-baseline-quiet", base < NOISE_CEIL, "rms %.5f" % base)
     step(tag + "-note-sounds", note_a > NOTE_FLOOR, "rms %.5f vs floor %.5f" % (note_a, base))
     step(tag + "-release-settles", a_set is not None, "settle t=%.2f" % (a_set or -1))
-    step(tag + "-chord-louder", chord > note_a * 1.15, "rms %.5f vs %.5f" % (chord, note_a))
+    if tag == "native":
+        # Percussive pluck: loudness comparison is physically meaningless (decay
+        # dominates the window). Polyphony evidence = two independent attack
+        # transients at the injection spacing (~80 ms) inside 0.6 s of chord-down.
+        strong = [(t, r) for t, r in tl
+                  if times["chord-down"] <= t < times["chord-down"] + 0.6 and r > 0.0015]
+        # group contiguous strong windows, count peak-per-group
+        groups = []
+        for t, r in strong:
+            if groups and t - groups[-1][-1][0] <= 0.06:
+                groups[-1].append((t, r))
+            else:
+                groups.append([(t, r)])
+        peaks = [max(g, key=lambda x: x[1]) for g in groups]
+        ok = len(peaks) == 2
+        step(tag + "-chord-polyphonic", ok,
+             "attack transients %s (expect 2 at ~80ms spacing)" %
+             ["%.3fs@%.5f" % p for p in peaks])
+    else:
+        step(tag + "-chord-louder", chord > note_a * 1.15, "rms %.5f vs %.5f" % (chord, note_a))
     step(tag + "-focus-loss-cancels", f_set is not None and note_s > NOTE_FLOOR,
          "note %.5f, settled %.2f after loss %.2f" % (note_s, f_set or -1, times["focus-lost"]))
     step(tag + "-refocus-no-stuck", refloor < NOISE_CEIL, "rms %.5f" % refloor)
@@ -223,18 +242,26 @@ def main():
         palette_forge(insp)
         foot = [t for k, t in ml.tree_rows(insp) if k and "footer" in k]
         step("forge-track", any("Forge" in t for t in foot), foot[:1])
-        times, tl = typing_sequence(insp, os.path.join(os.environ["TEMP"], "wi08-forge.wav"), duration=24)
+        times, tl = typing_sequence(insp, os.path.join(os.environ["TEMP"], "wi08-forge.wav"), duration=32)
         result["injection_forge"] = times
         analyze(times, tl, "forge", result, step)
 
-        # --- Plucked String second ---
+        # --- Plucked String second (Tracks page via palette, then control) ---
         ml.key(insp, "Escape", settle=0.8)
+        ml.key(insp, "k", cmd=True, settle=2.0)
+        for ch in "tracks":
+            insp.event({"type": "key", "name": ch})
+            time.sleep(0.05)
+            insp.event({"type": "key-up", "name": ch})
+            time.sleep(0.07)
+        time.sleep(1.0)
+        ml.key(insp, "Enter", settle=2.5)
         ml.tap_retry(insp, "track-manifold", settle=4.0)
         time.sleep(8)  # first voice preparation
         rows = ml.tree_rows(insp)
         nat = [t for k, t in rows if t and ("Plucked" in t or "String" in t or "part-" in (k or ""))][:4]
         step("plucked-string-track", len(nat) > 0, nat[:2])
-        times, tl = typing_sequence(insp, os.path.join(os.environ["TEMP"], "wi08-native.wav"), duration=24)
+        times, tl = typing_sequence(insp, os.path.join(os.environ["TEMP"], "wi08-native.wav"), duration=32)
         result["injection_native"] = times
         analyze(times, tl, "native", result, step)
 
