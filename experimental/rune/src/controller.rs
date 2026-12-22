@@ -18,6 +18,7 @@ pub mod export;
 pub mod forge;
 mod freeze;
 mod fx;
+pub(crate) mod generated;
 pub use fx::MasterCeiling;
 pub mod ideas;
 mod ingest;
