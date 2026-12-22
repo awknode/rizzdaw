@@ -252,6 +252,11 @@ pub trait GridHost {
     /// The host records (or forwards) exactly one batch per gesture. The
     /// grid never writes anywhere else.
     fn record_batch(&mut self, batch: Batch);
+    /// Whether the host is unconnected fixture content. Connected hosts
+    /// override to false so disclosure never lies about data provenance.
+    fn grid_development_fixture(&self) -> bool {
+        true
+    }
 }
 
 /// One grid's interactive view: points as exact tick/value positions on a
@@ -309,9 +314,17 @@ pub fn grid_view<S: GridHost + 'static>(
         .label(format!("{param} automation points — development fixture"))
         .gap(S1)
         .child(
-            text(format!("{param} range grid — DEVELOPMENT FIXTURE, no host writes"))
-                .font(CAPTION)
-                .color(t.warning),
+            text(if s.grid_development_fixture() {
+                format!("{param} range grid — DEVELOPMENT FIXTURE, no host writes")
+            } else {
+                format!("{param} range grid")
+            })
+            .font(CAPTION)
+            .color(if s.grid_development_fixture() {
+                t.warning
+            } else {
+                t.secondary
+            }),
         )
         .child(
             canvas(shape.view_box(width, height))
