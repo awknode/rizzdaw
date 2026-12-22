@@ -6055,16 +6055,24 @@ mod tests {
         rt.frame(0.016);
         assert!(read(&rt.state).is_empty());
         assert_eq!(rt.state.mix.sends.ui.gesture_seq, 4);
-        assert!(rt.state.song.ctl.undo()?);
+        let row = format!("wui-send-{source}-row-{destination}");
+        assert!(rt.find(&row).is_none());
+        // Direct controller mutation bypasses the host event that requests a
+        // redraw. Feed the history change through a Rune update transaction.
+        rt.update(|s, tx| {
+            assert!(s.song.ctl.undo().unwrap());
+            tx.instant();
+        });
         rt.frame(0.016);
         assert_eq!(read(&rt.state), [expected]);
-        assert!(
-            rt.find(&format!("wui-send-{source}-row-{destination}"))
-                .is_some()
-        );
-        assert!(rt.state.song.ctl.redo()?);
+        assert!(rt.find(&row).is_some());
+        rt.update(|s, tx| {
+            assert!(s.song.ctl.redo().unwrap());
+            tx.instant();
+        });
         rt.frame(0.016);
         assert!(read(&rt.state).is_empty());
+        assert!(rt.find(&row).is_none());
         assert!(rt.state.song.ctl.undo()?);
         let path =
             std::env::temp_dir().join(format!("mixer-sends-{}.rizz", rizz_core::ProjectId::new()));
