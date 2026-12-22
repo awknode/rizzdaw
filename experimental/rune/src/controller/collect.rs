@@ -78,6 +78,20 @@ fn plain_directory(path: &Path) -> Result<bool> {
     Ok(meta.is_dir() && canonical_path(path)? == path)
 }
 
+fn independent_file(path: &Path) -> Result<bool> {
+    let meta = fs::symlink_metadata(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // A hard link to the input passes a hash comparison but editing the
+        // input later would also edit the supposedly independent copy.
+        if meta.nlink() != 1 {
+            return Ok(false);
+        }
+    }
+    Ok(generated::regular(&meta))
+}
+
 // The staged pathname may have been replaced during verification. Only link
 // or clean up the regular file whose bytes we actually decoded.
 struct Stage {
@@ -132,15 +146,19 @@ impl Stage {
                 Path::new(relative).is_relative()
                     && path.parent() == Some(media_dir.as_path())
                     && path == Path::new(media.path_absolute())
-                    && generated::regular(&fs::symlink_metadata(&path)?)
+                    && independent_file(&path)?
                     && hash_file(&path)? == media.content_hash().as_str(),
                 "Collected media failed verification: {}",
                 path.display()
             );
         }
         self.check()?;
+        ensure!(
+            plain_directory(dir)? && plain_directory(&media_dir)? && independent_file(&self.path)?,
+            "Collection folder or project redirected during verification"
+        );
         fs::hard_link(&self.path, target).context("Publishing collected project")?;
-        Ok(())
+        generated::Scratch::verify_file(&self.pin, target)
     }
 }
 
@@ -371,6 +389,33 @@ mod tests {
         assert!(retry.ends_with("song Collected 2/song.rizz"));
         DocumentController::open(retry, true)?;
         assert_eq!(hash_file(&member)?, source.content_hash().as_str());
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn identical_hard_link_substitution_cannot_publish_a_portable_copy() -> Result<()> {
+        let (folder, ctl) = fixture()?;
+        let input = folder.0.join("break.wav");
+        let original = fs::read(&input)?;
+        let dir = reserve_folder(&folder.0, "song")?;
+        let target = dir.join("song.rizz");
+        let media_dir = media_dir_for(&target);
+        fs::create_dir(&media_dir)?;
+        let member = media_dir.join("break.wav");
+        fs::copy(&input, &member)?;
+        let id = ctl.project().media().values().next().unwrap().id();
+        let copy = relocate_media(ctl.project(), id, &member, Some(&target));
+        let stage = Stage::prepare(&target, &copy, ctl.extensions())?;
+        fs::rename(&member, dir.join("displaced.wav"))?;
+        fs::hard_link(&input, &member)?;
+        assert!(stage.publish(&target, &copy).is_err());
+        assert!(!target.exists());
+        assert_eq!(fs::read(&input)?, original);
+        assert_eq!(fs::read(&member)?, original);
+        let retry = ctl.collect_copy(&folder.0)?;
+        assert!(retry.ends_with("song Collected 2/song.rizz"));
+        DocumentController::open(retry, true)?;
         Ok(())
     }
 

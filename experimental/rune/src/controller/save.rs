@@ -34,6 +34,7 @@ impl SaveTarget {
 #[cfg(any(unix, windows))]
 mod guarded {
     use std::fs::{self, File, Metadata};
+    use std::io::{Read, Seek};
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Weak};
 
@@ -41,7 +42,7 @@ mod guarded {
     use rizz_core::{Document, ProjectId};
     use rizz_persist::paths::hash_file;
 
-    use super::super::project;
+    use super::super::{generated::Scratch, project};
     use super::{Controller, Result};
 
     const STALE: &str = "Project changed, moved or linked; use Save As";
@@ -106,14 +107,14 @@ mod guarded {
             // the staged file is short-lived and verified by digest.
             #[cfg(windows)]
             let stamp = fs::metadata(path)?;
-            let digest = hash_file(path)?;
+            let (loaded, digest) = project::read_session(path, true)?;
+            ensure!(loaded.document == *saved, STALE);
             let generation = Self {
                 #[cfg(unix)]
                 file,
                 stamp,
-                digest,
+                digest: digest.context(STALE)?,
             };
-            ensure!(project::read_preserving(path)?.document == *saved, STALE);
             generation.check(path)?;
             Ok(generation)
         }
@@ -158,22 +159,35 @@ mod guarded {
     }
 
     impl SaveTarget {
+        // A current-schema container can have different JSON whitespace or
+        // compression from our writer. Back up the exact generation we opened,
+        // not a re-encoding. Copy to a new inode so old handles cannot change it.
+        fn backup(&self, destination: &Path) -> Result<()> {
+            #[cfg(unix)]
+            let mut input = &self.generation.file;
+            #[cfg(windows)]
+            let mut input = self.pin.as_ref().context(STALE)?;
+            input.rewind()?;
+            let (stage, mut output) = Scratch::create(
+                self.path
+                    .with_file_name(format!(".rune-backup-{}.tmp", ProjectId::new())),
+            )?;
+            let len = self.generation.stamp.len();
+            ensure!(
+                std::io::copy(&mut input.take(len), &mut output)? == len,
+                STALE
+            );
+            output.sync_all()?;
+            drop(output);
+            ensure!(hash_file(&stage.path)? == self.generation.digest, STALE);
+            stage.verify()?;
+            fs::hard_link(&stage.path, destination).context("Publishing project backup")?;
+            stage.verify_at(destination)
+        }
+
         /// Call only when the in-memory document verifiably matches the file
         /// bytes: after create-new publication or a freshly verified open.
         pub fn adopt(ctl: &Controller) -> Result<Self> {
-            let name = ctl
-                .source()
-                .file_name()
-                .and_then(|s| s.to_str())
-                .context(STALE)?;
-            let name = name.to_ascii_lowercase();
-            ensure!(
-                !name.contains(".rune_")
-                    && !name.starts_with(".rune-")
-                    && !name.starts_with("rune backup ")
-                    && !name.starts_with("autosave-"),
-                STALE
-            );
             let opened = ctl.history.opened_digest.as_ref().context(STALE)?;
             let target = Self::adopt_snapshot(ctl, ctl.project().clone())?;
             ensure!(&target.generation.digest == opened, STALE);
@@ -183,7 +197,27 @@ mod guarded {
             ctl: &Controller,
             saved: Arc<Document>,
         ) -> Result<Self> {
+            // A successful Save As must not grant in-place permission to a
+            // recovery, backup or interrupted stage name rejected on reopen.
             let path = ctl.source();
+            let name = path.file_name().and_then(|s| s.to_str()).context(STALE)?;
+            let name = name.to_ascii_lowercase();
+            // project::publish can leave a complete verified.rizz inside its
+            // private directory if interrupted before the public link.
+            let interrupted = name == "verified.rizz"
+                && path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|folder| folder.to_ascii_lowercase().starts_with(".rune-"));
+            ensure!(
+                !interrupted
+                    && !name.contains(".rune_")
+                    && !name.starts_with(".rune-")
+                    && !name.starts_with("rune backup ")
+                    && !name.starts_with("autosave-"),
+                STALE
+            );
             ensure!(
                 !ctl.undo_stack().is_dirty()
                     && path
@@ -222,15 +256,16 @@ mod guarded {
                 return Ok(());
             }
 
-            // Both generations go through the shipping verified atomic writer
-            // and create-new publication. Keep backups as independent siblings
-            // so relative media still resolves and old file handles cannot edit them.
+            // Both generations are verified and published create-new as
+            // siblings so relative media still resolves.
             let backup = path.with_file_name(format!("Rune Backup {}.rizz", ProjectId::new()));
-            project::publish(path, &backup, &self.saved, ctl.extensions())?;
+            self.backup(&backup)?;
             let staged = ctl.publish_snapshot(
                 &path.with_file_name(format!(".rune-save-{}.rizz", ProjectId::new())),
                 &saved,
             )?;
+            #[cfg(windows)]
+            let staged_pin = pin(&staged)?;
             let mut next = Generation::capture(&staged, &saved)?;
             #[cfg(unix)]
             let dir = File::open(path.parent().context(STALE)?)?;
@@ -251,6 +286,7 @@ mod guarded {
                 // renaming the pinned staged file both need delete sharing.
                 // The window is microscopic, the staged content is verified
                 // above and the digest is re-verified on the re-pinned target.
+                drop(staged_pin);
                 drop(self.pin.take());
                 fs::rename(&staged, path)?;
                 self.pin = Some(pin(path)?);
@@ -296,6 +332,101 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn noncanonical_container_saves_with_exact_independent_backup() -> Result<()> {
+        let folder = Folder::new()?;
+        let path = Controller::create(&folder.0.join("original.rizz"))?;
+        let mut json = rizz_persist::container::decode(&fs::read(&path)?)?;
+        // Legal whitespace guarantees re-encoding cannot reproduce this input.
+        json.extend_from_slice(b"\n   \n");
+        let original = rizz_persist::container::encode_with_level(&json, 1)?;
+        fs::write(&path, &original)?;
+        let mut ctl = Controller::open_preserving(&path, true)?;
+        let mut target = SaveTarget::adopt(&ctl)?;
+        let before = ctl.project().clone();
+        let old = fs::File::open(&path)?;
+        ctl.set_tempo(151.)?;
+        target.save(&mut ctl)?;
+        assert!(!ctl.undo_stack().is_dirty());
+        let backup = fs::read_dir(&folder.0)?
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("Rune Backup "))
+            .unwrap()
+            .path();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_ne!(old.metadata()?.ino(), fs::metadata(&backup)?.ino());
+        }
+        drop(old);
+        assert_eq!(fs::read(&backup)?, original);
+        assert_eq!(Controller::open(&backup, true)?.project(), &before);
+        assert_eq!(Controller::open(&path, true)?.project(), ctl.project());
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_save_as_preserves_edit_and_cannot_adopt_reserved_name() -> Result<()> {
+        let folder = Folder::new()?;
+        let path = Controller::create(&folder.0.join("original.rizz"))?;
+        let original = fs::read(&path)?;
+        let mut ctl = Controller::open_preserving(&path, true)?;
+        ctl.set_tempo(159.)?;
+        let edit = ctl.project().clone();
+        let collision = path.with_file_name("Occupied.rizz");
+        fs::write(&collision, b"another writer")?;
+        let stage = folder.0.join(format!(".rune-{}", ProjectId::new()));
+        fs::create_dir(&stage)?;
+        let interrupted = stage.join("verified.rizz");
+        fs::write(&interrupted, &original)?;
+        let recovered = Controller::open_preserving(&interrupted, true)?;
+        assert!(SaveTarget::adopt(&recovered).is_err());
+        assert!(ctl.save_as_verified(&collision).is_err());
+        assert_eq!(ctl.source(), path);
+        assert!(ctl.undo_stack().is_dirty());
+        assert!(std::sync::Arc::ptr_eq(ctl.project(), &edit));
+        let reserved = path.with_file_name("Rune Backup My mix.rizz");
+        assert!(ctl.save_as_verified(&reserved)?.is_none());
+        assert_eq!(Controller::open(&reserved, true)?.project(), &edit);
+        assert_eq!(fs::read(&path)?, original);
+        assert_eq!(fs::read(&collision)?, b"another writer");
+        assert_eq!(fs::read(&interrupted)?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn competing_save_as_publishers_leave_one_complete_copy_and_one_dirty_session() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("source.rizz"))?;
+        let original = fs::read(&source)?;
+        let dest = source.with_file_name("mix.rizz");
+        let gate = std::sync::Barrier::new(2);
+        let save = |tempo| -> Result<bool> {
+            // Rendezvous before any fallible work can leave a peer waiting.
+            gate.wait();
+            let mut ctl = Controller::open_preserving(&source, true)?;
+            ctl.set_tempo(tempo)?;
+            let published = ctl.save_as(&dest).is_ok();
+            assert_eq!(ctl.undo_stack().is_dirty(), !published);
+            assert_eq!(ctl.source(), if published { &dest } else { &source });
+            Ok(published)
+        };
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| save(123.));
+            let second = save(156.);
+            (first.join().unwrap(), second)
+        });
+        let first = first?;
+        assert_ne!(first, second?);
+        let reopened = Controller::open_preserving(&dest, true)?;
+        assert_eq!(
+            reopened.project().tempo().get(),
+            if first { 123. } else { 156. }
+        );
+        assert_eq!(fs::read(&source)?, original);
+        Ok(())
     }
 
     #[test]

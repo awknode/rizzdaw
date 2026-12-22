@@ -200,7 +200,11 @@ pub fn recent_offers(sources: &[PathBuf]) -> Vec<RecentOffer> {
 
 type Scan = JoinHandle<Result<Option<PathBuf>>>;
 type Checkpoint = (u64, Arc<Document>);
-type Write = JoinHandle<Result<Checkpoint>>;
+struct Written {
+    checkpoint: Checkpoint,
+    media: Result<()>,
+}
+type Write = JoinHandle<Result<Written>>;
 
 // Studio's experimental checkpoint policy, independent of production autosave.
 // One immutable write per source at a time; coalesce to the latest committed
@@ -306,12 +310,20 @@ impl Recovery {
         self.was_dirty = dirty;
         // Gesture completion and plugin commit already wake the UI poll.
         self.waiting_for_commit = ctl.plugin_changes_pending() || ctl.undo_stack().in_gesture();
+        let mut media = Ok(());
         if let Some(worker) = self.write.take_if(|w| w.is_finished()) {
             match worker
                 .join()
                 .unwrap_or_else(|_| Err(anyhow!("snapshot worker failed")))
             {
-                Ok(checkpoint) => self.saved = Some(checkpoint),
+                Ok(written) => {
+                    // The edit is durable. Report an offline reference once,
+                    // without writing duplicate files on every retry deadline.
+                    self.saved = Some(written.checkpoint);
+                    if dirty && self.checkpointed(ctl) {
+                        media = written.media;
+                    }
+                }
                 Err(error) => {
                     self.due = dirty.then_some(now + RETRY);
                     return Err(error.context("checkpoint failed; use Save As to protect edits"));
@@ -337,6 +349,7 @@ impl Recovery {
                 return Err(error.context("cannot start checkpoint; use Save As to protect edits"));
             }
         }
+        media?;
         binding?;
         if let Some(worker) = self.scan.take_if(|w| w.is_finished()) {
             self.candidate = worker
@@ -376,6 +389,7 @@ impl Recovery {
     fn start(&mut self, ctl: &Controller, now: Instant) -> Result<()> {
         let source = self.source.clone();
         let revision = ctl.document_revision();
+        let rate = ctl.render_rate();
         let doc = ctl.project().clone();
         // Keep this exact generation alive across further edits or shutdown.
         let drums = super::drums::pending(&doc)?;
@@ -391,8 +405,16 @@ impl Recovery {
                 .name("rune-checkpoint".into())
                 .spawn(move || {
                     drums.publish()?;
-                    project::publish(&source, &target, &doc, &extensions)?;
-                    Ok((revision, doc))
+                    let path = project::publish(&source, &target, &doc, &extensions)?;
+                    // Persist edits even if an external drive was disconnected.
+                    // Resident PCM is not proof the checkpoint can be reopened.
+                    let media = project::admission(&doc, rate, &path)
+                        .map(drop)
+                        .with_context(|| format!(
+                            "Edits saved in {}; audio unavailable or changed. Restore the original media before reopening",
+                            path.display()
+                        ));
+                    Ok(Written { checkpoint: (revision, doc), media })
                 })?,
         );
         self.was_dirty = true;
@@ -765,6 +787,47 @@ mod tests {
         // earlier edits; never resurrect a reverted take.
         fs::copy(&source, destination(&source, id, state.last_time + 5))?;
         assert_eq!(recent_candidate(&[source]), None);
+        Ok(())
+    }
+
+    #[test]
+    fn unavailable_external_audio_warns_once_and_restoring_it_recovers_edits() -> Result<()> {
+        let folder = Folder::new()?;
+        let external = Folder::new()?;
+        let wav = external.0.join("break.wav");
+        let bytes = include_bytes!("../../../../examples/afterglow/break.wav");
+        fs::write(&wav, bytes)?;
+        let source = Controller::create(&folder.0.join("Mix.rizz"))?;
+        let original = fs::read(&source)?;
+        let mut ctl = Controller::open(&source, true)?;
+        let track = ctl.project().tracks()[0].id();
+        ctl.import_audio(&wav, track, 0)?;
+        let mut state = Recovery::default();
+        let mut changed = bytes.to_vec();
+        changed[100] ^= 1;
+        for (i, tempo) in [145., 152.].into_iter().enumerate() {
+            if i == 0 {
+                fs::remove_file(&wav)?;
+            } else {
+                fs::write(&wav, &changed)?;
+            }
+            ctl.set_tempo(tempo)?;
+            assert!(state.snapshot(&ctl)?);
+            let warning = settle(&mut state, &ctl).unwrap_err();
+            assert!(format!("{warning:#}").contains("audio unavailable or changed"));
+            settle(&mut state, &ctl)?;
+            assert!(!state.snapshot(&ctl)? && state.next_wake().is_none());
+            assert!(ctl.undo_stack().is_dirty());
+            let save = folder.0.join("Copy.rizz");
+            assert!(ctl.save_as_verified(&save).is_err());
+            assert!(!save.exists() && ctl.source() == source);
+            assert_eq!(fs::read(&source)?, original);
+            let checkpoint = recent_candidate(std::slice::from_ref(&source)).unwrap();
+            assert!(Controller::open(&checkpoint, true).is_err());
+            fs::write(&wav, bytes)?;
+            let reopened = Controller::open(&checkpoint, true)?;
+            assert_eq!(reopened.project(), ctl.project());
+        }
         Ok(())
     }
 
