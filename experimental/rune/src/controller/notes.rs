@@ -1868,6 +1868,62 @@ mod tests {
     }
 
     #[test]
+    fn disabled_live_forge_refuses_audio_before_history() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("disabled-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Disabled.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let source = ctl.project().tracks()[0].id();
+        let track = ctl.add_forge_track("Floor Pillow")?;
+        let clip = ctl.project().track(track).unwrap().clips()[0].clone();
+        ctl.add_note(&clip, 120, 57, 110)?;
+        let wave = ctl.export_wav()?;
+        let id = ctl.import_audio(&wave, source, 0)?;
+        let audio = ctl.copy_clip(id)?;
+        ctl.set_forge_enabled(track, false)?;
+        let before = ctl.project().clone();
+        assert!(ctl.paste_clip(&audio, track, 18_000).is_err());
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        DocumentController::open(ctl.save_copy()?, true)?;
+        assert!(ctl.undo()?);
+        assert!(
+            ctl.project()
+                .track(track)
+                .unwrap()
+                .native_instrument()
+                .unwrap()
+                .enabled
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn live_forge_assignment_cannot_unmute_a_clip() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("assign-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Assign.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let id = ctl.append_midi(track)?;
+        let clip = ctl.project().track(track).unwrap().clips()[0].clone();
+        ctl.add_note(&clip, 120, 57, 110)?;
+        ctl.set_clip_gain(id, f32::NEG_INFINITY)?;
+        let before = ctl.project().clone();
+        assert!(ctl.assign_live_preset(track, "Floor Pillow").is_err());
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        let other = ctl.add_forge_track("Floor Pillow")?;
+        let muted = ctl.copy_clip(id)?;
+        assert!(ctl.paste_clip(&muted, other, 18_000).is_err());
+        ctl.set_clip_gain(id, 0.)?;
+        ctl.set_fade(id, 480, 0, clip.fade_shape())?;
+        assert!(ctl.assign_live_preset(track, "Floor Pillow").is_err());
+        ctl.set_fade(id, 0, 0, clip.fade_shape())?;
+        ctl.assign_live_preset(track, "Floor Pillow")?;
+        DocumentController::open(ctl.save_copy()?, true)?;
+        Ok(())
+    }
+
+    #[test]
     fn slower_live_midi_reopens_and_sounds_past_the_original_starter() -> Result<()> {
         let dir = Folder(std::env::temp_dir().join(format!("live-tempo-{}", ClipId::new())));
         fs::create_dir(&dir.0)?;
@@ -1915,6 +1971,7 @@ mod tests {
         let before = ctl.project().clone();
         let wrapper = &before.track(track).unwrap().clips()[0];
         let id = wrapper.id();
+        assert!(ctl.print_stretch(id, 1.5, Default::default()).is_err());
         assert!(ctl.set_clip_gain(id, -1.).is_err());
         assert!(ctl.set_fade(id, 480, 0, wrapper.fade_shape()).is_err());
         assert!(ctl.move_clip(id, 480).is_err());
@@ -1923,6 +1980,7 @@ mod tests {
         assert!(Arc::ptr_eq(ctl.project(), &before));
         ctl.set_forge_enabled(track, false)?;
         let disabled = ctl.project().clone();
+        assert!(ctl.print_stretch(id, 1.5, Default::default()).is_err());
         assert!(ctl.delete_clip(id).is_err());
         assert!(Arc::ptr_eq(ctl.project(), &disabled));
         DocumentController::open(ctl.save_copy()?, true)?;
