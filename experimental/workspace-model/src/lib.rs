@@ -532,6 +532,85 @@ pub fn recover_window_geometry(
     })
 }
 
+/// Complete result of proportional relocation followed by ordinary WS14
+/// reachability recovery. `proportional_rect` is retained separately because
+/// it may legitimately remain offscreen before recovery clamps it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProportionalRelocationResult {
+    pub proportional_rect: Rect,
+    pub reference_monitor_index: usize,
+    pub reference_monitor_key: Option<String>,
+    pub recovery: RecoveredWindowGeometry,
+}
+
+/// Proportionally relocate a logical floating-window rectangle when a monitor
+/// work area shrinks or its DPI scale changes. The rectangle's origin and both
+/// extents are expressed as fractions of the old logical work area and mapped
+/// into the reference monitor's new logical work area. The first new monitor
+/// matching the old stable key is the reference; without a key, the first
+/// valid new monitor is deterministic fallback. The transformed rectangle is
+/// then passed through `recover_window_geometry`, so offscreen or oversized
+/// results still receive WS14 reachability treatment.
+pub fn relocate_window_proportionally(
+    desired_rect: Rect,
+    old_monitor: &MonitorWorkArea,
+    new_monitors: &[MonitorWorkArea],
+    policy: GeometryRecoveryPolicy,
+) -> Result<ProportionalRelocationResult, GeometryRecoveryError> {
+    let Some(old_area) = logical_monitor_work_area(old_monitor) else {
+        return Err(GeometryRecoveryError::NoUsableMonitor);
+    };
+
+    let mut normalized_new = Vec::new();
+    for (index, monitor) in new_monitors.iter().enumerate() {
+        if let Some(logical_work_area) = logical_monitor_work_area(monitor) {
+            normalized_new.push(NormalizedMonitor {
+                index,
+                key: monitor.key.clone(),
+                logical_work_area,
+            });
+        }
+    }
+    if normalized_new.is_empty() {
+        return Err(GeometryRecoveryError::NoUsableMonitor);
+    }
+
+    let reference_position = old_monitor
+        .key
+        .as_deref()
+        .and_then(|key| {
+            normalized_new
+                .iter()
+                .position(|monitor| monitor.key.as_deref() == Some(key))
+        })
+        .unwrap_or(0);
+    let reference = &normalized_new[reference_position];
+    let new_area = reference.logical_work_area;
+
+    let width_ratio = new_area.width() / old_area.width();
+    let height_ratio = new_area.height() / old_area.height();
+    let proportional_rect = Rect::new(
+        new_area.x() + (desired_rect.x() - old_area.x()) * width_ratio,
+        new_area.y() + (desired_rect.y() - old_area.y()) * height_ratio,
+        desired_rect.width() * width_ratio,
+        desired_rect.height() * height_ratio,
+    )
+    .map_err(GeometryRecoveryError::Geometry)?;
+    let recovery = recover_window_geometry(
+        proportional_rect,
+        old_monitor.key.as_deref(),
+        new_monitors,
+        policy,
+    )?;
+
+    Ok(ProportionalRelocationResult {
+        proportional_rect,
+        reference_monitor_index: reference.index,
+        reference_monitor_key: reference.key.clone(),
+        recovery,
+    })
+}
+
 fn validate_coordinate(field: GeometryField, value: f64) -> Result<(), GeometryError> {
     if value.is_finite() {
         Ok(())
