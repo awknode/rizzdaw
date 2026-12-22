@@ -37,10 +37,8 @@ Measured per-voice deltas and exact row counts are in `fw241-252-evidence.json`.
 The original matrix has 134 written notes. Applying the modified-gesture
 recipe preserves count at 134 and changes only the selected bars-3–4 rows.
 The inverse recipe restores the ordered MIDI rows exactly on all six voices;
-the inverse render is also bit-identical to the original render.
-
-Interpretation guard: inverse exactness is ordered MIDI-row equality and
-audio-render equality, not a claim of byte-for-byte project equality.
+the inverse project file and render are also bit-identical to the original in
+this deterministic chain.
 
 ## Fallbacks
 

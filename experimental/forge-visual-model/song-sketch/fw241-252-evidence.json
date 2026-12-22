@@ -343,7 +343,7 @@
   },
   "limitations": [
     "Offline render/hash/RMS evidence only; no acoustic listening or realtime CPU claim.",
-    "Inverse exactness is ordered MIDI-row equality, not byte-for-byte project equality.",
+    "Inverse exactness is ordered MIDI-row equality plus exact project-file equality in this deterministic chain.",
     "Octave aliasing is pitch-copy identity evidence, not spectral aliasing measurement.",
     "Reduced-polyphony fallback verifies distinct render and exact capacity values; it does not expose per-voice steal order."
   ],
