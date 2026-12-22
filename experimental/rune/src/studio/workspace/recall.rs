@@ -21,6 +21,8 @@ struct Saved {
     height: f32,
     browser: bool,
     browser_width: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mixer_devices_ratio: Option<u16>,
 }
 
 impl Saved {
@@ -32,22 +34,22 @@ impl Saved {
             height: s.layout.bottom_height_editor.clamp(150., 4096.),
             browser: s.layout.browser_open,
             browser_width: s.layout.browser_width.clamp(200., 4096.),
+            mixer_devices_ratio: s.float_group.saved_ratio(),
         }
     }
 
     fn checked(&self) -> io::Result<Panel> {
         if self.version != 1
+            || self
+                .mixer_devices_ratio
+                .is_some_and(|v| !(1..10_000).contains(&v))
             || !(1..10_000).contains(&self.ratio_bp)
             || !(150. ..=4096.).contains(&self.height)
             || !(200. ..=4096.).contains(&self.browser_width)
         {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        match self.left.as_str() {
-            "notes" => Ok(Panel::Notes),
-            "automation" => Ok(Panel::Automation),
-            _ => Err(io::ErrorKind::InvalidData.into()),
-        }
+        Panel::from_key(&self.left).ok_or_else(|| io::ErrorKind::InvalidData.into())
     }
 
     fn load(dir: &Path) -> io::Result<Self> {
@@ -100,7 +102,7 @@ impl Saved {
         state.enabled = true;
         state.solo = None;
         state.chrome.active = Some(self.left);
-        state.chrome.focus = usize::from(panel == Panel::Automation);
+        state.chrome.focus = panel.index();
         state.chrome.open_menu = None;
         s.layout.bottom_open = true;
         s.layout.bottom_tab = BottomTab::Editor;
@@ -115,7 +117,15 @@ impl Saved {
 pub fn restore_startup(s: &mut Studio) {
     match Saved::load(&s.paths.local) {
         Ok(saved) => {
-            saved.apply(s);
+            let group = saved.mixer_devices_ratio;
+            if saved.apply(s)
+                && !s.layout.floats_restored
+                && !s.layout.float_devices
+                && let Some(ratio) = group
+            {
+                s.layout.float_mixer = true;
+                s.float_group.request_restore(ratio);
+            }
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(_) => s.notice = "Couldn't read saved Compose layout · using local defaults".into(),
@@ -154,6 +164,7 @@ pub(super) fn reset(s: &mut Studio) {
         height: 360.,
         browser: false,
         browser_width: 320.,
+        mixer_devices_ratio: None,
     };
     s.notice = if default.apply(s) {
         "Compose reset · saved layout still available"

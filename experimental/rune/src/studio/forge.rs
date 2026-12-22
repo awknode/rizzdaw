@@ -44,6 +44,9 @@ pub(crate) mod playable;
 #[cfg(test)]
 #[path = "forge/playable_journey.rs"]
 mod playable_journey;
+#[cfg(feature = "workspace-experimental")]
+#[path = "forge/precision.rs"]
+pub(crate) mod precision;
 #[path = "forge/viz.rs"]
 mod viz;
 #[path = "forge/vsection.rs"]
@@ -67,6 +70,8 @@ use super::{
 pub struct State {
     pub open: bool,
     editor: Option<editor::Editor>,
+    #[cfg(feature = "workspace-experimental")]
+    precision: precision::State,
     controls: controls::State,
     dock_cursor: Option<String>,
     cutoff_draft: Option<(TrackId, f32)>,
@@ -87,6 +92,8 @@ impl Default for State {
         Self {
             open: true,
             editor: None,
+            #[cfg(feature = "workspace-experimental")]
+            precision: Default::default(),
             controls: Default::default(),
             dock_cursor: None,
             cutoff_draft: None,
@@ -121,6 +128,10 @@ pub(super) fn pending(s: &Studio) -> bool {
 }
 
 fn control_edit_active(s: &Studio) -> bool {
+    #[cfg(feature = "workspace-experimental")]
+    if s.forge.precision.active() {
+        return true;
+    }
     let controls = &s.forge.controls;
     editing(s)
         && (controls.entry.is_some()

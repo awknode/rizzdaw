@@ -175,11 +175,22 @@ fn update(s: &mut Studio, capture: bool) -> bool {
 /// Call from the existing poll only while mounted and visible.
 pub(crate) fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
     let changed = update(s, false);
+    if s.eq_panel.job.is_some() {
+        tx.wake_after(std::time::Duration::from_millis(16));
+    }
     if changed {
         tx.invalidate_memos_by_prefix("eq-panel");
         tx.instant();
     }
     changed
+}
+
+pub(crate) fn interrupt(s: &mut Studio) {
+    let state = &mut s.eq_panel;
+    state.ui.drag = None;
+    state.ui.entry = None;
+    state.ui.entry_error = None;
+    state.gesture = None;
 }
 
 /// Blocking scene setup only. Never call from a live poll, view or callback.
@@ -254,9 +265,13 @@ impl EqHost for Studio {
             gesture.values[axis] = Some(value);
             state.gesture = Some(gesture);
         } else if gesture.values.iter().any(Option::is_some) {
+            let device = slot.id();
+            if crate::forge::pending(self) {
+                self.notice = "Apply or cancel the Forge draft before editing EQ".into();
+                return;
+            }
             // Only End writes. Cancel emits no values and leaves no open
             // controller gesture, no partial edit, and no undo entry.
-            let device = slot.id();
             self.run(|ctl| {
                 ctl.set_eq_band(track, device, stamp.revision, gesture.index, gesture.values)
             });

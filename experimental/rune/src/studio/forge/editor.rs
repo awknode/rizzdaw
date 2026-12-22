@@ -619,11 +619,14 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         .as_ref()
         .map(|view| view.compare_label.clone())
         .unwrap_or_else(|| "Compare loaded patch".to_owned());
+    // Keep the full action in accessibility and use a short face before
+    // the toolbar runs out of space. Budget for the gutters and all gaps.
+    let wide_actions = w >= 700.;
     let compare_button = fx::button(
         t,
         "forge-compare",
-        if w >= 700. { &compare_label } else { "Compare" },
-        if w >= 700. { 116. } else { 62. },
+        if wide_actions { &compare_label } else if comparing { "Loaded" } else { "Compare" },
+        if wide_actions { 168. } else { 76. },
         comparing,
         compare_enabled || comparing,
         |_| {},
@@ -641,7 +644,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         t,
         "forge-audition",
         "Audition",
-        66.,
+        if wide_actions { 86. } else { 74. },
         e.audition.enabled(),
         !e.submitted && current,
         |_| {},
@@ -768,7 +771,8 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     let narrow = w < 436.;
     let short = h < 182.;
     let enlarge = (narrow || short) && s.page != crate::Page::Devices;
-    let width = w.max(if enlarge { 364. } else { 436. });
+    // 3 tabs, Compare, Audition, Cancel and Apply, 7 gaps and 16px inset.
+    let width = w.max(516.);
     let mut height = h.max(if enlarge { 108. } else { 182. });
     // The cohesive ADSR section has a canonical minimum height the shared
     // contract will not shrink below. Grow the panel so the outer viewport
@@ -1171,6 +1175,7 @@ mod tests {
         rt.click("compose-left");
         rt.settle_all();
         assert!(rt.find("forge-editor").is_none());
+        assert!(rt.find("arrangement").is_none());
         assert!(rt.state.forge.editor.is_some());
         rt.click("compose-left");
         rt.settle_all();

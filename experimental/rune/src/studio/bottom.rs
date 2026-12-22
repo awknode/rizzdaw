@@ -56,10 +56,10 @@ pub fn zoom(s: &mut Studio, tab: BottomTab) {
     }
 }
 
-pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+pub fn view(s: &Studio, _cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) -> El {
     #[cfg(feature = "workspace-experimental")]
     if crate::workspace::active(s) {
-        return crate::workspace::view(s, p, w, h);
+        return crate::workspace::view(s, _cx, p, w, h);
     }
     let u = p.scale;
     let strip_h = TAB_STRIP * u;
@@ -390,9 +390,9 @@ mod tests {
         let song = Score::load(&path, true)?;
         Ok(Runtime::new(
             Studio::new(song),
-            |s, _: &mut Cx<Studio>| {
+            |s, cx: &mut Cx<Studio>| {
                 let p = Palette::new(s.style, 1100., 620., 1.);
-                super::view(s, &p, 1100., 300.)
+                super::view(s, cx, &p, 1100., 300.)
             },
             (1100., 300.),
             Env::new(true, 1.),

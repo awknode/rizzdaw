@@ -12,6 +12,8 @@ pub use browser::{BrowserImportDone, BrowserImportPoll};
 mod collect;
 mod comp;
 mod drums;
+#[cfg(feature = "workspace-experimental")]
+mod eq_panel;
 pub mod export;
 pub mod forge;
 mod freeze;

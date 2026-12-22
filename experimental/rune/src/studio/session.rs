@@ -264,12 +264,19 @@ impl Studio {
                         std::mem::take(&mut self.layout),
                         std::mem::take(&mut self.workspace),
                         std::mem::take(&mut self.float_handles),
+                        std::mem::take(&mut self.float_group),
                     )
                 };
                 *self = Studio::new(song);
                 #[cfg(feature = "workspace-experimental")]
                 {
-                    (self.layout, self.workspace, self.float_handles) = live_layout;
+                    (
+                        self.layout,
+                        self.workspace,
+                        self.float_handles,
+                        self.float_group,
+                    ) = live_layout;
+                    self.workspace.grains_loaded = false;
                 }
                 self.ui_zoom = ui_zoom;
                 self.layout.ui_zoom = Some(ui_zoom);
@@ -589,6 +596,10 @@ fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
 }
 
 pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    #[cfg(feature = "workspace-experimental")]
+    if let Some(view) = crate::float::detached_page(s, p, w, h) {
+        return view;
+    }
     match s.page {
         Page::Ideas => super::ideas::view(s, p, w, h),
         Page::Settings => super::settings::view(s, p, w, h),

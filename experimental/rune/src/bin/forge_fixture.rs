@@ -5,7 +5,11 @@
 //! binary — the same production conversion path the browser install uses,
 //! mirrored from the journey fixtures.
 //!
-//! Usage: forge_fixture <output-project.rizz> [preset-name] [--compose]
+//! Usage: forge_fixture <output-project.rizz> [preset-name] [--compose|--session]
+
+#[cfg(feature = "workspace-experimental")]
+#[path = "forge_fixture/session.rs"]
+mod session;
 
 use std::fs;
 use std::path::Path;
@@ -42,8 +46,8 @@ fn main() -> Result<()> {
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     fs::create_dir_all(&dir)?;
     #[cfg(feature = "workspace-experimental")]
-    if std::env::args().nth(3).as_deref() == Some("--compose") {
-        return compose(&dir, &out, &preset);
+    if let Some(mode @ ("--compose" | "--session")) = std::env::args().nth(3).as_deref() {
+        return compose(&dir, &out, &preset, mode == "--session");
     }
     let seed = Controller::create(&dir.join("Seed.rizz"))?;
     let mut ctl = Controller::open(&seed, true)?;
@@ -67,7 +71,7 @@ fn main() -> Result<()> {
 /// Original four-bar phrase. Use the same MIDI take and live instrument
 /// transactions as the editor so the captured project can actually be played.
 #[cfg(feature = "workspace-experimental")]
-fn compose(dir: &Path, out: &Path, preset: &str) -> Result<()> {
+fn compose(dir: &Path, out: &Path, preset: &str, session_mix: bool) -> Result<()> {
     use rizz_core::time::TICKS_PER_BAR;
     use rizzdaw_rune::controller::MidiNote;
     let seed = Controller::create(&dir.join("Seed.rizz"))?;
@@ -112,10 +116,17 @@ fn compose(dir: &Path, out: &Path, preset: &str) -> Result<()> {
         ctl.record_midi(track, 0, notes)?;
         ctl.assign_live_preset(track, patch)?;
     }
+    if session_mix {
+        session::populate(&mut ctl)?;
+    }
     ctl.save_as(out)?;
     let reopened = Controller::open(out, true)?;
     let first = &reopened.project().tracks()[0];
     anyhow::ensure!(first.native_instrument().is_some());
+    if session_mix {
+        anyhow::ensure!(first.devices().len() == 5 && !first.devices()[2].enabled());
+        anyhow::ensure!(reopened.project().master().devices().len() == 1);
+    }
     anyhow::ensure!(
         Controller::editable_midi_grid(first, &first.clips()[0])?
             .notes

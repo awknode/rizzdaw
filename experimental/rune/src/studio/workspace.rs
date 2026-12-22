@@ -16,21 +16,26 @@ impl Panel {
     fn minimum(self, u: f32) -> (f32, f32) {
         match self {
             Self::Notes => (760. * u, 260. * u),
-            Self::Automation => (1080. * u, 460. * u),
-            Self::Forge => (480., 244.),
+            Self::Automation => (760. * u, 360. * u),
+            Self::Equalizer => (760., 330.),
+            Self::Precision => (760., 300.),
+            Self::Grains => (760., 320.),
+            Self::Forge => (516., 244.),
         }
     }
 
-    fn render(self, s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    fn render(self, s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) -> El {
         let (mw, mh) = self.minimum(p.scale);
         let (width, height) = (w.max(mw), h.max(mh));
         let body = match self {
             Self::Notes => notes::view(s, p, width, height),
             Self::Automation => automation::view(s, p, width, height),
+            Self::Equalizer => crate::eq_panel::view(s, cx, width, height),
+            Self::Precision => forge::precision::view(s, cx, width, height),
+            Self::Grains => crate::grain_panel::view(s, cx, width, height),
             Self::Forge => forge::view(s, width, height),
         };
-        // The existing Automation graph subtracts fixed side and tool rows.
-        // Protect it from negative geometry until compact chrome is available.
+        // Protect the grid and fixed tool rows at high UI zoom.
         let body = body.min_w(width).min_h(height);
         let body = if width > w {
             row().size(w, height).min_h(height).scroll_x().child(body)
@@ -50,6 +55,7 @@ pub struct State {
     lower: compose::Compose,
     chrome: ui::State,
     solo: Option<Panel>,
+    pub(crate) grains_loaded: bool,
 }
 
 impl Default for State {
@@ -58,6 +64,9 @@ impl Default for State {
             tabs: vec![
                 ui::Tab::new(Panel::Notes.key(), "Piano Roll"),
                 ui::Tab::new(Panel::Automation.key(), "Automation"),
+                ui::Tab::new(Panel::Equalizer.key(), "EQ"),
+                ui::Tab::new(Panel::Precision.key(), "ENV 1"),
+                ui::Tab::new(Panel::Grains.key(), "Grain preview"),
             ],
             active: Some(Panel::Notes.key().into()),
             menus: vec![ui::Menu {
@@ -78,6 +87,7 @@ impl Default for State {
             lower: Default::default(),
             chrome,
             solo: None,
+            grains_loaded: false,
         }
     }
 }
@@ -98,10 +108,7 @@ impl ui::Host for Studio {
         }
         match intent {
             ui::Intent::ActivateTab { tab } => {
-                if let Some(panel) = [Panel::Notes, Panel::Automation]
-                    .into_iter()
-                    .find(|p| p.key() == tab)
-                {
+                if let Some(panel) = Panel::from_key(&tab) {
                     show(self, panel, false);
                 }
             }
@@ -158,6 +165,84 @@ pub fn active(s: &Studio) -> bool {
     s.workspace.enabled && !s.layout.float_editor && s.bottom_tab_visible(BottomTab::Editor)
 }
 
+/// The main poll is the only owner of visual jobs. Leave inactive editors
+/// dormant and never acquire device or audio resources from a Rune view.
+pub fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
+    if !active(s) || s.workspace.solo == Some(Panel::Forge) {
+        return false;
+    }
+    match s.workspace.lower.left() {
+        Panel::Equalizer => crate::eq_panel::sync(s, tx),
+        Panel::Precision => forge::precision::sync(s),
+        Panel::Grains if !s.workspace.grains_loaded => {
+            load_grains(s);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn load_grains(s: &mut Studio) {
+    if !s.workspace.grains_loaded {
+        crate::grain_panel::load(s);
+        s.workspace.grains_loaded = true;
+    }
+}
+
+pub fn capture_eq(s: &mut Studio) {
+    capture(s);
+    show(s, Panel::Equalizer, false);
+    crate::eq_panel::prepare_capture(s);
+}
+
+pub fn capture_grains(s: &mut Studio) {
+    capture(s);
+    s.layout.bottom_height_editor = 556.;
+    show(s, Panel::Grains, false);
+}
+
+pub fn capture_precision(s: &mut Studio) {
+    capture(s);
+    show(s, Panel::Precision, false);
+    forge::precision::sync(s);
+}
+
+pub fn capture_automation(s: &mut Studio) {
+    use rizz_core::{BuiltinKind, DeviceKind};
+    capture(s);
+    let Some(track) = s.song.doc().tracks().get(s.track) else {
+        return;
+    };
+    let Some(slot) = track
+        .devices()
+        .iter()
+        .find(|d| matches!(d.kind(), DeviceKind::Builtin(BuiltinKind::Filter)))
+    else {
+        s.notice = "Sound Design requires a track with Filter automation".into();
+        return;
+    };
+    if let Some((_, desc)) =
+        rizz_core::params::find_param(rizz_dsp::builtin_params(BuiltinKind::Filter), "freq_hz")
+    {
+        s.automation.open_effect(track.id(), slot.id(), desc);
+        s.layout.bottom_height_editor = 506.;
+        show(s, Panel::Automation, false);
+    }
+}
+
+pub fn capture_rack(s: &mut Studio) {
+    s.switch(crate::Page::Devices);
+    s.forge.open = false;
+    let selected = s
+        .song
+        .doc()
+        .tracks()
+        .get(s.track)
+        .and_then(|track| track.devices().get(1))
+        .map(|d| d.id());
+    s.fx.select(selected);
+}
+
 pub fn maximized(s: &Studio) -> bool {
     active(s) && s.workspace.solo.is_some()
 }
@@ -169,6 +254,9 @@ pub fn menu_open(s: &Studio) -> bool {
 /// Only the Studio host owns transient interactions. Move no handlers,
 /// staged split transactions or keyboard focus to a new song.
 pub fn interrupt(s: &mut Studio) {
+    forge::precision::interrupt(s);
+    crate::eq_panel::interrupt(s);
+    ui::cloud::CloudHost::cloud_ui_mut(s).drag = None;
     s.workspace.chrome.open_menu = None;
     s.workspace.lower.cancel();
 }
@@ -228,8 +316,7 @@ pub fn can_leave(s: &mut Studio) -> bool {
     if mounted(s, Panel::Forge) {
         typing::cancel(s);
     }
-    s.workspace.lower.cancel();
-    s.workspace.chrome.open_menu = None;
+    interrupt(s);
     true
 }
 
@@ -238,9 +325,18 @@ fn show(s: &mut Studio, panel: Panel, maximize: bool) {
         return;
     }
     let had_forge = mounted(s, Panel::Forge);
-    s.workspace.lower.cancel();
+    interrupt(s);
     if panel != Panel::Forge && !s.workspace.lower.activate(panel) {
         return;
+    }
+    if panel == Panel::Grains {
+        load_grains(s);
+    }
+    if panel == Panel::Precision {
+        forge::precision::sync(s);
+    }
+    if panel != Panel::Forge {
+        s.workspace.chrome.focus = panel.index();
     }
     s.workspace.solo = maximize.then_some(panel);
     s.workspace.chrome.active =
@@ -250,7 +346,7 @@ fn show(s: &mut Studio, panel: Panel, maximize: bool) {
     }
 }
 
-pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+pub fn view(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) -> El {
     let t = s.direction().tokens();
     let header = el()
         .key("bottom-slot")
@@ -258,10 +354,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .fill(p.panel)
         .child(ui::menu::bar(s, t).absolute(4., 4.))
         .child(ui::strip::view(s, t).absolute(108., 2.));
-    content(s, p, w, h, header).child(ui::menu::overlay(s, t))
+    content(s, cx, p, w, h, header).child(ui::menu::overlay(s, t))
 }
 
-fn content(s: &Studio, p: &Palette, w: f32, h: f32, mut tree: El) -> El {
+fn content(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32, mut tree: El) -> El {
     let u = p.scale;
     let y = 54.0_f32.max(36. * u);
     let height = (h - y).max(1.);
@@ -294,24 +390,54 @@ fn content(s: &Studio, p: &Palette, w: f32, h: f32, mut tree: El) -> El {
         x += 132. * u;
     }
     if let Some(panel) = solo {
-        return tree.child(panel.render(s, p, w, height).absolute(0., y));
+        return tree.child(panel.render(s, cx, p, w, height).absolute(0., y));
+    }
+
+    if w >= 590. + 596. * u {
+        let mixer = crate::float::Panel::Mixer;
+        let label = if mixer.floated(s) {
+            "Focus Mixer"
+        } else {
+            "Float Mixer"
+        };
+        tree = tree.child(
+            p.control_tx(
+                "compose-mixer",
+                label,
+                110.,
+                mixer.floated(s),
+                move |s, tx| {
+                    if active(s) {
+                        crate::float::float(s, mixer, tx);
+                    }
+                },
+            )
+            .absolute(w - 592. * u, (y - 28. * u) * 0.5),
+        );
     }
 
     let Some((width, gap)) = s.workspace.lower.split(w, height) else {
-        return tree.child(
-            p.label("Maximize an editor to work at this size", 13., 550., p.dim)
-                .absolute(12., y + 8.),
-        );
+        // Keep both owners mounted on a narrow monitor. Each pane provides
+        // its own scroll viewport and the last user split survives reflow.
+        let gap = 4.0_f32.min(w * 0.01);
+        let half = ((w - gap) * 0.5).max(1.);
+        return tree
+            .child(left.render(s, cx, p, half, height).absolute(0., y))
+            .child(
+                Panel::Forge
+                    .render(s, cx, p, half, height)
+                    .absolute(half + gap, y),
+            );
     };
     let ratio = (width + gap * 0.5) / w;
     tree = tree
-        .child(left.render(s, p, width, height).absolute(0., y))
+        .child(left.render(s, cx, p, width, height).absolute(0., y))
         .child(
             Panel::Forge
-                .render(s, p, w - gap - width, height)
+                .render(s, cx, p, w - gap - width, height)
                 .absolute(width + gap, y),
         );
-    if w >= 980. * u {
+    if w >= 590. + 480. * u {
         for (key, title, x, step) in [
             ("compose-less", "Narrow left", 476., -0.05),
             ("compose-more", "Widen left", 372., 0.05),
@@ -328,6 +454,9 @@ fn content(s: &Studio, p: &Palette, w: f32, h: f32, mut tree: El) -> El {
         el().key("compose-divider")
             .role("slider")
             .label(format!("Left editor width {:.0} percent", ratio * 100.))
+            .range_value(f64::from(ratio) * 100., 0., 100.)
+            .range_step(2.)
+            .cursor(rune::Cursor::ResizeEw)
             .focusable(true)
             .focus_ring(2., -2., p.accent)
             .size(gap, height)

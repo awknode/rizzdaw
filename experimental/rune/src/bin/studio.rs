@@ -3,10 +3,19 @@
 
 #[path = "../studio/dock.rs"]
 mod dock;
+#[cfg(feature = "workspace-experimental")]
+#[path = "../studio/eq_panel.rs"]
+mod eq_panel;
+#[cfg(feature = "workspace-experimental")]
+#[path = "../studio/eq_response.rs"]
+mod eq_response;
 #[path = "../studio/fit.rs"]
 mod fit;
 #[path = "../studio/float.rs"]
 mod float;
+#[cfg(feature = "workspace-experimental")]
+#[path = "../studio/grain_panel.rs"]
+mod grain_panel;
 #[cfg(test)]
 #[path = "../studio/journey.rs"]
 mod journey;
@@ -31,6 +40,9 @@ mod templates;
 mod tour;
 #[path = "../studio/typing.rs"]
 mod typing;
+#[cfg(feature = "workspace-experimental")]
+#[path = "../studio/visuals.rs"]
+mod visuals;
 #[path = "../studio/welcome.rs"]
 mod welcome;
 #[cfg(feature = "workspace-experimental")]
@@ -191,6 +203,12 @@ pub struct Studio {
     bottom_tab_cursor: Option<layout::BottomTab>,
     #[cfg(feature = "workspace-experimental")]
     workspace: workspace::State,
+    #[cfg(feature = "workspace-experimental")]
+    float_group: float::GroupState,
+    #[cfg(feature = "workspace-experimental")]
+    eq_panel: eq_panel::State,
+    #[cfg(feature = "workspace-experimental")]
+    grain_panel: grain_panel::State,
     /// Live handles of open floating windows, keyed by panel; runtime-only.
     float_handles: std::collections::HashMap<&'static str, rune::WindowHandle>,
     /// Startup work-area fit; runtime-only, evaluated once.
@@ -491,6 +509,12 @@ impl Studio {
             bottom_tab_cursor: None,
             #[cfg(feature = "workspace-experimental")]
             workspace: Default::default(),
+            #[cfg(feature = "workspace-experimental")]
+            float_group: Default::default(),
+            #[cfg(feature = "workspace-experimental")]
+            eq_panel: Default::default(),
+            #[cfg(feature = "workspace-experimental")]
+            grain_panel: Default::default(),
             float_handles: std::collections::HashMap::new(),
             fit: fit::State::default(),
             cursor: Live::new([0., 0.]),
@@ -679,7 +703,7 @@ impl Studio {
         if workspace::mounted(self, workspace::Panel::Forge) {
             return true;
         }
-        self.bottom_tab_visible(layout::BottomTab::Devices) && !self.layout.float_devices
+        self.bottom_tab_visible(layout::BottomTab::Devices) && !float::Panel::Devices.floated(self)
     }
 
     fn select_clip(&mut self, track: usize, clip: usize) {
@@ -796,6 +820,14 @@ impl Studio {
     }
 
     fn cursor_position(&self) {
+        #[cfg(feature = "workspace-experimental")]
+        if workspace::mounted(self, workspace::Panel::Notes)
+            || self.page == Page::Notes
+            || self.layout.float_editor
+            || (!workspace::active(self) && self.bottom_tab_visible(layout::BottomTab::Editor))
+        {
+            notes::sync_playhead(self);
+        }
         let (left, ppt, width) = self.viewport.get();
         let x = (self.position as f32 - left) * ppt;
         self.cursor
@@ -837,6 +869,10 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
     finished |= forge::poll(s, tx);
+    #[cfg(feature = "workspace-experimental")]
+    {
+        finished |= workspace::sync(s, tx);
+    }
     #[cfg(feature = "manifold-experimental")]
     {
         finished |= native_part::poll(s, tx);
@@ -1119,7 +1155,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     #[cfg(not(feature = "workspace-experimental"))]
     let maximized = false;
     if maximized {
-        tree = tree.child(bottom::view(s, &palette, w, avail).absolute(0., top));
+        tree = tree.child(bottom::view(s, cx, &palette, w, avail).absolute(0., top));
     } else if matches!(s.page, Page::Arrange | Page::Edit) {
         let arrange_h = (avail - bottom).max(1.0);
         if browser_w > 0.0 {
@@ -1140,7 +1176,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         } else if bottom > 0.0 {
             let slot_y = h - bottom - footer;
             tree = tree.child(
-                bottom::view(s, &palette, w, bottom)
+                bottom::view(s, cx, &palette, w, bottom)
                     .motion(zone_spring())
                     .absolute(0., slot_y),
             );
@@ -1578,6 +1614,16 @@ fn main() -> anyhow::Result<()> {
             ("forge-editor", forge::open_first_editor),
             #[cfg(feature = "workspace-experimental")]
             ("compose-forge", workspace::capture),
+            #[cfg(feature = "workspace-experimental")]
+            ("compose-eq", workspace::capture_eq),
+            #[cfg(feature = "workspace-experimental")]
+            ("compose-grains", workspace::capture_grains),
+            #[cfg(feature = "workspace-experimental")]
+            ("compose-precision", workspace::capture_precision),
+            #[cfg(feature = "workspace-experimental")]
+            ("sound-design", workspace::capture_automation),
+            #[cfg(feature = "workspace-experimental")]
+            ("rack-inserts", workspace::capture_rack),
             ("forge-playable", forge::open_first_playable),
             ("forge-filter1", |s| {
                 forge::open_first_editor_filter1(s);

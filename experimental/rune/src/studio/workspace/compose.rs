@@ -13,14 +13,39 @@ const SOUND: GroupId = GroupId(3);
 pub enum Panel {
     Notes,
     Automation,
+    Equalizer,
+    Precision,
+    Grains,
     Forge,
 }
 
 impl Panel {
+    pub const EDITORS: [Self; 5] = [
+        Self::Notes,
+        Self::Automation,
+        Self::Equalizer,
+        Self::Precision,
+        Self::Grains,
+    ];
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::EDITORS.into_iter().find(|panel| panel.key() == key)
+    }
+
+    pub fn index(self) -> usize {
+        Self::EDITORS
+            .iter()
+            .position(|p| *p == self)
+            .unwrap_or_default()
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             Self::Notes => "notes",
             Self::Automation => "automation",
+            Self::Equalizer => "eq",
+            Self::Precision => "precision",
+            Self::Grains => "grains",
             Self::Forge => "forge",
         }
     }
@@ -30,6 +55,9 @@ impl Panel {
             Self::Notes => 1,
             Self::Automation => 2,
             Self::Forge => 3,
+            Self::Equalizer => 4,
+            Self::Precision => 5,
+            Self::Grains => 6,
         })
     }
 }
@@ -46,6 +74,9 @@ impl Default for Compose {
             [
                 (Panel::Notes, 560.),
                 (Panel::Automation, 560.),
+                (Panel::Equalizer, 560.),
+                (Panel::Precision, 560.),
+                (Panel::Grains, 560.),
                 (Panel::Forge, 440.),
             ]
             .map(|(panel, width)| PanelSpec {
@@ -64,7 +95,7 @@ impl Default for Compose {
                     ratio_bp: 5000,
                     first: Box::new(LayoutNode::Tabs(TabGroup {
                         id: EDITORS,
-                        members: vec![Panel::Notes.id(), Panel::Automation.id()],
+                        members: Panel::EDITORS.map(Panel::id).to_vec(),
                         active: Panel::Notes.id(),
                     })),
                     second: Box::new(LayoutNode::Tabs(TabGroup {
@@ -96,9 +127,11 @@ impl Compose {
     pub fn left(&self) -> Panel {
         if let LayoutNode::Split(root) = self.model.main()
             && let LayoutNode::Tabs(tabs) = root.first.as_ref()
-            && tabs.active == Panel::Automation.id()
+            && let Some(panel) = Panel::EDITORS
+                .into_iter()
+                .find(|panel| panel.id() == tabs.active)
         {
-            Panel::Automation
+            panel
         } else {
             Panel::Notes
         }
@@ -109,11 +142,10 @@ impl Compose {
         if self.left() == panel {
             return true;
         }
-        let index = match panel {
-            Panel::Notes => 0,
-            Panel::Automation => 1,
-            Panel::Forge => return false,
-        };
+        if panel == Panel::Forge {
+            return false;
+        }
+        let index = panel.index();
         let mut tx = self.model.begin_transaction();
         tx.move_panel(
             &self.catalog,
@@ -181,6 +213,20 @@ impl Compose {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_editor_tabs_keep_identity_through_reflow() {
+        let mut host = Compose::default();
+        for panel in Panel::EDITORS.into_iter().rev() {
+            assert_eq!(Panel::from_key(panel.key()), Some(panel));
+            assert!(host.activate(panel));
+            host.resize(0.42, true);
+            assert_eq!(host.left(), panel);
+            assert!(host.split(1440., 400.).is_some());
+        }
+        assert!(!host.activate(Panel::Forge));
+        assert!(Panel::from_key("forge").is_none());
+    }
 
     #[test]
     fn resize_preview_preserves_tabs_and_cancel_restores_geometry() {
