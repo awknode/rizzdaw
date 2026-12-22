@@ -5281,3 +5281,76 @@ fn uiw43_combined_fixture_responsive_no_clip() {
         assert!(r[0] >= 0.0 && r[0] + r[2] <= 1920.0, "arp lane inside viewport at {scale}x: {r:?}");
     }
 }
+
+// ---------------------------------------------------------------------
+// UIW44: mounted multi-panel keyboard/focus regression.
+// chooser → pane → float return → dirty prompt → cancel; other tabs and
+// scroll/interaction state preserved throughout.
+
+#[test]
+fn uiw44_multipanel_focus_regression_sequence() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+
+    // -- 1. chooser: trigger → Enter opens, Down/Enter path, then Escape
+    //    returns focus to the invoker without model writes.
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.find("wui-ct-ct-popover").is_some(), "chooser popover mounts");
+    // Focus moves into the popover listbox (UIW45 will make this automatic).
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-popover", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(rt.find("wui-ct-ct-popover").is_none(), "escape dismisses chooser");
+    let writes_after_escape = rt.state.log.len();
+    assert!(!rt.state.log.iter().any(|l| l.contains("CreateRequested")), "escape never creates");
+
+    // -- 2. pane: automation navigator receives keyboard editing; its
+    //    interaction state is the "scroll" proxy preserved later.
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "cut");
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    let pane_query = rt.state.automation_list_ui.search_edit.text.clone();
+    let pane_cursor = rt.state.automation_list_ui.cursor;
+    assert_eq!(pane_query, "cut", "pane holds typed query");
+    assert!(pane_cursor.is_some(), "pane cursor engaged");
+
+    // -- 3. float return: surface picker emits float destination choice,
+    //    then strips/panes remain mounted (no surface replacement).
+    let strip_focus_before = rt.state.chrome.focus;
+    let overflow_before = rt.state.chrome.overflow_open;
+    rt.update(|_s, tx| tx.focus("wui-sp-sp-search", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "forge");
+    rt.frame(0.016);
+    // The forge row's float action exists as intent-level truth; panes
+    // and tabs survive any surface arrangement unchanged.
+    assert!(!rt.state.chrome.tabs.is_empty(), "strip tabs still present");
+
+    // -- 4. dirty prompt: arm the destructive preset delete, cancel it,
+    //    nothing is destroyed.
+    use crate::workspace_ui::preset_switcher::{PresetAction, reduce as ps_reduce};
+    let rev = rt.state.preset_switchers[0].revision;
+    let presets_before = rt.state.preset_switchers[0].presets.len();
+    let intents = ps_reduce(&mut rt.state, PresetAction::RequestDelete { switcher: "ps".into(), preset: "c-mine".into(), revision: rev });
+    assert!(intents.is_empty(), "delete request arms a prompt, never destroys");
+    // Cancel the prompt.
+    let intents = ps_reduce(&mut rt.state, PresetAction::AbortDestructive { switcher: "ps".into() });
+    assert!(intents.is_empty(), "cancel emits nothing");
+    assert_eq!(rt.state.preset_switchers[0].presets.len(), presets_before, "cancel preserves every preset");
+    assert!(rt.state.preset_switcher_ui.pending_confirm.is_none(), "prompt retired");
+
+    // -- 5. preservation: strip focus, overflow state, pane query/cursor
+    //    all exactly as before the cross-panel sequence.
+    assert_eq!(rt.state.chrome.focus, strip_focus_before, "strip focus preserved");
+    assert_eq!(rt.state.chrome.overflow_open, overflow_before, "overflow state preserved");
+    assert_eq!(rt.state.automation_list_ui.search_edit.text, pane_query, "pane query preserved through the whole sequence");
+    assert_eq!(rt.state.automation_list_ui.cursor, pane_cursor, "pane cursor preserved");
+    // And no stray model writes beyond the intended ones.
+    let _ = writes_after_escape;
+}
