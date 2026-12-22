@@ -5,7 +5,10 @@
 //! grain DSP: all granulation is performed by `manifold_pack_spectral`'s
 //! `Granulator` at the exact pinned revision.
 
-use manifold_pack_spectral::granulator::{DEFAULTS, Granulator};
+pub use manifold_pack_spectral::granulator::GrainSnapshot;
+use manifold_pack_spectral::granulator::{
+    DEFAULTS, Granulator, GranulatorBehavior, SharedStereoSource,
+};
 use std::error::Error;
 use std::fmt;
 
@@ -320,9 +323,20 @@ impl PreparedGranular {
             });
         }
 
-        let mut kernel = Granulator::new(config.sample_rate, config.max_frames, DEFAULTS);
-        let source = generated_stereo(config.sample_rate, memory.source_frames);
-        if !kernel.load_stereo(source, config.sample_rate) {
+        let mut kernel = Granulator::new_source_only_unloaded(config.sample_rate, DEFAULTS)
+            .with_behavior(GranulatorBehavior {
+                reset_seed: Some(RESET_SEED),
+                immediate_first_grain: true,
+            });
+        let generated = generated_stereo(config.sample_rate, memory.source_frames);
+        let source = SharedStereoSource::from_interleaved(
+            &generated,
+            config.sample_rate,
+            config.sample_rate,
+            memory.source_frames,
+        )
+        .map_err(|_| PrepareError::SourceRejected)?;
+        if kernel.try_install_shared_source(source).is_err() {
             return Err(PrepareError::SourceRejected);
         }
         kernel.set_parameter(8, 0.0);
@@ -360,6 +374,20 @@ impl PreparedGranular {
 
     pub fn active_occurrence(&self) -> Option<u64> {
         self.voice.map(|voice| voice.occurrence_id)
+    }
+
+    /// Copy active upstream grain snapshots into caller storage without
+    /// allocation. Call only from the render owner; UI exchange/decimation is
+    /// host work outside the audio callback.
+    pub fn snapshot_active_grains(&self, out: &mut [GrainSnapshot]) -> usize {
+        self.kernel.snapshot_active_grains(out)
+    }
+
+    /// Retire the shared source explicitly. Call this on a worker/non-audio
+    /// thread; the name is part of the ownership contract because dropping the
+    /// final Arc on an audio callback is forbidden.
+    pub fn retire_on_worker(mut self) {
+        let _ = self.kernel.take_shared_source();
     }
 
     pub fn voice_snapshot(&self) -> Option<VoiceSnapshot> {
@@ -510,6 +538,7 @@ impl PreparedGranular {
             } => {
                 let gain = self.voice.map_or(0.0, |voice| voice.gain);
                 self.voice = Some(self.attack_voice(occurrence_id, pitch_midi, velocity, gain));
+                self.kernel.reset_with_seed(occurrence_seed(occurrence_id));
                 self.update_kernel_pitch();
                 self.sync_kernel_enable();
             }
@@ -696,10 +725,10 @@ fn validated_control(
 }
 
 fn memory_report(config: PrepareConfig) -> MemoryReport {
-    let ring_frames =
-        ((config.sample_rate * 4.0) as usize + config.max_frames.max(16)).next_power_of_two();
-    let ring_bytes = ring_frames * 2 * std::mem::size_of::<f32>();
-    let stamp_bytes = ring_frames * std::mem::size_of::<u64>();
+    // UP22 source-only kernels have no capture-ring or stamp-table allocation.
+    let ring_frames = 0;
+    let ring_bytes = 0;
+    let stamp_bytes = 0;
     let source_frames = (config.sample_rate * config.source_seconds).round() as usize;
     let source_bytes = source_frames * 2 * std::mem::size_of::<f32>();
     let input_silence_bytes = config.max_frames * 2 * std::mem::size_of::<f32>();
@@ -714,6 +743,16 @@ fn memory_report(config: PrepareConfig) -> MemoryReport {
         total_bytes,
         ceiling_bytes: config.memory_ceiling_bytes,
     }
+}
+
+const RESET_SEED: u64 = 0x5eed_1234_abcd;
+const SEED_MASK: u64 = 0xffff_ffff_ffff;
+
+fn occurrence_seed(occurrence_id: u64) -> u64 {
+    let mut z = occurrence_id.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (z ^ (z >> 31)) & SEED_MASK
 }
 
 fn generated_stereo(sample_rate: f32, frames: usize) -> Vec<f32> {

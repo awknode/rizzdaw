@@ -30,10 +30,14 @@ fn render(
 }
 
 fn render_pitch(pitch: f32, velocity: f32) -> (Vec<f32>, Vec<f32>) {
+    render_pitch_id(pitch, velocity, 1)
+}
+
+fn render_pitch_id(pitch: f32, velocity: f32, occurrence_id: u64) -> (Vec<f32>, Vec<f32>) {
     let mut instrument = make_instrument();
     render(
         &mut instrument,
-        &[timed(0, note_on(1, pitch, velocity))],
+        &[timed(0, note_on(occurrence_id, pitch, velocity))],
         8192,
     )
 }
@@ -49,14 +53,16 @@ fn prepare_uses_explicit_memory_ceiling_and_short_generated_stereo() {
     let config = PrepareConfig::new(48_000.0, 512);
     let instrument = PreparedGranular::prepare(config).expect("prepare");
     let memory = instrument.memory_report();
-    assert_eq!(memory.ring_frames, 262_144);
-    assert_eq!(memory.ring_bytes, 2_097_152);
-    assert_eq!(memory.stamp_bytes, 2_097_152);
+    assert_eq!(memory.ring_frames, 0);
+    assert_eq!(memory.ring_bytes, 0);
+    assert_eq!(memory.stamp_bytes, 0);
     assert_eq!(memory.source_frames, 48_000);
     assert_eq!(memory.source_bytes, 384_000);
     assert_eq!(memory.input_silence_bytes, 4_096);
-    assert_eq!(memory.total_bytes, 4_582_400);
+    assert_eq!(memory.total_bytes, 388_096);
     assert_eq!(memory.ceiling_bytes, DEFAULT_MEMORY_CEILING_BYTES);
+    assert!(instrument.kernel.is_source_only());
+    assert_eq!(instrument.kernel.capture_ring_bytes(), 0);
 
     let rejected =
         PrepareConfig::new(48_000.0, 512).with_memory_ceiling_bytes(memory.total_bytes - 1);
@@ -301,4 +307,97 @@ fn combined_pitch_boundaries_are_inclusive_and_outside_is_rejected() {
             "base={base} root={root} pitch={pitch}"
         );
     }
+}
+
+#[test]
+fn occurrence_seeded_replay_is_exact_and_identities_are_distinct() {
+    let first = render_pitch_id(60.0, 0.8, 7);
+    let repeat_fresh = render_pitch_id(60.0, 0.8, 7);
+    assert_eq!(first, repeat_fresh);
+    let other_identity = render_pitch_id(60.0, 0.8, 8);
+    assert_ne!(first, other_identity);
+
+    let mut instrument = make_instrument();
+    let first_repeat = render(&mut instrument, &[timed(0, note_on(7, 60.0, 0.8))], 8192);
+    render(&mut instrument, &[timed(0, GranularEvent::Panic)], 16);
+    let second_repeat = render(&mut instrument, &[timed(0, note_on(7, 60.0, 0.8))], 8192);
+    assert_eq!(first_repeat, second_repeat);
+}
+
+fn snapshot_positions_for_pitch(pitch: f32) -> Vec<f32> {
+    let mut instrument = make_instrument();
+    assert!(instrument.set_control(0, 500.0));
+    assert!(instrument.set_control(1, 100.0));
+    assert!(instrument.set_control(9, 0.25));
+    assert!(instrument.set_control(10, 0.5));
+    render(&mut instrument, &[timed(0, note_on(1, pitch, 1.0))], 4096);
+    let mut snapshots = [GrainSnapshot::default(); 64];
+    let count = instrument.snapshot_active_grains(&mut snapshots);
+    snapshots[..count]
+        .iter()
+        .map(|snapshot| snapshot.normalized_position)
+        .collect()
+}
+
+#[test]
+fn strict_crop_contains_grain_read_positions_at_pitch_extremes() {
+    for pitch in [36.0, 60.0, 84.0] {
+        let positions = snapshot_positions_for_pitch(pitch);
+        assert!(!positions.is_empty(), "no grain snapshots at pitch {pitch}");
+        assert!(
+            positions
+                .iter()
+                .all(|position| *position >= 0.25 && *position < 0.5),
+            "pitch {pitch} positions escaped crop: {positions:?}"
+        );
+    }
+}
+
+#[test]
+fn stale_grains_are_contained_after_crop_shrinks() {
+    let mut instrument = make_instrument();
+    assert!(instrument.set_control(0, 500.0));
+    assert!(instrument.set_control(1, 100.0));
+    render(&mut instrument, &[timed(0, note_on(1, 84.0, 1.0))], 4096);
+    render(
+        &mut instrument,
+        &[
+            timed(
+                0,
+                GranularEvent::ControlChange {
+                    control_id: 9,
+                    value: 0.25,
+                },
+            ),
+            timed(
+                0,
+                GranularEvent::ControlChange {
+                    control_id: 10,
+                    value: 0.5,
+                },
+            ),
+        ],
+        1024,
+    );
+    let mut snapshots = [GrainSnapshot::default(); 64];
+    let count = instrument.snapshot_active_grains(&mut snapshots);
+    assert!(count > 0);
+    assert!(
+        snapshots[..count]
+            .iter()
+            .all(|snapshot| snapshot.normalized_position >= 0.25
+                && snapshot.normalized_position < 0.5)
+    );
+}
+
+#[test]
+fn empty_or_reversed_crop_is_exactly_silent() {
+    let mut instrument = make_instrument();
+    assert!(instrument.set_control(9, 0.5));
+    assert!(instrument.set_control(10, 0.25));
+    let (left, right) = render(&mut instrument, &[timed(0, note_on(1, 60.0, 1.0))], 4096);
+    assert!(left.iter().all(|sample| *sample == 0.0));
+    assert!(right.iter().all(|sample| *sample == 0.0));
+    let mut snapshots = [GrainSnapshot::default(); 64];
+    assert_eq!(instrument.snapshot_active_grains(&mut snapshots), 0);
 }

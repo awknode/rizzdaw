@@ -76,7 +76,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 [[package]]
 name = "manifold-node"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=cc42fb663b94811eea403b369a63cc8c53659d03#cc42fb663b94811eea403b369a63cc8c53659d03"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=8c14b6a11244e1106467c0eccd4d72ed6c41aa02#8c14b6a11244e1106467c0eccd4d72ed6c41aa02"
 dependencies = [
  "serde_json",
 ]
@@ -84,7 +84,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-sampler"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=cc42fb663b94811eea403b369a63cc8c53659d03#cc42fb663b94811eea403b369a63cc8c53659d03"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=8c14b6a11244e1106467c0eccd4d72ed6c41aa02#8c14b6a11244e1106467c0eccd4d72ed6c41aa02"
 dependencies = [
  "manifold-node",
 ]
@@ -92,7 +92,7 @@ dependencies = [
 [[package]]
 name = "manifold-pack-spectral"
 version = "0.2.38"
-source = "git+https://github.com/ShamanicArts/manifold.git?rev=cc42fb663b94811eea403b369a63cc8c53659d03#cc42fb663b94811eea403b369a63cc8c53659d03"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=8c14b6a11244e1106467c0eccd4d72ed6c41aa02#8c14b6a11244e1106467c0eccd4d72ed6c41aa02"
 dependencies = [
  "manifold-node",
  "manifold-pack-sampler",
