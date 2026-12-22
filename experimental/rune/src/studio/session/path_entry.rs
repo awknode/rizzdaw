@@ -10,6 +10,7 @@ use rune::{El, FileDialogOptions, Key, KeyEvent, TextEdit, TextStyle, el, text_i
 pub(crate) struct PathState {
     chooser: Option<ProjectId>,
     draft: Option<Draft>,
+    footer_save: bool,
 }
 
 impl PathState {
@@ -336,16 +337,70 @@ fn submit_path(s: &mut Studio, tx: &mut Tx, id: ProjectId, chosen: Option<PathBu
     tx.focus(FIELD, false);
 }
 
-/// 106 × 22 logical points. Mount both actions on Studio, Open on Welcome.
+const FOOTER: &str = "project-path-actions";
+const OPEN: &str = "project-open-path";
+const SAVE: &str = "project-save-path";
+
+impl PathState {
+    /// The footer is one Tab stop. Keep both named buttons independently
+    /// pressable, and show the toolbar's ring on its active descendant.
+    pub(crate) fn footer(&self, p: &Palette) -> El {
+        let u = p.scale;
+        let mut bar = el()
+            .key(FOOTER)
+            .role("toolbar")
+            .label("Project paths")
+            .help(
+                "Left and Right choose Open path or Save as path. Enter opens the selected dialog.",
+            )
+            .size(218. * u, 22. * u)
+            .focusable(true)
+            .active_descendant(if self.footer_save { SAVE } else { OPEN })
+            .on_key(footer_key);
+        for (save, x) in [(false, 0.), (true, 112.)] {
+            let mut button = path_button(p, save).focusable(false);
+            if save == self.footer_save {
+                button = button.focus_ring_for(FOOTER, 2., 1., p.accent);
+            }
+            bar = bar.child(button.absolute(x * u, 0.));
+        }
+        bar
+    }
+}
+
+fn footer_key(s: &mut Studio, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let mods = &event.mods;
+    if mods.cmd || mods.ctrl || mods.logo || mods.alt || mods.shift {
+        return false;
+    }
+    match event.key {
+        Key::Left | Key::Right => {
+            // With two actions, both directions wrap to the other one.
+            s.project_path.footer_save = !s.project_path.footer_save;
+            tx.instant();
+        }
+        Key::Enter => {
+            if !tx.key_repeat() {
+                let save = s.project_path.footer_save;
+                begin_manual(s, tx, Action::project_file(save), false);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Welcome mounts Open alone and keeps its own keyboard stop.
 pub(crate) fn path_button(p: &Palette, save: bool) -> El {
     let (key, label) = if save {
-        ("project-save-path", "Save as path…")
+        (SAVE, "Save as path…")
     } else {
-        ("project-open-path", "Open path…")
+        (OPEN, "Open path…")
     };
     p.control(key, label, 106., false, |_| {})
         .size(106. * p.scale, 22. * p.scale)
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            s.project_path.footer_save = save;
             begin_manual(s, tx, Action::project_file(save), false);
         })
 }

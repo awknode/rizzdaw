@@ -1374,11 +1374,11 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         );
     }
     if paths_fit {
-        footer_el = footer_el
-            .child(session::path_button(&palette, false).absolute(path_x, 2.5 * scale))
-            .child(
-                session::path_button(&palette, true).absolute(path_x + 112. * scale, 2.5 * scale),
-            );
+        footer_el = footer_el.child(
+            s.project_path
+                .footer(&palette)
+                .absolute(path_x, 2.5 * scale),
+        );
     }
     tree = tree.child(footer_el);
     if s.link.open && s.prompt.is_none() && s.forge.replace.is_none() {

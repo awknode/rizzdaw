@@ -2,7 +2,7 @@ use super::{
     Controller, Score, Scratch, Studio, Transition, answer, fs, rename, save_and_continue,
     save_dialog,
 };
-use crate::session::{Palette, open, path_button, project_overlay};
+use crate::session::{Palette, open, project_overlay};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, el};
 use std::path::Path;
 
@@ -14,8 +14,7 @@ fn runtime(source: &Path) -> anyhow::Result<Runtime<Studio>> {
             let p = Palette::new(s.style, 640., 400., 1.);
             let tree = el()
                 .size(640., 400.)
-                .child(path_button(&p, false).absolute(8., 8.))
-                .child(path_button(&p, true).absolute(122., 8.));
+                .child(s.project_path.footer(&p).absolute(8., 8.));
             project_overlay(s, &p, 640., 400., tree)
         },
         (640., 400.),
@@ -28,6 +27,85 @@ fn runtime(source: &Path) -> anyhow::Result<Runtime<Studio>> {
 fn settle(rt: &mut Runtime<Studio>) {
     rt.frame(0.016);
     rt.frame(0.016);
+}
+
+#[test]
+fn studio_footer_is_one_stop_with_two_named_manual_path_actions() -> anyhow::Result<()> {
+    const BAR: &str = "project-path-actions";
+    const OPEN: &str = "project-open-path";
+    const SAVE: &str = "project-save-path";
+
+    fn press(rt: &mut Runtime<Studio>, key: Key, shift: bool) {
+        let mut event = KeyEvent::from(key);
+        event.mods.shift = shift;
+        rt.key(event.clone());
+        rt.key_up(event);
+        settle(rt);
+    }
+
+    fn selected(rt: &Runtime<Studio>, key: &str) {
+        assert_eq!(rt.presented_focus_key(), Some(BAR));
+        assert!(!rt.state.project_path.active());
+        let tree = rt.accessibility_tree();
+        let (_, bar) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
+        assert_eq!(bar.author_id(), Some(BAR));
+        assert!(
+            tree.nodes.iter().any(|(id, n)| {
+                Some(*id) == bar.active_descendant() && n.author_id() == Some(key)
+            })
+        );
+    }
+
+    let scratch = Scratch::new()?;
+    let source = Controller::create(&scratch.0.join("Original.rizz"))?;
+    let mut s = Studio::new(Score::load(&source, true)?);
+    s.switch(crate::Page::Arrange);
+    s.layout = Default::default();
+    s.layout.bottom_open = true;
+    let mut rt = Runtime::new(s, crate::view, (911., 512.), Env::new(true, 1.5));
+    settle(&mut rt);
+    let elements = rt.elements();
+    for (key, label, stop) in [
+        (BAR, "Project paths", true),
+        (OPEN, "Open path…", false),
+        (SAVE, "Save as path…", false),
+    ] {
+        let node = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap();
+        assert_eq!(node.label.as_deref(), Some(label));
+        assert_eq!(node.focusable, stop);
+        assert!(!node.disabled && !node.inert);
+    }
+    rt.update(|_, tx| tx.focus("resize-bottom", true));
+    settle(&mut rt);
+    press(&mut rt, Key::Tab, false);
+    selected(&rt, OPEN);
+    press(&mut rt, Key::Right, true);
+    selected(&rt, OPEN);
+    for (arrow, action, title) in [
+        (Key::Right, SAVE, "Save project as"),
+        (Key::Left, OPEN, "Open project"),
+    ] {
+        press(&mut rt, arrow, false);
+        selected(&rt, action);
+        press(&mut rt, Key::Enter, false);
+        assert_eq!(rt.presented_focus_key(), Some("project-path"));
+        assert!(rt.file_dialog().is_none());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("project-path-dialog")
+                    && e.label.as_deref() == Some(title))
+        );
+        press(&mut rt, Key::Escape, false);
+        selected(&rt, action);
+    }
+    press(&mut rt, Key::Tab, true);
+    assert_eq!(rt.presented_focus_key(), Some("resize-bottom"));
+    assert_eq!(rt.state.song.ctl.source(), source);
+    Ok(())
 }
 
 fn enter(rt: &mut Runtime<Studio>, path: &Path) {
