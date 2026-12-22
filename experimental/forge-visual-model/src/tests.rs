@@ -2750,3 +2750,145 @@ fn fw18_fixture_preserves_pan_spread_unison_bounds() {
     );
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 6);
 }
+
+#[test]
+fn fw19_fixture_preserves_macro_assignment_range_intersection_reversal() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw19-macro-assignment-ranges.json"
+    ))
+    .expect("valid FW19 fixture");
+    fn close(value: &serde_json::Value, expected: f64, tolerance: f64) {
+        assert!(
+            (value.as_f64().unwrap() - expected).abs() <= tolerance,
+            "{value} != {expected}"
+        );
+    }
+    assert_eq!(fixture["schema"], 1);
+    assert!(
+        fixture["semantics"]
+            .as_str()
+            .unwrap()
+            .contains("isolated hypothetical full macro-sweep")
+    );
+
+    let opening = &fixture["openingLivePatch"];
+    close(&opening["filter1CutoffBaseNormalized"], 0.5, 1e-15);
+    close(&opening["macro1Normalized"], 0.625, 1e-15);
+    close(&opening["macro2Normalized"], 0.25, 1e-15);
+    let open_m1 = &opening["cutoffMacro1Routes"][0];
+    assert_eq!(open_m1["slot"], 1);
+    close(&open_m1["effectiveDepth"], 0.4, 1e-15);
+    close(&open_m1["orderedLow"], 0.5, 1e-15);
+    close(&open_m1["orderedHigh"], 0.9, 1e-15);
+    assert_eq!(open_m1["reversed"], false);
+    assert_eq!(open_m1["endpointClamped"], false);
+    let open_m2 = &opening["cutoffMacro2Routes"][0];
+    assert_eq!(open_m2["slot"], 2);
+    close(&open_m2["effectiveDepth"], -0.45, 1e-15);
+    close(&open_m2["orderedLow"], 0.04999999999999999, 1e-15);
+    close(&open_m2["orderedHigh"], 0.5, 1e-15);
+    assert_eq!(open_m2["reversed"], true);
+    assert_eq!(opening["sameDestinationIntersection"]["kind"], "point");
+    close(&opening["sameDestinationIntersection"]["low"], 0.5, 1e-15);
+    close(&opening["sameDestinationIntersection"]["width"], 0.0, 1e-15);
+    close(
+        &opening["aggregateCutoffTravel"]["low"],
+        0.04999999999999999,
+        1e-15,
+    );
+    close(&opening["aggregateCutoffTravel"]["high"], 0.9, 1e-15);
+    assert_eq!(
+        opening["canonicalMacroStrip"]["macro2Cutoff"]["summary"],
+        "Cutoff · filter1.cutoff -0.45 · 0.50→0.05"
+    );
+    assert_eq!(
+        opening["canonicalMacroStrip"]["macro1Osc1Pos"]["reversed"],
+        true
+    );
+
+    let edited = &fixture["editedDraft"];
+    assert_eq!(edited["revisionChanged"], true);
+    assert_eq!(edited["requestReplace"], false);
+    assert_eq!(edited["requestLastTouched"], "filter1.cutoff");
+    assert_eq!(edited["requestBodySet"]["matrix.2.depth"], 0.75);
+    close(
+        &edited["snapshot"]["filter1CutoffBaseNormalized"],
+        0.8,
+        1e-15,
+    );
+    let edit_m1 = &edited["snapshot"]["cutoffMacro1Routes"][0];
+    close(&edit_m1["rawEndNormalized"], 1.2000000000000002, 1e-15);
+    close(&edit_m1["endNormalized"], 1.0, 1e-15);
+    assert_eq!(edit_m1["endpointClamped"], true);
+    close(&edit_m1["width"], 0.19999999999999996, 1e-15);
+    let edit_m2 = &edited["snapshot"]["cutoffMacro2Routes"][0];
+    assert_eq!(edit_m2["depthOverridden"], true);
+    close(&edit_m2["baseDepth"], -0.45, 1e-15);
+    close(&edit_m2["effectiveDepth"], 0.5, 1e-15);
+    assert_eq!(edit_m2["reversed"], false);
+    assert_eq!(
+        edited["snapshot"]["sameDestinationIntersection"]["kind"],
+        "interval"
+    );
+    close(
+        &edited["snapshot"]["sameDestinationIntersection"]["low"],
+        0.8,
+        1e-15,
+    );
+    close(
+        &edited["snapshot"]["sameDestinationIntersection"]["high"],
+        1.0,
+        1e-15,
+    );
+    assert_eq!(
+        edited["snapshot"]["canonicalMacroStrip"]["macro2Cutoff"]["compactSummary"],
+        "F1 Cut +0.50 · 0.80→1.00"
+    );
+
+    assert_eq!(
+        fixture["macroValueOnlyDraft"]["endpointIntervalsUnchangedFromOpening"],
+        true
+    );
+    close(
+        &fixture["macroValueOnlyDraft"]["snapshot"]["macro1Normalized"],
+        0.2,
+        1e-15,
+    );
+    close(
+        &fixture["macroValueOnlyDraft"]["snapshot"]["macro2Normalized"],
+        0.9,
+        1e-15,
+    );
+    close(
+        &fixture["macroValueOnlyDraft"]["snapshot"]["cutoffMacro1Routes"][0]["orderedHigh"],
+        0.9,
+        1e-15,
+    );
+    close(
+        &fixture["macroValueOnlyDraft"]["snapshot"]["cutoffMacro2Routes"][0]["orderedLow"],
+        0.04999999999999999,
+        1e-15,
+    );
+
+    let zero = &fixture["zeroDepthDraft"]["snapshot"]["cutoffMacro1Routes"][0];
+    assert_eq!(zero["depthOverridden"], true);
+    close(&zero["effectiveDepth"], 0.0, 1e-15);
+    assert_eq!(zero["zeroWidth"], true);
+    close(&zero["width"], 0.0, 1e-15);
+    assert_eq!(zero["reversed"], false);
+
+    let measured = &fixture["measuredComparisons"];
+    for key in [
+        "draftCutoffBaseMoved",
+        "draftMacro2DepthReversedToPositive",
+        "openingMacro2Reversed",
+        "openingIntersectionIsPointAtBase",
+        "editedIntersectionIsWide",
+        "zeroDepthRouteIsZeroWidth",
+        "macroValuesDoNotDefineSweepEndpoints",
+    ] {
+        assert_eq!(measured[key], true, "{key}");
+    }
+    assert_eq!(measured["editedMacro2Reversed"], false);
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 6);
+}

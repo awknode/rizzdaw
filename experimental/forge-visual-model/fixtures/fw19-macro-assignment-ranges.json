@@ -1,0 +1,670 @@
+{
+  "boundaries": [
+    "macro1..macro8 knob values are matrix source states; the hypothetical assignment sweep spans the full source domain0..1 regardless of current knob value",
+    "negative effective depth reverses endpoint order in destination-normalized presentation; matrix.N.depth normalized0.5 is exactly zero depth",
+    "matrix.N.depth overrides are draft patch state until a host accepts and publishes the generated request; the live/opening patch does not change by editing the draft object",
+    "same-destination interval intersection is only overlap of isolated per-macro endpoint intervals, not joint modulation truth",
+    "aggregate modulation travel remains the conservative sum of independent source ranges and can be wider than either overlap or union endpoints imply",
+    "routes using a macro as via are not flattened here because their endpoints depend on live primary-source signals"
+  ],
+  "editedDraft": {
+    "afterRevision": 2,
+    "beforeRevision": 0,
+    "requestBodyOmitsOpeningPresetName": true,
+    "requestBodyRoute": [
+      {
+        "depth": 0.4,
+        "dest": "filter1.cutoff",
+        "slot": 1,
+        "source": "macro1"
+      },
+      {
+        "depth": -0.45,
+        "dest": "filter1.cutoff",
+        "slot": 2,
+        "source": "macro2"
+      },
+      {
+        "depth": -0.2,
+        "dest": "osc1.pos",
+        "slot": 3,
+        "source": "macro1"
+      }
+    ],
+    "requestBodySet": {
+      "filter1.cutoff": 0.8,
+      "macro1": 0.625,
+      "macro2": 0.25,
+      "matrix.2.depth": 0.75,
+      "osc1.pos": 0.75
+    },
+    "requestLastTouched": "filter1.cutoff",
+    "requestReplace": false,
+    "revisionChanged": true,
+    "snapshot": {
+      "aggregateCutoffTravel": {
+        "base": 0.8,
+        "high": 1.0,
+        "low": 0.8
+      },
+      "canonicalMacroStrip": {
+        "macro1Cutoff": {
+          "baseDepth": 0.4,
+          "compactSummary": "F1 Cut +0.40 · 0.80→1.00",
+          "depth": 0.4,
+          "depthOverridden": false,
+          "endMaxNormalized": 1.0,
+          "endMinNormalized": 1.0,
+          "macroValueNormalized": 0.625,
+          "reversed": false,
+          "slot": 1,
+          "startNormalized": 0.8,
+          "stateText": "2 direct routes",
+          "summary": "Cutoff · filter1.cutoff +0.40 · 0.80→1.00",
+          "viaScaled": false
+        },
+        "macro1Osc1Pos": {
+          "baseDepth": -0.2,
+          "compactSummary": "O1 Pos -0.20 · 0.75→0.55",
+          "depth": -0.2,
+          "depthOverridden": false,
+          "endMaxNormalized": 0.55,
+          "endMinNormalized": 0.55,
+          "macroValueNormalized": 0.625,
+          "reversed": true,
+          "slot": 3,
+          "startNormalized": 0.75,
+          "stateText": "2 direct routes",
+          "summary": "Position · osc1.pos -0.20 · 0.75→0.55",
+          "viaScaled": false
+        },
+        "macro2Cutoff": {
+          "baseDepth": -0.45,
+          "compactSummary": "F1 Cut +0.50 · 0.80→1.00",
+          "depth": 0.5,
+          "depthOverridden": true,
+          "endMaxNormalized": 1.0,
+          "endMinNormalized": 1.0,
+          "macroValueNormalized": 0.25,
+          "reversed": false,
+          "slot": 2,
+          "startNormalized": 0.8,
+          "stateText": "1 direct route",
+          "summary": "Cutoff · filter1.cutoff +0.50 · 0.80→1.00",
+          "viaScaled": false
+        }
+      },
+      "cutoffMacro1Routes": [
+        {
+          "baseDepth": 0.4,
+          "baseNormalized": 0.8,
+          "depthOverridden": false,
+          "destination": "filter1.cutoff",
+          "effectiveDepth": 0.4,
+          "endNormalized": 1.0,
+          "endpointClamped": true,
+          "macro": "macro1",
+          "orderedHigh": 1.0,
+          "orderedLow": 0.8,
+          "rawEndNormalized": 1.2000000000000002,
+          "reversed": false,
+          "slot": 1,
+          "width": 0.19999999999999996,
+          "zeroWidth": false
+        }
+      ],
+      "cutoffMacro2Routes": [
+        {
+          "baseDepth": -0.45,
+          "baseNormalized": 0.8,
+          "depthOverridden": true,
+          "destination": "filter1.cutoff",
+          "effectiveDepth": 0.5,
+          "endNormalized": 1.0,
+          "endpointClamped": true,
+          "macro": "macro2",
+          "orderedHigh": 1.0,
+          "orderedLow": 0.8,
+          "rawEndNormalized": 1.3,
+          "reversed": false,
+          "slot": 2,
+          "width": 0.19999999999999996,
+          "zeroWidth": false
+        }
+      ],
+      "filter1CutoffBaseNormalized": 0.8,
+      "macro1Normalized": 0.625,
+      "macro2Normalized": 0.25,
+      "osc1PosBaseNormalized": 0.75,
+      "osc1PosMacro1Routes": [
+        {
+          "baseDepth": -0.2,
+          "baseNormalized": 0.75,
+          "depthOverridden": false,
+          "destination": "osc1.pos",
+          "effectiveDepth": -0.2,
+          "endNormalized": 0.55,
+          "endpointClamped": false,
+          "macro": "macro1",
+          "orderedHigh": 0.75,
+          "orderedLow": 0.55,
+          "rawEndNormalized": 0.55,
+          "reversed": true,
+          "slot": 3,
+          "width": 0.19999999999999996,
+          "zeroWidth": false
+        }
+      ],
+      "patch": {
+        "preset": "FW19",
+        "route": [
+          {
+            "depth": 0.4,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "macro1"
+          },
+          {
+            "depth": -0.45,
+            "dest": "filter1.cutoff",
+            "slot": 2,
+            "source": "macro2"
+          },
+          {
+            "depth": -0.2,
+            "dest": "osc1.pos",
+            "slot": 3,
+            "source": "macro1"
+          }
+        ],
+        "set": {
+          "filter1.cutoff": 0.8,
+          "macro1": 0.625,
+          "macro2": 0.25,
+          "matrix.2.depth": 0.75,
+          "osc1.pos": 0.75
+        },
+        "version": 1
+      },
+      "sameDestinationIntersection": {
+        "high": 1.0,
+        "kind": "interval",
+        "low": 0.8,
+        "width": 0.19999999999999996
+      }
+    }
+  },
+  "fixture": "fw19-macro-assignment-ranges",
+  "macroValueOnlyDraft": {
+    "endpointIntervalsUnchangedFromOpening": true,
+    "snapshot": {
+      "aggregateCutoffTravel": {
+        "base": 0.5,
+        "high": 0.9,
+        "low": 0.04999999999999999
+      },
+      "canonicalMacroStrip": {
+        "macro1Cutoff": {
+          "baseDepth": 0.4,
+          "compactSummary": "F1 Cut +0.40 · 0.50→0.90",
+          "depth": 0.4,
+          "depthOverridden": false,
+          "endMaxNormalized": 0.9,
+          "endMinNormalized": 0.9,
+          "macroValueNormalized": 0.2,
+          "reversed": false,
+          "slot": 1,
+          "startNormalized": 0.5,
+          "stateText": "2 direct routes",
+          "summary": "Cutoff · filter1.cutoff +0.40 · 0.50→0.90",
+          "viaScaled": false
+        },
+        "macro1Osc1Pos": {
+          "baseDepth": -0.2,
+          "compactSummary": "O1 Pos -0.20 · 0.75→0.55",
+          "depth": -0.2,
+          "depthOverridden": false,
+          "endMaxNormalized": 0.55,
+          "endMinNormalized": 0.55,
+          "macroValueNormalized": 0.2,
+          "reversed": true,
+          "slot": 3,
+          "startNormalized": 0.75,
+          "stateText": "2 direct routes",
+          "summary": "Position · osc1.pos -0.20 · 0.75→0.55",
+          "viaScaled": false
+        },
+        "macro2Cutoff": {
+          "baseDepth": -0.45,
+          "compactSummary": "F1 Cut -0.45 · 0.50→0.05",
+          "depth": -0.45,
+          "depthOverridden": false,
+          "endMaxNormalized": 0.04999999999999999,
+          "endMinNormalized": 0.04999999999999999,
+          "macroValueNormalized": 0.9,
+          "reversed": true,
+          "slot": 2,
+          "startNormalized": 0.5,
+          "stateText": "1 direct route",
+          "summary": "Cutoff · filter1.cutoff -0.45 · 0.50→0.05",
+          "viaScaled": false
+        }
+      },
+      "cutoffMacro1Routes": [
+        {
+          "baseDepth": 0.4,
+          "baseNormalized": 0.5,
+          "depthOverridden": false,
+          "destination": "filter1.cutoff",
+          "effectiveDepth": 0.4,
+          "endNormalized": 0.9,
+          "endpointClamped": false,
+          "macro": "macro1",
+          "orderedHigh": 0.9,
+          "orderedLow": 0.5,
+          "rawEndNormalized": 0.9,
+          "reversed": false,
+          "slot": 1,
+          "width": 0.4,
+          "zeroWidth": false
+        }
+      ],
+      "cutoffMacro2Routes": [
+        {
+          "baseDepth": -0.45,
+          "baseNormalized": 0.5,
+          "depthOverridden": false,
+          "destination": "filter1.cutoff",
+          "effectiveDepth": -0.45,
+          "endNormalized": 0.04999999999999999,
+          "endpointClamped": false,
+          "macro": "macro2",
+          "orderedHigh": 0.5,
+          "orderedLow": 0.04999999999999999,
+          "rawEndNormalized": 0.04999999999999999,
+          "reversed": true,
+          "slot": 2,
+          "width": 0.45,
+          "zeroWidth": false
+        }
+      ],
+      "filter1CutoffBaseNormalized": 0.5,
+      "macro1Normalized": 0.2,
+      "macro2Normalized": 0.9,
+      "osc1PosBaseNormalized": 0.75,
+      "osc1PosMacro1Routes": [
+        {
+          "baseDepth": -0.2,
+          "baseNormalized": 0.75,
+          "depthOverridden": false,
+          "destination": "osc1.pos",
+          "effectiveDepth": -0.2,
+          "endNormalized": 0.55,
+          "endpointClamped": false,
+          "macro": "macro1",
+          "orderedHigh": 0.75,
+          "orderedLow": 0.55,
+          "rawEndNormalized": 0.55,
+          "reversed": true,
+          "slot": 3,
+          "width": 0.19999999999999996,
+          "zeroWidth": false
+        }
+      ],
+      "patch": {
+        "preset": "FW19",
+        "route": [
+          {
+            "depth": 0.4,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "macro1"
+          },
+          {
+            "depth": -0.45,
+            "dest": "filter1.cutoff",
+            "slot": 2,
+            "source": "macro2"
+          },
+          {
+            "depth": -0.2,
+            "dest": "osc1.pos",
+            "slot": 3,
+            "source": "macro1"
+          }
+        ],
+        "set": {
+          "filter1.cutoff": 0.5,
+          "macro1": 0.2,
+          "macro2": 0.9,
+          "osc1.pos": 0.75
+        },
+        "version": 1
+      },
+      "sameDestinationIntersection": {
+        "high": 0.5,
+        "kind": "point",
+        "low": 0.5,
+        "width": 0.0
+      }
+    }
+  },
+  "measuredComparisons": {
+    "draftCutoffBaseMoved": true,
+    "draftMacro2DepthReversedToPositive": true,
+    "editedIntersectionIsWide": true,
+    "editedMacro2Reversed": false,
+    "macroValuesDoNotDefineSweepEndpoints": true,
+    "openingIntersectionIsPointAtBase": true,
+    "openingMacro2Reversed": true,
+    "zeroDepthRouteIsZeroWidth": true
+  },
+  "openingLivePatch": {
+    "aggregateCutoffTravel": {
+      "base": 0.5,
+      "high": 0.9,
+      "low": 0.04999999999999999
+    },
+    "canonicalMacroStrip": {
+      "macro1Cutoff": {
+        "baseDepth": 0.4,
+        "compactSummary": "F1 Cut +0.40 · 0.50→0.90",
+        "depth": 0.4,
+        "depthOverridden": false,
+        "endMaxNormalized": 0.9,
+        "endMinNormalized": 0.9,
+        "macroValueNormalized": 0.625,
+        "reversed": false,
+        "slot": 1,
+        "startNormalized": 0.5,
+        "stateText": "2 direct routes",
+        "summary": "Cutoff · filter1.cutoff +0.40 · 0.50→0.90",
+        "viaScaled": false
+      },
+      "macro1Osc1Pos": {
+        "baseDepth": -0.2,
+        "compactSummary": "O1 Pos -0.20 · 0.75→0.55",
+        "depth": -0.2,
+        "depthOverridden": false,
+        "endMaxNormalized": 0.55,
+        "endMinNormalized": 0.55,
+        "macroValueNormalized": 0.625,
+        "reversed": true,
+        "slot": 3,
+        "startNormalized": 0.75,
+        "stateText": "2 direct routes",
+        "summary": "Position · osc1.pos -0.20 · 0.75→0.55",
+        "viaScaled": false
+      },
+      "macro2Cutoff": {
+        "baseDepth": -0.45,
+        "compactSummary": "F1 Cut -0.45 · 0.50→0.05",
+        "depth": -0.45,
+        "depthOverridden": false,
+        "endMaxNormalized": 0.04999999999999999,
+        "endMinNormalized": 0.04999999999999999,
+        "macroValueNormalized": 0.25,
+        "reversed": true,
+        "slot": 2,
+        "startNormalized": 0.5,
+        "stateText": "1 direct route",
+        "summary": "Cutoff · filter1.cutoff -0.45 · 0.50→0.05",
+        "viaScaled": false
+      }
+    },
+    "cutoffMacro1Routes": [
+      {
+        "baseDepth": 0.4,
+        "baseNormalized": 0.5,
+        "depthOverridden": false,
+        "destination": "filter1.cutoff",
+        "effectiveDepth": 0.4,
+        "endNormalized": 0.9,
+        "endpointClamped": false,
+        "macro": "macro1",
+        "orderedHigh": 0.9,
+        "orderedLow": 0.5,
+        "rawEndNormalized": 0.9,
+        "reversed": false,
+        "slot": 1,
+        "width": 0.4,
+        "zeroWidth": false
+      }
+    ],
+    "cutoffMacro2Routes": [
+      {
+        "baseDepth": -0.45,
+        "baseNormalized": 0.5,
+        "depthOverridden": false,
+        "destination": "filter1.cutoff",
+        "effectiveDepth": -0.45,
+        "endNormalized": 0.04999999999999999,
+        "endpointClamped": false,
+        "macro": "macro2",
+        "orderedHigh": 0.5,
+        "orderedLow": 0.04999999999999999,
+        "rawEndNormalized": 0.04999999999999999,
+        "reversed": true,
+        "slot": 2,
+        "width": 0.45,
+        "zeroWidth": false
+      }
+    ],
+    "filter1CutoffBaseNormalized": 0.5,
+    "macro1Normalized": 0.625,
+    "macro2Normalized": 0.25,
+    "osc1PosBaseNormalized": 0.75,
+    "osc1PosMacro1Routes": [
+      {
+        "baseDepth": -0.2,
+        "baseNormalized": 0.75,
+        "depthOverridden": false,
+        "destination": "osc1.pos",
+        "effectiveDepth": -0.2,
+        "endNormalized": 0.55,
+        "endpointClamped": false,
+        "macro": "macro1",
+        "orderedHigh": 0.75,
+        "orderedLow": 0.55,
+        "rawEndNormalized": 0.55,
+        "reversed": true,
+        "slot": 3,
+        "width": 0.19999999999999996,
+        "zeroWidth": false
+      }
+    ],
+    "patch": {
+      "preset": "FW19",
+      "route": [
+        {
+          "depth": 0.4,
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "macro1"
+        },
+        {
+          "depth": -0.45,
+          "dest": "filter1.cutoff",
+          "slot": 2,
+          "source": "macro2"
+        },
+        {
+          "depth": -0.2,
+          "dest": "osc1.pos",
+          "slot": 3,
+          "source": "macro1"
+        }
+      ],
+      "set": {
+        "filter1.cutoff": 0.5,
+        "macro1": 0.625,
+        "macro2": 0.25,
+        "osc1.pos": 0.75
+      },
+      "version": 1
+    },
+    "sameDestinationIntersection": {
+      "high": 0.5,
+      "kind": "point",
+      "low": 0.5,
+      "width": 0.0
+    }
+  },
+  "schema": 1,
+  "semantics": "per-macro ranges are isolated hypothetical full macro-sweep endpoint intervals in destination-normalized coordinates. Intersection is interval overlap only, not proof of simultaneous audible reachability; aggregate modulation travel is the conservative summed multi-source hull before destination clamp. Draft edits are local until a host publishes the canonical request.",
+  "source": "canonical rizz-vm Draft, route feedback, modulation travel and macro-strip oracle; intersection math is dev-only presentation analysis",
+  "zeroDepthDraft": {
+    "snapshot": {
+      "aggregateCutoffTravel": {
+        "base": 0.5,
+        "high": 0.5,
+        "low": 0.04999999999999999
+      },
+      "canonicalMacroStrip": {
+        "macro1Cutoff": {
+          "baseDepth": 0.4,
+          "compactSummary": "F1 Cut +0.00 · 0.50→0.50",
+          "depth": 0.0,
+          "depthOverridden": true,
+          "endMaxNormalized": 0.5,
+          "endMinNormalized": 0.5,
+          "macroValueNormalized": 0.625,
+          "reversed": false,
+          "slot": 1,
+          "startNormalized": 0.5,
+          "stateText": "2 direct routes",
+          "summary": "Cutoff · filter1.cutoff +0.00 · 0.50→0.50",
+          "viaScaled": false
+        },
+        "macro1Osc1Pos": {
+          "baseDepth": -0.2,
+          "compactSummary": "O1 Pos -0.20 · 0.75→0.55",
+          "depth": -0.2,
+          "depthOverridden": false,
+          "endMaxNormalized": 0.55,
+          "endMinNormalized": 0.55,
+          "macroValueNormalized": 0.625,
+          "reversed": true,
+          "slot": 3,
+          "startNormalized": 0.75,
+          "stateText": "2 direct routes",
+          "summary": "Position · osc1.pos -0.20 · 0.75→0.55",
+          "viaScaled": false
+        },
+        "macro2Cutoff": {
+          "baseDepth": -0.45,
+          "compactSummary": "F1 Cut -0.45 · 0.50→0.05",
+          "depth": -0.45,
+          "depthOverridden": false,
+          "endMaxNormalized": 0.04999999999999999,
+          "endMinNormalized": 0.04999999999999999,
+          "macroValueNormalized": 0.25,
+          "reversed": true,
+          "slot": 2,
+          "startNormalized": 0.5,
+          "stateText": "1 direct route",
+          "summary": "Cutoff · filter1.cutoff -0.45 · 0.50→0.05",
+          "viaScaled": false
+        }
+      },
+      "cutoffMacro1Routes": [
+        {
+          "baseDepth": 0.4,
+          "baseNormalized": 0.5,
+          "depthOverridden": true,
+          "destination": "filter1.cutoff",
+          "effectiveDepth": 0.0,
+          "endNormalized": 0.5,
+          "endpointClamped": false,
+          "macro": "macro1",
+          "orderedHigh": 0.5,
+          "orderedLow": 0.5,
+          "rawEndNormalized": 0.5,
+          "reversed": false,
+          "slot": 1,
+          "width": 0.0,
+          "zeroWidth": true
+        }
+      ],
+      "cutoffMacro2Routes": [
+        {
+          "baseDepth": -0.45,
+          "baseNormalized": 0.5,
+          "depthOverridden": false,
+          "destination": "filter1.cutoff",
+          "effectiveDepth": -0.45,
+          "endNormalized": 0.04999999999999999,
+          "endpointClamped": false,
+          "macro": "macro2",
+          "orderedHigh": 0.5,
+          "orderedLow": 0.04999999999999999,
+          "rawEndNormalized": 0.04999999999999999,
+          "reversed": true,
+          "slot": 2,
+          "width": 0.45,
+          "zeroWidth": false
+        }
+      ],
+      "filter1CutoffBaseNormalized": 0.5,
+      "macro1Normalized": 0.625,
+      "macro2Normalized": 0.25,
+      "osc1PosBaseNormalized": 0.75,
+      "osc1PosMacro1Routes": [
+        {
+          "baseDepth": -0.2,
+          "baseNormalized": 0.75,
+          "depthOverridden": false,
+          "destination": "osc1.pos",
+          "effectiveDepth": -0.2,
+          "endNormalized": 0.55,
+          "endpointClamped": false,
+          "macro": "macro1",
+          "orderedHigh": 0.75,
+          "orderedLow": 0.55,
+          "rawEndNormalized": 0.55,
+          "reversed": true,
+          "slot": 3,
+          "width": 0.19999999999999996,
+          "zeroWidth": false
+        }
+      ],
+      "patch": {
+        "preset": "FW19",
+        "route": [
+          {
+            "depth": 0.4,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "macro1"
+          },
+          {
+            "depth": -0.45,
+            "dest": "filter1.cutoff",
+            "slot": 2,
+            "source": "macro2"
+          },
+          {
+            "depth": -0.2,
+            "dest": "osc1.pos",
+            "slot": 3,
+            "source": "macro1"
+          }
+        ],
+        "set": {
+          "filter1.cutoff": 0.5,
+          "macro1": 0.625,
+          "macro2": 0.25,
+          "matrix.1.depth": 0.5,
+          "osc1.pos": 0.75
+        },
+        "version": 1
+      },
+      "sameDestinationIntersection": {
+        "high": 0.5,
+        "kind": "point",
+        "low": 0.5,
+        "width": 0.0
+      }
+    }
+  }
+}
