@@ -5,6 +5,41 @@ use rune::{Mods, Runtime, WheelEvent};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+#[test]
+fn clipped_holds_exclude_attack_release_and_offscreen_cells() {
+    use super::sustain_columns;
+    assert!(sustain_columns(-240, 240, 240, 16).is_empty());
+    assert!(sustain_columns(3840, 480, 240, 16).is_empty());
+    assert_eq!(sustain_columns(-1, 2, 240, 16), 0..1);
+    assert_eq!(sustain_columns(-3800, 8000, 240, 16), 0..16);
+    assert_eq!(sustain_columns(240, 480, 240, 16), 2..3);
+    assert_eq!(sustain_columns(239, 242, 240, 16), 1..3);
+    assert_eq!(sustain_columns(3520, 800, 240, 16), 15..16);
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn anchored_zoom_retains_triplet_cell_and_clamps_short_clip_edges() {
+    let mut vp = super::Viewport {
+        clip: rizz_core::ClipId::new(),
+        bar: 0,
+        inset: 0,
+        zoom: 2,
+        low: 60,
+    };
+    // Three-bar pattern rendered at nominal 4 bars, eight-beat result.
+    // The last quarter of a triplet grid must not anchor into a fourth bar.
+    vp.anchor_zoom(4, 3, 320, 0.75);
+    vp = vp.clamped(3, 24);
+    assert_eq!(vp.start(), 2880);
+    vp.zoom = 4;
+    vp.anchor_zoom(2, 3, 320, 0.75);
+    assert_eq!(vp.clamped(3, 24).start(), 0);
+    vp.zoom = 1;
+    vp.anchor_zoom(4, 3, 320, 1.);
+    assert_eq!(vp.clamped(3, 24).start(), 7680);
+}
+
 fn one_bar_view() -> anyhow::Result<Runtime<Studio>> {
     let mut rt = studio_runtime_sized(740., 220.)?;
     rt.frame(0.);

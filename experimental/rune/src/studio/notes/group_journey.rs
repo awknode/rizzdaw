@@ -192,6 +192,7 @@ fn notes_rehearsal_gap_scrolls_without_changing_primary_cursor_or_transport() ->
             s.notes.window = Some(super::Viewport {
                 clip: source.id(),
                 bar: 3,
+                inset: 0,
                 low: 0,
                 zoom: 1,
             });

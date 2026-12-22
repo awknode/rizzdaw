@@ -518,6 +518,7 @@ fn step_gate_carries_to_a_touching_upper_voice_and_keeps_full_spacing() -> anyho
     rt.state.notes.window = Some(Viewport {
         clip: from,
         bar: 0,
+        inset: 0,
         low: 48,
         zoom: 4,
     });

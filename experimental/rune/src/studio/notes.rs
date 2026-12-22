@@ -62,15 +62,14 @@ impl NotesTiers {
     }
 }
 
-/// Visible slice of the roll: `zoom` bars starting at `bar`, pitches
-/// starting at `low`. Zoom steps through 1, 2, 4 and 8 bars; scrolling moves
-/// one bar or one key at a time so positions never snap out from under the
-/// musician. Bar stays whole-bar aligned — beat math and hit testing derive
-/// from it — while keys scroll freely because pitch labels are per-row.
+/// Visible slice of the roll. Panning moves one bar at a time, preserving
+/// the grid-aligned offset set by pointer zoom. Every time surface and
+/// gesture reads the same absolute source origin from `start()`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Viewport {
     clip: ClipId,
     bar: i64,
+    inset: i64,
     low: u8,
     zoom: i64,
 }
@@ -113,7 +112,7 @@ impl Viewport {
     }
 
     fn start(self) -> i64 {
-        self.bar * BAR
+        self.bar * BAR + self.inset
     }
 
     fn span(self) -> i64 {
@@ -122,9 +121,25 @@ impl Viewport {
 
     fn clamped(mut self, bars: i64, rows: u8) -> Self {
         self.zoom = self.zoom.clamp(1, 8);
-        self.bar = self.bar.clamp(0, (bars - self.zoom).max(0));
+        let origin = self.start().clamp(0, (bars - self.zoom).max(0) * BAR);
+        self.bar = origin / BAR;
+        self.inset = origin % BAR;
         self.low = self.low.min(max_low(rows));
         self
+    }
+
+    /// Keep the exact source cell under the pointer, including when a
+    /// short pattern renders fewer columns than the nominal zoom. Using
+    /// the difference of column indices lets opposite zoom steps cancel
+    /// until the viewport hits a clip edge.
+    #[cfg(feature = "workspace-experimental")]
+    fn anchor_zoom(&mut self, old_zoom: i64, bars: i64, step: i64, fraction: f32) {
+        let column = |zoom: i64| {
+            let count = zoom.min(bars) * (BAR / step);
+            ((fraction * count as f32).floor() as i64).clamp(0, count - 1)
+        };
+        self.inset += (column(old_zoom) - column(self.zoom)) * step;
+        // `clamped` normalizes this signed displacement before publication.
     }
 
     /// Minimal scroll bringing tick `start` and `key` inside the viewport;
@@ -132,8 +147,10 @@ impl Viewport {
     fn reveal(&mut self, bars: i64, rows: u8, start: i64, key: u8) {
         if start < self.start() {
             self.bar = start / BAR;
+            self.inset = 0;
         } else if start >= self.start() + self.span() {
             self.bar = start / BAR - (self.zoom - 1);
+            self.inset = 0;
         }
         if key < self.low {
             self.low = key;
@@ -150,7 +167,8 @@ impl Viewport {
 /// never strand the view outside the music.
 fn viewport(s: &Studio, clip: &Arc<Clip>, grid: &rizzdaw_rune::controller::Grid) -> Viewport {
     let id = clip.id();
-    s.notes
+    let mut vp = s
+        .notes
         .window
         .filter(|vp| vp.clip == id)
         .unwrap_or_else(|| {
@@ -158,11 +176,15 @@ fn viewport(s: &Studio, clip: &Arc<Clip>, grid: &rizzdaw_rune::controller::Grid)
             Viewport {
                 clip: id,
                 bar: first.map_or(0, |n| n.start / BAR),
+                inset: 0,
                 low: first.map_or(60, |n| n.key / 12 * 12),
                 zoom: 4,
             }
         })
-        .clamped(grid.bars, visible_rows(s))
+        .clamped(grid.bars, visible_rows(s));
+    // Grid changes and adjacent recipes may choose a different division.
+    vp.inset -= vp.inset % grid.step;
+    vp
 }
 
 /// Scroll the viewport just enough that the note at `start`/`key` is
@@ -233,7 +255,7 @@ struct Drag {
 /// is left to the press handler, which adds the same one-step note.
 struct Create {
     source: Weak<Clip>,
-    /// (first bar, zoom) the gesture's viewport-relative columns belong to.
+    /// (first tick, zoom) the gesture's viewport-relative columns belong to.
     view: (i64, i64),
     key: u8,
     column: usize,
@@ -250,7 +272,7 @@ impl Create {
 
 struct Stroke {
     source: Weak<Clip>,
-    /// (first bar, lowest key, zoom) the painted columns belong to.
+    /// (first tick, lowest key, zoom) the painted columns belong to.
     view: (i64, u8, i64),
     last: (usize, u8),
     values: Vec<Option<u8>>,
@@ -820,6 +842,19 @@ fn activate_note(s: &mut Studio, tx: &mut rune::Tx) -> bool {
 fn note_cell_key(id: ClipId, key: u8, start: i64, base: i64, step: i64) -> String {
     let column = ((start - base).max(0) / step) * step;
     format!("notes-cell-{id}-{key}-{}", base + column)
+}
+
+/// Sustain cells are boundaries strictly inside a note, not its attack or
+/// release. Floor division keeps the first cell of a clipped hold visible
+/// even if the attack is just one tick before this viewport.
+fn sustain_columns(relative: i64, duration: i64, step: i64, cols: i64) -> std::ops::Range<usize> {
+    let end = relative + duration;
+    if relative >= cols * step || end <= 0 {
+        return 0..0;
+    }
+    let first = (relative.div_euclid(step) + 1).max(0);
+    let until = ((end - 1) / step + 1).min(cols);
+    first as usize..until as usize
 }
 
 // Recompute on demand from the current selection and playback clock. A
@@ -1475,7 +1510,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
     }
     let vp = viewport(s, clip, &grid);
     for (key, enabled) in [
-        ("notes-prev-bar", vp.bar > 0),
+        ("notes-prev-bar", vp.start() > 0),
         ("notes-next-bar", vp.bar < (grid.bars - vp.zoom).max(0)),
         ("notes-down", vp.low > 0),
         ("notes-up", vp.low < max_low(visible_rows(s))),
@@ -1806,6 +1841,7 @@ fn position_step(
     let mut vp = viewport(s, source, grid);
     if !(vp.start()..vp.start() + vp.span()).contains(&cursor) {
         vp.bar = (cursor / BAR).clamp(0, (grid.bars - vp.zoom).max(0));
+        vp.inset = 0;
         s.notes.window = Some(vp);
     }
 }
@@ -2511,7 +2547,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             "‹ Bar",
             58.,
             16.,
-            vp.bar > 0,
+            vp.start() > 0,
             earlier,
             "earlier",
         ),
@@ -2573,7 +2609,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     panel = panel
         .child(
             p.label(
-                format!("{}–{}/{}", bar + 1, (bar + zoom).min(grid.bars), grid.bars),
+                format!(
+                    "{}–{}/{}",
+                    bar + 1,
+                    (bar + zoom + i64::from(vp.inset > 0)).min(grid.bars),
+                    grid.bars
+                ),
                 12.,
                 650.,
                 p.accent,
@@ -2769,13 +2810,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let mut hits = vec![None; rows as usize * vis_cols as usize];
     let mut tails = vec![false; hits.len()];
     let mut attacks = Vec::new();
-    let base = bar * BAR;
+    let base = vp.start();
     let span = vis_cols * grid.step;
     let stroke = s
         .notes
         .stroke
         .as_ref()
-        .filter(|v| v.matches(clip, (bar, low, zoom)) && v.values.len() == vis_cols as usize);
+        .filter(|v| v.matches(clip, (base, low, zoom)) && v.values.len() == vis_cols as usize);
     let at_clip_end = playable.end <= base + span;
     let sounded = s
         .song
@@ -2816,7 +2857,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .notes
         .create
         .as_ref()
-        .filter(|c| c.matches(clip, (bar, zoom)));
+        .filter(|c| c.matches(clip, (base, zoom)));
     // Bin attacks only for hit testing. Never snap an imported onset, change
     // note order, or split a note that sustains across a bar line.
     for (index, n) in grid.notes.iter().enumerate() {
@@ -2833,10 +2874,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 *hit = Some(index);
             }
         }
-        for col in 0..vis_cols {
-            if relative < col * grid.step && relative + n.duration > col * grid.step {
-                tails[(offset + col) as usize] = true;
-            }
+        let sustain = sustain_columns(relative, n.duration, grid.step, vis_cols);
+        if !sustain.is_empty() {
+            tails[offset as usize + sustain.start..offset as usize + sustain.end].fill(true);
         }
     }
     let active_cell = selected
@@ -2873,6 +2913,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             if ev.cancelled {
                 return false;
             }
+            // Captured gestures use the press-time rows and columns. Don't
+            // remap the coordinates mid-stroke or bank wheel deltas for later.
+            if cfg!(feature = "workspace-experimental")
+                && (s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some())
+            {
+                return true;
+            }
             let Some(clip) = current(s).cloned() else {
                 return false;
             };
@@ -2890,6 +2937,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 s.notes.wheel_zoom -= steps as f32 * 3.;
                 let i = ZOOMS.iter().position(|&z| z == vp.zoom).unwrap_or(2) as i32;
                 next.zoom = ZOOMS[(i - steps).clamp(0, 3) as usize];
+                #[cfg(feature = "workspace-experimental")]
+                next.anchor_zoom(vp.zoom, grid.bars, grid.step, ev.x / (cell_w * vis_cols as f32));
             } else if ev.mods.alt && !ev.mods.shift && ev.dy != 0. {
                 s.notes.wheel_pitch_zoom += ev.ticks.unwrap_or(ev.dy / 120.);
                 let steps = s.notes.wheel_pitch_zoom.trunc() as i32;
@@ -2996,10 +3045,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     });
     for col in 0..vis_cols {
         let x = left + cell_w * col as f32;
-        let in_bar = col % cols;
-        let bar_start = in_bar == 0;
-        let beat = col % (cols / 4) == 0;
         let tick = base + col * grid.step;
+        let in_bar = (tick % BAR) / grid.step;
+        let bar_start = in_bar == 0;
+        let beat = in_bar % (cols / 4) == 0;
         let writable = playable.contains(&tick) && tick < grid.bars * BAR;
         let short_step = writable && tick + grid.step > playable.end;
         let coverage = sounded.as_ref().map_or(0., |range| {
@@ -3007,11 +3056,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let end = range.end.min((tick + grid.step) as f64);
             ((end - start) / grid.step as f64).clamp(0., 1.) as f32
         });
-        if !cramped && beat && (beat_w >= 40. * u || bar_start) {
+        if !cramped
+            && beat
+            && (beat_w >= 40. * u || bar_start)
+            && (vis_cols - col) as f32 * cell_w >= 36. * u
+        {
             let strong = bar_start || !cfg!(feature = "workspace-experimental");
             panel = panel.child(
                 p.label(
-                    format!("{}.{}", bar + col / cols + 1, 1 + in_bar / (cols / 4)),
+                    format!("{}.{}", tick / BAR + 1, 1 + in_bar / (cols / 4)),
                     12.,
                     if strong { 650. } else { 550. },
                     if strong { p.accent } else { p.dim },
@@ -3189,7 +3242,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     if d.phase == rune::Phase::Down {
                         s.notes.create = Some(Create {
                             source: Arc::downgrade(&source),
-                            view: (bar, zoom),
+                            view: (base, zoom),
                             key,
                             column: col as usize,
                             span: (col as usize, col as usize),
@@ -3200,7 +3253,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         .notes
                         .create
                         .take()
-                        .filter(|c| c.matches(&source, (bar, zoom)) && c.key == key)
+                        .filter(|c| c.matches(&source, (base, zoom)) && c.key == key)
                     else {
                         return;
                     };
@@ -3397,13 +3450,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         );
         // The ghost only ever promises a write that fits: past the clip end
         // the bare cursor line remains as the visible stop.
-        if fits {
+        if fits && (!cfg!(feature = "workspace-experimental") || cursor < base + span) {
             for (index, &tone) in tones.iter().enumerate() {
                 let Some(row) = tone.checked_sub(low).filter(|&r| r < rows) else {
                     continue;
                 };
                 let gw =
                     (gated.unwrap_or_default() as f32 / grid.step as f32 * cell_w - 2.).max(2.);
+                #[cfg(feature = "workspace-experimental")]
+                let gw = gw.min(vis_cols as f32 * cell_w - cx - 1.);
                 let gy = row_h * f32::from(rows - 1 - row);
                 let key = if index == 0 {
                     "notes-step-ghost".to_owned()
@@ -3556,7 +3611,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         tx.focus("notes-grid", false);
                         s.notes.stroke = Some(Stroke {
                             source: Arc::downgrade(&source),
-                            view: (bar, low, zoom),
+                            view: (base, low, zoom),
                             last: point,
                             values: vec![None; vis_cols as usize],
                             #[cfg(feature = "workspace-experimental")]
@@ -3567,7 +3622,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         .notes
                         .stroke
                         .take()
-                        .filter(|v| v.matches(&source, (bar, low, zoom)))
+                        .filter(|v| v.matches(&source, (base, low, zoom)))
                     else {
                         return;
                     };
@@ -5591,6 +5646,7 @@ mod tests {
         rt.state.notes.window = Some(Viewport {
             clip,
             bar: 0,
+            inset: 0,
             zoom: 1,
             low: 48,
         });

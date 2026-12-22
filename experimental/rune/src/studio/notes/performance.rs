@@ -191,8 +191,11 @@ pub(super) fn guides(
     let pixels = f64::from(width) / (view.end - view.start) as f64;
     let pixel = |t: f64| ((t - view.start as f64) * pixels) as f32;
     let mut lines = Shape::new();
-    for beat in 0..(view.end - view.start) / (BAR / 4) {
-        let x = pixel((view.start + beat * (BAR / 4)) as f64);
+    let quarter = BAR / 4;
+    let first_beat = (view.start + quarter - 1) / quarter;
+    let last_beat = (view.end - 1) / quarter;
+    for beat in first_beat..=last_beat {
+        let x = pixel((beat * quarter) as f64);
         let (weight, alpha) = if beat % 4 == 0 {
             (1.5, 0.46)
         } else {
@@ -249,7 +252,74 @@ pub(super) fn guides(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notes::{current, tests::studio_runtime_sized};
+    use crate::notes::{
+        Controller, current,
+        tests::{cell_key, studio_runtime_sized},
+    };
+
+    #[test]
+    fn pointer_zoom_aligns_attack_step_head_and_velocity_between_beats() -> anyhow::Result<()> {
+        let mut rt = studio_runtime_sized(1108., 620.)?;
+        let clip = current(&rt.state).unwrap().clone();
+        rt.state.position = clip.start().get() + 7920;
+        rt.state.notes.step_cursor = Some((clip.id(), 7920));
+        rt.frame(0.);
+        let before = rt.state.song.doc().clone();
+        let attack = cell_key(&rt.state, 64, 7920);
+        let rect = |rt: &rune::Runtime<Studio>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [left, _, width, _] = rect(&rt, "notes-grid");
+        let (_, y) = rt.find(&attack).unwrap();
+        // Halfway through column 33 of 64. After zoom that same attack is
+        // in column 16 of 32 and the view starts on tick 4080, not bar 2.
+        let x = left + width * 33.5 / 64.;
+        let wheel = |dy| {
+            rune::WheelEvent::new(0., dy).at(x, y).mods(rune::Mods {
+                ctrl: true,
+                ..Default::default()
+            })
+        };
+        rt.wheel_event(wheel(120.));
+        rt.frame(0.016);
+        assert_eq!(rt.state.notes.window.unwrap().start(), 4080);
+        assert!(rt.find(&cell_key(&rt.state, 68, 3840)).is_none());
+        let cell = rect(&rt, &attack);
+        assert!(cell[0] < x && x < cell[0] + cell[2]);
+        assert_eq!(cell[0], left + width * 0.5);
+        assert_eq!(rect(&rt, "notes-step-cursor")[0], cell[0]);
+        assert_eq!(rt.state.notes.playhead.offset.get()[0], width * 0.5);
+        assert!(rt.elements().iter().any(|e| !e.exiting
+            && e.text.as_deref() == Some("2.2")
+            && (e.rect[0] - left - 99.).abs() < 1.));
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+
+        let lane = rect(&rt, "notes-velocity-lane");
+        rt.pointer_down(x, lane[1] + lane[3] * 0.25);
+        rt.frame(0.016);
+        rt.pointer_up(x, lane[1] + lane[3] * 0.5);
+        rt.frame(0.016);
+        let mut expected = Controller::midi_grid(&clip)?.notes;
+        expected
+            .iter_mut()
+            .find(|n| n.start == 7920 && n.key == 64)
+            .unwrap()
+            .velocity = 64;
+        assert_eq!(
+            Controller::midi_grid(current(&rt.state).unwrap())?.notes,
+            expected
+        );
+        rt.wheel_event(wheel(-120.));
+        rt.frame(0.016);
+        assert_eq!(rt.state.notes.window.unwrap().start(), 0);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
 
     #[test]
     fn live_head_tracks_song_ticks_and_exits_at_the_view_edge() -> anyhow::Result<()> {
