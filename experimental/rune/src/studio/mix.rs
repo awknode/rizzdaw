@@ -3377,6 +3377,8 @@ struct StripSpec {
     position: usize,
     active: MixerStrip,
     routing_height: f32,
+    #[cfg(feature = "workspace-experimental")]
+    pairs: bool,
 }
 
 fn strip(
@@ -3393,6 +3395,8 @@ fn strip(
         position: strip_position,
         active: active_strip,
         routing_height,
+        #[cfg(feature = "workspace-experimental")]
+        pairs,
     } = spec;
     let id = channel.map(|(_, track)| track.id());
     let key = id.map_or_else(|| "master".to_owned(), |id| id.to_string());
@@ -3449,6 +3453,10 @@ fn strip(
         let target = Target::Pan(track.id());
         (target, display_control(s, target, track.pan()), track)
     });
+    #[cfg(feature = "workspace-experimental")]
+    if pairs && let Some((index, track)) = channel {
+        return detail::pair(s, track, index, &roving, g, h, t);
+    }
     let shape = paint_strip(
         width,
         h,
@@ -4411,6 +4419,18 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     // rows (pan/readout, mute/solo, send target/level) have distinct cells.
     let column_count = strip_order.len().max(1) * 2;
 
+    let show_nav = WORKSPACE
+        && strip_h >= 88.0
+        && w >= 240.0
+        && (precision.is_none() || w - 2. * t.inset >= 166. + 108.);
+    let detail_w = w - 2.0 * t.inset - 244.0;
+    let offer_detail = show_nav && detail_w >= 308.0;
+    #[cfg(feature = "workspace-experimental")]
+    let show_detail = offer_detail && s.mix.detail.open;
+    #[cfg(not(feature = "workspace-experimental"))]
+    let show_detail = false;
+    #[cfg(feature = "workspace-experimental")]
+    let pairs = detail::overview(s, show_detail, strip_h);
     let channel_keys = projection.clone();
     let channel_bank_data = projection.clone();
     let strips = row()
@@ -4439,6 +4459,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                         position: i,
                         active: active_strip,
                         routing_height,
+                        #[cfg(feature = "workspace-experimental")]
+                        pairs,
                     },
                     t,
                 )
@@ -4484,6 +4506,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                         position: channel_count + i,
                         active: active_strip,
                         routing_height,
+                        #[cfg(feature = "workspace-experimental")]
+                        pairs,
                     },
                     t,
                 )
@@ -4524,6 +4548,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             position: master_position,
             active: active_strip,
             routing_height,
+            #[cfg(feature = "workspace-experimental")]
+            pairs: false,
         },
         t,
     );
@@ -4555,18 +4581,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         &add_roving,
         t,
     );
-    let show_nav = WORKSPACE
-        && strip_h >= 88.0
-        && w >= 240.0
-        && (precision.is_none() || w - 2. * t.inset >= 166. + 108.);
     // The optional readout replaces the title and hint, never a strip. Reserve
     // separate header slots for Meters, Bank and + Return, left to right.
-    let detail_w = w - 2.0 * t.inset - 244.0;
-    let offer_detail = show_nav && detail_w >= 308.0;
-    #[cfg(feature = "workspace-experimental")]
-    let show_detail = offer_detail && s.mix.detail.open;
-    #[cfg(not(feature = "workspace-experimental"))]
-    let show_detail = false;
     // When possible, keep the stereo header next to the compact editor.
     // The smallest useful stereo readout needs 308 points on its own.
     let meter_width = if !show_detail {

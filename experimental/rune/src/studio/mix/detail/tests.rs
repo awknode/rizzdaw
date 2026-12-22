@@ -57,6 +57,92 @@ fn strip_key(s: &Studio, id: TrackId) -> String {
 }
 
 #[test]
+fn narrow_bank_follows_focus_expires_and_resets_only_the_selected_pair() -> anyhow::Result<()> {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow/Afterglow.rizz.json");
+    let s = Studio::new(crate::score::Score::load(&path, true)?);
+    let doc = s.song.doc().clone();
+    let first = doc.tracks()[0].id();
+    let next = doc.tracks()[1].id();
+    let a = format!("wui-nst-{}", strip_key(&s, first));
+    let b = format!("wui-nst-{}", strip_key(&s, next));
+    let mut rt = Runtime::new(
+        s,
+        |s, _| crate::mix::view(s, 680., 180.),
+        (680., 180.),
+        Env::new(true, 1.),
+    );
+    let rect = |rt: &Runtime<Studio>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect
+    };
+    let mark = |rt: &Runtime<Studio>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+    };
+    let press = |rt: &mut Runtime<Studio>, key| {
+        let event = rune::KeyEvent::from(key);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    };
+    drain(&mut rt, first, [1.25, 0.25], [0.5, 0.1]);
+    drain(&mut rt, next, [0.25, 1.5], [0.1, 0.5]);
+    let bank = rect(&rt, "mix-bank");
+    let master = rect(&rt, "mix-strip-master");
+    let channel = rect(&rt, &format!("mix-strip-{first}"));
+    rt.click(&format!("mix-select-{first}"));
+    rt.frame(0.016);
+    press(&mut rt, Key::Text("d".into()));
+    assert_eq!(rect(&rt, "mix-bank"), bank);
+    assert_eq!(rect(&rt, "mix-strip-master"), master);
+    assert_eq!(rect(&rt, &format!("mix-strip-{first}")), channel);
+    assert_eq!(rect(&rt, &format!("{a}-r-fill"))[3], 12.);
+    assert_eq!(rect(&rt, &format!("{b}-r-fill"))[3], 48.);
+    assert_eq!(
+        mark(&rt, &format!("{a}-tap")).as_deref(),
+        Some("Post-fader")
+    );
+    assert!(rt.find(&format!("{a}-reset")).is_some());
+    assert!(rt.find(&format!("{b}-reset")).is_none());
+    press(&mut rt, Key::Right);
+    assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Track(next)));
+    assert!(rt.find(&format!("{a}-reset")).is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("mix-bank"))
+    );
+    drain(&mut rt, next, [0., 0.], [0., 0.]);
+    assert_eq!(mark(&rt, &format!("{b}-state")).as_deref(), Some("silence"));
+    rt.click(&format!("{b}-reset"));
+    rt.frame(0.016);
+    assert!(!rt.state.mix.meters.borrow().buses[&Some(next)].clipped());
+    assert!(rt.state.mix.meters.borrow().buses[&Some(first)].clipped());
+    assert!(rt.state.mix.meters.borrow().buses[&None].clipped());
+    assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+    rt.update(|s, tx| {
+        s.mix.meters.get_mut().last.as_mut().unwrap().1 -= std::time::Duration::from_secs(1);
+        tx.instant();
+    });
+    rt.frame(0.016);
+    assert_eq!(mark(&rt, &format!("{b}-state")).as_deref(), Some("stale"));
+    drain(&mut rt, next, [f32::NAN, 0.], [0., 0.]);
+    assert_eq!(mark(&rt, &format!("{b}-state")).as_deref(), Some("missing"));
+    assert!(rt.find(&format!("{b}-tap")).is_none());
+    assert!(rt.find(&format!("{b}-pair")).is_none());
+    press(&mut rt, Key::Down);
+    assert!(rt.find(&format!("mix-precision-pan-{next}")).is_some());
+    assert!(rt.find(&format!("mix-volume-{next}")).is_some());
+    Ok(())
+}
+
+#[test]
 fn shared_strip_uses_the_header_latch_and_preserves_bank_geometry() -> anyhow::Result<()> {
     let (mut rt, id) = mixer()?;
     let doc = rt.state.song.doc().clone();

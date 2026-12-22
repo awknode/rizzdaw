@@ -25,7 +25,7 @@ fn free(s: &Studio) -> bool {
             .any(Control::active)
 }
 
-fn model(s: &Studio, id: TrackId) -> Option<StripMeterModel> {
+pub(super) fn model(s: &Studio, id: TrackId) -> Option<StripMeterModel> {
     let track = s.song.doc().track(id)?;
     let revision = s.song.ctl.document_revision();
     // A press can span many telemetry drains but must not follow a document
@@ -64,6 +64,17 @@ fn model(s: &Studio, id: TrackId) -> Option<StripMeterModel> {
         model.enabled = free(s);
     }
     Some(model)
+}
+
+pub(super) fn expire(s: &Studio, cx: &rune::Cx<Studio>, levels: &CueLevels) {
+    if matches!(levels, CueLevels::Live(_) | CueLevels::MeasuredSilence)
+        && let Some((_, received)) = s.mix.meters.borrow().last
+    {
+        // A cached drain must age even if transport and GUI go idle.
+        cx.wake_at_wall_time(
+            std::time::SystemTime::now() + FRESH.saturating_sub(received.elapsed()),
+        );
+    }
 }
 
 impl StripMeterHost for Studio {
@@ -121,14 +132,7 @@ pub(in crate::mix) fn strip_card(
         .strip
         .view("mix-detail-strip", move |s: &Studio, cx| {
             let Some(m) = model(s, id) else { return el() };
-            if matches!(m.levels, CueLevels::Live(_) | CueLevels::MeasuredSilence)
-                && let Some((_, received)) = s.mix.meters.borrow().last
-            {
-                // A cached drain must age even if transport and GUI go idle.
-                cx.wake_at_wall_time(
-                    std::time::SystemTime::now() + FRESH.saturating_sub(received.elapsed()),
-                );
-            }
+            expire(s, cx, &m.levels);
             let status = match m.levels {
                 CueLevels::Unavailable => "No reading",
                 CueLevels::MeasuredSilence => "Silence",
