@@ -4379,3 +4379,115 @@ fn uiw33_compact_fit_bounded() {
         assert!(l.chars().count() <= 40, "compact fit: {l:?}");
     }
 }
+
+// ---------------------------------------------------------------------
+// UIW34: bounded long-tab-strip overflow selector.
+
+use crate::workspace_ui::strip::{MAX_VISIBLE_TABS, visible_window};
+
+fn grow_tabs(rt: &mut Runtime<Preview>, count: usize) {
+    rt.update(|s, _tx| {
+        s.chrome.tabs = (1..=count).map(|i| crate::workspace_ui::Tab::new(&format!("t{i}"), &format!("Tab {i}"))).collect();
+        s.chrome.active = Some("t1".into());
+        s.chrome.focus = 0;
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+}
+
+fn mounted_tab_faces(rt: &Runtime<Preview>) -> Vec<String> {
+    rt.elements().iter()
+        .filter_map(|e| e.key.clone())
+        .filter(|k| k.starts_with("wui-tab-t"))
+        .collect()
+}
+
+#[test]
+fn uiw34_window_math_pure() {
+    // Small lists: everything visible.
+    assert_eq!(visible_window(5, 0), (0, 5));
+    assert_eq!(visible_window(8, 7), (0, 8));
+    // 13 tabs: window is exactly MAX_VISIBLE_TABS wide and contains focus.
+    for focus in 0..13 {
+        let (s, e) = visible_window(13, focus);
+        assert_eq!(e - s, MAX_VISIBLE_TABS, "bounded width");
+        assert!(focus >= s && focus < e, "focus always inside: focus {focus} window {s}..{e}");
+        assert!(e <= 13, "clamped");
+    }
+    // End focus: window clamps to the list end.
+    assert_eq!(visible_window(13, 12), (13 - MAX_VISIBLE_TABS, 13));
+}
+
+#[test]
+fn uiw34_bounded_mounting_and_overflow_button() {
+    let mut rt = tall_runtime(1.0);
+    grow_tabs(&mut rt, 13);
+    let faces = mounted_tab_faces(&rt);
+    assert_eq!(faces.len(), MAX_VISIBLE_TABS, "exactly MAX faces mount: {faces:?}");
+    assert!(rt.find("wui-overflow").is_some(), "overflow selector present");
+    // Overflow count honest: 13 - 8 = 5 hidden.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "+5"), "honest hidden count: {:?}", labels.iter().filter(|l| l.starts_with('+')).collect::<Vec<_>>());
+}
+
+#[test]
+fn uiw34_focus_reveal_follows_roving() {
+    let mut rt = tall_runtime(1.0);
+    grow_tabs(&mut rt, 13);
+    // Move focus to the LAST tab; the window must follow so the focused
+    // tab is always mounted.
+    rt.update(|s, _tx| { s.chrome.focus = 12; });
+    // Framework truth: windowed-out faces persist through exit transitions.
+    rt.settle_all();
+    rt.frame(0.016);
+    let faces = mounted_tab_faces(&rt);
+    assert!(faces.iter().any(|k| k == "wui-tab-t13"), "focused last tab revealed: {faces:?}");
+    assert!(faces.iter().all(|k| k != "wui-tab-t1"), "first tab windowed out");
+    assert_eq!(faces.len(), MAX_VISIBLE_TABS, "still bounded");
+}
+
+#[test]
+fn uiw34_overflow_pointer_access_and_focus_preservation() {
+    let mut rt = tall_runtime(1.0);
+    grow_tabs(&mut rt, 13);
+    // focus 0: t1..t8 visible, t9..t13 overflowed. Open selector by click.
+    rt.click("wui-overflow");
+    rt.frame(0.016);
+    assert!(rt.state.chrome.overflow_open, "selector opens");
+    // Overflowed tab rows exist with stable keys; visible ones NOT duplicated.
+    assert!(rt.find("wui-of-t9").is_some(), "overflowed tab accessible");
+    assert!(rt.find("wui-of-t1").is_none(), "visible tab not duplicated in selector");
+    // Pointer-activate t13 from the selector.
+    rt.click("wui-of-t13");
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.active.as_deref(), Some("t13"), "pointer access activates exact tab");
+    assert_eq!(rt.state.chrome.focus, 12, "focus moved onto the selection — preserved, not lost");
+    // Focus reveal: the window now contains t13, so it mounts inline.
+    rt.frame(0.016);
+    let faces = mounted_tab_faces(&rt);
+    assert!(faces.iter().any(|k| k == "wui-tab-t13"), "selection revealed inline after activation");
+}
+
+#[test]
+fn uiw34_stable_keys_across_window_moves() {
+    let mut rt = tall_runtime(1.0);
+    grow_tabs(&mut rt, 13);
+    rt.update(|s, _tx| { s.chrome.focus = 6; });
+    rt.frame(0.016);
+    let faces_a = mounted_tab_faces(&rt);
+    assert!(faces_a.iter().any(|k| k == "wui-tab-t7"), "t7 mounted at focus 6");
+    rt.update(|s, _tx| { s.chrome.focus = 0; });
+    rt.settle_all();
+    rt.frame(0.016);
+    let faces_b = mounted_tab_faces(&rt);
+    // Same tab keeps the SAME key wherever the window puts it.
+    assert!(faces_b.iter().any(|k| k == "wui-tab-t7"), "stable key across window move");
+}
+
+#[test]
+fn uiw34_short_strip_no_overflow_ui() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Default fixture: 5 tabs — no overflow machinery at all.
+    assert!(rt.find("wui-overflow").is_none(), "no overflow control on short strips");
+}
