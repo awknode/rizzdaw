@@ -25,7 +25,7 @@ use rizz_engine::{
     OfflineRenderer, compile,
 };
 
-use super::DocumentController;
+use super::{DocumentController, generated::Scratch};
 
 const BLOCK: usize = 512;
 
@@ -446,26 +446,56 @@ fn publish(target: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>
     publish_tracked(target, &progress, write)
 }
 
+// Pin the exclusive create, never a subsequent open of the staging name.
+// As in Collect, Windows also needs to deny delete sharing during rendering:
+// creation time and length alone can't identify a replacement there.
+fn create_wav_pin(path: &Path) -> Result<File> {
+    let mut options = File::options();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1); // FILE_SHARE_READ
+    }
+    Ok(options.write(true).create_new(true).open(path)?)
+}
+
+fn remove_wav_stage(path: &Path, pin: File) {
+    if Scratch::verify_file(&pin, path).is_ok() {
+        #[cfg(windows)]
+        drop(pin);
+        let _ = fs::remove_file(path);
+    }
+}
+
 fn publish_tracked(
     target: &Path,
     progress: &ExportProgress,
     write: impl FnOnce(&mut BufWriter<File>) -> Result<()>,
 ) -> Result<()> {
     let stage = target.with_file_name(format!(".rune-{}.tmp", ProjectId::new()));
-    let file = File::create_new(&stage).context("creating temporary WAV")?;
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut pin = create_wav_pin(&stage).context("creating temporary WAV")?;
     let result = (|| -> Result<()> {
-        let mut out = BufWriter::new(file);
+        let mut out = BufWriter::new(pin.try_clone()?);
         write(&mut out)?;
         out.flush()?;
         out.get_ref().sync_all()?;
         drop(out);
         progress.commit()?;
+        #[cfg(windows)]
+        {
+            // Overlap the creator with a read pin while releasing delete
+            // sharing for our own hard link, as in collect::Stage.
+            Scratch::verify_file(&pin, &stage)?;
+            pin = File::open(&stage)?;
+        }
+        Scratch::verify_file(&pin, &stage)?;
         // Atomic create-new, even when a competing writer has claimed the name.
         fs::hard_link(&stage, target)
             .with_context(|| format!("publishing {}", target.display()))?;
-        Ok(())
+        Scratch::verify_file(&pin, target)
     })();
-    let _ = fs::remove_file(stage);
+    remove_wav_stage(&stage, pin);
     result
 }
 
@@ -1478,6 +1508,34 @@ mod tests {
         );
         assert_eq!(fs::read(target)?, b"competing writer");
         assert_eq!(fs::read_dir(&folder.0)?.count(), before + 1);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn substituted_wav_is_neither_linked_nor_removed_on_success_or_error() -> Result<()> {
+        for fail in [false, true] {
+            let folder = Folder::new()?;
+            let target = folder.0.join("mix.wav");
+            let moved = folder.0.join("moved");
+            let mut stage = PathBuf::new();
+            let result = publish(&target, |out| {
+                out.write_all(b"render")?;
+                out.flush()?;
+                stage = fs::read_dir(&folder.0)?
+                    .next()
+                    .context("missing stage")??
+                    .path();
+                fs::rename(&stage, &moved)?;
+                fs::write(&stage, b"theirs")?; // same size, different inode
+                ensure!(!fail, "simulated encoder failure");
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert!(!target.try_exists()?);
+            assert_eq!(fs::read(&stage)?, b"theirs");
+            assert_eq!(fs::read(&moved)?, b"render");
+        }
         Ok(())
     }
 

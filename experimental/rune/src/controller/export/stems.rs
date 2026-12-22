@@ -1,11 +1,13 @@
 //! One complete native graph pass for every source plus the optional master.
 
 use super::{
-    BLOCK, Dither, DocumentController, ExportProgress, OfflineRenderer, Snapshot, StemLevels,
-    WavDepth, WavRange, levels::Meter,
+    BLOCK, Dither, DocumentController, ExportProgress, OfflineRenderer, Scratch, Snapshot,
+    StemLevels, WavDepth, WavRange, create_wav_pin, levels::Meter, remove_wav_stage,
 };
 use anyhow::{Context, Result, ensure};
 use rizz_engine::mix::v2::{Patch, Role};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -168,7 +170,7 @@ struct Sink {
 impl Snapshot {
     fn write_set(
         &self,
-        stage: &Path,
+        stage: &mut Stage,
         frames: std::ops::Range<usize>,
         depth: WavDepth,
         tracks: Vec<(Option<rizz_core::TrackId>, String)>,
@@ -183,7 +185,8 @@ impl Snapshot {
         for (id, name) in tracks {
             progress.check()?;
             let mut out = BufWriter::new(EncodedFile {
-                file: File::create_new(stage.join(&name))
+                file: stage
+                    .create(&name)
                     .with_context(|| format!("creating {name}"))?,
                 hash: verify.then(|| Box::new(blake3::Hasher::new())),
             });
@@ -309,13 +312,86 @@ fn file_name(number: usize, name: &str) -> String {
 
 struct Stage {
     path: PathBuf,
-    published: bool,
+    directory: Option<File>,
+    files: BTreeMap<OsString, File>,
+}
+
+impl Stage {
+    fn check_directory(&self, path: &Path) -> Result<()> {
+        let current = fs::symlink_metadata(path)?;
+        let pin = self
+            .directory
+            .as_ref()
+            .context("Released stem stage")?
+            .metadata()?;
+        ensure!(current.is_dir() && pin.is_dir(), "Unsafe stem stage");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            ensure!(
+                (current.dev(), current.ino()) == (pin.dev(), pin.ino()),
+                "Stem folder replaced"
+            );
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            ensure!(
+                current.file_attributes() & 0x400 == 0 && pin.file_attributes() & 0x400 == 0,
+                "Redirected stem folder"
+            );
+        }
+        #[cfg(not(unix))]
+        ensure!(current.created()? == pin.created()?, "Stem folder replaced");
+        Ok(())
+    }
+
+    fn create(&mut self, name: &str) -> Result<File> {
+        self.check_directory(&self.path)?;
+        let pin = create_wav_pin(&self.path.join(name))?;
+        let writer = pin.try_clone();
+        self.files.insert(name.into(), pin);
+        Ok(writer?)
+    }
+
+    // A directory rename publishes every entry, including unrequested ones.
+    fn verify(&self, path: &Path) -> Result<()> {
+        self.check_directory(path)?;
+        let mut count = 0;
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            let pin = self
+                .files
+                .get(&entry.file_name())
+                .context("Unexpected stem stage entry")?;
+            Scratch::verify_file(pin, &entry.path())?;
+            count += 1;
+        }
+        ensure!(
+            count > 0 && count == self.files.len(),
+            "Incomplete stem stage"
+        );
+        self.check_directory(path)
+    }
 }
 
 impl Drop for Stage {
     fn drop(&mut self) {
-        if !self.published {
-            let _ = fs::remove_dir_all(&self.path);
+        if self.directory.is_none() {
+            return;
+        }
+        // Unknown children belong to someone else. Never follow a moved
+        // folder, recursively remove a tree, or unlink a public destination.
+        for (name, pin) in std::mem::take(&mut self.files) {
+            if self.check_directory(&self.path).is_err() {
+                return;
+            }
+            remove_wav_stage(&self.path.join(name), pin);
+        }
+        if self.check_directory(&self.path).is_ok() {
+            #[cfg(windows)]
+            drop(self.directory.take());
+            let _ = fs::remove_dir(&self.path);
         }
     }
 }
@@ -323,7 +399,7 @@ impl Drop for Stage {
 fn publish_set(
     parent: &Path,
     progress: &ExportProgress,
-    write: impl FnOnce(&Path) -> Result<()>,
+    write: impl FnOnce(&mut Stage) -> Result<()>,
 ) -> Result<PathBuf> {
     let path = parent.join(format!(".rune-{}.tmp", rizz_core::ProjectId::new()));
     let builder = fs::DirBuilder::new();
@@ -337,13 +413,24 @@ fn publish_set(
     builder
         .create(&path)
         .context("creating temporary stem folder")?;
+    let mut options = File::options();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options
+            .share_mode(3)
+            .custom_flags(0x0200_0000 | 0x0020_0000); // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+    }
     let mut stage = Stage {
+        directory: Some(options.read(true).open(&path)?),
         path,
-        published: false,
+        files: BTreeMap::new(),
     };
-    write(&stage.path)?;
-    // Generate an independent destination only once every file is closed and
-    // synced. Never merge sets. A single same-parent directory rename publishes
+    stage.check_directory(&stage.path)?;
+    write(&mut stage)?;
+    stage.verify(&stage.path)?;
+    // Generate an independent destination only once every writer has synced.
+    // Never merge sets. A single same-parent directory rename publishes
     // them together and cannot replace a file, symlink or populated directory.
     let target = parent.join(format!("Rune Stems {}", rizz_core::ProjectId::new()));
     match fs::symlink_metadata(&target) {
@@ -352,8 +439,20 @@ fn publish_set(
         Ok(_) => anyhow::bail!("Stem folder already exists · retry bounce"),
     }
     progress.commit()?;
+    #[cfg(windows)]
+    {
+        // Windows needs the delete-denying handles closed to rename. If it
+        // fails, leave the stage rather than resume cleanup from names alone.
+        stage.files.clear();
+        drop(stage.directory.take());
+    }
     fs::rename(&stage.path, &target).context("publishing stem folder")?;
-    stage.published = true;
+    #[cfg(not(windows))]
+    {
+        let result = stage.verify(&target);
+        drop(stage.directory.take());
+        result?;
+    }
     Ok(target)
 }
 
@@ -494,7 +593,7 @@ mod tests {
                     &progress,
                     Product::TrackedDelivery,
                 )?;
-                assert!(stage.join(STEM).is_file() && stage.join("Master.wav").is_file());
+                assert!(stage.path.join(STEM).is_file() && stage.path.join("Master.wav").is_file());
                 assert!(observer.completed_silent_stems().is_none());
                 assert!(observer.completed_master().is_none());
                 assert!(observer.completed_stems().is_none());
@@ -660,6 +759,91 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn substituted_folder_with_same_pinned_child_is_not_published_or_cleaned() -> Result<()> {
+        for fail in [false, true] {
+            let folder = Folder::new()?;
+            let moved = folder.0.join("moved");
+            let mut path = PathBuf::new();
+            let progress = ExportProgress::default();
+            progress.begin()?;
+            let result = publish_set(&folder.0, &progress, |stage| {
+                path = stage.path.clone();
+                stage.create(STEM)?.write_all(b"audio")?;
+                fs::rename(&path, &moved)?;
+                fs::create_dir(&path)?;
+                // Even an exact inventory with matching file identity cannot
+                // authorize publishing or cleaning someone else's directory.
+                fs::hard_link(moved.join(STEM), path.join(STEM))?;
+                assert!(stage.create("Master.wav").is_err());
+                progress.flush()?;
+                ensure!(!fail, "simulated encoder failure");
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert_eq!(fs::read(path.join(STEM))?, b"audio");
+            assert_eq!(fs::read(moved.join(STEM))?, b"audio");
+            assert_eq!(fs::read_dir(&folder.0)?.count(), 2);
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replaced_stem_blocks_rename_and_only_the_owned_sibling_is_removed() -> Result<()> {
+        for symlink in [false, true] {
+            let folder = Folder::new()?;
+            let moved = folder.0.join("moved");
+            let mut path = PathBuf::new();
+            let progress = ExportProgress::default();
+            progress.begin()?;
+            let result = publish_set(&folder.0, &progress, |stage| {
+                path = stage.path.clone();
+                stage.create(STEM)?.write_all(b"audio")?;
+                stage.create("Master.wav")?.write_all(b"mix")?;
+                fs::rename(path.join(STEM), &moved)?;
+                if symlink {
+                    std::os::unix::fs::symlink(&moved, path.join(STEM))?;
+                } else {
+                    fs::write(path.join(STEM), b"audio")?; // byte-identical, foreign inode
+                }
+                progress.flush()
+            });
+            assert!(result.is_err());
+            assert_eq!(fs::read(path.join(STEM))?, b"audio");
+            assert_eq!(path.join(STEM).is_symlink(), symlink);
+            assert!(!path.join("Master.wav").try_exists()?);
+            assert_eq!(fs::read(&moved)?, b"audio");
+            assert_eq!(fs::read_dir(&folder.0)?.count(), 2);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unregistered_subtree_survives_both_verification_and_writer_failure() -> Result<()> {
+        for fail in [false, true] {
+            let folder = Folder::new()?;
+            let mut path = PathBuf::new();
+            let progress = ExportProgress::default();
+            progress.begin()?;
+            let result = publish_set(&folder.0, &progress, |stage| {
+                path = stage.path.clone();
+                stage.create(STEM)?.write_all(b"audio")?;
+                fs::create_dir(path.join("other"))?;
+                fs::write(path.join("other/keep"), b"user data")?;
+                progress.flush()?;
+                ensure!(!fail, "simulated encoder failure");
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert_eq!(fs::read(path.join("other/keep"))?, b"user data");
+            assert!(!path.join(STEM).try_exists()?);
+            assert_eq!(fs::read_dir(&folder.0)?.count(), 1);
+        }
+        Ok(())
+    }
+
     #[test]
     fn failed_second_file_discards_the_entire_stage_and_keeps_existing_files() -> Result<()> {
         let parent = std::env::temp_dir().join(format!("stem-set-{}", rizz_core::ProjectId::new()));
@@ -669,8 +853,10 @@ mod tests {
         let original = parent.join(&name);
         fs::write(&original, b"keep")?;
         let result = publish_set(&parent, &ExportProgress::default(), |stage| {
-            fs::write(stage.join(&name), b"first completed")?;
-            fs::write(stage.join(file_name(2, "?")), b"second partial")?;
+            stage.create(&name)?.write_all(b"first completed")?;
+            stage
+                .create(&file_name(2, "?"))?
+                .write_all(b"second partial")?;
             anyhow::bail!("simulated write failure")
         });
         assert_eq!(result.unwrap_err().to_string(), "simulated write failure");
