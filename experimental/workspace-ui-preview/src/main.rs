@@ -19,10 +19,13 @@ mod workspace_ui;
 use design::{CAPTION, Direction};
 use rune::tok::space::{S2, S6};
 use rune::{Cx, El, col, text};
+use workspace_ui::cloud::{CloudHost, CloudIntent, CloudModel, CloudSize, CloudUi, GrainVoice};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
     chrome: State,
+    cloud_ui: CloudUi,
+    clouds: Vec<CloudModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -106,8 +109,51 @@ impl Default for Preview {
             entry_edit: rune::TextEdit::default(),
             entry_error: None,
         };
+        // Development fixture: generated PCM — one decaying sine burst
+        // plus a silent tail so empty bins exercise the hairline path.
+        // Peak bins are prepared exactly as a worker would: min/max of
+        // the generated samples within each bin, in full-buffer order.
+        let sample_count = 48000_usize;
+        let bins = 192_usize;
+        let pcm: Vec<f32> = (0..sample_count)
+            .map(|i| {
+                let t = i as f32 / 48000.0;
+                if t < 0.6 {
+                    (t * 220.0 * std::f32::consts::TAU).sin() * (-t * 3.0).exp() * 0.8
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let per = sample_count / bins;
+        let peaks: Vec<(f32, f32)> = (0..bins)
+            .map(|b| {
+                let slice = &pcm[b * per..(b + 1) * per];
+                let lo = slice.iter().copied().fold(f32::INFINITY, f32::min);
+                let hi = slice.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                (lo, hi)
+            })
+            .collect();
+        let clouds = vec![CloudModel {
+            key: "grain".to_owned(),
+            peaks,
+            crop_start: 0.1,
+            crop_end: 0.7,
+            position: 0.3,
+            spray: 0.05,
+            voices: vec![
+                GrainVoice { normalized_position: 0.32, normalized_age: 0.1, envelope: 0.9 },
+                GrainVoice { normalized_position: 0.45, normalized_age: 0.55, envelope: 0.6 },
+                GrainVoice { normalized_position: 0.61, normalized_age: 0.9, envelope: 0.25 },
+                // Zero-envelope voice: must never draw.
+                GrainVoice { normalized_position: 0.5, normalized_age: 0.0, envelope: 0.0 },
+            ],
+            data_revision: 1,
+        }];
         Self {
             chrome,
+            cloud_ui: CloudUi::default(),
+            clouds,
             log: Vec::new(),
             direction: Direction::Instrument,
         }
@@ -172,6 +218,13 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
         root = root.child(log);
     }
     root = root.child(workspace_ui::value::view::<Preview>(s, _cx, t));
+    root = root.child(workspace_ui::cloud::view::<Preview>(
+        s,
+        _cx,
+        t,
+        &s.clouds[0],
+        CloudSize::Standard,
+    ));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -187,3 +240,41 @@ fn main() {
 
 #[cfg(test)]
 mod harness_tests;
+
+impl CloudHost for Preview {
+    fn cloud_ui(&self) -> &CloudUi {
+        &self.cloud_ui
+    }
+    fn cloud_ui_mut(&mut self) -> &mut CloudUi {
+        &mut self.cloud_ui
+    }
+    fn cloud_model(&self, key: &str) -> Option<&CloudModel> {
+        self.clouds.iter().find(|c| c.key == key)
+    }
+    fn emit_cloud(&mut self, intent: CloudIntent) {
+        self.log.push(format!("{intent:?}"));
+        // Host role: apply the commit to host-owned truth and bump the
+        // data revision, exactly the re-supply contract.
+        match intent {
+            CloudIntent::SetCrop { cloud, start, end, .. } => {
+                if let Some(m) = self.clouds.iter_mut().find(|c| c.key == cloud) {
+                    m.crop_start = start;
+                    m.crop_end = end;
+                    m.data_revision += 1;
+                }
+            }
+            CloudIntent::SetPosition { cloud, value, .. } => {
+                if let Some(m) = self.clouds.iter_mut().find(|c| c.key == cloud) {
+                    m.position = value;
+                    m.data_revision += 1;
+                }
+            }
+            CloudIntent::SetSpray { cloud, value, .. } => {
+                if let Some(m) = self.clouds.iter_mut().find(|c| c.key == cloud) {
+                    m.spray = value;
+                    m.data_revision += 1;
+                }
+            }
+        }
+    }
+}
