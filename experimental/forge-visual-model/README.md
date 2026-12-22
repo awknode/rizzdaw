@@ -1591,3 +1591,22 @@ shows all three names round-trip with exact semantic and compact-byte patch
 identity, clean Apply state, duplicate-library conflict detection, no factory
 conflict, and stable track/slot/revision editor identity. Host insertion,
 persistence and undo remain consumer-owned.
+
+## FW77–78 real-render gesture evidence and hosted defaults comparison
+
+`cargo run --locked --release --example fw77_78_render_gesture_evidence` renders
+all three expressive patches through canonical `RecipeBanks::bind`,
+`ForgeNode::prepare` and `CompiledNote` input at 48 kHz/120 BPM. For each patch
+it compares the same held note at velocities 32/80/127, then measures release
+tail energy after a one-second held reference note. The committed evidence
+shows finite bounded output (peak ≤ unity in these reference gestures), clear
+velocity-dependent RMS/brightness differences, and patch-appropriate release
+tails: short bass, medium keys and long evolving pad. These are offline numeric
+measurements only, not listening or acoustic-quality claims.
+
+The same example compares the seven documented hosted scalar defaults
+(`filter1.cutoff`, `filter2.cutoff`, `osc1.pos`, `osc2.pos`, `osc1.level`,
+`osc2.level`, `glide.time`) between the standalone Studio canonical Draft
+fallback path and the VST3 hosted scalar identity path. Hosted normalized and
+physical values match canonical descriptor conversion exactly; this is an
+adapter identity comparison, not a commercial-host load.

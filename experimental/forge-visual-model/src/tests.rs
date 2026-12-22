@@ -6403,3 +6403,81 @@ fn expressive_patch_data_round_trips_into_existing_slot_editor() {
         );
     }
 }
+
+#[test]
+fn expressive_patch_real_render_velocity_and_release_are_measurable_and_bounded() {
+    use rizz_core::{ConstantTempoMap, TempoBpm};
+    use rizz_engine::forge_node::{CompiledNote, ForgeNode};
+    use rizz_engine::forge_patch::RecipeBanks;
+
+    const RATE: u32 = 48_000;
+    const FRAMES: usize = RATE as usize * 3 / 2;
+    fn render(raw: &str, key: u8, velocity: u8, off: usize) -> (Vec<f32>, Vec<f32>) {
+        let mut banks = RecipeBanks::default();
+        let patch = banks.bind(raw).unwrap();
+        let note = CompiledNote {
+            start: 0,
+            off: off as i64,
+            note_tick: 960,
+            lane: 0,
+            key,
+            velocity,
+        };
+        let map = ConstantTempoMap::new(TempoBpm::new(120.0).unwrap(), RATE).unwrap();
+        let mut node = ForgeNode::prepare(map, patch, &[note]).unwrap();
+        let positions: Vec<i64> = (0..FRAMES as i64).collect();
+        let mut left = vec![0.0; FRAMES];
+        let mut right = vec![0.0; FRAMES];
+        node.render(&positions, &mut left, &mut right);
+        (left, right)
+    }
+    fn rms_at(left: &[f32], right: &[f32], start: f64, end: f64) -> f64 {
+        let a = (start * RATE as f64) as usize;
+        let b = (end * RATE as f64) as usize;
+        let energy = left[a..b]
+            .iter()
+            .chain(&right[a..b])
+            .map(|x| f64::from(x * x))
+            .sum::<f64>();
+        (energy / ((b - a) * 2) as f64).sqrt()
+    }
+
+    let cases = [
+        (
+            include_str!("../expressive-patches/velvet-anchor-bass.patch.json"),
+            36u8,
+        ),
+        (
+            include_str!("../expressive-patches/glass-velocity-keys.patch.json"),
+            60u8,
+        ),
+        (
+            include_str!("../expressive-patches/slow-horizon-pad.patch.json"),
+            57u8,
+        ),
+    ];
+    for (raw, key) in cases {
+        let off = RATE as usize / 2;
+        let low = render(raw, key, 32, off);
+        let high = render(raw, key, 127, off);
+        let reference = render(raw, key, 80, off);
+        for (left, right) in [&low, &high, &reference] {
+            assert!(left.iter().chain(right).all(|x| x.is_finite()));
+            assert!(left.iter().chain(right).all(|x| x.abs() <= 1.0));
+        }
+        let low_rms = rms_at(&low.0, &low.1, 0.2, 0.45);
+        let high_rms = rms_at(&high.0, &high.1, 0.2, 0.45);
+        assert!(low_rms > 0.0005);
+        assert!(
+            high_rms / low_rms > 1.25,
+            "velocity RMS ratio {}",
+            high_rms / low_rms
+        );
+
+        let pre = rms_at(&reference.0, &reference.1, 0.40, 0.48);
+        let immediate_tail = rms_at(&reference.0, &reference.1, 0.50, 0.60);
+        assert!(pre > 0.001);
+        assert!(immediate_tail > 0.00001);
+        assert!(immediate_tail / pre < 1.5);
+    }
+}
