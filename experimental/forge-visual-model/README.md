@@ -1696,3 +1696,15 @@ The actual contract remains: continuous indices0–9 automatable; stepped
 sustain/all-notes-off/panic and list/program-change rows not automatable. This
 is source-inventory evidence only, with no adapter mutation, VST3 binary or
 commercial-host execution in this lane.
+
+## FW89–90 renamed-origin save/reopen and representation residue
+
+`cargo run --locked --release --example fw89_90_renamed_origin_roundtrip` builds
+`Glass Velocity Keys / Low Bend` from `Glass Velocity Keys` through canonical
+`Draft` edits and `custom_preset_from_draft` name validation. It round-trips the
+variation through both supported session state and a temporary `.rizz` project,
+reopens the existing slot editor, and verifies exact patch/parameters/identity.
+Playback-relevant `version`/`set`/`route` data and a two-note offline render are
+bit-identical before and after reopen. The only identified residue is
+representation metadata (`preset` display/origin label plus persistence/session
+wrapper identity), not additional timbre state.

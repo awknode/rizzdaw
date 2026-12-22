@@ -6741,3 +6741,44 @@ fn forge_vst3_inventory_fixture_preserves_frozen_automation_identity() {
         6
     );
 }
+
+#[test]
+fn renamed_expressive_variation_keeps_playback_patch_and_session_state_exact() {
+    use rizz_vm::forge::{Draft, Preset, Target, browser::custom_preset_from_draft};
+    let source: serde_json::Value = serde_json::from_str(include_str!(
+        "../expressive-patches/glass-velocity-keys.patch.json"
+    ))
+    .unwrap();
+    let library = vec![Preset {
+        name: "Glass Velocity Keys".into(),
+        patch: source.clone(),
+        mappings: Vec::new(),
+    }];
+    let target = Target {
+        track: rizz_core::TrackId::from_u128(8901),
+        slot: rizz_core::DeviceId::from_u128(8902),
+        revision: 1,
+    };
+    let mut draft = Draft::new(target, source).unwrap();
+    draft.set_plain("filter1.cutoff", 620.0).unwrap();
+    draft.set_plain("osc1.pos", 0.18).unwrap();
+    draft.set_plain("osc1.level", 0.65).unwrap();
+    draft.set_plain("glide.time", 0.03).unwrap();
+    let renamed =
+        custom_preset_from_draft("Glass Velocity Keys / Low Bend", &draft, &[], &library).unwrap();
+    let compact = serde_json::to_string(&renamed.patch).unwrap();
+    let params = rizz_engine::forge_live::patch_parameters(&compact);
+    let encoded = rizz_engine::forge_live::encode_session_state(
+        &compact,
+        params,
+        rizz_engine::forge_live::RecipeStateClass::Exact,
+    )
+    .unwrap();
+    let decoded = rizz_engine::forge_live::decode_session_state(encoded.as_bytes()).unwrap();
+    assert_eq!(decoded.patch_json, compact);
+    assert_eq!(decoded.params, params);
+    let value: serde_json::Value = serde_json::from_str(&decoded.patch_json).unwrap();
+    assert_eq!(value["preset"], "Glass Velocity Keys / Low Bend");
+    assert_eq!(value["set"]["osc1.pos"], 0.18);
+    assert_eq!(value["set"]["osc1.level"], 0.65);
+}
