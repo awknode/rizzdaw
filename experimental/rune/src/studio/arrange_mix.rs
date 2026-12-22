@@ -3,85 +3,14 @@
 use super::{Palette, Style, short};
 #[cfg(feature = "workspace-experimental")]
 use crate::Studio;
-use rizz_core::{Document, Track, TrackId};
-use rizz_engine::mix::v2::Patch;
+use rizz_core::Track;
+use rizzdaw_rune::controller::Controller;
 use rune::El;
-use std::collections::{HashMap, HashSet};
+pub(super) struct Mix<'a>(&'a Controller);
 
-type Edges = HashMap<TrackId, Vec<TrackId>>;
-
-/// Solo isn't a flat `any_solo && !track.solo()`: buses, sends and control
-/// inputs can remain in use. Follow audio downstream from solos, then open
-/// inputs of solo points and required keys, never siblings of a downstream bus.
-/// An unreadable patch isn't evidence of exclusion.
-fn solo_paths(doc: &Document) -> Option<HashSet<TrackId>> {
-    let solos: Vec<_> = doc
-        .tracks()
-        .iter()
-        .filter(|t| t.solo())
-        .map(|t| t.id())
-        .collect();
-    if solos.is_empty() {
-        return None;
-    }
-    let mut outputs = Edges::new();
-    let mut inputs = Edges::new();
-    let mut keys = Edges::new();
-    for track in doc.tracks() {
-        let id = track.id();
-        let patch = Patch::read(track).ok()?;
-        for target in patch
-            .output
-            .into_iter()
-            .chain(patch.sends.iter().map(|s| s.target))
-        {
-            outputs.entry(id).or_default().push(target);
-            inputs.entry(target).or_default().push(id);
-        }
-        for key in patch
-            .duck_from
-            .into_iter()
-            .chain(patch.device_keys.iter().map(|k| k.source))
-        {
-            keys.entry(id).or_default().push(key);
-        }
-    }
-    let mut through = HashSet::new();
-    let mut pending = solos.clone();
-    while let Some(id) = pending.pop() {
-        if through.insert(id)
-            && let Some(next) = outputs.get(&id)
-        {
-            pending.extend(next);
-        }
-    }
-    let mut needed = solos;
-    for id in &through {
-        if let Some(sources) = keys.get(id) {
-            needed.extend(sources.iter().filter(|key| !through.contains(*key)));
-        }
-    }
-    let mut upstream = HashSet::new();
-    while let Some(id) = needed.pop() {
-        if !upstream.insert(id) {
-            continue;
-        }
-        if let Some(sources) = inputs.get(&id) {
-            needed.extend(sources);
-        }
-        if let Some(sources) = keys.get(&id) {
-            needed.extend(sources.iter().filter(|key| !through.contains(*key)));
-        }
-    }
-    through.extend(upstream);
-    Some(through)
-}
-
-pub(super) struct Mix(Option<HashSet<TrackId>>);
-
-impl Mix {
-    pub(super) fn new(doc: &Document) -> Self {
-        Self(solo_paths(doc))
+impl<'a> Mix<'a> {
+    pub(super) fn new(ctl: &'a Controller) -> Self {
+        Self(ctl)
     }
 
     fn status(&self, t: &Track) -> Option<(&'static str, String)> {
@@ -91,7 +20,7 @@ impl Mix {
         }
         if t.solo() {
             facts.push(("Solo", "Solo on"));
-        } else if self.0.as_ref().is_some_and(|path| !path.contains(&t.id())) {
+        } else if !t.mute() && self.0.track_gate_open(t.id()) == Some(false) {
             facts.push(("Outside solo", "Excluded by solo · Check Mixer"));
         }
         // A disabled compatibility print or a frozen track can play audio.
@@ -139,7 +68,7 @@ impl Mix {
 pub(crate) fn notes(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let doc = s.song.doc();
     let status = doc.tracks().get(s.track).and_then(|track| {
-        let (_, detail) = Mix::new(doc).status(track)?;
+        let (_, detail) = Mix::new(&s.song.ctl).status(track)?;
         Some(format!(
             "{detail}    /    Track {:02} · {}",
             s.track + 1,
@@ -147,12 +76,14 @@ pub(crate) fn notes(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         ))
     });
     let u = p.scale;
-    let height = if status.is_some() { 24. * u } else { 0. };
-    let mut panel = rune::el()
+    let Some(message) = status else {
+        return crate::notes::view(s, p, w, h);
+    };
+    let height = 24. * u;
+    rune::el()
         .size(w, h)
-        .child(crate::notes::view(s, p, w, h - height).absolute(0., 0.));
-    if let Some(message) = status {
-        panel = panel.child(
+        .child(crate::notes::view(s, p, w, h - height).absolute(0., 0.))
+        .child(
             rune::el()
                 .size(w, height)
                 .absolute(0., h - height)
@@ -167,9 +98,7 @@ pub(crate) fn notes(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         .help_when_truncated(message)
                         .absolute(12. * u, 4. * u),
                 ),
-        );
-    }
-    panel
+        )
 }
 
 #[cfg(all(test, feature = "workspace-experimental"))]

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{Page, Score, layout::BottomTab, workspace};
+use rizz_core::TrackId;
 use rizzdaw_cli::Staging;
-use rizzdaw_rune::controller::Controller;
 use rune::{Env, Runtime};
 use std::sync::Arc;
 
@@ -83,7 +83,10 @@ fn reopened_muted_gold_finch_follows_menu_undo_solo_and_instrument() -> anyhow::
     settle(&mut rt);
     assert!(!rt.state.song.doc().track(id).unwrap().mute());
     assert_status(&rt, id, None);
-    rt.update(|s, _| assert!(s.song.ctl.undo().unwrap()));
+    rt.update(|s, tx| {
+        assert!(s.song.ctl.undo().unwrap());
+        tx.instant();
+    });
     settle(&mut rt);
     assert_status(&rt, id, Some("Track muted"));
     rt.update(|s, _| {
@@ -120,7 +123,7 @@ fn solo_keeps_routed_inputs_and_keys_but_not_siblings_of_a_downstream_group() ->
     ctl.set_mix_output(sibling, Some(bus))?;
     ctl.set_mix_duck(voice, Some(key), 6.)?;
     ctl.set_solo(voice, true)?;
-    let mix = Mix::new(ctl.project());
+    let mix = Mix::new(&ctl);
     let status = |id| mix.status(ctl.project().track(id).unwrap()).map(|s| s.0);
     assert_eq!(status(voice), Some("Solo"));
     assert_eq!(status(sibling), Some("Outside solo"));
@@ -128,7 +131,7 @@ fn solo_keeps_routed_inputs_and_keys_but_not_siblings_of_a_downstream_group() ->
     assert_eq!(status(bus), None);
     ctl.set_solo(bus, true)?;
     assert!(
-        Mix::new(ctl.project())
+        Mix::new(&ctl)
             .status(ctl.project().track(sibling).unwrap())
             .is_none()
     );

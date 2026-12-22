@@ -4,6 +4,11 @@ use rizz_core::edit::{EditCommand, TrackMix};
 use rizz_core::{Db, DeviceKind, Track, TrackId};
 
 impl DocumentController {
+    /// Query the submitted plan rather than reconstructing its solo graph in the UI.
+    pub fn track_gate_open(&self, track: TrackId) -> Option<bool> {
+        self.audio.plan.track_gate_open(track)
+    }
+
     // As with pan and volume, these are downstream of the frozen source.
     // docs/freeze.md keeps track mix live; only source edits require thawing.
     pub fn set_mute(&mut self, track: TrackId, mute: bool) -> Result<()> {
