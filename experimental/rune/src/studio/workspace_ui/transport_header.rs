@@ -5,20 +5,29 @@
 //! refused host-side, never applied.
 
 use crate::design::{CAPTION, Tokens};
-use rune::{col, row, text, Cx, El, Key};
+use rune::{Cx, El, Key, col, row, text};
 
 /// 313/314 + stalled-clock fallback: the clock truth is exact — queued
 /// play (counted in, not yet rolling) is never a running clock.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClockState {
+    Unavailable,
     Stopped,
-    Paused { beats: f64 },
+    Paused {
+        beats: f64,
+    },
     /// Queued — play was pressed, count-in in progress, clock NOT rolling.
-    Queued { count_in_remaining: Option<u32> },
-    Running { beats: f64 },
+    Queued {
+        count_in_remaining: Option<u32>,
+    },
+    Running {
+        beats: f64,
+    },
     /// Fallback: clock should be rolling but frames stopped advancing —
     /// distinct from paused, actionable.
-    Stalled { beats: f64 },
+    Stalled {
+        beats: f64,
+    },
 }
 
 /// 315/320: armed is NOT capturing; a finished take waits for commit
@@ -27,9 +36,16 @@ pub enum ClockState {
 pub enum RecordState {
     Unarmed,
     Armed,
+    Opening {
+        beats_left: u8,
+    },
     Capturing,
+    Finalizing,
+    Unimportable,
     /// Take complete, waiting for the host commit decision.
-    TakePending { take_label: String },
+    TakePending {
+        take_label: String,
+    },
 }
 
 /// 318: no measured input vs measured silence — never conflated.
@@ -37,18 +53,28 @@ pub enum RecordState {
 pub enum InputSignal {
     NoMeasurement,
     MeasuredSilence,
-    Live { peak_dbfs: f32 },
+    Live {
+        peak_dbfs: f32,
+    },
+    /// The recorder exposes a binned, full-scale-clamped history, not a
+    /// timestamped live meter. A zero bin is distinct from an empty trace.
+    Trace {
+        linear: f32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DriverState {
     Connected,
+    Silent,
     /// 319: disconnection is actionable — the reason and next step.
-    Disconnected { reason: String },
+    Disconnected {
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct TransportModel {
+pub struct TransportModel<Seconds = f64> {
     pub key: String,
     pub clock: ClockState,
     pub record: RecordState,
@@ -62,7 +88,7 @@ pub struct TransportModel {
     pub monitor_muted: bool,
     pub driver: DriverState,
     /// Position in seconds for unit-bearing readback (323).
-    pub seconds: f64,
+    pub seconds: Seconds,
     /// 324: capabilities — unsupported states are suppressed, never
     /// rendered as empty placeholders.
     pub supports_punch: bool,
@@ -75,9 +101,21 @@ pub struct TransportModel {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TransportAction {
     /// 322: safe stop — always available, always the first keyboard target.
-    Stop { key: String, session: u64, revision: u64 },
-    CommitTake { key: String, session: u64, revision: u64 },
-    DiscardTake { key: String, session: u64, revision: u64 },
+    Stop {
+        key: String,
+        session: u64,
+        revision: u64,
+    },
+    CommitTake {
+        key: String,
+        session: u64,
+        revision: u64,
+    },
+    DiscardTake {
+        key: String,
+        session: u64,
+        revision: u64,
+    },
 }
 
 pub trait TransportHeaderHost {
@@ -86,6 +124,7 @@ pub trait TransportHeaderHost {
 
 fn clock_text(clock: &ClockState) -> String {
     match clock {
+        ClockState::Unavailable => "transport unavailable".to_owned(),
         ClockState::Stopped => "stopped".to_owned(),
         ClockState::Paused { beats } => format!("paused at {beats:.2} beats"),
         ClockState::Queued { count_in_remaining } => match count_in_remaining {
@@ -93,7 +132,9 @@ fn clock_text(clock: &ClockState) -> String {
             None => "queued — clock not rolling".to_owned(),
         },
         ClockState::Running { beats } => format!("playing {beats:.2} beats"),
-        ClockState::Stalled { beats } => format!("stalled at {beats:.2} beats — clock not advancing"),
+        ClockState::Stalled { beats } => {
+            format!("stalled at {beats:.2} beats — clock not advancing")
+        }
     }
 }
 
@@ -104,7 +145,16 @@ pub fn view<S: TransportHeaderHost + 'static>(
     model: &TransportModel,
     width: f32,
 ) -> El {
-    let _ = s;
+    header(s, t, model, width)
+}
+
+/// Hosts without a view context can also supply an absent clock reading.
+pub fn header<S: TransportHeaderHost + 'static>(
+    _s: &S,
+    t: Tokens,
+    model: &TransportModel<impl Copy + Into<Option<f64>>>,
+    width: f32,
+) -> El {
     let key = format!("wui-tsp-{}", model.key);
     let revision = model.revision;
     let session = model.session;
@@ -113,33 +163,101 @@ pub fn view<S: TransportHeaderHost + 'static>(
     let record_text = match &model.record {
         RecordState::Unarmed => "unarmed".to_owned(),
         RecordState::Armed => "armed — not capturing".to_owned(),
+        RecordState::Opening { beats_left: 0 } => "opening input".to_owned(),
+        RecordState::Opening { beats_left } => format!("count-in · {beats_left} beats left"),
         RecordState::Capturing => "capturing".to_owned(),
-        RecordState::TakePending { take_label } => format!("take {take_label} waiting for commit"),
+        RecordState::Finalizing => "finalizing audio".to_owned(),
+        RecordState::Unimportable => "WAV saved · cannot import".to_owned(),
+        RecordState::TakePending { take_label } => format!("{take_label} waiting for commit"),
     };
     let input_text = match &model.input_signal {
         InputSignal::NoMeasurement => "no measured input".to_owned(),
         InputSignal::MeasuredSilence => "measured silence".to_owned(),
         InputSignal::Live { peak_dbfs } => format!("input peak {peak_dbfs:+.1} dBFS"),
+        InputSignal::Trace { linear } if !linear.is_finite() || *linear < 0. => {
+            "no measured input".to_owned()
+        }
+        InputSignal::Trace { linear: 0. } => "last bin: measured silence".to_owned(),
+        InputSignal::Trace { linear } if *linear >= 1. => "last bin: ≥0 dBFS".to_owned(),
+        InputSignal::Trace { linear } => format!("last bin: {:+.1} dBFS", 20. * linear.log10()),
     };
+    let clock = clock_text(&model.clock);
+    let seconds: Option<f64> = model.seconds.into();
+    let seconds =
+        seconds.filter(|v| v.is_finite() && !matches!(model.clock, ClockState::Unavailable));
+    let time = seconds.map_or_else(String::new, |v| format!(" · {v:.1} s"));
+    let spoken = seconds.map_or_else(String::new, |v| format!(", {v:.1} seconds"));
 
     let mut root = col()
         .key(key.clone())
         .w(width)
         .role("group")
-        .focusable(true)
         .label(format!(
-            "transport — {}, {}, {:.1} seconds{}{}",
-            clock_text(&model.clock),
-            record_text,
-            model.seconds,
-            if model.monitor_muted { ", monitor muted" } else { "" },
-            if matches!(model.driver, DriverState::Disconnected { .. }) { ", driver disconnected" } else { "" },
+            "transport — {clock}, {record_text}{spoken}{}{}",
+            if model.monitor_muted {
+                ", monitor muted"
+            } else {
+                ""
+            },
+            match model.driver {
+                DriverState::Disconnected { .. } => ", driver disconnected",
+                DriverState::Silent => ", silent driver",
+                DriverState::Connected => "",
+            },
         ))
         .gap(2.0);
 
+    // First focus target, even while a take is waiting. Scope the row to
+    // prevent a held press from following a replacement session/revision.
+    let mut controls = row()
+        .key(format!("{key}-actions-{session}-{revision}"))
+        .gap(6.)
+        .child(button::<S>(
+            t,
+            format!("{key}-stop"),
+            "Stop",
+            "stop — safe transport stop",
+            62.,
+            TransportAction::Stop {
+                key: pkey.clone(),
+                session,
+                revision,
+            },
+        ));
+    if matches!(model.record, RecordState::TakePending { .. }) {
+        controls = controls
+            .child(button::<S>(
+                t,
+                format!("{key}-commit"),
+                "Commit take",
+                "commit take",
+                100.,
+                TransportAction::CommitTake {
+                    key: pkey.clone(),
+                    session,
+                    revision,
+                },
+            ))
+            .child(button::<S>(
+                t,
+                format!("{key}-discard"),
+                "Discard take",
+                "discard take",
+                100.,
+                TransportAction::DiscardTake {
+                    key: pkey,
+                    session,
+                    revision,
+                },
+            ));
+    }
+    root = root.child(controls);
+
     // 313/314/323: clock state + unit-bearing time.
     root = root.child(
-        text(format!("{} · {:.1} s", clock_text(&model.clock), model.seconds))
+        text(format!("{clock}{time}"))
+            .w(width)
+            .truncate()
             .font(CAPTION)
             .color(match model.clock {
                 ClockState::Running { .. } => t.accent,
@@ -153,39 +271,57 @@ pub fn view<S: TransportHeaderHost + 'static>(
     root = root.child(
         text(format!(
             "{record_text}{}",
-            if model.monitor_muted { " · monitor muted" } else { "" },
+            if model.monitor_muted {
+                " · monitor muted"
+            } else {
+                ""
+            },
         ))
         .font(CAPTION)
-        .color(if matches!(model.record, RecordState::Capturing) { t.danger } else { t.text })
+        .w(width)
+        .truncate()
+        .color(if matches!(model.record, RecordState::Capturing) {
+            t.danger
+        } else {
+            t.text
+        })
         .key(format!("{key}-record")),
     );
 
     // 316/324: punch + count-in — only when supported AND supplied.
-    if model.supports_punch {
-        if let Some((start, end)) = model.punch {
-            root = root.child(
+    let punch = model.punch.filter(|_| model.supports_punch);
+    let count = model.count_in_bars.filter(|_| model.supports_count_in);
+    if punch.is_some() || count.is_some() {
+        let mut timing = row().w(width).gap(8.);
+        if let Some((start, end)) = punch {
+            timing = timing.child(
                 text(format!("punch {start:.1}–{end:.1} beats"))
                     .font(CAPTION)
+                    .truncate()
                     .color(t.secondary)
                     .key(format!("{key}-punch")),
             );
         }
-    }
-    if model.supports_count_in {
-        if let Some(bars) = model.count_in_bars {
-            root = root.child(
+        if let Some(bars) = count {
+            timing = timing.child(
                 text(format!("count-in {bars} bars"))
                     .font(CAPTION)
                     .color(t.secondary)
                     .key(format!("{key}-countin")),
             );
         }
+        root = root.child(timing);
     }
 
     // 317/318: input identity + measurement truth.
     if let Some(label) = &model.input_label {
+        let line = format!("{input_text} — {label}");
         root = root.child(
-            text(format!("{label} — {input_text}"))
+            text(line.clone())
+                .w(width)
+                .truncate_middle()
+                .label(line.clone())
+                .help(line)
                 .font(CAPTION)
                 .color(t.text)
                 .key(format!("{key}-input")),
@@ -193,74 +329,66 @@ pub fn view<S: TransportHeaderHost + 'static>(
     }
 
     // 319: driver disconnection actionable.
-    if let DriverState::Disconnected { reason } = &model.driver {
+    let warning = match &model.driver {
+        DriverState::Disconnected { reason } => Some(format!(
+            "driver disconnected: {reason} — reconnect or choose another output"
+        )),
+        DriverState::Silent => {
+            Some("Silent driver · select live audio in Settings to record".to_owned())
+        }
+        DriverState::Connected => None,
+    };
+    if let Some(warning) = warning {
         root = root.child(
-            text(format!("driver disconnected: {reason} — reconnect or choose another output"))
+            text(warning)
+                .w(width)
+                .wrap()
                 .font(CAPTION)
                 .color(t.danger)
                 .key(format!("{key}-driver")),
         );
     }
 
-    // 320: take pending — commit/discard pair.
-    if let RecordState::TakePending { .. } = &model.record {
-        for (tag, label, commit) in [("commit", "commit take", true), ("discard", "discard take", false)] {
-            let k = pkey.clone();
-            let k2 = pkey.clone();
-            root = root.child(
-                row()
-                    .key(format!("{key}-{tag}"))
-                    .role("button")
-                    .focusable(true)
-                    .label(label.to_owned())
-                    .child(text(label.to_owned()).font(CAPTION).color(if commit { t.accent } else { t.secondary }))
-                    .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
-                        let act = if commit {
-                            TransportAction::CommitTake { key: k.clone(), session, revision }
-                        } else {
-                            TransportAction::DiscardTake { key: k.clone(), session, revision }
-                        };
-                        s.transport_intent(act);
-                    })
-                    .on_key(move |s: &mut S, ev, _tx| {
-                        if ev.key == Key::Enter {
-                            let act = if commit {
-                                TransportAction::CommitTake { key: k2.clone(), session, revision }
-                            } else {
-                                TransportAction::DiscardTake { key: k2.clone(), session, revision }
-                            };
-                            s.transport_intent(act);
-                            true
-                        } else { false }
-                    }),
-            );
-        }
-    }
-
-    // 322: safe Stop — always present, first interactive child, keyboard
-    // and pointer, session-carrying so a stale session refuses host-side.
-    {
-        let k = pkey.clone();
-        let k2 = pkey.clone();
-        root = root.child(
-            row()
-                .key(format!("{key}-stop"))
-                .role("button")
-                .focusable(true)
-                .label("stop — safe transport stop")
-                .child(text("stop").font(CAPTION).color(t.text))
-                .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
-                    s.transport_intent(TransportAction::Stop { key: k.clone(), session, revision });
-                })
-                .on_key(move |s: &mut S, ev, _tx| {
-                    if ev.key == Key::Enter {
-                        s.transport_intent(TransportAction::Stop { key: k2.clone(), session, revision });
-                        true
-                    } else { false }
-                }),
-        );
-    }
     root
+}
+
+fn button<S: TransportHeaderHost + 'static>(
+    t: Tokens,
+    key: String,
+    face: &'static str,
+    label: &'static str,
+    width: f32,
+    action: TransportAction,
+) -> El {
+    let keyboard = action.clone();
+    row()
+        .key(key)
+        .size(width, 26.)
+        .role("button")
+        .focusable(true)
+        .label(label)
+        .center()
+        .fill(t.raised)
+        .hover_fill(t.stroke)
+        .radius(t.control_radius)
+        .focus_ring(2., -2., t.accent)
+        .child(text(face).font(CAPTION).color(t.text))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
+            s.transport_intent(action.clone());
+            tx.instant();
+        })
+        .on_key(move |s: &mut S, ev, tx| {
+            if ev.mods != rune::Mods::NONE
+                || !(ev.key == Key::Enter || matches!(&ev.key, Key::Text(k) if k == " "))
+            {
+                return false;
+            }
+            if !tx.key_repeat() {
+                s.transport_intent(keyboard.clone());
+                tx.instant();
+            }
+            true
+        })
 }
 
 // 324 adapter example — suppressing unsupported states:

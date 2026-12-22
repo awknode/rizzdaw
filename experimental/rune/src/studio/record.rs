@@ -7,12 +7,20 @@ use rune::{El, Shape, Tx, canvas, el};
 use std::thread::{Builder, JoinHandle};
 use std::time::Duration;
 
+#[cfg(feature = "workspace-experimental")]
+#[path = "record/header.rs"]
+mod header;
+
 #[derive(Default)]
 pub struct State {
     take: Capture,
     settings: Settings,
     devices: Vec<InputDevice>,
     scan: Option<JoinHandle<Result<Vec<InputDevice>, String>>>,
+    #[cfg(feature = "workspace-experimental")]
+    generation: u64,
+    #[cfg(feature = "workspace-experimental")]
+    punch: Option<(f64, f64)>,
 }
 
 impl State {
@@ -82,7 +90,15 @@ fn arm(s: &mut Studio) {
         return;
     };
     s.notice = match s.record.take.arm(&mut s.song.ctl, target) {
-        Ok(()) => "Armed. Start will open the selected input.".into(),
+        Ok(()) => {
+            #[cfg(feature = "workspace-experimental")]
+            {
+                // A cancelled take and a new arm need not change the document.
+                s.record.generation = s.record.generation.wrapping_add(1);
+                s.record.punch = None;
+            }
+            "Armed. Start will open the selected input.".into()
+        }
         Err(e) => e.to_string(),
     };
 }
@@ -97,10 +113,17 @@ fn start(s: &mut Studio) {
         .take
         .start_configured(&mut s.song.ctl, s.record.settings.clone())
     {
-        Ok(()) if s.record.settings.length != Length::Manual => {
-            "Input requested · Recording stops automatically".into()
+        Ok(()) => {
+            #[cfg(feature = "workspace-experimental")]
+            {
+                s.record.punch = header::configured_punch(s);
+            }
+            if s.record.settings.length == Length::Manual {
+                "Input requested · Return to Record to stop".into()
+            } else {
+                "Input requested · Recording stops automatically".into()
+            }
         }
-        Ok(()) => "Input requested · Return to Record to stop".into(),
         Err(e) => e.to_string(),
     };
 }
@@ -149,11 +172,17 @@ fn commit(s: &mut Studio) {
 
 /// Keep draining the recorder even with another page visible.
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    // Studio publishes the next transport frame later in this same poll.
+    #[cfg(feature = "workspace-experimental")]
+    let refresh =
+        s.page == Page::Record && !s.lost && (s.playing || s.pending > 0 || s.frame.is_none());
+    #[cfg(not(feature = "workspace-experimental"))]
+    let refresh = false;
     if let Some(handle) = s.record.scan.take() {
         if !handle.is_finished() {
             s.record.scan = Some(handle);
             tx.wake_after(Duration::from_millis(75));
-            return false;
+            return refresh;
         }
         s.notice = match handle.join() {
             Ok(Ok(devices)) => {
@@ -170,7 +199,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         return true;
     }
     if !s.record.take.running() {
-        return false;
+        return refresh;
     }
     if let Err(e) = s.record.take.poll() {
         s.notice = if s.record.take.phase() == Phase::Unimportable {
@@ -190,7 +219,23 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    #[cfg(feature = "workspace-experimental")]
+    {
+        header::view(s, p, w, h)
+    }
+    #[cfg(not(feature = "workspace-experimental"))]
+    {
+        controls(s, p, w, h)
+    }
+}
+
+fn controls(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
+    // Stack the waveform and timing controls below the device controls on
+    // compact Record pages. Leave the legacy unfeatured layout alone.
+    let stacked = cfg!(feature = "workspace-experimental") && w < 860. * u;
+    let right = if stacked { 28. } else { 442. };
+    let offset = if stacked { 300. } else { 0. };
     let take = &s.record.take;
     let phase = take.phase();
     let offline = s.null || s.lost;
@@ -274,7 +319,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.label("Record audio", 23., 700., p.accent)
                 .absolute(28. * u, 22. * u),
         )
-        .child(p.label(hint, 14., 500., p.dim).absolute(28. * u, 62. * u))
+        .child(
+            p.label(hint, 14., 500., p.dim)
+                .w((w - 56. * u).max(1.))
+                .wrap()
+                .max_lines(2)
+                .help(hint.to_owned())
+                .absolute(28. * u, 62. * u),
+        )
         .child(
             p.label("DESTINATION", 11., 700., p.dim)
                 .absolute(28. * u, 111. * u),
@@ -298,7 +350,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         )
         .child(
             p.label(status, 20., 700., p.accent)
-                .absolute(442. * u, 109. * u),
+                .absolute(right * u, (109. + offset) * u),
         );
     let length = match cfg.length {
         Length::Manual => "Length: Manual".to_owned(),
@@ -348,7 +400,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 cfg.length != Length::Manual,
                 |s| s.record.next_length(),
             )
-            .absolute(442. * u, 344. * u),
+            .absolute(right * u, (344. + offset) * u),
         );
         if s.record.pass_limit() > 1 {
             panel = panel.child(
@@ -362,7 +414,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         s.record.settings.passes = s.record.settings.passes % limit + 1;
                     },
                 )
-                .absolute(615. * u, 344. * u),
+                .absolute((right + 173.) * u, (344. + offset) * u),
             );
         }
         panel = panel.child(
@@ -414,20 +466,20 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     let bars = &mut s.record.settings.count_bars;
                     *bars = (*bars + 1) % 3;
                 })
-                .absolute(442. * u, 284. * u),
+                .absolute(right * u, (284. + offset) * u),
             )
             .child(
                 p.control("rec-click", click, 130., cfg.through_take, |s| {
                     s.record.settings.through_take ^= true;
                 })
-                .absolute(590. * u, 284. * u),
+                .absolute((right + 148.) * u, (284. + offset) * u),
             )
             .child(
                 p.control("rec-level", &level, 105., false, |s| {
                     let volume = &mut s.record.settings.volume;
                     *volume = (*volume + 25) % 125;
                 })
-                .absolute(728. * u, 284. * u),
+                .absolute((right + 286.) * u, (284. + offset) * u),
             );
     } else {
         let route = &routes[usize::from(cfg.stereo)];
@@ -439,6 +491,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .child(
                 p.label(summary, 14., 600., p.dim)
+                    .w((w - 56. * u).max(1.))
+                    .wrap()
                     .absolute(28. * u, 290. * u),
             );
     }
@@ -446,10 +500,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let reason = error.chars().take(36).collect::<String>();
         panel = panel.child(
             p.label(format!("Click muted: {reason}"), 13., 650., p.accent)
-                .absolute(650. * u, 290. * u),
+                .absolute(right * u, (316. + offset) * u),
         );
     }
-    let width = (w - 472. * u).max(1.);
+    let width = (w - (right + 30.) * u).max(1.);
     let height = 115. * u;
     let mut trace = Shape::new()
         .rect([0., 0., width, height], p.bg)
@@ -466,7 +520,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 600.,
                 p.dim,
             )
-            .absolute(w - 158. * u, 112. * u),
+            .absolute(w - 158. * u, (112. + offset) * u),
         );
         let step = width / peaks.len().max(64) as f32;
         for (i, peak) in peaks.iter().enumerate() {
@@ -482,7 +536,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     panel = panel.child(
         canvas(trace.view_box(width, height))
             .size(width, height)
-            .absolute(442. * u, 153. * u),
+            .absolute(right * u, (153. + offset) * u),
     );
     if take.running() {
         panel = panel.child(
@@ -492,7 +546,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 600.,
                 p.dim,
             )
-            .absolute(442. * u, 350. * u),
+            .absolute(right * u, (350. + offset) * u),
         );
     } else if let Some(detail) = take
         .path()
@@ -501,7 +555,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     {
         panel = panel.child(
             p.label(detail, 13., 500., p.dim)
-                .absolute(442. * u, 350. * u),
+                .w(width)
+                .truncate_middle()
+                .help(detail.to_owned())
+                .absolute(right * u, (350. + offset) * u),
         );
     }
     type Action = (&'static str, &'static str, fn(&mut Studio));
@@ -564,7 +621,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(202. * u, 344. * u),
         );
     }
-    panel.child(super::midiin::section(s, p, u))
+    let midi = super::midiin::section(s, p, u);
+    panel.child(if stacked {
+        midi.absolute(0., offset * u)
+    } else {
+        midi
+    })
 }
 
 #[cfg(test)]

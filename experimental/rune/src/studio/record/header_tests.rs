@@ -1,0 +1,232 @@
+use super::*;
+use crate::{Controller, Score};
+use anyhow::{Result, ensure};
+use rune::{Cx, Env, Key, KeyEvent, Runtime};
+use std::time::{Duration, Instant};
+
+fn studio(root: &std::path::Path) -> Result<Studio> {
+    let project = Controller::create(&root.join("Take.rizz"))?;
+    let mut s = Studio::new(Score::load(&project, true)?);
+    s.layout = Default::default();
+    s.paths.local = root.join("profile");
+    s.switch(Page::Record);
+    Ok(s)
+}
+
+fn press<S: 'static>(rt: &mut Runtime<S>, key: Key) {
+    let event = KeyEvent::from(key);
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.016);
+}
+
+#[test]
+fn compact_record_keyboard_stop_rewinds_real_null_transport() -> Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut s = studio(dir.path())?;
+    s.song.ctl.set_loop(Some((960, 3840)), false)?;
+    s.record.settings.length = Length::PunchLoop;
+    s.record.settings.count_bars = 2;
+    s.record.settings.channel = 2;
+    s.record.settings.stereo = true;
+    let doc = s.song.doc().clone();
+    let prefix = format!("wui-tsp-{}", key(&s));
+    let stop = format!("{prefix}-stop");
+    s.song.ctl.seek(1920)?;
+    let mut rt = Runtime::new(s, crate::view, (640., 400.), Env::new(true, 1.));
+    rt.poll = Some(crate::poll);
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        rt.frame(0.016);
+        if rt
+            .state
+            .frame
+            .as_ref()
+            .is_some_and(|f| f.position_ticks == 1920)
+        {
+            break;
+        }
+        ensure!(
+            Instant::now() < until,
+            "transport never reached the requested tick"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    rt.update(|_, tx| {
+        tx.focus(stop.clone(), true);
+        tx.instant();
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.presented_focus_key(), Some(stop.as_str()));
+    let [x, y, w, h] = rt.presented(&stop).unwrap().0;
+    assert!(x >= 0. && y >= 0. && w > 0. && h > 0. && x + w <= 640. && y + h <= 400.);
+    let elements = rt.elements();
+    let text = |tag: &str| {
+        let k = format!("{prefix}-{tag}");
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(k.as_str()))
+            .and_then(|e| e.text.as_deref())
+            .unwrap()
+    };
+    assert!(text("driver").contains("Silent driver"));
+    assert!(text("input").contains("no measured input"));
+    assert!(text("input").contains("stereo 3 + 4"));
+    assert!(text("punch").contains("1.0–4.0 beats"));
+    assert!(text("countin").contains("2 bars"));
+    assert!(text("record").contains("unarmed"));
+    let frame = rt.state.frame.as_ref().unwrap();
+    let seconds = frame.status.position_samples as f64 / f64::from(frame.status.sample_rate);
+    assert_eq!(text("clock"), format!("stopped · {seconds:.1} s"));
+    assert!(rt.find("rec-arm").is_none());
+    assert!(rt.find(&format!("{prefix}-commit")).is_none());
+    press(&mut rt, Key::Enter);
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        rt.frame(0.016);
+        let frame = rt.state.frame.as_ref().unwrap();
+        if frame.status.position_samples == 0 && frame.position_ticks == 0 && !frame.status.playing
+        {
+            break;
+        }
+        ensure!(Instant::now() < until, "Stop did not rewind the transport");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn stale_stop_and_unready_decisions_leave_the_session_alone() -> Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut s = studio(dir.path())?;
+    s.frame = None;
+    let m = model(&s);
+    assert_eq!(m.seconds, None);
+    assert_eq!(m.clock, ClockState::Unavailable);
+    let stop = TransportAction::Stop {
+        key: m.key.clone(),
+        session: m.session,
+        revision: m.revision,
+    };
+    s.pending = 0;
+    s.notice = "untouched".into();
+    for action in [
+        TransportAction::Stop {
+            key: m.key.clone(),
+            session: m.session ^ 1,
+            revision: m.revision,
+        },
+        TransportAction::CommitTake {
+            key: m.key.clone(),
+            session: m.session,
+            revision: m.revision,
+        },
+        TransportAction::DiscardTake {
+            key: m.key.clone(),
+            session: m.session,
+            revision: m.revision,
+        },
+    ] {
+        s.transport_intent(action);
+        assert_eq!(s.pending, 0);
+        assert_eq!(s.notice, "untouched");
+    }
+    s.switch(Page::Arrange);
+    s.pending = 0;
+    s.transport_intent(stop.clone());
+    assert_eq!(s.pending, 0, "hidden Record page accepted Stop");
+    s.switch(Page::Record);
+    s.pending = 0;
+    s.record.generation += 1;
+    s.transport_intent(stop);
+    assert_eq!(s.pending, 0, "previous arm stopped a new take");
+    let fresh = model(&s);
+    s.song.ctl.set_tempo(171.)?;
+    s.transport_intent(TransportAction::Stop {
+        key: fresh.key,
+        session: fresh.session,
+        revision: fresh.revision,
+    });
+    assert_eq!(s.pending, 0, "old document action was accepted");
+    Ok(())
+}
+
+struct HeaderFixture {
+    tokens: crate::design::Tokens,
+    model: TransportModel<Option<f64>>,
+}
+
+impl TransportHeaderHost for HeaderFixture {}
+
+#[test]
+fn pending_header_tabs_to_stop_first_and_only_ready_offers_decisions() -> Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let s = studio(dir.path())?;
+    let mut m = model(&s);
+    m.record = record_state(Phase::Ready, 0, 2);
+    let prefix = format!("wui-tsp-{}", m.key);
+    let stop = format!("{prefix}-stop");
+    let commit = format!("{prefix}-commit");
+    let discard = format!("{prefix}-discard");
+    let mut rt = Runtime::new(
+        HeaderFixture {
+            tokens: s.direction().tokens(),
+            model: m,
+        },
+        |state, _: &mut Cx<HeaderFixture>| {
+            transport_header::header(state, state.tokens, &state.model, 300.)
+        },
+        (300., 200.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.016);
+    let clock = format!("{prefix}-clock");
+    assert!(rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some(clock.as_str())
+            && e.text.as_deref() == Some("transport unavailable")
+    }));
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.presented_focus_key(), Some(stop.as_str()));
+    for k in [&stop, &commit, &discard] {
+        let [x, _, w, _] = rt.presented(k).unwrap().0;
+        assert!(x >= 0. && x + w <= 300.);
+    }
+    for phase in [
+        Phase::Opening,
+        Phase::Recording,
+        Phase::Finalizing,
+        Phase::Unimportable,
+    ] {
+        rt.update(|state, tx| {
+            state.model.record = record_state(phase, 2, 1);
+            tx.instant();
+        });
+        rt.frame(0.016);
+        assert!(rt.find(&stop).is_some());
+        assert!(rt.find(&commit).is_none() && rt.find(&discard).is_none());
+    }
+    let input = format!("{prefix}-input");
+    for (linear, label) in [
+        (0., "last bin: measured silence"),
+        (0.5, "last bin: -6.0 dBFS"),
+        (1., "last bin: ≥0 dBFS"),
+        (f32::NAN, "no measured input"),
+    ] {
+        rt.update(|state, tx| {
+            state.model.record = RecordState::Capturing;
+            state.model.input_signal = InputSignal::Trace { linear };
+            tx.instant();
+        });
+        rt.frame(0.016);
+        assert!(
+            rt.elements().iter().any(|e| {
+                !e.exiting
+                    && e.key.as_deref() == Some(input.as_str())
+                    && e.text.as_deref().is_some_and(|t| t.starts_with(label))
+            }),
+            "{label}"
+        );
+    }
+    Ok(())
+}
