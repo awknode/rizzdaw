@@ -1979,6 +1979,9 @@ mod tests {
             assert_eq!(button.label(), Some(label));
         }
         let (_, tempo) = accessible(&tree, "tempo");
+        let (_, header_loop) = accessible(&tree, "loop");
+        assert_eq!(header_loop.role(), AkRole::Switch);
+        assert_eq!(header_loop.toggled(), Some(Toggled::True));
         assert_eq!(tempo.role(), AkRole::Slider);
         assert_eq!(
             tempo.numeric_value(),
@@ -2010,6 +2013,7 @@ mod tests {
         key(&mut rt, Key::Enter);
         assert!(!rt.state.song.doc().loop_enabled());
         let tree = rt.accessibility_tree();
+        assert_eq!(accessible(&tree, "loop").1.toggled(), Some(Toggled::False));
         let (id, trigger) = accessible(&tree, "menu-transport");
         assert_eq!(tree.focus, id);
         assert_eq!(trigger.is_expanded(), Some(false));
