@@ -9,6 +9,10 @@ use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
 use serde::Deserialize;
 
 const FIXTURE: &str = include_str!("../../fixtures/uiw07-granular-cloud.json");
+#[path = "grain_panel/editor.rs"]
+mod editor;
+#[path = "grain_panel/frames.rs"]
+mod frames;
 #[path = "grain_hints.rs"]
 mod hints;
 #[path = "grain_panel/project.rs"]
@@ -21,6 +25,7 @@ pub(crate) struct State {
     ui: CloudUi,
     capture: Option<Capture>,
     loader: project::Loader,
+    entry: Option<editor::Entry>,
     revision: u64,
 }
 
@@ -40,7 +45,7 @@ enum Origin {
     Clip {
         selection: project::Selection,
         name: String,
-        first: u64,
+        crop: frames::History,
     },
 }
 
@@ -202,6 +207,7 @@ pub(crate) fn load(s: &mut Studio) {
 pub(crate) fn interrupt(s: &mut Studio) {
     let state = &mut s.grain_panel;
     state.ui.drag = None;
+    state.entry = None;
     state.revision = state.revision.wrapping_add(1);
     state.loader.cancel();
     if let Some(c) = &mut state.capture {
@@ -225,6 +231,9 @@ pub(crate) fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
 fn reset(s: &mut Studio) {
     interrupt(s);
     if let Some(c) = &mut s.grain_panel.capture {
+        if let Origin::Clip { crop, .. } = &mut c.origin {
+            crop.set(crop.bounds);
+        }
         c.preview.clone_from(&c.original);
         c.preview.data_revision = s.grain_panel.revision;
     }
@@ -250,16 +259,20 @@ impl CloudHost for Studio {
     }
 
     fn cloud_model(&self, key: &str) -> Option<&CloudModel> {
+        if self.grain_panel.entry.is_some() {
+            return None;
+        }
         let c = self.grain_panel.capture.as_ref()?;
         (c.preview.key == key && c.current(self)).then_some(&c.preview)
     }
 
     fn emit_cloud(&mut self, intent: CloudIntent) {
-        if !self
-            .grain_panel
-            .capture
-            .as_ref()
-            .is_some_and(|c| c.current(self))
+        if self.grain_panel.entry.is_some()
+            || !self
+                .grain_panel
+                .capture
+                .as_ref()
+                .is_some_and(|c| c.current(self))
         {
             return;
         }
@@ -281,10 +294,20 @@ impl CloudHost for Studio {
             } if cloud == m.key => {
                 // Keep the editor usable when the handles meet. Quantize to
                 // actual frame edges and reject an empty or one-frame region.
-                let Some(edges) = crop(start, end, m.frame_count) else {
-                    return;
-                };
-                (m.crop_start, m.crop_end) = edges;
+                if let Origin::Clip { crop, .. } = &mut c.origin {
+                    let Some(span) = crop.bounds.from_cloud(start, end) else {
+                        return;
+                    };
+                    if !crop.set(span) {
+                        return;
+                    }
+                    (m.crop_start, m.crop_end) = span.normalized(crop.bounds);
+                } else {
+                    let Some(edges) = crop(start, end, m.frame_count) else {
+                        return;
+                    };
+                    (m.crop_start, m.crop_end) = edges;
+                }
             }
             _ => return,
         }
@@ -323,7 +346,7 @@ fn button(
         .child(text(face.to_owned()).font(LABEL).color(t.text))
 }
 
-fn controls(m: &CloudModel, t: Tokens, width: f32, hints: Option<&hints::Hints>) -> El {
+fn controls(s: &Studio, c: &Capture, m: &CloudModel, t: Tokens, width: f32) -> El {
     let revision = m.data_revision;
     let frames = m.frame_count as f32;
     let mut rows = col().gap(6.).w(width);
@@ -356,6 +379,17 @@ fn controls(m: &CloudModel, t: Tokens, width: f32, hints: Option<&hints::Hints>)
     .into_iter()
     .enumerate()
     {
+        if i >= 2
+            && let Origin::Clip { crop, .. } = &c.origin
+        {
+            let edge = if i == 2 {
+                frames::Edge::Start
+            } else {
+                frames::Edge::End
+            };
+            rows = rows.child(editor::field(s, crop, m, t, width, edge));
+            continue;
+        }
         let mut line = row()
             .size(width, 28.)
             .gap(4.)
@@ -368,7 +402,7 @@ fn controls(m: &CloudModel, t: Tokens, width: f32, hints: Option<&hints::Hints>)
                     .color(t.accent)
                     .w(84.),
             );
-        if let Some(hints) = hints {
+        if let Some(hints) = &c.hints {
             line = line.help(hints.help[i].clone());
         }
         for (sign, face, delta) in [("less", "−", -0.01), ("more", "+", 0.01)] {
@@ -438,7 +472,13 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
     // The snapshot describes only the original parameters. Hide it even
     // during an uncommitted drag; Escape restores it without recomputing it.
     let mut transient;
-    let m = if let Some(d) = s
+    let m = if let Origin::Clip { crop, .. } = &c.origin
+        && let Some(span) = editor::pending(s, crop)
+    {
+        transient = c.preview.clone();
+        (transient.crop_start, transient.crop_end) = span.normalized(crop.bounds);
+        &transient
+    } else if let Some(d) = s
         .cloud_ui()
         .drag
         .as_ref()
@@ -487,7 +527,12 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
     let left = (width - body_w) * 0.5;
     let controls_x = if side { left + wave_w + 16. } else { left };
     let controls_y = if side { 74. } else { 74. + wave_row + 10. };
-    let height = (controls_y + 170.).max(74. + wave_row + 10.);
+    let controls_h = if matches!(c.origin, Origin::Clip { .. }) {
+        222.
+    } else {
+        170.
+    };
+    let height = (controls_y + controls_h).max(74. + wave_row + 10.);
     let (subtitle, count, detail) = match &c.origin {
         Origin::Reference {
             occurrence,
@@ -507,15 +552,16 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 format!("Voice {occurrence} · render frame {frame_index}"),
             )
         }
-        Origin::Clip { name, first, .. } => (
+        Origin::Clip { name, crop, .. } => (
             format!(
                 "Selected clip · {} Hz · {} native frames · {name}",
                 c.sample_rate, m.frame_count
             ),
             "Pre-gain waveform · No grain data".into(),
-            format!("Source {first}..{}", *first + m.frame_count),
+            format!("Source {}..{}", crop.bounds.start, crop.bounds.end),
         ),
     };
+    let revision = m.data_revision;
     let mut panel = el()
         .key("grain-panel")
         .size(width, height)
@@ -544,7 +590,7 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 .absolute(left, 74.),
         )
         .child(cloud::view(s, cx, t, m, size).absolute(left, 74.))
-        .child(controls(m, t, control_w, c.hints.as_ref()).absolute(controls_x, controls_y))
+        .child(controls(s, c, m, t, control_w).absolute(controls_x, controls_y))
         .child(
             button(
                 t,
@@ -552,16 +598,27 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 "Reset",
                 "Reset this source preview",
                 70.,
-                reset,
+                move |s| {
+                    if editor::current(s, revision) {
+                        reset(s);
+                    }
+                },
             )
             .absolute(controls_x + control_w - 70., controls_y + 136.),
-        )
-        .child(
+        );
+    if let Origin::Clip { crop, .. } = &c.origin {
+        panel = panel.child(
+            editor::footer(s, crop, m, t, control_w, c.sample_rate)
+                .absolute(controls_x, controls_y + 136.),
+        );
+    } else {
+        panel = panel.child(
             text("Position within crop")
                 .font(CAPTION)
                 .color(t.secondary)
                 .absolute(controls_x, controls_y + 142.),
         );
+    }
     if body_w >= 360. {
         panel = panel.child(
             text("Preview only")

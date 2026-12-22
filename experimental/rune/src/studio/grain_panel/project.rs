@@ -1,6 +1,9 @@
 //! Explicit project source requests. Keep one worker and only the latest
 //! selection waiting behind it. Publish bins, never retain decoded PCM.
-use super::{Capture, CloudModel, Origin, Studio};
+use super::{
+    Capture, CloudModel, Origin, Studio,
+    frames::{History, Span},
+};
 use crate::visuals::StereoPeaks;
 use rizz_core::{ClipId, Document, MediaId, ProjectId, TrackId};
 use std::{path::PathBuf, sync::Arc, thread::JoinHandle};
@@ -93,18 +96,18 @@ pub(crate) fn request(s: &mut Studio) {
 fn spawn(s: &Studio, selection: Selection, revision: u64) -> Result<JoinHandle<Result<Capture>>> {
     // Same native pre-gain clip bounds as the sampler. The resident cache
     // provides bounds only; read_stereo revalidates the actual media bytes.
-    let (_, range) = s
-        .song
-        .ctl
-        .sampler_region(selection.clip)
-        .map_err(|_| "Choose an available audio clip of at least 16 native frames.")?;
+    let (_, range) =
+        s.song.ctl.sampler_region(selection.clip).map_err(
+            |_| "Select available audio trimmed to 16–1,440,000 native frames (8–192 kHz).",
+        )?;
     let doc = s.song.doc().clone();
     let media = doc
         .media()
         .get(&selection.media)
         .ok_or("Clip media is missing.")?;
-    let source = GrainSource::new(media, range.start as u64..range.end as u64)
-        .map_err(|_| "Choose mono or stereo audio trimmed to at most 1,440,000 native frames.")?;
+    let source = GrainSource::new(media, range.start as u64..range.end as u64).map_err(
+        |_| "Use mono or stereo audio up to 12M frames, trimmed to 16–1,440,000 frames.",
+    )?;
     std::thread::Builder::new()
         .name("grain-clip".into())
         .spawn(move || decode(doc, selection, source, revision))
@@ -122,8 +125,13 @@ fn decode(
         .and_then(|t| t.clip(selection.clip))
         .filter(|clip| clip.media() == source.media_id())
         .ok_or("Clip source changed.")?;
-    if rizz_engine::freeze::has_pattern(clip) {
-        return Err("Select an audio clip rather than a MIDI pattern.");
+    if rizz_engine::freeze::has_pattern(clip)
+        || clip.passthrough().as_json().is_some_and(|raw| {
+            serde_json::from_str::<serde_json::Value>(raw)
+                .is_ok_and(|fields| fields.get("org.rizzdaw.rack").is_some())
+        })
+    {
+        return Err("Select an audio clip rather than a MIDI pattern or drum rack.");
     }
     let pcm = source.read_stereo(&doc, &selection.path, BUDGET).map_err(
         |_| "Could not verify clip audio within the preview budget. Check the source media.",
@@ -157,7 +165,10 @@ fn decode(
         origin: Origin::Clip {
             selection,
             name: clip.name().chars().take(48).collect(),
-            first: region.start,
+            crop: History::new(Span {
+                start: region.start,
+                end: region.end,
+            }),
         },
     })
 }
@@ -301,6 +312,79 @@ mod tests {
         assert_eq!(s.cloud_model("f19").unwrap().voices.len(), 9);
         assert!(Arc::ptr_eq(&before, s.song.doc()));
         assert_eq!(history, s.song.ctl.undo_stack().undo_len());
+        Ok(())
+    }
+
+    #[test]
+    fn project_crop_entry_previews_then_commits_without_another_read() -> anyhow::Result<()> {
+        use rune::{Cx, Env, Key, KeyEvent, Runtime};
+        let mut s = fixture()?;
+        request(&mut s);
+        settle(&mut s);
+        let doc = s.song.doc().clone();
+        let history = s.song.ctl.undo_stack().undo_len();
+        let capture = s.grain_panel.capture.as_ref().unwrap();
+        let Origin::Clip { crop, .. } = &capture.origin else {
+            panic!("expected verified clip")
+        };
+        let first = crop.bounds.start;
+        let frames = crop.bounds.frames();
+        let key = capture.preview.key.clone();
+        let bins = capture.preview.peaks.as_ptr();
+        let mut rt = Runtime::new(
+            s,
+            |s, cx: &mut Cx<Studio>| super::super::view(s, cx, 760., 320.),
+            (760., 320.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        rt.click("grain-value-end");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert_eq!(rt.presented_focus_key(), Some("grain-entry-end"));
+        rt.paste(&(first + 7).to_string());
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|v| v.starts_with("7 fr ·")))
+        );
+        let c = rt.state.grain_panel.capture.as_ref().unwrap();
+        assert_eq!(cloud::crop_frames(&c.preview), Some((0., frames as f64)));
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(0.016);
+        let m = rt.state.cloud_model(&key).unwrap();
+        assert_eq!(cloud::crop_frames(m), Some((0., 7.)));
+        assert_eq!(m.peaks.as_ptr(), bins);
+        assert!(m.voices.is_empty());
+        rt.click("grain-start-more");
+        rt.frame(0.016);
+        assert_eq!(
+            cloud::crop_frames(rt.state.cloud_model(&key).unwrap()),
+            Some((1., 6.))
+        );
+        rt.click("grain-undo");
+        rt.frame(0.016);
+        assert_eq!(
+            cloud::crop_frames(rt.state.cloud_model(&key).unwrap()),
+            Some((0., 7.))
+        );
+        rt.click("grain-value-start");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        rt.paste(&(first + 3).to_string());
+        rt.state.select_clip(0, 1);
+        rt.key(KeyEvent::from(Key::Enter));
+        assert_eq!(
+            cloud::crop_frames(&rt.state.grain_panel.capture.as_ref().unwrap().preview),
+            Some((0., 7.))
+        );
+        assert!(poll(&mut rt.state));
+        assert!(rt.state.grain_panel.entry.is_none());
+        assert!(rt.state.grain_panel.loader.job.is_none());
+        assert!(!rt.state.grain_panel.loader.waiting());
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), history);
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
         Ok(())
     }
 
