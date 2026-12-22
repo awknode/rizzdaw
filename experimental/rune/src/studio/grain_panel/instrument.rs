@@ -286,14 +286,18 @@ fn finish(s: &mut Studio, job: Job) -> Result<()> {
     Ok(())
 }
 
+fn note_off(pitch: u8) -> Input {
+    Input::NoteOff {
+        sample: 0,
+        channel: 0,
+        pitch,
+        note_id: i32::from(pitch),
+    }
+}
+
 fn release(s: &mut Studio) -> Result<()> {
     if let Some((pitch, _)) = s.grain_panel.instrument.gate.take() {
-        s.song.ctl.monitor_input(Input::NoteOff {
-            sample: 0,
-            channel: 0,
-            pitch,
-            note_id: i32::from(pitch),
-        })?;
+        s.song.ctl.monitor_input(note_off(pitch))?;
     }
     Ok(())
 }
@@ -308,24 +312,38 @@ fn ready(s: &Studio) -> bool {
 }
 
 fn play(s: &mut Studio, revision: u64, pitch: u8) -> Result<()> {
-    if !ready(s) || !editor::current(s, revision) || s.grain_panel.ui.drag.is_some() {
+    if !ready(s)
+        || !editor::current(s, revision)
+        || s.grain_panel.editing()
+        || s.grain_panel.ui.drag.is_some()
+    {
         return Ok(());
     }
-    release(s)?;
-    let state = &mut s.grain_panel.instrument;
-    if let Some(cue) = &state.cue {
-        let _ = cue.take();
-    }
-    state.peaks = None;
-    state.next_read = Some(Instant::now());
-    s.song.ctl.monitor_input(Input::NoteOn {
+    let attack = Input::NoteOn {
         sample: 0,
         channel: 0,
         pitch,
         note_id: i32::from(pitch),
         velocity: VELOCITY,
-    })?;
-    s.grain_panel.instrument.gate = Some((pitch, Instant::now() + GATE));
+    };
+    let state = &mut s.grain_panel.instrument;
+    let now = Instant::now();
+    // The cue measures the installed cloud, not an individual key. Overlapping
+    // taps must not discard unread blocks, blank the display or refresh the
+    // timestamp of an old measurement. Drain a previous tail only on restart.
+    if state.gate.is_none_or(|(_, end)| now >= end) {
+        if let Some(cue) = &state.cue {
+            let _ = cue.take();
+        }
+        state.peaks = None;
+        state.next_read = Some(now);
+    }
+    if let Some((previous, _)) = state.gate {
+        s.song.ctl.monitor_inputs(&[note_off(previous), attack])?;
+    } else {
+        s.song.ctl.monitor_input(attack)?;
+    }
+    state.gate = Some((pitch, now + GATE));
     Ok(())
 }
 
@@ -490,7 +508,12 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
         .on_edit_opt(move |s: &mut Studio| {
             editor::current(s, revision).then_some(&mut s.grain_panel.instrument.phrase)
         });
-    let print = button(t, "grain-print", "Print WAV", "Save WAV and import at the playhead on a new track", 102., move |s| {
+    let print_label = if armed && state.busy() {
+        "Printing…"
+    } else {
+        "Print WAV"
+    };
+    let print = button(t, "grain-print", print_label, "Save WAV and import at the playhead on a new track", 102., move |s| {
         if let Err(err) = start(s, revision, true) { report(s, err); }
     }).press_on_return().disabled(state.busy() || editing || state.phrase.text.trim().is_empty())
         .help("Prints a fresh dry cloud in the project's Rune Media folder. Each pitch or rest lasts one quarter note at project tempo. Up to 64 beats and 30 s; stops after the last note's release. The WAV remains if import is cancelled.");
@@ -498,10 +521,10 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
         .font(CAPTION).color(t.secondary).key("grain-onset")
         .help("First spawn after a fresh gate, not measured latency. Short notes or a silent crop may produce no sound.");
     // Reuse the status slot: arming a key must never move the piano under
-    // the pointer. Editing and worker feedback take priority over the meter.
+    // the pointer. Printing uses a separate voice; its button shows progress
+    // while the installed monitor continues to play and report its own cue.
     let meter = armed
         && !editing
-        && !state.busy()
         && entry_hint.is_none()
         && (state.gate.is_some() || state.peaks.is_some());
     let second_row = width < 338.;
@@ -538,14 +561,18 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
     let mut body = col()
         .key("grain-instrument")
         .size(width, height(width))
-        .gap(6.);
+        .gap(if second_row { 4. } else { 6. });
     body = if wide && meter && width < 494. {
         body.child(head)
     } else if wide {
         body.child(head.child(onset))
     } else {
-        body.child(head).child(if meter && second_row {
-            cue_face(width)
+        body.child(head).child(if second_row {
+            if meter {
+                cue_face(width)
+            } else {
+                onset.h(cue_meter::COMPACT_H)
+            }
         } else {
             onset
         })
