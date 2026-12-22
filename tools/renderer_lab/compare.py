@@ -36,7 +36,8 @@ def stats(timings, case):
         require(type(timings[key]) is int and timings[key] >= 0, key)
     require(timings['wall_ns'] and timings['cpu_ns'] and timings['peak_rss_bytes'], 'missing counters')
     order = sorted(elapsed)
-    return dict(count=len(order), max_ns=order[-1], p99_ns=order[math.ceil(len(order)*.99)-1],
+    return dict(count=len(order), max_ns=order[-1], p95_ns=order[math.ceil(len(order)*.95)-1],
+                p99_ns=order[math.ceil(len(order)*.99)-1],
                 deadline_misses=len(misses), first_miss=misses[0] if misses else None,
                 worst_budget_ratio=worst_ratio, cpu_ns=timings['cpu_ns'], wall_ns=timings['wall_ns'],
                 peak_rss_bytes=timings['peak_rss_bytes'], allocations=timings['allocations'],
@@ -98,6 +99,34 @@ def compare(group, left, right):
         require(all(set(r['outputs']) == set(case['outputs']) for r in receipts), 'output mismatch')
         entry = result['cases'][name] = {'outputs': {}}
         if group == 'live':
+            # Older v1 producers are still readable. Never treat absent evidence
+            # or a declared partial mapping as full scenario coverage.
+            entry['coverage_gaps'] = []
+            traces = []
+            for directory, receipt in zip((left, right), receipts):
+                if 'evidence_sha256' not in receipt:
+                    entry['coverage_gaps'].append(['missing extended evidence'])
+                    continue
+                data = (directory/f'{name}.evidence.json').read_bytes()
+                require(sha(data) == receipt['evidence_sha256'], 'altered evidence')
+                trace = json.loads(data)
+                require(trace['state'] and type(trace['latency']) is int and trace['latency'] >= 0
+                        and trace['latency'] == receipt['latency'] and isinstance(trace['gaps'], list)
+                        and trace['gaps'] == receipt['gaps'], 'inconsistent evidence')
+                at = 0
+                for index, span in enumerate(trace['spans']):
+                    n = min(case['blocks'][index % len(case['blocks'])], case['frames'] - at)
+                    require(n > 0 and span == [at, n], 'partition drift')
+                    at += n
+                require(at == case['frames'], 'partition coverage')
+                entry['coverage_gaps'].append(trace['gaps'])
+                traces.append(trace)
+            if len(traces) == 2:
+                entry['latency'] = [t['latency'] for t in traces]
+                entry['state_equal'] = canonical(traces[0]['state']) == canonical(traces[1]['state'])
+                result['exact'] &= traces[0]['latency'] == traces[1]['latency']
+                if reports[0]['backend'] == reports[1]['backend']:
+                    result['exact'] &= entry['state_equal']
             entry['timing'] = [stats(r['timing'], case) for r in receipts]
             entry['rt_violations'] = any(t['allocations'] or t['deallocations'] or t['deadline_misses']
                                          for t in entry['timing'])
@@ -109,6 +138,8 @@ def compare(group, left, right):
             entry['outputs'][output] = row
             result['exact'] &= row['exact']
     result['rt_violations'] = any(row.get('rt_violations') for row in result['cases'].values())
+    if group == 'live':
+        result['partial_cases'] = [name for name, row in result['cases'].items() if any(row['coverage_gaps'])]
     return result
 
 
