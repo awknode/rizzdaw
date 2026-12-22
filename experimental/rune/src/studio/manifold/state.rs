@@ -1270,13 +1270,13 @@ fn park_current(state: &mut State) {
     let Some(editor) = state.editor.take() else {
         return;
     };
-    if state.parked.len() >= PARKED_LIMIT && !state.parked.contains_key(&editor.instance) {
-        if let Some(victim) = state.parked.keys().next().copied() {
-            state.parked.remove(&victim);
-            state.notice = Some(
-                "Draft parking is full; the oldest parked draft was discarded.".to_owned(),
-            );
-        }
+    if state.parked.len() >= PARKED_LIMIT
+        && !state.parked.contains_key(&editor.instance)
+        && let Some(victim) = state.parked.keys().next().copied()
+    {
+        state.parked.remove(&victim);
+        state.notice =
+            Some("Draft parking is full; the oldest parked draft was discarded.".to_owned());
     }
     state.parked.insert(editor.instance, editor);
 }
