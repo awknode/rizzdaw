@@ -56,6 +56,8 @@ pub struct Preview {
     pub recovery_intents: Vec<String>,
     pub narrow_strips: Vec<workspace_ui::strip_meter::NarrowStripModel>,
     pub narrow_intents: Vec<String>,
+    pub native_parts: Vec<workspace_ui::native_part::NativePartModel>,
+    pub native_part_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -418,6 +420,42 @@ impl Default for Preview {
             recovery_review_ui: workspace_ui::recovery_review::RecoveryReviewUi::default(),
             recovery_intents: Vec::new(),
             narrow_intents: Vec::new(),
+            native_part_intents: Vec::new(),
+            native_parts: vec![
+                workspace_ui::native_part::NativePartModel {
+                    key: "np-str".into(), label: "Strings A".into(),
+                    identity: workspace_ui::native_part::PartIdentity::Editable,
+                    source: workspace_ui::native_part::SourceState::Present,
+                    print: workspace_ui::native_part::PrintState::Idle,
+                    draft: Some("bowing +3 velocity".into()),
+                    note_count: Some(142), extent_beats: Some(32.0),
+                    articulation: Some("sustain".into()),
+                    source_path: Some("/Volumes/music/projects/paper/strings-a.mid".into()),
+                    enabled: true, revision: 1,
+                },
+                workspace_ui::native_part::NativePartModel {
+                    key: "np-gr".into(), label: "Grains print".into(),
+                    identity: workspace_ui::native_part::PartIdentity::Printed { source_label: "Grains A".into() },
+                    source: workspace_ui::native_part::SourceState::Present,
+                    print: workspace_ui::native_part::PrintState::Idle,
+                    draft: None,
+                    note_count: None, extent_beats: Some(16.0),
+                    articulation: None,
+                    source_path: Some("/Volumes/backup/projects/paper/grains-a.mid".into()),
+                    enabled: true, revision: 1,
+                },
+                workspace_ui::native_part::NativePartModel {
+                    key: "np-mid".into(), label: "Unknown clip".into(),
+                    identity: workspace_ui::native_part::PartIdentity::UnrelatedMidi,
+                    source: workspace_ui::native_part::SourceState::Missing { reason: "file moved outside project".into() },
+                    print: workspace_ui::native_part::PrintState::Failed { reason: "no printable source — restore or relink first".into() },
+                    draft: None,
+                    note_count: Some(8), extent_beats: None,
+                    articulation: None,
+                    source_path: None,
+                    enabled: true, revision: 1,
+                },
+            ],
             narrow_strips: vec![
                 workspace_ui::strip_meter::NarrowStripModel {
                     key: "n1".into(), label: "Pad".into(),
@@ -962,6 +1000,9 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[3]));
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[4]));
+    for m in s.native_parts.iter() {
+        root = root.child(workspace_ui::native_part::view::<Preview>(s, _cx, t, m, 420.0));
+    }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
         for (i, m) in s.strip_meters.iter().enumerate() {
@@ -1855,6 +1896,34 @@ impl workspace_ui::strip_meter::NarrowStripHost for Preview {
                     m.revision += 1;
                 }
             }
+        }
+    }
+}
+
+impl workspace_ui::native_part::NativePartHost for Preview {
+    fn native_part_intent(&mut self, action: workspace_ui::native_part::NativePartAction) {
+        use workspace_ui::native_part::NativePartAction as A;
+        let (kind, key, revision) = match &action {
+            A::Print { key, revision } => ("print", key, revision),
+            A::Restore { key, revision } => ("restore", key, revision),
+            A::ApplyDraft { key, revision } => ("apply-draft", key, revision),
+            A::DiscardDraft { key, revision } => ("discard-draft", key, revision),
+        };
+        let key = key.clone();
+        let revision = *revision;
+        if let Some(m) = self.native_parts.iter_mut().find(|m| m.key == key) {
+            if m.revision != revision {
+                self.native_part_intents.push(format!("retired-stale:{key}"));
+                return;
+            }
+            self.native_part_intents.push(format!("{kind}:{key}"));
+            match kind {
+                "print" => { m.print = workspace_ui::native_part::PrintState::Busy; }
+                "restore" => { m.identity = workspace_ui::native_part::PartIdentity::Editable; }
+                "apply-draft" | "discard-draft" => { m.draft = None; }
+                _ => {}
+            }
+            m.revision += 1;
         }
     }
 }

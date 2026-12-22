@@ -44,6 +44,7 @@ pub mod exact_entry;
 pub mod key_routes;
 pub mod param_list;
 pub mod route_chooser;
+pub mod native_part;
 pub mod row_focus;
 pub mod send_strip;
 pub mod state;
