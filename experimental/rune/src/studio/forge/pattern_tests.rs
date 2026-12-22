@@ -55,6 +55,15 @@ fn status(rt: &Runtime<Studio>) -> String {
         .unwrap()
 }
 
+// This fixture mounts just the two editors. Run the same readiness poll as
+// visible Compose before interacting with a previously blocked Commit.
+fn resume_take(rt: &mut Runtime<Studio>) {
+    assert!(rt.find("wui-pattern-rhythm-commit-blocked").is_some());
+    rt.update(|s, _| assert!(pattern_panel::sync(s)));
+    rt.frame(0.016);
+    assert!(rt.find(COMMIT).is_some());
+}
+
 #[test]
 fn busy_controller_preserves_take_and_rebased_apply_for_retry() -> anyhow::Result<()> {
     let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
@@ -79,6 +88,7 @@ fn busy_controller_preserves_take_and_rebased_apply_for_retry() -> anyhow::Resul
     assert!(rt.state.song.ctl.undo_stack().in_gesture());
     rt.state.song.ctl.end_gesture();
     // Retry the same displayed take without regenerating it.
+    resume_take(&mut rt);
     rt.click(COMMIT);
     assert_eq!(
         rt.state.song.ctl.undo_stack().undo_len(),
@@ -132,6 +142,7 @@ fn stale_scalar_release_cannot_restore_over_newer_edit_or_consume_take() -> anyh
     let transaction = rt.state.forge.controls.transaction.take().unwrap();
     edit(&mut rt.state, target, |d| transaction.cancel(d).map(drop));
     assert!(rt.state.notice.contains("Stale Forge scalar"));
+    resume_take(&mut rt);
     rt.click(COMMIT);
     assert!(!Arc::ptr_eq(rt.state.song.doc(), &before));
     let e = rt.state.forge.editor.as_ref().unwrap();
@@ -338,6 +349,7 @@ fn unfinished_control_blocks_before_consuming_preview_then_retries_cleanly() -> 
     assert!(Arc::ptr_eq(rt.state.song.doc(), &before));
     assert!(status(&rt).contains("Finish the Forge control"));
     assert!(rt.state.forge.controls.entry.take().is_some());
+    resume_take(&mut rt);
     rt.click(COMMIT);
     assert!(!Arc::ptr_eq(rt.state.song.doc(), &before));
     let e = rt.state.forge.editor.as_ref().unwrap();
@@ -414,7 +426,9 @@ fn replaced_patch_blocks_dirty_commit_even_after_undo_restores_the_snapshot() ->
         let before = rt.state.song.doc().clone();
         let depth = rt.state.song.ctl.undo_stack().undo_len();
         rt.click(PREVIEW);
-        rt.click(COMMIT);
+        rt.frame(0.016);
+        assert!(rt.find("wui-pattern-rhythm-commit-blocked").is_some());
+        assert!(rt.find(COMMIT).is_none());
         assert!(status(&rt).contains("Forge source changed"));
         apply(&mut rt.state, target);
         assert!(Arc::ptr_eq(rt.state.song.doc(), &before));

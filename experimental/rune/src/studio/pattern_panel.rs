@@ -16,6 +16,11 @@ use std::sync::{Arc, Weak};
 
 const KEY: &str = "rhythm";
 const EMPTY: &str = "No hits · Click the ring or Reset to enable Preview and Commit.";
+const PREVIEW_FIRST: &str = "Preview first";
+const NO_HITS: &str = "Enable a step";
+const NO_TARGET: &str = "Select a track";
+
+type Block = (&'static str, String);
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -26,6 +31,9 @@ pub(crate) struct State {
     target: Option<TrackId>,
     preview: Option<Take>,
     status: String,
+    // Temporary write blockers must not replace the timing summary of the
+    // displayed take. UIW43 has room for a short reason beside Preview.
+    block_detail: Option<String>,
 }
 
 fn rhythm(model: &PatternModel) -> Rhythm {
@@ -83,7 +91,7 @@ impl Transform {
     }
 
     fn apply(self, s: &mut Studio, revision: u64) {
-        if sync(s) {
+        if sync_destination(s) {
             return;
         }
         let state = &mut s.pattern_panel;
@@ -129,10 +137,42 @@ impl Transform {
 }
 
 impl State {
-    fn changed(&mut self) {
+    fn set_block(&mut self, blocked: Option<Block>) -> bool {
+        let Some(model) = &mut self.model else {
+            return false;
+        };
+        let reason = blocked.as_ref().map(|(reason, _)| *reason);
+        let detail = blocked.map(|(_, detail)| detail);
+        if model.commit_block_reason.as_deref() == reason && self.block_detail == detail {
+            return false;
+        }
+        model.commit_block_reason = reason.map(str::to_owned);
+        self.block_detail = detail;
+        model.revision += 1;
+        true
+    }
+
+    fn invalidate_take(&mut self) {
         self.preview = None;
+        self.block_detail = None;
         if let Some(model) = &mut self.model {
             model.revision += 1;
+            model.commit_block_reason = Some(
+                if self.target.is_none() {
+                    NO_TARGET
+                } else if !model.hits.contains(&true) {
+                    NO_HITS
+                } else {
+                    PREVIEW_FIRST
+                }
+                .into(),
+            );
+        }
+    }
+
+    fn changed(&mut self) {
+        self.invalidate_take();
+        if let Some(model) = &self.model {
             self.status = if model.hits.contains(&true) {
                 "Draft changed · Preview to check MIDI timing before committing."
             } else {
@@ -143,9 +183,13 @@ impl State {
     }
 }
 
-/// Call on open and on visible polls. Changing the destination invalidates
-/// both an outstanding take and any callbacks from the previous scene.
+/// The visible poll also observes temporary guards (e.g. exact entry) that
+/// don't change the document. Only changing destination discards the take.
 pub(crate) fn sync(s: &mut Studio) -> bool {
+    sync_destination(s) || refresh_block(s)
+}
+
+fn sync_destination(s: &mut Studio) -> bool {
     if current(s) {
         return false;
     }
@@ -154,7 +198,6 @@ pub(crate) fn sync(s: &mut Studio) -> bool {
     state.target = target;
     state.document = Arc::downgrade(s.song.doc());
     state.revision = s.song.ctl.document_revision();
-    state.preview = None;
     state.status = if target.is_none() {
         "Select a destination track."
     } else if state.model.is_some() {
@@ -163,9 +206,7 @@ pub(crate) fn sync(s: &mut Studio) -> bool {
         "Click the ring to toggle hits. Changing steps, pulses or rotation rebuilds the ring."
     }
     .into();
-    if let Some(model) = &mut state.model {
-        model.revision += 1;
-    } else {
+    if state.model.is_none() {
         let mut model = PatternModel {
             key: KEY.into(),
             steps: 8,
@@ -179,7 +220,8 @@ pub(crate) fn sync(s: &mut Studio) -> bool {
             velocity: 96,
             accent: 20,
             arp: Vec::new(),
-            revision: 1,
+            commit_block_reason: Some(PREVIEW_FIRST.into()),
+            revision: 0,
         };
         match rhythm(&model).hit_mask() {
             Ok(mask) => model.hits = mask,
@@ -187,7 +229,52 @@ pub(crate) fn sync(s: &mut Studio) -> bool {
         }
         state.model = Some(model);
     }
+    state.invalidate_take();
     true
+}
+
+// The very same admission runs for the visible projection and again at
+// submission. Never store a Forge binding in UI state or infer permission
+// from draft dirtiness: a verified dirty patch can survive the MIDI edit.
+fn admit(s: &Studio) -> Result<impl FnOnce(&mut Studio) -> bool + use<>, Block> {
+    if s.lost {
+        return Err(("Restore audio", "Restore audio before committing.".into()));
+    }
+    if s.record.active() || s.midiin.active() {
+        return Err((
+            "Finish recording",
+            "Finish recording before committing.".into(),
+        ));
+    }
+    if s.automation.active() {
+        return Err((
+            "Finish automation",
+            "Finish or discard the automation pass first.".into(),
+        ));
+    }
+    let binding = crate::forge::prepare_pattern(s).map_err(|detail| {
+        let short = if s.song.ctl.forge_edit_active() {
+            "Forge printing"
+        } else if let Some((reason, _)) = detail.split_once(" · ") {
+            reason
+        } else {
+            "Finish Forge edit"
+        };
+        (short, detail.to_owned())
+    })?;
+    s.song
+        .ctl
+        .ensure_midi_batch_ready()
+        .map_err(|e| ("Finish pending edits", e.to_string()))?;
+    Ok(move |s: &mut Studio| binding.is_none_or(|binding| binding.finish(s)))
+}
+
+fn refresh_block(s: &mut Studio) -> bool {
+    if s.pattern_panel.preview.is_none() {
+        return false;
+    }
+    let blocked = admit(s).err();
+    s.pattern_panel.set_block(blocked)
 }
 
 impl PatternHost for Studio {
@@ -207,7 +294,7 @@ impl PatternHost for Studio {
 
     fn emit_pattern(&mut self, intent: PatternIntent) {
         use PatternIntent::*;
-        if sync(self) {
+        if sync_destination(self) {
             return;
         }
         let state = &mut self.pattern_panel;
@@ -231,7 +318,6 @@ impl PatternHost for Studio {
                 pattern, revision, ..
             } if pattern == model.key && revision == model.revision => {
                 model.revision += 1;
-                state.preview = None;
                 let Some(target) = state.target else {
                     state.status = "Select a destination track.".into();
                     return;
@@ -240,14 +326,18 @@ impl PatternHost for Studio {
                 {
                     Ok(take) => {
                         state.status = format!(
-                            "{} notes · Commit adds editable MIDI at bar {}.",
+                            "{} notes · MIDI preview starts at bar {}.",
                             take.notes().len(),
                             take.start() / TICKS_PER_BAR + 1
                         );
                         state.preview = Some(take);
                     }
-                    Err(e) => state.status = e.to_string(),
+                    // A pending gesture can temporarily refuse a new preview.
+                    // Keep the exact prior take if its inputs are unchanged.
+                    Err(e) if state.preview.is_none() => state.status = e.to_string(),
+                    Err(_) => {}
                 }
+                refresh_block(self);
                 return;
             }
             CommitPattern {
@@ -339,7 +429,7 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
             .color(t.accent)
             .absolute(188., 12.),
         )
-        .child(patterns::view(s, cx, t, model).absolute(16., 32.));
+        .child(patterns::view(s, cx, t, model).w(396.).absolute(16., 32.));
 
     for (index, (param, label, value)) in [
         (PatternParam::Steps, "Steps", model.steps),
@@ -521,40 +611,31 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
             );
     }
     panel.child(events.absolute(x, 78.)).child(
-        text(state.status.clone())
+        text(state.block_detail.as_ref().unwrap_or(&state.status).clone())
             .key("pattern-status")
             .font(LABEL)
             .color(t.text)
+            .size(w - 32., 22.)
+            .truncate()
             .absolute(16., h - 28.),
     )
 }
 
 fn commit(s: &mut Studio) {
     let state = &mut s.pattern_panel;
-    if s.lost || s.record.active() || s.midiin.active() || s.automation.active() {
-        state.status = "Finish recording or restore audio before committing.".into();
-        return;
-    }
     if state.preview.is_none() {
         state.status = "Preview the current ring before committing.".into();
         return;
     }
     // Admission precedes consumption: finishing an active Forge gesture can
     // leave this exact take valid for retry, with no extra history entry.
-    let binding = match crate::forge::prepare_pattern(s) {
-        Ok(binding) => binding,
-        Err(reason) => {
-            s.pattern_panel.status = reason.into();
+    let finish = match admit(s) {
+        Ok(finish) => finish,
+        Err(blocked) => {
+            s.pattern_panel.set_block(Some(blocked));
             return;
         }
     };
-    // A controller gesture or pending plugin edit can begin after Preview
-    // without advancing the document revision. record_midi would refuse it
-    // after consuming the take, even if the gesture ends with no changes.
-    if let Err(reason) = s.song.ctl.ensure_midi_batch_ready() {
-        s.pattern_panel.status = reason.to_string();
-        return;
-    }
     let Some(take) = s.pattern_panel.preview.take() else {
         return;
     };
@@ -563,9 +644,12 @@ fn commit(s: &mut Studio) {
         placed = Some(take.commit(ctl)?);
         Ok(())
     });
-    sync(s);
+    if !sync_destination(s) {
+        // Even a refused controller write consumes Take::commit's input.
+        s.pattern_panel.invalidate_take();
+    }
     if let Some(id) = placed {
-        let kept_editor = binding.is_none_or(|binding| binding.finish(s));
+        let kept_editor = finish(s);
         if let Some(index) = s
             .song
             .doc()
@@ -617,6 +701,139 @@ mod tests {
         );
         rt.frame(0.);
         Ok((rt, track))
+    }
+
+    fn blocked(rt: &mut Runtime<Studio>, expected: &str) {
+        rt.frame(0.016);
+        rt.settle_all();
+        let scene = rt.elements();
+        let find = |key: &str| {
+            scene
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        };
+        assert!(find("wui-pattern-rhythm-commit").is_none());
+        let note = find("wui-pattern-rhythm-commit-blocked").unwrap();
+        assert!(!note.focusable);
+        let reason = find("wui-pattern-rhythm-commit-block-reason").unwrap();
+        assert_eq!(
+            reason.text.as_deref().unwrap(),
+            format!("Commit — unavailable: {expected}")
+        );
+        let preview = find("wui-pattern-rhythm-preview").unwrap();
+        assert!(preview.focusable && !preview.disabled);
+        for e in [note, reason] {
+            let [x, y, w, h] = e.rect;
+            assert!(x >= preview.rect[0] + preview.rect[2]);
+            assert!(
+                x + w <= find("pattern-events").unwrap().rect[0],
+                "{:?}",
+                e.rect
+            );
+            assert!(y + h <= find("pattern-status").unwrap().rect[1]);
+        }
+        let revision = rt.state.pattern_model(KEY).unwrap().revision;
+        let seq = rt.state.pattern_ui().gesture_seq;
+        assert!(
+            patterns::reduce(
+                &mut rt.state,
+                PatternAction::Commit {
+                    pattern: KEY.into(),
+                    revision
+                }
+            )
+            .is_empty()
+        );
+        assert_eq!(rt.state.pattern_ui().gesture_seq, seq);
+    }
+
+    #[test]
+    fn uiw43_busy_poll_preserves_take_and_rejects_pre_block_commit() -> anyhow::Result<()> {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let (mut rt, track) = mounted(&folder)?;
+        blocked(&mut rt, PREVIEW_FIRST);
+        rt.click("wui-pattern-rhythm-preview");
+        let before = rt.state.song.doc().clone();
+        let expected = rt
+            .state
+            .pattern_panel
+            .preview
+            .as_ref()
+            .unwrap()
+            .notes()
+            .to_vec();
+        let revision = rt.state.pattern_model(KEY).unwrap().revision;
+        rt.update(|s, _| {
+            s.song.ctl.begin_gesture("Controller edit");
+            assert!(sync(s));
+            assert!(!sync(s));
+        });
+        blocked(&mut rt, "Finish pending edits");
+        // Re-preview can itself be refused by the controller. It must not
+        // consume the previously displayed take on an unchanged snapshot.
+        rt.click("wui-pattern-rhythm-preview");
+        assert_eq!(
+            rt.state.pattern_panel.preview.as_ref().unwrap().notes(),
+            expected
+        );
+        rt.update(|s, _| {
+            s.song.ctl.end_gesture();
+            assert!(sync(s));
+            patterns::dispatch_pattern(
+                s,
+                PatternAction::Commit {
+                    pattern: KEY.into(),
+                    revision,
+                },
+            );
+        });
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.frame(0.016);
+        rt.click("wui-pattern-rhythm-commit");
+        let clip = &rt.state.song.doc().track(track).unwrap().clips()[rt.state.clip];
+        assert_eq!(Controller::midi_grid(clip)?.notes, expected);
+        blocked(&mut rt, PREVIEW_FIRST);
+        Ok(())
+    }
+
+    #[test]
+    fn uiw43_dirty_forge_allows_verified_take_but_conflict_only_lists_midi() -> anyhow::Result<()> {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let (mut rt, track) = mounted(&folder)?;
+        rt.update(|s, _| {
+            crate::forge::open_first_editor(s);
+            crate::forge::stop_audition(s);
+            assert!(crate::forge::select_for_editor(s, track, "Ballast"));
+            assert!(crate::forge::pending(s));
+        });
+        rt.click("wui-pattern-rhythm-preview");
+        assert!(
+            rt.state
+                .pattern_model(KEY)
+                .unwrap()
+                .commit_block_reason
+                .is_none()
+        );
+        rt.click("wui-pattern-rhythm-commit");
+        assert!(crate::forge::pending(&rt.state));
+        rt.state.song.ctl.assign_live_preset(track, "Ballast")?;
+        rt.update(|s, _| assert!(sync(s)));
+        rt.frame(0.016);
+        let changed = rt.state.song.doc().clone();
+        rt.click("wui-pattern-rhythm-preview");
+        blocked(&mut rt, "Forge source changed");
+        assert!(rt.find("pattern-event-0").is_some());
+        rt.update(|_, tx| tx.focus("wui-pattern-rhythm-preview", true));
+        rt.frame(0.016);
+        let rev = rt.state.pattern_model(KEY).unwrap().revision;
+        let enter = rune::KeyEvent::from(rune::Key::Enter);
+        rt.key(enter.clone());
+        rt.key_up(enter);
+        blocked(&mut rt, "Forge source changed");
+        assert!(rt.state.pattern_model(KEY).unwrap().revision > rev);
+        assert!(Arc::ptr_eq(&changed, rt.state.song.doc()));
+        assert!(crate::forge::pending(&rt.state));
+        Ok(())
     }
 
     #[test]
@@ -746,7 +963,7 @@ mod tests {
                 .any(|e| !e.exiting && e.key.as_deref() == Some("pattern-events") && e.disabled)
         );
         rt.click("wui-pattern-rhythm-preview");
-        rt.click("wui-pattern-rhythm-commit");
+        blocked(&mut rt, NO_HITS);
         assert!(rt.state.pattern_panel.preview.is_none());
         assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
         rt.click("pattern-reset");
@@ -788,7 +1005,7 @@ mod tests {
         assert!(rt.state.pattern_model(KEY).unwrap().hits[2]);
         rt.click("pattern-increase-4");
         assert_eq!(rt.state.pattern_model(KEY).unwrap().gate_percent, 51);
-        rt.click("wui-pattern-rhythm-commit");
+        blocked(&mut rt, PREVIEW_FIRST);
         assert!(Arc::ptr_eq(&initial, rt.state.song.doc()));
         rt.click("wui-pattern-rhythm-preview");
         rt.settle_all();

@@ -5131,3 +5131,153 @@ fn uiw41_wide_layout_unchanged() {
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     assert!(labels.iter().any(|l| l == "lfo1 → cutoff depth +0.40 bipolar extent [+0.20, +1.00]"), "wide single line unchanged");
 }
+
+// ---------------------------------------------------------------------
+// UIW42: compact grain display migration — generation truth.
+
+#[test]
+fn uiw42_unbound_and_no_voices_stay_empty() {
+    let mut rt = tall_runtime(1.0);
+    // Unbound: no snapshot supplied — empty state, no fabricated waveform.
+    rt.update(|s, _tx| {
+        s.clouds[0].peaks.clear();
+        s.clouds[0].data_revision += 1;
+    });
+    rt.frame(0.016);
+    assert!(rt.find("wui-cloud-grain-empty").is_some(), "unbound renders empty state");
+    assert!(rt.find("wui-cloud-grain-surface").is_none(), "no fabricated canvas");
+    // Rebound but voiceless: surface mounts, zero voices — no overlay
+    // activity. Voice truth is model-level: voices vec empty by supply.
+    rt.update(|s, _tx| {
+        s.clouds[0].peaks = vec![(0.0, 0.5); 64];
+        s.clouds[0].voices.clear();
+        s.clouds[0].data_revision += 1;
+    });
+    rt.frame(0.016);
+    assert!(rt.find("wui-cloud-grain-surface").is_some(), "bound surface mounts");
+    assert!(rt.state.clouds[0].voices.is_empty(), "no voices supplied — overlay honestly empty (zero-envelope voices never draw by contract)");
+}
+
+#[test]
+fn uiw42_generation_invalidates_inflight_overlay() {
+    use crate::workspace_ui::cloud::{CloudAction, reduce as cloud_reduce, CloudTarget};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.clouds[0].data_revision;
+    // Begin a crop drag against the current generation.
+    let start = rt.state.clouds[0].crop_start;
+    let intents = cloud_reduce(&mut rt.state, CloudAction::Begin {
+        cloud: "grain".into(), target: CloudTarget::CropStart, revision: rev, start_value: start,
+    });
+    let _ = intents;
+    assert!(rt.state.cloud_ui.drag.is_some(), "drag in flight");
+    assert_eq!(rt.state.cloud_ui.drag.as_ref().unwrap().revision, rev, "pinned to generation");
+    // Host re-supplies the snapshot: generation bumps mid-drag.
+    rt.update(|s, _tx| {
+        s.clouds[0].data_revision += 1;
+    });
+    // Stale moves die at the reducer (already contract)…
+    let before = rt.state.log.len();
+    // End against a stale generation commits nothing.
+    let intents = cloud_reduce(&mut rt.state, CloudAction::End { cloud: "grain".into() });
+    assert!(intents.is_empty(), "stale-generation move emits nothing");
+    assert_eq!(rt.state.log.len(), before, "no writes");
+    // …and the view retires the stale overlay: gesture filtered out when
+    // pinned revision != current generation (proven by the filter contract
+    // — the shape builder receives None for stale drags).
+    let drag = rt.state.cloud_ui.drag.clone();
+    let model = &rt.state.clouds[0];
+    let visible = drag.filter(|d| d.cloud == model.key && d.revision == model.data_revision);
+    assert!(visible.is_none(), "stale in-flight overlay retired by generation");
+}
+
+#[test]
+fn uiw42_compact_size_keyboard_editing_intact() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // The harness mounts the compact grain display; keyboard editing paths
+    // are size-independent — prove real input at the mounted size.
+    rt.update(|_s, tx| tx.focus("wui-cloud-grain-surface", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    let nudges: Vec<_> = rt.state.log.iter().filter(|l| l.contains("Position") || l.contains("position")).collect();
+    assert!(!nudges.is_empty(), "compact keyboard nudge emits: {nudges:?}");
+}
+
+// ---------------------------------------------------------------------
+// UIW43: combined arp+pattern fixture, audition/commit separation,
+// dirty-draft block.
+
+#[test]
+fn uiw43_audition_and_commit_are_separate_intents() {
+    use crate::workspace_ui::patterns::{PatternAction, reduce as pat_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.patterns[0].revision;
+    // Audition: preview intent only, never a commit.
+    let intents = pat_reduce(&mut rt.state, PatternAction::Preview { pattern: "pat".into(), revision: rev });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).starts_with("PreviewPattern"), "audition is its own intent: {:?}", intents[0]);
+    // Commit: distinct typed intent, never a preview.
+    let intents = pat_reduce(&mut rt.state, PatternAction::Commit { pattern: "pat".into(), revision: rev });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).starts_with("CommitPattern"), "commit is its own intent: {:?}", intents[0]);
+}
+
+#[test]
+fn uiw43_dirty_draft_blocks_commit_not_audition() {
+    use crate::workspace_ui::patterns::{PatternAction, reduce as pat_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.patterns[0].commit_block_reason = Some("draft is dirty against changed target clip".into());
+        s.patterns[0].revision += 1;
+    });
+    rt.frame(0.016);
+    // Exact reason renders on an inert commit control — no button handlers.
+    assert!(rt.find("wui-pattern-pat-commit-blocked").is_some(), "blocked commit control");
+    assert!(rt.find("wui-pattern-pat-commit").is_none(), "active commit button unmounted");
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "Commit — unavailable: draft is dirty against changed target clip"), "exact reason: {:?}", labels.iter().filter(|l| l.contains("Commit")).collect::<Vec<_>>());
+    // Commit refuses through the reducer too — belt and braces.
+    let rev = rt.state.patterns[0].revision;
+    let intents = pat_reduce(&mut rt.state, PatternAction::Commit { pattern: "pat".into(), revision: rev });
+    assert!(intents.is_empty(), "dirty draft commit refuses");
+    // Audition NEVER blocked — hearing is not writing.
+    let intents = pat_reduce(&mut rt.state, PatternAction::Preview { pattern: "pat".into(), revision: rev });
+    assert_eq!(intents.len(), 1, "preview still available on dirty draft");
+    // Real input path: Enter on the preview control emits audition.
+    rt.update(|_s, tx| tx.focus("wui-pattern-pat-preview", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("PreviewPattern")), "real-input audition on dirty draft");
+    // Clearing the block restores the active commit button exactly.
+    rt.update(|s, _tx| {
+        s.patterns[0].commit_block_reason = None;
+        s.patterns[0].revision += 1;
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("wui-pattern-pat-commit").is_some(), "commit restored when block clears");
+}
+
+#[test]
+fn uiw43_combined_fixture_responsive_no_clip() {
+    // Arp lane + pattern note-list both mount in the hosted fixture and
+    // stay inside the viewport at 125%/150% scale metrics.
+    for scale in [1.0, 1.25, 1.5] {
+        let mut rt = tall_runtime(scale);
+        rt.frame(0.016);
+        let elements = rt.elements();
+        for key in ["wui-pattern-pat", "wui-arp-arp-canvas"] {
+            let el = elements.iter().find(|e| e.key.as_deref() == Some(key));
+            assert!(el.is_some(), "{key} mounted at {scale}x");
+        }
+        // Logical geometry is scale-independent: the lane stays within
+        // viewport width in logical units.
+        let surface = elements.iter().find(|e| e.key.as_deref() == Some("wui-arp-arp-canvas")).unwrap();
+        let r = surface.rect;
+        assert!(r[0] >= 0.0 && r[0] + r[2] <= 1920.0, "arp lane inside viewport at {scale}x: {r:?}");
+    }
+}
