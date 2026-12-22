@@ -604,6 +604,45 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32) -> Opt
     notes_view(s, Some(cx), p, w, h)
 }
 
+fn separate_midi(
+    s: &mut Studio,
+    snapshot: &std::sync::Arc<rizz_core::Document>,
+    revision: u64,
+    id: TrackId,
+    owner: DeviceId,
+) {
+    // Undo can return to the same Arc. A late click must not fork history
+    // with another new track and discard the original repair's redo entry.
+    if s.song.ctl.document_revision() != revision
+        || s.song
+            .doc()
+            .tracks()
+            .get(s.track)
+            .is_none_or(|t| t.id() != id)
+    {
+        s.notice = "Strings selection changed".into();
+        return;
+    }
+    if !crate::tracks::can_create(s) {
+        return;
+    }
+    if s.native.job.is_some() || draft_pending(s) {
+        s.notice = "Finish the Strings edit or print first".into();
+        return;
+    }
+    let lane = s.track;
+    s.run(|ctl| ctl.separate_manifold_midi(snapshot, id, owner));
+    if !s.notice.is_empty() {
+        return;
+    }
+    // Studio normally follows a moved clip. Return to the repaired instrument.
+    crate::forge::track_added(s);
+    s.select_track(lane);
+    s.native.tone = false;
+    s.notice = "MIDI moved to a new track · Strings ready to edit".into();
+    sync(s);
+}
+
 /// Compose's Piano Roll and the standalone Notes page edit the same native
 /// score. Only the standalone page embeds the full instrument panel.
 pub(super) fn notes_view(
@@ -647,33 +686,12 @@ pub(super) fn notes_view(
         if let [clip] = track.clips()
             && let Ok(grid) = crate::Controller::editable_midi_grid(track, clip)
         {
+            let revision = s.song.ctl.document_revision();
             conflict = conflict.child(p.label(
                 format!("MIDI clip · {} notes. Moving preserves the clip and timing. Mix and effects stay on Strings.", grid.notes.len()),
                 12., 550., p.dim,
             )).child(p.control("part-separate-midi", "Move MIDI to new track", 196., false, move |s| {
-                if !crate::tracks::can_create(s) {
-                    return;
-                }
-                if s.native.job.is_some() || draft_pending(s) {
-                    s.notice = "Finish the Strings edit or print first".into();
-                    return;
-                }
-                if s.song.doc().tracks().get(s.track).is_none_or(|t| t.id() != id) {
-                    s.notice = "Strings selection changed".into();
-                    return;
-                }
-                let lane = s.track;
-                s.run(|ctl| ctl.separate_manifold_midi(&snapshot, id, owner));
-                if !s.notice.is_empty() {
-                    return;
-                }
-                // Studio normally follows a moved clip. Here the musician is
-                // repairing the instrument and should land on its step grid.
-                crate::forge::track_added(s);
-                s.select_track(lane);
-                s.native.tone = false;
-                s.notice = "MIDI moved to a new track · Strings ready to edit".into();
-                sync(s);
+                separate_midi(s, &snapshot, revision, id, owner);
             }));
         }
         return Some(

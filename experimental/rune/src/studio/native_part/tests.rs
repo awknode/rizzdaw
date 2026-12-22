@@ -73,6 +73,8 @@ fn unrelated_midi_on_strings_offers_explicit_separation_not_restore() -> anyhow:
         ctl.move_clip_to(clip, 0, Some(id))
     });
     let mixed = s.song.doc().clone();
+    let revision = s.song.ctl.document_revision();
+    let lane = s.track;
     let clip = mixed.track(id).unwrap().clips()[0].clone();
     let mut rt = Runtime::new(s, crate::view, (1280., 800.), Env::new(true, 1.));
     rt.frame(0.016);
@@ -80,11 +82,23 @@ fn unrelated_midi_on_strings_offers_explicit_separation_not_restore() -> anyhow:
     assert!(std::sync::Arc::ptr_eq(&mixed, rt.state.song.doc()));
     rt.click("part-separate-midi");
     rt.frame(0.016);
-    assert_eq!(selected(&rt.state), Some((id, part)));
+    assert_eq!(selected(&rt.state), Some((id, part.clone())));
     assert_eq!(
         rt.state.song.doc().tracks().last().unwrap().clips()[0],
         clip
     );
+    let repaired = rt.state.song.doc().clone();
+    rt.state.run(|ctl| ctl.undo().map(drop));
+    rt.frame(0.016);
+    assert!(std::sync::Arc::ptr_eq(&mixed, rt.state.song.doc()));
+    assert!(rt.find("part-separate-midi").is_some());
+    // Dispatch the old press after undo restored its exact source Arc.
+    separate_midi(&mut rt.state, &mixed, revision, id, part.instance());
+    assert!(rt.state.song.ctl.undo_stack().can_redo());
+    rt.state.run(|ctl| ctl.redo().map(drop));
+    assert!(std::sync::Arc::ptr_eq(&repaired, rt.state.song.doc()));
+    rt.state.select_track(lane);
+    rt.frame(0.016);
     rt.click("part-0-0");
     rt.frame(0.016);
     assert_eq!(selected(&rt.state).unwrap().1.notes().len(), 1);

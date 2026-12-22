@@ -5,6 +5,7 @@ use rizz_persist::{
     Extensions, NoCodec,
     project::{decode_rizz, encode_rizz},
 };
+use serde_json::json;
 
 fn document(tracks: Vec<Track>) -> Document {
     Document::new(ProjectMeta::new(
@@ -249,6 +250,226 @@ fn strings_separate_existing_midi_without_losing_edits_or_replacing_audio() -> R
     assert!(ctl.separate_manifold_midi(&edited, id, instance).is_err());
     assert!(Arc::ptr_eq(ctl.project(), &edited));
     assert_eq!(edited.tracks().last().unwrap().clips()[0], clip);
+    Ok(())
+}
+
+// Recreate the old collision without bypassing the new MIDI destination guard.
+// Use the real generated pattern WAV and persist foreign fields through the
+// legacy side maps so the controller must recover them from the loaded file.
+fn legacy_starter(dir: &Folder) -> Result<(Arc<Document>, Instrument, Extensions)> {
+    let path = DocumentController::create(&dir.0.join("Blank.rizz"))?;
+    let mut ctl = DocumentController::open(path, true)?;
+    let blank = ctl.project().clone();
+    let id = ctl.add_manifold_track(&blank)?;
+    let Source::Native(part) = inspect(ctl.project(), id, true)? else {
+        anyhow::bail!("missing Strings")
+    };
+    let cid = ctl.append_midi(blank.tracks()[0].id())?;
+    ctl.move_clip_to(cid, 0, Some(id))?;
+    let doc = ctl.project().clone();
+    let mut ext = Extensions::default();
+    ext.tracks.entry(id).or_default().insert(
+        "example.vendor.track".into(),
+        json!({"routing":[7, null, "A"]}),
+    );
+    ext.clips.entry(cid).or_default().insert(
+        "example.vendor.clip".into(),
+        json!({"labels":["keep", "空"], "locked":true}),
+    );
+    Ok((doc, part, ext))
+}
+
+#[test]
+fn strings_empty_starter_survives_repair_history_print_and_reopen() -> Result<()> {
+    let dir = folder()?;
+    let (doc, part, ext) = legacy_starter(&dir)?;
+    let (id, instance) = (part.owner, part.instance());
+    let legacy = dir.0.join("Legacy.rizz");
+    let bytes = encode_rizz(&doc, &ext, &NoCodec)?;
+    std::fs::write(&legacy, &bytes)?;
+    let mut ctl = DocumentController::open(&legacy, true)?;
+    let mixed = ctl.project().clone();
+    let clip = mixed.track(id).unwrap().clips()[0].clone();
+    assert!(DocumentController::midi_grid(&clip)?.notes.is_empty());
+    assert!(part.notes().is_empty() && !part.has_backing());
+    assert_eq!(inspect(&mixed, id, true)?, Source::Native(part.clone()));
+    assert_eq!(
+        ctl.extensions().clips[&clip.id()]["example.vendor.clip"],
+        ext.clips[&clip.id()]["example.vendor.clip"]
+    );
+    let fallback = &mixed.media()[&clip.media()];
+    let wav = std::fs::read(fallback.path_absolute())?;
+    assert!(!ctl.undo_stack().is_dirty());
+    ctl.separate_manifold_midi(&mixed, id, instance)?;
+    let repaired = ctl.project().clone();
+    let destination = repaired.tracks().last().unwrap().id();
+    assert_eq!(repaired.tracks().len(), mixed.tracks().len() + 1);
+    assert_eq!(repaired.media(), mixed.media());
+    assert_eq!(
+        repaired.track(id).unwrap().passthrough(),
+        mixed.track(id).unwrap().passthrough()
+    );
+    assert!(repaired.track(id).unwrap().clips().is_empty());
+    assert_eq!(
+        repaired.track(destination).unwrap().clips(),
+        std::slice::from_ref(&clip)
+    );
+    assert!(ctl.undo_stack().is_dirty());
+    assert!(ctl.undo()? && !ctl.undo_stack().is_dirty());
+    assert!(Arc::ptr_eq(ctl.project(), &mixed));
+    assert!(ctl.restore_manifold_part(&mixed, id, instance).is_err());
+    assert!(ctl.redo()? && ctl.undo_stack().is_dirty());
+    assert!(Arc::ptr_eq(ctl.project(), &repaired));
+    let saved = dir.0.join("Separated.rizz");
+    ctl.save_as(&saved)?;
+    assert!(ctl.undo()? && ctl.undo_stack().is_dirty());
+    assert!(ctl.redo()? && !ctl.undo_stack().is_dirty());
+    drop(ctl);
+
+    let mut ctl = DocumentController::open(&saved, true)?;
+    let snapshot = ctl.project().clone();
+    assert_eq!(inspect(&snapshot, id, true)?, Source::Native(part));
+    assert_eq!(snapshot.track(destination).unwrap().clips()[0], clip);
+    let note = score::Note {
+        occurrence: 1,
+        channel: 0,
+        key: 60,
+        velocity: 96,
+        start: 0,
+        duration: 480,
+    };
+    ctl.replace_manifold_notes(&snapshot, id, instance, vec![note])?;
+    let prepared = ctl
+        .prepare_manifold_print(id, instance, 3840)?
+        .render_native()?;
+    let print = ctl.commit_manifold_print(prepared)?;
+    let printed = dir.0.join("Printed.rizz");
+    ctl.save_as(&printed)?;
+    drop(ctl);
+
+    let mut ctl = DocumentController::open(&printed, true)?;
+    let snapshot = ctl.project().clone();
+    let Source::Native(state) = inspect(&snapshot, id, true)? else {
+        anyhow::bail!("lost printed source")
+    };
+    assert_eq!(state.instance(), instance);
+    assert_eq!(state.notes(), &[note]);
+    assert!(state.backing_current(&snapshot, ctl.render_rate()));
+    ctl.check_manifold_sources()?;
+    let strings = snapshot.track(id).unwrap();
+    assert_eq!(
+        fields(strings)?["example.vendor.track"],
+        ext.tracks[&id]["example.vendor.track"]
+    );
+    let dry = &strings.clips()[0];
+    assert_eq!(dry.id(), print);
+    assert_ne!(dry.media(), clip.media());
+    let pcm = hound::WavReader::open(snapshot.media()[&dry.media()].path_absolute())?
+        .into_samples::<f32>()
+        .collect::<Result<Vec<_>, _>>()?;
+    assert!(pcm.iter().all(|v| v.is_finite()) && pcm.iter().any(|v| v.abs() > 0.001));
+    assert_eq!(snapshot.media()[&clip.media()], *fallback);
+    assert_eq!(std::fs::read(fallback.path_absolute())?, wav);
+    assert_eq!(std::fs::read(&legacy)?, bytes);
+    ctl.restore_manifold_part(&snapshot, id, instance)?;
+    assert!(ctl.project().track(id).unwrap().clips().is_empty());
+    assert_eq!(
+        ctl.project().track(destination).unwrap().clips(),
+        std::slice::from_ref(&clip)
+    );
+    Ok(())
+}
+
+#[test]
+fn strings_empty_starter_respects_saved_track_and_clip_locks() -> Result<()> {
+    let dir = folder()?;
+    let (doc, part, ext) = legacy_starter(&dir)?;
+    let id = part.owner;
+    let cid = doc.track(id).unwrap().clips()[0].id();
+    for (i, (track_lock, key, value)) in [
+        (true, "org.rizzdaw.locked", json!(true)),
+        (false, "locked", json!(true)),
+        (false, "org.rizzdaw.locked", json!(true)),
+        (false, "locked", json!("true")),
+        (false, "org.rizzdaw.locked", json!({"owner":7})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut locked = ext.clone();
+        let metadata = if track_lock {
+            locked.tracks.get_mut(&id).unwrap()
+        } else {
+            locked.clips.get_mut(&cid).unwrap()
+        };
+        metadata.insert(key.into(), value);
+        let path = dir.0.join(format!("Locked-{i}.rizz"));
+        std::fs::write(&path, encode_rizz(&doc, &locked, &NoCodec)?)?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let before = ctl.project().clone();
+        let revision = ctl.document_revision();
+        assert!(
+            ctl.separate_manifold_midi(&before, id, part.instance())
+                .is_err(),
+            "case {i}"
+        );
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        assert_eq!(ctl.document_revision(), revision);
+        assert!(!ctl.undo_stack().is_dirty());
+        if track_lock {
+            ctl.set_track_locked(id, false)?;
+            let unlocked = ctl.project().clone();
+            ctl.separate_manifold_midi(&unlocked, id, part.instance())?;
+            assert!(ctl.undo()? && ctl.undo()?);
+            assert!(ctl.track_locked(id)?);
+            assert!(
+                ctl.separate_manifold_midi(&before, id, part.instance())
+                    .is_err()
+            );
+            assert!(ctl.redo()? && ctl.redo()?);
+            assert!(ctl.project().track(id).unwrap().clips().is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn strings_empty_starter_cannot_replace_a_displaced_print_after_reopen() -> Result<()> {
+    let dir = folder()?;
+    let (mut ctl, id, instance) = part(&dir)?;
+    let audio = ctl.project().tracks()[0].id();
+    let job = ctl
+        .prepare_manifold_print(id, instance, 960)?
+        .render_native()?;
+    let print = ctl.commit_manifold_print(job)?;
+    ctl.move_clip_to(print, 0, Some(audio))?;
+    let midi = ctl.append_midi(audio)?;
+    ctl.move_clip_to(midi, 0, Some(id))?;
+    let path = dir.0.join("Displaced.rizz");
+    ctl.save_as(&path)?;
+    drop(ctl);
+
+    let mut ctl = DocumentController::open(path, true)?;
+    let saved = ctl.project().clone();
+    let track = saved.track(id).unwrap();
+    let [only] = track.clips() else {
+        anyhow::bail!("expected lone pattern")
+    };
+    assert_eq!(only.id(), midi);
+    assert!(
+        DocumentController::editable_midi_grid(track, only)?
+            .notes
+            .is_empty()
+    );
+    let Source::Native(state) = inspect(&saved, id, true)? else {
+        anyhow::bail!("lost Strings")
+    };
+    assert!(state.has_backing() && !state.backing_current(&saved, ctl.render_rate()));
+    assert!(ctl.separate_manifold_midi(&saved, id, instance).is_err());
+    assert!(ctl.restore_manifold_part(&saved, id, instance).is_err());
+    assert!(Arc::ptr_eq(ctl.project(), &saved));
+    assert!(!ctl.undo_stack().is_dirty());
+    assert_eq!(saved.track(audio).unwrap().clips()[0].id(), print);
     Ok(())
 }
 
