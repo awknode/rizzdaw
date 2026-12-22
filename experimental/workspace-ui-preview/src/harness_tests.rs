@@ -2996,3 +2996,104 @@ fn uiw23_stale_refused() {
     });
     assert!(intents.is_empty(), "stale refused");
 }
+
+// ---------------------------------------------------------------------
+// UIW24: meter detail — exact readings, no fakes, loss vs silence.
+use crate::workspace_ui::meter_detail::{MeterDetailAction, MeterStatus, db_text, reduce as meter_reduce};
+
+#[test]
+fn uiw24_db_text_exact_and_honest() {
+    assert_eq!(db_text(Some(-3.2)), "-3.2 dB");
+    assert_eq!(db_text(Some(0.0)), "+0.0 dB", "signed zero exact");
+    assert_eq!(db_text(Some(f32::NEG_INFINITY)), "-inf dB", "silence is a valid reading");
+    assert_eq!(db_text(None), "no reading", "absence is not zero");
+    assert_eq!(db_text(Some(f32::NAN)), "invalid reading", "never render garbage");
+}
+
+#[test]
+fn uiw24_readings_render_exactly() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "peak -3.2 dB"), "exact peak: {:?}", labels);
+    assert!(labels.iter().any(|l| l == "hold -1.5 dB"), "exact hold");
+    assert!(labels.iter().any(|l| l == "rms -18.7 dB"), "exact rms");
+    assert!(labels.iter().any(|l| l == "gain reduction -4.6 dB"), "channel-specific signed GR");
+}
+
+#[test]
+fn uiw24_device_loss_vs_silence_distinct() {
+    let mut rt = tall_runtime(1.0);
+    // Silence: live status, -inf readings — renders as valid readings.
+    rt.state.meters[0].peak_db = Some(f32::NEG_INFINITY);
+    rt.state.meters[0].revision += 1;
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "peak -inf dB"), "silence is a real reading not an error");
+    assert!(!labels.iter().any(|l| l.contains("device lost")), "no loss claim when live");
+    // Device loss: distinct honest state, no readings rendered at all.
+    // Harness truth: direct field mutation does not invalidate rendering;
+    // rt.update does.
+    rt.update(|s, _tx| {
+        s.meters[0].status = MeterStatus::DeviceLoss;
+        s.meters[0].revision += 1;
+    });
+    // Framework truth: removed elements persist during exit transitions —
+    // settle before asserting absence.
+    rt.settle_all();
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    eprintln!("after loss: {:?}", labels.iter().filter(|l| l.starts_with("peak") || l.contains("lost")).collect::<Vec<_>>());
+    assert!(labels.iter().any(|l| l.contains("Audio device lost")), "loss disclosed exactly");
+    assert!(!labels.iter().any(|l| l.starts_with("peak ")), "no fake peak during loss");
+}
+
+#[test]
+fn uiw24_reset_typed_and_device_loss_refuses() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.meters[0].revision;
+    let intents = meter_reduce(&mut rt.state, MeterDetailAction::Reset { meter: "meter".into(), revision: rev });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("PeakHoldReset"), "typed reset");
+    // Device loss: nothing exists to reset.
+    rt.update(|s, _tx| {
+        s.meters[0].status = MeterStatus::DeviceLoss;
+        s.meters[0].revision += 1;
+    });
+    let rev = rt.state.meters[0].revision;
+    let intents = meter_reduce(&mut rt.state, MeterDetailAction::Reset { meter: "meter".into(), revision: rev });
+    assert!(intents.is_empty(), "device loss has nothing to reset");
+    // Stale refused.
+    let intents = meter_reduce(&mut rt.state, MeterDetailAction::Reset { meter: "meter".into(), revision: 99 });
+    assert!(intents.is_empty(), "stale refused");
+}
+
+#[test]
+fn uiw24_absent_gr_is_honest() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.meters[0].gain_reduction_db = None;
+        s.meters[0].revision += 1;
+    });
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "gain reduction no reading"), "absent GR honest not zero-filled");
+}
+
+#[test]
+fn uiw24_minimal_loss_render() {
+    let mut rt = tall_runtime(1.0);
+    // Exact failing sequence probe: two sequential mutations.
+    rt.frame(0.016);
+    rt.state.meters[0].peak_db = Some(f32::NEG_INFINITY);
+    rt.state.meters[0].revision += 1;
+    rt.frame(0.016);
+    let l1: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    eprintln!("probe after m1: {:?}", l1.iter().filter(|l| l.starts_with("peak")).collect::<Vec<_>>());
+    rt.state.meters[0].status = MeterStatus::DeviceLoss;
+    rt.state.meters[0].revision += 1;
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    eprintln!("probe after m2: {:?}", labels.iter().filter(|l| l.contains("device") || l.starts_with("peak")).collect::<Vec<_>>());
+}
