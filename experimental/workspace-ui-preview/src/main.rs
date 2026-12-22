@@ -34,6 +34,7 @@ use workspace_ui::console_nav::{ConsoleNavHost, ConsoleNavIntent, ConsoleNavMode
 use workspace_ui::meter_detail::{MeterDetailHost, MeterDetailIntent, MeterDetailModel, MeterDetailUi, MeterStatus};
 use workspace_ui::transfer::{TransferHost, TransferIntent, TransferMode, TransferModel, TransferUi};
 use workspace_ui::mod_routes::{ModRoute, ModRoutesHost, ModRoutesIntent, ModRoutesModel, ModRoutesUi};
+use workspace_ui::surface_picker::{Destination, SurfaceEntry, SurfacePickerHost, SurfacePickerIntent, SurfacePickerModel, SurfacePickerUi, SurfaceStatus};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -68,6 +69,8 @@ pub struct Preview {
     transfers: Vec<TransferModel>,
     mod_routes_ui: ModRoutesUi,
     mod_routes: Vec<ModRoutesModel>,
+    surface_picker_ui: SurfacePickerUi,
+    surface_pickers: Vec<SurfacePickerModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -284,6 +287,17 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            surface_picker_ui: SurfacePickerUi::default(),
+            surface_pickers: vec![SurfacePickerModel {
+                key: "sp".to_owned(),
+                surfaces: vec![
+                    SurfaceEntry { surface_id: "mixer".into(), title: "Mixer".into(), status: SurfaceStatus::OpenFocused, destinations: vec![Destination::ExistingGroup, Destination::SplitRight, Destination::Float] },
+                    SurfaceEntry { surface_id: "eq".into(), title: "EQ Panel".into(), status: SurfaceStatus::Closed, destinations: vec![Destination::ExistingGroup, Destination::SplitLeft, Destination::SplitRight, Destination::Float] },
+                    SurfaceEntry { surface_id: "forge".into(), title: "Forge Editor".into(), status: SurfaceStatus::OpenUnfocused, destinations: vec![Destination::ExistingGroup, Destination::Float] },
+                    SurfaceEntry { surface_id: "tape".into(), title: "Tape Archive".into(), status: SurfaceStatus::Disabled("requires audio device".into()), destinations: vec![] },
+                ],
+                revision: 1,
+            }],
             mod_routes_ui: ModRoutesUi::default(),
             mod_routes: vec![ModRoutesModel {
                 key: "mod".to_owned(),
@@ -557,6 +571,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::meter_detail::view::<Preview>(s, _cx, t, &s.meters[0]));
     root = root.child(workspace_ui::transfer::view::<Preview>(s, _cx, t, &s.transfers[0]));
     root = root.child(workspace_ui::mod_routes::view::<Preview>(s, _cx, t, &s.mod_routes[0]));
+    root = root.child(workspace_ui::surface_picker::view::<Preview>(s, _cx, t, &s.surface_pickers[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -1032,5 +1047,21 @@ impl ModRoutesHost for Preview {
                 self.mod_routes[0].revision += 1;
             }
         }
+    }
+}
+
+impl SurfacePickerHost for Preview {
+    fn surface_picker_ui(&self) -> &SurfacePickerUi {
+        &self.surface_picker_ui
+    }
+    fn surface_picker_ui_mut(&mut self) -> &mut SurfacePickerUi {
+        &mut self.surface_picker_ui
+    }
+    fn surface_picker_model(&self, key: &str) -> Option<&SurfacePickerModel> {
+        self.surface_pickers.iter().find(|m| m.key == key)
+    }
+    fn emit_surface_picker(&mut self, intent: SurfacePickerIntent) {
+        self.log.push(format!("{intent:?}"));
+        self.surface_pickers[0].revision += 1;
     }
 }

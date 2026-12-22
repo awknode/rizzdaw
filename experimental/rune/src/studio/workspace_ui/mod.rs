@@ -21,6 +21,7 @@ pub mod drop_overlay;
 pub mod console_nav;
 pub mod meter_detail;
 pub mod mod_routes;
+pub mod surface_picker;
 pub mod transfer;
 pub mod panel_drop;
 pub mod rack_gaps;
