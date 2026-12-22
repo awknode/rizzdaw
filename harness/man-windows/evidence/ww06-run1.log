@@ -1,0 +1,10 @@
+PASS pin-provenance: HEAD=ba9bed13d8d36c919f6b9d786eb4b9828583b1f8 tree=c4f6ac2d5a7d0c7217fc105f9fbace6cc843cf01
+PASS assemble: files=['COMPOSE-GUIDE.md', 'LICENSE-APACHE', 'LICENSE-MIT', 'LIMITATIONS.txt', 'NOTICES.txt', 'QUICKSTART.md', 'STAGING.txt', 'stu
+PASS manifest: entries=8
+PASS binary-identity: sha256=6ffd6a70c89692ed bytes=68854784
+PASS notices-present: bytes=215730
+PASS zip-built: sha256=6ae3e9e65348ac46 bytes=25737596
+PASS extraction-hashes: mismatches=[]
+PASS extracted-launch: welcome surface=True
+{"verdict": "PASS"}
+evidence: C:\Users\kyle\scratch\man-wt\harness\man-windows\evidence\ww06-evalzip.json

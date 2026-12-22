@@ -1,0 +1,140 @@
+{
+ "header": {
+  "studio_path": "C:\\Users\\kyle\\scratch\\man-ws\\experimental\\rune\\target\\release\\studio.exe",
+  "studio_sha256": "6ffd6a70c89692ed61d04dde62fa49efd2246124700fcbcd2504956649c3263d",
+  "studio_bytes": 68854784,
+  "pipe": "manww0405-67144",
+  "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww0405",
+  "declared_backend": "Realtek endpoint + Stereo Mix loopback capture",
+  "timestamp": "2026-12-22T06:18:47-0500"
+ },
+ "cards": [
+  "WW04",
+  "WW05"
+ ],
+ "steps": [
+  {
+   "step": "project-create",
+   "ok": true,
+   "detail": "created=True"
+  },
+  {
+   "step": "strings-added",
+   "ok": true,
+   "detail": "part panel or edit-part control present"
+  },
+  {
+   "step": "strings-print",
+   "ok": true,
+   "detail": "printed=True"
+  },
+  {
+   "step": "forge-added",
+   "ok": true,
+   "detail": "forge track visible=True"
+  },
+  {
+   "step": "forge-midi-clip",
+   "ok": true,
+   "detail": "midi clip evidence=['MIDI notes', 'Quantize all notes', 'Transpose all notes -1 semitone']"
+  },
+  {
+   "step": "float-join",
+   "ok": true,
+   "detail": "{\"mixer-floated\": true, \"join-control-present\": true, \"joined\": true, \"reordered\": true, \"balanced\": true, \"split\": true, \"redocked\": true}"
+  },
+  {
+   "step": "float-reorder-split",
+   "ok": true,
+   "detail": "reordered=True split=True"
+  },
+  {
+   "step": "float-redock",
+   "ok": true,
+   "detail": "redocked=True"
+  },
+  {
+   "step": "bottom-tabs-present",
+   "ok": true,
+   "detail": "editor=True mixer=True devices=True"
+  },
+  {
+   "step": "compose-tabs",
+   "ok": true,
+   "detail": "tabs={'Piano Roll': True, 'Automation': True, 'EQ': True, 'ENV 1': True, 'Pattern': True, 'Strings': True, 'Mix Map': True}"
+  },
+  {
+   "step": "eq-panel",
+   "ok": true,
+   "detail": "eq surface=True"
+  },
+  {
+   "step": "strings-panel",
+   "ok": true,
+   "detail": "strings surface=True"
+  },
+  {
+   "step": "mixmap-selection",
+   "ok": true,
+   "detail": "map=True selection=clicked route-connections"
+  },
+  {
+   "step": "dpi-resize",
+   "ok": true,
+   "detail": "rows 189/189/189 across resizes"
+  },
+  {
+   "step": "keyboard-traversal",
+   "ok": true,
+   "detail": "tree coherent after tab walk"
+  },
+  {
+   "step": "pre-panic-notes-page",
+   "ok": true,
+   "detail": "notes page rows=601"
+  },
+  {
+   "step": "physical-playback",
+   "ok": true,
+   "detail": "capture peak=0.03049 floor=0.00002"
+  },
+  {
+   "step": "typing-panic",
+   "ok": true,
+   "detail": "capture done"
+  },
+  {
+   "step": "save-as",
+   "ok": true,
+   "detail": "fresh=True bytes=2069"
+  },
+  {
+   "step": "output-page",
+   "ok": true,
+   "detail": "render=True stems=True"
+  },
+  {
+   "step": "export-master",
+   "ok": true,
+   "detail": "exists=True"
+  },
+  {
+   "step": "reopen-project",
+   "ok": true,
+   "detail": "plucked=True forge-tracks=3 patterns=12 relink=False demo=False"
+  },
+  {
+   "step": "undo-no-crash",
+   "ok": true,
+   "detail": "tree coherent after undo"
+  }
+ ],
+ "verdict": "PASS",
+ "notes": [
+  "route-realtek: output-pick-1; endpoints: ['System default, current output request', 'Speakers (Realtek(R) Audio)', 'ASUS VP28U (NVIDIA High Definition Audio)']",
+  "float mixer window key: float-mixer:1",
+  "workspace tab keys seen: ['wui-tab-automation', 'wui-tab-eq', 'wui-tab-grains', 'wui-tab-notes', 'wui-tab-pattern', 'wui-tab-precision', 'wui-tab-routing', 'wui-tab-strings']",
+  "panic capture at C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\work-ww0405\\panic.wav",
+  "reopen tracks=3 midi-pattern-clips=12"
+ ]
+}

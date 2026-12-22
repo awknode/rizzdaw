@@ -1,0 +1,25 @@
+PASS project-create: created=True
+PASS strings-added: part panel or edit-part control present
+PASS strings-print: printed=True
+PASS forge-added: forge track visible=True
+PASS forge-midi-clip: midi clip evidence=['MIDI notes', 'Quantize all notes', 'Transpose all notes -1 semitone']
+FAIL float-join: {}
+FAIL float-reorder-split: reordered=None split=None
+FAIL float-redock: redocked=None
+PASS bottom-tabs-present: editor=True mixer=True devices=True
+PASS compose-tabs: tabs={'Piano Roll': True, 'Automation': True, 'EQ': True, 'ENV 1': True, 'Pattern': True, 'Strings': True, 'Mix Map': True}
+PASS eq-panel: eq surface=True
+FAIL strings-panel: strings surface=False
+PASS mixmap-selection: map=True selection=clicked route-connections
+PASS dpi-resize: rows 189/189/189 across resizes
+PASS keyboard-traversal: tree coherent after tab walk
+PASS pre-panic-notes-page: notes page rows=601
+PASS physical-playback: capture peak=340281129693952640711478746649439764480.00000 floor=0.00002
+PASS typing-panic: capture done
+PASS undo-no-crash: tree coherent after undo
+PASS save-as: fresh=True bytes=1945
+PASS output-page: render=True stems=True
+PASS export-master: exists=True
+FAIL reopen-project: plucked=True forge=False relink=False demo=False
+{"verdict": "PARTIAL"}
+evidence: C:\Users\kyle\scratch\man-wt\harness\man-windows\evidence\ww0405-acceptance.json

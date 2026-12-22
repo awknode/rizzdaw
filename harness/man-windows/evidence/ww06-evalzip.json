@@ -1,0 +1,98 @@
+{
+ "header": {
+  "studio_path": "C:\\Users\\kyle\\scratch\\man-ws\\experimental\\rune\\target\\release\\studio.exe",
+  "studio_sha256": "6ffd6a70c89692ed61d04dde62fa49efd2246124700fcbcd2504956649c3263d",
+  "studio_bytes": 68854784,
+  "pipe": "none",
+  "profile": "none",
+  "declared_backend": "no audio needed for staging",
+  "timestamp": "2026-12-22T06:14:06-0500"
+ },
+ "card": "WW06",
+ "steps": [
+  {
+   "step": "pin-provenance",
+   "ok": true,
+   "detail": "HEAD=ba9bed13d8d36c919f6b9d786eb4b9828583b1f8 tree=c4f6ac2d5a7d0c7217fc105f9fbace6cc843cf01"
+  },
+  {
+   "step": "assemble",
+   "ok": true,
+   "detail": "files=['COMPOSE-GUIDE.md', 'LICENSE-APACHE', 'LICENSE-MIT', 'LIMITATIONS.txt', 'NOTICES.txt', 'QUICKSTART.md', 'STAGING.txt', 'studio.exe']"
+  },
+  {
+   "step": "manifest",
+   "ok": true,
+   "detail": "entries=8"
+  },
+  {
+   "step": "binary-identity",
+   "ok": true,
+   "detail": "sha256=6ffd6a70c89692ed bytes=68854784"
+  },
+  {
+   "step": "notices-present",
+   "ok": true,
+   "detail": "bytes=215730"
+  },
+  {
+   "step": "zip-built",
+   "ok": true,
+   "detail": "sha256=6ae3e9e65348ac46 bytes=25737596"
+  },
+  {
+   "step": "extraction-hashes",
+   "ok": true,
+   "detail": "mismatches=[]"
+  },
+  {
+   "step": "extracted-launch",
+   "ok": true,
+   "detail": "welcome surface=True"
+  }
+ ],
+ "verdict": "PASS",
+ "notes": [
+  "private consolidated evaluation zip; no public links, binaries or captures",
+  "M1 WI12 staging and accepted 0.9.2 release preserved separately and untouched"
+ ],
+ "manifest": {
+  "COMPOSE-GUIDE.md": {
+   "sha256": "18a2a682450d4443969d802b2bd5ad78e3009ed3ce1ca45ee72493d0504e08eb",
+   "bytes": 4929
+  },
+  "LICENSE-APACHE": {
+   "sha256": "86438627d7e56d04eb2e959e8ca0ba7142dfe56c6a77eca26dd73f4ffdc76939",
+   "bytes": 11351
+  },
+  "LICENSE-MIT": {
+   "sha256": "9650b934709913201ecc5ce764ee1e7306acb2987dd9078c4b588f0622d7c04a",
+   "bytes": 1077
+  },
+  "LIMITATIONS.txt": {
+   "sha256": "7fa0d6024af8303083819c79c2ae625e7811b3d39cd95d9d0c6929cc6d29f93f",
+   "bytes": 876
+  },
+  "NOTICES.txt": {
+   "sha256": "729bae432631528f6699c204e4cf0eb02b64c06c08e9becdba7bc1e5ac537e24",
+   "bytes": 215730
+  },
+  "QUICKSTART.md": {
+   "sha256": "95281a5acf2e03fcc32e95c2f1ea0cd4dbba307fb8f6c2f600278a8d6ab4ce28",
+   "bytes": 3333
+  },
+  "STAGING.txt": {
+   "sha256": "722a095d70b4b8cc4cb2210ed4c1872bbcb1a7a6e2f7f17e4c53fcd0230e2b18",
+   "bytes": 338
+  },
+  "studio.exe": {
+   "sha256": "6ffd6a70c89692ed61d04dde62fa49efd2246124700fcbcd2504956649c3263d",
+   "bytes": 68854784
+  }
+ },
+ "zip": {
+  "path": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\staging-wsp1\\rizzdaw-studio-wsp1-eval.zip",
+  "sha256": "6ae3e9e65348ac46ae42c31540410c352098d24b6a11c29455da11fea213aee2",
+  "bytes": 25737596
+ }
+}

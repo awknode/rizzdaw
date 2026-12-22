@@ -11,3 +11,10 @@ examples/**/Rune Drums*.wav
 
 # Python bytecode caches from the rune tooling tests
 __pycache__/
+
+# WSP1 private staging artifacts - custody-controlled, never committed
+harness/man-windows/staging-wsp1/
+harness/man-windows/work-ww06/
+harness/man-windows/work-ww0405/
+harness/man-windows/work-wsp1probe/
+harness/man-windows/work-forgeprobe/
