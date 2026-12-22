@@ -205,6 +205,14 @@ pub struct Entry {
     pub error: Option<String>,
 }
 
+/// Only the host can certify a print route. A certificate belongs to one
+/// open editor and revision, never to a preset or the persisted instrument.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PrintAvailability {
+    Unavailable { reason: String },
+    Available,
+}
+
 /// Editor session for one instance.
 #[derive(Clone, Debug)]
 pub struct Editor {
@@ -246,6 +254,7 @@ pub struct Editor {
     /// Dirty-switch protection: a preset choice is armed and modal until the
     /// musician confirms discarding the dirty draft.
     pub pending_switch: Option<usize>,
+    print: Option<(u64, PrintAvailability)>,
 }
 
 impl Editor {
@@ -267,6 +276,7 @@ impl Editor {
             stale: false,
             descriptor_mismatch: false,
             pending_switch: None,
+            print: None,
         }
     }
 
@@ -274,6 +284,27 @@ impl Editor {
     /// saved parameter. Representation is plain f32, so comparison is exact.
     pub fn dirty(&self, instance: &Instance) -> bool {
         self.draft != instance.applied
+    }
+
+    pub fn print_status(&self, instance: &Instance) -> Result<(), &str> {
+        if self.instance != instance.id
+            || !instance.health.ready()
+            || self.stale
+            || self.descriptor_mismatch
+        {
+            return Err("Reopen a ready instrument before printing");
+        }
+        match &self.print {
+            Some((revision, availability)) if *revision == instance.revision => match availability {
+                PrintAvailability::Unavailable { reason } => return Err(reason),
+                PrintAvailability::Available => {}
+            },
+            _ => return Err("No print route connected to this panel"),
+        }
+        if self.entry.is_some() || self.pending_switch.is_some() || self.dirty(instance) {
+            return Err("Finish editing and apply or cancel the draft before printing");
+        }
+        Ok(())
     }
 }
 
@@ -320,6 +351,15 @@ pub enum Action {
     Redo,
     /// Musician explicitly reloads a stale draft from current host state.
     ReloadStale,
+    SupplyPrintAvailability {
+        instance: InstanceId,
+        revision: u64,
+        availability: PrintAvailability,
+    },
+    RequestPrint {
+        instance: InstanceId,
+        revision: u64,
+    },
     /// Resolve an armed dirty-instance switch: keep parks the current draft
     /// for later return, discard drops it. No switch happens without this
     /// explicit choice.
@@ -342,6 +382,7 @@ pub enum Action {
     SelectPreset(usize),
     ToggleFavorite(usize),
     ToggleFavoritesOnly,
+    ClearSearch,
     MoveListCursor(isize),
     /// Choose the highlighted visible preset — same protection semantics as
     /// clicking it.
@@ -448,6 +489,7 @@ pub enum Intent {
     /// stays editable regardless of device state. Navigation only — the
     /// intent executes nothing itself.
     OpenMidiEditor { instance: InstanceId },
+    PrintRequested { instance: InstanceId },
     /// Save a byte-exact copy of the unavailable device's preserved state.
     /// A copy, never a mutation of the original.
     SaveStateCopy { instance: InstanceId },
@@ -786,6 +828,33 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             }
             Ok(vec![])
         }
+        SupplyPrintAvailability {
+            instance,
+            revision,
+            availability,
+        } => {
+            if let Some(editor) = &mut state.editor
+                && editor.instance == instance
+                && editor.baseline_revision == revision
+                && !editor.stale
+                && !editor.descriptor_mismatch
+                && state.instances.iter().any(|i| i.id == instance && i.health.ready())
+            {
+                editor.print = Some((revision, availability));
+            }
+            Ok(vec![])
+        }
+        RequestPrint { instance, revision } => {
+            let editor = state.editor.as_ref().ok_or(Refusal::NoEditor)?;
+            if state.pending_instance_switch.is_none()
+                && let Some(record) = state.instance(instance)
+                && record.revision == revision
+                && editor.print_status(record).is_ok()
+            {
+                return Ok(vec![Intent::PrintRequested { instance }]);
+            }
+            Ok(vec![])
+        }
         RequestMidiNavigation => {
             let editor = state.editor.as_ref().ok_or(Refusal::NoEditor)?;
             if !state.instances.iter().any(|i| i.id == editor.instance) {
@@ -1102,6 +1171,11 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             }
             Ok(vec![])
         }
+        ClearSearch => {
+            state.preset_search.replace_text("");
+            state.list_cursor = 0;
+            Ok(vec![])
+        }
         ToggleFavoritesOnly => {
             state.favorites_only = !state.favorites_only;
             state.list_cursor = 0;
@@ -1128,7 +1202,17 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
         ConfirmSwitch => {
             let editor = state.editor.as_mut().ok_or(Refusal::NoEditor)?;
             let index = editor.pending_switch.take().ok_or(Refusal::NoEditor)?;
+            if editor.stale {
+                return Err(Refusal::StaleDraft);
+            }
+            if editor.descriptor_mismatch {
+                return Err(Refusal::DescriptorMismatch);
+            }
+            if !state.instances.iter().any(|i| i.id == editor.instance && i.health.ready()) {
+                return Err(Refusal::Inert);
+            }
             if index < state.presets.len() {
+                editor.entry = None;
                 editor.draft = state.presets[index].values;
             }
             Ok(vec![])
@@ -1155,6 +1239,8 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
                 // Never overwrite the draft silently: mark it stale and let
                 // the musician decide.
                 editor.stale = true;
+                editor.pending_switch = None;
+                editor.print = None;
             }
             if let Some(parked) = state.parked.get_mut(&instance)
                 && parked.baseline_revision != revision
@@ -1164,6 +1250,13 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             Ok(vec![])
         }
         SetHealth { instance, health } => {
+            if !health.ready()
+                && let Some(editor) = &mut state.editor
+                && editor.instance == instance
+            {
+                editor.print = None;
+                editor.pending_switch = None;
+            }
             let record = state.instance_mut(instance).ok_or(Refusal::NoEditor)?;
             record.health = health;
             Ok(vec![])
@@ -1214,6 +1307,10 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
                 && editor.instance == instance
             {
                 editor.descriptor_mismatch = mismatch;
+                if mismatch {
+                    editor.pending_switch = None;
+                    editor.print = None;
+                }
             }
             if let Some(parked) = state.parked.get_mut(&instance) {
                 parked.descriptor_mismatch = mismatch;
@@ -1392,9 +1489,12 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
 /// the oldest-parked (arbitrary but explicit) victim is evicted with a
 /// notice. Bounded memory, honest eviction.
 fn park_current(state: &mut State) {
-    let Some(editor) = state.editor.take() else {
+    let Some(mut editor) = state.editor.take() else {
         return;
     };
+    // Resuming a draft must not restore an old print capability or prompt.
+    editor.print = None;
+    editor.pending_switch = None;
     if state.parked.len() >= PARKED_LIMIT
         && !state.parked.contains_key(&editor.instance)
         && let Some(victim) = state.parked.keys().next().copied()

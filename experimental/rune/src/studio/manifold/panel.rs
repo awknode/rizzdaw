@@ -54,7 +54,7 @@ pub fn view<S: Host + 'static>(s: &S, cx: &mut Cx<S>, t: Tokens, compact: bool) 
                             root = root.child(switch_guard::<S>(state, t));
                         }
                         let controls = controls_section::<S>(state, t, compact);
-                        let side = side_section::<S>(state, t, compact);
+                        let side = side_section::<S>(state, t, compact, s.development_fixture());
                         if compact {
                             root = root.child(controls).child(side);
                         } else {
@@ -213,6 +213,15 @@ fn switch_guard<S: Host + 'static>(state: &State, t: Tokens) -> El {
         .key("manifold-switch-guard")
         .role("alertdialog")
         .label("Discard unsaved changes?")
+        .on_mount(|_: &mut S, tx| tx.focus("manifold-btn-Keep editing", true))
+        .on_key_preview(|s: &mut S, ev, tx| {
+            if ev.key != Key::Escape {
+                return false;
+            }
+            dispatch(s, Action::DeclineSwitch);
+            tx.focus("manifold-preset-search", true);
+            true
+        })
         .center_y()
         .gap(S3)
         .padding(S3)
@@ -230,11 +239,17 @@ fn switch_guard<S: Host + 'static>(state: &State, t: Tokens) -> El {
         .child(spacer())
         .child(
             button::<S>(t, "Discard edits", true)
-                .on_press(|s: &mut S| dispatch(s, Action::ConfirmSwitch)),
+                .on_press(|s: &mut S, tx: &mut rune::Tx| {
+                    dispatch(s, Action::ConfirmSwitch);
+                    tx.focus("manifold-preset-search", true);
+                }),
         )
         .child(
             button::<S>(t, "Keep editing", true)
-                .on_press(|s: &mut S| dispatch(s, Action::DeclineSwitch)),
+                .on_press(|s: &mut S, tx: &mut rune::Tx| {
+                    dispatch(s, Action::DeclineSwitch);
+                    tx.focus("manifold-preset-search", true);
+                }),
         )
 }
 
@@ -367,6 +382,24 @@ fn control_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize, control
                 .color(t.secondary)
                 .key(format!("manifold-mod-{}", p.key))
                 .role("note"),
+        )
+    } else {
+        face
+    };
+    // Pressure describes the draft's capability, not the host's selected
+    // attack, a live reading, or a change to the seven-control binding.
+    let face = if p.key == "bowPressure" {
+        face.child(
+            text(if value == 0.0 {
+                "Pluck only — bowed notes silent at zero pressure"
+            } else {
+                "Hybrid — pluck and bow available"
+            })
+            .key("manifold-articulation")
+            .role("note")
+            .font(CAPTION)
+            .color(t.secondary)
+            .wrap(),
         )
     } else {
         face
@@ -536,6 +569,7 @@ fn entry_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize) -> El {
     let editor = state.editor.as_ref().expect("entry needs a session");
     let p = &PARAMS[slot];
     let entry = editor.entry.as_ref().expect("entry row needs an entry");
+    let instance = editor.instance;
     let error = entry.error.clone();
     let field = text_input(&editor.entry_edit, NUMBER)
         .key(format!("manifold-entry-{}", p.key))
@@ -568,12 +602,25 @@ fn entry_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize) -> El {
                 .expect("entry editor")
                 .entry_edit
         })
-        .on_submit(move |s: &mut S, _tx| {
-            dispatch(s, Action::CommitEntry);
+        .on_focus_lost(move |s: &mut S, _tx| {
+            // A retained blur for a replaced slider must not cancel another
+            // control's new entry. Only explicit submission changes the draft.
+            if s.manifold().editor.as_ref().is_some_and(|ed| {
+                ed.instance == instance && ed.cursor == slot && ed.entry.is_some()
+            }) {
+                dispatch(s, Action::CancelEntry);
+            }
         })
-        .on_input_key(move |s: &mut S, event, _tx| match event.key {
+        .on_submit(move |s: &mut S, tx| {
+            dispatch(s, Action::CommitEntry);
+            if s.manifold().editor.as_ref().is_some_and(|ed| ed.entry.is_none()) {
+                tx.focus_when_shown(format!("manifold-param-{}", p.key), true);
+            }
+        })
+        .on_input_key(move |s: &mut S, event, tx| match event.key {
             Key::Escape => {
                 dispatch(s, Action::CancelEntry);
+                tx.focus_when_shown(format!("manifold-param-{}", p.key), true);
                 true
             }
             _ => false,
@@ -618,6 +665,11 @@ fn commit_row<S: Host + 'static>(state: &State, t: Tokens) -> El {
     let stale = editor.stale;
     let can_undo = !editor.undo.is_empty() && !stale;
     let can_redo = !editor.redo.is_empty() && !stale;
+    let print = if state.pending_instance_switch.is_some() {
+        Err("Resolve the instrument switch first")
+    } else {
+        instance.ok_or("No instrument selected").and_then(|i| editor.print_status(i).map(|()| i))
+    };
     row()
         .key("manifold-commit")
         .center_y()
@@ -640,6 +692,17 @@ fn commit_row<S: Host + 'static>(state: &State, t: Tokens) -> El {
                 b
             }
         })
+        .child(match print {
+            Ok(record) => {
+                let instance = record.id;
+                let revision = record.revision;
+                button::<S>(t, "Print", true)
+                    .help("Print the applied instrument to audio")
+                    .on_press(move |s: &mut S| dispatch(s, Action::RequestPrint { instance, revision }))
+            }
+            Err(reason) => button::<S>(t, "Print", false)
+                .help(format!("Print unavailable: {reason}")),
+        })
         .child(spacer())
         .child({
             let b = button::<S>(t, "Undo", can_undo);
@@ -659,7 +722,7 @@ fn commit_row<S: Host + 'static>(state: &State, t: Tokens) -> El {
         })
 }
 
-fn side_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool) -> El {
+fn side_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool, fixture: bool) -> El {
     let editor = state.editor.as_ref().expect("side needs a session");
     let instance = state.instance(editor.instance);
     let dirty = instance.map(|i| editor.dirty(i)).unwrap_or(false);
@@ -667,7 +730,7 @@ fn side_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool) -> E
     let mut list = col()
         .key("manifold-presets")
         .role("listbox")
-        .label("Presets — development fixture content")
+        .label(if fixture { "Presets — development fixture content" } else { "Presets" })
         .gap(S1)
         .child(
             text("Presets")
@@ -739,7 +802,16 @@ fn side_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool) -> E
             .help("Restrict the list to starred presets")
             .on_press(|s: &mut S| dispatch(s, Action::ToggleFavoritesOnly))
     };
-    list = list.child(row().center_y().gap(S1).child(search).child(fav_toggle));
+    let mut filters = row().center_y().gap(S1).child(search);
+    if !state.preset_search.text.is_empty() {
+        filters = filters.child(button::<S>(t, "Clear", true)
+            .label("Clear preset search")
+            .on_press(|s: &mut S, tx: &mut rune::Tx| {
+                dispatch(s, Action::ClearSearch);
+                tx.focus("manifold-preset-search", true);
+            }));
+    }
+    list = list.child(filters.child(fav_toggle));
 
     if visible.is_empty() {
         list = list.child(
@@ -929,7 +1001,7 @@ fn waveform_section<S: Host + 'static>(s: &S, state: &State, t: Tokens) -> El {
     col()
         .key("manifold-waveform")
         .role("group")
-        .label("Waveform region navigation — development fixture data")
+        .label(if s.development_fixture() { "Waveform region navigation — development fixture data" } else { "Waveform region navigation" })
         .gap(S1)
         .child(
             // U-D: the fixture label is honest in both directions — it shows
