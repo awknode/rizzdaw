@@ -1688,6 +1688,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "manifold-pack-compose"
+version = "0.2.38"
+source = "git+https://github.com/ShamanicArts/manifold.git?rev=cc42fb663b94811eea403b369a63cc8c53659d03#cc42fb663b94811eea403b369a63cc8c53659d03"
+dependencies = [
+ "manifold-node",
+]
+
+[[package]]
 name = "manifold-pack-synth"
 version = "0.2.38"
 source = "git+https://github.com/ShamanicArts/manifold.git?rev=cc42fb663b94811eea403b369a63cc8c53659d03#cc42fb663b94811eea403b369a63cc8c53659d03"
@@ -2936,6 +2944,7 @@ dependencies = [
  "cpal",
  "directories",
  "hound",
+ "manifold-pack-compose",
  "midir",
  "midly",
  "png",
