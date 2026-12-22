@@ -14,7 +14,7 @@
 #[path = "../studio/manifold/mod.rs"]
 mod manifold;
 
-use manifold::{Action, Host, Intent, State, addflow, dispatch, panel};
+use manifold::{Action, Host, Intent, State, addflow, dispatch, panel, replace};
 use rizzdaw_rune::design::{CAPTION, Direction, LABEL, Tokens};
 use rune::tok::space::{S2, S3, S6};
 use rune::{Cx, El, col, row, text};
@@ -85,6 +85,7 @@ fn view(s: &Preview, cx: &mut Cx<Preview>) -> El {
     );
     root = root.child(panel::view(s, cx, t, compact));
     root = root.child(addflow::view(s, cx, t));
+    root = root.child(replace::view(s, cx, t));
     if !s.log.is_empty() {
         let mut log = col().gap(S2 / 2.0).child(
             text("Emitted intents")
