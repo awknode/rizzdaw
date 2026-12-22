@@ -93,7 +93,10 @@ fn view(s: &Preview, cx: &mut Cx<Preview>) -> El {
             open_add_button(t),
         ),
     );
-    root = root.child(panel::view(s, cx, t, compact));
+    // U08: the panel is composed with flexible height inside the bounded
+    // window, exactly as the host wrapper must bind it — its internal scroll
+    // viewport activates whenever content exceeds the available body.
+    root = root.child(panel::view(s, cx, t, compact).grow(1.0));
     root = root.child(addflow::view(s, cx, t));
     root = root.child(replace::view(s, cx, t));
     if !s.log.is_empty() {

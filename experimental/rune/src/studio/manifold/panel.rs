@@ -6,7 +6,7 @@
 //! presentation of module state.
 
 use rune::tok::space::{S1, S2, S3, S6};
-use rune::{Color, Cx, El, Key, Phase, Shape, canvas, col, el, row, spacer, text, text_input};
+use rune::{Color, Cx, El, Key, Phase, ScrollSpec, Shape, canvas, col, el, row, spacer, text, text_input};
 use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, SECTION, Tokens};
 
 use super::descriptor::{self, ControlDescriptor, PARAMS, RowKind};
@@ -19,7 +19,16 @@ use super::{Host, dispatch};
 pub fn view<S: Host + 'static>(s: &S, cx: &mut Cx<S>, t: Tokens, compact: bool) -> El {
     let _ = cx;
     let state = s.manifold();
-    let mut root = col().key("manifold-panel").gap(S3).padding(S6);
+    // U08 viewport rule: the panel is a vertical scroll viewport over its
+    // whole content. The host wrapper may bind it to any height; nothing
+    // inside the module clips interactively — overflow scrolls, and
+    // keyboard focus reveals clipped controls through the viewport's native
+    // focus scroll-into-view.
+    let mut root = col()
+        .key("manifold-panel")
+        .gap(S3)
+        .padding(S6)
+        .scroll(ScrollSpec::default());
     root = root.child(header::<S>(s, state, t));
     if let Some(notice) = &state.notice {
         root = root.child(
