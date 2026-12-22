@@ -328,7 +328,7 @@ fn bowed_presets_are_distinct_and_sustain_real_bow_input() {
             "{name}: tail {tail}, target {target}, off {off_target}"
         );
         assert!(
-            !rendered.iter().any(|prior: &Vec<f32>| *prior == left),
+            !rendered.contains(&left),
             "{name} renders identically to another bowed preset"
         );
         rendered.push(left);
