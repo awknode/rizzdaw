@@ -18,6 +18,9 @@ use rune::{Cx, El, SharedWindowSpec, Tx};
 #[path = "float/group.rs"]
 mod group;
 #[cfg(feature = "workspace-experimental")]
+#[path = "float/transfer.rs"]
+mod transfer;
+#[cfg(feature = "workspace-experimental")]
 pub(crate) use group::{GroupState, detached_page, project_replaced};
 
 // Studio overrides Rune's default "main" key with App::window_key in bin/studio.rs.
@@ -149,6 +152,10 @@ pub fn record_placement(s: &mut Studio, placement: rune::WindowPlacement, tx: &m
     if tx.window_key() == Some(PRIMARY_KEY) {
         super::fit::on_placement(s, &placement, tx);
     }
+    #[cfg(feature = "workspace-experimental")]
+    if let Some(panel) = Panel::from_window_key(tx.window_key()) {
+        s.float_group.grip.placement(panel, placement);
+    }
     store_placement(&mut s.layout, tx.window_key(), encode_placement(placement));
     false
 }
@@ -277,7 +284,14 @@ fn browser_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 fn frame(s: &Studio, w: f32, h: f32, panel: Panel, content: El) -> El {
     const STRIP: f32 = 32.0;
     let p = Palette::new(s.style, w, h, 1.);
-    rune::col()
+    let hint = p.label("floating — close or dock to reattach", 11., 500., p.dim);
+    #[cfg(feature = "workspace-experimental")]
+    let hint = if panel == Panel::Devices {
+        group::grip::controls(s, &p).unwrap_or(hint)
+    } else {
+        hint
+    };
+    let root = rune::col()
         .key(format!("{}-window", panel.key()))
         .size(w, h)
         .fill(p.bg)
@@ -292,7 +306,7 @@ fn frame(s: &Studio, w: f32, h: f32, panel: Panel, content: El) -> El {
                 .px(10.0)
                 .center()
                 .fill(p.panel)
-                .child(p.label("floating — close or dock to reattach", 11., 500., p.dim))
+                .child(hint)
                 .child(rune::spacer())
                 .child(
                     tooltip(
@@ -306,7 +320,10 @@ fn frame(s: &Studio, w: f32, h: f32, panel: Panel, content: El) -> El {
                     .label("Re-dock this panel into the main window"),
                 ),
         )
-        .child(content)
+        .child(content);
+    #[cfg(feature = "workspace-experimental")]
+    let root = group::grip::observe(root, panel);
+    root
 }
 
 fn mixer_poll(s: &mut Studio, _dt: f64, tx: &mut Tx) -> bool {
@@ -429,6 +446,8 @@ fn open_host(s: &mut Studio, panel: Panel, tx: &mut Tx, inactive: bool) {
         spec = spec.open_inactive();
     }
     let handle = tx.open_shared_window(spec);
+    #[cfg(feature = "workspace-experimental")]
+    s.float_group.grip.open(panel, handle.key());
     s.float_handles.insert(panel.key(), handle);
 }
 

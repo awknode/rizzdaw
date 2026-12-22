@@ -5,12 +5,15 @@ use super::{Cx, El, Palette, Panel, SharedWindowSpec, Studio, Tx, fx, mix};
 use rune::{Phase, ScrollSpec, el, row};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "grip.rs"]
+pub(super) mod grip;
 #[path = "split.rs"]
 mod split;
 use split::{Geometry, Split};
 
 #[derive(Default)]
 pub(crate) struct GroupState {
+    pub(super) grip: grip::State,
     split: Option<Split>,
     revision: u64,
     pending_ratio: Option<u16>,
@@ -47,6 +50,7 @@ impl GroupState {
     }
 
     pub(super) fn request_close(&mut self, panel: Panel) {
+        self.grip.close(panel);
         self.closing.insert(panel.key());
     }
 }
@@ -56,6 +60,7 @@ impl GroupState {
 /// focus and input closures (including old DeviceIds and drag baselines).
 /// Reopening even the same project must start with a fresh input tree.
 pub(crate) fn project_replaced(s: &mut Studio, tx: &mut Tx) {
+    s.float_group.grip = grip::State::default();
     if let Some(split) = &mut s.float_group.split {
         split.cancel();
     }
@@ -156,6 +161,14 @@ pub(super) fn configure(
                 return true;
             }
             if event.key == rune::Key::Escape
+                && owns(s, Panel::Devices, tx.window_key())
+                && s.float_group.grip.cancel()
+            {
+                tx.cancel_pointer();
+                tx.instant();
+                return true;
+            }
+            if event.key == rune::Key::Escape
                 && Panel::from_window_key(tx.window_key()) == Some(Panel::Mixer)
                 && let Some(split) = &mut s.float_group.split
                 && split.previewing()
@@ -171,8 +184,18 @@ pub(super) fn configure(
                 || crate::forge::keybed::physical_up(s, event, tx)
                 || crate::typing::up(s, event, tx)
         })
+        .on_visibility(|s, visible, tx| {
+            if current(s, tx.window_key())
+                && let Some(panel) = Panel::from_window_key(tx.window_key())
+            {
+                s.float_group.grip.visible(panel, visible);
+            }
+        })
         .on_focus(|s, focused, tx| {
             if current(s, tx.window_key()) {
+                if !focused && owns(s, Panel::Devices, tx.window_key()) {
+                    s.float_group.grip.cancel();
+                }
                 if !focused
                     && Panel::from_window_key(tx.window_key()) == Some(Panel::Mixer)
                     && let Some(split) = &mut s.float_group.split
@@ -199,6 +222,7 @@ pub(super) fn redock_devices(s: &mut Studio) {
 }
 
 fn retire(s: &mut Studio, panel: Panel) {
+    s.float_group.grip.close(panel);
     s.float_handles.remove(panel.key());
     s.float_group.closing.remove(panel.key());
     match panel {
@@ -294,19 +318,26 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let height = (h - strip).max(1.);
     let revision = s.float_group.revision;
     let joined = s.float_group.joined();
+    let hovering = s.float_group.grip.hovering;
     let mut bar = row()
         .key("float-strip")
         .size(w, strip)
         .px(8.)
         .gap(6.)
         .center()
-        .fill(p.panel);
+        .fill(if hovering { p.accent } else { p.panel });
     if !joined || w >= 850. * p.scale {
         bar = bar.child(p.label(
-            if joined { "Mixer + Devices" } else { "Mixer" },
+            if hovering {
+                "Release to add Devices beside Mixer"
+            } else if joined {
+                "Mixer + Devices"
+            } else {
+                "Mixer"
+            },
             12.,
             650.,
-            p.ink,
+            if hovering { p.bg } else { p.ink },
         ));
     }
     bar = bar.child(rune::spacer());
@@ -377,12 +408,14 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             }
         }),
     );
-    el().key("float-mixer-window")
+    let root = el()
+        .key("float-mixer-window")
         .size(w, h)
         .fill(p.bg)
         .hover_motion_within(crate::art::hover_enter(), crate::art::hover_exit())
         .child(body.absolute(0., strip))
-        .child(bar.absolute(0., 0.))
+        .child(bar.absolute(0., 0.));
+    grip::observe(root, Panel::Mixer)
 }
 
 fn split_controls(mut bar: El, p: &Palette, g: Geometry, revision: u64) -> El {
@@ -461,6 +494,11 @@ fn split_view(s: &Studio, p: &Palette, g: Geometry, revision: u64) -> El {
     let minimum = f64::from(g.min_ratio()) * 100.;
     let divider = el()
         .key("float-divider")
+        .on_mount(move |s: &mut Studio, tx| {
+            if valid(s, tx, revision) && s.float_group.grip.focus_revision.take() == Some(revision) {
+                tx.focus("float-divider", true);
+            }
+        })
         .role("slider")
         .label(format!("{panel} {dimension} in percent"))
         .range_value((f64::from(ratio) * 100.).clamp(minimum, 100. - minimum), minimum, 100. - minimum)
@@ -542,7 +580,7 @@ mod tests {
             .join("../../examples/afterglow/Afterglow.rizz.json")
     }
 
-    fn studio() -> anyhow::Result<Runtime<Studio>> {
+    pub(super) fn studio() -> anyhow::Result<Runtime<Studio>> {
         let state = Studio::new(crate::Score::load(&fixture(), true)?);
         let size = (1280., 720.);
         let mut rt = rune::AppSpec::without_init("Studio", size, crate::view)
@@ -552,7 +590,7 @@ mod tests {
         Ok(rt)
     }
 
-    fn detach(rt: &mut Runtime<Studio>, panel: Panel) -> String {
+    pub(super) fn detach(rt: &mut Runtime<Studio>, panel: Panel) -> String {
         rt.update(|s, tx| float(s, panel, tx));
         rt.frame(0.016);
         rt.state.float_handles[panel.key()].key().to_owned()

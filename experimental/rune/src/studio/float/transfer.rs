@@ -285,6 +285,16 @@ impl Transfer {
         {
             return Outcome::Ignored;
         }
+        // A visible client with no desktop origin may cover the proposed
+        // destination. Only Rune-routed local points are unambiguous then.
+        if self
+            .hosts
+            .iter()
+            .flatten()
+            .any(|host| host.client.is_some_and(|client| client.desktop.is_none()))
+        {
+            return self.route(token, revision, None, release);
+        }
         let mut hits = self.hosts.iter().flatten().filter_map(|h| {
             Some(Local {
                 window: h.window,
@@ -364,6 +374,10 @@ impl Transfer {
 
     /// Alternative transport: Rune's receiving payload handler supplies
     /// window coordinates even when the host cannot sample desktop pixels.
+    #[allow(
+        dead_code,
+        reason = "typed payload hosts can opt in; the Devices grip uses native capture"
+    )]
     pub fn payload(
         &mut self,
         receiver: Window,
@@ -552,6 +566,10 @@ mod tests {
             Outcome::Ignored
         );
         let c = t.begin(main, 12, 4).unwrap();
+        assert_eq!(
+            t.desktop(main, c.token, 4, (80, 90), false),
+            Outcome::Preview(c, None)
+        );
         let hit = Local {
             window: peer,
             point: [30., 42.],
