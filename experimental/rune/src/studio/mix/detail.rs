@@ -1,4 +1,4 @@
-//! UIW24 stereo header. Read the already published drain (peak maxima and
+//! UIW33 stereo header. Read the already published drain (peak maxima and
 //! last engine RMS), never the strips' decaying, floor-limited moving bars.
 use super::*;
 use crate::workspace_ui::meter_detail::{
@@ -6,6 +6,10 @@ use crate::workspace_ui::meter_detail::{
     MeterStatus, SideMeters, db_text, dispatch_meter_detail,
 };
 use rizz_core::engine_api::MeterTarget;
+
+#[cfg(test)]
+#[path = "detail/tests.rs"]
+mod tests;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -103,7 +107,7 @@ impl Snapshot {
             // Meter::hold_db cannot distinguish silence from sub-floor audio.
             hold_db: held.map(|h| h[i]).filter(|v| *v > -60.),
         };
-        let key = strip.key_part().to_string();
+        let key = strip.key_part();
         Self {
             model: MeterDetailModel {
                 channel: key.clone(),
@@ -194,7 +198,11 @@ pub(super) fn view(s: &Studio, strip: MixerStrip, width: f32, t: Tokens) -> El {
     let mut panel = el()
         .key("mix-detail")
         .role("group")
-        .label(format!("{name} stereo measurements"))
+        .label(if snapshot.model.muted {
+            format!("{name} stereo measurements · muted, output intentionally silent")
+        } else {
+            format!("{name} stereo measurements")
+        })
         .size(width, 32.)
         .child(
             text(name)
@@ -212,6 +220,7 @@ pub(super) fn view(s: &Studio, strip: MixerStrip, width: f32, t: Tokens) -> El {
             } else {
                 "METER · dBFS"
             })
+            .key("mix-detail-status")
             .font(MICRO)
             .color(t.secondary)
             .absolute(0., 18.),
@@ -270,23 +279,33 @@ pub(super) fn view(s: &Studio, strip: MixerStrip, width: f32, t: Tokens) -> El {
         if snapshot.held {
             let session = s.session_id;
             let revision = s.song.ctl.document_revision();
+            // Rune resolves a held press by path on release. A new strip at
+            // the same coordinates must not inherit it. Keep the path stable
+            // across ordinary meter drains so reset uses the latest baseline.
+            let owner = format!(
+                "mix-detail-owner-{session}-{revision}-{}",
+                snapshot.model.key
+            );
+            let reset_button = route_text_button(
+                "mix-detail-reset".into(),
+                format!("Reset {name} stereo peak hold"),
+                "Reset hold",
+                false,
+                [78., 22.],
+                "Restart the peak hold and clip latch at the current measurement.".into(),
+                t,
+            )
+            .focusable(false)
+            .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                if session == s.session_id && revision == s.song.ctl.document_revision() {
+                    reset(s, strip, tx);
+                }
+            });
             panel = panel.child(
-                route_text_button(
-                    "mix-detail-reset".into(),
-                    format!("Reset {name} stereo peak hold"),
-                    "Reset hold",
-                    false,
-                    [78., 22.],
-                    "Restart the peak hold and clip latch at the current measurement.".into(),
-                    t,
-                )
-                .focusable(false)
-                .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                    if session == s.session_id && revision == s.song.ctl.document_revision() {
-                        reset(s, strip, tx);
-                    }
-                })
-                .absolute(x + 446., 5.),
+                el().key(owner)
+                    .size(78., 22.)
+                    .absolute(x + 446., 5.)
+                    .child(reset_button),
             );
         }
     }
