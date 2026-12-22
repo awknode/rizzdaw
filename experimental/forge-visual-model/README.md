@@ -1975,3 +1975,48 @@ fallback render are also bit-exact sample data (`1d22422c48bd9d1b9ad8e4512cfc35b
 although the prior file is longer and therefore has a different whole-file hash.
 Exact commands, exits, hashes, numeric ranges and limitations are in
 `song-sketch/fw131-140-evidence.json`.
+
+## FW141–156 original full production recipe chain
+
+`cargo run --locked --release --example fw141_156_original_production` validates
+the consumable recipe chain/evidence for the original 32-bar production
+“Northbound Static”. The musician walkthrough and exact regeneration commands are
+in `song-sketch/FW141-156-PRODUCTION.md`; row-level hashes, exits, measurements,
+blocker text and limitations are in `song-sketch/fw141-156-evidence.json`.
+
+The chain starts from a genuinely blank combined-CLI project and creates four
+32-bar editable direct live Forge tracks: Bass, Drums, Pad and Lead. Foundation
+creation is split into rhythm/harmony recipes because each 32-bar live track
+also receives a large silent compatibility WAV and the recipe audio budget is
+64 MiB. The strict arrangement then writes 945 editable notes across intro,
+pickup, verse, chorus, breakdown, varied reprisal, percussion fills/transitions
+and resolved outro. FW148 replaces complete patterns with deterministic
+velocity/articulation/microtiming updates: 493 starts move, 618 velocities
+change and 245 durations change while total notes remain945.
+
+FW149 adds 11 expressive matrix routes using only supported destinations;
+signed depth is represented through normalized `matrix.N.depth` as `(2*x)-1`.
+The static fallback sets all matrix depths to0.5/signed0. FW150 writes 22
+automation points across supported physical targets only. FW151 adds Verb/Echo
+returns, sends, pan/levels and master level. FW152 packages four independently
+executable reusable instrument recipes and a 92 BPM downtempo second-genre
+variation.
+
+On exact combined implementation `85350a055f6bb21b67cb763c560c58f6fd3ee273`,
+all production/branch apply commands exited0 and all render commands exited0.
+The master wet render has SHA-256
+`7632c27a108be32b0024db840ace9a1b57b29e62f3fd352b4fe2c7a8d8d354e8`,
+2,972,903 frames, peak0.10208085179328918 and RMS0.015552042932319746. Dry,
+static, sparse and downtempo candidates are separately hashed in evidence. A
+second independent rebuild of the seven-stage chain matched reopened notes,
+clips, patches/routes, automation, levels/pan, sends/returns/effects and master
+volume after canonicalizing random IDs/paths, and its render was bit-exact.
+
+The executable blocker cases are intentionally small: pattern bars cannot be
+extended after creation; direct Forge clips cannot be copied/section-edited and
+no catalog action creates additional live-MIDI clips; matrix depth is not an
+automation destination; tempo is constant rather than automatable. The working
+fallback is one long 32-bar pattern per instrument, which this production uses.
+No Studio/Rune ingestion, hosted VST3 playback, realtime CPU benchmark or
+acoustic listening claim is made. WAV/project artifacts remain local and are
+not committed.

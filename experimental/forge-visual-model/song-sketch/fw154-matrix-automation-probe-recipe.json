@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.5
+        },
+        {
+          "tick": 3840,
+          "value": 0.8
+        }
+      ]
+    }
+  ]
+}

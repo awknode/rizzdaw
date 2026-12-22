@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "clip",
+      "track": "Lead",
+      "clip": "Lead",
+      "copy": "Lead B",
+      "start": 30720
+    }
+  ]
+}

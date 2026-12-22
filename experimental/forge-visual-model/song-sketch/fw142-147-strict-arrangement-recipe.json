@@ -1,0 +1,5703 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Bass",
+      "clip": "Bass",
+      "notes": [
+        {
+          "start": 7680,
+          "duration": 420,
+          "key": 33,
+          "velocity": 92
+        },
+        {
+          "start": 8160,
+          "duration": 180,
+          "key": 45,
+          "velocity": 72
+        },
+        {
+          "start": 8400,
+          "duration": 180,
+          "key": 40,
+          "velocity": 78
+        },
+        {
+          "start": 9120,
+          "duration": 420,
+          "key": 33,
+          "velocity": 90
+        },
+        {
+          "start": 10080,
+          "duration": 180,
+          "key": 45,
+          "velocity": 74
+        },
+        {
+          "start": 10560,
+          "duration": 180,
+          "key": 38,
+          "velocity": 80
+        },
+        {
+          "start": 11040,
+          "duration": 330,
+          "key": 33,
+          "velocity": 86
+        },
+        {
+          "start": 11520,
+          "duration": 420,
+          "key": 29,
+          "velocity": 92
+        },
+        {
+          "start": 12000,
+          "duration": 180,
+          "key": 41,
+          "velocity": 72
+        },
+        {
+          "start": 12240,
+          "duration": 180,
+          "key": 36,
+          "velocity": 78
+        },
+        {
+          "start": 12960,
+          "duration": 420,
+          "key": 29,
+          "velocity": 90
+        },
+        {
+          "start": 13920,
+          "duration": 180,
+          "key": 41,
+          "velocity": 74
+        },
+        {
+          "start": 14400,
+          "duration": 180,
+          "key": 34,
+          "velocity": 80
+        },
+        {
+          "start": 14880,
+          "duration": 330,
+          "key": 29,
+          "velocity": 86
+        },
+        {
+          "start": 15360,
+          "duration": 420,
+          "key": 36,
+          "velocity": 92
+        },
+        {
+          "start": 15840,
+          "duration": 180,
+          "key": 48,
+          "velocity": 72
+        },
+        {
+          "start": 16080,
+          "duration": 180,
+          "key": 43,
+          "velocity": 78
+        },
+        {
+          "start": 16800,
+          "duration": 420,
+          "key": 36,
+          "velocity": 90
+        },
+        {
+          "start": 17760,
+          "duration": 180,
+          "key": 48,
+          "velocity": 74
+        },
+        {
+          "start": 18240,
+          "duration": 180,
+          "key": 41,
+          "velocity": 80
+        },
+        {
+          "start": 18720,
+          "duration": 330,
+          "key": 36,
+          "velocity": 86
+        },
+        {
+          "start": 19200,
+          "duration": 420,
+          "key": 31,
+          "velocity": 92
+        },
+        {
+          "start": 19680,
+          "duration": 180,
+          "key": 43,
+          "velocity": 72
+        },
+        {
+          "start": 19920,
+          "duration": 180,
+          "key": 38,
+          "velocity": 78
+        },
+        {
+          "start": 20640,
+          "duration": 420,
+          "key": 31,
+          "velocity": 90
+        },
+        {
+          "start": 21600,
+          "duration": 180,
+          "key": 43,
+          "velocity": 74
+        },
+        {
+          "start": 22080,
+          "duration": 180,
+          "key": 36,
+          "velocity": 80
+        },
+        {
+          "start": 22560,
+          "duration": 330,
+          "key": 31,
+          "velocity": 86
+        },
+        {
+          "start": 23040,
+          "duration": 420,
+          "key": 33,
+          "velocity": 92
+        },
+        {
+          "start": 23520,
+          "duration": 180,
+          "key": 45,
+          "velocity": 72
+        },
+        {
+          "start": 23760,
+          "duration": 180,
+          "key": 40,
+          "velocity": 78
+        },
+        {
+          "start": 24480,
+          "duration": 420,
+          "key": 33,
+          "velocity": 90
+        },
+        {
+          "start": 25440,
+          "duration": 180,
+          "key": 45,
+          "velocity": 74
+        },
+        {
+          "start": 25920,
+          "duration": 180,
+          "key": 38,
+          "velocity": 80
+        },
+        {
+          "start": 26400,
+          "duration": 330,
+          "key": 33,
+          "velocity": 86
+        },
+        {
+          "start": 26880,
+          "duration": 420,
+          "key": 31,
+          "velocity": 92
+        },
+        {
+          "start": 27360,
+          "duration": 180,
+          "key": 43,
+          "velocity": 72
+        },
+        {
+          "start": 27600,
+          "duration": 180,
+          "key": 38,
+          "velocity": 78
+        },
+        {
+          "start": 28320,
+          "duration": 420,
+          "key": 31,
+          "velocity": 90
+        },
+        {
+          "start": 29280,
+          "duration": 180,
+          "key": 43,
+          "velocity": 74
+        },
+        {
+          "start": 29760,
+          "duration": 180,
+          "key": 36,
+          "velocity": 80
+        },
+        {
+          "start": 30240,
+          "duration": 330,
+          "key": 31,
+          "velocity": 86
+        },
+        {
+          "start": 30720,
+          "duration": 330,
+          "key": 29,
+          "velocity": 88
+        },
+        {
+          "start": 31200,
+          "duration": 190,
+          "key": 41,
+          "velocity": 92
+        },
+        {
+          "start": 31680,
+          "duration": 190,
+          "key": 29,
+          "velocity": 96
+        },
+        {
+          "start": 32160,
+          "duration": 190,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 32640,
+          "duration": 330,
+          "key": 29,
+          "velocity": 88
+        },
+        {
+          "start": 33120,
+          "duration": 190,
+          "key": 41,
+          "velocity": 92
+        },
+        {
+          "start": 33600,
+          "duration": 190,
+          "key": 39,
+          "velocity": 96
+        },
+        {
+          "start": 34080,
+          "duration": 190,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 34560,
+          "duration": 330,
+          "key": 31,
+          "velocity": 88
+        },
+        {
+          "start": 35040,
+          "duration": 190,
+          "key": 43,
+          "velocity": 92
+        },
+        {
+          "start": 35520,
+          "duration": 190,
+          "key": 31,
+          "velocity": 96
+        },
+        {
+          "start": 36000,
+          "duration": 190,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 36480,
+          "duration": 330,
+          "key": 31,
+          "velocity": 88
+        },
+        {
+          "start": 36960,
+          "duration": 190,
+          "key": 43,
+          "velocity": 92
+        },
+        {
+          "start": 37440,
+          "duration": 190,
+          "key": 41,
+          "velocity": 96
+        },
+        {
+          "start": 37920,
+          "duration": 190,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 38400,
+          "duration": 330,
+          "key": 28,
+          "velocity": 88
+        },
+        {
+          "start": 38880,
+          "duration": 190,
+          "key": 40,
+          "velocity": 92
+        },
+        {
+          "start": 39360,
+          "duration": 190,
+          "key": 28,
+          "velocity": 96
+        },
+        {
+          "start": 39840,
+          "duration": 190,
+          "key": 35,
+          "velocity": 100
+        },
+        {
+          "start": 40320,
+          "duration": 330,
+          "key": 28,
+          "velocity": 88
+        },
+        {
+          "start": 40800,
+          "duration": 190,
+          "key": 40,
+          "velocity": 92
+        },
+        {
+          "start": 41280,
+          "duration": 190,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 41760,
+          "duration": 190,
+          "key": 35,
+          "velocity": 100
+        },
+        {
+          "start": 42240,
+          "duration": 330,
+          "key": 33,
+          "velocity": 88
+        },
+        {
+          "start": 42720,
+          "duration": 190,
+          "key": 45,
+          "velocity": 92
+        },
+        {
+          "start": 43200,
+          "duration": 190,
+          "key": 33,
+          "velocity": 96
+        },
+        {
+          "start": 43680,
+          "duration": 190,
+          "key": 40,
+          "velocity": 100
+        },
+        {
+          "start": 44160,
+          "duration": 330,
+          "key": 33,
+          "velocity": 88
+        },
+        {
+          "start": 44640,
+          "duration": 190,
+          "key": 45,
+          "velocity": 92
+        },
+        {
+          "start": 45120,
+          "duration": 190,
+          "key": 43,
+          "velocity": 96
+        },
+        {
+          "start": 45600,
+          "duration": 190,
+          "key": 40,
+          "velocity": 100
+        },
+        {
+          "start": 46080,
+          "duration": 330,
+          "key": 29,
+          "velocity": 88
+        },
+        {
+          "start": 46560,
+          "duration": 190,
+          "key": 41,
+          "velocity": 92
+        },
+        {
+          "start": 47040,
+          "duration": 190,
+          "key": 29,
+          "velocity": 96
+        },
+        {
+          "start": 47520,
+          "duration": 190,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 48000,
+          "duration": 330,
+          "key": 29,
+          "velocity": 88
+        },
+        {
+          "start": 48480,
+          "duration": 190,
+          "key": 41,
+          "velocity": 92
+        },
+        {
+          "start": 48960,
+          "duration": 190,
+          "key": 39,
+          "velocity": 96
+        },
+        {
+          "start": 49440,
+          "duration": 190,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 49920,
+          "duration": 330,
+          "key": 31,
+          "velocity": 88
+        },
+        {
+          "start": 50400,
+          "duration": 190,
+          "key": 43,
+          "velocity": 92
+        },
+        {
+          "start": 50880,
+          "duration": 190,
+          "key": 31,
+          "velocity": 96
+        },
+        {
+          "start": 51360,
+          "duration": 190,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 51840,
+          "duration": 330,
+          "key": 31,
+          "velocity": 88
+        },
+        {
+          "start": 52320,
+          "duration": 190,
+          "key": 43,
+          "velocity": 92
+        },
+        {
+          "start": 52800,
+          "duration": 190,
+          "key": 41,
+          "velocity": 96
+        },
+        {
+          "start": 53280,
+          "duration": 190,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 53760,
+          "duration": 330,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 54240,
+          "duration": 190,
+          "key": 48,
+          "velocity": 92
+        },
+        {
+          "start": 54720,
+          "duration": 190,
+          "key": 36,
+          "velocity": 96
+        },
+        {
+          "start": 55200,
+          "duration": 190,
+          "key": 43,
+          "velocity": 100
+        },
+        {
+          "start": 55680,
+          "duration": 330,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 56160,
+          "duration": 190,
+          "key": 48,
+          "velocity": 92
+        },
+        {
+          "start": 56640,
+          "duration": 190,
+          "key": 46,
+          "velocity": 96
+        },
+        {
+          "start": 57120,
+          "duration": 190,
+          "key": 43,
+          "velocity": 100
+        },
+        {
+          "start": 57600,
+          "duration": 330,
+          "key": 33,
+          "velocity": 88
+        },
+        {
+          "start": 58080,
+          "duration": 190,
+          "key": 45,
+          "velocity": 92
+        },
+        {
+          "start": 58560,
+          "duration": 190,
+          "key": 33,
+          "velocity": 96
+        },
+        {
+          "start": 59040,
+          "duration": 190,
+          "key": 40,
+          "velocity": 100
+        },
+        {
+          "start": 59520,
+          "duration": 330,
+          "key": 33,
+          "velocity": 88
+        },
+        {
+          "start": 60000,
+          "duration": 190,
+          "key": 45,
+          "velocity": 92
+        },
+        {
+          "start": 60480,
+          "duration": 190,
+          "key": 43,
+          "velocity": 96
+        },
+        {
+          "start": 60960,
+          "duration": 190,
+          "key": 40,
+          "velocity": 100
+        },
+        {
+          "start": 61440,
+          "duration": 1320,
+          "key": 33,
+          "velocity": 78
+        },
+        {
+          "start": 65280,
+          "duration": 1320,
+          "key": 29,
+          "velocity": 78
+        },
+        {
+          "start": 67680,
+          "duration": 420,
+          "key": 41,
+          "velocity": 64
+        },
+        {
+          "start": 69120,
+          "duration": 1320,
+          "key": 33,
+          "velocity": 78
+        },
+        {
+          "start": 72960,
+          "duration": 1320,
+          "key": 31,
+          "velocity": 78
+        },
+        {
+          "start": 75360,
+          "duration": 420,
+          "key": 43,
+          "velocity": 64
+        },
+        {
+          "start": 76800,
+          "duration": 330,
+          "key": 29,
+          "velocity": 88
+        },
+        {
+          "start": 77280,
+          "duration": 190,
+          "key": 41,
+          "velocity": 92
+        },
+        {
+          "start": 77760,
+          "duration": 190,
+          "key": 29,
+          "velocity": 96
+        },
+        {
+          "start": 78240,
+          "duration": 190,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 78720,
+          "duration": 330,
+          "key": 29,
+          "velocity": 88
+        },
+        {
+          "start": 79200,
+          "duration": 190,
+          "key": 41,
+          "velocity": 92
+        },
+        {
+          "start": 79680,
+          "duration": 190,
+          "key": 39,
+          "velocity": 96
+        },
+        {
+          "start": 80160,
+          "duration": 190,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 80640,
+          "duration": 330,
+          "key": 31,
+          "velocity": 88
+        },
+        {
+          "start": 81120,
+          "duration": 190,
+          "key": 43,
+          "velocity": 92
+        },
+        {
+          "start": 81600,
+          "duration": 190,
+          "key": 31,
+          "velocity": 96
+        },
+        {
+          "start": 82080,
+          "duration": 190,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 82560,
+          "duration": 330,
+          "key": 31,
+          "velocity": 88
+        },
+        {
+          "start": 83040,
+          "duration": 190,
+          "key": 43,
+          "velocity": 92
+        },
+        {
+          "start": 83520,
+          "duration": 190,
+          "key": 41,
+          "velocity": 96
+        },
+        {
+          "start": 84000,
+          "duration": 190,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 84480,
+          "duration": 330,
+          "key": 28,
+          "velocity": 88
+        },
+        {
+          "start": 84960,
+          "duration": 190,
+          "key": 40,
+          "velocity": 92
+        },
+        {
+          "start": 85440,
+          "duration": 190,
+          "key": 28,
+          "velocity": 96
+        },
+        {
+          "start": 85920,
+          "duration": 190,
+          "key": 35,
+          "velocity": 100
+        },
+        {
+          "start": 86400,
+          "duration": 330,
+          "key": 28,
+          "velocity": 88
+        },
+        {
+          "start": 86880,
+          "duration": 190,
+          "key": 40,
+          "velocity": 92
+        },
+        {
+          "start": 87360,
+          "duration": 190,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 87840,
+          "duration": 190,
+          "key": 35,
+          "velocity": 100
+        },
+        {
+          "start": 88320,
+          "duration": 330,
+          "key": 33,
+          "velocity": 88
+        },
+        {
+          "start": 88800,
+          "duration": 190,
+          "key": 45,
+          "velocity": 92
+        },
+        {
+          "start": 89280,
+          "duration": 190,
+          "key": 33,
+          "velocity": 96
+        },
+        {
+          "start": 89760,
+          "duration": 190,
+          "key": 40,
+          "velocity": 100
+        },
+        {
+          "start": 90240,
+          "duration": 330,
+          "key": 33,
+          "velocity": 88
+        },
+        {
+          "start": 90720,
+          "duration": 190,
+          "key": 45,
+          "velocity": 92
+        },
+        {
+          "start": 91200,
+          "duration": 190,
+          "key": 43,
+          "velocity": 96
+        },
+        {
+          "start": 91680,
+          "duration": 190,
+          "key": 40,
+          "velocity": 100
+        },
+        {
+          "start": 92160,
+          "duration": 330,
+          "key": 29,
+          "velocity": 88
+        },
+        {
+          "start": 92640,
+          "duration": 190,
+          "key": 41,
+          "velocity": 92
+        },
+        {
+          "start": 93120,
+          "duration": 190,
+          "key": 29,
+          "velocity": 96
+        },
+        {
+          "start": 93600,
+          "duration": 190,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 94080,
+          "duration": 330,
+          "key": 29,
+          "velocity": 88
+        },
+        {
+          "start": 94560,
+          "duration": 190,
+          "key": 41,
+          "velocity": 92
+        },
+        {
+          "start": 95040,
+          "duration": 190,
+          "key": 39,
+          "velocity": 96
+        },
+        {
+          "start": 95520,
+          "duration": 190,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 96000,
+          "duration": 330,
+          "key": 31,
+          "velocity": 88
+        },
+        {
+          "start": 96480,
+          "duration": 190,
+          "key": 43,
+          "velocity": 92
+        },
+        {
+          "start": 96960,
+          "duration": 190,
+          "key": 31,
+          "velocity": 96
+        },
+        {
+          "start": 97440,
+          "duration": 190,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 97920,
+          "duration": 330,
+          "key": 31,
+          "velocity": 88
+        },
+        {
+          "start": 98400,
+          "duration": 190,
+          "key": 43,
+          "velocity": 92
+        },
+        {
+          "start": 98880,
+          "duration": 190,
+          "key": 41,
+          "velocity": 96
+        },
+        {
+          "start": 99360,
+          "duration": 190,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 99840,
+          "duration": 330,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 100320,
+          "duration": 190,
+          "key": 48,
+          "velocity": 92
+        },
+        {
+          "start": 100800,
+          "duration": 190,
+          "key": 36,
+          "velocity": 96
+        },
+        {
+          "start": 101280,
+          "duration": 190,
+          "key": 43,
+          "velocity": 100
+        },
+        {
+          "start": 101760,
+          "duration": 330,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 102240,
+          "duration": 190,
+          "key": 48,
+          "velocity": 92
+        },
+        {
+          "start": 102720,
+          "duration": 190,
+          "key": 46,
+          "velocity": 96
+        },
+        {
+          "start": 103200,
+          "duration": 190,
+          "key": 43,
+          "velocity": 100
+        },
+        {
+          "start": 103680,
+          "duration": 330,
+          "key": 33,
+          "velocity": 88
+        },
+        {
+          "start": 104160,
+          "duration": 190,
+          "key": 45,
+          "velocity": 92
+        },
+        {
+          "start": 104640,
+          "duration": 190,
+          "key": 33,
+          "velocity": 96
+        },
+        {
+          "start": 105120,
+          "duration": 190,
+          "key": 40,
+          "velocity": 100
+        },
+        {
+          "start": 105600,
+          "duration": 330,
+          "key": 33,
+          "velocity": 88
+        },
+        {
+          "start": 106080,
+          "duration": 190,
+          "key": 45,
+          "velocity": 92
+        },
+        {
+          "start": 106560,
+          "duration": 190,
+          "key": 43,
+          "velocity": 96
+        },
+        {
+          "start": 107040,
+          "duration": 190,
+          "key": 40,
+          "velocity": 100
+        },
+        {
+          "start": 107520,
+          "duration": 1440,
+          "key": 33,
+          "velocity": 78
+        },
+        {
+          "start": 110400,
+          "duration": 420,
+          "key": 33,
+          "velocity": 64
+        },
+        {
+          "start": 111360,
+          "duration": 1440,
+          "key": 29,
+          "velocity": 78
+        },
+        {
+          "start": 114240,
+          "duration": 420,
+          "key": 29,
+          "velocity": 64
+        },
+        {
+          "start": 115200,
+          "duration": 1440,
+          "key": 36,
+          "velocity": 78
+        },
+        {
+          "start": 118080,
+          "duration": 420,
+          "key": 36,
+          "velocity": 64
+        },
+        {
+          "start": 119040,
+          "duration": 1440,
+          "key": 33,
+          "velocity": 78
+        },
+        {
+          "start": 121920,
+          "duration": 420,
+          "key": 45,
+          "velocity": 64
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Drums",
+      "clip": "Drums",
+      "notes": [
+        {
+          "start": 1920,
+          "duration": 120,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 2880,
+          "duration": 150,
+          "key": 38,
+          "velocity": 76
+        },
+        {
+          "start": 3840,
+          "duration": 180,
+          "key": 36,
+          "velocity": 92
+        },
+        {
+          "start": 5760,
+          "duration": 130,
+          "key": 38,
+          "velocity": 82
+        },
+        {
+          "start": 7200,
+          "duration": 100,
+          "key": 42,
+          "velocity": 60
+        },
+        {
+          "start": 7680,
+          "duration": 180,
+          "key": 36,
+          "velocity": 96
+        },
+        {
+          "start": 7680,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 8160,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 8640,
+          "duration": 150,
+          "key": 38,
+          "velocity": 92
+        },
+        {
+          "start": 8640,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 9120,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 9600,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 10080,
+          "duration": 170,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 10080,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 10560,
+          "duration": 150,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 10560,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 11040,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 11520,
+          "duration": 180,
+          "key": 36,
+          "velocity": 96
+        },
+        {
+          "start": 11520,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 12000,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 12480,
+          "duration": 150,
+          "key": 38,
+          "velocity": 92
+        },
+        {
+          "start": 12480,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 12960,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 13440,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 13920,
+          "duration": 170,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 13920,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 14400,
+          "duration": 150,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 14400,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 14880,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 15360,
+          "duration": 180,
+          "key": 36,
+          "velocity": 96
+        },
+        {
+          "start": 15360,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 15840,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 16320,
+          "duration": 150,
+          "key": 38,
+          "velocity": 92
+        },
+        {
+          "start": 16320,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 16800,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 17280,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 17760,
+          "duration": 170,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 17760,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 18240,
+          "duration": 150,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 18240,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 18720,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 19200,
+          "duration": 180,
+          "key": 36,
+          "velocity": 96
+        },
+        {
+          "start": 19200,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 19680,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 20160,
+          "duration": 150,
+          "key": 38,
+          "velocity": 92
+        },
+        {
+          "start": 20160,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 20640,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 21120,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 21600,
+          "duration": 170,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 21600,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 22080,
+          "duration": 150,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 22080,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 22560,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 23040,
+          "duration": 180,
+          "key": 36,
+          "velocity": 96
+        },
+        {
+          "start": 23040,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 23520,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 24000,
+          "duration": 150,
+          "key": 38,
+          "velocity": 92
+        },
+        {
+          "start": 24000,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 24480,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 24960,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 25440,
+          "duration": 170,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 25440,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 25920,
+          "duration": 150,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 25920,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 26400,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 26880,
+          "duration": 180,
+          "key": 36,
+          "velocity": 96
+        },
+        {
+          "start": 26880,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 27360,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 27840,
+          "duration": 150,
+          "key": 38,
+          "velocity": 92
+        },
+        {
+          "start": 27840,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 28320,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 28800,
+          "duration": 100,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 29280,
+          "duration": 170,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 29280,
+          "duration": 82,
+          "key": 42,
+          "velocity": 53
+        },
+        {
+          "start": 29760,
+          "duration": 150,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 29760,
+          "duration": 100,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 30240,
+          "duration": 95,
+          "key": 38,
+          "velocity": 64
+        },
+        {
+          "start": 30240,
+          "duration": 82,
+          "key": 42,
+          "velocity": 63
+        },
+        {
+          "start": 30360,
+          "duration": 95,
+          "key": 38,
+          "velocity": 72
+        },
+        {
+          "start": 30480,
+          "duration": 95,
+          "key": 38,
+          "velocity": 82
+        },
+        {
+          "start": 30600,
+          "duration": 95,
+          "key": 38,
+          "velocity": 94
+        },
+        {
+          "start": 30720,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 30720,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 30960,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 31200,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 31680,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 31680,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 31680,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 31920,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 32160,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 32640,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 32640,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 32880,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 33120,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 33600,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 33600,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 33600,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 33840,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 34080,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 34320,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 34560,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 34560,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 34800,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 35040,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 35280,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 35520,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 35520,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 35520,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 35760,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 36000,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 36240,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 36480,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 36480,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 36720,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 36960,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 37200,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 37440,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 37440,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 37440,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 37680,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 37920,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 38160,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 38160,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 38400,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 38400,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 38640,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 38880,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 39360,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 39360,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 39360,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 39600,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 39840,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 40320,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 40320,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 40560,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 40800,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 41280,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 41280,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 41280,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 41520,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 41760,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 42000,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 42240,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 42240,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 42480,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 42720,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 42960,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 43200,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 43200,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 43200,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 43440,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 43680,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 43920,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 44160,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 44160,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 44400,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 44640,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 44880,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 45120,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 45120,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 45120,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 45360,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 45600,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 45840,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 45840,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 46080,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 46080,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 46320,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 46560,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 47040,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 47040,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 47040,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 47280,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 47520,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 48000,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 48000,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 48240,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 48480,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 48960,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 48960,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 48960,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 49200,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 49440,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 49680,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 49920,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 49920,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 50160,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 50400,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 50640,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 50880,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 50880,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 50880,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 51120,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 51360,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 51600,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 51840,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 51840,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 52080,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 52320,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 52560,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 52800,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 52800,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 52800,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 53040,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 53280,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 53520,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 53520,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 53760,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 53760,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 54000,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 54240,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 54720,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 54720,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 54720,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 54960,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 55200,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 55680,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 55680,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 55920,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 56160,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 56640,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 56640,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 56640,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 56880,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 57120,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 57360,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 57600,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 57600,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 57600,
+          "duration": 260,
+          "key": 49,
+          "velocity": 88
+        },
+        {
+          "start": 57840,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 58080,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 58320,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 58560,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 58560,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 58560,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 58800,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 59040,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 59280,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 59520,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 59520,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 59760,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 60000,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 60240,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 60480,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 60480,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 60480,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 60720,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 60960,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 61200,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 61200,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 61440,
+          "duration": 190,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 61440,
+          "duration": 80,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 62880,
+          "duration": 80,
+          "key": 42,
+          "velocity": 51
+        },
+        {
+          "start": 63360,
+          "duration": 160,
+          "key": 38,
+          "velocity": 82
+        },
+        {
+          "start": 64320,
+          "duration": 80,
+          "key": 42,
+          "velocity": 60
+        },
+        {
+          "start": 65280,
+          "duration": 190,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 65280,
+          "duration": 80,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 66720,
+          "duration": 80,
+          "key": 42,
+          "velocity": 51
+        },
+        {
+          "start": 67200,
+          "duration": 160,
+          "key": 38,
+          "velocity": 82
+        },
+        {
+          "start": 68160,
+          "duration": 80,
+          "key": 42,
+          "velocity": 60
+        },
+        {
+          "start": 69120,
+          "duration": 190,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 69120,
+          "duration": 80,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 70560,
+          "duration": 80,
+          "key": 42,
+          "velocity": 51
+        },
+        {
+          "start": 71040,
+          "duration": 160,
+          "key": 38,
+          "velocity": 82
+        },
+        {
+          "start": 72000,
+          "duration": 80,
+          "key": 42,
+          "velocity": 60
+        },
+        {
+          "start": 72960,
+          "duration": 190,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 72960,
+          "duration": 80,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 74400,
+          "duration": 80,
+          "key": 42,
+          "velocity": 51
+        },
+        {
+          "start": 74880,
+          "duration": 160,
+          "key": 38,
+          "velocity": 82
+        },
+        {
+          "start": 75840,
+          "duration": 100,
+          "key": 38,
+          "velocity": 68
+        },
+        {
+          "start": 75840,
+          "duration": 80,
+          "key": 42,
+          "velocity": 60
+        },
+        {
+          "start": 76080,
+          "duration": 100,
+          "key": 38,
+          "velocity": 80
+        },
+        {
+          "start": 76320,
+          "duration": 100,
+          "key": 38,
+          "velocity": 92
+        },
+        {
+          "start": 76560,
+          "duration": 100,
+          "key": 38,
+          "velocity": 104
+        },
+        {
+          "start": 76800,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 76800,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 77040,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 77280,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 77760,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 77760,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 77760,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 78000,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 78240,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 78720,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 78720,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 78960,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 79200,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 79200,
+          "duration": 110,
+          "key": 51,
+          "velocity": 64
+        },
+        {
+          "start": 79680,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 79680,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 79680,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 79920,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 80160,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 80400,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 80640,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 80640,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 80880,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 81120,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 81360,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 81600,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 81600,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 81600,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 81840,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 82080,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 82320,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 82560,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 82560,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 82800,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 83040,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 83040,
+          "duration": 110,
+          "key": 51,
+          "velocity": 64
+        },
+        {
+          "start": 83280,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 83520,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 83520,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 83520,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 83760,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 84000,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 84240,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 84240,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 84480,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 84480,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 84720,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 84960,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 85440,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 85440,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 85440,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 85680,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 85920,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 86400,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 86400,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 86640,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 86880,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 86880,
+          "duration": 110,
+          "key": 51,
+          "velocity": 64
+        },
+        {
+          "start": 87360,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 87360,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 87360,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 87600,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 87840,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 88080,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 88320,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 88320,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 88560,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 88800,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 89040,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 89280,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 89280,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 89280,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 89520,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 89760,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 90000,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 90240,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 90240,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 90480,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 90720,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 90720,
+          "duration": 110,
+          "key": 51,
+          "velocity": 64
+        },
+        {
+          "start": 90960,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 91200,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 91200,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 91200,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 91440,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 91680,
+          "duration": 90,
+          "key": 38,
+          "velocity": 66
+        },
+        {
+          "start": 91680,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 91800,
+          "duration": 90,
+          "key": 38,
+          "velocity": 76
+        },
+        {
+          "start": 91920,
+          "duration": 90,
+          "key": 38,
+          "velocity": 86
+        },
+        {
+          "start": 91920,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 91920,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 92040,
+          "duration": 90,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 92160,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 92160,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 92400,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 92640,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 93120,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 93120,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 93120,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 93360,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 93600,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 94080,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 94080,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 94320,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 94560,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 94560,
+          "duration": 110,
+          "key": 51,
+          "velocity": 64
+        },
+        {
+          "start": 95040,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 95040,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 95040,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 95280,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 95520,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 95760,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 96000,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 96000,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 96240,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 96480,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 96720,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 96960,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 96960,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 96960,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 97200,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 97440,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 97680,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 97920,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 97920,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 98160,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 98400,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 98400,
+          "duration": 110,
+          "key": 51,
+          "velocity": 64
+        },
+        {
+          "start": 98640,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 98880,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 98880,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 98880,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 99120,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 99360,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 99600,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 99600,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 99840,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 99840,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 100080,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 100320,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 100800,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 100800,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 100800,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 101040,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 101280,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 101760,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 101760,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 102000,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 102240,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 102240,
+          "duration": 110,
+          "key": 51,
+          "velocity": 64
+        },
+        {
+          "start": 102720,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 102720,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 102720,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 102960,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 103200,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 103440,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 103680,
+          "duration": 175,
+          "key": 36,
+          "velocity": 100
+        },
+        {
+          "start": 103680,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 103680,
+          "duration": 260,
+          "key": 49,
+          "velocity": 88
+        },
+        {
+          "start": 103920,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 104160,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 104400,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 104640,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 104640,
+          "duration": 145,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 104640,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 104880,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 105120,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 105360,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 105600,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 105600,
+          "duration": 95,
+          "key": 42,
+          "velocity": 42
+        },
+        {
+          "start": 105840,
+          "duration": 70,
+          "key": 42,
+          "velocity": 46
+        },
+        {
+          "start": 106080,
+          "duration": 95,
+          "key": 42,
+          "velocity": 50
+        },
+        {
+          "start": 106080,
+          "duration": 110,
+          "key": 51,
+          "velocity": 64
+        },
+        {
+          "start": 106320,
+          "duration": 70,
+          "key": 42,
+          "velocity": 54
+        },
+        {
+          "start": 106560,
+          "duration": 175,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 106560,
+          "duration": 145,
+          "key": 38,
+          "velocity": 100
+        },
+        {
+          "start": 106560,
+          "duration": 95,
+          "key": 42,
+          "velocity": 58
+        },
+        {
+          "start": 106800,
+          "duration": 70,
+          "key": 42,
+          "velocity": 62
+        },
+        {
+          "start": 107040,
+          "duration": 90,
+          "key": 38,
+          "velocity": 66
+        },
+        {
+          "start": 107040,
+          "duration": 95,
+          "key": 42,
+          "velocity": 66
+        },
+        {
+          "start": 107160,
+          "duration": 90,
+          "key": 38,
+          "velocity": 76
+        },
+        {
+          "start": 107280,
+          "duration": 90,
+          "key": 38,
+          "velocity": 86
+        },
+        {
+          "start": 107280,
+          "duration": 70,
+          "key": 42,
+          "velocity": 70
+        },
+        {
+          "start": 107280,
+          "duration": 130,
+          "key": 46,
+          "velocity": 70
+        },
+        {
+          "start": 107400,
+          "duration": 90,
+          "key": 38,
+          "velocity": 96
+        },
+        {
+          "start": 107520,
+          "duration": 190,
+          "key": 36,
+          "velocity": 86
+        },
+        {
+          "start": 109440,
+          "duration": 150,
+          "key": 38,
+          "velocity": 78
+        },
+        {
+          "start": 110400,
+          "duration": 110,
+          "key": 46,
+          "velocity": 58
+        },
+        {
+          "start": 111360,
+          "duration": 190,
+          "key": 36,
+          "velocity": 86
+        },
+        {
+          "start": 113280,
+          "duration": 150,
+          "key": 38,
+          "velocity": 78
+        },
+        {
+          "start": 115200,
+          "duration": 190,
+          "key": 36,
+          "velocity": 86
+        },
+        {
+          "start": 117120,
+          "duration": 150,
+          "key": 38,
+          "velocity": 78
+        },
+        {
+          "start": 118080,
+          "duration": 110,
+          "key": 46,
+          "velocity": 58
+        },
+        {
+          "start": 119040,
+          "duration": 190,
+          "key": 36,
+          "velocity": 86
+        },
+        {
+          "start": 120960,
+          "duration": 150,
+          "key": 38,
+          "velocity": 78
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Pad",
+      "clip": "Pad",
+      "notes": [
+        {
+          "start": 4800,
+          "duration": 2700,
+          "key": 69,
+          "velocity": 44
+        },
+        {
+          "start": 4820,
+          "duration": 2700,
+          "key": 72,
+          "velocity": 47
+        },
+        {
+          "start": 4840,
+          "duration": 2700,
+          "key": 64,
+          "velocity": 50
+        },
+        {
+          "start": 8640,
+          "duration": 2600,
+          "key": 45,
+          "velocity": 48
+        },
+        {
+          "start": 8640,
+          "duration": 2600,
+          "key": 48,
+          "velocity": 50
+        },
+        {
+          "start": 8640,
+          "duration": 2600,
+          "key": 64,
+          "velocity": 52
+        },
+        {
+          "start": 8640,
+          "duration": 2600,
+          "key": 67,
+          "velocity": 54
+        },
+        {
+          "start": 11520,
+          "duration": 2600,
+          "key": 53,
+          "velocity": 48
+        },
+        {
+          "start": 11520,
+          "duration": 2600,
+          "key": 57,
+          "velocity": 50
+        },
+        {
+          "start": 11520,
+          "duration": 2600,
+          "key": 60,
+          "velocity": 52
+        },
+        {
+          "start": 11520,
+          "duration": 2600,
+          "key": 65,
+          "velocity": 54
+        },
+        {
+          "start": 16320,
+          "duration": 2600,
+          "key": 67,
+          "velocity": 52
+        },
+        {
+          "start": 16320,
+          "duration": 2600,
+          "key": 72,
+          "velocity": 48
+        },
+        {
+          "start": 16320,
+          "duration": 2600,
+          "key": 72,
+          "velocity": 54
+        },
+        {
+          "start": 16320,
+          "duration": 2600,
+          "key": 76,
+          "velocity": 50
+        },
+        {
+          "start": 19200,
+          "duration": 2600,
+          "key": 43,
+          "velocity": 48
+        },
+        {
+          "start": 19200,
+          "duration": 2600,
+          "key": 47,
+          "velocity": 50
+        },
+        {
+          "start": 19200,
+          "duration": 2600,
+          "key": 62,
+          "velocity": 52
+        },
+        {
+          "start": 19200,
+          "duration": 2600,
+          "key": 67,
+          "velocity": 54
+        },
+        {
+          "start": 24000,
+          "duration": 2600,
+          "key": 57,
+          "velocity": 48
+        },
+        {
+          "start": 24000,
+          "duration": 2600,
+          "key": 60,
+          "velocity": 50
+        },
+        {
+          "start": 24000,
+          "duration": 2600,
+          "key": 64,
+          "velocity": 52
+        },
+        {
+          "start": 24000,
+          "duration": 2600,
+          "key": 67,
+          "velocity": 54
+        },
+        {
+          "start": 26880,
+          "duration": 2600,
+          "key": 62,
+          "velocity": 52
+        },
+        {
+          "start": 26880,
+          "duration": 2600,
+          "key": 67,
+          "velocity": 48
+        },
+        {
+          "start": 26880,
+          "duration": 2600,
+          "key": 67,
+          "velocity": 54
+        },
+        {
+          "start": 26880,
+          "duration": 2600,
+          "key": 71,
+          "velocity": 50
+        },
+        {
+          "start": 30720,
+          "duration": 1640,
+          "key": 41,
+          "velocity": 52
+        },
+        {
+          "start": 30732,
+          "duration": 1640,
+          "key": 45,
+          "velocity": 54
+        },
+        {
+          "start": 30744,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 56
+        },
+        {
+          "start": 30756,
+          "duration": 1640,
+          "key": 65,
+          "velocity": 58
+        },
+        {
+          "start": 32640,
+          "duration": 1640,
+          "key": 41,
+          "velocity": 52
+        },
+        {
+          "start": 32652,
+          "duration": 1640,
+          "key": 45,
+          "velocity": 54
+        },
+        {
+          "start": 32664,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 56
+        },
+        {
+          "start": 32676,
+          "duration": 1640,
+          "key": 65,
+          "velocity": 58
+        },
+        {
+          "start": 34560,
+          "duration": 1640,
+          "key": 55,
+          "velocity": 52
+        },
+        {
+          "start": 34572,
+          "duration": 1640,
+          "key": 59,
+          "velocity": 54
+        },
+        {
+          "start": 34584,
+          "duration": 1640,
+          "key": 62,
+          "velocity": 56
+        },
+        {
+          "start": 34596,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 58
+        },
+        {
+          "start": 36480,
+          "duration": 1640,
+          "key": 55,
+          "velocity": 52
+        },
+        {
+          "start": 36492,
+          "duration": 1640,
+          "key": 59,
+          "velocity": 54
+        },
+        {
+          "start": 36504,
+          "duration": 1640,
+          "key": 62,
+          "velocity": 56
+        },
+        {
+          "start": 36516,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 58
+        },
+        {
+          "start": 38400,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 52
+        },
+        {
+          "start": 38412,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 54
+        },
+        {
+          "start": 38424,
+          "duration": 1640,
+          "key": 59,
+          "velocity": 56
+        },
+        {
+          "start": 38436,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 58
+        },
+        {
+          "start": 40320,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 52
+        },
+        {
+          "start": 40332,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 54
+        },
+        {
+          "start": 40344,
+          "duration": 1640,
+          "key": 59,
+          "velocity": 56
+        },
+        {
+          "start": 40356,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 58
+        },
+        {
+          "start": 42240,
+          "duration": 1640,
+          "key": 45,
+          "velocity": 52
+        },
+        {
+          "start": 42252,
+          "duration": 1640,
+          "key": 48,
+          "velocity": 54
+        },
+        {
+          "start": 42264,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 56
+        },
+        {
+          "start": 42276,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 58
+        },
+        {
+          "start": 44160,
+          "duration": 1640,
+          "key": 45,
+          "velocity": 52
+        },
+        {
+          "start": 44172,
+          "duration": 1640,
+          "key": 48,
+          "velocity": 54
+        },
+        {
+          "start": 44184,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 56
+        },
+        {
+          "start": 44196,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 58
+        },
+        {
+          "start": 46080,
+          "duration": 1640,
+          "key": 53,
+          "velocity": 52
+        },
+        {
+          "start": 46092,
+          "duration": 1640,
+          "key": 57,
+          "velocity": 54
+        },
+        {
+          "start": 46104,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 56
+        },
+        {
+          "start": 46116,
+          "duration": 1640,
+          "key": 65,
+          "velocity": 58
+        },
+        {
+          "start": 48000,
+          "duration": 1640,
+          "key": 53,
+          "velocity": 52
+        },
+        {
+          "start": 48012,
+          "duration": 1640,
+          "key": 57,
+          "velocity": 54
+        },
+        {
+          "start": 48024,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 56
+        },
+        {
+          "start": 48036,
+          "duration": 1640,
+          "key": 65,
+          "velocity": 58
+        },
+        {
+          "start": 49920,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 52
+        },
+        {
+          "start": 49932,
+          "duration": 1640,
+          "key": 71,
+          "velocity": 54
+        },
+        {
+          "start": 49944,
+          "duration": 1640,
+          "key": 62,
+          "velocity": 56
+        },
+        {
+          "start": 49956,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 58
+        },
+        {
+          "start": 51840,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 52
+        },
+        {
+          "start": 51852,
+          "duration": 1640,
+          "key": 71,
+          "velocity": 54
+        },
+        {
+          "start": 51864,
+          "duration": 1640,
+          "key": 62,
+          "velocity": 56
+        },
+        {
+          "start": 51876,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 58
+        },
+        {
+          "start": 53760,
+          "duration": 1640,
+          "key": 48,
+          "velocity": 52
+        },
+        {
+          "start": 53772,
+          "duration": 1640,
+          "key": 52,
+          "velocity": 54
+        },
+        {
+          "start": 53784,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 56
+        },
+        {
+          "start": 53796,
+          "duration": 1640,
+          "key": 72,
+          "velocity": 58
+        },
+        {
+          "start": 55680,
+          "duration": 1640,
+          "key": 48,
+          "velocity": 52
+        },
+        {
+          "start": 55692,
+          "duration": 1640,
+          "key": 52,
+          "velocity": 54
+        },
+        {
+          "start": 55704,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 56
+        },
+        {
+          "start": 55716,
+          "duration": 1640,
+          "key": 72,
+          "velocity": 58
+        },
+        {
+          "start": 57600,
+          "duration": 1640,
+          "key": 57,
+          "velocity": 52
+        },
+        {
+          "start": 57612,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 54
+        },
+        {
+          "start": 57624,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 56
+        },
+        {
+          "start": 57636,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 58
+        },
+        {
+          "start": 59520,
+          "duration": 1640,
+          "key": 57,
+          "velocity": 52
+        },
+        {
+          "start": 59532,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 54
+        },
+        {
+          "start": 59544,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 56
+        },
+        {
+          "start": 59556,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 58
+        },
+        {
+          "start": 61440,
+          "duration": 5200,
+          "key": 69,
+          "velocity": 42
+        },
+        {
+          "start": 61458,
+          "duration": 5200,
+          "key": 72,
+          "velocity": 44
+        },
+        {
+          "start": 61476,
+          "duration": 5200,
+          "key": 64,
+          "velocity": 46
+        },
+        {
+          "start": 61494,
+          "duration": 5200,
+          "key": 67,
+          "velocity": 48
+        },
+        {
+          "start": 69120,
+          "duration": 5200,
+          "key": 57,
+          "velocity": 42
+        },
+        {
+          "start": 69138,
+          "duration": 5200,
+          "key": 60,
+          "velocity": 44
+        },
+        {
+          "start": 69156,
+          "duration": 5200,
+          "key": 64,
+          "velocity": 46
+        },
+        {
+          "start": 69174,
+          "duration": 5200,
+          "key": 67,
+          "velocity": 48
+        },
+        {
+          "start": 76800,
+          "duration": 1640,
+          "key": 41,
+          "velocity": 56
+        },
+        {
+          "start": 76812,
+          "duration": 1640,
+          "key": 45,
+          "velocity": 58
+        },
+        {
+          "start": 76824,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 60
+        },
+        {
+          "start": 76836,
+          "duration": 1640,
+          "key": 65,
+          "velocity": 62
+        },
+        {
+          "start": 78720,
+          "duration": 1640,
+          "key": 41,
+          "velocity": 56
+        },
+        {
+          "start": 78732,
+          "duration": 1640,
+          "key": 45,
+          "velocity": 58
+        },
+        {
+          "start": 78744,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 60
+        },
+        {
+          "start": 78756,
+          "duration": 1640,
+          "key": 65,
+          "velocity": 62
+        },
+        {
+          "start": 80640,
+          "duration": 1640,
+          "key": 55,
+          "velocity": 56
+        },
+        {
+          "start": 80652,
+          "duration": 1640,
+          "key": 59,
+          "velocity": 58
+        },
+        {
+          "start": 80664,
+          "duration": 1640,
+          "key": 62,
+          "velocity": 60
+        },
+        {
+          "start": 80676,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 62
+        },
+        {
+          "start": 82560,
+          "duration": 1640,
+          "key": 55,
+          "velocity": 56
+        },
+        {
+          "start": 82572,
+          "duration": 1640,
+          "key": 59,
+          "velocity": 58
+        },
+        {
+          "start": 82584,
+          "duration": 1640,
+          "key": 62,
+          "velocity": 60
+        },
+        {
+          "start": 82596,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 62
+        },
+        {
+          "start": 84480,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 56
+        },
+        {
+          "start": 84492,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 58
+        },
+        {
+          "start": 84504,
+          "duration": 1640,
+          "key": 59,
+          "velocity": 60
+        },
+        {
+          "start": 84516,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 62
+        },
+        {
+          "start": 86400,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 56
+        },
+        {
+          "start": 86412,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 58
+        },
+        {
+          "start": 86424,
+          "duration": 1640,
+          "key": 59,
+          "velocity": 60
+        },
+        {
+          "start": 86436,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 62
+        },
+        {
+          "start": 88320,
+          "duration": 1640,
+          "key": 45,
+          "velocity": 56
+        },
+        {
+          "start": 88332,
+          "duration": 1640,
+          "key": 48,
+          "velocity": 58
+        },
+        {
+          "start": 88344,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 60
+        },
+        {
+          "start": 88356,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 62
+        },
+        {
+          "start": 90240,
+          "duration": 1640,
+          "key": 57,
+          "velocity": 56
+        },
+        {
+          "start": 90252,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 58
+        },
+        {
+          "start": 90264,
+          "duration": 1640,
+          "key": 76,
+          "velocity": 60
+        },
+        {
+          "start": 90276,
+          "duration": 1640,
+          "key": 79,
+          "velocity": 62
+        },
+        {
+          "start": 92160,
+          "duration": 1640,
+          "key": 53,
+          "velocity": 56
+        },
+        {
+          "start": 92172,
+          "duration": 1640,
+          "key": 57,
+          "velocity": 58
+        },
+        {
+          "start": 92184,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 60
+        },
+        {
+          "start": 92196,
+          "duration": 1640,
+          "key": 65,
+          "velocity": 62
+        },
+        {
+          "start": 94080,
+          "duration": 1640,
+          "key": 53,
+          "velocity": 56
+        },
+        {
+          "start": 94092,
+          "duration": 1640,
+          "key": 57,
+          "velocity": 58
+        },
+        {
+          "start": 94104,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 60
+        },
+        {
+          "start": 94116,
+          "duration": 1640,
+          "key": 65,
+          "velocity": 62
+        },
+        {
+          "start": 96000,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 56
+        },
+        {
+          "start": 96012,
+          "duration": 1640,
+          "key": 71,
+          "velocity": 58
+        },
+        {
+          "start": 96024,
+          "duration": 1640,
+          "key": 62,
+          "velocity": 60
+        },
+        {
+          "start": 96036,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 62
+        },
+        {
+          "start": 97920,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 56
+        },
+        {
+          "start": 97932,
+          "duration": 1640,
+          "key": 71,
+          "velocity": 58
+        },
+        {
+          "start": 97944,
+          "duration": 1640,
+          "key": 62,
+          "velocity": 60
+        },
+        {
+          "start": 97956,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 62
+        },
+        {
+          "start": 99840,
+          "duration": 1640,
+          "key": 48,
+          "velocity": 56
+        },
+        {
+          "start": 99852,
+          "duration": 1640,
+          "key": 52,
+          "velocity": 58
+        },
+        {
+          "start": 99864,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 60
+        },
+        {
+          "start": 99876,
+          "duration": 1640,
+          "key": 72,
+          "velocity": 62
+        },
+        {
+          "start": 101760,
+          "duration": 1640,
+          "key": 48,
+          "velocity": 56
+        },
+        {
+          "start": 101772,
+          "duration": 1640,
+          "key": 52,
+          "velocity": 58
+        },
+        {
+          "start": 101784,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 60
+        },
+        {
+          "start": 101796,
+          "duration": 1640,
+          "key": 72,
+          "velocity": 62
+        },
+        {
+          "start": 103680,
+          "duration": 1640,
+          "key": 57,
+          "velocity": 56
+        },
+        {
+          "start": 103692,
+          "duration": 1640,
+          "key": 60,
+          "velocity": 58
+        },
+        {
+          "start": 103704,
+          "duration": 1640,
+          "key": 64,
+          "velocity": 60
+        },
+        {
+          "start": 103716,
+          "duration": 1640,
+          "key": 67,
+          "velocity": 62
+        },
+        {
+          "start": 105600,
+          "duration": 1640,
+          "key": 69,
+          "velocity": 56
+        },
+        {
+          "start": 105612,
+          "duration": 1640,
+          "key": 72,
+          "velocity": 58
+        },
+        {
+          "start": 105624,
+          "duration": 1640,
+          "key": 76,
+          "velocity": 60
+        },
+        {
+          "start": 105636,
+          "duration": 1640,
+          "key": 79,
+          "velocity": 62
+        },
+        {
+          "start": 107520,
+          "duration": 2500,
+          "key": 69,
+          "velocity": 44
+        },
+        {
+          "start": 107535,
+          "duration": 2500,
+          "key": 72,
+          "velocity": 46
+        },
+        {
+          "start": 107550,
+          "duration": 2500,
+          "key": 64,
+          "velocity": 48
+        },
+        {
+          "start": 107565,
+          "duration": 2500,
+          "key": 67,
+          "velocity": 50
+        },
+        {
+          "start": 111360,
+          "duration": 2500,
+          "key": 41,
+          "velocity": 44
+        },
+        {
+          "start": 111375,
+          "duration": 2500,
+          "key": 45,
+          "velocity": 46
+        },
+        {
+          "start": 111390,
+          "duration": 2500,
+          "key": 60,
+          "velocity": 48
+        },
+        {
+          "start": 111405,
+          "duration": 2500,
+          "key": 65,
+          "velocity": 50
+        },
+        {
+          "start": 115200,
+          "duration": 2500,
+          "key": 60,
+          "velocity": 44
+        },
+        {
+          "start": 115215,
+          "duration": 2500,
+          "key": 64,
+          "velocity": 46
+        },
+        {
+          "start": 115230,
+          "duration": 2500,
+          "key": 67,
+          "velocity": 48
+        },
+        {
+          "start": 115245,
+          "duration": 2500,
+          "key": 72,
+          "velocity": 50
+        },
+        {
+          "start": 119040,
+          "duration": 3300,
+          "key": 69,
+          "velocity": 44
+        },
+        {
+          "start": 119055,
+          "duration": 3300,
+          "key": 72,
+          "velocity": 46
+        },
+        {
+          "start": 119070,
+          "duration": 3300,
+          "key": 64,
+          "velocity": 48
+        },
+        {
+          "start": 119085,
+          "duration": 3300,
+          "key": 67,
+          "velocity": 50
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Lead",
+      "clip": "Lead",
+      "notes": [
+        {
+          "start": 2400,
+          "duration": 300,
+          "key": 69,
+          "velocity": 72
+        },
+        {
+          "start": 2880,
+          "duration": 240,
+          "key": 72,
+          "velocity": 76
+        },
+        {
+          "start": 3360,
+          "duration": 330,
+          "key": 74,
+          "velocity": 78
+        },
+        {
+          "start": 3840,
+          "duration": 500,
+          "key": 76,
+          "velocity": 82
+        },
+        {
+          "start": 4560,
+          "duration": 240,
+          "key": 74,
+          "velocity": 76
+        },
+        {
+          "start": 4800,
+          "duration": 240,
+          "key": 72,
+          "velocity": 74
+        },
+        {
+          "start": 5280,
+          "duration": 620,
+          "key": 69,
+          "velocity": 78
+        },
+        {
+          "start": 6240,
+          "duration": 360,
+          "key": 74,
+          "velocity": 81
+        },
+        {
+          "start": 6720,
+          "duration": 500,
+          "key": 76,
+          "velocity": 83
+        },
+        {
+          "start": 12000,
+          "duration": 300,
+          "key": 67,
+          "velocity": 70
+        },
+        {
+          "start": 12480,
+          "duration": 240,
+          "key": 69,
+          "velocity": 73
+        },
+        {
+          "start": 12960,
+          "duration": 480,
+          "key": 64,
+          "velocity": 71
+        },
+        {
+          "start": 13920,
+          "duration": 300,
+          "key": 69,
+          "velocity": 74
+        },
+        {
+          "start": 14400,
+          "duration": 520,
+          "key": 72,
+          "velocity": 75
+        },
+        {
+          "start": 19680,
+          "duration": 300,
+          "key": 69,
+          "velocity": 70
+        },
+        {
+          "start": 20160,
+          "duration": 240,
+          "key": 72,
+          "velocity": 73
+        },
+        {
+          "start": 20640,
+          "duration": 480,
+          "key": 67,
+          "velocity": 71
+        },
+        {
+          "start": 21600,
+          "duration": 300,
+          "key": 72,
+          "velocity": 74
+        },
+        {
+          "start": 22080,
+          "duration": 520,
+          "key": 74,
+          "velocity": 75
+        },
+        {
+          "start": 27360,
+          "duration": 300,
+          "key": 72,
+          "velocity": 70
+        },
+        {
+          "start": 27840,
+          "duration": 240,
+          "key": 74,
+          "velocity": 73
+        },
+        {
+          "start": 28320,
+          "duration": 480,
+          "key": 69,
+          "velocity": 71
+        },
+        {
+          "start": 29280,
+          "duration": 300,
+          "key": 74,
+          "velocity": 74
+        },
+        {
+          "start": 29760,
+          "duration": 520,
+          "key": 76,
+          "velocity": 75
+        },
+        {
+          "start": 30720,
+          "duration": 300,
+          "key": 74,
+          "velocity": 86
+        },
+        {
+          "start": 31200,
+          "duration": 240,
+          "key": 76,
+          "velocity": 83
+        },
+        {
+          "start": 31440,
+          "duration": 240,
+          "key": 79,
+          "velocity": 86
+        },
+        {
+          "start": 31680,
+          "duration": 430,
+          "key": 76,
+          "velocity": 82
+        },
+        {
+          "start": 32160,
+          "duration": 240,
+          "key": 74,
+          "velocity": 78
+        },
+        {
+          "start": 32640,
+          "duration": 300,
+          "key": 72,
+          "velocity": 80
+        },
+        {
+          "start": 33120,
+          "duration": 240,
+          "key": 74,
+          "velocity": 82
+        },
+        {
+          "start": 33600,
+          "duration": 620,
+          "key": 76,
+          "velocity": 86
+        },
+        {
+          "start": 38400,
+          "duration": 300,
+          "key": 74,
+          "velocity": 86
+        },
+        {
+          "start": 38880,
+          "duration": 240,
+          "key": 76,
+          "velocity": 83
+        },
+        {
+          "start": 39120,
+          "duration": 240,
+          "key": 79,
+          "velocity": 86
+        },
+        {
+          "start": 39360,
+          "duration": 430,
+          "key": 76,
+          "velocity": 82
+        },
+        {
+          "start": 39840,
+          "duration": 240,
+          "key": 74,
+          "velocity": 78
+        },
+        {
+          "start": 40320,
+          "duration": 300,
+          "key": 74,
+          "velocity": 80
+        },
+        {
+          "start": 40800,
+          "duration": 240,
+          "key": 74,
+          "velocity": 82
+        },
+        {
+          "start": 41280,
+          "duration": 620,
+          "key": 76,
+          "velocity": 86
+        },
+        {
+          "start": 46080,
+          "duration": 300,
+          "key": 74,
+          "velocity": 86
+        },
+        {
+          "start": 46560,
+          "duration": 240,
+          "key": 76,
+          "velocity": 83
+        },
+        {
+          "start": 46800,
+          "duration": 240,
+          "key": 79,
+          "velocity": 86
+        },
+        {
+          "start": 47040,
+          "duration": 430,
+          "key": 76,
+          "velocity": 82
+        },
+        {
+          "start": 47520,
+          "duration": 240,
+          "key": 74,
+          "velocity": 78
+        },
+        {
+          "start": 48000,
+          "duration": 300,
+          "key": 72,
+          "velocity": 80
+        },
+        {
+          "start": 48480,
+          "duration": 240,
+          "key": 74,
+          "velocity": 82
+        },
+        {
+          "start": 48960,
+          "duration": 620,
+          "key": 76,
+          "velocity": 86
+        },
+        {
+          "start": 53760,
+          "duration": 300,
+          "key": 74,
+          "velocity": 86
+        },
+        {
+          "start": 54240,
+          "duration": 240,
+          "key": 76,
+          "velocity": 83
+        },
+        {
+          "start": 54480,
+          "duration": 240,
+          "key": 79,
+          "velocity": 86
+        },
+        {
+          "start": 54720,
+          "duration": 430,
+          "key": 76,
+          "velocity": 82
+        },
+        {
+          "start": 55200,
+          "duration": 240,
+          "key": 74,
+          "velocity": 78
+        },
+        {
+          "start": 55680,
+          "duration": 300,
+          "key": 74,
+          "velocity": 80
+        },
+        {
+          "start": 56160,
+          "duration": 240,
+          "key": 74,
+          "velocity": 82
+        },
+        {
+          "start": 56640,
+          "duration": 620,
+          "key": 76,
+          "velocity": 86
+        },
+        {
+          "start": 65280,
+          "duration": 620,
+          "key": 72,
+          "velocity": 64
+        },
+        {
+          "start": 67200,
+          "duration": 420,
+          "key": 74,
+          "velocity": 67
+        },
+        {
+          "start": 69120,
+          "duration": 620,
+          "key": 69,
+          "velocity": 64
+        },
+        {
+          "start": 71040,
+          "duration": 420,
+          "key": 72,
+          "velocity": 67
+        },
+        {
+          "start": 72960,
+          "duration": 620,
+          "key": 74,
+          "velocity": 64
+        },
+        {
+          "start": 74880,
+          "duration": 420,
+          "key": 76,
+          "velocity": 67
+        },
+        {
+          "start": 76800,
+          "duration": 300,
+          "key": 74,
+          "velocity": 86
+        },
+        {
+          "start": 77280,
+          "duration": 240,
+          "key": 76,
+          "velocity": 83
+        },
+        {
+          "start": 77520,
+          "duration": 240,
+          "key": 79,
+          "velocity": 86
+        },
+        {
+          "start": 77760,
+          "duration": 430,
+          "key": 76,
+          "velocity": 82
+        },
+        {
+          "start": 78240,
+          "duration": 240,
+          "key": 74,
+          "velocity": 78
+        },
+        {
+          "start": 78720,
+          "duration": 300,
+          "key": 72,
+          "velocity": 80
+        },
+        {
+          "start": 79200,
+          "duration": 240,
+          "key": 74,
+          "velocity": 82
+        },
+        {
+          "start": 79680,
+          "duration": 620,
+          "key": 76,
+          "velocity": 86
+        },
+        {
+          "start": 80640,
+          "duration": 240,
+          "key": 69,
+          "velocity": 76
+        },
+        {
+          "start": 81120,
+          "duration": 240,
+          "key": 72,
+          "velocity": 79
+        },
+        {
+          "start": 81600,
+          "duration": 420,
+          "key": 74,
+          "velocity": 81
+        },
+        {
+          "start": 82560,
+          "duration": 300,
+          "key": 76,
+          "velocity": 83
+        },
+        {
+          "start": 83520,
+          "duration": 600,
+          "key": 79,
+          "velocity": 85
+        },
+        {
+          "start": 84480,
+          "duration": 300,
+          "key": 74,
+          "velocity": 86
+        },
+        {
+          "start": 84960,
+          "duration": 240,
+          "key": 76,
+          "velocity": 83
+        },
+        {
+          "start": 85200,
+          "duration": 240,
+          "key": 79,
+          "velocity": 86
+        },
+        {
+          "start": 85440,
+          "duration": 430,
+          "key": 76,
+          "velocity": 82
+        },
+        {
+          "start": 85920,
+          "duration": 240,
+          "key": 74,
+          "velocity": 78
+        },
+        {
+          "start": 86400,
+          "duration": 300,
+          "key": 74,
+          "velocity": 80
+        },
+        {
+          "start": 86880,
+          "duration": 240,
+          "key": 74,
+          "velocity": 82
+        },
+        {
+          "start": 87360,
+          "duration": 620,
+          "key": 76,
+          "velocity": 86
+        },
+        {
+          "start": 92160,
+          "duration": 300,
+          "key": 74,
+          "velocity": 86
+        },
+        {
+          "start": 92640,
+          "duration": 240,
+          "key": 76,
+          "velocity": 83
+        },
+        {
+          "start": 92880,
+          "duration": 240,
+          "key": 79,
+          "velocity": 86
+        },
+        {
+          "start": 93120,
+          "duration": 430,
+          "key": 76,
+          "velocity": 82
+        },
+        {
+          "start": 93600,
+          "duration": 240,
+          "key": 74,
+          "velocity": 78
+        },
+        {
+          "start": 94080,
+          "duration": 300,
+          "key": 72,
+          "velocity": 80
+        },
+        {
+          "start": 94560,
+          "duration": 240,
+          "key": 74,
+          "velocity": 82
+        },
+        {
+          "start": 95040,
+          "duration": 620,
+          "key": 76,
+          "velocity": 86
+        },
+        {
+          "start": 96000,
+          "duration": 240,
+          "key": 69,
+          "velocity": 76
+        },
+        {
+          "start": 96480,
+          "duration": 240,
+          "key": 72,
+          "velocity": 79
+        },
+        {
+          "start": 96960,
+          "duration": 420,
+          "key": 74,
+          "velocity": 81
+        },
+        {
+          "start": 97920,
+          "duration": 300,
+          "key": 76,
+          "velocity": 83
+        },
+        {
+          "start": 98880,
+          "duration": 600,
+          "key": 79,
+          "velocity": 85
+        },
+        {
+          "start": 99840,
+          "duration": 300,
+          "key": 74,
+          "velocity": 86
+        },
+        {
+          "start": 100320,
+          "duration": 240,
+          "key": 76,
+          "velocity": 83
+        },
+        {
+          "start": 100560,
+          "duration": 240,
+          "key": 79,
+          "velocity": 86
+        },
+        {
+          "start": 100800,
+          "duration": 430,
+          "key": 76,
+          "velocity": 82
+        },
+        {
+          "start": 101280,
+          "duration": 240,
+          "key": 74,
+          "velocity": 78
+        },
+        {
+          "start": 101760,
+          "duration": 300,
+          "key": 74,
+          "velocity": 80
+        },
+        {
+          "start": 102240,
+          "duration": 240,
+          "key": 74,
+          "velocity": 82
+        },
+        {
+          "start": 102720,
+          "duration": 620,
+          "key": 76,
+          "velocity": 86
+        },
+        {
+          "start": 107520,
+          "duration": 620,
+          "key": 76,
+          "velocity": 74
+        },
+        {
+          "start": 108480,
+          "duration": 480,
+          "key": 74,
+          "velocity": 70
+        },
+        {
+          "start": 109440,
+          "duration": 720,
+          "key": 72,
+          "velocity": 68
+        },
+        {
+          "start": 111360,
+          "duration": 620,
+          "key": 69,
+          "velocity": 62
+        },
+        {
+          "start": 113280,
+          "duration": 720,
+          "key": 67,
+          "velocity": 60
+        },
+        {
+          "start": 115200,
+          "duration": 720,
+          "key": 72,
+          "velocity": 64
+        },
+        {
+          "start": 117120,
+          "duration": 720,
+          "key": 74,
+          "velocity": 68
+        },
+        {
+          "start": 119040,
+          "duration": 1200,
+          "key": 69,
+          "velocity": 66
+        },
+        {
+          "start": 120960,
+          "duration": 1800,
+          "key": 67,
+          "velocity": 60
+        }
+      ]
+    }
+  ]
+}

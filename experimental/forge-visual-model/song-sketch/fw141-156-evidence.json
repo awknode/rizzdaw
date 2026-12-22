@@ -1,0 +1,660 @@
+{
+  "schema": 1,
+  "fwRange": "FW141-156",
+  "title": "Northbound Static",
+  "basePin": "ad50bf0b801ba8b483deec37ee183581afdac00b",
+  "combinedImplementation": {
+    "commit": "85350a055f6bb21b67cb763c560c58f6fd3ee273",
+    "binaryVersion": "rizzdaw-cli 0.9.2",
+    "binarySha256": "7d9492d4bcec07f6f7981ecb407ac2d9c1cc344cc797a61f4a023f82468f4855",
+    "actionCatalogSha256": "5a3ab0f6afacaed0e9294f7a1ec8229dc8a796c0b13a795d18b8224cd331659a",
+    "actionCount": 27,
+    "actions": [
+      "riser",
+      "wobble",
+      "live_forge",
+      "forge",
+      "forge_rack",
+      "style",
+      "mix",
+      "bus",
+      "route",
+      "add_return",
+      "routing_recipe",
+      "modulate",
+      "automate",
+      "tempo",
+      "master",
+      "loop",
+      "rack",
+      "audio",
+      "clip",
+      "trim",
+      "crossfade",
+      "uncrossfade",
+      "insert",
+      "device",
+      "compose",
+      "tone",
+      "notes"
+    ]
+  },
+  "boundary": "Standalone consumable recipes/evidence only. No renderer, engine, CLI, Studio/Rune, production, host/package, workspace-root or pin mutation. WAV/project outputs stayed local and were not committed.",
+  "composition": {
+    "form": "32 bars in 4/4 at constant 124 BPM: bars1-2 intro/pickup, 3-8 verse, 9-16 chorus, 17-20 breakdown, 21-28 varied reprisal, 29-32 resolved outro",
+    "keyAndHarmony": "A minor-centered original progression: intro Am; verse Am F C G Am G; chorus/reprisal F G Em Am F G C Am; breakdown Am F Am G; outro Am F C Am",
+    "instrumentation": [
+      "Bass: legato Low Voltage mono-style bass",
+      "Drums: one pitched percussive Sand Tray pattern using keys36/38/42/46/49/51 as kick/snare/hat/open-hat/crash/ride roles",
+      "Pad: Underpass Choir plus Slow Braid sustained voicings",
+      "Lead: Gold Keys plus Wire Chime motif/hook"
+    ],
+    "tempoMapNotes": "The CLI supports one constant project tempo rather than tempo automation. The production uses constant124 BPM; section energy is mapped by note density, automation and orchestration. The second genre variation independently uses constant92 BPM.",
+    "noteCounts": {
+      "Bass": 184,
+      "Drums": 469,
+      "Pad": 179,
+      "Lead": 113,
+      "Verb": 0,
+      "Echo": 0
+    },
+    "totalNotes": 945,
+    "automationPoints": {
+      "Bass": 6,
+      "Pad": 6,
+      "Lead": 10
+    },
+    "automationPointTotal": 22,
+    "performancePass": {
+      "Bass": {
+        "count": 184,
+        "moved": 96,
+        "velocityChanged": 52,
+        "durationChanged": 6,
+        "maxShiftTicks": 4
+      },
+      "Drums": {
+        "count": 469,
+        "moved": 269,
+        "velocityChanged": 458,
+        "durationChanged": 230,
+        "maxShiftTicks": 10
+      },
+      "Pad": {
+        "count": 179,
+        "moved": 15,
+        "velocityChanged": 64,
+        "durationChanged": 0,
+        "maxShiftTicks": 2
+      },
+      "Lead": {
+        "count": 113,
+        "moved": 113,
+        "velocityChanged": 44,
+        "durationChanged": 9,
+        "maxShiftTicks": 11
+      }
+    }
+  },
+  "productionChain": {
+    "recipes": [
+      {
+        "file": "song-sketch/fw141-foundation-rhythm-recipe.json",
+        "sha256": "df711fefd349bda701553a78af510a3c0610e93d3cffbb3e9ea0613266cfb857",
+        "bytes": 2242,
+        "actions": 6
+      },
+      {
+        "file": "song-sketch/fw141-foundation-harmony-recipe.json",
+        "sha256": "233c472a175b2b35dd8d6253d280e217aa8dd822bd1ec2badfd3e99deabd6cec",
+        "bytes": 2235,
+        "actions": 4
+      },
+      {
+        "file": "song-sketch/fw142-147-strict-arrangement-recipe.json",
+        "sha256": "82ac24a575a74cd042824ca0e39c8431724f5222ca8e5f70961001d162722f6b",
+        "bytes": 113924,
+        "actions": 4
+      },
+      {
+        "file": "song-sketch/fw148-performance-pass-recipe.json",
+        "sha256": "c7e11e5e68a1ed74d3c732f84ad8c30c921bb1c96f54f60ab578bea7d04d9564",
+        "bytes": 113928,
+        "actions": 4
+      },
+      {
+        "file": "song-sketch/fw149-matrix-patches-recipe.json",
+        "sha256": "05ec14e75a95c0383274d985196df530b2f3633f33cd5a97d4111d0da893ed10",
+        "bytes": 5530,
+        "actions": 4
+      },
+      {
+        "file": "song-sketch/fw150-automation-recipe.json",
+        "sha256": "66b6d68481fa65044cf9f1d2e49216dddbdee0daeee2cc78ea9edb059324cb40",
+        "bytes": 2077,
+        "actions": 4
+      },
+      {
+        "file": "song-sketch/fw151-mix-fx-recipe.json",
+        "sha256": "8f735b653db19d85bfb165d3b5c2e53d1ca91cbab2711da7907d73e5436856a3",
+        "bytes": 1465,
+        "actions": 12
+      }
+    ],
+    "supportRecipes": [
+      {
+        "file": "song-sketch/fw149-static-fallback-recipe.json",
+        "sha256": "3a5e2c2c3082fab8d61faa70736ec0285cf75bc962ad6a79843f438191a9d96e",
+        "bytes": 5520,
+        "actions": 4
+      },
+      {
+        "file": "song-sketch/fw152-bass-instrument-recipe.json",
+        "sha256": "98020f7cf8b97c908d57a427b5528a92f345f5ca913c09ca2c842aa05d43bb4b",
+        "bytes": 1590,
+        "actions": 2
+      },
+      {
+        "file": "song-sketch/fw152-drums-instrument-recipe.json",
+        "sha256": "73125b9ac74c9756ba5b0a7b1393c87c07d7f27955926b4486817181fe7d825c",
+        "bytes": 1429,
+        "actions": 2
+      },
+      {
+        "file": "song-sketch/fw152-pad-instrument-recipe.json",
+        "sha256": "1644a928c62bf592a6fbf1290b5878cc8934d89fac808548b4131c733b2d0eee",
+        "bytes": 1849,
+        "actions": 2
+      },
+      {
+        "file": "song-sketch/fw152-lead-instrument-recipe.json",
+        "sha256": "4b70190c4d6b60308c58218d8cd853d7c2022f7eb745902fc692f4e02d49507b",
+        "bytes": 1436,
+        "actions": 2
+      },
+      {
+        "file": "song-sketch/fw152-downtempo-variation-recipe.json",
+        "sha256": "7cb280f047ae44014c3e08118daa0e7ce8b6c2a000525acbb3d4837b899e8448",
+        "bytes": 55871,
+        "actions": 11
+      },
+      {
+        "file": "song-sketch/fw155-dry-mix-recipe.json",
+        "sha256": "ca46c8b8bdefe30600d3f1111c93af04173ff7c6f414efcebe3c844d8f9cef90",
+        "bytes": 488,
+        "actions": 5
+      },
+      {
+        "file": "song-sketch/fw155-sparse-chorus-fallback-recipe.json",
+        "sha256": "232922843355ff23b87a46343f605c17dc8e76077a234714f0637e0e78420f31",
+        "bytes": 53665,
+        "actions": 2
+      }
+    ],
+    "probeRecipes": [
+      {
+        "file": "song-sketch/fw154-one-bar-live-recipe.json",
+        "sha256": "a7ebd73f2fc07037aa9b275dfd2662c1c25cfff2573e91b8feb11409bd15bec9",
+        "bytes": 210,
+        "actions": 1
+      },
+      {
+        "file": "song-sketch/fw154-beyond-pattern-note-recipe.json",
+        "sha256": "959b860dcbee3856c52ccb3593755c618a9ed77ffc2b01da2d42bdac4bfe33e5",
+        "bytes": 276,
+        "actions": 1
+      },
+      {
+        "file": "song-sketch/fw154-multi-clip-copy-probe-recipe.json",
+        "sha256": "c8e22e48c0fc0d11ff3285f3b1c7654119a9294f8c88786ae056bbc105871e10",
+        "bytes": 161,
+        "actions": 1
+      },
+      {
+        "file": "song-sketch/fw154-matrix-automation-probe-recipe.json",
+        "sha256": "efe8754882f88de717c0dec3b1be3c4bb79117a7404342605141debc096efe2e",
+        "bytes": 296,
+        "actions": 1
+      },
+      {
+        "file": "song-sketch/fw154-tempo-automation-probe-recipe.json",
+        "sha256": "f9a1e65e9e18c0807ac1831061d4a715e1c2f09e4de2f991b3dcba14bb62b8d4",
+        "bytes": 285,
+        "actions": 1
+      }
+    ],
+    "stageRevisions": {
+      "blank": {
+        "exit": 0,
+        "revision": "6039fce43e77bb63596ce87998f9ea52f30883925a9d710a077ed17128829381",
+        "sourceRevision": null,
+        "noteCount": null,
+        "trackCount": null
+      },
+      "apply-01-rhythm": {
+        "exit": 0,
+        "revision": "5cbce4c2b1e505d776d1ee2880a204930b4d9a62e372056d1bb9c5ba27983145",
+        "sourceRevision": "6039fce43e77bb63596ce87998f9ea52f30883925a9d710a077ed17128829381",
+        "noteCount": 0,
+        "trackCount": 2
+      },
+      "apply-02-foundation": {
+        "exit": 0,
+        "revision": "4e0e3ffd2feb510320931912c79dad204b4bc9194a4afe26c556cef4c7a3dfa7",
+        "sourceRevision": "5cbce4c2b1e505d776d1ee2880a204930b4d9a62e372056d1bb9c5ba27983145",
+        "noteCount": 0,
+        "trackCount": 4
+      },
+      "apply-03-strict": {
+        "exit": 0,
+        "revision": "bad26b80f1a34b2b9d58c33fc2dbfee5f6c41a254a4361c1d76c45969127b12b",
+        "sourceRevision": "4e0e3ffd2feb510320931912c79dad204b4bc9194a4afe26c556cef4c7a3dfa7",
+        "noteCount": 945,
+        "trackCount": 4
+      },
+      "apply-04-performance": {
+        "exit": 0,
+        "revision": "68a91c6024c28fd210d12f8b21f46aac219e790e63caa0c9f27249f59f843bb2",
+        "sourceRevision": "bad26b80f1a34b2b9d58c33fc2dbfee5f6c41a254a4361c1d76c45969127b12b",
+        "noteCount": 945,
+        "trackCount": 4
+      },
+      "apply-05-matrix": {
+        "exit": 0,
+        "revision": "1fbdab973934d470a70231c621ad7692203be967f843ad372aea4e29cca254cf",
+        "sourceRevision": "68a91c6024c28fd210d12f8b21f46aac219e790e63caa0c9f27249f59f843bb2",
+        "noteCount": 945,
+        "trackCount": 4
+      },
+      "apply-06-automation": {
+        "exit": 0,
+        "revision": "6232a4eed0045afcfa8218424001afc6a5aa86868af1f1aef5cb0896b5bc1315",
+        "sourceRevision": "1fbdab973934d470a70231c621ad7692203be967f843ad372aea4e29cca254cf",
+        "noteCount": 945,
+        "trackCount": 4
+      },
+      "apply-final": {
+        "exit": 0,
+        "revision": "20505cd724b1eb0cc473c11f58c757649622e6f1801174779c74c5dd60bf8e60",
+        "sourceRevision": "6232a4eed0045afcfa8218424001afc6a5aa86868af1f1aef5cb0896b5bc1315",
+        "noteCount": 945,
+        "trackCount": 6
+      }
+    },
+    "blankProjectSha256": "6c143ad31255109156eeb0596d2505168b3682912f2d4a4a35bb7f5dfefa7a74",
+    "finalProjectSha256": "2c35d919880b9de42b85756329f8b677e584d065f59b889ea53142ab31b0dfdf",
+    "media": {
+      "count": 4,
+      "framesEach": [
+        2972903
+      ],
+      "blake3Each": [
+        "3bec68818c37d3651cd2ec970bc60aea8bd8fc1b6167a04555f95a7c4a1fd935"
+      ],
+      "allBackingDataZero": true,
+      "bytesEach": 23783292
+    },
+    "commands": [
+      "$CLI blank /tmp/forge-fw141/fw141-blank.rizz.json",
+      "$CLI apply /tmp/forge-fw141/fw141-blank.rizz.json fw141-foundation-rhythm-recipe.json /tmp/forge-fw141/fw141-01-rhythm.rizz.json",
+      "$CLI apply /tmp/forge-fw141/fw141-01-rhythm.rizz.json fw141-foundation-harmony-recipe.json /tmp/forge-fw141/fw141-02-foundation.rizz.json",
+      "$CLI apply /tmp/forge-fw141/fw141-02-foundation.rizz.json fw142-147-strict-arrangement-recipe.json /tmp/forge-fw141/fw141-03-strict.rizz.json",
+      "$CLI apply /tmp/forge-fw141/fw141-03-strict.rizz.json fw148-performance-pass-recipe.json /tmp/forge-fw141/fw141-04-performance.rizz.json",
+      "$CLI apply /tmp/forge-fw141/fw141-04-performance.rizz.json fw149-matrix-patches-recipe.json /tmp/forge-fw141/fw141-05-matrix.rizz.json",
+      "$CLI apply /tmp/forge-fw141/fw141-05-matrix.rizz.json fw150-automation-recipe.json /tmp/forge-fw141/fw141-06-automation.rizz.json",
+      "$CLI apply /tmp/forge-fw141/fw141-06-automation.rizz.json fw151-mix-fx-recipe.json /tmp/forge-fw141/fw141-final.rizz.json"
+    ]
+  },
+  "fw149MatrixPatches": {
+    "signedDepthRule": "Saved matrix.N.depth is normalized 0..1 and binds as signed depth (2*x)-1; route entries use depth0 so the parameter-level control is authoritative.",
+    "Bass": [
+      "slot1 velocity -> filter1.cutoff, normalized0.66 signed+0.32: harder bass notes open the lowpass",
+      "slot2 lfo1 -> filter1.cutoff, normalized0.57 signed+0.14: slow note-local movement",
+      "slot3 key -> osc1.pos, normalized0.53 signed+0.06: higher notes use a slightly brighter Low Voltage frame"
+    ],
+    "Drums": [
+      "slot1 velocity -> osc1.level, normalized0.62 signed+0.24: accents hit harder without changing note data again",
+      "slot2 key -> filter1.cutoff, normalized0.55 signed+0.10: separates low kick roles from brighter hats/crashes"
+    ],
+    "Pad": [
+      "slot1 transport lfo1 -> filter1.cutoff, normalized0.61 signed+0.22: slow section-scale breathing",
+      "slot2 transport lfo2 -> osc1.pos, normalized0.57 signed+0.14: choir morph drift",
+      "slot3 env2 -> filter1.cutoff, normalized0.54 signed+0.08: attack opens then settles"
+    ],
+    "Lead": [
+      "slot1 velocity -> filter1.cutoff, normalized0.68 signed+0.36: accent brightness",
+      "slot2 velocity -> osc2.level, normalized0.60 signed+0.20: accents add Wire Chime edge",
+      "slot3 key -> filter1.cutoff, normalized0.55 signed+0.10: high hook notes remain open"
+    ],
+    "staticFallback": "fw149-static-fallback-recipe.json sets every matrix.N.depth to normalized0.5 (signed0). The static render remains musically playable; it differs from the expressive render by maxAbsDelta0.05757762864232063 and rmsDelta0.00502171269745121."
+  },
+  "fw150Automation": {
+    "lanes": [
+      "Bass forge:filter1.cutoff six points 180/260/720/220/820/240 Hz across intro/verse/chorus/breakdown/reprisal/outro",
+      "Pad forge:filter1.cutoff six points 420/650/1450/520/1600/620 Hz",
+      "Lead forge:osc1.pos five normalized points 0.32/0.48/0.30/0.55/0.36",
+      "Lead forge:filter1.cutoff five points 850/2100/700/2400/900 Hz"
+    ],
+    "supportedTargetsOnly": true
+  },
+  "fw151Mix": {
+    "returns": [
+      "Verb builtin.reverb mix100 volume-8dB",
+      "Echo builtin.delay mix100 volume-12dB pan+0.10"
+    ],
+    "sends": [
+      "Lead -> Verb -13dB post and Echo -19dB post (v2 multi-send schema)",
+      "Pad -> Verb -17dB (legacy v1 single-send schema)",
+      "Drums -> Verb -24dB (legacy v1 single-send schema)"
+    ],
+    "trackMix": {
+      "Bass": "-2dB pan0",
+      "Drums": "-3.5dB pan0",
+      "Pad": "-6dB pan-0.18",
+      "Lead": "-4.5dB pan+0.16",
+      "master": "-3dB"
+    },
+    "wetVsDry": {
+      "maxAbsDelta": 0.0023234793916344643,
+      "rmsDelta": 0.0002861185180376199,
+      "nonidenticalSamples": 5851415
+    }
+  },
+  "fw152Reusable": {
+    "instrumentValidation": {
+      "bass": {
+        "exit": 0,
+        "revision": "a5400e83fb0170efbda75a1c2dba874f1e8b70e0aaf3b6f14f732bfefb8dd5a1",
+        "sourceRevision": "6039fce43e77bb63596ce87998f9ea52f30883925a9d710a077ed17128829381",
+        "noteCount": 0,
+        "trackCount": 1
+      },
+      "drums": {
+        "exit": 0,
+        "revision": "d8fad0dda987b9173a1c96d1522636ff8be56236eabd0c8f4c7c59d9d6409b7d",
+        "sourceRevision": "6039fce43e77bb63596ce87998f9ea52f30883925a9d710a077ed17128829381",
+        "noteCount": 0,
+        "trackCount": 1
+      },
+      "pad": {
+        "exit": 0,
+        "revision": "18d4effe60f3e85b1961184acc69a2eb55dc943532497f780b69f3e6deb52a02",
+        "sourceRevision": "6039fce43e77bb63596ce87998f9ea52f30883925a9d710a077ed17128829381",
+        "noteCount": 0,
+        "trackCount": 1
+      },
+      "lead": {
+        "exit": 0,
+        "revision": "a11b041d24e9dc7e33fff23e04356f528fcf3b49d6ffd5a71bf57278e5cfdf33",
+        "sourceRevision": "6039fce43e77bb63596ce87998f9ea52f30883925a9d710a077ed17128829381",
+        "noteCount": 0,
+        "trackCount": 1
+      }
+    },
+    "downtempoVariation": {
+      "recipe": {
+        "file": "song-sketch/fw152-downtempo-variation-recipe.json",
+        "sha256": "7cb280f047ae44014c3e08118daa0e7ce8b6c2a000525acbb3d4837b899e8448",
+        "bytes": 55871,
+        "actions": 11
+      },
+      "exit": 0,
+      "noteCounts": {
+        "Drums": 341,
+        "Lead": 113
+      },
+      "renderSha256": "7db8714317741898465fc8b4e08c08794808feaceb14a9a2aa32e693172584e3",
+      "frames": 4006957,
+      "seconds": 83.47827083333334,
+      "peak": 0.04766521230340004,
+      "rms": 0.011921994249204853
+    }
+  },
+  "fw153Rebuild": {
+    "exits": {
+      "chain": "all seven apply stages exit0 in first and independent rebuild",
+      "render": "exit0"
+    },
+    "semanticEqual": true,
+    "compared": "reopened notes, clips, Forge patches/routes, automation lanes/points, pan/levels, sends/returns/effects and master volume after canonicalizing random IDs/media paths",
+    "noteCounts": {
+      "Bass": 184,
+      "Drums": 469,
+      "Pad": 179,
+      "Lead": 113,
+      "Verb": 0,
+      "Echo": 0
+    },
+    "automationPoints": {
+      "Bass": 6,
+      "Pad": 6,
+      "Lead": 10
+    },
+    "sendCounts": {
+      "Drums": 1,
+      "Lead": 2,
+      "Pad": 1
+    },
+    "firstRenderSha256": "7632c27a108be32b0024db840ace9a1b57b29e62f3fd352b4fe2c7a8d8d354e8",
+    "rebuildRenderSha256": "7632c27a108be32b0024db840ace9a1b57b29e62f3fd352b4fe2c7a8d8d354e8",
+    "bitExactAudio": true
+  },
+  "fw154Blockers": {
+    "catalogEvidence": {
+      "liveForgeDescription": "Create an editable direct Forge MIDI track and one empty pattern at tick 0. Supply exactly one of preset or patch. Use notes or compose, then forge by track name. Apply generates a silent backing WAV within the recipe audio budget.",
+      "clipDescription": "Move, resize, rename or adjust a clip. Moves preserve source offset. Moves and resizes must end by tick 1000000000. Fades together must fit the new length. Overlaps allowed.",
+      "notesDescription": "Replace all notes of a live synth clip, keeping its tone, grid, timeline trims and backing WAV. [] clears the pattern.",
+      "multiClipImplication": "live_forge creates exactly one empty pattern at tick0; notes replaces all notes of one existing live synth clip; no catalog action creates/duplicates/splits an additional direct Forge MIDI clip."
+    },
+    "executableCases": [
+      {
+        "probe": "fw154-beyond",
+        "expectedNeed": "write a note in bar 2 of a one-bar live pattern",
+        "actualExit": 64,
+        "actualError": {
+          "code": "invalid_action",
+          "index": 0,
+          "message": "notes[0] needs positive duration within 0..3840 ticks"
+        }
+      },
+      {
+        "probe": "fw154-copy",
+        "expectedNeed": "copy or section-edit a live Forge clip for a multi-clip arrangement",
+        "actualExit": 64,
+        "actualError": {
+          "code": "invalid_action",
+          "index": 0,
+          "message": "clip: use notes or compose to edit a direct Forge MIDI pattern"
+        }
+      },
+      {
+        "probe": "fw154-matrixauto",
+        "expectedNeed": "automate matrix depth as a Forge target",
+        "actualExit": 64,
+        "actualError": {
+          "code": "invalid_action",
+          "index": 0,
+          "message": "target: expected continuous Forge control"
+        }
+      },
+      {
+        "probe": "fw154-tempoauto",
+        "expectedNeed": "automate a tempo map through the generic target lane",
+        "actualExit": 64,
+        "actualError": {
+          "code": "invalid_action",
+          "index": 0,
+          "message": "target: expected device:<insert>/<key>"
+        }
+      }
+    ],
+    "multiClipNeed": "Section-local independent clips, clip copying/splitting and arrangement trimming require either multiple tracks or one long 32-bar pattern in this CLI revision. This production uses one long pattern per track as the working fallback."
+  },
+  "fw155ListeningCandidates": {
+    "masterWav": {
+      "sha256": "7632c27a108be32b0024db840ace9a1b57b29e62f3fd352b4fe2c7a8d8d354e8",
+      "frames": 2972903,
+      "seconds": 61.93547916666667,
+      "peak": 0.10208085179328918,
+      "rms": 0.015552042932319746,
+      "renderExit": 0,
+      "elapsedSecondsParallel": 11.73
+    },
+    "dryWav": {
+      "sha256": "8632b64dad271c0295308f4896bda03f1ab635b63777a3156ca952a7b1f9f68d",
+      "frames": 2972903,
+      "peak": 0.10199578106403351,
+      "rms": 0.015544710739622557,
+      "purpose": "same levels/pan without returns or send effects"
+    },
+    "staticWav": {
+      "sha256": "b50f78985a51648af9a78d5cfbd5be5ac5188501f4e0b16a8a91987183de2a4c",
+      "frames": 2972903,
+      "peak": 0.08195388317108154,
+      "rms": 0.015503309177983213,
+      "purpose": "matrix fallback comparison"
+    },
+    "sparseWav": {
+      "sha256": "d159a6c654544c45606c9cf9fde2e03914e1eef689a3e416668bf6b7cdce9722",
+      "frames": 2972903,
+      "peak": 0.09570711106061935,
+      "rms": 0.01546890921935375,
+      "purpose": "lower-density/lower-CPU chorus fallback; 809 notes instead of945"
+    },
+    "downtempoWav": {
+      "sha256": "7db8714317741898465fc8b4e08c08794808feaceb14a9a2aa32e693172584e3",
+      "frames": 4006957,
+      "peak": 0.04766521230340004,
+      "rms": 0.011921994249204853,
+      "purpose": "second genre variation at 92 BPM; 817 notes"
+    },
+    "landmarks124Bpm": {
+      "intro pickup": {
+        "peak": 0.031362101435661316,
+        "rms": 0.003614353310291519,
+        "seconds": [
+          0.0,
+          3.871
+        ]
+      },
+      "verse": {
+        "peak": 0.06273609399795532,
+        "rms": 0.015740795952461476,
+        "seconds": [
+          3.871,
+          15.484
+        ]
+      },
+      "chorus": {
+        "peak": 0.10373710095882416,
+        "rms": 0.017907805835022248,
+        "seconds": [
+          15.484,
+          30.968
+        ]
+      },
+      "breakdown": {
+        "peak": 0.05951889231801033,
+        "rms": 0.011363032206163354,
+        "seconds": [
+          30.968,
+          38.71
+        ]
+      },
+      "varied reprisal": {
+        "peak": 0.0863916203379631,
+        "rms": 0.018040984493099266,
+        "seconds": [
+          38.71,
+          54.194
+        ]
+      },
+      "resolved outro": {
+        "peak": 0.05093332380056381,
+        "rms": 0.012086371339069316,
+        "seconds": [
+          54.194,
+          61.935
+        ]
+      }
+    },
+    "landmarks92Bpm": {
+      "intro pickup": {
+        "peak": 0.012563090771436691,
+        "rms": 0.001855754861233846,
+        "seconds": [
+          0.0,
+          5.217
+        ]
+      },
+      "verse": {
+        "peak": 0.04132632538676262,
+        "rms": 0.012225251640394518,
+        "seconds": [
+          5.217,
+          20.87
+        ]
+      },
+      "chorus": {
+        "peak": 0.046801526099443436,
+        "rms": 0.013566130555486198,
+        "seconds": [
+          20.87,
+          41.739
+        ]
+      },
+      "breakdown": {
+        "peak": 0.04106499254703522,
+        "rms": 0.009322063417889359,
+        "seconds": [
+          41.739,
+          52.174
+        ]
+      },
+      "varied reprisal": {
+        "peak": 0.04856657609343529,
+        "rms": 0.013615910086903035,
+        "seconds": [
+          52.174,
+          73.043
+        ]
+      },
+      "resolved outro": {
+        "peak": 0.03502020612359047,
+        "rms": 0.009675213054728859,
+        "seconds": [
+          73.043,
+          83.478
+        ]
+      }
+    },
+    "renderCommands": [
+      "$CLI render /tmp/forge-fw141/fw141-final.rizz.json /tmp/forge-fw141/fw141-final.wav --range 32",
+      "$CLI render /tmp/forge-fw141/fw155-dry.rizz.json /tmp/forge-fw141/fw155-dry.wav --range 32",
+      "$CLI render /tmp/forge-fw141/fw149-static-final.rizz.json /tmp/forge-fw141/fw149-static.wav --range 32",
+      "$CLI render /tmp/forge-fw141/fw155-sparse.rizz.json /tmp/forge-fw141/fw155-sparse.wav --range 32",
+      "$CLI render /tmp/forge-fw141/fw152-downtempo.rizz.json /tmp/forge-fw141/fw152-downtempo.wav --range 32"
+    ]
+  },
+  "fw156WalkthroughAndStudioHosted": {
+    "walkthroughFile": "song-sketch/FW141-156-PRODUCTION.md",
+    "evidenced": "CLI inspect/project JSON proves the four clips retain org.rizzdaw.pattern editable notes, org.rizzdaw.live-midi is1, Forge patch JSON is embedded per track, and backing WAV data is all zero. Offline render is audible because direct Forge synthesis is active, not because backing media contains audio.",
+    "notEvidenced": "No Studio/Rune interactive ingestion, hosted VST3 playback, commercial host, acoustic listening or CPU realtime benchmark was performed in this lane. Offline render elapsed times are parallel-wall-clock observations only, not realtime CPU proof.",
+    "studioVsHostedWhereEvidenced": "Compared with hosted adapter constraints previously audited in the Forge VST3 lane, this project-recipe lane exposes full saved patch JSON and seven local Forge automation destinations. The hosted VST3 adapter exposes a smaller host parameter set; no new hosted test is claimed here. Studio/Rune differences cannot be stated beyond the CLI/project evidence because Studio ingestion is Astra/integrator owned."
+  },
+  "observations": [
+    "The dense master peaks at only0.10208085179328918 mono-mix amplitude, leaving substantial headroom.",
+    "Wet and dry renders are distinct in 5851415 float samples but the send effects are deliberately subtle.",
+    "Static matrix fallback remains coherent but has lower peak and no performance-linked brightness movement.",
+    "Sparse fallback reduces total notes945->809 and peak0.10208085179328918->0.09570711106061935.",
+    "Downtempo variation renders beyond the original backing-media duration to4006957 frames at92 BPM, evidencing direct note rendering rather than playback limited to silent backing length.",
+    "Single-send route actions serialize as legacy v1 fields while multi-send Lead serializes as v2; rebuild comparison canonicalized and verified both forms exactly."
+  ],
+  "limitations": [
+    "One constant tempo per project; tempo-map automation is unsupported.",
+    "One direct Forge MIDI clip per live_forge track at tick0; section-local multi-clip editing is unavailable.",
+    "Only seven continuous Forge automation destinations are supported; matrix depth is not one of them.",
+    "No Studio/Rune ingestion or hosted VST3 playback was tested here.",
+    "Audio files/projects remain local private verification artifacts and are not committed."
+  ]
+}

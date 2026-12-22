@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "live_forge",
+      "name": "Bass",
+      "bars": 32,
+      "patch": {
+        "version": 1,
+        "set": {},
+        "route": []
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Bass",
+      "set": {
+        "env1.attack": 0.0003,
+        "env1.decay": 0.48,
+        "env1.release": 0.34,
+        "env1.sustain": 0.68,
+        "filter1.cutoff": 0.3,
+        "filter1.drive": 0.16,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.18,
+        "glide.time": 0.018,
+        "glide.trigger": "legato",
+        "glide.type": "time",
+        "lfo1.bipolar": true,
+        "lfo1.origin": "note",
+        "lfo1.shape": "triangle",
+        "lfo1.sync": "1/8",
+        "matrix.1.depth": 0.66,
+        "matrix.2.depth": 0.57,
+        "matrix.3.depth": 0.53,
+        "mode": "legato",
+        "osc1.detune": 0.08,
+        "osc1.level": 0.62,
+        "osc1.pos": 0.24,
+        "osc1.random": 0.08,
+        "osc1.spread": 0.24,
+        "osc1.table": "Low Voltage",
+        "osc1.unison": 2,
+        "osc2.level": 0.14,
+        "osc2.pos": 0.05,
+        "osc2.table": "Basic",
+        "polyphony": 8
+      },
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.0
+        },
+        {
+          "slot": 2,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "depth": 0.0
+        },
+        {
+          "slot": 3,
+          "source": "key",
+          "dest": "osc1.pos",
+          "depth": 0.0
+        }
+      ]
+    }
+  ]
+}

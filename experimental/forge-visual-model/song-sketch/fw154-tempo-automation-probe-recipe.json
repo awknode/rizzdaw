@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "tempo",
+      "points": [
+        {
+          "tick": 0,
+          "value": 124.0
+        },
+        {
+          "tick": 3840,
+          "value": 132.0
+        }
+      ]
+    }
+  ]
+}

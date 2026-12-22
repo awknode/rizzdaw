@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "One Bar Lead",
+      "clip": "One Bar Lead",
+      "notes": [
+        {
+          "start": 3840,
+          "duration": 240,
+          "key": 69,
+          "velocity": 80
+        }
+      ]
+    }
+  ]
+}

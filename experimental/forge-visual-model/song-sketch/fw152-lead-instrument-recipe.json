@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "live_forge",
+      "name": "Lead",
+      "bars": 32,
+      "patch": {
+        "version": 1,
+        "set": {},
+        "route": []
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Lead",
+      "set": {
+        "env1.attack": 0.0002,
+        "env1.decay": 0.58,
+        "env1.release": 0.46,
+        "env1.sustain": 0.3,
+        "env2.attack": 0.0001,
+        "env2.decay": 0.54,
+        "env2.release": 0.38,
+        "env2.sustain": 0.0,
+        "filter1.cutoff": 0.66,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.14,
+        "matrix.1.depth": 0.68,
+        "matrix.2.depth": 0.6,
+        "matrix.3.depth": 0.55,
+        "mode": "poly",
+        "osc1.detune": 0.06,
+        "osc1.level": 0.5,
+        "osc1.pos": 0.42,
+        "osc1.spread": 0.3,
+        "osc1.table": "Gold Keys",
+        "osc1.unison": 2,
+        "osc2.level": 0.14,
+        "osc2.pos": 0.36,
+        "osc2.table": "Wire Chime",
+        "polyphony": 12
+      },
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.0
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc2.level",
+          "depth": 0.0
+        },
+        {
+          "slot": 3,
+          "source": "key",
+          "dest": "filter1.cutoff",
+          "depth": 0.0
+        }
+      ]
+    }
+  ]
+}
