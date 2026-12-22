@@ -57,3 +57,47 @@ variation. The runner also calls `validate` on the master. `--render` measures
 the original 32-bar mix at 48 kHz (2,972,903 stereo float frames), reports peak
 and RMS by section, and rejects silence, nonfinite samples and peaks at or above
 full scale. A failed check stops the run and leaves earlier stages for inspection.
+
+## Compare two masters
+
+Use Python 3.10+ to compare existing files read-only. The JSON report goes to
+stdout; exit **0** means identical audio bytes, **1** means different audio
+bytes, and **2** means invalid input or a failed command.
+
+```sh
+python3 examples/agent-northbound/compare.py debug.wav release.wav > comparison.json
+```
+
+By default both inputs must contain the full 2,972,903 frames. `--prefix`
+accepts equal-length shorter renders starting at project frame zero. The
+reader checks RIFF lengths, stereo 48 kHz float32 format (standard or
+extensible), a single frame-aligned data chunk and finite samples. It reads
+at most 64 KiB at a time and caps file size at full audio plus 1 MiB.
+
+To compare builds, point both CLIs at **one** saved `Northbound Static.rizz`
+with its backing folders intact. Use executable paths and a new output
+directory. This renders `a.wav` and `b.wav` sequentially with `--rate 48000
+--range 32` and the same `--block` (default 512). To test block sensitivity,
+repeat with `--block 127` and a different output directory.
+
+```sh
+python3 examples/agent-northbound/compare.py \
+  --render "/home/mojo/northbound/Northbound Static.rizz" \
+  --cli-a /path/to/debug/rizzdaw-cli --cli-b /path/to/release/rizzdaw-cli \
+  --block 512 --out /home/mojo/compare-512 > comparison-512.json
+```
+
+- Check `same_file_bytes` and `same_audio_bytes` separately. The report
+  includes SHA-256 for each file and its data chunk, plus the comparison
+  host and Python version. Render mode adds executable hashes, exact commands
+  and a project hash checked after each run. Keep external media unchanged.
+- `first_difference` gives the zero-based interleaved sample and stereo frame,
+  channel, time, section and both values. `changed` counts different sample
+  bit patterns, including signed zero. The section map assumes this 124 BPM
+  arrangement. For example, frames 46,452–58,160 cover the first Drums attack
+  and its Verb send before Lead enters.
+- Overall and section peak and RMS measure **A minus B** across both channels,
+  including unchanged samples. dBFS is `20 log10(level)`; `null` denotes zero
+  level. `nonzero_error_counts` bins absolute errors below the first dBFS edge,
+  then between successive edges (lower inclusive), then at or above the last.
+  These counts plus `zero_error` (including signed-zero changes) equal `samples`.
