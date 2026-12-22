@@ -5073,3 +5073,61 @@ fn uiw40_compact_label_budget_honest() {
     assert!(row.chars().count() <= 50, "bounded at shelf budget: {row:?}");
     assert!(row.contains('…'), "honest truncation ellipsis: {row:?}");
 }
+
+// ---------------------------------------------------------------------
+// UIW41: responsive modulation route detail at compact widths.
+
+#[test]
+fn uiw41_width_rule_exact() {
+    use crate::workspace_ui::mod_routes::ModRoutesLayout;
+    assert_eq!(ModRoutesLayout::for_width(1200.0), ModRoutesLayout::Wide);
+    assert_eq!(ModRoutesLayout::for_width(340.0), ModRoutesLayout::Wide);
+    assert_eq!(ModRoutesLayout::for_width(339.0), ModRoutesLayout::Compact);
+    assert_eq!(ModRoutesLayout::for_width(220.0), ModRoutesLayout::Compact);
+}
+
+#[test]
+fn uiw41_compact_preserves_physical_labels_and_signed_range() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| { s.mod_routes_width = 260.0; });
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // Physical identity exact and whole — never truncated/elided.
+    assert!(labels.iter().any(|l| l == "lfo1 → cutoff"), "identity whole: {:?}", labels.iter().filter(|l| l.contains("lfo1")).collect::<Vec<_>>());
+    // Signed depth and extent on their own exact detail line.
+    assert!(labels.iter().any(|l| l == "depth +0.40 bipolar extent [+0.20, +1.00]"), "signed detail exact");
+    assert!(labels.iter().any(|l| l == "depth -0.30 extent [+0.20, +0.50]"), "negative signed detail exact");
+}
+
+#[test]
+fn uiw41_compact_depth_still_editable() {
+    use crate::workspace_ui::mod_routes::{ModRoutesAction, reduce as mr_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| { s.mod_routes_width = 260.0; });
+    rt.frame(0.016);
+    // Keyboard nudge through the focused row at compact width.
+    rt.update(|_s, tx| tx.focus("wui-mod-mod-route-r1", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    let depth_sets: Vec<_> = rt.state.log.iter().filter(|l| l.contains("DepthSet")).collect();
+    assert!(!depth_sets.is_empty(), "compact nudge emits depth edit: {depth_sets:?}");
+    assert!(depth_sets[0].contains("+0.5") || depth_sets[0].contains("0.5"), "exact nudged depth: {}", depth_sets[0]);
+    // Disabled route still refuses through every path.
+    let rev = rt.state.mod_routes[0].revision;
+    let before = rt.state.log.len();
+    let r3 = rt.state.mod_routes[0].routes.iter().find(|r| r.disabled_reason.is_some()).map(|r| r.route_id.clone());
+    if let Some(r3) = r3 {
+        let intents = mr_reduce(&mut rt.state, ModRoutesAction::NudgeDepth { routes: "mod".into(), route: r3, delta: 0.1, revision: rev });
+        assert!(intents.is_empty(), "disabled refuses at compact width");
+    }
+    assert_eq!(rt.state.log.len(), before, "nothing emitted");
+}
+
+#[test]
+fn uiw41_wide_layout_unchanged() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "lfo1 → cutoff depth +0.40 bipolar extent [+0.20, +1.00]"), "wide single line unchanged");
+}

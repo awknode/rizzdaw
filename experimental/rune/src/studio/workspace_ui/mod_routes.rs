@@ -249,7 +249,25 @@ pub fn dispatch_mod_routes<S: ModRoutesHost>(s: &mut S, action: ModRoutesAction)
     }
 }
 
-pub fn view<S: ModRoutesHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &ModRoutesModel) -> El {
+/// Responsive layout contract: the host states its width budget and the
+/// rows restructure to fit — compact rows stack the physical identity
+/// (source → destination, never truncated) above the exact signed depth
+/// and extent line, so truth is never elided at any width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ModRoutesLayout {
+    Wide,
+    Compact,
+}
+
+impl ModRoutesLayout {
+    /// Rows need roughly 340pt for one line at caption scale; narrower
+    /// hosts get the stacked compact form.
+    pub fn for_width(width: f32) -> Self {
+        if width < 340.0 { Self::Compact } else { Self::Wide }
+    }
+}
+
+pub fn view<S: ModRoutesHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &ModRoutesModel, layout: ModRoutesLayout) -> El {
     let key = format!("wui-mod-{}", model.key);
     let rkey = model.key.clone();
     let revision = model.revision;
@@ -272,31 +290,53 @@ pub fn view<S: ModRoutesHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mode
     for (i, route) in model.routes.iter().enumerate() {
         let (lo, hi) = extent(route);
         let extent_text = format!("[{:+.2}, {:+.2}]", lo, hi);
-        let label = match &route.disabled_reason {
-            Some(reason) => format!(
-                "{} → {} — inactive: {reason}",
-                route.source, route.destination,
-            ),
+        // Physical identity is never truncated — source/destination are
+        // the exact host names at every width. Compact layout stacks the
+        // identity line above the signed depth/extent detail line.
+        let identity = format!("{} → {}", route.source, route.destination);
+        let detail = match &route.disabled_reason {
+            Some(reason) => format!("inactive: {reason}"),
             None => format!(
-                "{} → {} depth {:+.2}{} extent {}",
-                route.source,
-                route.destination,
+                "depth {:+.2}{} extent {}",
                 route.depth,
                 if route.bipolar { " bipolar" } else { "" },
                 extent_text,
             ),
         };
+        let compact = layout == ModRoutesLayout::Compact;
+        let label = if compact {
+            identity.clone()
+        } else {
+            match &route.disabled_reason {
+                Some(_) => format!("{identity} — {detail}"),
+                None => format!("{identity} {detail}"),
+            }
+        };
         let active = route.disabled_reason.is_none();
         let rid = route.route_id.clone();
         let rkey2 = rkey.clone();
-        let mut rowel = row()
-            .key(format!("{key}-route-{}", route.route_id))
-            .child(
-                text(label)
+        // Compact stacks vertically: identity line above the exact
+        // signed depth/extent detail line — nothing elided.
+        let mut rowel = if compact {
+            col()
+        } else {
+            row()
+        }
+        .key(format!("{key}-route-{}", route.route_id))
+        .child(
+            text(label)
+                .font(CAPTION)
+                .color(if active { t.text } else { t.secondary })
+                .key(format!("{key}-label-{i}")),
+        );
+        if compact {
+            rowel = rowel.child(
+                text(detail.clone())
                     .font(CAPTION)
-                    .color(if active { t.text } else { t.secondary })
-                    .key(format!("{key}-label-{i}")),
+                    .color(if active { t.accent } else { t.secondary })
+                    .key(format!("{key}-detail-{i}")),
             );
+        }
         let rid_drag = route.route_id.clone();
         let rid_rm = route.route_id.clone();
         let rid_btn = route.route_id.clone();

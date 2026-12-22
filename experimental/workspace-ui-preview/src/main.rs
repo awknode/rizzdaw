@@ -81,6 +81,7 @@ pub struct Preview {
     automation_list_ui: AutomationListUi,
     automation_lists: Vec<AutomationListModel>,
     automation_layout: workspace_ui::automation_list::AutomationNavLayout,
+    mod_routes_width: f32,
     arp_lane_ui: ArpLaneUi,
     arp_lanes: Vec<ArpLaneModel>,
     create_track_ui: CreateTrackUi,
@@ -352,6 +353,7 @@ impl Default for Preview {
             }],
             automation_list_ui: AutomationListUi::default(),
             automation_layout: workspace_ui::automation_list::AutomationNavLayout::PANE_320,
+            mod_routes_width: 1200.0,
             automation_lists: vec![AutomationListModel {
                 key: "al".to_owned(),
                 lanes: vec![
@@ -666,7 +668,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::console_nav::view::<Preview>(s, _cx, t, &s.console_navs[0]));
     root = root.child(workspace_ui::meter_detail::view::<Preview>(s, _cx, t, &s.meters[0]));
     root = root.child(workspace_ui::transfer::view::<Preview>(s, _cx, t, &s.transfers[0]));
-    root = root.child(workspace_ui::mod_routes::view::<Preview>(s, _cx, t, &s.mod_routes[0]));
+    root = root.child(workspace_ui::mod_routes::view::<Preview>(s, _cx, t, &s.mod_routes[0], workspace_ui::mod_routes::ModRoutesLayout::for_width(s.mod_routes_width)));
     root = root.child(workspace_ui::surface_picker::view::<Preview>(s, _cx, t, &s.surface_pickers[0]));
     root = root.child(workspace_ui::preset_switcher::view::<Preview>(s, _cx, t, &s.preset_switchers[0]));
     root = root.child(workspace_ui::automation_list::view::<Preview>(s, _cx, t, &s.automation_lists[0], s.automation_layout));
