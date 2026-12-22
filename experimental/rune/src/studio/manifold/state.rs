@@ -231,6 +231,10 @@ pub struct Editor {
     /// Host replacement landed after baseline: further edits are refused
     /// until the musician explicitly reloads or discards the draft.
     pub stale: bool,
+    /// Host-reported descriptor-set identity differs from the session's:
+    /// every mutation refuses — reinterpreting saved values against a
+    /// different domain is corruption, not adaptation.
+    pub descriptor_mismatch: bool,
     /// Dirty-switch protection: a preset choice is armed and modal until the
     /// musician confirms discarding the dirty draft.
     pub pending_switch: Option<usize>,
@@ -252,6 +256,7 @@ impl Editor {
             modulation_connected: false,
             waveform: None,
             stale: false,
+            descriptor_mismatch: false,
             pending_switch: None,
         }
     }
@@ -353,6 +358,12 @@ pub enum Action {
         instance: InstanceId,
         connected: bool,
     },
+    /// Host reports the descriptor-set identity now in force for an
+    /// instance. Mismatch refuses mutation; match clears it.
+    SupplyDescriptorIdentity {
+        instance: InstanceId,
+        identity: u64,
+    },
     SupplyWaveform {
         instance: InstanceId,
         sample_count: u64,
@@ -438,6 +449,9 @@ pub enum Refusal {
     NoEditor,
     /// Region or view request is outside the supplied sample data.
     BadRegion,
+    /// The descriptor set in force differs from the draft's: mutation would
+    /// reinterpret saved values against the wrong domain.
+    DescriptorMismatch,
 }
 
 impl Refusal {
@@ -460,6 +474,10 @@ impl Refusal {
             Refusal::EmptyHistory => "Nothing to undo.".to_owned(),
             Refusal::NoEditor => "No editor session.".to_owned(),
             Refusal::BadRegion => "Outside the supplied sample data.".to_owned(),
+            Refusal::DescriptorMismatch => {
+                "The instrument's control layout changed; reload the editor to continue."
+                    .to_owned()
+            }
         }
     }
 }
@@ -1095,6 +1113,21 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             }
             Ok(vec![])
         }
+        SupplyDescriptorIdentity { instance, identity } => {
+            let certified = crate::manifold::descriptor::set_identity(
+                &crate::manifold::descriptor::plucked_string_set(),
+            );
+            let mismatch = identity != certified;
+            if let Some(editor) = state.editor.as_mut()
+                && editor.instance == instance
+            {
+                editor.descriptor_mismatch = mismatch;
+            }
+            if let Some(parked) = state.parked.get_mut(&instance) {
+                parked.descriptor_mismatch = mismatch;
+            }
+            Ok(vec![])
+        }
         SupplyWaveform {
             instance,
             sample_count,
@@ -1307,6 +1340,9 @@ fn mutate_draft(
     let editor = editor.as_mut().ok_or(Refusal::NoEditor)?;
     if editor.stale {
         return Err(Refusal::StaleDraft);
+    }
+    if editor.descriptor_mismatch {
+        return Err(Refusal::DescriptorMismatch);
     }
     let ready = instances
         .iter()
@@ -1796,6 +1832,40 @@ mod tests {
             reduce(&mut s, Action::ResolveInstanceSwitch { keep: true }).unwrap();
         }
         assert!(s.parked.len() <= PARKED_LIMIT);
+    }
+
+
+    #[test]
+    fn descriptor_identity_mismatch_refuses_mutation_and_recovers() {
+        let mut s = open();
+        let certified = crate::manifold::descriptor::set_identity(
+            &crate::manifold::descriptor::plucked_string_set(),
+        );
+        reduce(&mut s, Action::SupplyDescriptorIdentity {
+            instance: InstanceId(1),
+            identity: certified.wrapping_add(1),
+        }).unwrap();
+        assert_eq!(
+            reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }),
+            Err(Refusal::DescriptorMismatch),
+            "mismatched set: mutation refuses rather than reinterpreting"
+        );
+        // Host restores the certified set: mutation resumes.
+        reduce(&mut s, Action::SupplyDescriptorIdentity {
+            instance: InstanceId(1),
+            identity: certified,
+        }).unwrap();
+        assert!(reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).is_ok());
+    }
+
+    #[test]
+    fn no_fabricated_feedback_or_automation_badges() {
+        let s = open();
+        let editor = s.editor.as_ref().unwrap();
+        assert!(editor.feedback.is_none(), "no feedback without supply");
+        assert!(editor.lanes.is_empty(), "no lane badges without supply");
+        assert!(editor.modulation.is_empty(), "no modulation without supply");
+        assert!(!editor.modulation_connected);
     }
 
     #[test]
