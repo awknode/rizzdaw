@@ -5,7 +5,7 @@ use super::{
     session,
     tracks::{self, Create},
 };
-use rune::{El, Key, TextEdit, TextStyle, Tx, el, text_input};
+use rune::{AutoComplete, El, HasPopup, Key, TextEdit, TextStyle, Tx, el, text_input};
 
 pub(super) const PRIMARY: &str = if cfg!(target_os = "macos") {
     "Cmd"
@@ -64,7 +64,10 @@ impl State {
             .iter()
             .enumerate()
             .filter_map(|(i, &(name, keys, _))| {
-                let text = format!("{name} {keys}").to_ascii_lowercase();
+                let mut text = format!("{name} {keys}").to_ascii_lowercase();
+                if matches!(name, PLAY_STOP | PLAY_PAUSE) {
+                    text.push_str(" playback");
+                }
                 query
                     .split_whitespace()
                     .all(|word| text.contains(word))
@@ -79,6 +82,18 @@ impl State {
     }
 }
 
+// Keep both verbs searchable even when only one is the current action.
+pub(super) const PLAY_STOP: &str = "Play / stop";
+pub(super) const PLAY_PAUSE: &str = "Play / pause";
+
+pub(super) fn playback_name(name: &'static str, playing: bool) -> &'static str {
+    match (name, playing) {
+        (PLAY_STOP, true) => "Stop playback",
+        (PLAY_PAUSE, true) => "Pause playback",
+        _ => name,
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Action {
     Show(Page),
@@ -89,8 +104,8 @@ enum Action {
 use Action::{Add, Edit, Run, Show};
 
 const COMMANDS: &[(&str, &str, Action)] = &[
-    ("Play / stop", "Space", Run(|s, _| s.play_stop())),
-    ("Play / pause", "Shift+Space", Run(|s, _| s.toggle())),
+    (PLAY_STOP, "Space", Run(|s, _| s.play_stop())),
+    (PLAY_PAUSE, "Shift+Space", Run(|s, _| s.toggle())),
     ("Return to start", "Home", Run(|s, _| s.seek(0))),
     ("Undo", "Ctrl+Z", Run(|s, _| s.run(|c| c.undo().map(drop)))),
     (
@@ -406,10 +421,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
     let state = &s.commands;
     let results = state.results();
-    let field = text_input(&state.query, TextStyle::new(16. * u, 500.))
+    let mut field = text_input(&state.query, TextStyle::new(16. * u, 500.))
         .key("command-search")
+        .role("combobox")
         .label("Search commands and shortcuts")
         .single_line()
+        .auto_complete(AutoComplete::List)
+        .has_popup(HasPopup::Listbox)
+        .expanded(!results.is_empty())
         .autofocus()
         .max_len(100)
         .size(528. * u, 42. * u)
@@ -443,6 +462,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 execute(s, tx, id);
             }
         });
+    // The text input keeps the caret. Identify the exact mounted option that
+    // Enter will run, including after filtering or paging the results.
+    if let Some(id) = results.get(state.selected) {
+        field = field
+            .controls("command-results")
+            .active_descendant(format!("command-{id}"));
+    }
 
     let mut dialog = el()
         .key("command-palette")
@@ -477,15 +503,32 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .selected
         .saturating_sub(ROWS / 2)
         .min(results.len().saturating_sub(ROWS));
+    let mut list = el()
+        .key("command-results")
+        .role("listbox")
+        .label("Matching commands")
+        .size(528. * u, 34. * results.len().min(ROWS) as f32 * u);
     for (row, &id) in results.iter().skip(first).take(ROWS).enumerate() {
-        let (name, keys, _) = COMMANDS[id];
+        let (name, keys, action) = COMMANDS[id];
+        let name = match action {
+            Edit("loop") if s.song.doc().loop_enabled() => "Toggle loop (currently on)",
+            Edit("loop") => "Toggle loop (currently off)",
+            _ => playback_name(name, s.playing),
+        };
         let keys = shortcut(keys);
         let selected = first + row == state.selected;
         let ink = if selected { p.bg } else { p.dim };
         let item = el()
             .key(format!("command-{id}"))
-            .role("button")
-            .label(format!("{name} {keys}"))
+            .role("option")
+            .label(if keys.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{name} {keys}")
+            })
+            .a11y_selected(selected)
+            .position_in_set(first + row + 1, results.len())
+            .focusable(false)
             .size(528. * u, 32. * u)
             .radius(4. * u)
             .fill(if selected { p.accent } else { p.panel })
@@ -493,13 +536,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .on_press(move |s: &mut Studio, tx: &mut Tx| execute(s, tx, id))
             .child(p.label(name, 14., 600., ink).absolute(10. * u, 6. * u))
             .child(p.label(keys, 12., 550., ink).absolute(358. * u, 8. * u));
-        dialog = dialog.child(item.absolute(16. * u, (98. + 34. * row as f32) * u));
+        list = list.child(item.absolute(0., 34. * row as f32 * u));
     }
     if results.is_empty() {
         dialog = dialog.child(
             p.label("No matching commands", 14., 500., p.dim)
                 .absolute(26. * u, 112. * u),
         );
+    } else {
+        dialog = dialog.child(list.absolute(16. * u, 98. * u));
     }
     let hint = format!(
         "{} / {}     ↑ ↓  Select     Enter  Run     Esc  Close",
