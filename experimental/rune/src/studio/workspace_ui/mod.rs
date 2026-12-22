@@ -35,6 +35,7 @@ pub mod patterns;
 pub mod precision;
 pub mod strings;
 pub mod compare;
+pub mod cue_meter;
 pub mod exact_entry;
 pub mod key_routes;
 pub mod param_list;

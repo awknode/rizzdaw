@@ -43,6 +43,7 @@ use workspace_ui::progress_list::{JobState, ProgressJob, ProgressListHost, Progr
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
+    pub cue_meters: Vec<workspace_ui::cue_meter::CueMeterModel>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -386,6 +387,17 @@ impl Default for Preview {
                 revision: 1,
             }],
             send_strip_ui: workspace_ui::send_strip::SendStripUi::default(),
+            cue_meters: vec![
+                // Asymmetric supplied blocks (UIW161): L hotter than R.
+                workspace_ui::cue_meter::CueMeterModel {
+                    key: "cue".into(), label: "grain cue".into(),
+                    levels: workspace_ui::cue_meter::CueLevels::Live([0.8, 0.35]), revision: 1,
+                },
+                workspace_ui::cue_meter::CueMeterModel {
+                    key: "cue2".into(), label: "import cue".into(),
+                    levels: workspace_ui::cue_meter::CueLevels::Unavailable, revision: 1,
+                },
+            ],
             route_choosers: vec![workspace_ui::route_chooser::RouteChooserModel {
                 key: "rc".into(),
                 sources: vec![
@@ -756,6 +768,8 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[1]));
     root = root.child(workspace_ui::key_routes::view::<Preview>(s, _cx, t, &s.key_routes[0]));
     root = root.child(workspace_ui::route_chooser::view::<Preview>(s, _cx, t, &s.route_choosers[0]));
+    root = root.child(workspace_ui::cue_meter::view::<Preview>(s, _cx, t, &s.cue_meters[0]));
+    root = root.child(workspace_ui::cue_meter::view::<Preview>(s, _cx, t, &s.cue_meters[1]));
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
 
