@@ -148,6 +148,7 @@ impl Default for Preview {
                 // Zero-envelope voice: must never draw.
                 GrainVoice { normalized_position: 0.5, normalized_age: 0.0, envelope: 0.0 },
             ],
+            frame_count: sample_count as u64,
             data_revision: 1,
         }];
         Self {
