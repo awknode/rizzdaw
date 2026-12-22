@@ -9,6 +9,8 @@ use rune::{Cx, El, Phase, el, text};
 
 #[path = "strings/hints.rs"]
 mod hints;
+#[path = "strings/status.rs"]
+mod status;
 
 #[cfg(test)]
 #[path = "strings/parity.rs"]
@@ -16,6 +18,7 @@ mod parity;
 
 #[derive(Default)]
 pub(super) struct State {
+    status: Option<status::Binding>,
     ui: StringsUi,
     epoch: u64,
     model: Option<StringsModel>,
@@ -85,15 +88,18 @@ fn project(s: &mut Studio, same_gesture: bool) -> bool {
 }
 
 pub(crate) fn workspace_sync(s: &mut Studio) -> bool {
+    let status_changed = status::sync(s);
     let track = s.song.doc().tracks().get(s.track);
     // An unrelated selection must not discard the shared Notes draft.
     let guarded = draft_pending(s)
         && s.native.bound.is_some_and(|(id, _, _)| {
             track.is_none_or(|t| t.id() != id) && s.song.doc().track(id).is_some()
         });
-    if guarded || track.is_none_or(|t| !t.clips().is_empty() || !crate::typing::native_candidate(t))
+    if guarded
+        || status::printed(s)
+        || track.is_none_or(|t| !t.clips().is_empty() || !crate::typing::native_candidate(t))
     {
-        return s.native.strings.model.take().is_some();
+        return s.native.strings.model.take().is_some() || status_changed;
     }
     let changed = sync_panel(s, true);
     if s.native.strings.bound != s.native.bound || s.native.strings.model.is_none() {
@@ -103,7 +109,7 @@ pub(crate) fn workspace_sync(s: &mut Studio) -> bool {
             s.native.strings.attack = part.attack();
         }
     }
-    project(s, false) || changed
+    project(s, false) || changed || status_changed
 }
 
 /// Scene setup only. Prefer a real editable instance already in the song.
@@ -338,8 +344,11 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
         .size(w, h)
         .fill(t.panel);
     let Some((model, panel, editor)) = current(s) else {
+        if let Some(summary) = status::summary(s, cx, w - 32.) {
+            return root.child(summary.absolute(16., 16.));
+        }
         let message = if s.native.job.is_some() {
-            "Printing Strings…"
+            "A Strings print is in progress."
         } else if draft_pending(s) {
             "Return to the Strings track to finish its draft."
         } else if let Some((_, part)) = selected(s) {
@@ -428,6 +437,11 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
             .w(strip::STRIP_WIDTH)
             .absolute(14., 36.),
     );
+    // The parameter labels and values occupy the left of the 480 pt strip.
+    // Use the remaining space without moving the sliders or the action row.
+    if let Some(summary) = status::compact(s, cx, strip::STRIP_WIDTH - 216.) {
+        root = root.child(summary.absolute(14. + 216., 200.));
+    }
     let attack = s.native.strings.attack;
     let saved = articulation(attack, instance.applied[4]);
     let proposed = if dirty {
