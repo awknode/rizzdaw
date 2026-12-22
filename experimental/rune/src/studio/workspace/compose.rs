@@ -1,8 +1,10 @@
 //! Host registration and transactions for the Compose lower region. The main
 //! arrangement remains in its existing host above this root.
 use rizz_workspace_model::{
-    Axis, GroupId, GroupMoveTarget, LayoutNode, PanelCatalog, PanelId, PanelMoveTarget, PanelSpec,
-    Rect, Size, SolveOutcome, SplitGroup, SplitSide, TabGroup, Workspace, WorkspaceTransaction,
+    Axis, DropCommandIds, DropTarget, DropZoneKind, GroupId, LayoutNode, LayoutSolution,
+    PanelCatalog, PanelId, PanelSpec, Rect, Size, SolveOutcome, SplitGroup, TabGroup, WindowId,
+    Workspace, WorkspaceTransaction, decode_workspace, encode_workspace, plan_panel_move_to_drop,
+    strict_panel_policy,
 };
 
 const LOWER: GroupId = GroupId(1);
@@ -16,20 +18,31 @@ pub enum Panel {
     Equalizer,
     Precision,
     Grains,
+    #[cfg(feature = "manifold-experimental")]
+    Pattern,
+    #[cfg(feature = "manifold-experimental")]
+    Strings,
     Forge,
 }
 
 impl Panel {
-    pub const EDITORS: [Self; 5] = [
+    pub const EDITORS: &'static [Self] = &[
         Self::Notes,
         Self::Automation,
         Self::Equalizer,
         Self::Precision,
         Self::Grains,
+        #[cfg(feature = "manifold-experimental")]
+        Self::Pattern,
+        #[cfg(feature = "manifold-experimental")]
+        Self::Strings,
     ];
 
     pub fn from_key(key: &str) -> Option<Self> {
-        Self::EDITORS.into_iter().find(|panel| panel.key() == key)
+        Self::EDITORS
+            .iter()
+            .copied()
+            .find(|panel| panel.key() == key)
     }
 
     pub fn index(self) -> usize {
@@ -46,6 +59,10 @@ impl Panel {
             Self::Equalizer => "eq",
             Self::Precision => "precision",
             Self::Grains => "grains",
+            #[cfg(feature = "manifold-experimental")]
+            Self::Pattern => "pattern",
+            #[cfg(feature = "manifold-experimental")]
+            Self::Strings => "strings",
             Self::Forge => "forge",
         }
     }
@@ -58,6 +75,10 @@ impl Panel {
             Self::Equalizer => 4,
             Self::Precision => 5,
             Self::Grains => 6,
+            #[cfg(feature = "manifold-experimental")]
+            Self::Pattern => 7,
+            #[cfg(feature = "manifold-experimental")]
+            Self::Strings => 8,
         })
     }
 }
@@ -66,26 +87,22 @@ pub struct Compose {
     model: Workspace,
     preview: Option<WorkspaceTransaction>,
     catalog: PanelCatalog,
+    selected: Panel,
 }
 
 impl Default for Compose {
     fn default() -> Self {
-        let catalog = PanelCatalog::new(
-            [
-                (Panel::Notes, 560.),
-                (Panel::Automation, 560.),
-                (Panel::Equalizer, 560.),
-                (Panel::Precision, 560.),
-                (Panel::Grains, 560.),
-                (Panel::Forge, 440.),
-            ]
-            .map(|(panel, width)| PanelSpec {
-                id: panel.id(),
-                kind: panel.key().into(),
-                // Minimum viewport. Content tiers and scrolling belong to Rune.
-                min_size: Size::new(width, 96.).expect("static viewport size"),
-            }),
-        )
+        let catalog = PanelCatalog::new(Panel::EDITORS.iter().copied().chain([Panel::Forge]).map(
+            |panel| {
+                PanelSpec {
+                    id: panel.id(),
+                    kind: panel.key().into(),
+                    // Minimum viewport. Content tiers and scrolling belong to Rune.
+                    min_size: Size::new(if panel == Panel::Forge { 440. } else { 560. }, 96.)
+                        .expect("static viewport size"),
+                }
+            },
+        ))
         .expect("unique static Compose panel IDs");
         Self {
             model: Workspace::new(
@@ -95,7 +112,7 @@ impl Default for Compose {
                     ratio_bp: 5000,
                     first: Box::new(LayoutNode::Tabs(TabGroup {
                         id: EDITORS,
-                        members: Panel::EDITORS.map(Panel::id).to_vec(),
+                        members: Panel::EDITORS.iter().copied().map(Panel::id).collect(),
                         active: Panel::Notes.id(),
                     })),
                     second: Box::new(LayoutNode::Tabs(TabGroup {
@@ -107,6 +124,7 @@ impl Default for Compose {
                 vec![],
             ),
             preview: None,
+            selected: Panel::Notes,
             catalog,
         }
     }
@@ -125,16 +143,17 @@ impl Compose {
     }
 
     pub fn left(&self) -> Panel {
-        if let LayoutNode::Split(root) = self.model.main()
-            && let LayoutNode::Tabs(tabs) = root.first.as_ref()
-            && let Some(panel) = Panel::EDITORS
-                .into_iter()
-                .find(|panel| panel.id() == tabs.active)
-        {
-            panel
-        } else {
-            Panel::Notes
+        self.selected
+    }
+
+    pub fn mounted(&self, panel: Panel) -> bool {
+        fn active(n: &LayoutNode, id: PanelId) -> bool {
+            match n {
+                LayoutNode::Tabs(g) => g.active == id,
+                LayoutNode::Split(g) => active(&g.first, id) || active(&g.second, id),
+            }
         }
+        active(self.model.main(), panel.id())
     }
 
     pub fn activate(&mut self, panel: Panel) -> bool {
@@ -145,19 +164,14 @@ impl Compose {
         if panel == Panel::Forge {
             return false;
         }
-        let index = panel.index();
         let mut tx = self.model.begin_transaction();
-        tx.move_panel(
-            &self.catalog,
-            panel.id(),
-            PanelMoveTarget::Tabs {
-                group: EDITORS,
-                index,
-                activate: true,
-            },
-        )
-        .is_ok()
-            && tx.commit(&mut self.model, &self.catalog).is_ok()
+        if tx.activate_tab(&self.catalog, panel.id()).is_err()
+            || tx.commit(&mut self.model, &self.catalog).is_err()
+        {
+            return false;
+        }
+        self.selected = panel;
+        true
     }
 
     pub fn cancel(&mut self) {
@@ -167,23 +181,20 @@ impl Compose {
     }
 
     pub fn resize(&mut self, ratio: f32, commit: bool) {
+        self.resize_group(self.model.main().group_id(), ratio, commit);
+    }
+
+    pub fn resize_group(&mut self, group: GroupId, ratio: f32, commit: bool) {
         self.cancel();
         if !ratio.is_finite() {
             return;
         }
         let mut tx = self.model.begin_transaction();
-        // WS02 preserves each child subtree when changing their split.
         if tx
-            .move_group(
+            .set_split_ratio(
                 &self.catalog,
-                EDITORS,
-                GroupMoveTarget::BesideGroup {
-                    target_group: SOUND,
-                    new_split_group: LOWER,
-                    axis: Axis::Horizontal,
-                    ratio_bp: (ratio * 10_000.).round().clamp(1., 9999.) as u16,
-                    side: SplitSide::First,
-                },
+                group,
+                (ratio * 10_000.).round().clamp(1., 9999.) as u16,
             )
             .is_err()
         {
@@ -196,16 +207,138 @@ impl Compose {
         }
     }
 
-    pub fn split(&self, w: f32, h: f32) -> Option<(f32, f32)> {
-        let model = self
-            .preview
+    pub fn current(&self) -> &Workspace {
+        self.preview
             .as_ref()
-            .map_or(&self.model, WorkspaceTransaction::staged_workspace);
+            .map_or(&self.model, WorkspaceTransaction::staged_workspace)
+    }
+
+    pub fn solution(&self, w: f32, h: f32) -> Option<(LayoutSolution, f32, f32)> {
+        let model = self.current();
         let bounds = Rect::new(0., 0., w.into(), h.into()).ok()?;
-        let SolveOutcome::Solved(solution) = model.solve(&self.catalog, bounds).ok()? else {
-            return None;
+        match model.solve(&self.catalog, bounds).ok()? {
+            SolveOutcome::Solved(solution) => Some((solution, w, h)),
+            SolveOutcome::InsufficientSpace(space) => {
+                let width = space.required.width().max(w.into());
+                let height = space.required.height().max(h.into());
+                let SolveOutcome::Solved(solution) = model
+                    .solve(&self.catalog, Rect::new(0., 0., width, height).ok()?)
+                    .ok()?
+                else {
+                    return None;
+                };
+                Some((solution, width as f32, height as f32))
+            }
+        }
+    }
+
+    pub fn panel(id: PanelId) -> Option<Panel> {
+        Panel::EDITORS
+            .iter()
+            .copied()
+            .chain([Panel::Forge])
+            .find(|p| p.id() == id)
+    }
+
+    pub fn group_of(&self, panel: Panel) -> Option<GroupId> {
+        fn find(node: &LayoutNode, panel: PanelId) -> Option<GroupId> {
+            match node {
+                LayoutNode::Tabs(t) => t.members.contains(&panel).then_some(t.id),
+                LayoutNode::Split(g) => find(&g.first, panel).or_else(|| find(&g.second, panel)),
+            }
+        }
+        find(self.model.main(), panel.id())
+    }
+
+    pub fn can_dock(&self, target: DropTarget) -> bool {
+        if target.window != WindowId::MAIN
+            || (target.group == SOUND && target.kind == DropZoneKind::Center)
+        {
+            return false;
+        }
+        if self.group_of(self.selected) != Some(target.group) {
+            return true;
+        }
+        target.kind != DropZoneKind::Center
+            && Panel::EDITORS
+                .iter()
+                .any(|&p| p != self.selected && self.group_of(p) == Some(target.group))
+    }
+
+    pub fn dock(&mut self, target: DropTarget) -> bool {
+        self.cancel();
+        if !self.can_dock(target) {
+            return false;
+        }
+        fn collect(node: &LayoutNode, ids: &mut Vec<GroupId>) {
+            ids.push(node.group_id());
+            if let LayoutNode::Split(g) = node {
+                collect(&g.first, ids);
+                collect(&g.second, ids);
+            }
+        }
+        let mut used = Vec::new();
+        collect(self.model.main(), &mut used);
+        let mut free = (4..).map(GroupId).filter(|id| !used.contains(id));
+        let ids = DropCommandIds {
+            new_split_group: free.next().unwrap(),
+            new_tab_group: free.next().unwrap(),
         };
-        let hit = solution.splitter_rect(LOWER)?.rect;
+        let Ok(plan) = plan_panel_move_to_drop(&self.model, self.selected.id(), target, ids, true)
+        else {
+            return false;
+        };
+        let mut tx = self.model.begin_transaction();
+        plan.execute(&mut tx, &self.catalog).is_ok()
+            && tx.commit(&mut self.model, &self.catalog).is_ok()
+    }
+
+    pub fn encode(&self) -> Option<String> {
+        String::from_utf8(encode_workspace(&self.model, &self.catalog).ok()?).ok()
+    }
+
+    pub fn restore(&mut self, encoded: &str, selected: Panel) -> bool {
+        let Ok(decoded) = decode_workspace(encoded.as_bytes(), &self.catalog, &strict_panel_policy)
+        else {
+            return false;
+        };
+        let model = decoded.workspace;
+        if !model.floats().is_empty()
+            || !model.closed_items().is_empty()
+            || !model.collapsed_groups().is_empty()
+            || !model.maximized_groups().is_empty()
+        {
+            return false;
+        }
+        let Ok(SolveOutcome::Solved(solution)) =
+            model.solve(&self.catalog, Rect::new(0., 0., 8192., 4096.).unwrap())
+        else {
+            return false;
+        };
+        if solution.panels.len() != Panel::EDITORS.len() + 1
+            || !solution.panel_rect(selected.id()).is_some_and(|p| p.active)
+            || solution
+                .panels
+                .iter()
+                .any(|p| (p.group == SOUND) != (p.panel == Panel::Forge.id()))
+        {
+            return false;
+        }
+        self.cancel();
+        self.model = model;
+        self.selected = selected;
+        true
+    }
+
+    #[cfg(test)]
+    pub fn split(&self, w: f32, h: f32) -> Option<(f32, f32)> {
+        let (solution, width, height) = self.solution(w, h)?;
+        if width > w || height > h {
+            return None;
+        }
+        let hit = solution
+            .splitter_rect(self.current().main().group_id())?
+            .rect;
         Some((hit.x() as f32, hit.width() as f32))
     }
 }
@@ -215,9 +348,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn split_stack_restore_and_rejoin_preserve_every_owner() {
+        use rizz_workspace_model::DropEdge::*;
+        let mut host = Compose::default();
+        let target = |group, kind| DropTarget {
+            window: WindowId::MAIN,
+            group,
+            kind,
+        };
+        assert!(host.activate(Panel::Automation));
+        assert!(host.dock(target(EDITORS, DropZoneKind::Edge(Bottom))));
+        assert!(host.mounted(Panel::Notes) && host.mounted(Panel::Automation));
+        let automation = host.group_of(Panel::Automation).unwrap();
+        assert!(host.activate(Panel::Equalizer));
+        assert!(host.dock(target(automation, DropZoneKind::Edge(Right))));
+        let (layout, w, h) = host.solution(900., 130.).unwrap();
+        assert!(w > 900. && h > 130.);
+        assert_eq!(layout.splitters.len(), 3);
+        assert_eq!(layout.panels.iter().filter(|p| p.active).count(), 4);
+        let inner = layout
+            .splitters
+            .iter()
+            .find(|s| s.axis == Axis::Vertical)
+            .unwrap()
+            .group;
+        host.resize_group(inner, 0.62, true);
+        let saved = host.encode().unwrap();
+        let mut restored = Compose::default();
+        assert!(!restored.restore(&saved, Panel::Grains));
+        assert!(restored.restore(&saved, Panel::Equalizer));
+        assert_eq!(
+            restored.solution(2200., 700.).unwrap(),
+            host.solution(2200., 700.).unwrap()
+        );
+        assert!(!restored.dock(target(SOUND, DropZoneKind::Center)));
+        assert!(restored.dock(target(EDITORS, DropZoneKind::Center)));
+        assert!(restored.activate(Panel::Automation));
+        assert!(restored.dock(target(EDITORS, DropZoneKind::Center)));
+        assert_eq!(restored.solution(1920., 420.).unwrap().0.splitters.len(), 1);
+        assert!(restored.mounted(Panel::Automation));
+    }
+
+    #[test]
     fn all_editor_tabs_keep_identity_through_reflow() {
         let mut host = Compose::default();
-        for panel in Panel::EDITORS.into_iter().rev() {
+        for panel in Panel::EDITORS.iter().copied().rev() {
             assert_eq!(Panel::from_key(panel.key()), Some(panel));
             assert!(host.activate(panel));
             host.resize(0.42, true);
