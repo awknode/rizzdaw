@@ -367,6 +367,48 @@ fn real_native_part_prints_and_reopens_bit_identically() -> Result<()> {
 }
 
 #[test]
+fn unprinted_or_tempo_stale_parts_block_delivery_until_reprinted() -> Result<()> {
+    use crate::controller::export::{WavDepth, WavRange};
+    let dir = folder()?;
+    let (mut ctl, id, instance) = part(&dir)?;
+    let target = dir.0.join("Wrong.wav");
+    let blocked = |ctl: &mut DocumentController, message: &str| {
+        assert!(ctl.play().unwrap_err().to_string().contains(message));
+        assert!(
+            ctl.export_wav_to(&target, WavRange::Song, WavDepth::Float32)
+                .unwrap_err()
+                .to_string()
+                .contains(message)
+        );
+        assert!(
+            ctl.export_wav_async_to(&target, WavRange::Song, WavDepth::Float32)
+                .is_err()
+        );
+        assert!(
+            ctl.export_delivery_async_to(&dir.0, WavRange::Song, WavDepth::Float32)
+                .is_err()
+        );
+        assert!(!target.exists());
+    };
+    blocked(&mut ctl, "Print to track");
+    let ready = ctl
+        .prepare_manifold_print(id, instance, 960)?
+        .render_native()?;
+    ctl.commit_manifold_print(ready)?;
+    ctl.check_manifold_sources()?;
+    ctl.set_tempo(110.)?;
+    blocked(&mut ctl, "Tempo");
+    let snapshot = ctl.project().clone();
+    ctl.restore_manifold_part(&snapshot, id, instance)?;
+    let ready = ctl
+        .prepare_manifold_print(id, instance, 960)?
+        .render_native()?;
+    ctl.commit_manifold_print(ready)?;
+    ctl.check_manifold_sources()?;
+    Ok(())
+}
+
+#[test]
 fn live_retrigger_while_pedalled_and_release_with_unsupported_cc() -> Result<()> {
     use crate::controller::monitor::Input;
     let state = Instrument::new(TrackId::new());

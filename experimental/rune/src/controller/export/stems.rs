@@ -67,6 +67,8 @@ impl DocumentController {
         master: bool,
         progress: ExportProgress,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
+        #[cfg(feature = "manifold-experimental")]
+        self.check_manifold_sources()?;
         ensure!(
             !self.plugins_active() && self.offline_inserts() == 0,
             "Bounce stems requires native devices only · remove external slots first"

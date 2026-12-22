@@ -269,6 +269,8 @@ impl DocumentController {
     }
 
     pub fn play(&mut self) -> Result<()> {
+        #[cfg(feature = "manifold-experimental")]
+        self.check_manifold_sources()?;
         self.audio.send(TransportCmd::Play)
     }
 

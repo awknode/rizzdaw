@@ -228,6 +228,57 @@ impl Request {
 }
 
 impl DocumentController {
+    /// Check the active snapshot on the control thread before playback or
+    /// export. Empty instruments can still be auditioned in a new project.
+    /// A normal arrangement move need not invalidate the underlying dry WAV.
+    pub(in crate::controller) fn check_manifold_sources(&self) -> Result<()> {
+        let doc = self.project();
+        for track in doc.tracks() {
+            if track.passthrough().is_empty() || !super::fields(track)?.contains_key(super::KEY) {
+                continue;
+            }
+            let Source::Native(part) = inspect(doc, track.id(), true)? else {
+                anyhow::bail!(
+                    "{} · Manifold source unavailable or incompatible",
+                    track.name()
+                );
+            };
+            let Some(backing) = &part.backing else {
+                ensure!(
+                    part.notes().is_empty(),
+                    "{} · Print to track in Notes first",
+                    track.name()
+                );
+                continue;
+            };
+            let rate = self.render_rate();
+            ensure!(
+                backing.rate == rate && backing.tempo_bits == doc.tempo().get().to_bits(),
+                "{} · Tempo or device rate changed. Restore notes and print again",
+                track.name()
+            );
+            let map = ConstantTempoMap::new(doc.tempo(), rate)?;
+            let frames = u64::try_from(map.ticks_to_samples(Ticks(backing.end_tick)).get())?;
+            ensure!(
+                track
+                    .clips()
+                    .iter()
+                    .any(|clip| clip.media() == backing.media)
+                    && doc
+                        .media()
+                        .get(&backing.media)
+                        .is_some_and(|m| m.content_hash() == &backing.digest
+                            && m.native_rate() == rate
+                            && m.channels() == 2
+                            && m.length_frames() == frames)
+                    && self.audio.cache.get(backing.media, rate).is_some(),
+                "{} · Missing or replaced Manifold print. Check the source media",
+                track.name()
+            );
+        }
+        Ok(())
+    }
+
     /// `end_tick` is the explicit render range including the release tail.
     pub fn prepare_manifold_print(
         &mut self,
@@ -347,7 +398,23 @@ impl DocumentController {
             .find(|t| t.id() == owner)
             .context("Missing track")?;
         rizz_engine::freeze::ensure_editable(track).map_err(anyhow::Error::msg)?;
-        let expected = backing.clip()?;
+        let mut expected = backing.clip()?;
+        // Studio retimes fixed audio on a tempo change. Only accept the new
+        // tick length if it exactly represents the same complete dry WAV.
+        if backing.tempo_bits != snapshot.tempo().get().to_bits()
+            && let [only] = track.clips()
+        {
+            let map = ConstantTempoMap::new(snapshot.tempo(), backing.rate)?;
+            let frames = u64::try_from(map.ticks_to_samples(only.length()).get())?;
+            ensure!(
+                snapshot
+                    .media()
+                    .get(&backing.media)
+                    .is_some_and(|m| m.length_frames() == frames),
+                "Backing was trimmed · keep the edited clip"
+            );
+            expected = expected.with_length(only.length())?;
+        }
         ensure!(
             track.clips().len() == 1
                 && track.clips()[0].as_ref() == &expected

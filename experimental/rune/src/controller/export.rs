@@ -82,6 +82,8 @@ impl DocumentController {
 
     /// Render to a new file, keeping external plugin capture and hosting on the owner thread.
     pub fn export_wav_to(&self, path: &Path, range: WavRange, depth: WavDepth) -> Result<PathBuf> {
+        #[cfg(feature = "manifold-experimental")]
+        self.check_manifold_sources()?;
         let target = wav_target(path)?;
         let mut mix = self.wav_snapshot();
         if self.plugins_active() || self.offline_inserts() > 0 {
@@ -127,6 +129,8 @@ impl DocumentController {
         depth: WavDepth,
         progress: ExportProgress,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
+        #[cfg(feature = "manifold-experimental")]
+        self.check_manifold_sources()?;
         ensure!(
             !self.plugins_active() && self.offline_inserts() == 0,
             "External effects require owner-thread export"
