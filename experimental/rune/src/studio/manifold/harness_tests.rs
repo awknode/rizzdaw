@@ -313,3 +313,45 @@ fn feedback_shows_disconnected_until_supplied() {
         Some(2)
     );
 }
+
+#[test]
+fn search_field_filters_list_live() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    rt.settle_all();
+    assert!(rt.find("manifold-preset-3").is_some(), "all rows visible initially");
+    rt.click("manifold-preset-search");
+    rt.frame(0.016);
+    type_text(&mut rt, "long");
+    rt.frame(0.016);
+    assert!(rt.find("manifold-preset-1").is_some(), "match stays");
+    assert!(rt.find("manifold-preset-3").is_none(), "non-match filtered out");
+}
+
+#[test]
+fn keyboard_walks_and_chooses_visible_presets() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.click("manifold-preset-search");
+    rt.frame(0.016);
+    // Down walks the highlight; Enter chooses it.
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Down);
+    assert_eq!(rt.state.manifold.list_cursor, 2);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    // Dull snap: decay 0.4 — the draft reflects the choice.
+    assert_eq!(draft(&rt, 0), 0.4, "highlighted preset loaded into draft");
+}
+
+#[test]
+fn favorites_toggle_filters_list() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.click("manifold-favorites-only");
+    rt.frame(0.016);
+    assert!(rt.find("manifold-preset-0").is_some(), "favorite stays");
+    assert!(rt.find("manifold-preset-1").is_none(), "non-favorite hidden");
+}

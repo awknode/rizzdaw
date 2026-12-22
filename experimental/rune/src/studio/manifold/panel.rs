@@ -567,6 +567,7 @@ fn side_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool) -> E
     let editor = state.editor.as_ref().expect("side needs a session");
     let instance = state.instance(editor.instance);
     let dirty = instance.map(|i| editor.dirty(i)).unwrap_or(false);
+    let visible = state.visible_presets();
     let mut list = col()
         .key("manifold-presets")
         .role("listbox")
@@ -578,39 +579,130 @@ fn side_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool) -> E
                 .color(t.secondary)
                 .px(S1).py(S1),
         );
-    for (index, preset) in state.presets.iter().enumerate() {
+
+    // Unified search + favorites filter: one surface, both compose. Search
+    // text edits directly into module state; Up/Down walk the visible list
+    // and Enter chooses the highlight (with dirty protection intact).
+    let search = text_input(&state.preset_search, CAPTION)
+        .key("manifold-preset-search")
+        .label("Search presets")
+        .single_line()
+        .max_len(64)
+        .h(26.0)
+        .grow(1.0)
+        .padding(5.0)
+        .fill(t.background)
+        .border(1.0, t.stroke)
+        .radius(4.0)
+        .color(t.text)
+        .caret_color(t.accent)
+        .placeholder("Search presets…", t.secondary)
+        .on_edit(move |s: &mut S| &mut s.manifold_mut().preset_search)
+        .on_input_change(|s: &mut S, _tx| {
+            s.manifold_mut().list_cursor = 0;
+        })
+        .on_input_key(move |s: &mut S, event, _tx| match event.key {
+            Key::Down => {
+                dispatch(s, Action::MoveListCursor(1));
+                true
+            }
+            Key::Up => {
+                dispatch(s, Action::MoveListCursor(-1));
+                true
+            }
+            Key::Enter => {
+                dispatch(s, Action::ChooseHighlighted);
+                true
+            }
+            _ => false,
+        });
+    let fav_active = state.favorites_only;
+    let fav_toggle = {
+        let face = row()
+            .key("manifold-favorites-only")
+            .role("button")
+            .label(if fav_active {
+                "Show all presets"
+            } else {
+                "Show favorites only"
+            })
+            .center()
+            .h(26.0)
+            .px(S2)
+            .radius(4.0)
+            .border(1.0, if fav_active { t.accent } else { t.stroke })
+            .fill(if fav_active { t.raised } else { t.panel })
+            .child(
+                text(if fav_active { "★ Favorites" } else { "☆ All" })
+                    .font(CAPTION)
+                    .color(if fav_active { t.accent } else { t.secondary }),
+            );
+        t.interactive(face)
+            .press_on_return()
+            .checked(fav_active)
+            .help("Restrict the list to starred presets")
+            .on_press(|s: &mut S| dispatch(s, Action::ToggleFavoritesOnly))
+    };
+    list = list.child(row().center_y().gap(S1).child(search).child(fav_toggle));
+
+    if visible.is_empty() {
+        list = list.child(
+            text("No presets match.")
+                .font(CAPTION)
+                .color(t.secondary)
+                .px(S1).py(S1),
+        );
+    }
+    for (position, (real, preset)) in visible.iter().enumerate() {
+        let real = *real;
         let name = preset.name.clone();
-        let star = if preset.favorite { "★" } else { "☆" };
+        let starred = preset.favorite;
+        let highlighted = position == state.list_cursor;
         let rowface = row()
-            .key(format!("manifold-preset-{index}"))
+            .key(format!("manifold-preset-{real}"))
             .role("option")
             .label(format!(
                 "{}{}",
                 preset.name,
-                if preset.favorite { ", favorite" } else { "" }
+                if starred { ", favorite" } else { "" }
             ))
             .center_y()
             .gap(S2)
             .padding(S2)
-            .fill(t.panel)
+            .fill(if highlighted { t.raised } else { t.panel })
             .radius(6.0)
-            .border(1.0, t.stroke)
+            .border(1.0, if highlighted { t.accent } else { t.stroke })
             .child(
-                text(star)
+                text(if starred { "★" } else { "☆" })
                     .font(LABEL)
-                    .color(if preset.favorite { t.accent } else { t.secondary }),
+                    .color(if starred { t.accent } else { t.secondary }),
             )
             .child(text(name).font(LABEL).color(t.text).grow(1.0));
-        let rowface = t.interactive(rowface).on_press(move |s: &mut S| {
-            dispatch(s, Action::SelectPreset(index));
-        });
-        let mut wrapped = row().center_y().gap(S1).child(rowface.grow(1.0)).child(
-            {
-                let fav = button::<S>(t, if preset.favorite { "Unstar" } else { "Star" }, true)
-                    .help("Toggle favorite");
-                fav.on_press(move |s: &mut S| dispatch(s, Action::ToggleFavorite(index)))
-            },
-        );
+        let rowface = t
+            .interactive(rowface)
+            .focus_selected(highlighted)
+            .on_press(move |s: &mut S| {
+                dispatch(s, Action::SelectPreset(real));
+            });
+        let star_label: &'static str = if starred { "Unstar" } else { "Star" };
+        let star = {
+            let face = row()
+                .key(format!("manifold-star-{real}"))
+                .role("button")
+                .label(star_label)
+                .center()
+                .h(24.0)
+                .px(S2)
+                .radius(4.0)
+                .border(1.0, t.stroke)
+                .fill(t.panel)
+                .child(text(star_label).font(CAPTION).color(t.secondary));
+            t.interactive(face)
+                .press_on_return()
+                .help("Toggle favorite")
+                .on_press(move |s: &mut S| dispatch(s, Action::ToggleFavorite(real)))
+        };
+        let mut wrapped = row().center_y().gap(S1).child(rowface.grow(1.0)).child(star);
         if compact {
             wrapped = wrapped.child(el().w(0.0));
         }
