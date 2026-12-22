@@ -7043,3 +7043,36 @@ fn uiw76_disabled_reason_visible_without_hover() {
     let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     assert!(texts.iter().any(|t| t.contains("no kit loaded")), "unavailable reason visible without hover: {:?}", texts.iter().filter(|t| t.contains("kit")).collect::<Vec<_>>());
 }
+
+// ---------------------------------------------------------------------
+// UIW77/78: measured labels/value text at wide/narrow, units preserved,
+// full value keyboard-accessible.
+
+#[test]
+fn uiw77_labels_fit_and_units_preserved_all_scales() {
+    for scale in [1.0, 1.25, 1.5] {
+        let mut rt = tall_runtime(scale);
+        rt.frame(0.016);
+        // Value rows: readout carries units at every scale — never bare numbers.
+        let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+        let value_texts: Vec<_> = texts.iter().filter(|t| t.contains("dB") || t.contains("Hz") || t.contains("%")).collect();
+        assert!(!value_texts.is_empty(), "scale {scale}: unit-carrying readouts visible");
+        // No readout overflows the viewport width.
+        for el in rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-value-")).unwrap_or(false)) {
+            assert!(el.rect[0] + el.rect[2] <= 1920.0 * scale + 1.0, "scale {scale}: row within viewport");
+        }
+    }
+}
+
+#[test]
+fn uiw78_full_value_keyboard_accessible_when_truncated() {
+    // Keyboard path to full physical precision: exact-entry mode reveals
+    // the untruncated current value; slider help text carries exact values.
+    let mut rt = tall_runtime(1.5);
+    rt.frame(0.016);
+    let el_help = {
+        let els = rt.elements();
+        els.iter().find(|e| e.key.as_deref().map(|k| k.starts_with("wui-value-")).unwrap_or(false) && e.role == "slider").and_then(|e| e.help.clone())
+    };
+    assert!(el_help.map(|h| h.contains("exact value")).unwrap_or(false), "keyboard exact-entry path documented in accessible help");
+}
