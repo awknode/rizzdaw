@@ -3298,7 +3298,8 @@ fn uiw27_search_exact_and_cursor_invalidation() {
     let rev = sp_rev(&rt);
     sp_reduce(&mut rt.state, SurfacePickerAction::CursorKey { picker: "sp".into(), dir: 1, revision: rev });
     assert_eq!(rt.state.surface_picker_ui.cursor, Some(0));
-    sp_reduce(&mut rt.state, SurfacePickerAction::EditQuery { picker: "sp".into(), text: "eq".into() });
+    rt.state.surface_picker_ui.search_edit.replace_text("eq");
+    sp_reduce(&mut rt.state, SurfacePickerAction::SearchChanged { picker: "sp".into() });
     assert_eq!(rt.state.surface_picker_ui.cursor, None, "narrowing invalidates cursor");
 }
 
@@ -3374,7 +3375,10 @@ fn uiw27_statuses_render_exactly() {
     assert!(labels.iter().any(|l| l.starts_with("Mixer — focused")), "focused status exact");
     assert!(labels.iter().any(|l| l.starts_with("Forge Editor — open")), "open status exact");
     assert!(labels.iter().any(|l| l == "Tape Archive — unavailable: requires audio device"), "exact disabled reason");
-    assert!(labels.iter().any(|l| l.contains("existing group/split left/split right/float")), "destination choices exact");
+    assert!(rt.find("wui-sp-sp-dest-eq-0").is_some(), "destination choices present as buttons");
+    let labels2: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels2.iter().any(|l| l == "existing group"), "destination exact: {:?}", labels2);
+    assert!(labels2.iter().any(|l| l == "split right"), "split side exact");
 }
 
 // ---------------------------------------------------------------------
@@ -3767,4 +3771,66 @@ fn uiw28c_confirm_dialog_enter_deletes_through_real_input() {
         rt.state.log.iter().any(|l| l.contains("Delete") && l.contains("c-mine")),
         "Enter confirms the delete: {:?}", rt.state.log,
     );
+}
+
+// ---------------------------------------------------------------------
+// UIW27b: real input paths for the surface picker.
+#[test]
+fn uiw27b_typed_search_filters_through_real_input() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-sp-sp-search", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "eq");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert_eq!(rt.state.surface_picker_ui.search_edit.text, "eq", "typed text lands");
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.contains("EQ Panel")), "match visible");
+    assert!(!labels.iter().any(|l| l.starts_with("Mixer —")), "non-match filtered");
+}
+
+#[test]
+fn uiw27b_pointer_destination_click_opens_exact() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // EQ Panel destinations: ExistingGroup/SplitLeft/SplitRight/Float → index 2 is SplitRight.
+    rt.click("wui-sp-sp-dest-eq-2");
+    rt.frame(0.016);
+    let log = &rt.state.log;
+    assert!(
+        log.iter().any(|l| l.contains("OpenPanel") && l.contains("\"eq\"") && l.contains("SplitRight")),
+        "pointer destination click opens exact surface+destination: {log:?}",
+    );
+}
+
+#[test]
+fn uiw27b_keyboard_row_and_destination_choice() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-sp-sp-search", true));
+    rt.frame(0.016);
+    // Down to EQ Panel (index 1), right arrow keys destination, Enter confirms.
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert_eq!(rt.state.surface_picker_ui.cursor, Some(1));
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    assert_eq!(rt.state.surface_picker_ui.dest_cursor, 1, "destination cursor moved");
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    let log = &rt.state.log;
+    assert!(
+        log.iter().any(|l| l.contains("OpenPanel") && l.contains("SplitLeft")),
+        "Enter opens keyed destination (index 1 = split left): {log:?}",
+    );
+}
+
+#[test]
+fn uiw27b_disabled_surfaces_have_no_destination_buttons() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rt.find("wui-sp-sp-dest-tape-0").is_none(), "disabled surface exposes no destinations");
+    assert!(rt.find("wui-sp-sp-dest-eq-0").is_some(), "enabled surface exposes its supplied destinations");
 }
