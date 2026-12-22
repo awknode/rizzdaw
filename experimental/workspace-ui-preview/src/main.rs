@@ -395,9 +395,9 @@ impl Default for Preview {
                 key: "meter".to_owned(),
                 channel: "ch20".to_owned(),
                 status: MeterStatus::Live,
-                peak_db: Some(-3.2),
-                hold_db: Some(-1.5),
-                rms_db: Some(-18.7),
+                left: workspace_ui::meter_detail::SideMeters { peak_db: Some(-3.2), hold_db: Some(-1.5), rms_db: Some(-18.7) },
+                right: workspace_ui::meter_detail::SideMeters { peak_db: Some(-4.1), hold_db: Some(-2.0), rms_db: Some(-19.3) },
+                muted: false,
                 gain_reduction_db: Some(-4.6),
                 revision: 1,
             }],
@@ -1063,8 +1063,10 @@ impl MeterDetailHost for Preview {
         self.log.push(format!("{intent:?}"));
         // Host truth: reset clears peak+hold, RMS (a continuous window)
         // is untouched.
-        self.meters[0].peak_db = None;
-        self.meters[0].hold_db = None;
+        self.meters[0].left.peak_db = None;
+        self.meters[0].left.hold_db = None;
+        self.meters[0].right.peak_db = None;
+        self.meters[0].right.hold_db = None;
         self.meters[0].revision += 1;
     }
 }
