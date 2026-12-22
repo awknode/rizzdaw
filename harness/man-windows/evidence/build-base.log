@@ -1,0 +1,256 @@
+
+---stderr---
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling syn v3.0.10
+   Compiling libm v0.2.16
+   Compiling autocfg v1.5.2
+   Compiling num-traits v0.2.19
+   Compiling syn v2.0.119
+   Compiling windows-link v0.2.1
+   Compiling cfg-if v1.0.5
+   Compiling bytemuck_derive v1.12.1
+   Compiling bytemuck v1.25.2
+   Compiling bitflags v2.13.2
+   Compiling smallvec v1.16.6
+   Compiling getrandom v0.4.4
+   Compiling log v0.4.35
+   Compiling jobserver v0.1.35
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling cc v1.14.0
+   Compiling serde_core v1.0.228
+   Compiling windows-strings v0.5.1
+   Compiling windows-result v0.4.1
+   Compiling thiserror v2.0.21
+   Compiling windows-interface v0.59.3
+   Compiling windows-implement v0.60.2
+   Compiling thiserror-impl v2.0.21
+   Compiling serde v1.0.228
+   Compiling windows-core v0.62.2
+   Compiling serde_derive v1.0.228
+   Compiling synstructure v0.14.0
+   Compiling rustversion v1.0.23
+   Compiling num-integer v0.1.47
+   Compiling zmij v1.0.23
+   Compiling foldhash v0.2.0
+   Compiling zerofrom-derive v0.1.8
+   Compiling windows-threading v0.2.1
+   Compiling windows-sys v0.61.2
+   Compiling arrayvec v0.7.9
+   Compiling serde_json v1.0.157
+   Compiling cfg_aliases v0.2.2
+   Compiling strength_reduce v0.2.4
+   Compiling transpose v0.2.3
+   Compiling windows-future v0.3.2
+   Compiling zerofrom v0.1.8
+   Compiling constant_time_eq v0.6.2
+   Compiling primal-check v0.3.4
+   Compiling yoke-derive v0.8.4
+   Compiling windows-numerics v0.3.1
+   Compiling windows-collections v0.3.2
+   Compiling num-complex v0.4.6
+   Compiling cpufeatures v0.3.2
+   Compiling itoa v1.0.19
+   Compiling memchr v2.8.4
+   Compiling stable_deref_trait v1.2.1
+   Compiling yoke v0.8.4
+   Compiling rustfft v6.4.1
+   Compiling windows v0.62.2
+   Compiling hashbrown v0.17.2
+   Compiling once_cell v1.21.4
+   Compiling blake3 v1.8.9
+   Compiling zerovec-derive v0.11.7
+   Compiling zerovec v0.11.9
+   Compiling displaydoc v0.2.7
+   Compiling lazy_static v1.5.1
+   Compiling writeable v0.6.4
+   Compiling symphonia-core v0.6.1
+   Compiling equivalent v1.0.3
+   Compiling zerocopy v0.8.66
+   Compiling tinystr v0.8.5
+   Compiling libloading v0.8.9
+   Compiling zerocopy-derive v0.8.66
+   Compiling litemap v0.8.3
+   Compiling libc v0.2.191
+   Compiling icu_locale_core v2.4.0
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling portable-atomic v1.15.0
+   Compiling simd-adler32 v0.3.10
+   Compiling utf_types v1.0.0
+   Compiling utf8_iter v1.1.0
+   Compiling icu_provider v2.4.0
+   Compiling uuid v1.29.3
+   Compiling half v2.7.1
+   Compiling indexmap v2.15.0
+   Compiling adler2 v2.0.1
+   Compiling regex-lite v0.1.9
+   Compiling rustc-hash v1.1.0
+   Compiling parking_lot_core v0.9.12
+   Compiling crc32fast v1.5.6
+   Compiling naga-types v30.0.2
+   Compiling symphonia-metadata v0.6.1
+   Compiling icu_collections v2.4.0
+   Compiling naga v30.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling font-types v0.12.7
+   Compiling unicode-width v0.2.3
+   Compiling icu_properties_data v2.4.0
+   Compiling bit-vec v0.9.1
+   Compiling icu_locale_fallback_data v2.4.0
+   Compiling raw-window-handle v0.6.2
+   Compiling rustc-hash v2.1.4
+   Compiling rune-motion v0.1.0 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling scopeguard v1.2.0
+   Compiling lock_api v0.4.14
+   Compiling rune-core v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling bit-set v0.10.0
+   Compiling codespan-reporting v0.13.1
+   Compiling read-fonts v0.41.0
+   Compiling miniz_oxide v0.9.1
+   Compiling static_assertions v1.1.0
+   Compiling icu_normalizer_data v2.4.0
+   Compiling icu_segmenter_data v2.4.0
+   Compiling allocator-api2 v0.2.22
+   Compiling hashbrown v0.16.1
+   Compiling wgpu-types v30.0.2
+   Compiling flate2 v1.1.11
+   Compiling parking_lot v0.12.5
+   Compiling symphonia-common v0.6.1
+   Compiling miniz_oxide v0.8.9
+   Compiling procwatch v0.1.0 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling rizz-core v0.9.2 (C:\Users\kyle\scratch\man-wt\crates\rizz-core)
+   Compiling fdeflate v0.3.7
+   Compiling wgpu-hal v30.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling object v0.39.1
+   Compiling presser v0.3.1
+   Compiling pxfm v0.2.1
+   Compiling moxcms v0.8.2
+   Compiling gpu-allocator v0.28.0
+   Compiling png v0.18.1
+   Compiling icu_locale_fallback v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling ordered-float v5.5.1
+   Compiling profiling v1.0.18
+   Compiling range-alloc v0.1.5
+   Compiling linebender_resource_handle v0.1.1
+   Compiling pkg-config v0.3.34
+   Compiling renderdoc-sys v1.1.0
+   Compiling memmap2 v0.9.12
+   Compiling byteorder-lite v0.1.0
+   Compiling parlance v0.1.2
+   Compiling fontique v0.12.0
+   Compiling image v0.25.10
+   Compiling zstd-sys v2.2.0+zstd.1.6.0
+   Compiling icu_segmenter v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling parley_data v0.12.0
+   Compiling skrifa v0.44.0
+   Compiling harfrust v0.12.0
+   Compiling wgpu-core v30.0.2
+   Compiling tracing-attributes v0.1.32
+   Compiling audio-codec-algorithms v0.8.1
+   Compiling parley_emoji v0.12.0
+   Compiling clap-sys v0.5.0
+   Compiling tracing-core v0.1.37
+   Compiling litrs v1.1.0
+   Compiling pin-project-lite v0.2.19
+   Compiling tracing v0.1.44
+   Compiling document-features v0.2.12
+   Compiling clack-common v0.2.0
+   Compiling parley_engine v0.12.0 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling audioadapter-sample v5.2.0
+   Compiling ar_archive_writer v0.5.5
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling wgpu v30.0.2
+   Compiling arrayref v0.3.9
+   Compiling audioadapter v5.0.0
+   Compiling strict-num v0.1.1
+   Compiling windows_x86_64_msvc v0.52.6
+   Compiling unicode-segmentation v1.14.0
+   Compiling version_check v0.9.5
+   Compiling extended v0.1.0
+   Compiling symphonia-format-riff v0.6.1
+   Compiling slotmap v1.1.1
+   Compiling rune-tiny-skia-path v0.11.4 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling audioadapter-buffers v5.2.0
+   Compiling psm v0.1.32
+   Compiling parley v0.12.0
+   Compiling clack-host v0.2.0
+   Compiling rune-image v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling symphonia-format-mkv v0.6.1
+   Compiling symphonia-codec-vorbis v0.6.1
+   Compiling symphonia-bundle-flac v0.6.1
+   Compiling symphonia-format-ogg v0.6.1
+   Compiling symphonia-codec-adpcm v0.6.1
+   Compiling symphonia-codec-pcm v0.6.1
+   Compiling symphonia-bundle-mp3 v0.6.1
+   Compiling realfft v3.5.1
+   Compiling windowfunctions v0.1.1
+   Compiling visibility v0.1.1
+   Compiling com-scrape-types v0.1.1
+   Compiling zeno v0.3.3
+   Compiling rune-paint v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling zstd-safe v8.4.0
+   Compiling rune-justify v0.1.0 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling zeroize v1.9.2
+   Compiling rune-text v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling vst3 v0.3.0
+   Compiling rubato v5.1.0
+   Compiling symphonia v0.6.1
+   Compiling clack-extensions v0.2.0
+   Compiling rizz-plugin v0.9.2 (C:\Users\kyle\scratch\man-wt\crates\rizz-plugin)
+   Compiling rizz-score-wire v0.9.2 (C:\Users\kyle\scratch\man-wt\crates\rizz-score-wire)
+   Compiling stacker v0.1.25
+   Compiling crossbeam-utils v0.8.23
+   Compiling windows-link v0.101.0
+   Compiling error-code v3.4.0
+   Compiling rtrb v0.4.1
+   Compiling rizz-plugin-clap v0.9.2 (C:\Users\kyle\scratch\man-wt\crates\rizz-plugin-clap)
+   Compiling clipboard-win v5.5.0
+   Compiling windows-sys v0.101.0
+   Compiling windows-targets v0.52.6
+   Compiling rune-staging v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling rizz-media v0.9.2 (C:\Users\kyle\scratch\man-wt\crates\rizz-media)
+   Compiling rune-render v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling rizz-dsp v0.9.2 (C:\Users\kyle\scratch\man-wt\crates\rizz-dsp)
+   Compiling winit v0.30.13 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling hound v3.5.1
+   Compiling pollster v1.0.3
+   Compiling rune-transfer v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling option-ext v0.2.0
+   Compiling cpal v0.18.2 (C:\Users\kyle\scratch\man-wt\vendor\cpal)
+   Compiling dirs-sys v0.5.0
+   Compiling rune-gpu v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling rizz-engine v0.9.2 (C:\Users\kyle\scratch\man-wt\crates\rizz-engine)
+   Compiling rune-present v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling windows-sys v0.52.0
+   Compiling taffy v0.15.1
+   Compiling zstd v0.14.5
+   Compiling arboard v3.7.0
+   Compiling rune-edit v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling audio_thread_priority v0.35.1
+   Compiling midir v0.11.2
+   Compiling smol_str v0.2.2
+   Compiling dasp_sample v0.11.0
+   Compiling base64 v0.22.1
+   Compiling rune v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling anyhow v1.0.105
+   Compiling cursor-icon v1.2.0
+   Compiling dpi v0.1.2
+   Compiling rizz-persist v0.9.2 (C:\Users\kyle\scratch\man-wt\crates\rizz-persist)
+   Compiling crossbeam-channel v0.5.17
+   Compiling rune-taffy v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling directories v6.0.0
+   Compiling rune-spell v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling accesskit v0.25.2
+   Compiling rune-preview v0.0.1 (https://github.com/anomalyco/rune.git?rev=be411453add75cc6c9fae62d627a54d7a4e9a8a3#be411453)
+   Compiling windows-registry v0.6.1
+   Compiling rizzdaw-rune v0.9.2 (C:\Users\kyle\scratch\man-wt\experimental\rune)
+   Compiling rizzdaw-cli v0.9.2 (C:\Users\kyle\scratch\man-wt\apps\rizzdaw-cli)
+   Compiling rizz-audio-io v0.9.2 (C:\Users\kyle\scratch\man-wt\crates\rizz-audio-io)
+   Compiling rizz-vm v0.9.2 (C:\Users\kyle\scratch\man-wt\crates\rizz-vm)
+   Compiling midly v0.5.3
+    Finished `release` profile [optimized] target(s) in 24m 08s

@@ -36,7 +36,7 @@ def main():
         if a == "--duration" and i + 1 < len(sys.argv):
             duration = int(sys.argv[i + 1])
     profile = os.path.join(ml.PROFILES, "w02")
-    pipe = "manw02"
+    pipe = "manw02-%d" % os.getpid()
     shutil.rmtree(profile, ignore_errors=True)
     os.makedirs(profile, exist_ok=True)
 

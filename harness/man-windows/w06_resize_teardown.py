@@ -38,7 +38,7 @@ def snap_diff(insp, a_path, b_path):
 def main():
     studio = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ml.default_studio_path()
     profile = os.path.join(ml.PROFILES, "w06")
-    pipe = "manw06"
+    pipe = "manw06-%d" % os.getpid()
     shutil.rmtree(profile, ignore_errors=True)
     os.makedirs(profile, exist_ok=True)
     shots = os.path.join(ml.EVIDENCE, "w06-shots")

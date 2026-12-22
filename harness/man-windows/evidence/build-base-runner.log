@@ -1,1 +1,6 @@
 running: cargo build --locked --release --manifest-path C:\Users\kyle\scratch\man-wt\experimental\rune\Cargo.toml -p rizzdaw-rune --bin studio jobs= 1
+rc: 0 duration: 1448.1 s
+   Compiling thiserror v2.0.21
+   Compiling thiserror-impl v2.0.21
+   Compiling error-code v3.4.0
+    Finished `release` profile [optimized] target(s) in 24m 08s

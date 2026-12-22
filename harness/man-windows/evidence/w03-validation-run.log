@@ -1,0 +1,12 @@
+PASS project-open: created=True keys: Redo,Undo,arrangement,bar-0,bottom-close,bottom-float
+PASS typing-ready: ['Forge · 4 bars · play A W S E D F T G Y H U J K · Browser for presets', 'DEVICE    /    LINK OFFLINE']
+FAIL hold-a: ['Forge · 4 bars · play A W S E D F T G Y H U J K · Browser for presets', 'DEVICE    /    LINK OFFLINE']
+PASS release-a: ['Forge · 4 bars · play A W S E D F T G Y H U J K · Browser for presets', 'DEVICE    /    LINK OFFLINE']
+FAIL chord-adg: ['Forge · 4 bars · play A W S E D F T G Y H U J K · Browser for presets', 'DEVICE    /    LINK OFFLINE']
+PASS focus-loss-clears-held: ['Forge · 4 bars · play A W S E D F T G Y H U J K · Browser for presets', 'DEVICE    /    LINK OFFLINE']
+PASS refocus-no-stuck: ['Forge · 4 bars · play A W S E D F T G Y H U J K · Browser for presets', 'DEVICE    /    LINK OFFLINE']
+FAIL panic-releases: midi-panic control not in tree on this page
+{
+ "verdict": "PARTIAL"
+}
+evidence: C:\Users\kyle\scratch\man-wt\harness\man-windows\evidence\w03-musical-typing.json

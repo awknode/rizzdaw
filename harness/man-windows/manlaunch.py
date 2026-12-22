@@ -95,6 +95,21 @@ def tap(insp, key, settle=0.5):
     insp.event({"type": "tap", "key": key})
     time.sleep(settle)
 
+def tap_retry(insp, key, settle=0.5, attempts=4, gap=0.8):
+    """Menu/dock elements mount asynchronously; tolerate missing-key races."""
+    last = None
+    for _ in range(attempts):
+        try:
+            insp.event({"type": "tap", "key": key})
+            time.sleep(settle)
+            return True
+        except Exception as e:
+            last = e
+            time.sleep(gap)
+    if last:
+        raise last
+    return False
+
 def key(insp, name, settle=0.4, **mods):
     ev = {"type": "key", "name": name}
     ev.update(mods)
@@ -106,11 +121,19 @@ def shutdown(proc, insp, timeout=8):
         insp.close()
     except Exception:
         pass
+    # GUI apps rarely honor terminate(); go straight to a forced kill after a
+    # brief grace period so crashed drivers never leave zombies holding pipes.
     try:
         proc.terminate()
-        proc.wait(timeout=timeout)
+        proc.wait(timeout=3)
     except Exception:
+        pass
+    if proc.poll() is None:
         try:
             proc.kill()
+            proc.wait(timeout=3)
         except Exception:
             pass
+    if proc.poll() is None:
+        subprocess.run(["taskkill", "/F", "/PID", str(proc.pid)],
+                       capture_output=True, timeout=10)
