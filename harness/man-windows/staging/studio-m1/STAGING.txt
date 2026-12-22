@@ -1,0 +1,6 @@
+RizzDAW Studio M1 - private development staging
+pin: 3471c1f3642d70a0233f6630fbb2756d05f8e5cc
+feature: manifold-experimental
+custody: PRIVATE - not a public release, not for distribution
+contents: studio.exe (unsigned portable binary), NOTICES.txt (third-party licenses),
+          PLAYER-GUIDE.md, LICENSE-APACHE, LICENSE-MIT, SHA256SUMS.txt

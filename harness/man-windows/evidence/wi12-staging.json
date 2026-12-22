@@ -1,0 +1,81 @@
+{
+ "header": {
+  "studio_path": "C:\\Users\\kyle\\scratch\\man-int\\experimental\\rune\\target\\release\\studio.exe",
+  "studio_sha256": "bc91a596fcae7d73097c179aaf1eae17208960eb7094c7ff266ed9864c4b72e2",
+  "studio_bytes": 67155456,
+  "pipe": "none",
+  "profile": "none",
+  "declared_backend": "no audio needed for staging",
+  "timestamp": "2026-12-22T04:18:43-0500"
+ },
+ "card": "WI12",
+ "steps": [
+  {
+   "step": "pin-provenance",
+   "ok": true,
+   "detail": "HEAD=3471c1f3642d70a0233f6630fbb2756d05f8e5cc"
+  },
+  {
+   "step": "assemble",
+   "ok": true,
+   "detail": "files=['studio.exe', 'NOTICES.txt', 'PLAYER-GUIDE.md', 'LICENSE-APACHE', 'LICENSE-MIT', 'STAGING.txt']"
+  },
+  {
+   "step": "manifest",
+   "ok": true,
+   "detail": "entries=6"
+  },
+  {
+   "step": "binary-identity",
+   "ok": true,
+   "detail": "sha256=bc91a596fcae7d73 bytes=67155456"
+  },
+  {
+   "step": "notices-present",
+   "ok": true,
+   "detail": "bytes=214606"
+  },
+  {
+   "step": "extraction-hashes",
+   "ok": true,
+   "detail": "mismatches=[]"
+  },
+  {
+   "step": "extracted-launch",
+   "ok": true,
+   "detail": "welcome surface=True"
+  }
+ ],
+ "verdict": "PASS",
+ "notes": [
+  "binary is unsigned; SmartScreen may prompt on first launch - documented in STAGING.txt custody note",
+  "private custody only; no public packaging or release packaging performed"
+ ],
+ "manifest": {
+  "LICENSE-APACHE": {
+   "sha256": "86438627d7e56d04eb2e959e8ca0ba7142dfe56c6a77eca26dd73f4ffdc76939",
+   "bytes": 11351
+  },
+  "LICENSE-MIT": {
+   "sha256": "9650b934709913201ecc5ce764ee1e7306acb2987dd9078c4b588f0622d7c04a",
+   "bytes": 1077
+  },
+  "NOTICES.txt": {
+   "sha256": "6747796cc52bc79605176320c5bad399bd9f4b2e562f47f4eb4c28e9883782e1",
+   "bytes": 214606
+  },
+  "PLAYER-GUIDE.md": {
+   "sha256": "1d8515f350f2574341a64f01c0272fdcfafe679e952f9543c07ca6894241f10d",
+   "bytes": 2467
+  },
+  "STAGING.txt": {
+   "sha256": "a54619f567f696b6e7f821afaa380be3f8ddba54637ece6acf5405e1cc226692",
+   "bytes": 343
+  },
+  "studio.exe": {
+   "sha256": "bc91a596fcae7d73097c179aaf1eae17208960eb7094c7ff266ed9864c4b72e2",
+   "bytes": 67155456
+  }
+ },
+ "staging_path": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\staging\\studio-m1"
+}

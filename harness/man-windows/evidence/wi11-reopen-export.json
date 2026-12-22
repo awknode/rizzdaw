@@ -1,0 +1,125 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-int\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "bc91a596fcae7d73097c179aaf1eae17208960eb7094c7ff266ed9864c4b72e2",
+    "studio_bytes": 67155456,
+    "pipe": "manwi11-52688",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\wi11",
+    "declared_backend": "Realtek endpoint, Stereo Mix capture",
+    "timestamp": "2026-12-22T04:18:40-0500"
+  },
+  "card": "WI11",
+  "steps": [
+    {
+      "step": "project-open",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "first-print",
+      "ok": true,
+      "detail": "printed in 0.0s"
+    },
+    {
+      "step": "restore-notes-editable",
+      "ok": true,
+      "detail": "notes label=True dry=True"
+    },
+    {
+      "step": "second-print",
+      "ok": true,
+      "detail": "reprinted in 0.0s"
+    },
+    {
+      "step": "save-as",
+      "ok": true,
+      "detail": "answered=True fresh=True bytes=1188"
+    },
+    {
+      "step": "output-page",
+      "ok": true,
+      "detail": "render=True stems=True"
+    },
+    {
+      "step": "export-master-A",
+      "ok": true,
+      "detail": "reveal-export present exists=True"
+    },
+    {
+      "step": "export-stems-A",
+      "ok": true,
+      "detail": "reveal-export present files=['Rune Stems df35d75c-cd7f-49ae-a624-12667078474b']"
+    },
+    {
+      "step": "relaunch-reopen",
+      "ok": true,
+      "detail": "reopened, plucked string visible=True"
+    },
+    {
+      "step": "export-master-B",
+      "ok": true,
+      "detail": "reveal-export present exists=True"
+    },
+    {
+      "step": "export-stems-B",
+      "ok": true,
+      "detail": "reveal-export present files=['Rune Stems 84732b7c-92d7-4e74-85ed-813342f8fb1c']"
+    },
+    {
+      "step": "master-digest-stable",
+      "ok": true,
+      "detail": "A=eb4da0541e919d52\u2026 vs B=eb4da0541e919d52\u2026 frames 102000 vs 102000"
+    },
+    {
+      "step": "stems-aligned-stable",
+      "ok": true,
+      "detail": "names=['02 - Plucked String.wav'] frames aligned=True stereo=True digests equal=True"
+    },
+    {
+      "step": "post-reopen-part-intact",
+      "ok": true,
+      "detail": "restore control=True printed status=True"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": [
+    "post-reopen part editor: restore=True printed=True",
+    "loopback capture not needed for this card; file evidence is objective"
+  ],
+  "export_A": {
+    "master": {
+      "sha256": "eb4da0541e919d5204a68b88a741ae50fb0070486d281006a99eba0055182572",
+      "frames": 102000,
+      "channels": 2,
+      "rate": 48000,
+      "bytes": 816058
+    },
+    "stems": {
+      "02 - Plucked String.wav": {
+        "sha256": "3798a708b32e613d6eaf62b585b9e10017ed2ac0c939ef740070d6e92d083a0e",
+        "frames": 102000,
+        "channels": 2,
+        "rate": 48000,
+        "bytes": 816058
+      }
+    }
+  },
+  "export_B": {
+    "master": {
+      "sha256": "eb4da0541e919d5204a68b88a741ae50fb0070486d281006a99eba0055182572",
+      "frames": 102000,
+      "channels": 2,
+      "rate": 48000,
+      "bytes": 816058
+    },
+    "stems": {
+      "02 - Plucked String.wav": {
+        "sha256": "3798a708b32e613d6eaf62b585b9e10017ed2ac0c939ef740070d6e92d083a0e",
+        "frames": 102000,
+        "channels": 2,
+        "rate": 48000,
+        "bytes": 816058
+      }
+    }
+  }
+}

@@ -2,3 +2,4 @@ profiles/
 __pycache__/
 *.pyc
 work-*/
+staging/studio-m1/studio.exe
