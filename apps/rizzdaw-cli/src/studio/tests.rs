@@ -162,6 +162,123 @@ fn phrase_reflections_reject_bad_types_bounds_and_new_unisons_atomically() {
 }
 
 #[test]
+fn phrase_swung_strength_moves_chords_together_on_absolute_grid_with_forward_ties() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":389,"duration":55,"key":67,"velocity":90},
+        {"start":241,"duration":90,"key":60,"velocity":85},
+        {"start":390,"duration":45,"key":69,"velocity":95},
+        {"start":241,"duration":60,"key":64,"velocity":70},
+        {"start":720,"duration":80,"key":62,"velocity":80},
+        {"start":721,"duration":80,"key":70,"velocity":75}]);
+    let doc = project(&source);
+    let action = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":200,"to_tick":721,"quantize":{"grid_ticks":240,"swing":25,"strength":50}}});
+    let next = edit(&doc, &action).unwrap();
+    // Targets 300, 480, 780. At 390 the later target wins; 344.5 rounds to 345.
+    let mut expected = source.clone();
+    for (i, start) in [345, 271, 435, 271, 750].into_iter().enumerate() {
+        expected[KEY]["midi"]["notes"][i]["start"] = json!(start);
+    }
+    assert_eq!(extra(&next), expected);
+    assert_eq!(edit(&doc, &action).unwrap(), next);
+    assert_eq!(extra(&doc), source);
+}
+
+#[test]
+fn phrase_swing_is_stable_at_full_strength_and_runs_between_scaling_and_shift() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([{"start":119,"duration":90,"key":60,"velocity":85}]);
+    let doc = project(&source);
+    let mut action = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":0,"to_tick":480,"quantize":true}});
+    let straight = edit(&doc, &action).unwrap();
+    action["edit"]["quantize"] = json!({"strength":100});
+    assert_eq!(edit(&doc, &action).unwrap(), straight);
+    action["edit"]["quantize"] = json!({"swing":60});
+    let swung = edit(&doc, &action).unwrap();
+    assert_eq!(extra(&swung)[KEY]["midi"]["notes"][0]["start"], 192);
+    assert!(
+        edit(&swung, &action)
+            .unwrap_err()
+            .contains("would not change")
+    );
+    action["edit"]["rhythm_ratio"] = json!([2, 1]);
+    action["edit"]["shift_ticks"] = json!(31);
+    // 119 doubles to 238, snaps to the even point 240, then shifts.
+    assert_eq!(
+        extra(&edit(&doc, &action).unwrap())[KEY]["midi"]["notes"][0]["start"],
+        271
+    );
+}
+
+#[test]
+fn phrase_grid_catalog_offers_boolean_and_playable_tick_divisions() {
+    let op = catalog()
+        .into_iter()
+        .find(|op| op["op"] == "note_edit")
+        .unwrap();
+    let forms = &op["fields"]["edit"]["properties"]["quantize"]["oneOf"];
+    assert_eq!(forms[0]["type"], "boolean");
+    assert_eq!(forms[1]["additionalProperties"], false);
+    let fields = &forms[1]["properties"];
+    assert_eq!(fields["swing"]["maximum"], 60);
+    assert_eq!(fields["strength"]["default"], 100);
+    let grids = fields["grid_ticks"]["enum"].as_array().unwrap();
+    assert_eq!(grids.len(), 6);
+    for grid in grids {
+        let mut source = pattern();
+        let midi = &mut source[KEY]["midi"];
+        midi["notes"] = json!([{"start":105,"duration":80,"key":60,"velocity":85}]);
+        phrase::apply(
+            midi,
+            &json!({"from_tick":0,"to_tick":120,"quantize":{"grid_ticks":grid}}),
+        )
+        .unwrap();
+        let target = match grid.as_u64().unwrap() {
+            120 => 120,
+            160 => 160,
+            240 | 320 | 480 | 960 => 0,
+            _ => panic!("unexpected grid {grid}"),
+        };
+        assert_eq!(midi["notes"][0]["start"], target);
+    }
+}
+
+#[test]
+fn phrase_grid_rejects_invalid_options_collisions_and_past_end_gates_atomically() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":240,"duration":80,"key":60,"velocity":85},
+        {"start":300,"duration":50,"key":60,"velocity":70},
+        {"start":3600,"duration":230,"key":64,"velocity":95}]);
+    let reject = |fields: Value| {
+        let mut draft = source[KEY]["midi"].clone();
+        let err = phrase::apply(&mut draft, &fields).unwrap_err();
+        assert_eq!(draft, source[KEY]["midi"], "{fields}");
+        err
+    };
+    let q = json!({"grid_ticks":240,"swing":25});
+    assert!(reject(json!({"from_tick":0,"to_tick":300,"quantize":q})).contains("collision"));
+    assert!(reject(json!({"from_tick":0,"to_tick":3840,"quantize":q})).contains("bounds"));
+    for bad in [
+        json!({}),
+        json!([240, 25, 50]),
+        json!({"grid_ticks":0}),
+        json!({"grid_ticks":200}),
+        json!({"grid_ticks":null}),
+        json!({"strength":0}),
+        json!({"strength":101}),
+        json!({"swing":-1}),
+        json!({"swing":61}),
+        json!({"swing":12.5}),
+        json!({"strength":50,"unknown":true}),
+    ] {
+        reject(json!({"from_tick":0,"to_tick":300,"quantize":bad,"transpose":1}));
+    }
+}
+
+#[test]
 fn phrase_chord_inversions_rank_each_attack_without_permuting_the_score() {
     let mut source = pattern();
     source[KEY]["midi"]["tone"] = json!({"preset":"Nova","patch":{"cutoff":58}});

@@ -1,6 +1,6 @@
 //! Pattern-local edits, resolved against the exact snapshot in the batch.
 //! Preserve the original tone representation, note order and unrelated data.
-use rizz_engine::music::pattern::{MAX_NOTES, Note, Pattern, nearest};
+use rizz_engine::music::pattern::{MAX_NOTES, Note, Pattern, STEPS, nearest};
 use rizz_engine::music::scale::{Scale, degree_to_key};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,6 +11,17 @@ const MAX_TIMING: u8 = 120;
 const MAX_VELOCITY: u8 = 32;
 
 pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
+    let quantize = json!({
+        "description":"After rhythm scaling and before shift, move equal onsets together toward the nearest grid point from pattern tick zero. Grid and interpolation ties go forward. Preserve durations and stored grid. True uses the stored straight grid at full strength; false disables snapping.",
+        "oneOf":[{"type":"boolean"},{
+            "type":"object","additionalProperties":false,"minProperties":1,
+            "properties":{
+                "grid_ticks":{"type":"integer","enum":STEPS.map(|(ticks, _)| ticks),"description":"Grid spacing in ticks. Defaults to the clip's stored step."},
+                "swing":{"type":"integer","minimum":0,"maximum":60,"default":0,"description":"Delay odd grid points by this percent of one step, rounded to the nearest tick, before choosing the nearest point."},
+                "strength":{"type":"integer","minimum":1,"maximum":100,"default":100,"description":"Percent of the distance to the target."}
+            }
+        }]
+    });
     let diatonic = json!({
         "type":"object","additionalProperties":false,"required":["steps"],
         "description":"Move by signed scale steps after inversion, before semitone transpose. Use the clip's stored MIDI root and scale (Minor = natural minor, Pentatonic = major pentatonic, Chromatic = semitones), or supply both root and scale for this edit only. No project key lookup or metadata changes. An out-of-scale pitch entering this step rejects the whole edit. For thirds in a seven-note scale use edit.diatonic.steps:2 and edit.copy:true.",
@@ -42,7 +53,7 @@ pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
     });
     json!({
         "op":"note_edit",
-        "description":"Select original attacks in [from_tick,to_tick) and the inclusive key range, 960 ticks/beat. Velocity ramps follow original attacks. Voice chords, reflect pitches, move by scale steps, then transpose by semitones. Mirror full notes, scale rhythm, snap onsets to the stored grid, shift, resize, then humanize. Copy appends in source order. Empty selections, collapsed notes, new unisons and out-of-range results reject the whole edit.",
+        "description":"Select original attacks in [from_tick,to_tick) and the inclusive key range, 960 ticks/beat. Velocity ramps follow original attacks. Voice chords, reflect pitches, move by scale steps, then transpose by semitones. Mirror full notes, scale rhythm, quantize onsets, shift, resize, then humanize. Copy appends in source order. Empty selections, collapsed notes, new unisons and out-of-range results reject the whole edit.",
         "required":["track","edit"],
         "fields":{"track":track,"clip":clip,"edit":{
             "type":"object","additionalProperties":false,"required":["from_tick","to_tick"],
@@ -61,11 +72,60 @@ pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
                 "shift_ticks":{"type":"integer"},"duration_ticks":{"type":"integer","minimum":1},
                 "velocity_delta":{"type":"integer","minimum":-126,"maximum":126},
                 "velocity_ramp":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":1,"maximum":127},"description":"Absolute first and last attack velocities by original onset. Exclusive with velocity_delta."},
-                "quantize":{"type":"boolean"},"copy":{"type":"boolean"}
+                "quantize":quantize,"copy":{"type":"boolean"}
             }
         }},
         "example":{"op":"note_edit","track":"Lead","edit":{"from_tick":0,"to_tick":960,"rhythm_ratio":[3,2],"length_ratio":[3,4],"diatonic":{"steps":2},"velocity_delta":-8,"copy":true}}
     })
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Quantize {
+    Enabled(bool),
+    Grid {
+        grid_ticks: Option<u32>,
+        #[serde(default)]
+        swing: u8,
+        strength: Option<u8>,
+    },
+}
+
+impl Quantize {
+    fn onset(&self, start: u32, stored_step: u32) -> u32 {
+        let (step, swing, weight) = match *self {
+            Self::Enabled(false) => return start,
+            Self::Enabled(true) => return nearest(start, stored_step),
+            Self::Grid {
+                grid_ticks,
+                swing,
+                strength,
+            } => (
+                grid_ticks.unwrap_or(stored_step),
+                swing,
+                u32::from(strength.unwrap_or(100)),
+            ),
+        };
+        let target = if swing == 0 {
+            nearest(start, step)
+        } else {
+            // Compare the two midpoints in the absolute pair. Snapping straight
+            // first would move already-swung notes again at high swing values.
+            let pair = 2 * step;
+            let base = start / pair * pair;
+            let odd = step + scaled(step, [swing, 100]);
+            let twice = 2 * (start - base);
+            if twice < odd {
+                base
+            } else if twice < odd + pair {
+                base + odd
+            } else {
+                base + pair
+            }
+        };
+        // Even after maximum rhythm expansion the weighted sum fits u32.
+        (start * (100 - weight) + target * weight + 50) / 100
+    }
 }
 
 #[derive(Deserialize)]
@@ -155,8 +215,7 @@ struct Edit {
     #[serde(default)]
     shift_ticks: i32,
     duration_ticks: Option<u32>,
-    #[serde(default)]
-    quantize: bool,
+    quantize: Option<Quantize>,
     #[serde(default)]
     copy: bool,
     velocity_delta: Option<i8>,
@@ -209,8 +268,8 @@ impl Edit {
             }
             start = self.from_tick + attack;
         }
-        if self.quantize {
-            start = nearest(start, step);
+        if let Some(quantize) = &self.quantize {
+            start = quantize.onset(start, step);
         }
         start = start.checked_add_signed(self.shift_ticks)?;
         if let Some(ratio) = self.length_ratio {
@@ -245,6 +304,15 @@ impl Edit {
         if object.get("humanize").is_some_and(|v| !v.is_object()) {
             return Err("edit.humanize: expected an object".into());
         }
+        if let Some(q) = object.get("quantize")
+            && !q.is_boolean()
+            && q.as_object()
+                .is_none_or(|fields| fields.is_empty() || fields.values().any(Value::is_null))
+        {
+            return Err(
+                "edit.quantize: use a boolean or nonempty grid settings without nulls".into(),
+            );
+        }
         if let Some(value) = object.get("diatonic") {
             let fields = value
                 .as_object()
@@ -257,6 +325,19 @@ impl Edit {
             }
         }
         let e = Self::deserialize(raw).map_err(|err| format!("edit: {err}"))?;
+        if let Some(Quantize::Grid {
+            grid_ticks,
+            swing,
+            strength,
+        }) = &e.quantize
+        {
+            if grid_ticks.is_some_and(|step| !STEPS.iter().any(|&(ticks, _)| ticks == step)) {
+                return Err("edit.quantize.grid_ticks: expected a supported MIDI step".into());
+            }
+            if *swing > 60 || strength.is_some_and(|s| !(1..=100).contains(&s)) {
+                return Err("edit.quantize: expected swing in 0..60 and strength in 1..100".into());
+            }
+        }
         if e.chord_inversion
             .is_some_and(|n| !(1..=11).contains(&n.unsigned_abs()))
         {
