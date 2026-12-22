@@ -189,7 +189,7 @@ pub fn view<S: ProgressListHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, m
         let rendered_revision = model.revision;
         // Cancel button: present ONLY for cancellable running jobs — a
         // terminal or uncancellable job renders no dead control.
-        if cancellable {
+        if cancellable && matches!(job.state, JobState::Running) {
             rowel = rowel.child(
                 row()
                     .key(format!("{key}-cancel-{}", job.job_id))

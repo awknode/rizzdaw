@@ -143,7 +143,7 @@ pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) ->
             }
             let cur = s.automation_list_ui().cursor;
             let next = match cur {
-                None => 0usize,
+                None => ((dir - dir.signum()).clamp(0, n as i32 - 1)) as usize,
                 Some(c) => (c as i32 + dir).clamp(0, n as i32 - 1) as usize,
             };
             let lane = rows_lane_id(model, &query, next);
@@ -276,6 +276,14 @@ pub fn view<S: AutomationListHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
                         }
                         Key::Up => {
                             dispatch_automation_list(s, AutomationListAction::CursorKey { list: alkey2.clone(), dir: -1, revision: live });
+                            true
+                        }
+                        Key::PageDown => {
+                            dispatch_automation_list(s, AutomationListAction::CursorKey { list: alkey2.clone(), dir: 8, revision: live });
+                            true
+                        }
+                        Key::PageUp => {
+                            dispatch_automation_list(s, AutomationListAction::CursorKey { list: alkey2.clone(), dir: -8, revision: live });
                             true
                         }
                         Key::Enter => {
