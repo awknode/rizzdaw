@@ -367,6 +367,8 @@ impl Default for Preview {
                     ModRoute { route_id: "r2".into(), source: "env2".into(), destination: "resonance".into(), depth: -0.3, bipolar: false, base: 0.5, disabled_reason: None },
                     ModRoute { route_id: "r3".into(), source: "lfo2".into(), destination: "pan".into(), depth: 0.8, bipolar: false, base: 0.0, disabled_reason: Some("lfo2 is not running".into()) },
                 ],
+                available_sources: vec!["lfo1".into(), "lfo2".into(), "env1".into()],
+                available_destinations: vec!["cutoff".into(), "resonance".into(), "pan".into()],
                 revision: 1,
             }],
             transfer_ui: TransferUi::default(),

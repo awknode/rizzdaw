@@ -10,7 +10,7 @@
 
 use crate::design::{CAPTION, Tokens};
 use rune::tok::space::S1;
-use rune::{Cx, El, Key, col, row, text};
+use rune::{Cx, El, Key, Phase, col, row, text};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModRoute {
@@ -33,12 +33,32 @@ pub struct ModRoute {
 pub struct ModRoutesModel {
     pub key: String,
     pub routes: Vec<ModRoute>,
+    /// Host-supplied creation truth: the sources/destinations a new route
+    /// may truthfully connect. Empty means the host cannot create routes —
+    /// no creation UI renders at all rather than a picker of inventions.
+    pub available_sources: Vec<String>,
+    pub available_destinations: Vec<String>,
     pub revision: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModRoutesUi {
     pub gesture_seq: u64,
+    /// Creation picks: indices into the host-supplied availability lists.
+    pub source_pick: usize,
+    pub dest_pick: usize,
+    /// In-flight pointer depth drag — in-flight only, committed exactly
+    /// once at release (same anti-self-invalidation contract as UIW30b).
+    pub depth_drag: Option<DepthDrag>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DepthDrag {
+    pub route: String,
+    pub start_depth: f32,
+    pub press_x: f32,
+    pub revision: u64,
+    pub cur_depth: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +67,15 @@ pub enum ModRoutesAction {
     NudgeDepth { routes: String, route: String, delta: f32, revision: u64 },
     RemoveRoute { routes: String, route: String, revision: u64 },
     AddRoute { routes: String, source: String, destination: String, revision: u64 },
+    /// Pointer press on a route row begins a depth drag.
+    DepthDown { routes: String, route: String, x: f32, revision: u64 },
+    DepthMove { routes: String, x: f32, revision: u64 },
+    DepthUp { routes: String, revision: u64 },
+    /// Cycle the creation picks through host-supplied availability.
+    CycleSource { routes: String, dir: i32 },
+    CycleDest { routes: String, dir: i32 },
+    /// Confirm creation from the current picks.
+    CreateFromPicks { routes: String, revision: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,6 +152,94 @@ pub fn reduce<S: ModRoutesHost>(s: &mut S, action: ModRoutesAction) -> Vec<ModRo
             let id = ui.gesture_seq;
             vec![ModRoutesIntent::AddRequested { routes, source, destination, gesture_id: id }]
         }
+        ModRoutesAction::DepthDown { routes, route, x, revision } => {
+            let Some(model) = s.mod_routes_model(&routes) else { return vec![] };
+            if model.revision != revision {
+                return vec![];
+            }
+            let Some(r) = model.routes.iter().find(|r| r.route_id == route) else { return vec![] };
+            if r.disabled_reason.is_some() {
+                return vec![]; // disabled routes refuse every edit path
+            }
+            s.mod_routes_ui_mut().depth_drag = Some(DepthDrag {
+                route,
+                start_depth: r.depth,
+                press_x: x,
+                revision,
+                cur_depth: r.depth,
+            });
+            vec![]
+        }
+        ModRoutesAction::DepthMove { routes, x, revision } => {
+            let Some(model) = s.mod_routes_model(&routes) else { return vec![] };
+            if model.revision != revision {
+                s.mod_routes_ui_mut().depth_drag = None; // stale gesture dies
+                return vec![];
+            }
+            let Some(drag) = s.mod_routes_ui().depth_drag.clone() else { return vec![] };
+            if drag.revision != revision {
+                s.mod_routes_ui_mut().depth_drag = None;
+                return vec![];
+            }
+            // 200pt of horizontal drag spans the full -1..=1 depth range.
+            let depth = (drag.start_depth + (x - drag.press_x) / 100.0).clamp(-1.0, 1.0);
+            if let Some(d) = s.mod_routes_ui_mut().depth_drag.as_mut() {
+                d.cur_depth = depth;
+            }
+            vec![]
+        }
+        ModRoutesAction::DepthUp { routes, revision } => {
+            let Some(model) = s.mod_routes_model(&routes) else { return vec![] };
+            let Some(drag) = s.mod_routes_ui().depth_drag.clone() else { return vec![] };
+            if drag.revision != revision || model.revision != revision {
+                s.mod_routes_ui_mut().depth_drag = None;
+                return vec![]; // stale gesture commits nothing
+            }
+            let base = model.routes.iter().find(|r| r.route_id == drag.route).map(|r| r.depth);
+            let ui = s.mod_routes_ui_mut();
+            ui.depth_drag = None;
+            match base {
+                Some(b) if drag.cur_depth != b => {
+                    ui.gesture_seq += 1;
+                    let id = ui.gesture_seq;
+                    vec![ModRoutesIntent::DepthSet { routes, route: drag.route, depth: drag.cur_depth, gesture_id: id }]
+                }
+                _ => vec![], // no-op drag commits nothing
+            }
+        }
+        ModRoutesAction::CycleSource { routes, dir } => {
+            let Some(model) = s.mod_routes_model(&routes) else { return vec![] };
+            let n = model.available_sources.len();
+            if n == 0 {
+                return vec![];
+            }
+            let ui = s.mod_routes_ui_mut();
+            ui.source_pick = (ui.source_pick as i32 + dir).rem_euclid(n as i32) as usize;
+            vec![]
+        }
+        ModRoutesAction::CycleDest { routes, dir } => {
+            let Some(model) = s.mod_routes_model(&routes) else { return vec![] };
+            let n = model.available_destinations.len();
+            if n == 0 {
+                return vec![];
+            }
+            let ui = s.mod_routes_ui_mut();
+            ui.dest_pick = (ui.dest_pick as i32 + dir).rem_euclid(n as i32) as usize;
+            vec![]
+        }
+        ModRoutesAction::CreateFromPicks { routes, revision } => {
+            let Some(model) = s.mod_routes_model(&routes) else { return vec![] };
+            if model.revision != revision {
+                return vec![];
+            }
+            let ui = s.mod_routes_ui();
+            let (Some(source), Some(destination)) = (
+                model.available_sources.get(ui.source_pick),
+                model.available_destinations.get(ui.dest_pick),
+            ) else { return vec![] };
+            let (source, destination) = (source.clone(), destination.clone());
+            reduce(s, ModRoutesAction::AddRoute { routes, source, destination, revision })
+        }
     }
 }
 
@@ -180,6 +297,12 @@ pub fn view<S: ModRoutesHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mode
                     .color(if active { t.text } else { t.secondary })
                     .key(format!("{key}-label-{i}")),
             );
+        let rid_drag = route.route_id.clone();
+        let rid_rm = route.route_id.clone();
+        let rid_btn = route.route_id.clone();
+        let rkey_drag = rkey.clone();
+        let rkey_rm = rkey.clone();
+        let rkey_btn = rkey.clone();
         if active {
             rowel = rowel
                 .focusable(true)
@@ -187,28 +310,164 @@ pub fn view<S: ModRoutesHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mode
                 .label(format!("mod depth {} to {}", route.source, route.destination))
                 .a11y_value(format!("{:+.2}", route.depth))
                 .range_value(route.depth as f64, -1.0, 1.0)
+                .on_drag(move |s: &mut S, d: &mut rune::Drag, _tx| {
+                    let live = match s.mod_routes_model(&rkey_drag) {
+                        Some(m) => m.revision,
+                        None => return,
+                    };
+                    match d.phase {
+                        Phase::Down => dispatch_mod_routes(s, ModRoutesAction::DepthDown {
+                            routes: rkey_drag.clone(), route: rid_drag.clone(), x: d.x, revision: live,
+                        }),
+                        Phase::Move => dispatch_mod_routes(s, ModRoutesAction::DepthMove {
+                            routes: rkey_drag.clone(), x: d.x, revision: live,
+                        }),
+                        Phase::Up => dispatch_mod_routes(s, ModRoutesAction::DepthUp {
+                            routes: rkey_drag.clone(), revision: live,
+                        }),
+                    }
+                })
                 .on_key_preview(move |s: &mut S, ev, _tx| {
                     let fine = ev.mods.shift;
                     let step = if fine { 0.01 } else { 0.1 };
-                    let delta = match ev.key {
-                        Key::Right => step,
-                        Key::Left => -step,
-                        _ => return false,
-                    };
                     let live = match s.mod_routes_model(&rkey2) {
                         Some(m) => m.revision,
                         None => return false,
                     };
-                    dispatch_mod_routes(s, ModRoutesAction::NudgeDepth {
-                        routes: rkey2.clone(),
-                        route: rid.clone(),
-                        delta,
-                        revision: live,
-                    });
-                    true
+                    match ev.key {
+                        Key::Right => {
+                            dispatch_mod_routes(s, ModRoutesAction::NudgeDepth {
+                                routes: rkey2.clone(), route: rid.clone(), delta: step, revision: live,
+                            });
+                            true
+                        }
+                        Key::Left => {
+                            dispatch_mod_routes(s, ModRoutesAction::NudgeDepth {
+                                routes: rkey2.clone(), route: rid.clone(), delta: -step, revision: live,
+                            });
+                            true
+                        }
+                        // Keyboard remove: Delete/Backspace on the focused row.
+                        Key::Delete | Key::Backspace => {
+                            dispatch_mod_routes(s, ModRoutesAction::RemoveRoute {
+                                routes: rkey_rm.clone(), route: rid_rm.clone(), revision: live,
+                            });
+                            true
+                        }
+                        _ => false,
+                    }
                 });
+            // Per-row remove button: pointer path, exact route identity.
+            rowel = rowel.child(
+                row()
+                    .key(format!("{key}-rm-{}", route.route_id))
+                    .focusable(true)
+                    .role("button")
+                    .label(format!("remove route {} to {}", route.source, route.destination))
+                    .child(text("×").font(CAPTION).color(t.danger).key(format!("{key}-rm-label-{i}")))
+                    .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                        let live = match s.mod_routes_model(&rkey_btn) {
+                            Some(m) => m.revision,
+                            None => return,
+                        };
+                        dispatch_mod_routes(s, ModRoutesAction::RemoveRoute {
+                            routes: rkey_btn.clone(), route: rid_btn.clone(), revision: live,
+                        });
+                    }),
+            );
         }
         panel = panel.child(rowel);
+    }
+
+    // Creation row: ONLY when the host supplies availability truth. The
+    // picks are exact indices into host-supplied lists — never free text.
+    if !model.available_sources.is_empty() && !model.available_destinations.is_empty() {
+        let ui = _s.mod_routes_ui();
+        let source = model.available_sources.get(ui.source_pick).cloned().unwrap_or_default();
+        let dest = model.available_destinations.get(ui.dest_pick).cloned().unwrap_or_default();
+        let rkey_cs = rkey.clone();
+        let rkey_cd = rkey.clone();
+        let rkey_cs2 = rkey.clone();
+        let rkey_cd2 = rkey.clone();
+        let rkey_add = rkey.clone();
+        let rkey_add2 = rkey.clone();
+        let cycle_btn = |label: String, bkey: String, action: fn() -> ModRoutesAction| {
+            (label, bkey, action)
+        };
+        let _ = cycle_btn;
+        panel = panel.child(
+            row()
+                .key(format!("{key}-create"))
+                .gap(S1)
+                .child(
+                    row()
+                        .key(format!("{key}-cyc-src"))
+                        .focusable(true)
+                        .role("button")
+                        .label(format!("cycle source, now {source}"))
+                        .child(text(format!("src: {source}")).font(CAPTION).color(t.accent).key(format!("{key}-cyc-src-label")))
+                        .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                            dispatch_mod_routes(s, ModRoutesAction::CycleSource { routes: rkey_cs.clone(), dir: 1 });
+                        })
+                        .on_key_preview(move |s: &mut S, ev, _tx| {
+                            let dir = match ev.key {
+                                Key::Right => 1,
+                                Key::Left => -1,
+                                Key::Enter => 1,
+                                _ => return false,
+                            };
+                            dispatch_mod_routes(s, ModRoutesAction::CycleSource { routes: rkey_cs2.clone(), dir });
+                            true
+                        }),
+                )
+                .child(
+                    row()
+                        .key(format!("{key}-cyc-dest"))
+                        .focusable(true)
+                        .role("button")
+                        .label(format!("cycle destination, now {dest}"))
+                        .child(text(format!("dest: {dest}")).font(CAPTION).color(t.accent).key(format!("{key}-cyc-dest-label")))
+                        .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                            dispatch_mod_routes(s, ModRoutesAction::CycleDest { routes: rkey_cd.clone(), dir: 1 });
+                        })
+                        .on_key_preview(move |s: &mut S, ev, _tx| {
+                            let dir = match ev.key {
+                                Key::Right => 1,
+                                Key::Left => -1,
+                                Key::Enter => 1,
+                                _ => return false,
+                            };
+                            dispatch_mod_routes(s, ModRoutesAction::CycleDest { routes: rkey_cd2.clone(), dir });
+                            true
+                        }),
+                )
+                .child(
+                    row()
+                        .key(format!("{key}-add"))
+                        .focusable(true)
+                        .role("button")
+                        .label(format!("add route {source} to {dest}"))
+                        .child(text("+ add").font(CAPTION).color(t.accent).key(format!("{key}-add-label")))
+                        .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                            let live = match s.mod_routes_model(&rkey_add) {
+                                Some(m) => m.revision,
+                                None => return,
+                            };
+                            dispatch_mod_routes(s, ModRoutesAction::CreateFromPicks { routes: rkey_add.clone(), revision: live });
+                        })
+                        .on_key_preview(move |s: &mut S, ev, _tx| {
+                            if ev.key != Key::Enter {
+                                return false;
+                            }
+                            let live = match s.mod_routes_model(&rkey_add2) {
+                                Some(m) => m.revision,
+                                None => return false,
+                            };
+                            dispatch_mod_routes(s, ModRoutesAction::CreateFromPicks { routes: rkey_add2.clone(), revision: live });
+                            true
+                        }),
+                ),
+        );
     }
     let _ = revision;
     panel
