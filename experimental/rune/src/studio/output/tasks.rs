@@ -132,6 +132,47 @@ pub(super) fn dispatch(s: &mut Studio, action: ProgressListAction) {
     ui::dispatch_progress_list(s, action);
 }
 
+/// Only show the most recent successfully published stem set. In particular,
+/// a chooser rejection or cancelled job must not inherit the last clean result.
+pub(super) fn stem_report(s: &Studio, width: f32) -> Option<(rune::El, f32)> {
+    use crate::workspace_ui::export_issues::{
+        self, ExportIssueModel, ExportIssueState, MAX_MOUNTED,
+    };
+    let out = &s.output;
+    let model = out.tasks.model.as_ref()?;
+    let job = model.jobs.first()?;
+    if out.busy() || !matches!(job.state, JobState::Finished) || out.manual.is_some() {
+        return None;
+    }
+    let names = out.progress.completed_silent_stems()?;
+    let count = names.len();
+    let report = ExportIssueModel {
+        key: format!("stems-{}", job.job_id),
+        job: model.revision,
+        revision: model.revision,
+        master_clipped: width >= 420.
+            && out
+                .progress
+                .completed_master()
+                .is_some_and(|m| m.clipped > 0),
+        expanded: true,
+        state: if names.is_empty() {
+            ExportIssueState::CleanZero
+        } else {
+            ExportIssueState::Silent(names.to_vec())
+        },
+    };
+    let lines = 1 + count.min(MAX_MOUNTED) + usize::from(count > MAX_MOUNTED);
+    let mut face = export_issues::view(s.direction().tokens(), &report, width);
+    if count != 0 {
+        face = face.help(format!(
+            "Silent before dither · check mute, solo, notes and range\n{}",
+            names.join("\n")
+        ));
+    }
+    Some((face, lines as f32 * 22. + 8.))
+}
+
 pub(super) fn view(s: &Studio, cx: &mut rune::Cx<Studio>, width: f32) -> Option<rune::El> {
     let model = s.progress_list_model(LIST)?;
     let job = &model.jobs[0];

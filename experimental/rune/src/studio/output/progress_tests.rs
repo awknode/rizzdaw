@@ -239,6 +239,49 @@ fn timer_repaints_worker_status_without_input() -> anyhow::Result<()> {
 }
 
 #[test]
+#[cfg(feature = "workspace-experimental")]
+fn silent_stem_report_tracks_the_delivered_job_and_retires_on_master_export() -> anyhow::Result<()>
+{
+    let mut rt = runtime()?;
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    rt.poll = Some(crate::poll);
+    let ids: Vec<_> = rt
+        .state
+        .song
+        .doc()
+        .tracks()
+        .iter()
+        .map(|t| t.id())
+        .collect();
+    for id in ids {
+        rt.state.song.ctl.set_mute(id, true)?;
+    }
+    rt.state.song.ctl.set_loop(Some((240, 480)), true)?;
+    rt.click("range-loop");
+    rt.click("bounce-stems");
+    rt.resolve_file_dialog(Some(folder.path().to_owned()))
+        .unwrap();
+    rt.frame(0.016);
+    finish(&mut rt);
+    rt.frame(0.016);
+    let names = rt.state.output.progress.completed_silent_stems().unwrap();
+    assert_eq!(names.len(), 4);
+    let id = &rt.state.output.tasks.model.as_ref().unwrap().jobs[0].job_id;
+    let key = format!("wui-exi-stems-{id}-name-0");
+    assert!(rt.find(&key).is_some());
+    assert!(rt.state.output.message.contains(&names[0]));
+    rt.click("render");
+    rt.resolve_file_dialog(Some(folder.path().join("master.wav")))
+        .unwrap();
+    rt.frame(0.016);
+    finish(&mut rt);
+    rt.frame(0.016);
+    assert!(rt.state.output.progress.completed_silent_stems().is_none());
+    assert!(rt.find(&key).is_none());
+    Ok(())
+}
+
+#[test]
 fn master_ceiling_measurement_keeps_the_rendered_gain_after_edits() -> anyhow::Result<()> {
     let mut rt = runtime()?;
     rt.poll = Some(crate::poll);

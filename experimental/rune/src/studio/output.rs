@@ -491,10 +491,18 @@ fn panel(s: &Studio, p: &Palette, w: f32, h: f32, list: Option<El>) -> El {
     let width = w.max(364. * u);
     let narrow = width < 660. * u;
     let extra = if narrow { 40. } else { 0. } + if list.is_some() { 28. } else { 0. };
-    let height = h.max((448. + extra) * u);
+    let bottom = (448. + extra) * u;
+    #[cfg(feature = "workspace-experimental")]
+    let report = tasks::stem_report(s, width - 64. * u);
+    #[cfg(not(feature = "workspace-experimental"))]
+    let report: Option<(El, f32)> = None;
+    let height = h.max(bottom + report.as_ref().map_or(0., |(_, h)| *h));
     let mut body = contents(s, p, width, height, list, extra)
         .min_w(width)
         .min_h(height);
+    if let Some((report, _)) = report {
+        body = body.child(report.absolute(32. * u, bottom));
+    }
     if width > w {
         body = rune::row()
             .size(w, height)
