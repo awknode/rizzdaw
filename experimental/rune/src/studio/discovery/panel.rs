@@ -16,13 +16,17 @@ fn window(state: &State, count: usize) -> std::ops::Range<usize> {
 }
 
 fn rows(state: &State, t: Tokens, w: f32, page: usize) -> El {
+    let mount = state.mount.clone();
     let mut list = el()
         .key("discovery-results")
         .role("listbox")
         .label("Sounds and effects")
         .size(w, ROW * page as f32)
         .clip_soft(0.)
-        .on_wheel(|s: &mut Studio, ev, tx| {
+        .on_wheel(move |s: &mut Studio, ev, tx| {
+            if !mount.current(s) || ev.dx.abs() > ev.dy.abs() {
+                return false;
+            }
             if !ev.cancelled {
                 let state = &mut s.discovery;
                 state.wheel -= ev.ticks.unwrap_or(ev.dy / ROW);
@@ -45,6 +49,7 @@ fn rows(state: &State, t: Tokens, w: f32, page: usize) -> El {
     }
     list = list.active_descendant(format!("discovery-row-{}", state.cursor));
     for (slot, i) in window(state, page).enumerate() {
+        let mount = state.mount.clone();
         let item = state.rows[i];
         let selected = i == state.cursor;
         let ink = if selected { t.background } else { t.text };
@@ -59,7 +64,7 @@ fn rows(state: &State, t: Tokens, w: f32, page: usize) -> El {
             .fill(if selected { t.accent } else { t.panel })
             .hover_fill(if selected { t.accent } else { t.raised })
             .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                if s.discovery.rows.get(i) == Some(&item) {
+                if mount.current(s) && s.discovery.rows.get(i) == Some(&item) {
                     s.discovery.move_to(i);
                     tx.focus(SEARCH, false);
                     tx.instant();
@@ -119,6 +124,9 @@ fn search(
     ticket: Option<Arc<Ticket>>,
     armed: bool,
 ) -> El {
+    let mount = s.discovery.mount.clone();
+    let edit = mount.clone();
+    let change = mount.clone();
     text_input(&s.discovery.query, LABEL)
         .key(SEARCH)
         .label("Search sounds and effects")
@@ -133,18 +141,24 @@ fn search(
         .focus_ring(2., 1., t.accent)
         .caret_color(t.accent)
         .placeholder("Search sounds · try bank:Bass", t.secondary)
-        .on_edit(|s: &mut Studio| &mut s.discovery.query)
-        .on_input_change(|s: &mut Studio, tx| {
-            s.discovery.filter(s.discovery.category);
-            tx.instant();
+        .on_edit_opt(move |s: &mut Studio| edit.current(s).then_some(&mut s.discovery.query))
+        .on_input_change(move |s: &mut Studio, tx| {
+            if change.current(s) {
+                s.discovery.filter(s.discovery.category);
+                tx.instant();
+            }
         })
         .on_input_key(move |s: &mut Studio, event, tx| {
+            if !mount.current(s) {
+                return false;
+            }
             if event.mods.alt || event.mods.logo || event.mods.ctrl || event.mods.cmd {
                 return false;
             }
             if event.key == Key::Enter {
                 // A held Return must never progress from review to commit.
-                if event.mods.shift == armed
+                if !tx.key_repeat()
+                    && event.mods.shift == armed
                     && let Some(ticket) = &ticket
                 {
                     ticket.activate(s, armed);
@@ -179,42 +193,82 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         .child(search(s, t, width, page, ticket.clone(), armed).absolute(12., 10.))
         .child(rows(state, t, width, page).absolute(12., 86.));
     for (i, &category) in Category::TABS.iter().enumerate() {
+        let mount = state.mount.clone();
         let title = category.title();
         let button = fx::button(
             t,
             format!("discovery-tab-{title}"),
             title,
-            76.,
+            68.,
             state.category == category,
             true,
             |_| {},
         )
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            if !mount.current(s) {
+                return;
+            }
             s.discovery.filter(category);
             tx.focus(SEARCH, false);
             tx.instant();
         });
-        root = root.child(button.absolute(12. + 82. * i as f32, 49.));
+        root = root.child(button.absolute(12. + 73. * i as f32, 49.));
     }
     let pos = (state.cursor + 1).min(state.rows.len());
     root = root.child(
         text(format!("{pos} / {}", state.rows.len()))
+            .key("discovery-count")
             .font(LABEL)
             .color(t.secondary)
-            .absolute(w - 106., 56.),
+            .absolute(w - 157., 56.),
     );
+    for (key, title, hint, x, enabled, delta) in [
+        (
+            "discovery-prev",
+            "‹",
+            "Previous page · Page Up",
+            w - 204.,
+            state.cursor > 0,
+            -(page as isize),
+        ),
+        (
+            "discovery-next",
+            "›",
+            "Next page · Page Down",
+            w - 50.,
+            pos < state.rows.len(),
+            page as isize,
+        ),
+    ] {
+        let mount = state.mount.clone();
+        let mut button = fx::button(t, key, title, 38., false, enabled, |_| {})
+            .label(hint)
+            .help(hint);
+        if enabled {
+            button = button.on_press(move |s: &mut Studio, tx: &mut Tx| {
+                if mount.current(s) {
+                    let state = &mut s.discovery;
+                    state.move_to(state.cursor.saturating_add_signed(delta));
+                    tx.focus(SEARCH, false);
+                    tx.instant();
+                }
+            });
+        }
+        root = root.child(button.absolute(x, 49.));
+    }
 
     let destination = s
         .song
         .doc()
         .tracks()
         .get(s.track)
-        .map(|track| format!("{} · {}", s.track + 1, track.name()))
+        .map(|track| format!("Track {} · {}", s.track + 1, track.name()))
         .unwrap_or_else(|| "No track selected".into());
     let item = state.selected();
-    let target = item
-        .map(|item| format!("{} → {destination}", item.name()))
-        .unwrap_or_default();
+    let target = item.map_or_else(
+        || destination.clone(),
+        |item| format!("{} → {destination}", item.name()),
+    );
     let detail = match reason {
         Some(reason) => reason,
         None if armed => "Shift+Enter  Confirm     Esc  Cancel",
@@ -225,7 +279,7 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
     } else {
         "Review"
     };
-    let button = fx::button(
+    let mut button = fx::button(
         t,
         if armed {
             "discovery-confirm"
@@ -236,12 +290,18 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         130.,
         armed,
         ticket.is_some(),
-        move |s| {
-            if let Some(ticket) = &ticket {
+        |_| {},
+    )
+    .help(target.clone());
+    if let Some(ticket) = ticket {
+        button = button.on_press(move |s: &mut Studio, tx: &mut Tx| {
+            if !tx.key_repeat() && ticket.mount.current(s) {
                 ticket.activate(s, armed);
+                tx.focus(SEARCH, false);
+                tx.instant();
             }
-        },
-    );
+        });
+    }
     root = root
         .child(
             el().size(width - 142., 20.)
@@ -249,6 +309,7 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 .absolute(12., h - 70.)
                 .child(
                     text(target)
+                        .key("discovery-target")
                         .font(LABEL)
                         .color(if armed { t.accent } else { t.text }),
                 ),
@@ -263,7 +324,8 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 })
                 .absolute(12., h - 26.),
         )
-        .child(button.absolute(w - 142., h - 72.));
+        // A double click on Review must not accidentally confirm the change.
+        .child(button.absolute(w - 142., h - if armed { 37. } else { 72. }));
     if let Some(review) = review {
         let summary = match review.item {
             super::Item::Forge(_)
@@ -278,15 +340,27 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         };
         root = root.child(
             text(summary)
+                .key("discovery-summary")
                 .font(CAPTION)
                 .color(t.text)
                 .absolute(12., h - 49.),
         );
+        let expected = review.clone();
         root = root.child(
-            fx::button(t, "discovery-cancel", "Cancel", 130., false, true, |s| {
-                s.discovery.review = None
-            })
-            .absolute(w - 142., h - 37.),
+            fx::button(t, "discovery-cancel", "Cancel", 130., false, true, |_| {})
+                .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                    if expected.mount.current(s)
+                        && s.discovery
+                            .review
+                            .as_ref()
+                            .is_some_and(|now| Arc::ptr_eq(now, &expected))
+                    {
+                        s.discovery.review = None;
+                        tx.focus(SEARCH, false);
+                        tx.instant();
+                    }
+                })
+                .absolute(w - 142., h - 72.),
         );
     } else if let Some(item) = item {
         root = root.child(

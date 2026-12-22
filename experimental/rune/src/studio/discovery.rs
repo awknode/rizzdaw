@@ -17,7 +17,7 @@ use rizz_dsp::forge::presets;
 use rizzdaw_rune::controller::{Controller, forge as model};
 use rune::TextEdit;
 
-use super::{Studio, browser_forge, forge};
+use super::{Studio, browser_forge, forge, workspace};
 pub(crate) use panel::view;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,7 +145,21 @@ fn results(category: Category, query: &str) -> Vec<Item> {
     items
 }
 
+/// A callback can outlive its workspace tab, even if the same tab is reopened
+/// with identical text, selection and document. Never recycle that authority.
+#[derive(Clone, Default)]
+struct Mount(Arc<()>);
+
+impl Mount {
+    fn current(&self, s: &Studio) -> bool {
+        Arc::ptr_eq(&self.0, &s.discovery.mount.0)
+            && workspace::mounted(s, workspace::Panel::Sounds)
+    }
+}
+
 pub(crate) struct State {
+    mount: Mount,
+    destination: Option<TrackId>,
     query: TextEdit,
     filtered: String,
     category: Category,
@@ -159,6 +173,8 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            mount: Mount::default(),
+            destination: None,
             query: TextEdit::default(),
             filtered: String::new(),
             category: Category::All,
@@ -226,6 +242,7 @@ impl State {
 
 /// Do not keep an entire old project alive while the palette is hidden.
 struct Ticket {
+    mount: Mount,
     doc: Weak<Document>,
     revision: u64,
     owner: TrackId,
@@ -236,6 +253,9 @@ struct Ticket {
 
 impl Ticket {
     fn capture(s: &Studio) -> Result<Self, &'static str> {
+        if !workspace::mounted(s, workspace::Panel::Sounds) {
+            return Err("Open Sounds to review");
+        }
         if s.discovery.query.text != s.discovery.filtered {
             return Err("Search changed");
         }
@@ -287,6 +307,7 @@ impl Ticket {
             Item::Effect(_) => (),
         }
         Ok(Self {
+            mount: s.discovery.mount.clone(),
             doc: Arc::downgrade(s.song.doc()),
             revision: ctl.document_revision(),
             owner: track.id(),
@@ -297,7 +318,8 @@ impl Ticket {
     }
 
     fn same(&self, other: &Self) -> bool {
-        self.doc.ptr_eq(&other.doc)
+        Arc::ptr_eq(&self.mount.0, &other.mount.0)
+            && self.doc.ptr_eq(&other.doc)
             && self.revision == other.revision
             && self.owner == other.owner
             && self.item == other.item
@@ -306,6 +328,9 @@ impl Ticket {
     }
 
     fn activate(self: &Arc<Self>, s: &mut Studio, confirm: bool) {
+        if !self.mount.current(s) {
+            return;
+        }
         // Even a new review of the very same item has a different token.
         if confirm
             && !s
@@ -372,10 +397,20 @@ impl Ticket {
 }
 
 pub(crate) fn interrupt(s: &mut Studio) {
+    s.discovery.mount = Mount::default();
+    s.discovery.wheel = 0.;
     s.discovery.review = None;
 }
 
 pub(crate) fn sync(s: &mut Studio) -> bool {
+    // A → B → A is a new destination even when the document never changed.
+    // Invalidate unarmed Review handlers as well as the armed confirmation.
+    let destination = s.song.doc().tracks().get(s.track).map(|track| track.id());
+    let moved = destination != s.discovery.destination;
+    if moved {
+        interrupt(s);
+        s.discovery.destination = destination;
+    }
     if s.discovery.filtered != s.discovery.query.text {
         s.discovery.filter(s.discovery.category);
         return true;
@@ -388,5 +423,5 @@ pub(crate) fn sync(s: &mut Studio) -> bool {
     if stale {
         s.discovery.review = None;
     }
-    stale
+    moved || stale
 }

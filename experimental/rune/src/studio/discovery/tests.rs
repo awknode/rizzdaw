@@ -1,5 +1,5 @@
 use super::*;
-use crate::Score;
+use crate::{Palette, Score, layout::BottomTab, workspace_ui};
 use rune::{Cx, Env, Key, KeyEvent, Runtime};
 
 fn session(folder: &rizzdaw_cli::Staging) -> anyhow::Result<Studio> {
@@ -16,7 +16,42 @@ fn session(folder: &rizzdaw_cli::Staging) -> anyhow::Result<Studio> {
             .position(|t| t.id() == id)
             .unwrap(),
     );
+    s.switch(crate::Page::Arrange);
+    s.layout.bottom_open = true;
+    s.layout.float_editor = false;
+    s.layout.bottom_tab = BottomTab::Editor;
+    workspace::open(&mut s);
+    tab(&mut s, workspace::Panel::Sounds);
     Ok(s)
+}
+
+fn tab(s: &mut Studio, panel: workspace::Panel) {
+    workspace_ui::Host::emit(
+        s,
+        workspace_ui::Intent::ActivateTab {
+            tab: panel.key().into(),
+        },
+    );
+    assert!(workspace::mounted(s, panel));
+}
+
+fn mounted(s: Studio) -> Runtime<Studio> {
+    let mut rt = Runtime::new(
+        s,
+        |s: &Studio, cx: &mut Cx<Studio>| {
+            let p = Palette::new(s.style, 1600., 920., 1.);
+            workspace::view(s, cx, &p, 1600., 430.)
+        },
+        (1600., 430.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    rt.update(|s, tx| {
+        workspace::sync(s, tx);
+    });
+    rt.frame(0.016);
+    assert!(rt.find("discovery-search").is_some());
+    rt
 }
 
 fn key(rt: &mut Runtime<Studio>, key: Key, shift: bool) {
@@ -33,15 +68,7 @@ fn search_and_confirm_preserve_the_midi_and_undo_in_one_step() -> anyhow::Result
     let studio = session(&folder)?;
     let before = studio.song.doc().clone();
     let owner = before.tracks()[studio.track].id();
-    let mut rt = Runtime::new(
-        studio,
-        |s: &Studio, cx: &mut Cx<Studio>| view(s, cx, 640., 300.),
-        (640., 300.),
-        Env::new(true, 1.),
-    );
-    rt.frame(0.);
-    rt.update(|_, tx| tx.focus("discovery-search", true));
-    rt.frame(0.016);
+    let mut rt = mounted(studio);
     key(&mut rt, Key::Down, true);
     assert_eq!(rt.state.discovery.category, Category::Forge);
     key(&mut rt, Key::PageDown, false);
@@ -50,7 +77,16 @@ fn search_and_confirm_preserve_the_midi_and_undo_in_one_step() -> anyhow::Result
         key(&mut rt, Key::Text(ch.to_string()), false);
     }
     assert_eq!(rt.state.discovery.selected(), Some(Item::Forge("Ballast")));
+    key(&mut rt, Key::Enter, true);
+    assert!(rt.state.discovery.review.is_none());
     key(&mut rt, Key::Enter, false);
+    assert!(rt.state.discovery.review.is_some());
+    assert!(rt.find("discovery-summary").is_some());
+    let mut repeat = KeyEvent::from(Key::Enter);
+    repeat.mods.shift = true;
+    rt.repeat_key(repeat.clone());
+    rt.key_up(repeat);
+    rt.frame(0.016);
     assert!(rt.state.discovery.review.is_some());
     key(&mut rt, Key::Enter, false);
     key(&mut rt, Key::Escape, false);
@@ -108,6 +144,114 @@ fn review(s: &mut Studio) -> Arc<Ticket> {
     let ticket = Arc::new(Ticket::capture(s).unwrap());
     ticket.activate(s, false);
     s.discovery.review.clone().unwrap()
+}
+
+#[test]
+fn mounted_pointer_pages_wheel_and_keys_reveal_the_selection() -> anyhow::Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut rt = mounted(session(&folder)?);
+    let before = rt.state.song.doc().clone();
+    rt.click("discovery-tab-Forge");
+    assert!(rt.find("discovery-count").is_some());
+    rt.click("discovery-next");
+    let page = rt.state.discovery.cursor;
+    assert!(page > 0);
+    assert!(rt.find("discovery-row-0").is_none());
+    assert!(rt.find(&format!("discovery-row-{page}")).is_some());
+    rt.click("discovery-prev");
+    assert_eq!(rt.state.discovery.cursor, 0);
+    let (x, y) = rt.find("discovery-results").unwrap();
+    rt.wheel_xy(x + 10., y + 10., 0., -84.);
+    rt.frame(0.016);
+    assert_eq!(rt.state.discovery.cursor, 3);
+    key(&mut rt, Key::PageDown, false);
+    assert_eq!(rt.state.discovery.cursor, page + 3);
+    let row = format!("discovery-row-{}", page + 3);
+    rt.click(&row);
+    rt.click("discovery-review");
+    assert!(rt.find("discovery-confirm").is_some());
+    rt.click("discovery-next");
+    assert!(rt.state.discovery.review.is_none());
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn mounted_reopen_rejects_retained_review_and_confirmation() -> anyhow::Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut rt = mounted(session(&folder)?);
+    let before = rt.state.song.doc().clone();
+    rt.click("discovery-tab-Effects");
+    let old_review = Arc::new(Ticket::capture(&rt.state).unwrap());
+    rt.click("discovery-review");
+    let old_confirm = rt.state.discovery.review.clone().unwrap();
+    rt.update(|s, _| tab(s, workspace::Panel::Notes));
+    rt.frame(0.016);
+    assert!(rt.find("discovery-search").is_none());
+    rt.update(|s, tx| {
+        tab(s, workspace::Panel::Sounds);
+        workspace::sync(s, tx);
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.discovery.category, Category::Effects);
+    old_review.activate(&mut rt.state, false);
+    assert!(rt.state.discovery.review.is_none());
+    rt.click("discovery-review");
+    old_confirm.activate(&mut rt.state, true);
+    assert!(rt.state.discovery.review.is_some());
+    rt.click("discovery-cancel");
+    assert!(rt.state.discovery.review.is_none());
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn mounted_confirmation_cannot_follow_the_destination() -> anyhow::Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut studio = session(&folder)?;
+    let second = studio.song.ctl.add_forge_track("Ballast")?;
+    studio.song.reindex();
+    let before = studio.song.doc().clone();
+    let lane = before
+        .tracks()
+        .iter()
+        .position(|t| t.id() == second)
+        .unwrap();
+    assert_ne!(lane, studio.track);
+    let mut rt = mounted(studio);
+    rt.click("discovery-tab-Effects");
+    let original = rt.state.track;
+    let old_review = Arc::new(Ticket::capture(&rt.state).unwrap());
+    key(&mut rt, Key::Enter, false);
+    let old = rt.state.discovery.review.clone().unwrap();
+    rt.update(|s, tx| {
+        s.select_track(lane);
+        workspace::sync(s, tx);
+    });
+    rt.frame(0.016);
+    assert!(rt.state.discovery.review.is_none());
+    old.activate(&mut rt.state, true);
+    key(&mut rt, Key::Enter, true);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    rt.update(|s, tx| {
+        s.select_track(original);
+        workspace::sync(s, tx);
+        old_review.activate(s, false);
+        assert!(s.discovery.review.is_none());
+        s.select_track(lane);
+        workspace::sync(s, tx);
+    });
+    rt.frame(0.016);
+    rt.click("discovery-review");
+    assert_eq!(rt.state.discovery.review.as_ref().unwrap().owner, second);
+    rt.click("discovery-confirm");
+    assert_eq!(
+        rt.state.song.doc().track(second).unwrap().devices().len(),
+        before.track(second).unwrap().devices().len() + 1
+    );
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
 }
 
 #[test]
