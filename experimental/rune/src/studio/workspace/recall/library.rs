@@ -1,11 +1,12 @@
 //! Machine-local named layouts. Stage the complete candidate before publishing;
 //! a corrupt file can never turn into an empty, writable library by accident.
-use super::{Saved, publish, read_bounded};
+use super::{Pending, Saved, read_bounded};
 use crate::workspace::compose::presets::{self, FACTORY};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
 const FILE: &str = "workspace-layouts-v1.json";
+const LOCK: &str = "workspace-layouts.lock";
 const LIMIT: u64 = 512 * 1024;
 const MAX_CUSTOM: usize = 32;
 
@@ -58,6 +59,13 @@ fn read(dir: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 impl Library {
+    pub(super) fn ensure_current(&self, dir: &Path) -> io::Result<()> {
+        if read(dir)? != self.original {
+            return Err(io::Error::other("Layouts changed · refresh the list"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn load(dir: &Path) -> io::Result<Self> {
         let original = read(dir)?;
         let entries = match original.as_deref() {
@@ -84,21 +92,23 @@ impl Library {
         edit(&mut candidate.custom)?;
         candidate.check()?;
         let bytes = serde_json::to_vec(&candidate)?;
-        fs::create_dir_all(dir)?;
-        // Unique temp names prevent partial files; a separate lock protects
-        // read/compare/rename when two Studio instances share a profile.
+        let pending = Pending::stage(dir, FILE, &bytes, LIMIT)?;
+        // The OS releases the lock on process exit. The file is a stable
+        // rendezvous, not a lease: never truncate, unlink or age it out.
         let lock = fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(dir.join("workspace-layouts.lock"))?;
-        lock.try_lock()
-            .map_err(|_| io::Error::other("Layouts are busy · retry"))?;
-        if read(dir)? != self.original {
-            return Err(io::Error::other("Layouts changed · reopen the picker"));
-        }
-        publish(dir, FILE, &bytes, LIMIT)?;
+            .open(dir.join(LOCK))?;
+        lock.try_lock().map_err(|err| match err {
+            fs::TryLockError::WouldBlock => {
+                io::Error::new(io::ErrorKind::WouldBlock, "Layouts are busy · retry")
+            }
+            fs::TryLockError::Error(error) => error,
+        })?;
+        self.ensure_current(dir)?;
+        pending.publish()?;
         self.entries = candidate;
         self.original = Some(bytes);
         Ok(())
@@ -158,6 +168,64 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_and_short_stages_never_replace_the_last_accepted_library() -> anyhow::Result<()>
+    {
+        let tmp = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let dir = tmp.path();
+        let mut lib = Library::load(dir)?;
+        let (sound, _) = lib.resolve("Sound Design").unwrap();
+        lib.create(dir, "Keys".into(), sound)?;
+        let original = fs::read(dir.join(FILE))?;
+        let mut next = lib.entries.clone();
+        next.custom[0].0 = "Uncommitted".into();
+        let bytes = serde_json::to_vec(&next)?;
+        let stage = Pending::stage(dir, FILE, &bytes, LIMIT)?;
+        let temp = stage.temp.clone();
+        fs::write(&temp, &bytes[..bytes.len() / 2])?;
+        assert!(stage.publish().is_err());
+        assert!(!temp.exists());
+        let orphan = dir.join(format!("{FILE}.{}.tmp", uuid::Uuid::new_v4()));
+        fs::write(&orphan, &bytes)?;
+        let mut fresh = Library::load(dir)?;
+        assert_eq!(fresh.names().collect::<Vec<_>>(), ["Keys"]);
+        assert_eq!(fs::read(dir.join(FILE))?, original);
+        fresh.rename(dir, "Keys", "Live".into())?;
+        assert_eq!(fs::read(orphan)?, bytes);
+        assert!(lib.ensure_current(dir).is_err());
+        assert!(Library::load(dir)?.resolve("Live").is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn live_lock_refuses_then_same_picker_retries_with_leftover_lock_file() -> anyhow::Result<()> {
+        let tmp = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let dir = tmp.path();
+        let mut lib = Library::load(dir)?;
+        let (layout, _) = lib.resolve("Compose").unwrap();
+        lib.create(dir, "Before".into(), layout)?;
+        let before = read(dir)?;
+        fs::write(dir.join(LOCK), b"old owner")?;
+        let other = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.join(LOCK))?;
+        other.try_lock()?;
+        assert_eq!(
+            lib.rename(dir, "Before", "After".into())
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(read(dir)?, before);
+        assert!(lib.resolve("Before").is_some());
+        drop(other);
+        lib.rename(dir, "Before", "After".into())?;
+        assert!(Library::load(dir)?.resolve("After").is_some());
+        assert_eq!(fs::read(dir.join(LOCK))?, b"old owner");
+        Ok(())
+    }
 
     #[test]
     fn stale_writers_and_invalid_names_never_replace_a_saved_layout() -> anyhow::Result<()> {

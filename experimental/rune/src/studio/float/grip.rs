@@ -12,7 +12,7 @@ struct Endpoint {
     window: Window,
     view: Option<((f32, f32), f32)>,
     visible: bool,
-    fit_pending: bool,
+    fitted: Option<(crate::float::transfer::Desktop, f64)>,
 }
 
 #[derive(Default)]
@@ -38,7 +38,7 @@ impl State {
                     window,
                     view: None,
                     visible: true,
-                    fit_pending: true,
+                    fitted: None,
                 });
     }
 
@@ -70,10 +70,6 @@ impl State {
         }
     }
 
-    pub(super) fn fit_pending(&self, panel: Panel) -> bool {
-        self.host(panel).is_some_and(|host| host.fit_pending)
-    }
-
     pub(in crate::float) fn placement(&mut self, panel: Panel, placement: WindowPlacement) -> bool {
         let Some(host) = self.host(panel).filter(|h| h.visible) else {
             return false;
@@ -90,16 +86,19 @@ impl State {
         true
     }
 
-    // Rune discards unreachable positions on monitor changes, but retains
-    // size. Fit against this host's own work area once per native generation;
-    // neither a later manual resize nor a visibility cycle rearms the fit.
+    // Fit a normal frame once per display configuration. A manual resize or
+    // visibility cycle alone must never undo the user's arrangement.
     pub(in crate::float) fn fit_once(
         &mut self,
         panel: Panel,
         placement: WindowPlacement,
     ) -> Option<(f32, f32)> {
         let host = self.hosts[panel as usize].as_mut()?;
-        if !host.visible || !host.fit_pending || placement.minimized {
+        if !host.visible || placement.minimized || placement.maximized || placement.full_screen {
+            return None;
+        }
+        let display = (placement.work_area?, placement.scale);
+        if host.fitted == Some(display) {
             return None;
         }
         let work = placement.logical_work_area()?;
@@ -107,11 +106,11 @@ impl State {
         if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
             return None;
         }
-        host.fit_pending = false;
-        if placement.maximized || placement.full_screen {
-            return None;
-        }
-        crate::fit::decide(placement.logical_content_size(), work).resize
+        host.fitted = Some(display);
+        let size = placement.logical_content_size();
+        crate::fit::decide(size, work)
+            .resize
+            .or_else(|| crate::float::unreachable_frame(placement).then_some(size))
     }
 }
 
@@ -264,6 +263,29 @@ pub(in crate::float) fn controls(s: &Studio, p: &Palette) -> Option<El> {
 mod tests {
     use super::super::tests::{detach, studio};
     use super::*;
+
+    #[test]
+    fn normal_frame_after_maximize_fits_again_on_a_different_dpi() {
+        let mut state = State::default();
+        let panel = Panel::Mixer;
+        state.open(panel, "float-mixer:1");
+        let mut p = WindowPlacement {
+            position: (-1580, 20),
+            work_area: Some(((-1600, 0), (1600, 1000))),
+            content_size: (1500, 980),
+            scale: 1.25,
+            maximized: true,
+            ..Default::default()
+        };
+        assert_eq!(state.fit_once(panel, p), None);
+        p.maximized = false;
+        assert_eq!(state.fit_once(panel, p), Some((1200., 752.)));
+        p.content_size = (1600, 1000);
+        assert_eq!(state.fit_once(panel, p), None, "manual resize");
+        p.scale = 2.;
+        assert_eq!(state.fit_once(panel, p), Some((784., 452.)));
+        assert_eq!(state.fit_once(panel, p), None);
+    }
 
     #[test]
     fn work_area_fit_is_once_per_host_on_its_own_display() {

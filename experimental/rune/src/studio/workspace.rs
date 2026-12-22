@@ -433,6 +433,15 @@ pub fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
         return false;
     }
     let mut changed = recall::picker::sync(s, tx);
+    // Activating another already-mounted pane need not produce a layout
+    // report. Reveal that pane even when the solver's rectangles didn't move.
+    if let Some(panel) = s.workspace.reveal_pane.take()
+        && s.workspace.solo.is_none()
+        && mounted(s, panel)
+    {
+        tx.scroll_into_view_in("bottom-slot", format!("compose-pane-{}", panel.key()));
+        changed = true;
+    }
     if s.workspace.add_ui.open && s.workspace.add_session != Some(s.session_id) {
         retire_chooser(s);
         changed = true;
@@ -678,6 +687,22 @@ pub fn interrupt(s: &mut Studio) {
     s.workspace.lower.cancel();
 }
 
+/// Session replacement retains the solved layout. Rune's primary tree can
+/// still have a pointer down or a text field focused in the previous song.
+pub(crate) fn project_replaced(s: &mut Studio, tx: &mut Tx) {
+    if !active(s) || crate::float::Panel::from_window_key(tx.window_key()).is_some() {
+        return;
+    }
+    tx.cancel_pointer();
+    let panel = s.workspace.lower.left();
+    s.workspace.chrome.focus = panel.index();
+    if tx.focus_within("bottom-slot") || tx.focus_within("compose-layout-popup") {
+        // The project loader finishes by focusing Arrangement. Only a user
+        // already working in Compose gets a post-mount handoff to its tab.
+        s.workspace.picker.applied(s.session_id, false);
+    }
+}
+
 pub fn escape(s: &mut Studio, tx: &mut Tx) -> bool {
     if !active(s) {
         return false;
@@ -790,6 +815,9 @@ fn show(s: &mut Studio, panel: Panel, maximize: bool) {
         s.workspace.chrome.focus = panel.index();
     }
     s.workspace.solo = maximize.then_some(panel);
+    if !maximize {
+        s.workspace.reveal_pane = Some(panel);
+    }
     s.workspace.chrome.active =
         (s.workspace.solo != Some(Panel::Forge)).then(|| s.workspace.lower.left().key().into());
     if had_forge && !mounted(s, Panel::Forge) {

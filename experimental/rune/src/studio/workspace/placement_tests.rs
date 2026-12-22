@@ -45,6 +45,125 @@ fn click(rt: &mut Runtime<Studio>, id: &str) {
     settle(rt);
 }
 
+fn layouts(rt: &mut Runtime<Studio>) {
+    click(rt, "wui-menu-compose");
+    click(rt, "wui-item-compose-layouts");
+    settle(rt);
+    assert!(rt.find("compose-layout-popup").is_some());
+}
+
+#[test]
+fn stale_named_layout_refresh_keeps_typed_name_then_reveals_the_saved_split() -> anyhow::Result<()>
+{
+    use crate::workspace::recall::library::Library;
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut rt = mounted((960., 840.))?;
+    rt.state.paths.local = dir.path().to_owned();
+    let doc = rt.state.song.doc().clone();
+    click(&mut rt, "compose-move");
+    click(&mut rt, "compose-drop-3-Right");
+    settle(&mut rt);
+    layouts(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some("wui-ps-layouts-1-search"));
+    click(&mut rt, "wui-ps-layouts-1-saveas");
+    key(&mut rt, Key::Text("Keys".into()), false);
+    click(&mut rt, "wui-ps-layouts-1-saveas-btn");
+    settle(&mut rt);
+    assert_eq!(
+        Library::load(dir.path())?.names().collect::<Vec<_>>(),
+        ["Keys"]
+    );
+    click(&mut rt, "wui-ps-layouts-2-load-Compose");
+    rt.update(|s, tx| {
+        workspace::sync(s, tx);
+    });
+    settle(&mut rt);
+    assert!(!workspace::mounted(&rt.state, Panel::Automation));
+
+    layouts(&mut rt);
+    click(&mut rt, "wui-ps-layouts-3-saveas");
+    key(&mut rt, Key::Text("Draft".into()), false);
+    Library::load(dir.path())?.rename(dir.path(), "Keys", "Stage".into())?;
+    click(&mut rt, "wui-ps-layouts-3-saveas-btn");
+    assert!(rt.find("wui-ps-layouts-3-error").is_some());
+    click(&mut rt, "compose-layout-refresh");
+    settle(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some("wui-ps-layouts-4-search"));
+    assert_eq!(
+        crate::workspace_ui::preset_switcher::PresetSwitcherHost::preset_switcher_ui(&rt.state)
+            .save_edit
+            .text,
+        "Draft"
+    );
+    key(&mut rt, Key::Text("Stage".into()), false);
+    click(&mut rt, "wui-ps-layouts-4-load-Stage");
+    rt.update(|s, tx| {
+        workspace::sync(s, tx);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some("wui-tab-notes"));
+    assert!(workspace::mounted(&rt.state, Panel::Automation));
+    let (x, _) = rt.find("compose-pane-notes").unwrap();
+    assert!((0.0..960.).contains(&x));
+    let arrangement = rt.find("arrangement").unwrap();
+    for panel in ["automation", "notes"] {
+        click(&mut rt, &format!("wui-tab-{panel}"));
+        rt.update(|s, tx| {
+            workspace::sync(s, tx);
+        });
+        settle(&mut rt);
+        let (x, _) = rt.find(&format!("compose-pane-{panel}")).unwrap();
+        assert!((0.0..960.).contains(&x), "reveal the existing {panel} pane");
+        assert_eq!(rt.find("arrangement"), Some(arrangement));
+    }
+    assert_eq!(
+        Library::load(dir.path())?.names().collect::<Vec<_>>(),
+        ["Stage"]
+    );
+    assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn reopening_song_retires_layout_input_but_keeps_the_live_split() -> anyhow::Result<()> {
+    use crate::workspace_ui::preset_switcher::{PresetIntent, PresetSwitcherHost};
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut rt = mounted((1920., 1080.))?;
+    rt.state.paths.local = dir.path().to_owned();
+    click(&mut rt, "compose-move");
+    click(&mut rt, "compose-drop-3-Right");
+    let committed = rt.state.workspace.lower.current().clone();
+    layouts(&mut rt);
+    key(&mut rt, Key::Text("Mix".into()), false);
+    let session = rt.state.session_id;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow.rizz.json");
+    rt.update(|s, tx| s.request(crate::Transition::Open(path), tx));
+    settle(&mut rt);
+    rt.update(|s, tx| {
+        workspace::sync(s, tx);
+    });
+    settle(&mut rt);
+    assert_ne!(session, rt.state.session_id);
+    assert_eq!(rt.state.workspace.lower.current(), &committed);
+    assert!(rt.find("compose-layout-popup").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("wui-tab-notes"));
+    rt.state.paths.local = dir.path().to_owned();
+    layouts(&mut rt);
+    rt.update(|s, _| {
+        s.emit_preset_switcher(PresetIntent::Load {
+            switcher: "layouts-1".into(),
+            preset: "Mix".into(),
+            gesture_id: 1,
+        })
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.workspace.lower.current(), &committed);
+    assert_eq!(rt.presented_focus_key(), Some("wui-ps-layouts-2-search"));
+    assert!(rt.state.preset_switcher_ui().search_edit.text.is_empty());
+    Ok(())
+}
+
 #[test]
 fn focused_inactive_tab_previews_cancels_then_splits_below_forge() -> anyhow::Result<()> {
     let mut rt = mounted((1920., 1080.))?;
