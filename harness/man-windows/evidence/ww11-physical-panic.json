@@ -1,0 +1,124 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-wt\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "c472a2170c7b60dd53628934c1d3092948ce5961b90afcaa935f79bcdfc1cf58",
+    "studio_bytes": 66554368,
+    "pipe": "manww11-80008",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww11",
+    "declared_backend": "Realtek endpoint, Stereo Mix capture",
+    "timestamp": "2026-12-22T08:51:09-0500"
+  },
+  "card": "WW11",
+  "steps": [
+    {
+      "step": "project-open",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "route-realtek",
+      "ok": true,
+      "detail": "['System default, current output request', 'Speakers (Realtek(R) Audio)', 'ASUS VP28U (NVIDIA High Definition Audio)']"
+    },
+    {
+      "step": "midi-equipment-survey",
+      "ok": true,
+      "detail": "in=3 out=4"
+    },
+    {
+      "step": "forge-track",
+      "ok": true,
+      "detail": "['Forge \u00b7 4 bars \u00b7 play A W S E D F T G Y H U J K \u00b7 Browser for presets']"
+    },
+    {
+      "step": "forge-baseline-quiet",
+      "ok": true,
+      "detail": "rms 0.00002"
+    },
+    {
+      "step": "forge-note-sounds",
+      "ok": true,
+      "detail": "rms 0.00096 vs floor 0.00002"
+    },
+    {
+      "step": "forge-release-settles",
+      "ok": true,
+      "detail": "settle t=3.74"
+    },
+    {
+      "step": "forge-chord-louder",
+      "ok": true,
+      "detail": "rms 0.00132 vs 0.00096"
+    },
+    {
+      "step": "forge-focus-loss-cancels",
+      "ok": true,
+      "detail": "note 0.00091, settled 12.16 after loss 11.92"
+    },
+    {
+      "step": "forge-refocus-no-stuck",
+      "ok": true,
+      "detail": "rms 0.00002"
+    },
+    {
+      "step": "forge-rearm-note-sounds",
+      "ok": true,
+      "detail": "rms 0.00090"
+    },
+    {
+      "step": "forge-panic-cancels-held",
+      "ok": true,
+      "detail": "settle 25.50 after stop 25.50"
+    },
+    {
+      "step": "forge-post-panic-quiet",
+      "ok": true,
+      "detail": "rms 0.00003"
+    },
+    {
+      "step": "info-tracks-page-reached",
+      "ok": false,
+      "detail": "track-manifold visible=False [\"nav0 menu=True keys=['Redo', 'Undo', 'back-arrange', 'commands', 'dirty-indicator', 'footer-message', 'footer-status', 'freeze-toggle']\"]"
+    },
+    {
+      "step": "driver-exception",
+      "ok": false,
+      "detail": "InspectError('input: {\\'code\\': -32002, \\'data\\': {\\'frame\\': 118, \\'window\\': \\'studio-main\\'}, \\'message\\': \\'event 0: no element with key \"track-manifold\"\\'}')"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": [
+    "MIDI equipment: 3 input device(s), 4 output device(s) enumerated by winmm. MIDI input devices present but no loopback cabling; physical MIDI panic remains uninstrumented.",
+    "driver-exception occurred after the forge pass inside the informational manifold section - forge evidence unaffected"
+  ],
+  "midi_devices": {
+    "inputs": 3,
+    "outputs": 4
+  },
+  "injection_forge": {
+    "a-down": 1.51,
+    "a-up": 3.32,
+    "chord-down": 6.0,
+    "chord-up": 8.0,
+    "s-down": 10.51,
+    "focus-lost": 11.92,
+    "s-up-lost": 13.32,
+    "focus-regained": 13.83,
+    "f-rearm": 15.57,
+    "f-down": 23.58,
+    "stop-tapped": 25.5,
+    "f-up-late": 27.51
+  },
+  "measures_forge": {
+    "baseline": 2e-05,
+    "note_a": 0.00096,
+    "chord": 0.00132,
+    "note_s": 0.00091,
+    "a_settle": 3.74,
+    "focus_settle": 12.16,
+    "refocus_floor": 2e-05,
+    "note_f": 0.0009,
+    "panic_settle": 25.5,
+    "post_panic": 3e-05
+  }
+}
