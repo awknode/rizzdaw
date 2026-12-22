@@ -35,6 +35,7 @@ use workspace_ui::meter_detail::{MeterDetailHost, MeterDetailIntent, MeterDetail
 use workspace_ui::transfer::{TransferHost, TransferIntent, TransferMode, TransferModel, TransferUi};
 use workspace_ui::mod_routes::{ModRoute, ModRoutesHost, ModRoutesIntent, ModRoutesModel, ModRoutesUi};
 use workspace_ui::surface_picker::{Destination, SurfaceEntry, SurfacePickerHost, SurfacePickerIntent, SurfacePickerModel, SurfacePickerUi, SurfaceStatus};
+use workspace_ui::preset_switcher::{PresetEntry, PresetIntent, PresetKind, PresetSwitcherHost, PresetSwitcherModel, PresetSwitcherUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -71,6 +72,8 @@ pub struct Preview {
     mod_routes: Vec<ModRoutesModel>,
     surface_picker_ui: SurfacePickerUi,
     surface_pickers: Vec<SurfacePickerModel>,
+    preset_switcher_ui: PresetSwitcherUi,
+    preset_switchers: Vec<PresetSwitcherModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -287,6 +290,17 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            preset_switcher_ui: PresetSwitcherUi::default(),
+            preset_switchers: vec![PresetSwitcherModel {
+                key: "ps".to_owned(),
+                presets: vec![
+                    PresetEntry { preset_id: "f-velvet".into(), name: "Velvet Bow".into(), kind: PresetKind::Factory },
+                    PresetEntry { preset_id: "f-glass".into(), name: "Glass Keys".into(), kind: PresetKind::Factory },
+                    PresetEntry { preset_id: "c-mine".into(), name: "My Lead".into(), kind: PresetKind::Custom },
+                ],
+                active: Some("f-velvet".to_owned()),
+                revision: 1,
+            }],
             surface_picker_ui: SurfacePickerUi::default(),
             surface_pickers: vec![SurfacePickerModel {
                 key: "sp".to_owned(),
@@ -572,6 +586,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::transfer::view::<Preview>(s, _cx, t, &s.transfers[0]));
     root = root.child(workspace_ui::mod_routes::view::<Preview>(s, _cx, t, &s.mod_routes[0]));
     root = root.child(workspace_ui::surface_picker::view::<Preview>(s, _cx, t, &s.surface_pickers[0]));
+    root = root.child(workspace_ui::preset_switcher::view::<Preview>(s, _cx, t, &s.preset_switchers[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -1063,5 +1078,21 @@ impl SurfacePickerHost for Preview {
     fn emit_surface_picker(&mut self, intent: SurfacePickerIntent) {
         self.log.push(format!("{intent:?}"));
         self.surface_pickers[0].revision += 1;
+    }
+}
+
+impl PresetSwitcherHost for Preview {
+    fn preset_switcher_ui(&self) -> &PresetSwitcherUi {
+        &self.preset_switcher_ui
+    }
+    fn preset_switcher_ui_mut(&mut self) -> &mut PresetSwitcherUi {
+        &mut self.preset_switcher_ui
+    }
+    fn preset_switcher_model(&self, key: &str) -> Option<&PresetSwitcherModel> {
+        self.preset_switchers.iter().find(|m| m.key == key)
+    }
+    fn emit_preset_switcher(&mut self, intent: PresetIntent) {
+        self.log.push(format!("{intent:?}"));
+        self.preset_switchers[0].revision += 1;
     }
 }
