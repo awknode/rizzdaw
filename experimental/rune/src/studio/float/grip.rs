@@ -12,6 +12,7 @@ struct Endpoint {
     window: Window,
     view: Option<((f32, f32), f32)>,
     visible: bool,
+    fit_pending: bool,
 }
 
 #[derive(Default)]
@@ -37,6 +38,7 @@ impl State {
                     window,
                     view: None,
                     visible: true,
+                    fit_pending: true,
                 });
     }
 
@@ -68,9 +70,13 @@ impl State {
         }
     }
 
-    pub(in crate::float) fn placement(&mut self, panel: Panel, placement: WindowPlacement) {
+    pub(super) fn fit_pending(&self, panel: Panel) -> bool {
+        self.host(panel).is_some_and(|host| host.fit_pending)
+    }
+
+    pub(in crate::float) fn placement(&mut self, panel: Panel, placement: WindowPlacement) -> bool {
         let Some(host) = self.host(panel).filter(|h| h.visible) else {
-            return;
+            return false;
         };
         let client = host
             .view
@@ -81,6 +87,31 @@ impl State {
         ) {
             self.hovering = false;
         }
+        true
+    }
+
+    // Rune discards unreachable positions on monitor changes, but retains
+    // size. Fit against this host's own work area once per native generation;
+    // neither a later manual resize nor a visibility cycle rearms the fit.
+    pub(in crate::float) fn fit_once(
+        &mut self,
+        panel: Panel,
+        placement: WindowPlacement,
+    ) -> Option<(f32, f32)> {
+        let host = self.hosts[panel as usize].as_mut()?;
+        if !host.visible || !host.fit_pending || placement.minimized {
+            return None;
+        }
+        let work = placement.logical_work_area()?;
+        let (_, (w, h)) = work;
+        if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
+            return None;
+        }
+        host.fit_pending = false;
+        if placement.maximized || placement.full_screen {
+            return None;
+        }
+        crate::fit::decide(placement.logical_content_size(), work).resize
     }
 }
 
@@ -233,6 +264,29 @@ pub(in crate::float) fn controls(s: &Studio, p: &Palette) -> Option<El> {
 mod tests {
     use super::super::tests::{detach, studio};
     use super::*;
+
+    #[test]
+    fn work_area_fit_is_once_per_host_on_its_own_display() {
+        let mut state = State::default();
+        let panel = Panel::Mixer;
+        state.open(panel, "float-mixer:1");
+        let mut placement = WindowPlacement {
+            content_size: (2400, 1600),
+            scale: 1.5,
+            ..Default::default()
+        };
+        assert_eq!(state.fit_once(panel, placement), None);
+        placement.work_area = Some(((-1440, 0), (1440, 900)));
+        state.visible(panel, false);
+        assert_eq!(state.fit_once(panel, placement), None);
+        state.visible(panel, true);
+        assert_eq!(state.fit_once(panel, placement), Some((944., 552.)));
+        state.visible(panel, false);
+        state.visible(panel, true);
+        assert_eq!(state.fit_once(panel, placement), None);
+        state.open(panel, "float-mixer:2");
+        assert_eq!(state.fit_once(panel, placement), Some((944., 552.)));
+    }
 
     #[test]
     fn cancelled_hover_preserves_both_hosts_then_release_moves_only_devices() -> anyhow::Result<()>

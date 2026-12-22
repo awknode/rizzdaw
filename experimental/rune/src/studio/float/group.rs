@@ -12,6 +12,8 @@ pub(super) mod grip;
 mod split;
 use split::{Geometry, Split};
 
+pub(super) const MIXER_MIN: (f32, f32) = (720., 300.);
+
 /// `None` in layout.json predates automatic group recall. An explicit
 /// Separate records a redock so an older Compose save cannot undo it.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,7 +218,7 @@ pub(super) fn configure(
     panel: Panel,
 ) -> SharedWindowSpec<Studio> {
     if panel == Panel::Mixer {
-        spec = spec.min_size((720., 300.));
+        spec = spec.min_size(MIXER_MIN);
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -259,6 +261,26 @@ pub(super) fn configure(
                 && let Some(panel) = Panel::from_window_key(tx.window_key())
             {
                 s.float_group.grip.visible(panel, visible);
+                // Rune deduplicates placement reports. If the first one was
+                // occluded, sample the current frame when the host reappears.
+                if visible
+                    && s.float_group.grip.fit_pending(panel)
+                    && let Some(handle) = s.float_handles.get(panel.key())
+                    && let Some(placement) = handle.placement()
+                {
+                    super::record_placement(s, placement, tx);
+                }
+                // Occlusion/minimization need not deliver a focus change. A
+                // later release must not commit the hidden divider's preview.
+                if !visible
+                    && panel == Panel::Mixer
+                    && let Some(split) = &mut s.float_group.split
+                    && split.previewing()
+                {
+                    split.cancel();
+                    tx.cancel_pointer();
+                    tx.instant();
+                }
             }
         })
         .on_focus(|s, focused, tx| {
@@ -693,6 +715,79 @@ mod tests {
     fn restore_poll(rt: &mut Runtime<Studio>) {
         rt.update(|s, tx| super::super::restore_floats_with(s, tx, || false));
         rt.frame(0.016);
+    }
+
+    #[test]
+    fn hidden_and_minimized_reports_keep_the_last_usable_placement() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        let mixer = detach(&mut rt, Panel::Mixer);
+        rt.with_window(&mixer, |w| {
+            w.frame(0.);
+            // Headless hosts have no desktop. Inject only the native samples;
+            // the owning Tx and visibility transitions come from the host.
+            let original = (-1280, 20);
+            let mut sample = rune::WindowPlacement {
+                position: original,
+                content_size: (1200, 800),
+                scale: 1.25,
+                ..Default::default()
+            };
+            let report = |w: &mut Runtime<Studio>, sample| {
+                w.update(|s, tx| {
+                    crate::float::record_placement(s, sample, tx);
+                });
+            };
+            report(w, sample);
+            w.set_live_visible(false);
+            sample.position = (40, 40);
+            report(w, sample);
+            assert_eq!(w.state.layout.placement_mixer.unwrap().position, original);
+            w.set_live_visible(true);
+            sample.minimized = true;
+            report(w, sample);
+            assert_eq!(w.state.layout.placement_mixer.unwrap().position, original);
+            sample.minimized = false;
+            report(w, sample);
+            assert_eq!(w.state.layout.placement_mixer.unwrap().position, (40, 40));
+            assert!(w.state.layout.placement_main.is_none());
+        })
+        .unwrap();
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_restored_host_drops_divider_capture_without_redocking() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        rt.state.layout = serde_json::from_value(serde_json::json!({
+            "float_mixer_devices": {"joined": {
+                "ratio_bp": 6137, "vertical": true, "swapped": true
+            }}
+        }))?;
+        restore_poll(&mut rt);
+        let mixer = rt.state.float_handles[Panel::Mixer.key()].key().to_owned();
+        rt.with_window(&mixer, |w| {
+            w.window_focus(true);
+            w.frame(0.);
+            let (x, y) = w.find("float-divider").unwrap();
+            w.pointer_down(x, y);
+            w.pointer_move(x, y - 48.);
+            w.frame(0.016);
+            assert!(w.state.float_group.split.as_ref().unwrap().previewing());
+            // Exercise the shared host's visibility hook without a focus event.
+            w.set_live_visible(false);
+            assert!(!w.state.float_group.split.as_ref().unwrap().previewing());
+            w.set_live_visible(true);
+            w.pointer_up(x, y - 48.);
+            w.frame(0.016);
+            assert_eq!(w.state.float_group.saved_ratio(), Some(6137));
+            assert_eq!(w.state.float_group.saved_arrangement(), Some((true, true)));
+            assert!(w.find("fx-track").unwrap().1 < y && w.find("mix-bank").unwrap().1 > y);
+        })
+        .unwrap();
+        restore_poll(&mut rt);
+        assert_eq!(rt.shared_window_keys(), [mixer.as_str()]);
+        assert!(!rt.state.layout.float_devices && Panel::Devices.floated(&rt.state));
+        Ok(())
     }
 
     #[test]

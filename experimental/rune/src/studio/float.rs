@@ -126,6 +126,21 @@ fn decode_placement(s: SavedPlacement) -> rune::WindowPlacement {
     }
 }
 
+// Rune checks titlebar reachability on the connected displays. Keep negative
+// desktop coordinates, but never request an unbounded surface from layout.json.
+// Windows may use the normal frame in `restore` instead of `content_size`.
+fn usable_float_placement(saved: &SavedPlacement) -> bool {
+    // Allow an 8K desktop or a wide multi-display strip, not a 16K square.
+    let valid = |(w, h): (u32, u32)| {
+        u64::from(w) * u64::from(h) <= 8192 * 4320
+            && [w, h].into_iter().all(|n| {
+                (1..=16_384).contains(&n)
+                    && (1.0..=16_384.0).contains(&(f64::from(n) / saved.scale))
+            })
+    };
+    valid(saved.content_size) && saved.restore.is_none_or(|(_, size)| valid(size))
+}
+
 /// An unbound Tx or an unrelated shared window owns no Studio placement slot.
 fn store_placement(layout: &mut Layout, key: Option<&str>, saved: SavedPlacement) {
     let slot = if key == Some(PRIMARY_KEY) {
@@ -152,11 +167,31 @@ pub fn record_placement(s: &mut Studio, placement: rune::WindowPlacement, tx: &m
     if tx.window_key() == Some(PRIMARY_KEY) {
         super::fit::on_placement(s, &placement, tx);
     }
+    let saved = encode_placement(placement);
+    let panel = Panel::from_window_key(tx.window_key());
+    // Minimize can report an iconic position or a zero-size surface. It
+    // invalidates a drop target, but must not replace the last usable frame.
     #[cfg(feature = "workspace-experimental")]
-    if let Some(panel) = Panel::from_window_key(tx.window_key()) {
-        s.float_group.grip.placement(panel, placement);
+    if let Some(panel) = panel
+        && !s.float_group.grip.placement(panel, placement)
+    {
+        return false;
     }
-    store_placement(&mut s.layout, tx.window_key(), encode_placement(placement));
+    if panel.is_some() && (placement.minimized || !usable_float_placement(&saved)) {
+        return false;
+    }
+    #[cfg(feature = "workspace-experimental")]
+    if let Some(panel) = panel
+        && let Some(size) = s.float_group.grip.fit_once(panel, placement)
+    {
+        if panel == Panel::Mixer {
+            let (mw, mh) = group::MIXER_MIN;
+            tx.set_window_size_limits(Some((mw.min(size.0), mh.min(size.1))), None);
+        }
+        tx.resize_window_instant(size);
+        tx.center_window();
+    }
+    store_placement(&mut s.layout, tx.window_key(), saved);
     false
 }
 
@@ -451,7 +486,7 @@ fn open_host(s: &mut Studio, panel: Panel, tx: &mut Tx, inactive: bool) {
             })
             .on_focus(|s, focused, _| crate::typing::focus(s, focused));
     }
-    if let Some(saved) = panel.placement(s) {
+    if let Some(saved) = panel.placement(s).filter(usable_float_placement) {
         spec = spec.window_placement(decode_placement(saved));
     }
     if inactive {
@@ -491,6 +526,34 @@ pub fn toggle_float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn float_restore_accepts_negative_monitors_but_rejects_invalid_surface_sizes() {
+        let saved = SavedPlacement {
+            position: (-1900, -120),
+            content_size: (1380, 960),
+            scale: 1.5,
+            ..Default::default()
+        };
+        assert!(usable_float_placement(&saved));
+        for bad in [
+            SavedPlacement { scale: 0., ..saved },
+            SavedPlacement {
+                content_size: (0, 960),
+                ..saved
+            },
+            SavedPlacement {
+                content_size: (16_384, 16_384),
+                ..saved
+            },
+            SavedPlacement {
+                restore: Some((saved.position, (u32::MAX, 960))),
+                ..saved
+            },
+        ] {
+            assert!(!usable_float_placement(&bad));
+        }
+    }
 
     fn positions(layout: &Layout) -> [Option<(i32, i32)>; 5] {
         [
