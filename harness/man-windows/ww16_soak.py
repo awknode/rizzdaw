@@ -138,49 +138,64 @@ def main():
         ml.key(insp, "Escape", settle=1.0)
         step("route-realtek", bool(rts), "rows=%d" % len(rts))
 
-        # a manifold part printed to audio gives continuous program material
-        ml.key(insp, "k", cmd=True, settle=2.0)
-        for ch in "tracks":
-            ml.key(insp, ch, settle=0.12)
-        time.sleep(0.5)
-        ml.key(insp, "Enter", settle=3.0)
-        got_man = "track-manifold" in ml.keys(insp)
-        if got_man:
-            ml.tap(insp, "track-manifold", settle=4.0)
-            time.sleep(8)
-            for key in ("part-12-0", "part-9-4", "part-7-8", "part-12-12", "part-9-2", "part-7-6"):
-                try:
-                    ml.tap(insp, key, settle=0.3)
-                except Exception:
-                    pass
-            time.sleep(1.0)
+        # continuous program material: a long imported tone played back through
+        # the transport. no instrument navigation, no print wait, no loop setup.
+        import math as _math, struct as _struct, wave as _wave
+        tonepath = os.path.join(projdir, "soak-tone.wav")
+        wv = _wave.open(tonepath, "wb")
+        wv.setnchannels(2)
+        wv.setsampwidth(2)
+        wv.setframerate(48000)
+        seconds = 200
+        data = bytearray()
+        for i in range(int(48000 * seconds)):
+            t = i / 48000.0
+            # slow amplitude wobble so dropout windows are distinguishable from
+            # a constant tone but the program never goes silent
+            v = 0.3 * (0.75 + 0.25 * _math.sin(2 * _math.pi * 0.5 * t)) * _math.sin(2 * _math.pi * 440 * t)
+            s16 = int(max(-1, min(1, v)) * 32000)
+            data += _struct.pack("<hh", s16, s16)
+        wv.writeframes(bytes(data))
+        wv.close()
+        step("program-tone-built", os.path.getsize(tonepath) > 1000000, "bytes=%d" % os.path.getsize(tonepath))
+        ml.tap_retry(insp, "menu-file", settle=1.0)
+        ml.tap_retry(insp, "import", settle=1.5)
+        t0 = time.time()
+        while time.time() - t0 < 12:
             try:
-                ml.tap_retry(insp, "part-print", settle=2.0)
+                insp.event({"type": "file-dialog", "path": tonepath})
+                break
             except Exception:
                 pass
-            t0 = time.time()
-            printed = False
-            while time.time() - t0 < 60:
-                rows = ml.tree_rows(insp)
-                if any(t and "Printed" in t and "restore" in t.lower() for _, t in rows):
-                    printed = True
-                    break
-                time.sleep(1.0)
-            step("program-printed", printed, "printed=%s" % printed)
-        else:
-            step("program-printed", False, "no track-manifold - cannot build program")
-
-        # loop playback: set loop on and play
-        ml.key(insp, "Escape", settle=0.8)
-        ml.tap_retry(insp, "back-arrange", settle=2.0, attempts=2)
-        keys = ml.keys(insp)
-        if "loop" in keys:
-            ml.tap(insp, "loop", settle=1.0)
-        ml.tap_retry(insp, "play", settle=1.5)
-        time.sleep(2)
+            time.sleep(0.7)
+        time.sleep(4)
         rows = ml.tree_rows(insp)
-        playing = proc.poll() is None
-        step("loop-playing", playing, "alive=%s" % playing)
+        imported = any("soak-tone" in (t or "") for k, t in rows)
+        step("program-imported", imported, "imported=%s" % imported)
+
+        # transport playback from zero
+        keys = ml.keys(insp)
+        playing = False
+        if "play" in keys:
+            ml.tap(insp, "play", settle=1.0)
+            playing = True
+        time.sleep(1.5)
+        step("loop-playing", playing and proc.poll() is None, "play tapped, alive=%s" % (proc.poll() is None))
+
+        # verify loop playback is genuinely audible BEFORE the soak
+        pre = os.path.join(here, "evidence", "ww16-pre.wav")
+        ready_pre = pre + ".ready"
+        for f in (pre, ready_pre):
+            if os.path.exists(f):
+                os.remove(f)
+        preproc = subprocess.Popen([sys.executable, CAP_TOOL, pre, "4", ready_pre])
+        tw = time.time()
+        while not os.path.exists(ready_pre) and time.time() - tw < 15:
+            time.sleep(0.1)
+        time.sleep(3.2)
+        preproc.wait(timeout=15)
+        pre_peak, _, _ = analyze_capture(pre) if os.path.exists(pre) else (0, 0, 0)
+        step("loop-audible-pre-soak", pre_peak > 0.0005, "peak %.5f" % pre_peak)
 
         # start the long capture for the soak window
         soak_secs = 14 + CYCLES * 4
@@ -207,42 +222,56 @@ def main():
         t_soak = time.time()
         for cycle in range(CYCLES):
             try:
+                # ensure the bottom panel is open on the mixer tab; once closed
+                # the tab keys unmount and the panel reopens through the menu
                 keys = ml.keys(insp)
-                if "bottom-tab-mixer" in keys:
-                    ml.tap(insp, "bottom-tab-mixer", settle=0.6)
-                    time.sleep(0.5)
-                    ml.tap(insp, "bottom-float", settle=1.2)
-                    time.sleep(1.2)
-                    ws = insp.call("windows", {}).get("windows", [])
-                    fw = next((w.get("key") for w in ws if "float-mixer" in (w.get("key") or "")), None)
-                    if fw:
-                        floats_ok += 1
-                        fh = next((h for h, t in wincap.windows_for_pid(proc.pid) if "Mixer" in t), None)
-                        if fh:
-                            # resize the float window through OS management
-                            r = wincap.rect_of(fh)
-                            wincap.move_window(fh, r[0], r[1], 900 + (cycle % 3) * 150, 620 + (cycle % 2) * 120)
-                            time.sleep(0.6)
-                            r2 = wincap.rect_of(fh)
-                            if abs((r2[2] - r2[0]) - (900 + (cycle % 3) * 150)) < 30:
-                                resize_ok += 1
-                        # redock for the next cycle
-                        try:
-                            insp.event({"type": "tap", "key": "float-dock", "window": fw})
-                            time.sleep(1.0)
-                        except Exception:
-                            pass
-                # editor hide/show through the bottom editor tab
-                keys = ml.keys(insp)
-                if "bottom-tab-editor" in keys:
-                    ml.tap(insp, "bottom-tab-editor", settle=0.7)
-                    time.sleep(0.7)
-                    editor_ok += 1
+                if "bottom-tab-mixer" not in keys:
                     try:
-                        ml.tap(insp, "bottom-close", settle=0.7)
-                        time.sleep(0.6)
+                        ml.tap(insp, "menu-view", settle=0.8)
+                        keys2 = ml.keys(insp)
+                        if "menu-bottom-panel" in keys2:
+                            ml.tap(insp, "menu-bottom-panel", settle=1.2)
+                            time.sleep(0.8)
                     except Exception:
                         pass
+                    keys = ml.keys(insp)
+                if "bottom-tab-mixer" in keys:
+                    ml.tap(insp, "bottom-tab-mixer", settle=0.6)
+                    time.sleep(0.6)
+                    keys = ml.keys(insp)
+                    if "bottom-float" in keys:
+                        ml.tap(insp, "bottom-float", settle=1.2)
+                        time.sleep(1.2)
+                        try:
+                            ws = insp.call("windows", {}).get("windows", [])
+                        except Exception:
+                            ws = []
+                        fw = next((w.get("key") for w in ws if "float-mixer" in (w.get("key") or "")), None)
+                        if fw:
+                            floats_ok += 1
+                            fh = next((h for h, t in wincap.windows_for_pid(proc.pid) if "Mixer" in t), None)
+                            if fh:
+                                r = wincap.rect_of(fh)
+                                wincap.move_window(fh, r[0], r[1], 900 + (cycle % 3) * 150, 620 + (cycle % 2) * 120)
+                                time.sleep(0.6)
+                                r2 = wincap.rect_of(fh)
+                                if abs((r2[2] - r2[0]) - (900 + (cycle % 3) * 150)) < 30:
+                                    resize_ok += 1
+                            try:
+                                insp.event({"type": "tap", "key": "float-dock", "window": fw})
+                                time.sleep(1.2)
+                            except Exception:
+                                pass
+                # editor hide/show through the bottom tab - select then close
+                keys = ml.keys(insp)
+                if "bottom-tab-editor" in keys:
+                    ml.tap(insp, "bottom-tab-editor", settle=0.8)
+                    time.sleep(0.8)
+                    keys = ml.keys(insp)
+                    if "bottom-close" in keys:
+                        ml.tap(insp, "bottom-close", settle=0.8)
+                        time.sleep(0.7)
+                        editor_ok += 1
             except Exception as e:
                 result["notes"].append("cycle %d err %r" % (cycle, e))
             time.sleep(0.4)

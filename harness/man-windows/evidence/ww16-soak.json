@@ -1,0 +1,97 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-ws\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "ab6e301430ad6522e99ffa5630107d000c49426476494fc055bf4021dfdc9c66",
+    "studio_bytes": 70766080,
+    "pipe": "manww16-45884",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww16",
+    "declared_backend": "Realtek endpoint, Stereo Mix capture, bounded soak",
+    "timestamp": "2026-12-22T09:26:24-0500"
+  },
+  "card": "WW16",
+  "steps": [
+    {
+      "step": "project-create",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "route-realtek",
+      "ok": true,
+      "detail": "rows=2"
+    },
+    {
+      "step": "program-tone-built",
+      "ok": true,
+      "detail": "bytes=38400044"
+    },
+    {
+      "step": "program-imported",
+      "ok": true,
+      "detail": "imported=True"
+    },
+    {
+      "step": "loop-playing",
+      "ok": true,
+      "detail": "play tapped, alive=True"
+    },
+    {
+      "step": "loop-audible-pre-soak",
+      "ok": true,
+      "detail": "peak 0.00859"
+    },
+    {
+      "step": "float-cycles",
+      "ok": true,
+      "detail": "20/20 floats"
+    },
+    {
+      "step": "resize-cycles",
+      "ok": true,
+      "detail": "20/20 resizes"
+    },
+    {
+      "step": "editor-hide-show",
+      "ok": true,
+      "detail": "20/20 editor cycles"
+    },
+    {
+      "step": "process-alive-after-soak",
+      "ok": true,
+      "detail": "alive=True"
+    },
+    {
+      "step": "memory-bounded",
+      "ok": true,
+      "detail": "ws growth 25.5MB over 20 cycles (start 218 end 243)"
+    },
+    {
+      "step": "capture-has-program",
+      "ok": true,
+      "detail": "peak 0.00859"
+    },
+    {
+      "step": "no-dropouts",
+      "ok": true,
+      "detail": "longest interior gap 0.00s count=0"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": [
+    "memory at start: ws=217.9MB pagefile=179.5MB",
+    "soak wall time 216.6s for 20 cycles"
+  ],
+  "cycles": 20,
+  "memory": {
+    "ws_start": 217.944064,
+    "ws_end": 243.433472,
+    "growth_mb": 25.489407999999997,
+    "pf_start": 179.482624,
+    "pf_end": 201.87136
+  },
+  "dropouts": {
+    "peak": 0.008586269460078927,
+    "longest_interior_gap_s": 0.0,
+    "interior_gap_count": 0
+  }
+}
