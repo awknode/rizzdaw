@@ -1,0 +1,418 @@
+{
+  "bipolarBend": {
+    "cancel": {
+      "after": {
+        "explicitWirePresent": false,
+        "key": "env1.attack_curve",
+        "normalized": 0.5,
+        "physical": 0.0,
+        "readout": "0.00 %",
+        "wire": 0.5
+      },
+      "end": {
+        "Cancel": {
+          "restored": true
+        }
+      },
+      "exactOpeningPatchRestored": true
+    },
+    "centerDefaultLaw": "physical -100..100 percent maps linearly to normalized 0..1, so bipolar center/default 0 percent is normalized 0.5 rather than normalized zero",
+    "coarseKeyboard": {
+      "after": {
+        "explicitWirePresent": true,
+        "key": "env1.attack_curve",
+        "normalized": 0.51,
+        "physical": 2.0,
+        "readout": "2.00 %",
+        "wire": 0.51
+      },
+      "afterScalarReset": {
+        "explicitWirePresent": true,
+        "key": "env1.attack_curve",
+        "normalized": 0.5,
+        "physical": 0.0,
+        "readout": "0.00 %",
+        "wire": 0.5
+      },
+      "changed": true,
+      "scalarResetChanged": true
+    },
+    "descriptorInventory": [
+      {
+        "defaultPhysical": 0.0,
+        "initialNormalized": 0.5,
+        "initialReadout": "0.00 %",
+        "key": "env1.attack_curve",
+        "keyboardFineStep": 0.001,
+        "keyboardStep": 0.01,
+        "maximum": 100.0,
+        "minimum": -100.0,
+        "unit": "%"
+      },
+      {
+        "defaultPhysical": 0.0,
+        "initialNormalized": 0.5,
+        "initialReadout": "0.00 %",
+        "key": "env1.decay_curve",
+        "keyboardFineStep": 0.001,
+        "keyboardStep": 0.01,
+        "maximum": 100.0,
+        "minimum": -100.0,
+        "unit": "%"
+      },
+      {
+        "defaultPhysical": 0.0,
+        "initialNormalized": 0.5,
+        "initialReadout": "0.00 %",
+        "key": "env1.release_curve",
+        "keyboardFineStep": 0.001,
+        "keyboardStep": 0.01,
+        "maximum": 100.0,
+        "minimum": -100.0,
+        "unit": "%"
+      },
+      {
+        "defaultPhysical": 0.0,
+        "initialNormalized": 0.5,
+        "initialReadout": "0.00 %",
+        "key": "env2.attack_curve",
+        "keyboardFineStep": 0.001,
+        "keyboardStep": 0.01,
+        "maximum": 100.0,
+        "minimum": -100.0,
+        "unit": "%"
+      },
+      {
+        "defaultPhysical": 0.0,
+        "initialNormalized": 0.5,
+        "initialReadout": "0.00 %",
+        "key": "env2.decay_curve",
+        "keyboardFineStep": 0.001,
+        "keyboardStep": 0.01,
+        "maximum": 100.0,
+        "minimum": -100.0,
+        "unit": "%"
+      },
+      {
+        "defaultPhysical": 0.0,
+        "initialNormalized": 0.5,
+        "initialReadout": "0.00 %",
+        "key": "env2.release_curve",
+        "keyboardFineStep": 0.001,
+        "keyboardStep": 0.01,
+        "maximum": 100.0,
+        "minimum": -100.0,
+        "unit": "%"
+      },
+      {
+        "defaultPhysical": 0.0,
+        "initialNormalized": 0.5,
+        "initialReadout": "0.00 %",
+        "key": "env3.attack_curve",
+        "keyboardFineStep": 0.001,
+        "keyboardStep": 0.01,
+        "maximum": 100.0,
+        "minimum": -100.0,
+        "unit": "%"
+      },
+      {
+        "defaultPhysical": 0.0,
+        "initialNormalized": 0.5,
+        "initialReadout": "0.00 %",
+        "key": "env3.decay_curve",
+        "keyboardFineStep": 0.001,
+        "keyboardStep": 0.01,
+        "maximum": 100.0,
+        "minimum": -100.0,
+        "unit": "%"
+      },
+      {
+        "defaultPhysical": 0.0,
+        "initialNormalized": 0.5,
+        "initialReadout": "0.00 %",
+        "key": "env3.release_curve",
+        "keyboardFineStep": 0.001,
+        "keyboardStep": 0.01,
+        "maximum": 100.0,
+        "minimum": -100.0,
+        "unit": "%"
+      }
+    ],
+    "fineKeyboard": {
+      "after": {
+        "explicitWirePresent": true,
+        "key": "env1.attack_curve",
+        "normalized": 0.501,
+        "physical": 0.20000000000000284,
+        "readout": "0.20 %",
+        "wire": 0.501
+      },
+      "changed": true
+    },
+    "initial": {
+      "explicitWirePresent": false,
+      "key": "env1.attack_curve",
+      "normalized": 0.5,
+      "physical": 0.0,
+      "readout": "0.00 %",
+      "wire": 0.5
+    },
+    "negativeBoundary": {
+      "afterOutward": {
+        "explicitWirePresent": true,
+        "key": "env1.decay_curve",
+        "normalized": 0.0,
+        "physical": -100.0,
+        "readout": "-100.00 %",
+        "wire": 0.0
+      },
+      "afterReverse": {
+        "explicitWirePresent": true,
+        "key": "env1.decay_curve",
+        "normalized": 0.01,
+        "physical": -98.0,
+        "readout": "-98.00 %",
+        "wire": 0.01
+      },
+      "atNegative100": {
+        "explicitWirePresent": true,
+        "key": "env1.decay_curve",
+        "normalized": 0.0,
+        "physical": -100.0,
+        "readout": "-100.00 %",
+        "wire": 0.0
+      },
+      "outwardChanged": false,
+      "reverseChanged": true
+    },
+    "positiveBoundary": {
+      "afterOutward": {
+        "explicitWirePresent": true,
+        "key": "env1.release_curve",
+        "normalized": 1.0,
+        "physical": 100.0,
+        "readout": "100.00 %",
+        "wire": 1.0
+      },
+      "afterReverse": {
+        "explicitWirePresent": true,
+        "key": "env1.release_curve",
+        "normalized": 0.99,
+        "physical": 98.0,
+        "readout": "98.00 %",
+        "wire": 0.99
+      },
+      "atPositive100": {
+        "explicitWirePresent": true,
+        "key": "env1.release_curve",
+        "normalized": 1.0,
+        "physical": 100.0,
+        "readout": "100.00 %",
+        "wire": 1.0
+      },
+      "outwardChanged": false,
+      "reverseChanged": true
+    },
+    "scopedEnvelopeReset": {
+      "beforeChangedControlCount": 3,
+      "changed": true,
+      "changedControlCount": 0,
+      "env1AttackCurveAfter": {
+        "explicitWirePresent": false,
+        "key": "env1.attack_curve",
+        "normalized": 0.5,
+        "physical": 0.0,
+        "readout": "0.00 %",
+        "wire": 0.5
+      },
+      "env1AttackCurveExplicitAfter": false,
+      "env1AttackExplicitAfter": false,
+      "env1RetriggerAfter": {
+        "explicitWirePresent": false,
+        "key": "env1.retrigger",
+        "normalized": 0.0,
+        "physical": null,
+        "readout": "restart",
+        "wire": "restart"
+      },
+      "env1RetriggerExplicitAfter": false,
+      "env2AttackCurveAfter": {
+        "explicitWirePresent": true,
+        "key": "env2.attack_curve",
+        "normalized": 0.4,
+        "physical": -20.0,
+        "readout": "-20.00 %",
+        "wire": 0.4
+      },
+      "resetEnabled": false,
+      "revisionDelta": 1,
+      "routeAfter": [
+        {
+          "depth": 0.3,
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "env1"
+        }
+      ],
+      "routePreserved": true,
+      "secondResetChanged": false,
+      "secondResetRevisionDelta": 0
+    }
+  },
+  "fixture": "fw15-retrigger-bend-invariants",
+  "retrigger": {
+    "cancel": {
+      "after": {
+        "explicitWirePresent": false,
+        "key": "env1.retrigger",
+        "normalized": 0.0,
+        "physical": null,
+        "readout": "restart",
+        "wire": "restart"
+      },
+      "end": {
+        "Cancel": {
+          "restored": true
+        }
+      },
+      "exactOpeningPatchRestored": true
+    },
+    "canonicalChoices": [
+      "restart",
+      "legato",
+      "reset-to-zero"
+    ],
+    "choiceKeyboardStep": 0.5,
+    "env2IndependentWitness": {
+      "env1Unchanged": {
+        "explicitWirePresent": false,
+        "key": "env1.retrigger",
+        "normalized": 0.0,
+        "physical": null,
+        "readout": "restart",
+        "wire": "restart"
+      },
+      "env2AfterOneCoarseStep": {
+        "explicitWirePresent": true,
+        "key": "env2.retrigger",
+        "normalized": 0.5,
+        "physical": null,
+        "readout": "legato",
+        "wire": "legato"
+      }
+    },
+    "feedback": [
+      {
+        "accessibilityStatus": "Envelope 1: attack 5.0 ms, decay 200.0 ms, sustain 80 percent, release 200.0 ms. Retrigger restart: new gates attack again from the current level without a click.",
+        "choiceValue": "restart",
+        "explicitWirePresent": false,
+        "mode": "restart",
+        "previewMode": "restart",
+        "previewPeak": 1.0,
+        "previewSampleCount": 192,
+        "retriggerText": "Retrigger restart · new gates attack again from the current level without a click",
+        "wire": null
+      },
+      {
+        "accessibilityStatus": "Envelope 1: attack 5.0 ms, decay 200.0 ms, sustain 80 percent, release 200.0 ms. Retrigger legato: new gates continue attack progress from the current level.",
+        "choiceValue": "legato",
+        "explicitWirePresent": true,
+        "mode": "legato",
+        "previewMode": "legato",
+        "previewPeak": 1.0,
+        "previewSampleCount": 192,
+        "retriggerText": "Retrigger legato · new gates continue attack progress from the current level",
+        "wire": "legato"
+      },
+      {
+        "accessibilityStatus": "Envelope 1: attack 5.0 ms, decay 200.0 ms, sustain 80 percent, release 200.0 ms. Retrigger reset-to-zero: new gates snap to zero before attacking.",
+        "choiceValue": "reset-to-zero",
+        "explicitWirePresent": true,
+        "mode": "reset-to-zero",
+        "previewMode": "reset-to-zero",
+        "previewPeak": 1.0,
+        "previewSampleCount": 192,
+        "retriggerText": "Retrigger reset-to-zero · new gates snap to zero before attacking",
+        "wire": "reset-to-zero"
+      }
+    ],
+    "fineMode": "ignored for discrete choice input; one step remains one item",
+    "initialImplicit": {
+      "explicitWirePresent": false,
+      "key": "env1.retrigger",
+      "normalized": 0.0,
+      "physical": null,
+      "readout": "restart",
+      "wire": "restart"
+    },
+    "invalidType": {
+      "error": "Choose a listed value for env1.retrigger",
+      "nonmutating": true,
+      "text": "invert"
+    },
+    "previewBoundary": "preview samples are one initial gate-on/hold/gate-off cycle generated with restart semantics; retrigger choice changes preview labeling/status but does not demonstrate multi-note retrigger playback or audio DSP behavior",
+    "stepSequence": {
+      "afterFine": {
+        "explicitWirePresent": true,
+        "key": "env1.retrigger",
+        "normalized": 1.0,
+        "physical": null,
+        "readout": "reset-to-zero",
+        "wire": "reset-to-zero"
+      },
+      "afterFirstCoarse": {
+        "explicitWirePresent": true,
+        "key": "env1.retrigger",
+        "normalized": 0.5,
+        "physical": null,
+        "readout": "legato",
+        "wire": "legato"
+      },
+      "afterReset": {
+        "explicitWirePresent": true,
+        "key": "env1.retrigger",
+        "normalized": 0.0,
+        "physical": null,
+        "readout": "restart",
+        "wire": "restart"
+      },
+      "afterReverse": {
+        "explicitWirePresent": true,
+        "key": "env1.retrigger",
+        "normalized": 0.5,
+        "physical": null,
+        "readout": "legato",
+        "wire": "legato"
+      },
+      "afterSecondCoarse": {
+        "explicitWirePresent": true,
+        "key": "env1.retrigger",
+        "normalized": 1.0,
+        "physical": null,
+        "readout": "reset-to-zero",
+        "wire": "reset-to-zero"
+      },
+      "afterTopOutward": {
+        "explicitWirePresent": true,
+        "key": "env1.retrigger",
+        "normalized": 1.0,
+        "physical": null,
+        "readout": "reset-to-zero",
+        "wire": "reset-to-zero"
+      },
+      "fineChanged": true,
+      "firstCoarseChanged": true,
+      "resetChanged": true,
+      "reverseChanged": true,
+      "secondCoarseChanged": true,
+      "topOutwardChanged": false
+    }
+  },
+  "schema": 1,
+  "source": "canonical rizz-vm envelope ADSR, scalar transaction and scoped reset contracts",
+  "unavailable": [
+    "retrigger choice is patch/DSP semantics metadata here; this fixture does not allocate voices or render multi-note audio",
+    "host keyboard focus, key repeat, platform key identity and accessibility event delivery remain host-owned",
+    "pitch-bend wheel/keyboard performance input is not part of this envelope bend evidence"
+  ]
+}

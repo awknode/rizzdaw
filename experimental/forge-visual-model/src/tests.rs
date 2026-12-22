@@ -2129,3 +2129,170 @@ fn fw14_fixture_preserves_dense_route_label_geometry_and_overflow_boundary() {
     );
     assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw15_fixture_preserves_retrigger_and_bipolar_bend_invariants() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw15-retrigger-bend-invariants.json"
+    ))
+    .expect("valid FW15 fixture");
+    assert_eq!(fixture["schema"], 1);
+    let retrigger = &fixture["retrigger"];
+    assert_eq!(
+        retrigger["canonicalChoices"],
+        serde_json::json!(["restart", "legato", "reset-to-zero"])
+    );
+    assert_eq!(retrigger["choiceKeyboardStep"], 0.5);
+    assert_eq!(
+        retrigger["fineMode"],
+        "ignored for discrete choice input; one step remains one item"
+    );
+    assert_eq!(retrigger["initialImplicit"]["wire"], "restart");
+    assert_eq!(retrigger["initialImplicit"]["normalized"], 0.0);
+    assert_eq!(retrigger["initialImplicit"]["explicitWirePresent"], false);
+
+    let steps = &retrigger["stepSequence"];
+    assert_eq!(steps["firstCoarseChanged"], true);
+    assert_eq!(steps["afterFirstCoarse"]["wire"], "legato");
+    assert_eq!(steps["afterFirstCoarse"]["normalized"], 0.5);
+    assert_eq!(steps["secondCoarseChanged"], true);
+    assert_eq!(steps["afterSecondCoarse"]["wire"], "reset-to-zero");
+    assert_eq!(steps["afterSecondCoarse"]["normalized"], 1.0);
+    assert_eq!(steps["topOutwardChanged"], false);
+    assert_eq!(steps["afterTopOutward"]["wire"], "reset-to-zero");
+    assert_eq!(steps["reverseChanged"], true);
+    assert_eq!(steps["afterReverse"]["wire"], "legato");
+    assert_eq!(steps["fineChanged"], true);
+    assert_eq!(steps["afterFine"]["wire"], "reset-to-zero");
+    assert_eq!(steps["resetChanged"], true);
+    assert_eq!(steps["afterReset"]["wire"], "restart");
+    assert_eq!(steps["afterReset"]["normalized"], 0.0);
+
+    assert_eq!(
+        retrigger["cancel"]["end"],
+        serde_json::json!({"Cancel":{"restored":true}})
+    );
+    assert_eq!(retrigger["cancel"]["exactOpeningPatchRestored"], true);
+    assert_eq!(retrigger["cancel"]["after"]["explicitWirePresent"], false);
+    assert_eq!(
+        retrigger["invalidType"]["error"],
+        "Choose a listed value for env1.retrigger"
+    );
+    assert_eq!(retrigger["invalidType"]["nonmutating"], true);
+    assert_eq!(
+        retrigger["env2IndependentWitness"]["env2AfterOneCoarseStep"]["wire"],
+        "legato"
+    );
+    assert_eq!(
+        retrigger["env2IndependentWitness"]["env1Unchanged"]["wire"],
+        "restart"
+    );
+    assert_eq!(
+        retrigger["env2IndependentWitness"]["env1Unchanged"]["explicitWirePresent"],
+        false
+    );
+
+    let feedback = retrigger["feedback"].as_array().unwrap();
+    assert_eq!(feedback.len(), 3);
+    assert_eq!(feedback[0]["mode"], "restart");
+    assert_eq!(feedback[0]["explicitWirePresent"], false);
+    assert_eq!(feedback[0]["previewMode"], "restart");
+    assert_eq!(
+        feedback[0]["retriggerText"],
+        "Retrigger restart · new gates attack again from the current level without a click"
+    );
+    assert_eq!(feedback[1]["mode"], "legato");
+    assert_eq!(feedback[1]["explicitWirePresent"], true);
+    assert_eq!(
+        feedback[1]["retriggerText"],
+        "Retrigger legato · new gates continue attack progress from the current level"
+    );
+    assert_eq!(feedback[2]["mode"], "reset-to-zero");
+    assert_eq!(
+        feedback[2]["retriggerText"],
+        "Retrigger reset-to-zero · new gates snap to zero before attacking"
+    );
+    assert!(feedback.iter().all(|row| row["previewSampleCount"] == 192));
+    assert!(feedback.iter().all(|row| row["previewPeak"] == 1.0));
+
+    let bend = &fixture["bipolarBend"];
+    let inventory = bend["descriptorInventory"].as_array().unwrap();
+    assert_eq!(inventory.len(), 9);
+    assert_eq!(inventory[0]["key"], "env1.attack_curve");
+    assert_eq!(inventory[0]["minimum"], -100.0);
+    assert_eq!(inventory[0]["maximum"], 100.0);
+    assert_eq!(inventory[0]["defaultPhysical"], 0.0);
+    assert_eq!(inventory[0]["initialNormalized"], 0.5);
+    assert_eq!(inventory[0]["keyboardStep"], 0.01);
+    assert_eq!(inventory[0]["keyboardFineStep"], 0.001);
+    assert!(
+        inventory
+            .iter()
+            .all(|row| row["initialReadout"] == "0.00 %")
+    );
+    assert!(inventory.iter().any(|row| row["key"] == "env2.decay_curve"));
+    assert!(
+        inventory
+            .iter()
+            .any(|row| row["key"] == "env3.release_curve")
+    );
+
+    assert_eq!(bend["initial"]["normalized"], 0.5);
+    assert_eq!(bend["initial"]["physical"], 0.0);
+    assert_eq!(bend["initial"]["readout"], "0.00 %");
+    assert_eq!(bend["initial"]["explicitWirePresent"], false);
+    assert_eq!(bend["coarseKeyboard"]["changed"], true);
+    assert_eq!(bend["coarseKeyboard"]["after"]["wire"], 0.51);
+    assert_eq!(bend["coarseKeyboard"]["after"]["physical"], 2.0);
+    assert_eq!(bend["coarseKeyboard"]["after"]["readout"], "2.00 %");
+    assert_eq!(bend["coarseKeyboard"]["scalarResetChanged"], true);
+    assert_eq!(bend["coarseKeyboard"]["afterScalarReset"]["wire"], 0.5);
+    assert_eq!(
+        bend["coarseKeyboard"]["afterScalarReset"]["explicitWirePresent"],
+        true
+    );
+    assert_eq!(bend["fineKeyboard"]["after"]["wire"], 0.501);
+    assert_eq!(bend["fineKeyboard"]["after"]["readout"], "0.20 %");
+
+    assert_eq!(bend["negativeBoundary"]["atNegative100"]["wire"], 0.0);
+    assert_eq!(bend["negativeBoundary"]["outwardChanged"], false);
+    assert_eq!(bend["negativeBoundary"]["afterOutward"]["physical"], -100.0);
+    assert_eq!(bend["negativeBoundary"]["reverseChanged"], true);
+    assert_eq!(bend["negativeBoundary"]["afterReverse"]["wire"], 0.01);
+    assert_eq!(bend["negativeBoundary"]["afterReverse"]["physical"], -98.0);
+    assert_eq!(bend["positiveBoundary"]["atPositive100"]["wire"], 1.0);
+    assert_eq!(bend["positiveBoundary"]["outwardChanged"], false);
+    assert_eq!(bend["positiveBoundary"]["afterOutward"]["physical"], 100.0);
+    assert_eq!(bend["positiveBoundary"]["reverseChanged"], true);
+    assert_eq!(bend["positiveBoundary"]["afterReverse"]["wire"], 0.99);
+    assert_eq!(bend["positiveBoundary"]["afterReverse"]["physical"], 98.0);
+
+    assert_eq!(
+        bend["cancel"]["end"],
+        serde_json::json!({"Cancel":{"restored":true}})
+    );
+    assert_eq!(bend["cancel"]["exactOpeningPatchRestored"], true);
+    assert_eq!(bend["cancel"]["after"]["explicitWirePresent"], false);
+
+    let reset = &bend["scopedEnvelopeReset"];
+    assert_eq!(reset["changed"], true);
+    assert_eq!(reset["revisionDelta"], 1);
+    assert_eq!(reset["beforeChangedControlCount"], 3);
+    assert_eq!(reset["changedControlCount"], 0);
+    assert_eq!(reset["resetEnabled"], false);
+    assert_eq!(reset["secondResetChanged"], false);
+    assert_eq!(reset["secondResetRevisionDelta"], 0);
+    assert_eq!(reset["env1AttackExplicitAfter"], false);
+    assert_eq!(reset["env1AttackCurveExplicitAfter"], false);
+    assert_eq!(reset["env1RetriggerExplicitAfter"], false);
+    assert_eq!(reset["env1AttackCurveAfter"]["wire"], 0.5);
+    assert_eq!(reset["env1RetriggerAfter"]["wire"], "restart");
+    assert_eq!(reset["env2AttackCurveAfter"]["wire"], 0.4);
+    assert_eq!(reset["env2AttackCurveAfter"]["physical"], -20.0);
+    assert_eq!(reset["routePreserved"], true);
+    assert_eq!(
+        reset["routeAfter"],
+        serde_json::json!([{"depth":0.3,"dest":"filter1.cutoff","slot":1,"source":"env1"}])
+    );
+    assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 3);
+}
