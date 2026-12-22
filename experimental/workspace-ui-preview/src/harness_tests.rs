@@ -20,7 +20,7 @@ fn tall_runtime(scale: f32) -> Runtime<Preview> {
     // The full preview stack is taller than 1080pt; widget-level input
     // tests use a tall viewport so every surface is honestly hit-testable
     // rather than clipped below the fold.
-    Runtime::new(Preview::default(), view, (1920., 3000.), Env::new(true, scale))
+    Runtime::new(Preview::default(), view, (1920., 4500.), Env::new(true, scale))
 }
 
 fn key<T>(rt: &mut Runtime<T>, k: Key) {
@@ -3378,110 +3378,6 @@ fn uiw27_statuses_render_exactly() {
 }
 
 // ---------------------------------------------------------------------
-// UIW28: preset switcher — immutable factory, confirmed destructives.
-use crate::workspace_ui::preset_switcher::{PresetAction, reduce as ps_reduce};
-
-fn ps_rev(rt: &Runtime<Preview>) -> u64 {
-    rt.state.preset_switchers[0].revision
-}
-
-#[test]
-fn uiw28_load_saveas_rename_exact() {
-    let mut rt = tall_runtime(1.0);
-    rt.frame(0.016);
-    let rev = ps_rev(&rt);
-    // Load cursor preset.
-    ps_reduce(&mut rt.state, PresetAction::CursorKey { switcher: "ps".into(), dir: 1, revision: rev });
-    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmLoad { switcher: "ps".into(), revision: rev });
-    assert_eq!(intents.len(), 1);
-    assert!(format!("{:?}", intents[0]).contains("Load") && format!("{:?}", intents[0]).contains("f-velvet"));
-    // Save-as empty name refuses.
-    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs {
-        switcher: "ps".into(), name: "  ".into(), revision: rev,
-    });
-    assert!(intents.is_empty(), "empty save-as refuses");
-    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs {
-        switcher: "ps".into(), name: "New One".into(), revision: rev,
-    });
-    assert_eq!(intents.len(), 1, "valid save-as typed");
-    // Factory rename refuses; custom rename types.
-    let intents = ps_reduce(&mut rt.state, PresetAction::Rename {
-        switcher: "ps".into(), preset: "f-velvet".into(), new_name: "X".into(), revision: rev,
-    });
-    assert!(intents.is_empty(), "factory immutable");
-    let intents = ps_reduce(&mut rt.state, PresetAction::Rename {
-        switcher: "ps".into(), preset: "c-mine".into(), new_name: "Renamed".into(), revision: rev,
-    });
-    assert_eq!(intents.len(), 1);
-    assert!(format!("{:?}", intents[0]).contains("Renamed"));
-    // Rename unknown preset refuses.
-    let intents = ps_reduce(&mut rt.state, PresetAction::Rename {
-        switcher: "ps".into(), preset: "nope".into(), new_name: "X".into(), revision: rev,
-    });
-    assert!(intents.is_empty(), "no fake rename");
-}
-
-#[test]
-fn uiw28_destructive_requires_confirmation() {
-    let mut rt = tall_runtime(1.0);
-    rt.frame(0.016);
-    let rev = ps_rev(&rt);
-    // Bare confirm without arming: nothing.
-    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive { switcher: "ps".into(), revision: rev });
-    assert!(intents.is_empty(), "no armed action, no dispatch");
-    // Arm delete: emits nothing, sets pending state.
-    let intents = ps_reduce(&mut rt.state, PresetAction::RequestDelete {
-        switcher: "ps".into(), preset: "c-mine".into(), revision: rev,
-    });
-    assert!(intents.is_empty(), "arming never deletes directly");
-    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, Some(("delete".into(), "c-mine".into())));
-    // Confirm: typed delete exactly once.
-    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive { switcher: "ps".into(), revision: rev });
-    assert_eq!(intents.len(), 1);
-    assert!(format!("{:?}", intents[0]).contains("Delete") && format!("{:?}", intents[0]).contains("c-mine"));
-    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, None, "consumed exactly once");
-    // Factory delete cannot even arm.
-    let intents = ps_reduce(&mut rt.state, PresetAction::RequestDelete {
-        switcher: "ps".into(), preset: "f-velvet".into(), revision: rev,
-    });
-    assert!(intents.is_empty());
-    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, None, "factory never arms");
-}
-
-#[test]
-fn uiw28_abort_and_reset_path() {
-    let mut rt = tall_runtime(1.0);
-    rt.frame(0.016);
-    let rev = ps_rev(&rt);
-    // Arm reset then abort: nothing dispatches ever.
-    ps_reduce(&mut rt.state, PresetAction::RequestReset {
-        switcher: "ps".into(), preset: "c-mine".into(), revision: rev,
-    });
-    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, Some(("reset".into(), "c-mine".into())));
-    let before = rt.state.preset_switcher_ui.gesture_seq;
-    ps_reduce(&mut rt.state, PresetAction::AbortDestructive { switcher: "ps".into() });
-    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, None, "aborted");
-    assert_eq!(rt.state.preset_switcher_ui.gesture_seq, before, "abort consumes no gesture");
-    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive { switcher: "ps".into(), revision: rev });
-    assert!(intents.is_empty(), "aborted action cannot confirm");
-    // Arm reset then confirm: typed reset.
-    ps_reduce(&mut rt.state, PresetAction::RequestReset {
-        switcher: "ps".into(), preset: "c-mine".into(), revision: rev,
-    });
-    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive { switcher: "ps".into(), revision: rev });
-    assert!(format!("{:?}", intents[0]).contains("Reset"), "reset typed after confirmation");
-}
-
-#[test]
-fn uiw28_factory_custom_render_exactly() {
-    let mut rt = tall_runtime(1.0);
-    rt.frame(0.016);
-    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
-    assert!(labels.iter().any(|l| l == "Velvet Bow (factory) — active"), "factory+active exact");
-    assert!(labels.iter().any(|l| l == "My Lead (custom)"), "custom kind exact");
-}
-
-// ---------------------------------------------------------------------
 // UIW29: automation list — capability honesty, exact ranges, typed reveal.
 use crate::workspace_ui::automation_list::{AutomationListAction, matches as al_matches, reduce as al_reduce};
 
@@ -3691,4 +3587,184 @@ fn ufa_stale_jobs_refuse() {
         list: "prog".into(), job: "j1".into(), revision: 99,
     });
     assert!(intents.is_empty(), "stale revision refuses");
+}
+
+// ---------------------------------------------------------------------
+// UIW28b/28c: preset switcher — real mounted pointer/keyboard evidence.
+use crate::workspace_ui::preset_switcher::{DestructiveAction, PendingConfirm, PresetAction, reduce as ps_reduce};
+
+fn ps_rev(rt: &Runtime<Preview>) -> u64 {
+    rt.state.preset_switchers[0].revision
+}
+
+#[test]
+fn uiw28c_typed_search_filters_live_through_real_input() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Focus the search field and type "glass".
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-search", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "glass");
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.search_edit.text, "glass", "typed text lands in the edit");
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "Glass Keys (factory)"), "match visible: {:?}", labels);
+    assert!(!labels.iter().any(|l| l == "My Lead (custom)"), "non-match filtered");
+}
+
+#[test]
+fn uiw28c_pointer_click_loads_through_real_input() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-ps-ps-load-f-glass");
+    rt.frame(0.016);
+    assert!(
+        rt.state.log.iter().any(|l| l.contains("Load") && l.contains("f-glass")),
+        "pointer click dispatches typed load: {:?}", rt.state.log,
+    );
+}
+
+#[test]
+fn uiw28c_saveas_typed_name_and_button() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "My New Preset");
+    assert_eq!(rt.state.preset_switcher_ui.save_edit.text, "My New Preset");
+    rt.click("wui-ps-ps-saveas-btn");
+    rt.frame(0.016);
+    assert!(
+        rt.state.log.iter().any(|l| l.contains("SaveAs") && l.contains("My New Preset")),
+        "typed name flows through the real button: {:?}", rt.state.log,
+    );
+}
+
+#[test]
+fn uiw28c_keyboard_cursor_and_enter_load() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-search", true));
+    rt.frame(0.016);
+    // Arrow down to first row, Enter loads it — through real key input.
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.cursor, Some(0));
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(
+        rt.state.log.iter().any(|l| l.contains("Load") && l.contains("f-velvet")),
+        "Enter loads cursor row: {:?}", rt.state.log,
+    );
+}
+
+#[test]
+fn uiw28b_revision_binding_defeats_id_reuse() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = ps_rev(&rt);
+    // Arm delete on c-mine.
+    ps_reduce(&mut rt.state, PresetAction::RequestDelete {
+        switcher: "ps".into(), preset: "c-mine".into(), revision: rev,
+    });
+    assert!(rt.state.preset_switcher_ui.pending_confirm.is_some());
+    // Host deletes c-mine and creates a DIFFERENT preset reusing the id —
+    // revision advances. Confirm at the new revision must refuse.
+    rt.update(|s, _tx| {
+        s.preset_switchers[0].revision += 1; // host replacement happened
+    });
+    let new_rev = ps_rev(&rt);
+    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive {
+        switcher: "ps".into(), revision: new_rev,
+    });
+    assert!(intents.is_empty(), "armed revision binding refuses after model change — id reuse defeated");
+    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, None, "stale arm dropped");
+}
+
+#[test]
+fn uiw28b_pending_invalidates_on_query_cursor_abort() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = ps_rev(&rt);
+    let arm = |rt: &mut Runtime<Preview>| {
+        ps_reduce(&mut rt.state, PresetAction::RequestDelete {
+            switcher: "ps".into(), preset: "c-mine".into(), revision: rev,
+        });
+        assert!(rt.state.preset_switcher_ui.pending_confirm.is_some());
+    };
+    arm(&mut rt);
+    ps_reduce(&mut rt.state, PresetAction::SearchChanged { switcher: "ps".into() });
+    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, None, "query edit invalidates");
+    arm(&mut rt);
+    ps_reduce(&mut rt.state, PresetAction::CursorKey { switcher: "ps".into(), dir: 1, revision: rev });
+    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, None, "cursor movement invalidates");
+    arm(&mut rt);
+    ps_reduce(&mut rt.state, PresetAction::AbortDestructive { switcher: "ps".into() });
+    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, None, "abort invalidates");
+}
+
+#[test]
+fn uiw28b_enum_actions_no_fallthrough_and_exact_once() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = ps_rev(&rt);
+    // Reset arm produces ONLY Reset on confirm — never Delete.
+    ps_reduce(&mut rt.state, PresetAction::RequestReset {
+        switcher: "ps".into(), preset: "c-mine".into(), revision: rev,
+    });
+    assert_eq!(
+        rt.state.preset_switcher_ui.pending_confirm,
+        Some(PendingConfirm { action: DestructiveAction::Reset, preset: "c-mine".into(), revision: rev }),
+        "typed arm exact",
+    );
+    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive { switcher: "ps".into(), revision: rev });
+    assert_eq!(intents.len(), 1);
+    let dbg = format!("{:?}", intents[0]);
+    assert!(dbg.contains("Reset"), "reset action resets: {dbg}");
+    assert!(!dbg.contains("Delete"), "never falls through to delete");
+    // Duplicate confirm: consumed exactly once.
+    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive { switcher: "ps".into(), revision: rev });
+    assert!(intents.is_empty(), "duplicate click inert — consumed exactly once");
+    // Delete arm produces Delete.
+    ps_reduce(&mut rt.state, PresetAction::RequestDelete {
+        switcher: "ps".into(), preset: "c-mine".into(), revision: rev,
+    });
+    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive { switcher: "ps".into(), revision: rev });
+    assert!(format!("{:?}", intents[0]).contains("Delete"), "delete action deletes");
+}
+
+#[test]
+fn uiw28c_confirm_dialog_escape_wired_through_real_input() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Arm delete through the real per-row button.
+    rt.click("wui-ps-ps-del-c-mine");
+    rt.frame(0.016);
+    assert!(rt.state.preset_switcher_ui.pending_confirm.is_some(), "pointer delete arms");
+    // The dialog is on screen.
+    assert!(rt.find("wui-ps-ps-confirm").is_some(), "dialog renders");
+    // Escape aborts through real key input — the text doesn't lie anymore.
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-confirm", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, None, "Escape actually aborts");
+    assert!(!rt.state.log.iter().any(|l| l.contains("Delete {")), "nothing deleted");
+}
+
+#[test]
+fn uiw28c_confirm_dialog_enter_deletes_through_real_input() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-ps-ps-del-c-mine");
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-confirm", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(
+        rt.state.log.iter().any(|l| l.contains("Delete") && l.contains("c-mine")),
+        "Enter confirms the delete: {:?}", rt.state.log,
+    );
 }

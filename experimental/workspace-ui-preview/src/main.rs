@@ -345,6 +345,7 @@ impl Default for Preview {
                     PresetEntry { preset_id: "c-mine".into(), name: "My Lead".into(), kind: PresetKind::Custom },
                 ],
                 active: Some("f-velvet".to_owned()),
+                last_error: None,
                 revision: 1,
             }],
             surface_picker_ui: SurfacePickerUi::default(),
