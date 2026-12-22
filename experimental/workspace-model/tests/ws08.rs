@@ -253,7 +253,7 @@ fn ws08_seeded_concurrent_replacement_and_stale_drag_property() {
     let mut rng = XorShift64::new(WS08_PROPERTY_SEED);
     let mut replacement_commits = 0usize;
     let mut drag_commits = 0usize;
-    let mut stale_drags = 0usize;
+    let mut stale_losers = 0usize;
     let mut cancelled_losers = 0usize;
 
     for cycle in 0..128 {
@@ -310,7 +310,7 @@ fn ws08_seeded_concurrent_replacement_and_stale_drag_property() {
                         actual: committed_revision,
                     }
                 );
-                stale_drags += 1;
+                stale_losers += 1;
             }
         } else {
             let replacement_transaction = replacement_transaction
@@ -329,7 +329,7 @@ fn ws08_seeded_concurrent_replacement_and_stale_drag_property() {
                         actual: committed_revision,
                     }
                 );
-                stale_drags += 1;
+                stale_losers += 1;
             }
         }
 
@@ -342,6 +342,8 @@ fn ws08_seeded_concurrent_replacement_and_stale_drag_property() {
     assert_eq!(replacement_commits + drag_commits, 128);
     assert!(replacement_commits > 0);
     assert!(drag_commits > 0);
-    assert!(stale_drags > 0);
-    assert!(cancelled_losers > 0);
+    assert_eq!(replacement_commits, 56);
+    assert_eq!(drag_commits, 72);
+    assert_eq!(stale_losers, 97);
+    assert_eq!(cancelled_losers, 31);
 }
