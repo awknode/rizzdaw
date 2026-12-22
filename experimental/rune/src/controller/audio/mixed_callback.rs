@@ -4,7 +4,8 @@
 //! Stepped wall time includes the allocation counter boundary, device bridge,
 //! Studio renderer and stereo conversion. It excludes fixture work, edits,
 //! telemetry drains and reporting. Overruns compare this cost to one device
-//! period; the stepped driver cannot measure OS scheduling or hardware xruns.
+//! period; the stepped driver cannot measure hardware xruns. Separate Linux
+//! probes bracket (never instrument) the timed callback; see rw26-callback.md.
 use crate::controller::{
     Controller, MidiNote, forge,
     manifold::{
@@ -30,7 +31,13 @@ use std::{collections::BTreeMap, path::Path, sync::Arc, time::Instant};
 const RATE: u32 = 48_000;
 const WARMUP: usize = 128;
 const BLOCKS: usize = 4096;
-const POLL_BLOCKS: usize = 8;
+const REPEATS: usize = 5;
+
+// Preserve the RW25 drain schedule except at 64, where eight callbacks are
+// shorter than the 800-frame meter emission interval. Never reuse stale peaks.
+fn poll_blocks(frames: usize) -> usize {
+    if frames == 64 { 16 } else { 8 }
+}
 
 struct Mix {
     forge: TrackId,
@@ -200,14 +207,100 @@ fn transition(ctl: &mut Controller, mix: &Mix, step: usize) -> Result<Option<&'s
     Ok(Some(label))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Sched {
+    cpu: u64,
+    wait: u64,
+    slices: u64,
+}
+
+impl Sched {
+    // Same safe source as engine/scheduler/paced.rs. Counters can lag or
+    // be disabled. A zero delta is not proof of zero work or zero preemption.
+    fn read(enabled: bool) -> Option<Self> {
+        if !enabled || !cfg!(target_os = "linux") {
+            return None;
+        }
+        let text = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+        let mut fields = text.split_whitespace();
+        Some(Self {
+            cpu: fields.next()?.parse().ok()?,
+            wait: fields.next()?.parse().ok()?,
+            slices: fields.next()?.parse().ok()?,
+        })
+    }
+
+    fn since(self, before: Self) -> Option<Self> {
+        Some(Self {
+            cpu: self.cpu.checked_sub(before.cpu)?,
+            wait: self.wait.checked_sub(before.wait)?,
+            slices: self.slices.checked_sub(before.slices)?,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Trial {
+    frames: usize,
+    repeat: usize,
+    probe: bool,
+}
+
 #[derive(Clone, Copy)]
 struct Sample {
     block: usize,
     ns: u128,
     heap_calls: u64,
+    last_edge: &'static str,
+    since_edge: usize,
+    sched: Option<Sched>,
 }
 
-fn report(label: &str, frames: usize, samples: &mut [Sample]) -> u64 {
+fn missed(ns: u128, frames: usize) -> bool {
+    ns * u128::from(RATE) > frames as u128 * 1_000_000_000
+}
+
+// Print one record per missed deadline, only from the complete, unsorted
+// phase. Last edge is temporal context, not attribution to that command.
+fn diagnostics(phase: &str, trial: Trial, samples: &[Sample]) {
+    let Trial {
+        frames,
+        repeat,
+        probe,
+    } = trial;
+    for sample in samples.iter().filter(|s| missed(s.ns, frames)) {
+        let edge = if sample.since_edge == 0 {
+            sample.last_edge
+        } else {
+            "none"
+        };
+        let counters = match sample.sched {
+            Some(d) => format!(
+                "cpu_delta_ns={} runqueue_delta_ns={} slices_delta={}",
+                d.cpu, d.wait, d.slices
+            ),
+            None if probe => "schedstat=unavailable".to_owned(),
+            None => "schedstat=off".to_owned(),
+        };
+        eprintln!(
+            "studio_mixed_miss phase={phase} frames={frames} repeat={repeat} probe={probe} block={} step={} edge={edge} last_edge={} blocks_since_edge={} wall_ns={} deadline_ns={:.2} heap_calls={} {counters}",
+            sample.block,
+            sample.block % 256,
+            sample.last_edge,
+            sample.since_edge,
+            sample.ns,
+            frames as f64 * 1e9 / f64::from(RATE),
+            sample.heap_calls,
+        );
+    }
+}
+
+fn report(label: &str, trial: Trial, samples: &mut [Sample]) -> u64 {
+    let Trial {
+        frames,
+        repeat,
+        probe,
+    } = trial;
     samples.sort_unstable_by_key(|s| (s.ns, s.block));
     let n = samples.len();
     let percentile = |p: usize| samples[(p * n).div_ceil(100) - 1].ns;
@@ -215,15 +308,27 @@ fn report(label: &str, frames: usize, samples: &mut [Sample]) -> u64 {
     let deadline = period as f64 / f64::from(RATE);
     let mean = samples.iter().map(|s| s.ns).sum::<u128>() as f64 / n as f64;
     let max = samples[n - 1];
-    let overruns = samples
+    let overruns = samples.iter().filter(|s| missed(s.ns, frames)).count();
+    let observed = samples.iter().filter(|s| s.sched.is_some()).count();
+    let cpu_advanced = samples
         .iter()
-        .filter(|s| s.ns * u128::from(RATE) > period)
+        .filter(|s| s.sched.is_some_and(|d| d.cpu > 0))
+        .count();
+    let cpu_misses = samples
+        .iter()
+        .filter(|s| {
+            missed(s.ns, frames) && s.sched.is_some_and(|d| missed(u128::from(d.cpu), frames))
+        })
+        .count();
+    let wait_misses = samples
+        .iter()
+        .filter(|s| missed(s.ns, frames) && s.sched.is_some_and(|d| d.wait > 0))
         .count();
     // The existing thread-local allocator counts alloc, alloc_zeroed,
     // realloc and dealloc together. Zero rules out every kind of call.
     let calls: u64 = samples.iter().map(|s| s.heap_calls).sum();
     eprintln!(
-        "studio_mixed phase={label} rate={RATE} frames={frames} n={n} p50_ns={} p95_ns={} p99_ns={} max_ns={} deadline_ns={deadline:.2} overruns={overruns} alloc_realloc_dealloc_calls={calls} mean_load_pct={:.3} p99_load_pct={:.3} max_block={}",
+        "studio_mixed phase={label} rate={RATE} frames={frames} n={n} p50_ns={} p95_ns={} p99_ns={} max_ns={} deadline_ns={deadline:.2} overruns={overruns} alloc_realloc_dealloc_calls={calls} mean_load_pct={:.3} p99_load_pct={:.3} max_block={} repeat={repeat} probe={probe} sched_pairs={observed} cpu_advanced={cpu_advanced} misses_with_runqueue_delta={wait_misses} misses_with_cpu_delta_over_period={cpu_misses}",
         percentile(50),
         percentile(95),
         percentile(99),
@@ -235,7 +340,14 @@ fn report(label: &str, frames: usize, samples: &mut [Sample]) -> u64 {
     calls
 }
 
-fn run(path: &Path, mix: &Mix, frames: usize) -> Result<u64> {
+fn run(path: &Path, mix: &Mix, trial: Trial) -> Result<u64> {
+    let Trial {
+        frames,
+        repeat,
+        probe,
+    } = trial;
+    let poll = poll_blocks(frames);
+    assert!(BLOCKS.is_multiple_of(poll) && poll * frames >= 800);
     let mut ctl = Controller::open(path, true)?;
     let track = ctl.project().track(mix.forge).unwrap();
     assert!(forge::live_midi(track));
@@ -270,6 +382,9 @@ fn run(path: &Path, mix: &Mix, frames: usize) -> Result<u64> {
         let mut fresh_windows = 0;
         let mut mixed = Vec::with_capacity(BLOCKS);
         let mut peak = 0f32;
+        let mut last_edge = "none";
+        let mut edge_block = 0;
+        let mut mixed_cycles = [false; BLOCKS / 256];
         for i in 0..BLOCKS {
             let step = i % 256;
             let swap = scripted && matches!(step, 96 | 112);
@@ -293,13 +408,22 @@ fn run(path: &Path, mix: &Mix, frames: usize) -> Result<u64> {
                 );
             }
             out.fill(f32::NAN);
+            let before = Sched::read(probe);
             let start = Instant::now();
             let ((), heap_calls) = alloc_guard::count_allocations(|| cb.render(&mut out, 2));
             let ns = start.elapsed().as_nanos();
+            let sched = before.and_then(|b| Sched::read(probe)?.since(b));
+            if let Some(label) = edge {
+                last_edge = label;
+                edge_block = i;
+            }
             let sample = Sample {
                 block: i,
                 ns,
                 heap_calls,
+                last_edge,
+                since_edge: i - edge_block,
+                sched,
             };
             samples.push(sample);
             if swap {
@@ -317,7 +441,7 @@ fn run(path: &Path, mix: &Mix, frames: usize) -> Result<u64> {
                 assert!(x.is_finite());
                 peak = peak.max(x.abs());
             }
-            if !scripted || edge.is_some() {
+            if !scripted || edge.is_some() || (192..196).contains(&step) {
                 let status = ctl.audio.handle.status().snapshot();
                 if !scripted {
                     assert!(status.playing);
@@ -325,13 +449,20 @@ fn run(path: &Path, mix: &Mix, frames: usize) -> Result<u64> {
                         status.position_samples,
                         (((WARMUP + i + 1) * frames) % 96_000) as i64
                     );
+                } else if step == 0 {
+                    assert!(status.playing);
+                    assert_eq!(status.position_samples, 24_000 + frames as i64);
                 } else if step == 144 {
                     assert_eq!(status.position_samples, frames as i64 - 25);
+                } else if (192..196).contains(&step) {
+                    // At 64 the 5 ms fade needs all four callbacks before restart.
+                    assert_eq!(status.playing, (step - 191) * frames < 240);
                 } else if step == 196 {
+                    assert!(status.playing);
                     assert_eq!(status.position_samples, frames as i64);
                 }
             }
-            if (i + 1).is_multiple_of(POLL_BLOCKS) {
+            if (i + 1).is_multiple_of(poll) {
                 let t = ctl.telemetry();
                 assert!(!t.null_audio && !t.device_lost && !t.status.fault_reset);
                 assert_eq!(t.status.missed_plan_count, 0);
@@ -344,33 +475,53 @@ fn run(path: &Path, mix: &Mix, frames: usize) -> Result<u64> {
                             .is_some_and(|m| m.peak_l.max(m.peak_r) > 1e-6)
                     }) {
                         // A meter drain describes a window, not individual callbacks.
-                        mixed.extend_from_slice(&samples[i + 1 - POLL_BLOCKS..]);
+                        mixed.extend_from_slice(&samples[i + 1 - poll..]);
+                        mixed_cycles[i / 256] = true;
                     }
                 }
                 serial = t.meter_serial;
             }
         }
-        ensure!(!mixed.is_empty() && peak > 1e-5, "missing mixed signal");
+        diagnostics(phase, trial, &samples);
         eprintln!(
-            "studio_mixed phase={phase} frames={frames} mixed_meter_windows={} device_peak={peak} fresh_windows={fresh_windows} polls={} status_xruns={} master_clips={} swaps={} collector_drops={}",
-            mixed.len() / POLL_BLOCKS,
-            BLOCKS / POLL_BLOCKS,
+            "studio_mixed phase={phase} frames={frames} mixed_meter_windows={} device_peak={peak} fresh_windows={fresh_windows} polls={} status_xruns={} master_clips={} swaps={} collector_drops={} repeat={repeat} probe={probe} poll_blocks={poll} mixed_cycles={}",
+            mixed.len() / poll,
+            BLOCKS / poll,
             status.xrun_count - baseline.xrun_count,
             status.master_clip_count - baseline.master_clip_count,
             replaced.len(),
             ctl.audio._collector.collected() - collected,
+            mixed_cycles.iter().filter(|v| **v).count(),
         );
-        calls += report(phase, frames, &mut samples);
+        ensure!(
+            fresh_windows == BLOCKS / poll,
+            "lost meter coverage: {phase} {frames}"
+        );
+        ensure!(!mixed.is_empty() && peak > 1e-5, "missing mixed signal");
+        if scripted {
+            ensure!(
+                mixed_cycles.iter().all(|v| *v),
+                "lost scripted mixed cycle at {frames}: {mixed_cycles:?}"
+            );
+        }
+        calls += report(phase, trial, &mut samples);
         // These overlapping subsets must not contribute to the heap-call total.
-        report(&format!("{phase}_mixed_windows"), frames, &mut mixed);
+        report(&format!("{phase}_mixed_windows"), trial, &mut mixed);
         if scripted {
             assert_eq!(edges.len(), 128);
             assert_eq!(by_edge.len(), 8);
             assert_eq!(replaced.len(), 32);
-            report("scripted_edges", frames, &mut edges);
+            report("scripted_edges", trial, &mut edges);
+            let mut steady: Vec<_> = samples
+                .iter()
+                .copied()
+                .filter(|s| s.since_edge != 0)
+                .collect();
+            assert_eq!(steady.len(), BLOCKS - edges.len());
+            report("scripted_non_edges", trial, &mut steady);
             for (label, mut group) in by_edge {
                 assert_eq!(group.len(), 16);
-                report(&format!("edge_{label}"), frames, &mut group);
+                report(&format!("edge_{label}"), trial, &mut group);
             }
         }
     }
@@ -378,21 +529,80 @@ fn run(path: &Path, mix: &Mix, frames: usize) -> Result<u64> {
     // after its shutdown drain, without sleeping or pinning a retired plan.
     drop((cb, backend, ctl));
     let retained = replaced.iter().filter(|p| p.strong_count() != 0).count();
-    eprintln!("studio_mixed frames={frames} retained_after_shutdown={retained}");
+    eprintln!(
+        "studio_mixed frames={frames} retained_after_shutdown={retained} repeat={repeat} probe={probe}"
+    );
     assert_eq!(retained, 0);
     Ok(calls)
+}
+
+fn measure(sizes: &[usize], repeats: usize, probe: bool) -> Result<()> {
+    assert!(alloc_guard::is_installed());
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mix = fixture(dir.path())?;
+    let mut calls = 0;
+    let path = dir.path().join("Mixed.rizz");
+    for repeat in 1..=repeats {
+        for &frames in sizes {
+            let trial = Trial {
+                frames,
+                repeat,
+                probe,
+            };
+            calls += run(&path, &mix, trial)?;
+        }
+    }
+    assert_eq!(calls, 0, "allocator activity in guarded device callbacks");
+    Ok(())
 }
 
 #[test]
 #[ignore = "opt-in serialized release measurement of Studio device callbacks"]
 fn studio_mixed_callback() -> Result<()> {
-    assert!(alloc_guard::is_installed());
-    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
-    let mix = fixture(dir.path())?;
-    let mut calls = 0;
-    for frames in [128, 256, 512] {
-        calls += run(&dir.path().join("Mixed.rizz"), &mix, frames)?;
+    measure(&[64, 128, 256, 512], 1, false)
+}
+
+#[test]
+#[ignore = "opt-in matched 256-frame repeat; no scheduler probes"]
+fn studio_mixed_callback_256_repeat() -> Result<()> {
+    measure(&[256], REPEATS, false)
+}
+
+#[test]
+#[ignore = "opt-in separate 256-frame diagnostics with scheduler reads outside guard"]
+fn studio_mixed_callback_256_sched() -> Result<()> {
+    measure(&[256], REPEATS, true)
+}
+
+#[test]
+fn deadline_and_scheduler_counter_boundaries() {
+    for (frames, floor) in [
+        (64, 1_333_333),
+        (128, 2_666_666),
+        (256, 5_333_333),
+        (512, 10_666_666),
+    ] {
+        assert!(!missed(floor, frames));
+        assert!(missed(floor + 1, frames));
     }
-    assert_eq!(calls, 0, "allocator activity in guarded device callbacks");
-    Ok(())
+    assert!(!missed(1_000_000, 48));
+    let a = Sched {
+        cpu: 120,
+        wait: 60,
+        slices: 7,
+    };
+    let b = Sched {
+        cpu: 132,
+        wait: 80,
+        slices: 8,
+    };
+    assert_eq!(
+        b.since(a),
+        Some(Sched {
+            cpu: 12,
+            wait: 20,
+            slices: 1
+        })
+    );
+    assert_eq!(a.since(b), None);
 }
