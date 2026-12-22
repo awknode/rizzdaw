@@ -26,6 +26,7 @@ use workspace_ui::patterns::{PatternHost, PatternIntent, PatternModel, PatternUi
 use workspace_ui::strings::{StringsHost, StringsIntent, StringsModel, StringsUi};
 use workspace_ui::multiband::{MultibandHost, MultibandIntent, MultibandModel, MultibandUi};
 use workspace_ui::envelope::{EnvelopeHost, EnvelopeIntent, EnvelopeModel, EnvelopeStage, EnvelopeUi};
+use workspace_ui::oscillator::{OscillatorHost, OscillatorIntent, OscillatorModel, OscillatorUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -44,6 +45,8 @@ pub struct Preview {
     multibands: Vec<MultibandModel>,
     envelope_ui: EnvelopeUi,
     envelopes: Vec<EnvelopeModel>,
+    oscillator_ui: OscillatorUi,
+    oscillators: Vec<OscillatorModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -260,6 +263,25 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            oscillator_ui: OscillatorUi::default(),
+            oscillators: vec![{
+                // Supplied-slice fixture: a saw-ish and sine-ish stack,
+                // current slice a blend — all externally generated PCM.
+                let sine: Vec<f32> = (0..128).map(|i| (i as f32 / 128.0 * std::f32::consts::TAU).sin()).collect();
+                let saw: Vec<f32> = (0..128).map(|i| 2.0 * (i as f32 / 128.0) - 1.0).collect();
+                let tri: Vec<f32> = (0..128).map(|i| {
+                    let f = i as f32 / 128.0;
+                    if f < 0.5 { 4.0 * f - 1.0 } else { 3.0 - 4.0 * f }
+                }).collect();
+                let current: Vec<f32> = sine.iter().zip(&saw).map(|(a, b)| (a + b) * 0.5).collect();
+                OscillatorModel {
+                    key: "osc".to_owned(),
+                    position: 0.35,
+                    slice: current,
+                    stack: vec![(0.0, sine), (0.5, tri), (1.0, saw)],
+                    revision: 1,
+                }
+            }],
             envelope_ui: EnvelopeUi::default(),
             envelopes: vec![EnvelopeModel {
                 key: "env".to_owned(),
@@ -411,6 +433,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::strings::view::<Preview>(s, _cx, t, &s.strings[0]));
     root = root.child(workspace_ui::multiband::view::<Preview>(s, _cx, t, &s.multibands[0]));
     root = root.child(workspace_ui::envelope::view::<Preview>(s, _cx, t, &s.envelopes[0]));
+    root = root.child(workspace_ui::oscillator::view::<Preview>(s, _cx, t, &s.oscillators[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -704,5 +727,23 @@ impl EnvelopeHost for Preview {
             }
             _ => {}
         }
+    }
+}
+
+impl OscillatorHost for Preview {
+    fn oscillator_ui(&self) -> &OscillatorUi {
+        &self.oscillator_ui
+    }
+    fn oscillator_ui_mut(&mut self) -> &mut OscillatorUi {
+        &mut self.oscillator_ui
+    }
+    fn oscillator_model(&self, key: &str) -> Option<&OscillatorModel> {
+        self.oscillators.iter().find(|m| m.key == key)
+    }
+    fn emit_oscillator(&mut self, intent: OscillatorIntent) {
+        self.log.push(format!("{intent:?}"));
+        let OscillatorIntent::SetPosition { position, .. } = intent;
+        self.oscillators[0].position = position;
+        self.oscillators[0].revision += 1;
     }
 }
