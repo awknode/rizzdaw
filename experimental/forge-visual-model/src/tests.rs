@@ -4039,3 +4039,90 @@ fn fw31_fixture_preserves_cache_churn_display_bounds() {
     );
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw32_fixture_preserves_real_drift_repro_consolidation() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw32-real-drift-repro-consolidation.json"
+    ))
+    .expect("valid FW32 fixture");
+    assert_eq!(fixture["schema"], 1);
+    let repros = fixture["realExecutableDriftRepros"].as_array().unwrap();
+    assert_eq!(repros.len(), 4);
+
+    let env = &repros[0];
+    assert_eq!(env["id"], "DRIFT-F32-STEP-ENV1-ATTACK-CURVE");
+    assert_eq!(env["canonicalWire"], 0.51);
+    assert_eq!(env["studioWire"], 0.5099999904632568);
+    assert_eq!(env["bitEqual"], false);
+    assert!((env["absDifference"].as_f64().unwrap() - 9.536743172944284e-9).abs() < 1e-15);
+
+    let osc = &repros[1];
+    assert_eq!(osc["id"], "DRIFT-F32-STEP-OSC1-POS");
+    assert_eq!(osc["canonicalWire"], 0.01);
+    assert_eq!(osc["studioWire"], 0.009999999776482582);
+    assert_eq!(osc["bitEqual"], false);
+
+    let sync = &repros[2];
+    assert_eq!(sync["id"], "DRIFT-VISUAL-SYNC-STATIC-PREVIEW");
+    assert_eq!(sync["minimalInput"]["osc1.warp.mode"], "sync");
+    assert_eq!(sync["minimalInput"]["osc1.warp.amount"], 0.5);
+    assert_eq!(sync["actualObserved"]["bitEqualCount"], 0);
+    assert_eq!(sync["actualObserved"]["firstDifferentIndex"], 0);
+    assert_eq!(sync["actualObserved"]["sampleCount"], 2048);
+    assert_eq!(
+        sync["actualObserved"]["previewFirst16"]
+            .as_array()
+            .unwrap()
+            .len(),
+        16
+    );
+    assert_eq!(
+        sync["actualObserved"]["actualFirst16"]
+            .as_array()
+            .unwrap()
+            .len(),
+        16
+    );
+
+    let label = &repros[3];
+    assert_eq!(label["id"], "DRIFT-METADATA-STOCK-LABEL-LOSS");
+    assert_eq!(label["patchPresetBefore"], "Gold Finch");
+    assert_eq!(label["localNameBeforeRequest"], "Gold Finch");
+    assert!(label["requestPreset"].is_null());
+    assert_eq!(label["requestSetOsc1Pos"], 0.75);
+    assert_eq!(label["reconstructedName"], "Custom patch");
+    assert_eq!(
+        label["expectedIntegrationData"]["requestPresetShouldRemain"],
+        "Gold Finch"
+    );
+    assert_eq!(label["actualObserved"]["requestPresetIsMissing"], true);
+
+    let capabilities = fixture["structuralCapabilityRepros"].as_array().unwrap();
+    assert_eq!(capabilities.len(), 2);
+    assert_eq!(
+        capabilities[0]["id"],
+        "DRIFT-CAPABILITY-RETRIGGER-TRANSACTION-GAP"
+    );
+    assert_eq!(
+        capabilities[0]["finalValueWhenDirectlySelectingLegato"],
+        "matches canonical legato"
+    );
+    assert_eq!(
+        capabilities[1]["id"],
+        "DRIFT-CAPABILITY-UNISON-TRANSACTION-GAP"
+    );
+
+    let not_drift = fixture["notClassifiedAsProductDrift"].as_array().unwrap();
+    assert_eq!(not_drift.len(), 4);
+    assert!(
+        not_drift
+            .iter()
+            .any(|row| row["case"].as_str().unwrap().contains("focus_order"))
+    );
+    let priority = fixture["integrationPriority"].as_array().unwrap();
+    assert_eq!(priority[0]["id"], "DRIFT-METADATA-STOCK-LABEL-LOSS");
+    assert_eq!(priority[1]["id"], "DRIFT-F32-STEP-ENV1-ATTACK-CURVE");
+    assert_eq!(priority[2]["id"], "DRIFT-F32-STEP-OSC1-POS");
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
+}

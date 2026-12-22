@@ -1,0 +1,225 @@
+{
+  "boundaries": [
+    "Studio transforms are exact structural mirrors, not rendered egui tests",
+    "f32 wire drift is exact input/state precision evidence, not audible DSP error",
+    "visual sync mismatch is large but does not by itself prove preview requirements; it proves static preview cannot represent sync output",
+    "no Studio/shared implementation or product UI was changed"
+  ],
+  "expectedDataUse": "Astra can paste minimalInput plus integrationReadyAssertion into upstream tests; expectedIntegrationData distinguishes current observed behavior from desired integration behavior where a defect is asserted",
+  "fixture": "fw32-real-drift-repro-consolidation",
+  "integrationPriority": [
+    {
+      "id": "DRIFT-METADATA-STOCK-LABEL-LOSS",
+      "rank": 1,
+      "why": "loses user-visible stock display identity across request round-trip; smallest concrete integration defect"
+    },
+    {
+      "id": "DRIFT-F32-STEP-ENV1-ATTACK-CURVE",
+      "rank": 2,
+      "why": "canonical/host wire state differs on first step; affects exact state comparison/automation bit identity"
+    },
+    {
+      "id": "DRIFT-F32-STEP-OSC1-POS",
+      "rank": 3,
+      "why": "same root f32 precision class at oscillator morph control"
+    },
+    {
+      "id": "DRIFT-VISUAL-SYNC-STATIC-PREVIEW",
+      "rank": 4,
+      "why": "large waveform mismatch but currently a declared morph-preview fidelity boundary rather than DSP error"
+    },
+    {
+      "id": "DRIFT-CAPABILITY-RETRIGGER-TRANSACTION-GAP",
+      "rank": 5,
+      "why": "keyboard/accessibility capability gap; final direct values remain correct"
+    }
+  ],
+  "notClassifiedAsProductDrift": [
+    {
+      "case": "canonical matrix explicit focus_order versus Studio implicit egui traversal",
+      "reason": "observability/API difference without demonstrated wrong user-visible ordering; empty slots are skipped by both"
+    },
+    {
+      "case": "canonical ENV560 tier versus Studio page-wide1080 column structure",
+      "reason": "visual-model contract mismatch/layout divergence, but no independent product requirement proving Studio geometry wrong"
+    },
+    {
+      "case": "inactive cache lazy catchup",
+      "reason": "measured bounded caching behavior; no stale display after redisplay and no product defect demonstrated"
+    },
+    {
+      "case": "unwarped oscillator preview tiny interpolation error",
+      "reason": "canonical-cycle normalized timebase comparison has max error5.96e-8 and is analysis precision, not established user-visible drift"
+    }
+  ],
+  "realExecutableDriftRepros": [
+    {
+      "absDifference": 9.536743172944284e-9,
+      "actualObserved": "Studio f32 knob chain writes nearest f32-derived value",
+      "bitEqual": false,
+      "canonicalWire": 0.51,
+      "class": "input/presentation precision drift",
+      "evidence": "FW26 fixture fw26-studio-env1-compact-comparison",
+      "expectedIfCanonical": "wire equals canonical f64 step result",
+      "id": "DRIFT-F32-STEP-ENV1-ATTACK-CURVE",
+      "integrationReadyAssertion": "bitEqual == false and absDifference matches fixture for exact key/input on current revision",
+      "minimalInput": {
+        "canonicalTransform": "ScalarControl::step_gesture(1,false) f64",
+        "gesture": "one coarse keyboard step from default",
+        "key": "env1.attack_curve",
+        "openPatch": "empty v1 patch",
+        "studioTransform": "normalized f32 knob position + normalized_step f32 then Gesture::SetPosition(f64::from(f32))"
+      },
+      "sonicBoundary": "input/presentation precision only; no audible DSP defect claim",
+      "studioWire": 0.5099999904632568
+    },
+    {
+      "absDifference": 2.2351741811588166e-10,
+      "actualObserved": "Studio f32 knob chain writes nearest f32-derived value",
+      "bitEqual": false,
+      "canonicalWire": 0.01,
+      "class": "input/presentation precision drift",
+      "evidence": "FW27 fixture fw27-studio-osc-phase-sync-comparison",
+      "expectedIfCanonical": "wire equals canonical f64 step result",
+      "id": "DRIFT-F32-STEP-OSC1-POS",
+      "integrationReadyAssertion": "bitEqual == false and absDifference matches fixture for exact key/input on current revision",
+      "minimalInput": {
+        "canonicalTransform": "ScalarControl::step_gesture(1,false) f64",
+        "gesture": "one coarse keyboard step from default",
+        "key": "osc1.pos",
+        "openPatch": "empty v1 patch",
+        "studioTransform": "normalized f32 knob position + normalized_step f32 then Gesture::SetPosition(f64::from(f32))"
+      },
+      "sonicBoundary": "input/presentation precision only; no audible DSP defect claim",
+      "studioWire": 0.009999999776482582
+    },
+    {
+      "actualObserved": {
+        "actualFirst16": [
+          -1.3928739486569763e-16,
+          0.013805387541651726,
+          0.027608146890997887,
+          0.04140564426779747,
+          0.055195245891809464,
+          0.0689743310213089,
+          0.08274026960134506,
+          0.09649043530225754,
+          0.11022220551967621,
+          0.12393297255039215,
+          0.13762012124061584,
+          0.15128104388713837,
+          0.1649131178855896,
+          0.178513765335083,
+          0.19208039343357086,
+          0.20561040937900543
+        ],
+        "bitEqualCount": 0,
+        "firstDifferentIndex": 0,
+        "previewFirst16": [
+          0.0,
+          0.0030679567717015743,
+          0.006135884672403336,
+          0.009203754365444183,
+          0.012271538376808167,
+          0.015339205972850323,
+          0.018406730145215988,
+          0.0214740801602602,
+          0.024541229009628296,
+          0.027608145028352737,
+          0.030674804002046585,
+          0.03374117240309715,
+          0.03680722415447235,
+          0.039872925728559494,
+          0.04293825849890709,
+          0.046003181487321854
+        ],
+        "sampleCount": 2048
+      },
+      "canonicalDspActualTransform": "Osc::next with Warp::Sync amount0.5",
+      "canonicalStudioPreviewTransform": "frames.samples(d.plain(osc1.pos) as f32) with no warp input",
+      "class": "visualization fidelity boundary",
+      "evidence": "FW27 fixture fw27-studio-osc-phase-sync-comparison",
+      "expectedIfPreviewWereTruthful": "preview accounts for sync read-phase multiplication or is labeled morph-position-only",
+      "id": "DRIFT-VISUAL-SYNC-STATIC-PREVIEW",
+      "integrationReadyAssertion": "bitEqualCount == 0 and firstDifferentIndex == 0 for this exact input",
+      "minimalInput": {
+        "osc1.pos": 0.0,
+        "osc1.warp.amount": 0.5,
+        "osc1.warp.mode": "sync",
+        "random": 0,
+        "samples": 2048,
+        "seed": {
+          "key": 60,
+          "noteTick": 960
+        },
+        "stepCyclesPerSample": 0.00048828125,
+        "table": "Basic",
+        "unison": 1
+      }
+    },
+    {
+      "actualObserved": {
+        "reconstructedName": "Custom patch",
+        "requestPresetIsMissing": true
+      },
+      "class": "metadata/state integration defect",
+      "contrast": "chooser-created FW29 path preserves preset because Draft::select stores the Preset object",
+      "evidence": "FW30 fixture fw30-gold-finch-display-label-roundtrip",
+      "expectedIntegrationData": {
+        "reconstructedNameShouldRemain": "Gold Finch",
+        "requestPresetShouldRemain": "Gold Finch"
+      },
+      "id": "DRIFT-METADATA-STOCK-LABEL-LOSS",
+      "integrationReadyAssertion": "body.get('preset').is_none() and reconstructed.name() == 'Custom patch' on current revision",
+      "localNameBeforeRequest": "Gold Finch",
+      "minimalInput": {
+        "edit": {
+          "key": "osc1.pos",
+          "physical": 0.75
+        },
+        "openPatch": "factory Gold Finch patch JSON directly, not chooser-selected Preset object",
+        "publishLikeRead": "Draft::request body then Draft::new round-trip"
+      },
+      "patchPresetBefore": "Gold Finch",
+      "reconstructedName": "Custom patch",
+      "requestPreset": null,
+      "requestSetOsc1Pos": 0.75
+    }
+  ],
+  "schema": 1,
+  "source": "freshly regenerated smallest executable repros consolidating FW26/FW27/FW30 evidence for Astra; no copied fixture-only claims",
+  "structuralCapabilityRepros": [
+    {
+      "class": "keyboard/accessibility capability gap",
+      "evidence": "FW26 fixture fw26-studio-env1-compact-comparison",
+      "finalValueWhenDirectlySelectingLegato": "matches canonical legato",
+      "id": "DRIFT-CAPABILITY-RETRIGGER-TRANSACTION-GAP",
+      "integrationReadyAssertion": "direct final values match; capability list is structural and not a sonic/value defect",
+      "minimalInput": {
+        "StudioTransform": "ComboBox direct draft.set(item)",
+        "canonicalTransform": "ScalarControl choice step/reset/transaction cancel",
+        "key": "env1.retrigger"
+      },
+      "missingInStudio": [
+        "canonical keyboard step",
+        "reset input",
+        "local cancellation transaction",
+        "accesskit numeric step"
+      ]
+    },
+    {
+      "class": "keyboard/accessibility capability gap",
+      "evidence": "FW27 fixture fw27-studio-osc-phase-sync-comparison",
+      "id": "DRIFT-CAPABILITY-UNISON-TRANSACTION-GAP",
+      "integrationReadyAssertion": "legal integer values still validate; capability list is structural and not a sonic/value defect",
+      "minimalInput": {
+        "StudioTransform": "egui integer Slider direct draft.set",
+        "canonicalTransform": "ScalarControl integer step/reset/type transaction",
+        "key": "osc1.unison"
+      },
+      "missingInStudio": [
+        "canonical scalar transaction semantics for keyboard/reset/type"
+      ]
+    }
+  ]
+}
