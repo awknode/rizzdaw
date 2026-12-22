@@ -255,7 +255,7 @@ impl fmt::Display for ProcessError {
 impl Error for ProcessError {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GateStage {
+pub enum GatePhase {
     Attack,
     Sustain,
     Release,
@@ -267,7 +267,21 @@ struct VoiceState {
     pitch_midi: f32,
     velocity: f32,
     gain: f32,
-    stage: GateStage,
+    stage: GatePhase,
+    stage_progress: u32,
+    stage_start_gain: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VoiceSnapshot {
+    pub occurrence_id: u64,
+    pub pitch_midi: f32,
+    pub velocity: f32,
+    /// Linear adapter gate level in the inclusive range 0..=1.
+    pub gain: f32,
+    pub phase: GatePhase,
+    /// Integer frames already advanced in the current attack/release phase.
+    pub phase_progress_frames: u32,
 }
 
 pub struct PreparedGranular {
@@ -346,6 +360,17 @@ impl PreparedGranular {
 
     pub fn active_occurrence(&self) -> Option<u64> {
         self.voice.map(|voice| voice.occurrence_id)
+    }
+
+    pub fn voice_snapshot(&self) -> Option<VoiceSnapshot> {
+        self.voice.map(|voice| VoiceSnapshot {
+            occurrence_id: voice.occurrence_id,
+            pitch_midi: voice.pitch_midi,
+            velocity: voice.velocity,
+            gain: voice.gain,
+            phase: voice.stage,
+            phase_progress_frames: voice.stage_progress,
+        })
     }
 
     pub fn set_control(&mut self, control_id: u32, value: f32) -> bool {
@@ -427,13 +452,12 @@ impl PreparedGranular {
                         return Err(ProcessError::DuplicateOccurrence);
                     }
                     validate_note(controls, pitch_midi, velocity)?;
-                    voice = Some(VoiceState {
+                    voice = Some(self.attack_voice(
                         occurrence_id,
                         pitch_midi,
                         velocity,
-                        gain: voice.map_or(0.0, |old| old.gain),
-                        stage: GateStage::Attack,
-                    });
+                        voice.map_or(0.0, |old| old.gain),
+                    ));
                 }
                 GranularEvent::NoteOff { occurrence_id } => {
                     let Some(active) = voice else {
@@ -442,10 +466,7 @@ impl PreparedGranular {
                     if active.occurrence_id != occurrence_id {
                         return Err(ProcessError::UnknownOccurrence);
                     }
-                    voice = Some(VoiceState {
-                        stage: GateStage::Release,
-                        ..active
-                    });
+                    voice = Some(release_voice(active));
                 }
                 GranularEvent::ControlChange { control_id, value } => {
                     if CONTROL_SPECS.get(control_id as usize).is_none() {
@@ -488,23 +509,13 @@ impl PreparedGranular {
                 velocity,
             } => {
                 let gain = self.voice.map_or(0.0, |voice| voice.gain);
-                self.voice = Some(VoiceState {
-                    occurrence_id,
-                    pitch_midi,
-                    velocity,
-                    gain,
-                    stage: if gain >= 1.0 {
-                        GateStage::Sustain
-                    } else {
-                        GateStage::Attack
-                    },
-                });
+                self.voice = Some(self.attack_voice(occurrence_id, pitch_midi, velocity, gain));
                 self.update_kernel_pitch();
                 self.sync_kernel_enable();
             }
             GranularEvent::NoteOff { .. } => {
-                if let Some(voice) = self.voice.as_mut() {
-                    voice.stage = GateStage::Release;
+                if let Some(voice) = self.voice {
+                    self.voice = Some(release_voice(voice));
                 }
             }
             GranularEvent::ControlChange { control_id, value } => {
@@ -551,34 +562,79 @@ impl PreparedGranular {
             .set_parameter(8, if enabled { 1.0 } else { 0.0 });
     }
 
+    fn attack_frames(&self) -> u32 {
+        (ATTACK_SECONDS * self.sample_rate).round().max(1.0) as u32
+    }
+
+    fn release_frames(&self) -> u32 {
+        (RELEASE_SECONDS * self.sample_rate).round().max(1.0) as u32
+    }
+
+    fn attack_voice(
+        &self,
+        occurrence_id: u64,
+        pitch_midi: f32,
+        velocity: f32,
+        gain: f32,
+    ) -> VoiceState {
+        let attack_frames = self.attack_frames();
+        let sustained = gain >= 1.0;
+        VoiceState {
+            occurrence_id,
+            pitch_midi,
+            velocity,
+            gain,
+            stage: if sustained {
+                GatePhase::Sustain
+            } else {
+                GatePhase::Attack
+            },
+            stage_progress: if sustained {
+                attack_frames
+            } else {
+                (gain * attack_frames as f32)
+                    .round()
+                    .min(attack_frames as f32) as u32
+            },
+            stage_start_gain: 0.0,
+        }
+    }
+
     fn render_segment(&mut self, start: usize, end: usize, out_l: &mut [f32], out_r: &mut [f32]) {
         self.kernel.process_planar(
             [&self.input_left[start..end], &self.input_right[start..end]],
             [&mut out_l[start..end], &mut out_r[start..end]],
         );
-        let attack_step = 1.0 / (ATTACK_SECONDS * self.sample_rate).max(1.0);
-        let release_step = 1.0 / (RELEASE_SECONDS * self.sample_rate).max(1.0);
+        let attack_frames = self.attack_frames();
+        let release_frames = self.release_frames();
         for index in start..end {
             let mut scale = 0.0;
             if let Some(mut voice) = self.voice {
                 match voice.stage {
-                    GateStage::Attack => {
-                        voice.gain += attack_step;
-                        if voice.gain >= 1.0 {
+                    GatePhase::Attack => {
+                        voice.stage_progress = (voice.stage_progress + 1).min(attack_frames);
+                        voice.gain = (voice.stage_progress as f32 / attack_frames as f32).min(1.0);
+                        if voice.stage_progress >= attack_frames {
                             voice.gain = 1.0;
-                            voice.stage = GateStage::Sustain;
+                            voice.stage = GatePhase::Sustain;
                         }
                     }
-                    GateStage::Sustain => {}
-                    GateStage::Release => {
-                        voice.gain -= release_step;
-                        if voice.gain <= 0.0 {
+                    GatePhase::Sustain => {
+                        voice.gain = 1.0;
+                    }
+                    GatePhase::Release => {
+                        voice.stage_progress = (voice.stage_progress + 1).min(release_frames);
+                        if voice.stage_progress >= release_frames {
                             voice.gain = 0.0;
+                        } else {
+                            let remaining = release_frames - voice.stage_progress;
+                            voice.gain =
+                                voice.stage_start_gain * remaining as f32 / release_frames as f32;
                         }
                     }
                 }
                 scale = voice.gain * voice.velocity;
-                let finished = voice.stage == GateStage::Release && voice.gain == 0.0;
+                let finished = voice.stage == GatePhase::Release && voice.gain == 0.0;
                 if finished {
                     self.voice = None;
                     self.sync_kernel_enable();
@@ -590,6 +646,13 @@ impl PreparedGranular {
             out_r[index] *= scale;
         }
     }
+}
+
+fn release_voice(mut voice: VoiceState) -> VoiceState {
+    voice.stage = GatePhase::Release;
+    voice.stage_progress = 0;
+    voice.stage_start_gain = voice.gain;
+    voice
 }
 
 fn validate_note(

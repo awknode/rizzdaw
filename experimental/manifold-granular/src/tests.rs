@@ -216,3 +216,89 @@ fn irregular_and_256_frame_partitions_are_bit_identical() {
     let print = render_schedule(4096, &events, &[256], 256);
     assert_eq!(live, print);
 }
+
+#[test]
+fn integer_gate_boundaries_are_exact_and_replacement_preserves_level() {
+    let mut instrument = make_instrument();
+    render(&mut instrument, &[timed(0, note_on(1, 60.0, 1.0))], 1);
+    let snapshot = instrument.voice_snapshot().expect("voice started");
+    assert_eq!(snapshot.phase, GatePhase::Attack);
+    assert_eq!(snapshot.phase_progress_frames, 1);
+    assert!((snapshot.gain - 1.0 / 240.0).abs() < 1e-7);
+
+    render(&mut instrument, &[], 239);
+    let snapshot = instrument.voice_snapshot().expect("voice sustained");
+    assert_eq!(snapshot.phase, GatePhase::Sustain);
+    assert_eq!(snapshot.phase_progress_frames, 240);
+    assert_eq!(snapshot.gain, 1.0);
+
+    render(
+        &mut instrument,
+        &[timed(0, GranularEvent::NoteOff { occurrence_id: 1 })],
+        1,
+    );
+    let snapshot = instrument.voice_snapshot().expect("voice releasing");
+    assert_eq!(snapshot.phase, GatePhase::Release);
+    assert_eq!(snapshot.phase_progress_frames, 1);
+    assert!((snapshot.gain - 3839.0 / 3840.0).abs() < 1e-7);
+
+    render(&mut instrument, &[], 3838);
+    let snapshot = instrument.voice_snapshot().expect("voice still bounded");
+    assert_eq!(snapshot.phase_progress_frames, 3839);
+    assert!(snapshot.gain > 0.0);
+    render(&mut instrument, &[], 1);
+    assert_eq!(instrument.voice_snapshot(), None);
+    assert_eq!(instrument.active_occurrence(), None);
+
+    let mut replacement = make_instrument();
+    render(&mut replacement, &[timed(0, note_on(1, 60.0, 1.0))], 240);
+    render(
+        &mut replacement,
+        &[timed(0, GranularEvent::NoteOff { occurrence_id: 1 })],
+        1920,
+    );
+    let halfway = replacement.voice_snapshot().expect("halfway release");
+    assert_eq!(halfway.phase_progress_frames, 1920);
+    assert!((halfway.gain - 0.5).abs() < 1e-6);
+    render(&mut replacement, &[timed(0, note_on(2, 64.0, 1.0))], 1);
+    let replaced = replacement.voice_snapshot().expect("replacement");
+    assert_eq!(replaced.occurrence_id, 2);
+    assert_eq!(replaced.phase, GatePhase::Attack);
+    assert_eq!(replaced.phase_progress_frames, 121);
+    assert!(replaced.gain > 0.5);
+}
+
+#[test]
+fn combined_pitch_boundaries_are_inclusive_and_outside_is_rejected() {
+    fn accepted(base: f32, root: f32, pitch: f32) -> bool {
+        let mut instrument = make_instrument();
+        assert!(instrument.set_control(3, base));
+        assert!(instrument.set_control(ROOT_KEY_CONTROL, root));
+        let mut left = vec![0.0; 16];
+        let mut right = vec![0.0; 16];
+        instrument
+            .process_planar(&[timed(0, note_on(1, pitch, 1.0))], [&mut left, &mut right])
+            .is_ok()
+    }
+
+    for (base, root, pitch, expected) in [
+        (0.0, 60.0, 36.0, true),
+        (0.0, 60.0, 84.0, true),
+        (0.0, 60.0, 35.0, false),
+        (0.0, 60.0, 85.0, false),
+        (10.0, 60.0, 26.0, true),
+        (10.0, 60.0, 74.0, true),
+        (10.0, 60.0, 25.0, false),
+        (10.0, 60.0, 95.0, false),
+        (-10.0, 72.0, 58.0, true),
+        (-10.0, 72.0, 106.0, true),
+        (-10.0, 72.0, 57.0, false),
+        (-10.0, 72.0, 107.0, false),
+    ] {
+        assert_eq!(
+            accepted(base, root, pitch),
+            expected,
+            "base={base} root={root} pitch={pitch}"
+        );
+    }
+}

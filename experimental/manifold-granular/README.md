@@ -35,8 +35,10 @@ application.
   finite `0..=1` and scales the adapter gate output because upstream has no
   velocity input.
 - `NoteOff { occurrence_id }` must name the current occurrence and starts the
-  fixed 80 ms adapter release. The grain gate is separate from the upstream
-  grain window; attack is fixed at 5 ms.
+  fixed nominal 80 ms adapter release, rounded to an exact integer frame count.
+  The grain gate is separate from the upstream grain window; attack is fixed at
+  a nominal 5 ms, also rounded to exact frames. `voice_snapshot` exposes the
+  occurrence, pitch, velocity, linear gain, phase and integer phase progress.
 - `ControlChange { control_id, value }` validates finite in-range values.
   Discrete controls are rounded like upstream.
 - `Panic` disables the upstream grain engine immediately and produces exact
@@ -76,11 +78,14 @@ cargo test --locked --lib -- --test-threads=1
 cargo test --locked --test rt_alloc -- --test-threads=1 --nocapture
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --locked --release --example chromatic_probe -- 48000 8192
+cargo run --locked --release --example lifecycle_probe
 ```
 
 `chromatic_probe` renders MIDI 36–84 as separate fresh one-voice instances and
 prints first-nonzero sample, peak/RMS and channel-major f32LE BLAKE3 hashes.
-It is a bounded API/render probe, not musical acceptance.
+`lifecycle_probe` measures exact integer attack/replacement/release gate
+boundaries through `voice_snapshot`. They are bounded API/render probes, not
+musical acceptance.
 
 ## Known upstream limitations at the exact pin
 
