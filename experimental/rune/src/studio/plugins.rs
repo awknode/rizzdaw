@@ -417,7 +417,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     }
     let width = (w - (x + 12.) * u).max(1.);
     let height = (h - 250. * u).max(1.);
-    panel.child(parameter_rows(s, p, width, height, plugin_name, enabled).absolute(x * u, 250. * u))
+    panel.child(
+        parameter_rows(
+            s,
+            p,
+            width,
+            height,
+            plugin_name,
+            enabled,
+            inspector::snapshot(s),
+        )
+        .absolute(x * u, 250. * u),
+    )
 }
 
 /// Mount the same host-backed controls below the Devices strip, including
@@ -455,7 +466,9 @@ pub(super) fn device_panel(
         "Active"
     };
     let name = format!("{plugin_name}   /   {kind}   ·   {state}");
-    let width = (w - 24.).max(1.);
+    // Give back the side gutters before dropping the 310px Devices controls.
+    let inset = ((w - 310.) * 0.5).clamp(0., 12.);
+    let width = (w - 2. * inset).max(1.);
     let mut panel = el()
         .key(format!("fx-external-{instance}"))
         .size(w, h)
@@ -466,7 +479,7 @@ pub(super) fn device_panel(
                 .w(width)
                 .truncate()
                 .help_when_truncated(name)
-                .absolute(12., 8.),
+                .absolute(inset, 8.),
         );
     let hint = if !live {
         Some("Offline · saved state retained. Activate in Plugins after scanning a trusted folder.")
@@ -481,7 +494,7 @@ pub(super) fn device_panel(
     if h >= 100.
         && let Some(key) = device_key::view(s, slot, locked, width)
     {
-        panel = panel.child(key.absolute(12., top));
+        panel = panel.child(key.absolute(inset, top));
         top += 34.;
     }
     if let Some(message) = hint {
@@ -490,7 +503,7 @@ pub(super) fn device_panel(
                 .w(width)
                 .truncate()
                 .help(message)
-                .absolute(12., top),
+                .absolute(inset, top),
         );
     } else {
         panel = panel.child(
@@ -501,14 +514,23 @@ pub(super) fn device_panel(
                 h - top - 2.,
                 plugin_name,
                 !locked && slot.enabled(),
+                inspector::snapshot(s),
             )
-            .absolute(12., top),
+            .absolute(inset, top),
         );
     }
     panel
 }
 
-fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, enabled: bool) -> El {
+fn parameter_rows(
+    s: &Studio,
+    p: &Palette,
+    w: f32,
+    h: f32,
+    plugin_name: &str,
+    enabled: bool,
+    snapshot: Result<inspector::Snapshot<'_>, &str>,
+) -> El {
     let u = p.scale;
     let width = w / u;
     let mut panel = el().size(w, h).clip_rounded(1.);
@@ -519,7 +541,7 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                 .truncate(),
         );
     }
-    match inspector::snapshot(s) {
+    match snapshot {
         Err(message) => {
             return panel.child(
                 p.label(short(message, 54), 13., 500., p.dim)
@@ -530,16 +552,35 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
         }
         Ok(snapshot) => {
             let params = snapshot.rows;
-            let count = ((h / u - 40.) / 35.).floor().max(1.) as usize;
             let first = s.plugins.param.min(params.len().saturating_sub(1));
             let len = params.len();
             if len == 0 {
                 return panel.child(p.label("No visible plugin parameters", 13., 550., p.dim));
             }
-            let show_points =
-                enabled && width >= 445. && s.page != crate::Page::Plugins && !s.playing;
-            let name_w = (width - if show_points { 206. } else { 96. }) * 0.58;
+            let mode = snapshot.point_mode(s);
+            let show_points = enabled && matches!(mode, inspector::PointMode::Ready);
+            // Use one page stride even for mixed writable/read-only banks.
+            // A short rack (including the space left by a key strip) can
+            // still fit one inline editor by truncating the name and value.
+            let stacked = show_points && width < 445. && h >= 104. * u;
+            let stride = if stacked { 68. } else { 35. };
+            let count = ((h / u - 40.) / stride).floor().max(1.) as usize;
+            let name_w = (width - if show_points && !stacked { 206. } else { 96. }) * 0.58;
             let value_x = name_w + 10.;
+            let header_w = (width - 170.) * u;
+            let mut count_y = 8.;
+            if let inspector::PointMode::Blocked(status, help) = mode {
+                count_y = 0.;
+                panel = panel.child(
+                    p.label(status, 12., 550., p.dim)
+                        .key("param-point-status")
+                        .w(header_w)
+                        .truncate()
+                        .label(help)
+                        .help(help)
+                        .absolute(0., 17. * u),
+                );
+            }
             panel = panel
                 .child(
                     p.label(
@@ -548,7 +589,9 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                         650.,
                         p.dim,
                     )
-                    .absolute(0., 8. * u),
+                    .w(header_w)
+                    .truncate()
+                    .absolute(0., count_y * u),
                 )
                 .child(
                     p.control(
@@ -577,7 +620,7 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                     .absolute((width - 72.) * u, 0.),
                 );
             for (i, param) in params.iter().skip(first).take(count).enumerate() {
-                let y = (46. + 35. * i as f32) * u;
+                let y = (46. + stride * i as f32) * u;
                 let value = param
                     .value_text
                     .clone()
@@ -585,8 +628,24 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                     .unwrap_or_else(|| "—".into());
                 let mut end = width;
                 if show_points && let Some(buttons) = snapshot.point_controls(s, param, p, u) {
-                    end -= 110.;
-                    panel = panel.child(buttons.absolute(end * u, y - 6. * u));
+                    let x = (width - 110.) * u;
+                    if stacked {
+                        panel = panel.child(
+                            p.label(
+                                format!("Automation · tick {}", s.position.max(0)),
+                                12.,
+                                500.,
+                                p.dim,
+                            )
+                            .w(x - 6. * u)
+                            .truncate()
+                            .absolute(0., y + 33. * u),
+                        );
+                    } else {
+                        end -= 110.;
+                    }
+                    let button_y = y + if stacked { 27. } else { -6. } * u;
+                    panel = panel.child(buttons.absolute(x, button_y));
                 }
                 panel = panel.child(
                     p.label(&param.info.name, 13., 550., p.dim)

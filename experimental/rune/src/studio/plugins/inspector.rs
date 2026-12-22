@@ -19,6 +19,7 @@ pub(super) struct Target {
     device: DeviceId,
     instance: PluginInstanceId,
     enabled: bool,
+    frozen: bool,
     library: bool,
 }
 
@@ -38,6 +39,7 @@ fn selected(s: &Studio) -> Option<Target> {
             device: slot.id(),
             instance: *instance,
             enabled: slot.enabled() && !locked,
+            frozen: locked,
             library: false,
         });
     }
@@ -70,6 +72,7 @@ fn selected(s: &Studio) -> Option<Target> {
         device: slot.id(),
         instance: *instance,
         enabled: slot.enabled(),
+        frozen: false,
         library: true,
     })
 }
@@ -80,6 +83,7 @@ pub(super) struct Inspector {
     generation: u64,
     next: Option<Instant>,
     rows: Vec<GenericParam>,
+    track_locked: bool,
     automation: Vec<u32>,
     bank: Option<Lanes>,
     error: Option<String>,
@@ -91,6 +95,7 @@ impl Inspector {
         self.generation = self.generation.wrapping_add(1);
         self.next = None;
         self.rows.clear();
+        self.track_locked = false;
         self.automation.clear();
         self.bank = None;
         self.error = None;
@@ -208,9 +213,13 @@ pub(super) fn poll(s: &mut Studio) -> bool {
             ..
         }) = target
         {
-            if !ctl.track_locked(track)? {
-                eligible = Some(ctl.plugin_automation_ids(instance, &rows));
-            }
+            let locked = ctl.track_locked(track)?;
+            let ids = if locked {
+                Vec::new()
+            } else {
+                ctl.plugin_automation_ids(instance, &rows)
+            };
+            eligible = Some((locked, ids));
         }
         Ok(rows)
     });
@@ -228,9 +237,10 @@ pub(super) fn poll(s: &mut Studio) -> bool {
                 .unwrap_or(0);
         }
     }
-    if let Some(ids) = eligible
-        && (changed || ids != inspector.automation)
+    if let Some((locked, ids)) = eligible
+        && (changed || locked != inspector.track_locked || ids != inspector.automation)
     {
+        inspector.track_locked = locked;
         if let Some(address) = target
             && let DeviceTarget::Track(track) = address.owner
         {
@@ -250,6 +260,12 @@ pub(super) struct Snapshot<'a> {
     pub rows: &'a [GenericParam],
     pub generation: u64,
     pub target: Target,
+}
+
+pub(super) enum PointMode {
+    Hidden,
+    Blocked(&'static str, &'static str),
+    Ready,
 }
 
 pub(super) fn snapshot(s: &Studio) -> Result<Snapshot<'_>, &str> {
@@ -277,6 +293,44 @@ pub(super) struct Gesture {
 }
 
 impl Snapshot<'_> {
+    /// Short status for the paging header and a full explanation for help.
+    /// Only track inserts in Devices have a point editor.
+    pub fn point_mode(&self, s: &Studio) -> PointMode {
+        let state = &s.plugins.inspector;
+        if self.target.library || !matches!(self.target.owner, DeviceTarget::Track(_)) {
+            return PointMode::Hidden;
+        }
+        let (status, help) = if self.target.frozen {
+            (
+                "Points · frozen",
+                "Unfreeze the track to edit automation points",
+            )
+        } else if !self.target.enabled {
+            (
+                "Points · bypassed",
+                "Enable the bypassed effect to edit automation points",
+            )
+        } else if state.track_locked {
+            (
+                "Points · locked",
+                "Unlock the track to edit automation points",
+            )
+        } else if s.playing {
+            (
+                "Stop to edit points",
+                "Stop playback to edit automation points at the playhead",
+            )
+        } else if state.bank.is_none() || state.automation.is_empty() {
+            (
+                "Points unavailable",
+                "No editable automation lanes for this insert",
+            )
+        } else {
+            return PointMode::Ready;
+        };
+        PointMode::Blocked(status, help)
+    }
+
     pub fn page(&self, first: usize, delta: i32) -> impl Fn(&mut Studio) + use<> {
         let generation = self.generation;
         let target = self.target;
@@ -408,6 +462,8 @@ impl Gesture {
         if selected(s) != Some(self.target)
             || !self.current(inspector)
             || s.playing
+            || s.song.ctl.plugin_changes_pending()
+            || inspector.track_locked
             || s.position.max(0) != tick
             || !inspector.automation.contains(&self.before.info.id)
             || inspector.bank.is_none()
@@ -478,6 +534,7 @@ mod tests {
             device: DeviceId::new(),
             instance: PluginInstanceId::new(),
             enabled: true,
+            frozen: false,
             library: true,
         }
     }
@@ -533,14 +590,10 @@ mod tests {
         assert!(point_bank(&right, other).is_none());
     }
 
-    #[test]
-    fn focus_survives_readback_but_old_press_cannot_write_after_value_change() {
-        let address = target();
-        let mut inspector = Inspector::default();
-        let now = Instant::now();
-        let mut row = GenericParam {
+    fn gain(id: u32) -> GenericParam {
+        GenericParam {
             info: rizz_core::plugin_api::PluginParamInfo {
-                id: 42,
+                id,
                 name: "Gain".into(),
                 module: String::new(),
                 min: -1.,
@@ -553,7 +606,146 @@ mod tests {
             value: Some(0.),
             normalized: Some(0.5),
             value_text: Some("0.000".into()),
+        }
+    }
+
+    #[test]
+    fn mounted_point_actions_fit_beside_or_below_the_value_and_explain_blocks() -> anyhow::Result<()>
+    {
+        use rune::{Env, Runtime};
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        // Mount the production row renderer with a synthetic polled bank. No
+        // live instance: selection and write permission are never fabricated.
+        let mount = |size| -> anyhow::Result<Runtime<Studio>> {
+            let mut s = Studio::new(crate::score::Score::load(&path, true)?);
+            s.position = 120;
+            s.playing = false;
+            let address = Target {
+                owner: DeviceTarget::Track(s.song.doc().tracks()[0].id()),
+                library: false,
+                ..target()
+            };
+            let state = &mut s.plugins.inspector;
+            state.refresh(Some(address), Instant::now(), |_| {
+                Ok(vec![gain(42), gain(43)])
+            });
+            state.automation = vec![42, 43];
+            state.bank = Some(Lanes::default());
+            let mut rt = Runtime::new(
+                s,
+                |s: &Studio, cx: &mut rune::Cx<Studio>| {
+                    let (w, h) = cx.window_size();
+                    let p = super::super::Palette::new(s.style, w, h, 1.);
+                    let state = &s.plugins.inspector;
+                    let target = state.target.unwrap();
+                    let snapshot = Snapshot {
+                        rows: &state.rows,
+                        target,
+                        generation: state.generation,
+                    };
+                    super::super::parameter_rows(
+                        s,
+                        &p,
+                        w,
+                        h,
+                        "Effect",
+                        target.enabled,
+                        Ok(snapshot),
+                    )
+                },
+                size,
+                Env::new(true, 1.),
+            );
+            rt.frame(0.016);
+            Ok(rt)
         };
+        for (w, h, stacked) in [
+            (310., 104., true),
+            (444., 104., true),
+            (445., 104., false),
+            (310., 73., false),
+        ] {
+            let rt = mount((w, h))?;
+            let nodes = rt.elements();
+            let by_suffix = |suffix: &str| {
+                nodes
+                    .iter()
+                    .find(|n| n.key.as_deref().is_some_and(|key| key.ends_with(suffix)))
+                    .unwrap()
+            };
+            let write = by_suffix("-write");
+            assert!(write.focusable && !write.disabled);
+            assert!(by_suffix("param-prev").disabled);
+            assert!(!by_suffix("param-next").disabled);
+            let [x, y, width, height] = write.rect;
+            let [plus_x, plus_y, plus_w, plus_h] = by_suffix("-1").rect;
+            assert!(x >= 0. && y >= 0. && x + width <= w && y + height <= h);
+            if stacked {
+                assert!(plus_y + plus_h <= y);
+            } else {
+                assert!(plus_x + plus_w <= x);
+            }
+        }
+        let mut rt = mount((310., 104.))?;
+        rt.update(|s, _| {
+            let state = &mut s.plugins.inspector;
+            state
+                .bank
+                .as_mut()
+                .unwrap()
+                .lanes
+                .push(rizz_engine::automation::Lane {
+                    device: state.target.unwrap().device,
+                    parameter: Parameter::Plugin {
+                        plugin_id: "org.example.gain".into(),
+                        id: 42,
+                    },
+                    points: vec![Point {
+                        tick: 120,
+                        value: 0.7,
+                        shape: Shape::Step,
+                    }],
+                });
+        });
+        rt.frame(0.016);
+        for action in ["Replace Gain", "Remove Gain"] {
+            assert!(rt.elements().iter().any(|n| n.focusable
+                && !n.disabled
+                && n.label.as_deref().is_some_and(|l| l.starts_with(action))));
+        }
+        for reason in ["Stop playback", "Unlock", "Enable", "Unfreeze"] {
+            rt.update(|s, _| {
+                s.playing = reason == "Stop playback";
+                let state = &mut s.plugins.inspector;
+                state.track_locked = reason == "Unlock";
+                let target = state.target.as_mut().unwrap();
+                target.frozen = reason == "Unfreeze";
+                target.enabled = !target.frozen && reason != "Enable";
+            });
+            rt.frame(0.016);
+            let nodes = rt.elements();
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| n.key.as_deref() == Some("param-point-status")
+                        && n.label.as_deref().is_some_and(|l| l.starts_with(reason)))
+            );
+            assert!(!nodes.iter().any(|n| {
+                n.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("param-lane-"))
+            }));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn focus_survives_readback_but_old_press_cannot_write_after_value_change() {
+        let address = target();
+        let mut inspector = Inspector::default();
+        let now = Instant::now();
+        let mut row = gain(42);
         inspector.refresh(Some(address), now, |_| Ok(vec![row.clone()]));
         let press = |state: &Inspector| Gesture {
             target: address,
