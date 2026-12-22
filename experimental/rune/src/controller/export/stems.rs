@@ -306,6 +306,147 @@ mod tests {
     use rizz_core::TrackId;
     use rizz_media::decode_file;
 
+    const STEM: &str = "01 - Audio 1.wav";
+    const TRIM: WavRange = WavRange::Ticks(3840, 4080);
+
+    fn trim_session(folder: &Folder) -> Result<DocumentController> {
+        let path = DocumentController::create(&folder.0.join("Trim.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        ctl.set_tempo(120.)?;
+        assert_eq!(ctl.render_rate(), 48_000);
+        let id = ctl.project().tracks()[0].id();
+        // The pattern synth bounds the release to the first clip. Keep the
+        // second bar empty so the trim is inside the song, on the same track.
+        ctl.append_midi(id)?;
+        let clip = ctl.project().track(id).unwrap().clips()[0].clone();
+        ctl.insert_note(&clip, 3600, 60, 240, 100)?;
+        ctl.append_midi(id)?;
+        Ok(ctl)
+    }
+
+    #[test]
+    fn silent_stems_exclude_pre_roll_even_in_the_first_delivered_block() -> Result<()> {
+        let folder = Folder::new()?;
+        let ctl = trim_session(&folder)?;
+        let deliver = |range| -> Result<_> {
+            let progress = ExportProgress::default();
+            let set = ctl
+                .export_delivery_tracked_to(&folder.0, range, WavDepth::Float32, progress.clone())?
+                .join()
+                .expect("delivery worker")?;
+            Ok((set, progress))
+        };
+        let (full, audible) = deliver(WavRange::Ticks(3600, 4080))?;
+        assert!(audible.completed_silent_stems().unwrap().is_empty());
+        assert!(audible.completed_master().unwrap().peak > 1e-4);
+        let (trim, silent) = deliver(TRIM)?;
+        assert_eq!(silent.completed_silent_stems().unwrap(), &[STEM]);
+        assert_eq!(
+            silent.completed_master(),
+            Some(rizz_engine::MasterLevels::default())
+        );
+        for name in [STEM, "Master.wav"] {
+            let original = decode_file(&full.join(name))?.buffer;
+            let delivered = decode_file(&trim.join(name))?.buffer;
+            assert_eq!((original.frames(), delivered.frames()), (12_000, 6_000));
+            for ch in 0..2 {
+                // Frame 96,000 is halfway through a 512-frame engine block.
+                // Prove that the discarded half actually contained signal.
+                let samples = original.channel(ch);
+                assert!(
+                    samples[5_744..6_000].iter().any(|x| x.abs() > 1e-5),
+                    "{name} ch {ch}"
+                );
+                assert!(samples[6_000..].iter().all(|&x| x == 0.));
+                assert!(delivered.channel(ch).iter().all(|&x| x == 0.));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn silent_stems_ignore_pcm16_dither_and_never_list_the_master() -> Result<()> {
+        let folder = Folder::new()?;
+        let ctl = trim_session(&folder)?;
+        let progress = ExportProgress::default();
+        let set = ctl
+            .export_delivery_tracked_to(&folder.0, TRIM, WavDepth::Pcm16, progress.clone())?
+            .join()
+            .expect("PCM16 delivery worker")?;
+        assert_eq!(progress.completed_silent_stems().unwrap(), &[STEM]);
+        assert_eq!(
+            progress.completed_master(),
+            Some(rizz_engine::MasterLevels::default())
+        );
+        for name in [STEM, "Master.wav"] {
+            let pcm = decode_file(&set.join(name))?.buffer;
+            assert_eq!((pcm.frames(), pcm.num_channels()), (6_000, 2));
+            for ch in 0..2 {
+                let samples = pcm.channel(ch);
+                assert!(
+                    samples.iter().any(|&x| x != 0.),
+                    "missing dither: {name} ch {ch}"
+                );
+                assert!(samples.iter().all(|x| x.abs() <= 1. / 32_768.));
+            }
+        }
+        let mix = ExportProgress::default();
+        ctl.export_wav_tracked_to(
+            &folder.0.join("Mix.wav"),
+            TRIM,
+            WavDepth::Pcm16,
+            mix.clone(),
+        )?
+        .join()
+        .expect("master worker")?;
+        assert_eq!(mix.completed_master(), progress.completed_master());
+        assert!(mix.completed_silent_stems().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn silent_stems_stay_private_on_cancel_or_failure_after_flush() -> Result<()> {
+        let folder = Folder::new()?;
+        let ctl = trim_session(&folder)?;
+        let parent = folder.0.join("Output");
+        fs::create_dir(&parent)?;
+        let snapshot = ctl.wav_snapshot();
+        let id = snapshot.doc.tracks()[0].id();
+        let depth = WavDepth::Float32;
+        for cancel in [true, false] {
+            let progress = ExportProgress::default();
+            let observer = progress.clone();
+            let result = publish_set(&parent, &progress, |stage| {
+                snapshot.write_set(
+                    stage,
+                    snapshot.frames(TRIM, depth)?,
+                    depth,
+                    vec![(Some(id), STEM.into()), (None, "Master.wav".into())],
+                    &progress,
+                )?;
+                assert!(stage.join(STEM).is_file() && stage.join("Master.wav").is_file());
+                assert!(observer.completed_silent_stems().is_none());
+                assert!(observer.completed_master().is_none());
+                if cancel {
+                    assert!(observer.cancel());
+                } else {
+                    anyhow::bail!("simulated error after audio sync");
+                }
+                Ok(())
+            });
+            let error = result.unwrap_err();
+            assert_eq!(observer.cancelled(), cancel);
+            if !cancel {
+                assert_eq!(error.to_string(), "simulated error after audio sync");
+            }
+            assert!(observer.completed_silent_stems().is_none());
+            assert!(observer.completed_master().is_none());
+            assert!(observer.completed_phases().is_none());
+            assert_eq!(fs::read_dir(&parent)?.count(), 0);
+        }
+        Ok(())
+    }
+
     // At 120 BPM and 48 kHz, trim 6,000 frames of pre-roll. The C4 gate
     // occupies frames 6,000..30,000 of the delivered second, away from the
     // transport start ramp. No master processing or other audible sources.
@@ -411,19 +552,24 @@ mod tests {
     fn gold_finch_live_c4_stem_respects_mute_and_unrelated_solo() -> Result<()> {
         let folder = Folder::new()?;
         let (mut ctl, id, other) = gold_finch(&folder)?;
-        let render = |ctl: &DocumentController| {
-            ctl.export_stems_async_to(&folder.0, RANGE, WavDepth::Float32)?
+        let render = |ctl: &DocumentController, expected: &[&str]| -> Result<PathBuf> {
+            let progress = ExportProgress::default();
+            let set = ctl
+                .export_stems_tracked_to(&folder.0, RANGE, WavDepth::Float32, progress.clone())?
                 .join()
-                .expect("stems worker")
+                .expect("stems worker")?;
+            assert_eq!(progress.completed_silent_stems().unwrap(), expected);
+            assert!(progress.completed_master().is_none());
+            Ok(set)
         };
         ctl.set_mute(id, true)?;
-        let muted = render(&ctl)?;
+        let muted = render(&ctl, &["02 - Ballast.wav", "03 - Gold Finch.wav"])?;
         ctl.set_mute(id, false)?;
         ctl.set_mute(other, false)?;
         ctl.set_solo(other, true)?;
-        let solo = render(&ctl)?;
+        let solo = render(&ctl, &["03 - Gold Finch.wav"])?;
         ctl.set_solo(other, false)?;
-        let both = render(&ctl)?;
+        let both = render(&ctl, &[])?;
         for set in [&muted, &solo] {
             let track = decode_file(&set.join("03 - Gold Finch.wav"))?.buffer;
             assert_eq!(track.frames(), 48_000);
