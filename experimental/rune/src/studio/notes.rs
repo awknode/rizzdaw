@@ -21,6 +21,8 @@ mod expression;
 #[cfg(test)]
 #[path = "notes/group_journey.rs"]
 mod group_journey;
+#[path = "notes/harmony.rs"]
+mod harmony;
 #[path = "notes/length.rs"]
 mod length;
 #[path = "notes/navigation.rs"]
@@ -2320,8 +2322,37 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     } else {
         snap_x
     };
-    let clip_nav = !rizz_engine::freeze::is_frozen(track)
-        && current(s).is_some_and(|clip| Controller::midi_grid(clip).is_ok());
+    let cramped = h < 230. * u;
+    let narrow = w < 1050. * u;
+    let key_controls = w >= 1280. * u;
+    let octave_controls = w >= 1420. * u;
+    let selection_x = if narrow {
+        16.
+    } else if octave_controls {
+        1012.
+    } else if key_controls && s.notes.stamp != Stamp::Single {
+        916.
+    } else {
+        768.
+    } * u;
+    let summary_w = (w - 314. * u - selection_x).max(0.);
+    let roll = current(s)
+        .filter(|_| !rizz_engine::freeze::is_frozen(track))
+        .map(|clip| (clip, Controller::midi_grid(clip)));
+    let clip_nav = matches!(&roll, Some((_, Ok(_))));
+    let (group, harmony) = match &roll {
+        Some((clip, Ok(grid)))
+            if cfg!(feature = "workspace-experimental") && s.notes.batch.multiple() =>
+        {
+            let group = batch::indices(s, clip);
+            let reading = harmony::read(&grid.notes, &group);
+            (group, reading)
+        }
+        _ => (Vec::new(), None),
+    };
+    // The step strip leaves almost no selection space at intermediate
+    // widths. Use the passive title there; paste and typed previews win.
+    let use_title = (cramped || summary_w < 160. * u) && shape && preview.is_none();
     let title_start = if clip_nav { 88. } else { 16. } * u;
     let headline = if let Some(text) = preview {
         p.label(text.clone(), 12., 650., p.accent)
@@ -2329,6 +2360,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .label(format!(
                 "{text}. Shift Left or Right to review destinations. {title}"
             ))
+    } else if use_title && let Some(reading) = &harmony {
+        let detail = format!("{title}. {}", reading.detail);
+        p.label(&reading.face, 12., 650., p.accent)
+            .key("notes-harmony")
+            .label(detail.clone())
+            .help(detail)
     } else {
         p.label(title, 14., 650., p.accent)
     };
@@ -2363,8 +2400,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // panel bounds, so nothing escapes the panel and the rows keep a
     // positive, usable height at any size.
     let compact = h < 340. * u;
-    let cramped = h < 230. * u;
-    let narrow = w < 1050. * u;
     let pitch_x = if slim {
         480.
     } else if narrow {
@@ -2382,8 +2417,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         slim,
         pitch_controls: (!cramped && w >= pitch_x + 124. * u).then_some(pitch_x),
         // The combined pitch controls finish at 1168 logical points.
-        key_controls: w >= 1280. * u,
-        octave_controls: w >= 1420. * u,
+        key_controls,
+        octave_controls,
         rows: if cramped {
             12
         } else if compact {
@@ -2488,7 +2523,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(w - (152. - i as f32 * 35.) * u, 10. * u),
         );
     }
-    let Some(clip) = current(s) else {
+    let Some((clip, recipe)) = roll else {
         return panel.child(toolbar).child(
             p.label(
                 "Choose a length in bars, then press + MIDI at end",
@@ -2499,7 +2534,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(16. * u, 64. * u),
         );
     };
-    let grid = match Controller::midi_grid(clip) {
+    let grid = match recipe {
         Ok(grid) => grid,
         Err(e) => {
             return panel.child(toolbar).child(
@@ -2610,7 +2645,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     if let Some(primary) = selected {
         if shape {
             let revision = s.song.ctl.document_revision();
-            let group = batch::indices(s, clip);
             for (j, (key, mode)) in SHAPES.into_iter().enumerate() {
                 let source = clip.clone();
                 let expected = group.clone();
@@ -3044,7 +3078,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .role("grid")
         .label(format!(
             concat!(
-                "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+Left or Right moves the loop one pass earlier or later. Ctrl+Shift+W previews a copy one stored loop earlier in this clip, Ctrl+Shift+D one loop later. Enter applies, Escape cancels. Ctrl+Shift+P compares with the stored loop. Ctrl+Shift+Home reveals its first missed edge without seeking. Ctrl+Shift+End extends the loop to cover the selection without toggling playback. Ctrl+Shift+Page Up selects attacks in the loop, Page Down with the same modifiers includes held notes. ",
+                "Piano roll for {}. {}Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+Left or Right moves the loop one pass earlier or later. Ctrl+Shift+W previews a copy one stored loop earlier in this clip, Ctrl+Shift+D one loop later. Enter applies, Escape cancels. Ctrl+Shift+P compares with the stored loop. Ctrl+Shift+Home reveals its first missed edge without seeking. Ctrl+Shift+End extends the loop to cover the selection without toggling playback. Ctrl+Shift+Page Up selects attacks in the loop, Page Down with the same modifiers includes held notes. ",
                 "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. Q picks up its written duration as an exact advance and gate. N rests one step. B or C finds the previous or next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
@@ -3054,6 +3088,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 "Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection."
             ),
             clip.name(),
+            harmony.as_ref().map_or_else(String::new, |r| format!("{} ", r.detail)),
             if cfg!(feature = "workspace-experimental") { "V scales selected velocities by percent. M draws a velocity ramp by source tick. " } else { "" }
         ))
         .row_count(rows as usize)
@@ -4185,16 +4220,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     {
         let end = grid.bars * BAR;
         let enabled = |key: &str| items.iter().any(|(name, on)| name == key && *on);
-        let summary_x = if tiers.narrow {
-            16.
-        } else if tiers.octave_controls {
-            1012.
-        } else if tiers.key_controls && s.notes.stamp != Stamp::Single {
-            916.
-        } else {
-            768.
-        } * u;
-        let summary_w = (w - 314. * u - summary_x).max(0.);
         let (release, detail) = release_readout(s, clip, n);
         let release_w = w - 1174. * u;
         if release_w >= 102. * u && !repeating {
@@ -4208,7 +4233,20 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .absolute(760. * u, y + 6. * u),
             );
         }
-        panel = panel.child(
+        let summary = if !use_title
+            && preview_caption.is_none()
+            && let Some(reading) = &harmony
+        {
+            p.label(
+                format!("{} · {} selected", reading.face, group.len()),
+                13.,
+                650.,
+                p.accent,
+            )
+            .key("notes-harmony")
+            .label(reading.detail.clone())
+            .help(format!("{} {detail}", reading.detail))
+        } else {
             p.label(
                 if let Some((short, full)) = &preview_caption {
                     if summary_w < 240. * u {
@@ -4241,9 +4279,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 p.accent,
             )
             .help(preview_caption.map_or(detail, |(_, full)| full))
-            .size(summary_w, 18. * u)
-            .truncate()
-            .absolute(summary_x, y - 30. * u),
+        };
+        panel = panel.child(
+            summary
+                .size(summary_w, 18. * u)
+                .truncate()
+                .absolute(selection_x, y - 30. * u),
         );
         let step = if s.notes.fine { 1 } else { grid.step };
         if !tiers.narrow {

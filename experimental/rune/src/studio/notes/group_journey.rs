@@ -346,6 +346,55 @@ fn velocity_entry_refuses_a_new_revision_even_with_original_clip_and_selection()
     Ok(())
 }
 
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn harmony_follows_selection_in_both_summary_slots_without_a_write() -> anyhow::Result<()> {
+    for (width, height) in [(760., 260.), (1100., 620.)] {
+        let mut rt = super::tests::studio_runtime_sized(width, height)?;
+        let source = current(&rt.state).unwrap().clone();
+        // Add a G and a high C to the fixture's E4. The inversion must
+        // include the offscreen C even when it isn't the primary attack.
+        rt.state
+            .song
+            .ctl
+            .insert_notes(&source, 240, &[67, 96], 240, 80)?;
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.frame(0.);
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.update(|s, tx| {
+            batch::gather(s);
+            tx.instant();
+        });
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let live = |id: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(id))
+                .unwrap()
+        };
+        let label = live("notes-harmony");
+        assert!(label.text.as_deref().unwrap().starts_with("C/E"));
+        assert!(!label.focusable);
+        assert!(label.rect[0] >= 0. && label.rect[0] + label.rect[2] <= width);
+        let grid = live("notes-grid");
+        let detail = grid.label.as_deref().unwrap();
+        assert!(detail.contains("C major triad (C/E)") && detail.contains("Bass E4"));
+        assert!(
+            label.rect[1] + label.rect[3] <= grid.rect[1]
+                || label.rect[1] >= grid.rect[1] + grid.rect[3]
+        );
+        rt.click(&cell_key(&rt.state, 66, 720));
+        rt.settle_all();
+        assert!(rt.find("notes-harmony").is_none());
+        assert_eq!(batch::indices(&rt.state, current(&rt.state).unwrap()), [1]);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    }
+    Ok(())
+}
+
 #[test]
 fn notes_gather_keeps_primary_and_doubles_through_group_velocity_and_undo() -> anyhow::Result<()> {
     let mut rt = studio_runtime()?;
