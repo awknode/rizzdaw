@@ -12122,3 +12122,206 @@ fn uiw336_stale_session_refusal() {
     assert!(rt.state.portability_intents.iter().any(|i| i == "retired-stale:pc"), "stale refused");
     assert!(!rt.state.portabilities[0].copy_only_confirmed, "stale never confirmed");
 }
+// ---- UIW337–348 automation precision ----
+
+use crate::workspace_ui::automation_precision as apr;
+use crate::workspace_ui::automation_strip::PointValueKind as Pvk;
+
+fn apr_key(p: &str) -> String { format!("wui-apr-{}", p) }
+fn apr_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn apr_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw337_signed_and_plain_unit_input() {
+    // signed input parses with units
+    assert_eq!(apr::parse_within_bounds(Pvk::Hz, "+1.2 kHz", 20.0, 20000.0).unwrap(), 1200.0, "signed+unit parse scaled exact");
+    assert_eq!(apr::parse_within_bounds(Pvk::Db, "-3.5 dB", -60.0, 12.0).unwrap(), -3.5, "signed db exact");
+    // plain values with units
+    assert_eq!(apr::parse_within_bounds(Pvk::Percent, "80%", -100.0, 100.0).unwrap(), 80.0, "plain percent");
+    assert_eq!(apr::parse_within_bounds(Pvk::Plain, "0.5", -1.0, 1.0).unwrap(), 0.5, "plain scalar");
+    // malformed paste refuses
+    assert!(apr::parse_within_bounds(Pvk::Hz, "12 kHz extra", 20.0, 20000.0).is_err(), "malformed refuses");
+    // host flow: fixture pending "+1.2 kHz" submits parsed value
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click(&apr_key("apr-submit"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.precision_intents.iter().any(|i| i.starts_with("submit:apr:")), "submit intent: {:?}", rt.state.precision_intents);
+    assert_eq!(rt.state.precisions[0].current_value, Some(1200.0), "host applied parsed value scaled exact");
+    assert!(rt.state.precisions[0].pending_text.is_none(), "pending cleared on commit");
+}
+
+#[test]
+fn uiw338_exact_bounds_refusal() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let b = apr_text(&rt, &apr_key("apr-bounds"));
+    assert!(b.contains("+20.0 Hz") && b.contains("+20.00 kHz"), "bounds exact unit-bearing: {b}");
+    // out-of-range refused — never clamped
+    assert!(apr::parse_within_bounds(Pvk::Hz, "5 Hz", 20.0, 20000.0).is_err(), "below min refused");
+    assert!(apr::parse_within_bounds(Pvk::Hz, "25 kHz", 20.0, 20000.0).is_err(), "above max refused");
+    assert_eq!(apr::parse_within_bounds(Pvk::Hz, "20 Hz", 20.0, 20000.0).unwrap(), 20.0, "boundary inclusive exact");
+    // host-level: out-of-range write never moves the value
+    rt.update(|s, _| { s.precisions[0].pending_text = Some("5 Hz".into()); });
+    rt.frame(0.016);
+    rt.click(&apr_key("apr-submit"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.precision_intents.iter().any(|i| i == "refused:apr"), "host refused");
+    assert_eq!(rt.state.precisions[0].current_value, Some(2400.0), "refused never clamps");
+}
+
+#[test]
+fn uiw339_reset_named_default() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let label = apr_label(&rt, &apr_key("apr-reset"));
+    assert!(label.contains("reset filter cutoff to default +8.00 kHz"), "reset names target + exact default: {label}");
+    rt.click(&apr_key("apr-reset"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.precision_intents.iter().any(|i| i.starts_with("reset:apr")), "reset intent");
+    assert_eq!(rt.state.precisions[0].current_value, Some(8000.0), "host applied default");
+}
+
+#[test]
+fn uiw340_current_vs_pending_distinct() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(apr_text(&rt, &apr_key("apr-current")).contains("current: +2.40 kHz"), "committed exact");
+    let p = apr_text(&rt, &apr_key("apr-pending"));
+    assert!(p.contains("pending entry: \"+1.2 kHz\" — not yet applied"), "pending distinct: {p}");
+    assert!(!p.contains("current"), "never conflated");
+    // no pending → no pending line at all
+    assert!(rect_of(&rt, &apr_key("apr-f-pending")).is_none(), "absent when no draft");
+}
+
+#[test]
+fn uiw341_missing_target_explanation() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let m = apr_text(&rt, &apr_key("apr-f-missing"));
+    assert!(m.contains("target missing — parameter removed when insert was bypassed"), "exact explanation: {m}");
+    // editing refused — no submit/reset on missing target
+    assert!(rect_of(&rt, &apr_key("apr-f-submit")).is_none(), "no editing on missing target");
+}
+
+#[test]
+fn uiw342_shape_interpolation_truth() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(apr_text(&rt, &apr_key("apr-shape")).contains("curve interpolation (-0.50)"), "curve exact with amount");
+    assert!(apr_text(&rt, &apr_key("apr-f-shape")).contains("stepped — no interpolation"), "stepped says NO interpolation");
+}
+
+#[test]
+fn uiw343_overlapping_selections() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let o = apr_text(&rt, &apr_key("apr-overlap"));
+    assert!(o.contains("overlapping selections — 2 ranges"), "count exact: {o}");
+    assert!(o.contains("never merged"), "non-merge explicit");
+    assert!(apr_text(&rt, &apr_key("apr-sel-0")).contains("ticks 960–2880"), "range 1 exact");
+    assert!(apr_text(&rt, &apr_key("apr-sel-1")).contains("ticks 1920–3840"), "range 2 overlaps visibly");
+}
+
+#[test]
+fn uiw344_recording_unavailable_reason() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let r = apr_text(&rt, &apr_key("apr-recording"));
+    assert!(r.contains("unavailable — track is record-disabled"), "exact reason: {r}");
+    assert!(apr_text(&rt, &apr_key("apr-f-recording")).contains("ACTIVE"), "active distinct");
+}
+
+#[test]
+fn uiw345_frozen_track() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let f = apr_text(&rt, &apr_key("apr-f-frozen"));
+    assert!(f.contains("track frozen — track is frozen to audio"), "exact reason: {f}");
+    assert!(f.contains("read-only until unfrozen"), "actionable");
+    assert!(rect_of(&rt, &apr_key("apr-f-submit")).is_none(), "frozen refuses editing controls");
+}
+
+#[test]
+fn uiw346_stale_host_retirement() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _| { s.precisions[0].stale_host = true; });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(apr_text(&rt, &apr_key("apr-stale")).contains("host state stale"), "stale visible");
+    assert!(rect_of(&rt, &apr_key("apr-submit")).is_none(), "inputs retired");
+    // and stale revision refuses host-side even if somehow dispatched
+    {
+        use crate::workspace_ui::automation_precision::{AutomationPrecisionAction as A, AutomationPrecisionHost};
+        rt.update(|s, _tx| s.automation_precision_intent(A::Reset { key: "apr".into(), param_id: "p".into(), session: 99, revision: 1 }));
+    }
+    assert!(rt.state.precision_intents.iter().any(|i| i == "retired-stale:apr"), "stale session refused");
+    assert_eq!(rt.state.precisions[0].current_value, Some(2400.0), "stale never wrote");
+}
+
+#[test]
+fn uiw347_compact_focus_keyboard_names() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // keyboard activation of submit
+    rt.update(|_s, tx| tx.focus(apr_key("apr-submit"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.precision_intents.iter().any(|i| i.starts_with("submit:apr")), "keyboard Enter submits");
+    // every action button carries a named accessible action
+    let sl = apr_label(&rt, &apr_key("apr-submit"));
+    assert!(sl.contains("apply typed value for filter cutoff"), "named action: {sl}");
+    assert!(sl.contains("signed or plain values with units"), "input contract in name");
+    // compact focus target present at narrow width — fixture mounted at 420px
+    assert!(rect_of(&rt, &apr_key("apr-reset")).is_some(), "compact focus targets present");
+}
+
+#[test]
+fn uiw348_adapter_suppression_honest() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // apr-f supports no reset — suppressed with honest caption
+    assert!(rect_of(&rt, &apr_key("apr-f-reset")).is_none(), "reset suppressed");
+    assert!(apr_text(&rt, &apr_key("apr-f-noreset")).contains("no default — reset unavailable"), "honest suppression");
+    // recording unsupported never renders
+    rt.update(|s, _| { s.precisions[0].supports_recording = false; });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &apr_key("apr-recording")).is_none(), "unsupported recording suppressed");
+}
+
+#[test]
+fn uiw348_fallback_slow_drag() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(apr_text(&rt, &apr_key("apr-slowdrag")).contains("slow drag — precision modifier active"), "modifier visible");
+    assert!(rect_of(&rt, &apr_key("apr-f-slowdrag")).is_none(), "absent when inactive — never implied");
+}
+
+#[test]
+fn uiw348_fallback_fractional_scale_alignment() {
+    for scale in [1.25f32, 1.5] {
+        let mut rt = xtall_runtime(scale);
+        rt.frame(0.016);
+        for k in ["apr-current", "apr-bounds", "apr-shape"] {
+            let r = rect_of(&rt, &apr_key(k)).unwrap_or_else(|| panic!("{k} mounted at {scale}"));
+            assert!(r[0] >= -0.5 && r[2] > 0.0, "{k} aligned in bounds at {scale}: {r:?}");
+        }
+        // readout width stays inside the 420px lane at fractional scales
+        let lane = rect_of(&rt, &apr_key("apr")).unwrap();
+        let cur = rect_of(&rt, &apr_key("apr-current")).unwrap();
+        assert!(cur[0] + cur[2] <= lane[0] + lane[2] + 2.0, "readout inside lane at {scale}: {:?} vs {:?}", cur, lane);
+    }
+}

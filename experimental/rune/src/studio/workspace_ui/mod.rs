@@ -31,6 +31,7 @@ pub mod surface_picker;
 pub mod transfer;
 pub mod transport_header;
 pub mod portability_collect;
+pub mod automation_precision;
 pub mod panel_drop;
 pub mod rack_gaps;
 pub mod patterns;
