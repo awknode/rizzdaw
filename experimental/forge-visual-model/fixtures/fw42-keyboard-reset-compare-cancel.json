@@ -1,0 +1,129 @@
+{
+  "boundaries": [
+    "Studio/Rune runtimes were not recompiled or rerun; checked-in test/source evidence only",
+    "canonical compare oracle was executed in rizz-vm",
+    "no Studio, Rune, DSP or production consumer file was modified"
+  ],
+  "canonicalOracle": {
+    "draftCompareVectorReport": {
+      "accessibility_denies_mutation_and_apply": true,
+      "bounded_preview_len": 133,
+      "clean_compare_rejected": true,
+      "compare_after_revision_rebind": true,
+      "compare_entered": true,
+      "compare_revision_after_round_trip": 7,
+      "cross_target_rejected": true,
+      "dirty_after_restore": true,
+      "draft_readout": "8.800 kHz",
+      "edit_during_compare_exits": true,
+      "equivalent_reset_not_counted": true,
+      "first_changed_key": "filter1.cutoff",
+      "loaded_readout": "112.47 Hz",
+      "newer_edit_preserved": true,
+      "patch_unchanged_by_compare": true,
+      "phase_after_begin": "LoadedPatch",
+      "preview_is_loaded_patch": true,
+      "rate_pattern_status_visible": true,
+      "repeated_compare_idempotent": true,
+      "restore_exits_without_patch_mutation": true,
+      "restore_focus_order": 1,
+      "revision_rebind_exits_compare": true,
+      "revision_unchanged_by_compare": true,
+      "route_change_count": 0,
+      "scalar_change_count": 1,
+      "status_mentions_loaded_patch": true,
+      "topology_preset_identity_changed": true,
+      "topology_rate_pattern_change_count": 1,
+      "topology_route_change_count": 2,
+      "topology_scalar_change_count": 2
+    },
+    "resetAndDraftCancel": {
+      "cancelDirty": false,
+      "cancelRequestAbsent": true,
+      "cancelRestoresOpeningPatch": true,
+      "dirtyBeforeCancel": true,
+      "resetChanged": true,
+      "resetValue": 0.0,
+      "steppedOsc1Pos": 0.51
+    }
+  },
+  "explicitUnmeasuredStatus": {
+    "measuredOrDirectEvidence": [
+      "canonical compare vector oracle executed",
+      "Rune source control-flow maps dock Enter/Delete to press/reset",
+      "checked-in Rune tests assert keyboard cancel/apply/reset behavior",
+      "checked-in Studio tests assert Home/Delete scalar reset"
+    ],
+    "noProvenProductDefect": "no new failing runtime input is claimed from static evidence alone",
+    "status": "PARTIALLY UNMEASURED",
+    "unmeasured": [
+      "new runtime activation of Studio Cancel by keyboard",
+      "new runtime activation of Rune forge-compare by keyboard navigation plus Enter",
+      "accessibility-tree focus order in this lane"
+    ]
+  },
+  "fixture": "fw42-keyboard-reset-compare-cancel",
+  "integrationReadyAssertion": "reuse rizz-vm::forge::compare::DraftCompare and scalar Gesture::Reset; Rune's dock.button/ring is the directly applicable implementation model, while Studio compare/keyboard-cancel remain consumer work outside this isolated lane",
+  "keyboardReachabilityDisposition": {
+    "compare": "canonical compare/restore behavior passes the rizz-vm vector oracle. Rune compare and restore are dock buttons, so dock Enter activates them by direct source control flow, but no checked-in runtime test explicitly navigates to forge-compare and presses Enter; runtime keyboard activation is explicitly unmeasured. Studio egui has no compare surface in the inspected implementation",
+    "draftCancel": "Rune has explicit keyboard activation evidence in a short high-DPI dock and Tab-ring reachability evidence. Studio executes draft.cancel on Cancel but checked-in evidence activates it by click; keyboard activation is explicitly unmeasured here",
+    "reset": "canonical reset exists in both consumers: Studio has checked-in Home/Delete harness evidence; Rune routes Delete through both scalar lanes and dock ring"
+  },
+  "minimalMeasurementInputsForConsumers": [
+    {
+      "host": "Studio egui",
+      "input": "focus Cancel and press Space/Enter after dirtying osc1.pos",
+      "requiredAssertion": "Action::Cancel emitted, opening patch restored, focus does not escape the editor"
+    },
+    {
+      "host": "Rune docked editor",
+      "input": "dirty filter1.drive, navigate dock ring to forge-compare, press Enter",
+      "requiredAssertion": "compare surface mounts, focus lands on forge-compare-restore, draft/edit revision unchanged"
+    },
+    {
+      "host": "Rune compare surface",
+      "input": "with compare active navigate to forge-compare-restore and press Enter",
+      "requiredAssertion": "editable draft returns with edits intact and focus returns to forge-compare"
+    },
+    {
+      "host": "Rune docked editor",
+      "input": "focus a dirty scalar lane and press Delete",
+      "requiredAssertion": "canonical Gesture::Reset runs without disturbing other draft edits"
+    }
+  ],
+  "runeComparison": {
+    "applyUsesDockButton": true,
+    "cancelUsesDockButton": true,
+    "compareClickRuntimeAssertions": true,
+    "compareRestoreUsesDockButton": true,
+    "compareUsesDockButton": true,
+    "dockButtonRegistersRingAction": true,
+    "dockRingDeleteReset": true,
+    "dockRingEnterPress": true,
+    "explicitKeyboardCompareActivationRuntimeAssertion": false,
+    "keyboardCancelRuntimeAssertion": true,
+    "scalarDeleteReset": true,
+    "scalarDeleteRuntimeAssertion": true,
+    "tabRingIncludesApplyAndCancel": true
+  },
+  "schema": 1,
+  "source": "canonical scalar/draft/compare execution plus direct compile-time inclusion of Studio and Rune source/tests; neither Studio nor Rune UI was recompiled in this lane",
+  "sourceLineReferences": {
+    "runeCancelCompareTest": 5323,
+    "runeCompareTest": 5253,
+    "runeDockHandler": 70,
+    "runeKeyboardCancelTest": 1647,
+    "runeScalarKnob": 190,
+    "runeTraversalTest": 4920,
+    "studioCancel": 74,
+    "studioKeyboardResetTest": 1325
+  },
+  "studioComparison": {
+    "cancelButtonCallsDraftCancel": true,
+    "cancelRuntimeTestUsesClickNotKeyboard": true,
+    "compareSurfacePresent": false,
+    "explicitKeyboardCancelActivationEvidence": false,
+    "keyboardResetTestedForHomeAndDelete": true
+  },
+  "studioConsumerPin": "6e060c47522d7256beadd22bcf2902cd1a1f2d08"
+}

@@ -4572,3 +4572,83 @@ fn fw40_fixture_preserves_rune_unison_capability_comparison() {
         "5 lanes · vertical ±100 ct · horizontal stereo spread"
     );
 }
+
+#[test]
+fn fw41_fixture_preserves_high_dpi_readout_unmeasured_boundary() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw41-high-dpi-narrow-readout-fit.json"
+    ))
+    .expect("valid FW41 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["canonicalPhysicalReadoutInventory"]["summary"]["descriptorCount"],
+        394
+    );
+    assert_eq!(
+        fixture["canonicalPhysicalReadoutInventory"]["summary"]["maxUnicodeScalars"],
+        14
+    );
+    assert_eq!(fixture["explicitUnmeasuredStatus"]["status"], "UNMEASURED");
+    assert_eq!(fixture["studioComparison"]["physicalUnitReadoutPath"], true);
+    assert_eq!(
+        fixture["studioComparison"]["highDpiTestCoversReadoutFit"],
+        false
+    );
+    assert_eq!(fixture["runeComparison"]["canonicalReadoutPath"], true);
+    assert_eq!(
+        fixture["runeComparison"]["narrowInspectorCoversDeepScalarReadoutTextFit"],
+        false
+    );
+    assert_eq!(
+        fixture["minimalMeasurementInputsForConsumers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn fw42_fixture_preserves_keyboard_reset_compare_cancel_evidence() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw42-keyboard-reset-compare-cancel.json"
+    ))
+    .expect("valid FW42 fixture");
+    assert_eq!(fixture["schema"], 1);
+    let reset = &fixture["canonicalOracle"]["resetAndDraftCancel"];
+    assert_eq!(reset["steppedOsc1Pos"], 0.51);
+    assert_eq!(reset["resetChanged"], true);
+    assert_eq!(reset["resetValue"], 0.0);
+    assert_eq!(reset["cancelRestoresOpeningPatch"], true);
+    assert_eq!(reset["cancelRequestAbsent"], true);
+    let compare = &fixture["canonicalOracle"]["draftCompareVectorReport"];
+    assert_eq!(compare["clean_compare_rejected"], true);
+    assert_eq!(compare["compare_entered"], true);
+    assert_eq!(compare["patch_unchanged_by_compare"], true);
+    assert_eq!(compare["restore_exits_without_patch_mutation"], true);
+    assert_eq!(compare["edit_during_compare_exits"], true);
+    assert_eq!(compare["cross_target_rejected"], true);
+    assert_eq!(compare["first_changed_key"], "filter1.cutoff");
+    let rune = &fixture["runeComparison"];
+    for key in [
+        "dockRingDeleteReset",
+        "dockRingEnterPress",
+        "compareUsesDockButton",
+        "compareRestoreUsesDockButton",
+        "cancelUsesDockButton",
+        "keyboardCancelRuntimeAssertion",
+        "tabRingIncludesApplyAndCancel",
+        "scalarDeleteRuntimeAssertion",
+    ] {
+        assert_eq!(rune[key], true, "{key}");
+    }
+    assert_eq!(
+        rune["explicitKeyboardCompareActivationRuntimeAssertion"],
+        false
+    );
+    assert_eq!(fixture["studioComparison"]["compareSurfacePresent"], false);
+    assert_eq!(
+        fixture["explicitUnmeasuredStatus"]["status"],
+        "PARTIALLY UNMEASURED"
+    );
+}

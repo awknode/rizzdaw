@@ -1,0 +1,1018 @@
+{
+  "boundaries": [
+    "explicitly unmeasured for rendered font/accessibility-tree physical text bounds",
+    "existing Studio/Rune test evidence was inspected as source only and not rerun",
+    "canonical endpoint strings are exact, but character count is not a pixel width",
+    "no Studio, Rune, DSP or production consumer file was modified"
+  ],
+  "canonicalPhysicalReadoutInventory": {
+    "longest24Rows": [
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 degrees",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 degrees",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "360.00 degrees",
+              "unicodeScalars": 14,
+              "utf16Units": 14,
+              "utf8Bytes": 14
+            }
+          }
+        ],
+        "key": "lfo1.phase",
+        "longestUnicodeScalars": 14,
+        "unit": "degrees"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 degrees",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 degrees",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "360.00 degrees",
+              "unicodeScalars": 14,
+              "utf16Units": 14,
+              "utf8Bytes": 14
+            }
+          }
+        ],
+        "key": "lfo2.phase",
+        "longestUnicodeScalars": 14,
+        "unit": "degrees"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 degrees",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 degrees",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "360.00 degrees",
+              "unicodeScalars": 14,
+              "utf16Units": 14,
+              "utf8Bytes": 14
+            }
+          }
+        ],
+        "key": "lfo3.phase",
+        "longestUnicodeScalars": 14,
+        "unit": "degrees"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 degrees",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 degrees",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "360.00 degrees",
+              "unicodeScalars": 14,
+              "utf16Units": 14,
+              "utf8Bytes": 14
+            }
+          }
+        ],
+        "key": "lfo4.phase",
+        "longestUnicodeScalars": 14,
+        "unit": "degrees"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "restart",
+              "unicodeScalars": 7,
+              "utf16Units": 7,
+              "utf8Bytes": 7
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.0",
+              "unicodeScalars": 3,
+              "utf16Units": 3,
+              "utf8Bytes": 3
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "reset-to-zero",
+              "unicodeScalars": 13,
+              "utf16Units": 13,
+              "utf8Bytes": 13
+            }
+          }
+        ],
+        "key": "env1.retrigger",
+        "longestUnicodeScalars": 13,
+        "unit": ""
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "restart",
+              "unicodeScalars": 7,
+              "utf16Units": 7,
+              "utf8Bytes": 7
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.0",
+              "unicodeScalars": 3,
+              "utf16Units": 3,
+              "utf8Bytes": 3
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "reset-to-zero",
+              "unicodeScalars": 13,
+              "utf16Units": 13,
+              "utf8Bytes": 13
+            }
+          }
+        ],
+        "key": "env2.retrigger",
+        "longestUnicodeScalars": 13,
+        "unit": ""
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "restart",
+              "unicodeScalars": 7,
+              "utf16Units": 7,
+              "utf8Bytes": 7
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.0",
+              "unicodeScalars": 3,
+              "utf16Units": 3,
+              "utf8Bytes": 3
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "reset-to-zero",
+              "unicodeScalars": 13,
+              "utf16Units": 13,
+              "utf8Bytes": 13
+            }
+          }
+        ],
+        "key": "env3.retrigger",
+        "longestUnicodeScalars": 13,
+        "unit": ""
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 cents",
+              "unicodeScalars": 10,
+              "utf16Units": 10,
+              "utf8Bytes": 10
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "10.0",
+              "unicodeScalars": 4,
+              "utf16Units": 4,
+              "utf8Bytes": 4
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "100.00 cents",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          }
+        ],
+        "key": "osc1.detune",
+        "longestUnicodeScalars": 12,
+        "unit": "cents"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "Basic",
+              "unicodeScalars": 5,
+              "utf16Units": 5,
+              "utf8Bytes": 5
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.0",
+              "unicodeScalars": 3,
+              "utf16Units": 3,
+              "utf8Bytes": 3
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "White Rapids",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          }
+        ],
+        "key": "osc1.table",
+        "longestUnicodeScalars": 12,
+        "unit": ""
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 cents",
+              "unicodeScalars": 10,
+              "utf16Units": 10,
+              "utf8Bytes": 10
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "10.0",
+              "unicodeScalars": 4,
+              "utf16Units": 4,
+              "utf8Bytes": 4
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "100.00 cents",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          }
+        ],
+        "key": "osc2.detune",
+        "longestUnicodeScalars": 12,
+        "unit": "cents"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "Basic",
+              "unicodeScalars": 5,
+              "utf16Units": 5,
+              "utf8Bytes": 5
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.0",
+              "unicodeScalars": 3,
+              "utf16Units": 3,
+              "utf8Bytes": 3
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "White Rapids",
+              "unicodeScalars": 12,
+              "utf16Units": 12,
+              "utf8Bytes": 12
+            }
+          }
+        ],
+        "key": "osc2.table",
+        "longestUnicodeScalars": 12,
+        "unit": ""
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "20.00 Hz",
+              "unicodeScalars": 8,
+              "utf16Units": 8,
+              "utf8Bytes": 8
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "1000.0",
+              "unicodeScalars": 6,
+              "utf16Units": 6,
+              "utf8Bytes": 6
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "20.000 kHz",
+              "unicodeScalars": 10,
+              "utf16Units": 10,
+              "utf8Bytes": 10
+            }
+          }
+        ],
+        "key": "filter1.cutoff",
+        "longestUnicodeScalars": 10,
+        "unit": "Hz"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "20.00 Hz",
+              "unicodeScalars": 8,
+              "utf16Units": 8,
+              "utf8Bytes": 8
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "1000.0",
+              "unicodeScalars": 6,
+              "utf16Units": 6,
+              "utf8Bytes": 6
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "20.000 kHz",
+              "unicodeScalars": 10,
+              "utf16Units": 10,
+              "utf8Bytes": 10
+            }
+          }
+        ],
+        "key": "filter2.cutoff",
+        "longestUnicodeScalars": 10,
+        "unit": "Hz"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "100.00 %",
+              "unicodeScalars": 8,
+              "utf16Units": 8,
+              "utf8Bytes": 8
+            }
+          }
+        ],
+        "key": "env1.attack_curve",
+        "longestUnicodeScalars": 9,
+        "unit": "%"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "100.00 %",
+              "unicodeScalars": 8,
+              "utf16Units": 8,
+              "utf8Bytes": 8
+            }
+          }
+        ],
+        "key": "env1.decay_curve",
+        "longestUnicodeScalars": 9,
+        "unit": "%"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "100.00 %",
+              "unicodeScalars": 8,
+              "utf16Units": 8,
+              "utf8Bytes": 8
+            }
+          }
+        ],
+        "key": "env1.release_curve",
+        "longestUnicodeScalars": 9,
+        "unit": "%"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "100.00 %",
+              "unicodeScalars": 8,
+              "utf16Units": 8,
+              "utf8Bytes": 8
+            }
+          }
+        ],
+        "key": "env2.attack_curve",
+        "longestUnicodeScalars": 9,
+        "unit": "%"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "100.00 %",
+              "unicodeScalars": 8,
+              "utf16Units": 8,
+              "utf8Bytes": 8
+            }
+          }
+        ],
+        "key": "env2.decay_curve",
+        "longestUnicodeScalars": 9,
+        "unit": "%"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "100.00 %",
+              "unicodeScalars": 8,
+              "utf16Units": 8,
+              "utf8Bytes": 8
+            }
+          }
+        ],
+        "key": "env2.release_curve",
+        "longestUnicodeScalars": 9,
+        "unit": "%"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "100.00 %",
+              "unicodeScalars": 8,
+              "utf16Units": 8,
+              "utf8Bytes": 8
+            }
+          }
+        ],
+        "key": "env3.attack_curve",
+        "longestUnicodeScalars": 9,
+        "unit": "%"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "100.00 %",
+              "unicodeScalars": 8,
+              "utf16Units": 8,
+              "utf8Bytes": 8
+            }
+          }
+        ],
+        "key": "env3.decay_curve",
+        "longestUnicodeScalars": 9,
+        "unit": "%"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "-100.00 %",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "100.00 %",
+              "unicodeScalars": 8,
+              "utf16Units": 8,
+              "utf8Bytes": 8
+            }
+          }
+        ],
+        "key": "env3.release_curve",
+        "longestUnicodeScalars": 9,
+        "unit": "%"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 bars",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 bars",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "4.00 bars",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          }
+        ],
+        "key": "lfo1.delay",
+        "longestUnicodeScalars": 9,
+        "unit": "bars"
+      },
+      {
+        "endpoints": [
+          {
+            "endpoint": "min",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 bars",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "default",
+            "readout": {
+              "nonAscii": false,
+              "text": "0.00 bars",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          },
+          {
+            "endpoint": "max",
+            "readout": {
+              "nonAscii": false,
+              "text": "4.00 bars",
+              "unicodeScalars": 9,
+              "utf16Units": 9,
+              "utf8Bytes": 9
+            }
+          }
+        ],
+        "key": "lfo1.fade",
+        "longestUnicodeScalars": 9,
+        "unit": "bars"
+      }
+    ],
+    "meaning": "exact canonical text lengths at min/default/max endpoints; these are text inputs to rendering, not font-pixel measurements",
+    "summary": {
+      "descriptorCount": 394,
+      "endpointReadoutsWithNonAscii": 12,
+      "maxUnicodeScalars": 14,
+      "maxUtf8Bytes": 14
+    }
+  },
+  "explicitUnmeasuredStatus": {
+    "missingMeasurement": "no current evidence measures rendered font glyph width, clipping, ellipsis or physical-pixel bounds of deep scalar readouts in a narrow pane at high-DPI scale",
+    "noProvenProductDefect": "this row produces no failing input and does not classify the gap as product drift",
+    "physicalPixelRelationship": "egui/Rune logical-point geometry scales by pixels_per_point; a passing logical rectangle does not prove glyph fit or clipping",
+    "status": "UNMEASURED",
+    "whyNotClaimed": "existing tests measure logical-point widget rectangles or exercise high-DPI interaction; they do not assert that canonical physical-unit readout text physically fits inside the value widget"
+  },
+  "fixture": "fw41-high-dpi-narrow-readout-fit",
+  "integrationReadyAssertion": "direct consumer applicability is a measurement requirement plus exact canonical endpoint strings; no reusable renderer or production UI mutation is supplied by the isolated lane",
+  "minimalMeasurementInputsForConsumers": [
+    {
+      "host": "Studio egui",
+      "key": "filter1.cutoff",
+      "paneLogicalWidth": 240.0,
+      "pixelsPerPoint": [
+        1.0,
+        1.5,
+        2.0
+      ],
+      "requiredAssertion": "rendered DragValue text is present, not clipped/overlapping, and its physical-pixel bounds remain inside the value widget",
+      "surface": "shared scalar_slider",
+      "value": "maximum endpoint"
+    },
+    {
+      "host": "Studio egui",
+      "key": "osc1.pos",
+      "paneLogicalWidth": 240.0,
+      "pixelsPerPoint": [
+        1.0,
+        2.0
+      ],
+      "requiredAssertion": "physical-unit readout and caption layout remain inside editor bounds",
+      "surface": "deep instrument page",
+      "value": "default and maximum endpoint"
+    },
+    {
+      "host": "Rune",
+      "key": "filter1.cutoff",
+      "paneLogicalWidth": 364.0,
+      "pixelsPerPoint": [
+        1.0,
+        1.5,
+        2.0
+      ],
+      "requiredAssertion": "forge-readout-filter1.cutoff text bounds remain inside forge-tile-filter1.cutoff without clipping",
+      "surface": "cohesive rotary tile",
+      "value": "maximum endpoint"
+    }
+  ],
+  "runeComparison": {
+    "canonicalReadoutPath": true,
+    "dockEditorKeyboardScale": 1.5,
+    "exactEntryReplacesReadout": true,
+    "narrowInspectorAssertion": "chrome controls inside pedal within0.5 logical point, minimum20×20, no overlap",
+    "narrowInspectorCoversDeepScalarReadoutTextFit": false,
+    "narrowInspectorLogicalSizes": [
+      [
+        "911",
+        "512"
+      ],
+      [
+        "1093",
+        "614"
+      ],
+      [
+        "900",
+        "360"
+      ],
+      [
+        "911",
+        "114"
+      ]
+    ],
+    "narrowInspectorRuntimeTest": true,
+    "narrowInspectorScales": [
+      1.5,
+      1.25,
+      1.0,
+      1.5
+    ]
+  },
+  "schema": 1,
+  "source": "canonical descriptor/readout execution plus direct compile-time inclusion of Studio and Rune source/tests; neither Studio nor Rune UI was recompiled in this lane",
+  "sourceLineReferences": {
+    "runeNarrowTest": 1677,
+    "runeReadout": 430,
+    "studioHighDpiTest": 988,
+    "studioMod": 182,
+    "studioNarrowTest": 1097,
+    "studioScalar": 121
+  },
+  "studioComparison": {
+    "accesskitNumericStepPresent": true,
+    "captionOmittedWhenCompact": true,
+    "compactRailFormula": "(available - 96.).clamp(64., 160.)",
+    "compactThresholdLogicalPoints": 280.0,
+    "expandedRailFormula": "(available - 180.).clamp(160., 420.)",
+    "highDpiTestActuallyCovers": "preset search/selection and canonical keyboard step at 760×1100 logical points",
+    "highDpiTestCoversReadoutFit": false,
+    "highDpiTestScales": [
+      1.0,
+      2.0
+    ],
+    "narrowEditorAssertion": "Cutoff · filter1.cutoff rect right <= 440 logical points",
+    "narrowPresetChromeUsesLogicalWidths": true,
+    "narrowWidthAssertion": "control width <= 240 logical points",
+    "narrowWidthTest": true,
+    "narrowWidthTestLogicalWidth": 240.0,
+    "physicalUnitReadoutPath": true
+  },
+  "studioConsumerPin": "6e060c47522d7256beadd22bcf2902cd1a1f2d08"
+}
