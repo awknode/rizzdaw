@@ -5,14 +5,30 @@ use std::{fs, path::Path};
 
 // CLI new-song's Lead is a 512-attack arpeggio at 64 bars. Use the CLI
 // notes replacement operation's exact row format; keep the final swung hit.
-fn lead() -> Value {
-    let mut midi = rizz_engine::compose::generate(&json!({
+fn starter_lead() -> Value {
+    rizz_engine::compose::generate(&json!({
         "bars":64, "style":"arp", "tone":"Prism", "scale":"minor", "swing":31
     }))
-    .unwrap();
+    .unwrap()
+}
+
+fn lead() -> Value {
+    let mut midi = starter_lead();
     let notes = midi["notes"].as_array_mut().unwrap();
+    assert_eq!(notes.len(), 512);
     notes.drain(8..124);
     assert_eq!(notes.len(), 396);
+    assert!(
+        notes
+            .windows(2)
+            .all(|p| p[0]["start"].as_u64().unwrap() < p[1]["start"].as_u64().unwrap())
+    );
+    // 31% swing delays each offbeat by 149 ticks, including bar 64's last eighth.
+    assert_eq!(notes[1]["start"], 629);
+    assert_eq!(
+        notes[395],
+        json!({"start":245429,"duration":297,"key":68,"velocity":78})
+    );
     midi
 }
 
@@ -53,6 +69,7 @@ fn spaced(rt: &Runtime<Studio>, prefix: &str) {
 }
 
 fn hosts(mut s: Studio, writable: bool) -> anyhow::Result<Runtime<Studio>> {
+    s.ui_zoom = 1.;
     s.layout = Default::default();
     s.layout.bottom_tab = crate::layout::BottomTab::Editor;
     s.layout.bottom_open = true;
@@ -60,7 +77,12 @@ fn hosts(mut s: Studio, writable: bool) -> anyhow::Result<Runtime<Studio>> {
     s.layout.bottom_height_editor = 420.;
     s.switch(Page::Arrange);
     let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
-    let check = |rt: &mut Runtime<Studio>| {
+    let check = |rt: &mut Runtime<Studio>| -> anyhow::Result<()> {
+        // Each host must reveal and select the attack itself, not inherit a hit.
+        rt.update(|s, _| {
+            s.notes.window = None;
+            s.notes.selected = None;
+        });
         rt.frame(0.016);
         rt.settle_all();
         assert_eq!(rt.find("notes-grid").is_some(), writable);
@@ -71,8 +93,12 @@ fn hosts(mut s: Studio, writable: bool) -> anyhow::Result<Runtime<Studio>> {
                 .any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("396 notes")))
         );
         spaced(rt, "notes-ruler-");
+        if writable {
+            select_last(rt)?;
+        }
+        Ok(())
     };
-    check(&mut rt);
+    check(&mut rt)?;
     #[cfg(feature = "workspace-experimental")]
     {
         rt.update(|s, _| {
@@ -83,27 +109,27 @@ fn hosts(mut s: Studio, writable: bool) -> anyhow::Result<Runtime<Studio>> {
             &rt.state,
             crate::workspace::Panel::Notes
         ));
-        check(&mut rt);
+        check(&mut rt)?;
     }
     rt.update(|s, _| {
         s.layout.bottom_open = false;
         s.switch(Page::Notes);
     });
     assert!(rt.state.page == Page::Notes);
-    check(&mut rt);
+    check(&mut rt)?;
     Ok(rt)
 }
 
-#[test]
-fn swung_lead_is_editable_through_bar_64_in_all_hosts() -> anyhow::Result<()> {
-    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
-    let mut rt = hosts(fixture(dir.path(), false)?, true)?;
+fn select_last(rt: &mut Runtime<Studio>) -> anyhow::Result<()> {
     let original = current(&rt.state).unwrap().clone();
     let grid = Controller::midi_grid(&original)?;
+    assert_eq!((grid.bars, grid.step, grid.notes.len()), (64, 480, 396));
     let last = grid.notes[395];
-    assert!(last.start > 63 * BAR);
+    assert_eq!(last.start, 63 * BAR + 3509);
     rt.update(|s, _| reveal_note(s, &original, last.start, last.key));
     rt.frame(0.016);
+    rt.settle_all();
+    spaced(rt, "notes-ruler-");
     let base = rt.state.notes.window.unwrap().start();
     rt.click(&note_cell_key(
         original.id(),
@@ -114,6 +140,13 @@ fn swung_lead_is_editable_through_bar_64_in_all_hosts() -> anyhow::Result<()> {
     ));
     rt.frame(0.016);
     assert_eq!(selected_note_index(&rt.state, &original), Some(395));
+    Ok(())
+}
+
+#[test]
+fn swung_lead_is_editable_through_bar_64_in_all_hosts() -> anyhow::Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut rt = hosts(fixture(dir.path(), false)?, true)?;
     round_trip(&mut rt.state)
 }
 
@@ -123,8 +156,14 @@ fn round_trip(s: &mut Studio) -> anyhow::Result<()> {
     assert_eq!(fields["org.rizzdaw.pattern"]["midi"], lead());
     let ctl = &mut s.song.ctl;
     assert_eq!(ctl.midi_window(&source), 0..64 * BAR);
+    let before = ctl.project().clone();
     ctl.set_note_velocity(&source, 395, 101)?;
-    assert!(ctl.undo()? && ctl.redo()?);
+    let after = ctl.project().clone();
+    assert_ne!(before, after);
+    assert!(ctl.undo()?);
+    assert_eq!(ctl.project(), &before);
+    assert!(ctl.redo()?);
+    assert_eq!(ctl.project(), &after);
     let saved = Controller::open(ctl.save_copy()?, true)?;
     let edited = &saved.project().tracks()[s.track].clips()[0];
     fields["org.rizzdaw.pattern"]["midi"]["notes"][395]["velocity"] = json!(101);
@@ -152,6 +191,13 @@ fn future_rows_have_no_edit_surface_and_reject_stale_writes() -> anyhow::Result<
             .is_err()
     );
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    let saved = Controller::open(rt.state.song.ctl.save_copy()?, true)?;
+    let reopened = &saved.project().tracks()[0].clips()[0];
+    let fields: Value = serde_json::from_str(reopened.passthrough().as_json().unwrap())?;
+    assert_eq!(
+        fields["org.rizzdaw.pattern"]["midi"]["notes"][395]["future"],
+        json!([1, 2])
+    );
     Ok(())
 }
 
@@ -170,29 +216,57 @@ fn editor_detail_labels_continue_past_bar_32_at_1080p() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn cli_lead(state: &Value) -> &Value {
+    let track = state["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|track| track["name"] == "Lead")
+        .expect("CLI Lead track");
+    assert_eq!(track["clips"].as_array().unwrap().len(), 1);
+    &track["clips"][0]
+}
+
 #[test]
 #[ignore = "Set RIZZDAW_CLI to the local CLI executable for a full new-song/apply round trip"]
 fn actual_cli_apply_396_notes_round_trip() -> anyhow::Result<()> {
-    let cli = std::env::var_os("RIZZDAW_CLI").expect("RIZZDAW_CLI");
+    let cli = fs::canonicalize(std::env::var_os("RIZZDAW_CLI").expect("RIZZDAW_CLI"))?;
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
     let song = dir.path().join("Song");
-    let run = |args: &[&str]| -> anyhow::Result<()> {
+    let run = |args: &[&str]| -> anyhow::Result<Value> {
         let out = std::process::Command::new(&cli)
             .current_dir(dir.path())
             .args(args)
             .output()?;
-        anyhow::ensure!(out.status.success(), "{out:?}");
-        Ok(())
+        anyhow::ensure!(out.status.success(), "{args:?}: {out:?}");
+        let reply: Value = serde_json::from_slice(&out.stdout)?;
+        assert_eq!(reply["version"], 1);
+        assert_eq!(reply["ok"], true);
+        Ok(reply)
     };
-    run(&[
+    let created = run(&[
         "new-song", "Song", "--bars", "64", "--scale", "minor", "--swing", "31",
     ])?;
-    let action = json!({"op":"notes","track":"Lead","notes":lead()["notes"]});
-    fs::write(
-        dir.path().join("recipe.json"),
-        serde_json::to_vec(&json!({"version":1,"actions":[action]}))?,
-    )?;
-    run(&["apply", "Song/Song.rizz", "recipe.json", "Song/Edited.rizz"])?;
+    assert_eq!(created["bars"], 64);
+    let original = run(&["inspect", "Song/Song.rizz"])?;
+    assert_eq!(original["revision"], created["revision"]);
+    let starter = cli_lead(&original);
+    assert_eq!(starter["midi"], starter_lead());
+    let expected = lead();
+    let action = json!({"op":"notes","track":"Lead","notes":expected["notes"]});
+    let recipe = json!({"version":1,"revision":created["revision"],"actions":[action]});
+    fs::write(dir.path().join("recipe.json"), serde_json::to_vec(&recipe)?)?;
+    let applied = run(&["apply", "Song/Song.rizz", "recipe.json", "Song/Edited.rizz"])?;
+    assert_eq!(applied["dry_run"], false);
+    assert_eq!(applied["changed"], true);
+    assert_eq!(applied["source_revision"], original["revision"]);
+    assert_eq!(cli_lead(&applied["state"])["midi"], expected);
+    let saved = run(&["inspect", "Song/Edited.rizz"])?;
+    assert_eq!(saved["revision"], applied["revision"]);
+    let edited = cli_lead(&saved);
+    assert_eq!(edited["media"], starter["media"]);
+    assert_eq!(edited["midi_summary"]["note_count"], 396);
+    assert_eq!(edited["midi"], expected);
     let mut s = Studio::new(crate::Score::load(&song.join("Edited.rizz"), true)?);
     let lane = s
         .song
