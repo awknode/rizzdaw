@@ -15,6 +15,24 @@ use rizzdaw_rune::controller::Controller;
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
 impl Panel {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Notes => "Piano Roll",
+            Self::Automation => "Automation",
+            Self::Equalizer => "EQ",
+            Self::Precision => "ENV 1",
+            Self::Grains => "Grain preview",
+            #[cfg(feature = "manifold-experimental")]
+            Self::Pattern => "Pattern",
+            #[cfg(feature = "manifold-experimental")]
+            Self::Strings => "Strings",
+            Self::Routing => "Mix Map",
+            Self::Oscillator => "OSC",
+            Self::Audio => "Audio",
+            Self::Forge => "Forge",
+        }
+    }
+
     fn minimum(self, u: f32) -> (f32, f32) {
         match self {
             Self::Notes => (760. * u, 260. * u),
@@ -29,6 +47,7 @@ impl Panel {
             Self::Forge => (516., 244.),
             Self::Routing => (570. * u, 318. * u),
             Self::Oscillator => (510., 250.),
+            Self::Audio => (680., 260.),
         }
     }
 
@@ -48,6 +67,7 @@ impl Panel {
             Self::Forge => forge::view(s, width, height),
             Self::Routing => crate::routing::view(s, p, width, height),
             Self::Oscillator => forge::oscillator::view(s, cx, width, height),
+            Self::Audio => crate::audio_panel::view(s, cx, width, height),
         };
         // Protect the grid and fixed tool rows at high UI zoom.
         let body = body.min_w(width).min_h(height);
@@ -77,19 +97,10 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let chrome = ui::State {
-            tabs: vec![
-                ui::Tab::new(Panel::Notes.key(), "Piano Roll"),
-                ui::Tab::new(Panel::Automation.key(), "Automation"),
-                ui::Tab::new(Panel::Equalizer.key(), "EQ"),
-                ui::Tab::new(Panel::Precision.key(), "ENV 1"),
-                ui::Tab::new(Panel::Grains.key(), "Grain preview"),
-                #[cfg(feature = "manifold-experimental")]
-                ui::Tab::new(Panel::Pattern.key(), "Pattern"),
-                #[cfg(feature = "manifold-experimental")]
-                ui::Tab::new(Panel::Strings.key(), "Strings"),
-                ui::Tab::new(Panel::Routing.key(), "Mix Map"),
-                ui::Tab::new(Panel::Oscillator.key(), "OSC"),
-            ],
+            tabs: Panel::EDITORS
+                .iter()
+                .map(|p| ui::Tab::new(p.key(), p.title()))
+                .collect(),
             active: Some(Panel::Notes.key().into()),
             menus: vec![ui::Menu {
                 key: "compose".into(),
@@ -215,6 +226,9 @@ pub fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
         return false;
     }
     let mut changed = false;
+    if mounted(s, Panel::Audio) {
+        changed |= crate::audio_panel::sync(s);
+    }
     if mounted(s, Panel::Equalizer) {
         changed |= crate::eq_panel::sync(s, tx);
     }
@@ -268,6 +282,31 @@ pub fn capture_oscillator(s: &mut Studio) {
     capture(s);
     show(s, Panel::Oscillator, false);
     forge::oscillator::prepare_capture(s);
+}
+
+pub fn capture_audio(s: &mut Studio) {
+    capture(s);
+    let choice = s
+        .song
+        .doc()
+        .tracks()
+        .iter()
+        .enumerate()
+        .find_map(|(ti, track)| {
+            track
+                .clips()
+                .iter()
+                .position(|clip| {
+                    !rizz_engine::freeze::has_pattern(clip)
+                        && s.song.events(clip).is_empty()
+                        && s.song.peaks.contains_key(&clip.media())
+                })
+                .map(|ci| (ti, ci))
+        });
+    if let Some((track, clip)) = choice {
+        s.select_clip(track, clip);
+    }
+    show(s, Panel::Audio, false);
 }
 
 #[cfg(feature = "manifold-experimental")]
@@ -432,6 +471,9 @@ fn show(s: &mut Studio, panel: Panel, maximize: bool) {
     }
     if panel == Panel::Oscillator {
         forge::oscillator::reveal(s);
+    }
+    if panel == Panel::Audio {
+        crate::audio_panel::sync(s);
     }
     #[cfg(feature = "manifold-experimental")]
     match panel {

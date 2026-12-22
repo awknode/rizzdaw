@@ -1,6 +1,9 @@
 //! Interactive arrangement explorer, using the real document and native Rune shapes.
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "workspace-experimental")]
+#[path = "../studio/audio_panel.rs"]
+mod audio_panel;
 #[path = "../studio/dock.rs"]
 mod dock;
 #[cfg(feature = "workspace-experimental")]
@@ -206,6 +209,8 @@ pub struct Studio {
     bottom_tab_cursor: Option<layout::BottomTab>,
     #[cfg(feature = "workspace-experimental")]
     workspace: workspace::State,
+    #[cfg(feature = "workspace-experimental")]
+    audio_panel: audio_panel::State,
     #[cfg(feature = "workspace-experimental")]
     float_group: float::GroupState,
     #[cfg(feature = "workspace-experimental")]
@@ -514,6 +519,8 @@ impl Studio {
             bottom_tab_cursor: None,
             #[cfg(feature = "workspace-experimental")]
             workspace: Default::default(),
+            #[cfg(feature = "workspace-experimental")]
+            audio_panel: Default::default(),
             #[cfg(feature = "workspace-experimental")]
             float_group: Default::default(),
             #[cfg(feature = "workspace-experimental")]
@@ -1635,6 +1642,8 @@ fn main() -> anyhow::Result<()> {
             ("compose-precision", workspace::capture_precision),
             #[cfg(feature = "workspace-experimental")]
             ("compose-oscillator", workspace::capture_oscillator),
+            #[cfg(feature = "workspace-experimental")]
+            ("compose-audio", workspace::capture_audio),
             #[cfg(feature = "workspace-experimental")]
             ("compose-split", workspace::capture_split),
             #[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]

@@ -24,6 +24,7 @@ pub enum Panel {
     Strings,
     Routing,
     Oscillator,
+    Audio,
     Forge,
 }
 
@@ -40,6 +41,7 @@ impl Panel {
         Self::Strings,
         Self::Routing,
         Self::Oscillator,
+        Self::Audio,
     ];
 
     pub fn from_key(key: &str) -> Option<Self> {
@@ -69,6 +71,7 @@ impl Panel {
             Self::Strings => "strings",
             Self::Routing => "routing",
             Self::Oscillator => "oscillator",
+            Self::Audio => "audio",
             Self::Forge => "forge",
         }
     }
@@ -87,6 +90,7 @@ impl Panel {
             Self::Strings => 8,
             Self::Routing => 9,
             Self::Oscillator => 10,
+            Self::Audio => 11,
         })
     }
 }
@@ -365,7 +369,7 @@ impl Compose {
         {
             let mut root = model.main().clone();
             let mut changed = false;
-            for panel in [Panel::Routing, Panel::Oscillator] {
+            for panel in Panel::EDITORS.iter().copied().filter(|p| p.id().0 > 8) {
                 if old.panel_rect(panel.id()).is_none() {
                     if !append(&mut root, panel.id()) {
                         return false;
