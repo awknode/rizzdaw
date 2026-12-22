@@ -1,0 +1,99 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-ws\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "ab6e301430ad6522e99ffa5630107d000c49426476494fc055bf4021dfdc9c66",
+    "studio_bytes": 70766080,
+    "pipe": "manww12-48836",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww12",
+    "declared_backend": "Realtek endpoint, Stereo Mix capture",
+    "timestamp": "2026-12-22T09:05:37-0500"
+  },
+  "card": "WW12",
+  "steps": [
+    {
+      "step": "tone-synthesized",
+      "ok": true,
+      "detail": "bytes=576044"
+    },
+    {
+      "step": "project-create",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "route-realtek",
+      "ok": true,
+      "detail": "realtek row present=True"
+    },
+    {
+      "step": "tone-imported",
+      "ok": true,
+      "detail": "imported row=True"
+    },
+    {
+      "step": "grains-tab-present",
+      "ok": true,
+      "detail": "tab=wui-tab-grains"
+    },
+    {
+      "step": "grain-panel-on-clip",
+      "ok": true,
+      "detail": "panel=True clip=True"
+    },
+    {
+      "step": "grain-prepare-armed",
+      "ok": true,
+      "detail": "status=Ready ? 450 ms gate"
+    },
+    {
+      "step": "audition-audible-c4",
+      "ok": true,
+      "detail": "rms 0.00119 vs floor 0.00002"
+    },
+    {
+      "step": "audition-audible-e4",
+      "ok": true,
+      "detail": "rms 0.00151"
+    },
+    {
+      "step": "density-changed",
+      "ok": true,
+      "detail": "edited=True readback=False"
+    },
+    {
+      "step": "size-edited",
+      "ok": true,
+      "detail": "edited=True"
+    },
+    {
+      "step": "edited-audition-audible",
+      "ok": true,
+      "detail": "rms 0.00056"
+    },
+    {
+      "step": "visual-capture",
+      "ok": true,
+      "detail": "written"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": [
+    "texture value keys before: {'grain-value-end': 'End excl. source frame 144000. Enter an integer from 2 to 144000', 'grain-value-position': '50.00%', 'grain-value-spray': '0.00%', 'grain-value-start': 'Start source frame 0. Enter an integer from 0 to 143998'}",
+    "density/size keys visible: ['grain-density', 'grain-density-readout', 'grain-density-value', 'grain-size', 'grain-size-readout', 'grain-size-value', 'resize-bottom']",
+    "audition keys: ['grain-note-60', 'grain-note-62', 'grain-note-64', 'grain-note-65', 'grain-note-67', 'grain-note-69', 'grain-note-71', 'grain-note-72']",
+    "texture edit keys visible: ['grain-density', 'grain-density-readout', 'grain-density-value', 'grain-size', 'grain-size-readout', 'grain-size-value', 'resize-bottom']",
+    "grain-density readout after entry: '60 grains/s'",
+    "grain-size readout after entry: '120 ms'",
+    "post-edit texture rows: ['144000 fr ? 3000.000 ms', 'Size', 'Size', 'Enter Size in ms', '120 ms', 'Density', 'Density', 'Enter Density in grains/s']",
+    "value keys after: {'grain-value-position': '50.00%', 'grain-value-spray': '0.00%', 'grain-value-start': 'Start source frame 0. Enter an integer from 0 to 143998', 'grain-value-end': 'End excl. source frame 144000. Enter an integer from 2 to 144000'}",
+    "status before re-prepare: Prepare keys after edits"
+  ],
+  "measures_base": {
+    "floor": 2.085677953472155e-05,
+    "c4": 0.0011910438703046798,
+    "e4": 0.0015100063014523966
+  },
+  "measures_edited": {
+    "c4_after_edits": 0.0005552951966140686
+  }
+}

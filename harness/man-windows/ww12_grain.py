@@ -105,6 +105,11 @@ def main():
             time.sleep(0.8)
         step("project-create", os.path.exists(projpath), "created=%s" % os.path.exists(projpath))
         time.sleep(2)
+        import wincap
+        mh = next((h for h, t in wincap.windows_for_pid(proc.pid) if "Mixer" not in t and "Devices" not in t), None)
+        if mh:
+            wincap.maximize(mh)
+            time.sleep(1.5)
 
         # route to the real Realtek endpoint for physical capture
         ml.tap_retry(insp, "menu-view", settle=0.8)
@@ -154,6 +159,11 @@ def main():
         if grain_tab:
             ml.tap(insp, grain_tab, settle=3.0)
         keys = ml.keys(insp)
+        # the panel can default to the generated F19 reference source; the
+        # imported-tone audition needs the selected-clip source explicitly
+        if "grain-selected-clip" in keys:
+            ml.tap(insp, "grain-selected-clip", settle=2.5)
+            keys = ml.keys(insp)
         panel_up = "grain-panel" in keys
         rows = ml.tree_rows(insp)
         clip_named = any("tone-440" in (t or "") for k, t in rows)
@@ -172,6 +182,8 @@ def main():
 
         # prepare the crop for dry audition
         prep_ok = False
+        status = ""
+        keys = ml.keys(insp)
         if "grain-prepare" in keys:
             ml.tap(insp, "grain-prepare", settle=4.0)
             t0 = time.time()
@@ -216,27 +228,37 @@ def main():
         step("audition-audible-c4", a1 > NOTE_FLOOR, "rms %.5f vs floor %.5f" % (a1, base_floor))
         step("audition-audible-e4", a2 > NOTE_FLOOR, "rms %.5f" % a2)
 
-        # change density and size through their entries/nudges
+        # change density and size through their exact text entries:
+        # tap the -value button (entry opens with the seed fully selected),
+        # type the replacement through Key::Text events, Enter commits
         changed = {"density": False, "size": False}
         vals_after = {}
-        # texture fields are text entries keyed grain-density / grain-size when visible
         keys = ml.keys(insp)
-        for field, newval in [("grain-density", "60"), ("grain-size", "120")]:
-            if field in keys:
+        result["notes"].append("texture edit keys visible: %s" % sorted(k for k in keys if "density" in k or "size" in k))
+        for base, newval in [("grain-density", "60"), ("grain-size", "120")]:
+            vkey = base + "-value"
+            if vkey in keys or base in keys:
+                target = vkey if vkey in keys else base
                 try:
-                    insp.event({"type": "tap", "key": field})
-                    time.sleep(0.8)
-                    for ch in newval:
-                        insp.event({"type": "key", "name": ch})
-                        time.sleep(0.06)
-                        insp.event({"type": "key-up", "name": ch})
-                        time.sleep(0.06)
+                    insp.event({"type": "tap", "key": target})
+                    time.sleep(1.2)
+                    # the typed text replaces the pre-selected seed
+                    insp.event({"type": "type", "text": newval})
+                    time.sleep(0.9)
                     insp.event({"type": "key", "name": "Enter"})
                     insp.event({"type": "key-up", "name": "Enter"})
-                    time.sleep(1.2)
-                    changed[field.split("-")[1]] = True
+                    time.sleep(1.5)
+                    rows = ml.tree_rows(insp)
+                    readout = next((t for k, t in rows if k == base + "-readout"), None)
+                    result["notes"].append("%s readout after entry: %r" % (base, readout))
+                    changed[base.split("-")[1]] = bool(readout and readout.strip().startswith(newval))
+                    # if the entry is still open (commit failed), escape out
+                    if any(k == base + "-entry" for k, _ in rows) or base + "-entry" in ml.keys(insp):
+                        insp.event({"type": "key", "name": "Escape"})
+                        insp.event({"type": "key-up", "name": "Escape"})
+                        time.sleep(0.6)
                 except Exception as e:
-                    result["notes"].append("%s edit err %r" % (field, e))
+                    result["notes"].append("%s edit err %r" % (base, e))
         rows = ml.tree_rows(insp)
         drow = [t for k, t in rows if t and ("Density" in t or "grains/s" in t or "Size" in t or " ms" in t)][:8]
         result["notes"].append("post-edit texture rows: %s" % [clean(r)[:60] for r in drow])
@@ -253,6 +275,7 @@ def main():
         # re-prepare (edits disarm the keys) and re-audition
         rows = ml.tree_rows(insp)
         status = next((t for k, t in rows if k == "grain-play-status"), "")
+        result["notes"].append("status before re-prepare: %s" % clean(status or ""))
         if "Prepare" in (status or "") or "prepare" in (status or ""):
             try:
                 ml.tap_retry(insp, "grain-prepare", settle=4.0, attempts=2)
