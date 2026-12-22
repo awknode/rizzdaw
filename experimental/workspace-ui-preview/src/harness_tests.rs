@@ -4137,3 +4137,100 @@ fn uiw30b_noop_release_commits_nothing() {
     rt.frame(0.016);
     assert!(!rt.state.log[logs_before..].iter().any(|l| l.contains("PitchSet") || l.contains("GateSet")), "no-op drag commits nothing");
 }
+
+// ---------------------------------------------------------------------
+// UIW26b: mod route pointer/keyboard paths for depth, remove, creation.
+
+#[test]
+fn uiw26b_pointer_drag_depth_commits_exactly_once() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-mod-mod-route-r1"))
+        .expect("route row").rect;
+    let (x, y) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+    let logs_before = rt.state.log.len();
+    let base_depth = rt.state.mod_routes[0].routes[0].depth;
+    let rev_before = rt.state.mod_routes[0].revision;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    // Drag right 50pt = +0.5 depth.
+    rt.pointer_move(x + 25.0, y);
+    rt.frame(0.016);
+    rt.pointer_move(x + 50.0, y);
+    rt.frame(0.016);
+    assert_eq!(rt.state.mod_routes[0].revision, rev_before, "no mid-gesture writes");
+    rt.pointer_up(x + 50.0, y);
+    rt.frame(0.016);
+    let commits: Vec<_> = rt.state.log[logs_before..].iter().filter(|l| l.contains("DepthSet")).collect();
+    assert_eq!(commits.len(), 1, "exactly once: {commits:?}");
+    let expected = (base_depth + 0.5).clamp(-1.0, 1.0);
+    let actual = rt.state.mod_routes[0].routes[0].depth;
+    assert!((actual - expected).abs() < 1e-5, "exact depth {expected}, got {actual}");
+}
+
+#[test]
+fn uiw26b_remove_button_and_delete_key() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Pointer remove button on first active route.
+    rt.click("wui-mod-mod-rm-r1");
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("RemoveRequested") && l.contains("r1")), "button removes exact route: {:?}", rt.state.log);
+    // Keyboard Delete on a focused row.
+    let before = rt.state.log.len();
+    rt.update(|_s, tx| tx.focus("wui-mod-mod-route-r2", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Delete);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("RemoveRequested") && l.contains("r2")), "Delete key removes focused row: {:?}", &rt.state.log[before..]);
+}
+
+#[test]
+fn uiw26b_creation_from_host_supplied_picks() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Creation row exists because fixture supplies availability.
+    assert!(rt.find("wui-mod-mod-create").is_some(), "creation row renders");
+    // Defaults: source lfo1, dest cutoff — lfo1→cutoff already exists as r1!
+    rt.click("wui-mod-mod-add");
+    rt.frame(0.016);
+    assert!(!rt.state.log.iter().any(|l| l.contains("AddRequested")), "duplicate pair refused even through UI");
+    // Cycle destination once: cutoff → resonance, then add.
+    rt.click("wui-mod-mod-cyc-dest");
+    rt.frame(0.016);
+    rt.click("wui-mod-mod-add");
+    rt.frame(0.016);
+    let adds: Vec<_> = rt.state.log.iter().filter(|l| l.contains("AddRequested")).collect();
+    assert_eq!(adds.len(), 1, "one creation: {adds:?}");
+    assert!(adds[0].contains("lfo1") && adds[0].contains("resonance"), "exact picks: {}", adds[0]);
+}
+
+#[test]
+fn uiw26b_keyboard_creation_path() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Focus cycle-dest, press Enter/Right to cycle, focus add, Enter creates.
+    rt.update(|_s, tx| tx.focus("wui-mod-mod-cyc-dest", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-mod-mod-add", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("AddRequested") && l.contains("resonance")), "keyboard creation works: {:?}", rt.state.log);
+}
+
+#[test]
+fn uiw26b_no_availability_no_creation_ui() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.mod_routes[0].available_sources.clear();
+        s.mod_routes[0].available_destinations.clear();
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("wui-mod-mod-create").is_none(), "no availability — no creation UI at all");
+}
