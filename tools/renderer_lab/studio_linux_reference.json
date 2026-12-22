@@ -1,0 +1,25 @@
+{
+  "schema": "rizz-studio-observation/v1",
+  "evidence": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7934565175",
+  "revision": "0baab77ecffe394c8d6ac7697ab7958d112ef2d9",
+  "producer": "ee600babe1a9a308b0abed93d3bb859ca22a909f",
+  "platform": "Linux x86_64",
+  "binary_sha256": "6552423dbf4cdbcfe766c91819d08eb0bad45299845998a4d4c783aeeea0b50c",
+  "plan_sha256": "7748e22e4832bd3dca0e25bf746acc321b8ae9b3cfc3be4fcdc0665ec21df8f5",
+  "cases": {
+    "afterglow": {
+      "outputs": {"master": "57df6fe728ad972cbd8d3324063dd9740f442688503d0d4f3641dbb4b5b600a7"},
+      "runs": [
+        {"cpu_ns": 105715000, "wall_ns": 124099871, "peak_rss_bytes": 19787776},
+        {"cpu_ns": 106103000, "wall_ns": 124012633, "peak_rss_bytes": 19656704}
+      ]
+    },
+    "night-market": {
+      "outputs": {"master": "9d4dec63c6b37afcbd57744520d82319b9dfcbd8b9a4b769e7834d0486fe9c23"},
+      "runs": [
+        {"cpu_ns": 261130000, "wall_ns": 283858672, "peak_rss_bytes": 60735488},
+        {"cpu_ns": 267876000, "wall_ns": 284478724, "peak_rss_bytes": 60866560}
+      ]
+    }
+  }
+}

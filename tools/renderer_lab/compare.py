@@ -93,6 +93,17 @@ def compare(group, left, right):
         require(re.fullmatch('[0-9a-f]{64}', r['binary_sha256']), 'binary provenance')
         reports.append(r)
     result = dict(plan_sha256=identity, exact=True, rt_observed=group == 'live', cases={})
+    if group == 'studio':
+        reference = json.loads(Path(__file__).with_name('studio_linux_reference.json').read_bytes())
+        require(reference['plan_sha256'] == identity and set(reference['cases']) == expected,
+                'wrong Linux reference plan')
+        # Preserve the distinction between pairwise repeatability and historical
+        # identity. Other platforms may have valid numerical differences.
+        result['linux_reference'] = [dict(
+            same_binary=r['binary_sha256'] == reference['binary_sha256'],
+            different_pcm=sorted(name for name in expected
+                                 if r['cases'][name]['outputs'] != reference['cases'][name]['outputs']))
+            for r in reports]
     for case in spec['cases']:
         name = case['id']
         receipts = [r['cases'][name] for r in reports]
