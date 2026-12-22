@@ -131,6 +131,10 @@ pub struct State {
     /// Overflow selector open (UIW34): the strip is bounded — long strips
     /// window around the focus and the rest live behind this selector.
     pub overflow_open: bool,
+    /// Host-supplied width budget for tab faces in points (UIW36): the
+    /// window never mounts faces wider than this, so sibling toolbar
+    /// controls are never clipped off-screen. 0 = unbounded (legacy).
+    pub strip_width: f32,
 }
 
 /// Operator input, host- or view-delivered.
@@ -492,6 +496,7 @@ mod tests {
             entry_edit: TextEdit::default(),
             entry_error: None,
             overflow_open: false,
+            strip_width: 0.0,
         }
     }
 

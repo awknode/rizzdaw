@@ -173,13 +173,57 @@ pub fn visible_window(count: usize, focus: usize) -> (usize, usize) {
     (start, (start + MAX_VISIBLE_TABS).min(count))
 }
 
+/// Conservative per-tab face width estimate in points: caption text runs
+/// ~6.5pt/char, plus padding and one badge-row allowance. Shared by the
+/// width-budgeted window so render and tests agree exactly.
+pub fn face_width_estimate(tab: &Tab) -> f32 {
+    let title = tab.title.chars().count() as f32 * 6.5;
+    let badges = if tab.pinned || tab.follow || tab.maximized { 150.0 } else { 0.0 };
+    title + badges + 32.0
+}
+
+/// Width-aware window (UIW36): the contiguous window contains `focus` and
+/// never exceeds either MAX_VISIBLE_TABS or the width budget — sibling
+/// toolbar controls are never clipped off-screen. Greedy expansion
+/// alternates right then left from the focus; a single oversized tab
+/// still mounts alone (focus reveal is never sacrificed).
+pub fn visible_window_width(tabs: &[Tab], focus: usize, budget: f32) -> (usize, usize) {
+    let count = tabs.len();
+    if count == 0 {
+        return (0, 0);
+    }
+    if budget <= 0.0 {
+        return visible_window(count, focus);
+    }
+    let focus = focus.min(count - 1);
+    let mut start = focus;
+    let mut end = focus + 1;
+    let mut used = face_width_estimate(&tabs[focus]);
+    loop {
+        let can_right = end < count && (end - start) < MAX_VISIBLE_TABS;
+        let can_left = start > 0 && (end - start) < MAX_VISIBLE_TABS;
+        let right_w = if can_right { face_width_estimate(&tabs[end]) } else { f32::MAX };
+        let left_w = if can_left { face_width_estimate(&tabs[start - 1]) } else { f32::MAX };
+        if can_right && used + right_w <= budget {
+            used += right_w;
+            end += 1;
+        } else if can_left && used + left_w <= budget {
+            used += left_w;
+            start -= 1;
+        } else {
+            break;
+        }
+    }
+    (start, end)
+}
+
 /// The strip. Tabs left, active-tab state controls right.
 pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
     let state = s.workspace_ui();
     let count = state.tabs.len();
     let focus = state.focus.min(count.saturating_sub(1));
-    let (win_start, win_end) = visible_window(count, focus);
-    let overflowed = count > MAX_VISIBLE_TABS;
+    let (win_start, win_end) = visible_window_width(&state.tabs, focus, state.strip_width);
+    let overflowed = (win_end - win_start) < count;
 
     let mut strip = row()
         .key("wui-strip")
