@@ -1139,6 +1139,53 @@ mod tests {
 
     #[cfg(feature = "workspace-experimental")]
     #[test]
+    fn compose_forge_action_row_and_graphical_tabs_keep_one_editor() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+        rt.frame(0.016);
+        rt.click("workspace-compose");
+        rt.settle_all();
+        rt.click("wui-tab-precision");
+        rt.settle_all();
+        let draft = &rt.state.forge.editor.as_ref().unwrap().draft;
+        assert_eq!(draft.target().track, track);
+        let target = draft.target();
+        assert!(rt.find("wui-prec-env1.attack").is_some());
+        let [left, _, width, _] = rt.presented("forge-editor").unwrap().0;
+        let mut edge = left;
+        for (key, minimum) in [
+            ("forge-compare", 150.),
+            ("forge-audition", 78.),
+            ("forge-cancel", 55.),
+            ("forge-apply", 55.),
+        ] {
+            let [x, _, w, _] = rt.presented(key).unwrap().0;
+            assert!(
+                x >= edge - 0.5 && w >= minimum && x + w <= left + width + 0.5,
+                "{key} clipped or crowded: {x} + {w}; editor {left} + {width}"
+            );
+            edge = x + w;
+        }
+        for (tab, body) in [
+            ("wui-tab-grains", "grain-panel"),
+            ("wui-tab-eq", "eq-panel"),
+            ("wui-tab-precision", "wui-prec-env1.release"),
+        ] {
+            rt.click(tab);
+            rt.settle_all();
+            assert!(rt.find(body).is_some(), "missing {body}");
+            assert!(rt.find("arrangement").is_some());
+            let current = &rt.state.forge.editor.as_ref().unwrap().draft;
+            assert_eq!(current.target(), target);
+            assert!(!current.dirty());
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
     fn compose_split_keeps_arrangement_and_draft_across_resize_and_tabs() -> anyhow::Result<()> {
         let (_folder, mut s, _) = instrument()?;
         s.switch(crate::Page::Arrange);

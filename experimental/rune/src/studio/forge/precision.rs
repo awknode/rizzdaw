@@ -19,6 +19,31 @@ const LANES: [(&str, &str); 4] = [
     ("env1.release", "Release"),
 ];
 
+/// Resolve the selected track, never the first Forge in the song. Entering
+/// the tab may create a clean editor but cannot swap out an existing draft.
+pub(crate) fn reveal(s: &mut Studio) {
+    if s.forge.editor.is_none()
+        && !s.lost
+        && !s.song.ctl.forge_edit_active()
+        && let Some(track) = s.song.doc().tracks().get(s.track)
+        && !rizz_engine::freeze::is_frozen(track)
+        && let Ok(Some(slot)) = super::model::read_forge_slot(track)
+        && slot.enabled
+        && !slot.opaque
+    {
+        let target = Target {
+            track: track.id(),
+            slot: slot.id,
+            revision: s.song.ctl.document_revision(),
+        };
+        super::editor::open(s, target, None);
+        if s.forge.editor.is_some() {
+            s.forge.controls.group = 5;
+        }
+    }
+    sync(s);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Binding {
     target: Target,

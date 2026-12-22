@@ -204,7 +204,6 @@ pub fn capture_grains(s: &mut Studio) {
 pub fn capture_precision(s: &mut Studio) {
     capture(s);
     show(s, Panel::Precision, false);
-    forge::precision::sync(s);
 }
 
 pub fn capture_automation(s: &mut Studio) {
@@ -333,7 +332,7 @@ fn show(s: &mut Studio, panel: Panel, maximize: bool) {
         load_grains(s);
     }
     if panel == Panel::Precision {
-        forge::precision::sync(s);
+        forge::precision::reveal(s);
     }
     if panel != Panel::Forge {
         s.workspace.chrome.focus = panel.index();
