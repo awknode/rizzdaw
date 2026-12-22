@@ -32,12 +32,43 @@ fn host_chrome_height(draft: &Draft, n: usize) -> f32 {
     28. + 6. + 16. + (routes as f32) * 16. + 6.
 }
 
-/// Height the sound page must allocate for the cohesive section at this
-/// width, including the pager navigation row the host adds above the
-/// canonical section content.
-pub(super) fn required_height(draft: &Draft, n: usize, width: f32) -> f32 {
-    let compact = width < ENVELOPE_ADSR_COMPACT_WIDTH;
-    28. + 6. + envelope_adsr_required_height(compact) + host_chrome_height(draft, n)
+// A wide, shallow Compose pane has room for a graph beside the knobs.
+// Ask the VM for a compact graph at its actual paint width so hit testing
+// and all seven physical controls use the same unscaled geometry.
+const COLUMN_GAP: f32 = 16.;
+fn side_width(s: &Studio, width: f32) -> Option<f32> {
+    #[cfg(feature = "workspace-experimental")]
+    if crate::workspace::mounted(s, crate::workspace::Panel::Forge)
+        && !crate::workspace::maximized(s)
+        && width >= 800.
+    {
+        return Some((width - COLUMN_GAP - 464.).min(ENVELOPE_ADSR_COMPACT_WIDTH - 1.));
+    }
+    let _ = (s, width);
+    None
+}
+
+/// Section only: the host adds the navigation row once, above this frame.
+pub(super) fn required_height(s: &Studio, draft: &Draft, n: usize, width: f32) -> f32 {
+    if side_width(s, width).is_some() {
+        use rizz_vm::forge::control::ROTARY_CONTROL_COMPACT_SIZE;
+        use rizz_vm::forge::envelope::{
+            ENVELOPE_ADSR_COMPACT_PREVIEW_HEIGHT, ENVELOPE_ADSR_RETRIGGER_HEIGHT,
+            ENVELOPE_ADSR_STATUS_HEIGHT, ENVELOPE_ADSR_TITLE_HEIGHT,
+        };
+        let graph = host_chrome_height(draft, n)
+            + ENVELOPE_ADSR_TITLE_HEIGHT
+            + ENVELOPE_ADSR_COMPACT_PREVIEW_HEIGHT
+            + ENVELOPE_ADSR_STATUS_HEIGHT
+            + 2. * ENVELOPE_ADSR_SPACING;
+        let controls = 2. * ROTARY_CONTROL_COMPACT_SIZE.height
+            + ENVELOPE_ADSR_RETRIGGER_HEIGHT
+            + 2. * ENVELOPE_ADSR_SPACING;
+        return graph.max(controls);
+    }
+    envelope_adsr_required_height(width < ENVELOPE_ADSR_COMPACT_WIDTH)
+        + host_chrome_height(draft, n)
+        + 2. * ENVELOPE_ADSR_SPACING
 }
 
 fn descriptor(key: &str) -> Option<&'static Descriptor> {
@@ -243,8 +274,10 @@ pub(super) fn view(
     dock: &Dock,
 ) -> El {
     let width = w.max(280.);
-    let height = envelope_adsr_required_height(width < ENVELOPE_ADSR_COMPACT_WIDTH);
-    let Ok(view) = envelope_adsr_view(draft, n, width, height) else {
+    let side = side_width(s, width);
+    let graph_width = side.unwrap_or(width);
+    let height = envelope_adsr_required_height(graph_width < ENVELOPE_ADSR_COMPACT_WIDTH);
+    let Ok(view) = envelope_adsr_view(draft, n, graph_width, height) else {
         return text("Envelope section unavailable")
             .font(LABEL)
             .color(t.secondary)
@@ -417,9 +450,34 @@ pub(super) fn view(
         );
     }
 
+    let section_h = required_height(s, draft, n, width);
+    if let Some(left) = side {
+        return row()
+            .key(format!("forge-adsr{n}"))
+            .size(width, section_h)
+            .gap(COLUMN_GAP)
+            .child(
+                col()
+                    .size(left, section_h)
+                    .gap(ENVELOPE_ADSR_SPACING)
+                    .child(selector)
+                    .child(title)
+                    .child(strip)
+                    .child(status.w(left))
+                    .child(routes.w(left)),
+            )
+            .child(
+                col()
+                    .size(width - left - COLUMN_GAP, section_h)
+                    .gap(ENVELOPE_ADSR_SPACING)
+                    .child(adsr_row)
+                    .child(curve_row)
+                    .child(retrig),
+            );
+    }
     col()
         .key(format!("forge-adsr{n}"))
-        .size(width, height + host_chrome_height(draft, n))
+        .size(width, section_h)
         .gap(ENVELOPE_ADSR_SPACING)
         .child(selector)
         .child(title)

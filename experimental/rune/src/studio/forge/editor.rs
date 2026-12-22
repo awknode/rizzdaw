@@ -790,7 +790,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         let needed = if super::vsection::voice_section(group) {
             super::vsection::required_height(width - 16.)
         } else if let Some(env_n) = super::adsr::envelope_number(group) {
-            super::adsr::required_height(&e.draft, env_n, width - 16.)
+            super::adsr::required_height(s, &e.draft, env_n, width - 16.)
         } else if super::fresponse::filter_number(group).is_some() {
             super::fresponse::required_height(width - 16.)
         } else if super::osection::oscillator_number(group).is_some() {
@@ -1180,6 +1180,50 @@ mod tests {
             let current = &rt.state.forge.editor.as_ref().unwrap().draft;
             assert_eq!(current.target(), target);
             assert!(!current.dirty());
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn compose_env1_bends_and_retrigger_fit_the_1080p_pane() -> anyhow::Result<()> {
+        let (_folder, mut s, _) = instrument()?;
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_open = true;
+        s.layout
+            .set_bottom_tab_height(crate::layout::BottomTab::Editor, 420.);
+        s.layout.bottom_tab = crate::layout::BottomTab::Editor;
+        crate::workspace::open(&mut s);
+        let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+        rt.click("forge-edit");
+        rt.update(|s, _| s.forge.controls.group = 5);
+        rt.settle_all();
+        rt.frame(0.016);
+        let [left, top, width, height] = rt
+            .presented("compose-pane-forge")
+            .expect("Forge in Compose")
+            .0;
+        for key in [
+            "forge-adsr1-preview",
+            "forge-adsr-lanes",
+            "forge-adsr-curve-lanes",
+            "forge-adsr-retrigger",
+            "forge-adsr1-reset",
+        ] {
+            let [x, y, w, h] = rt
+                .presented(key)
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .0;
+            assert!(
+                w > 0.
+                    && h > 0.
+                    && x >= left - 1.
+                    && y >= top - 1.
+                    && x + w <= left + width + 1.
+                    && y + h <= (top + height).min(1080.) + 1.,
+                "clipped {key}: {x} {y} {w} {h} in {left} {top} {width} {height}"
+            );
         }
         Ok(())
     }
