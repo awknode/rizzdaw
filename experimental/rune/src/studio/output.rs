@@ -263,7 +263,9 @@ fn choose(s: &mut Studio, tx: &mut Tx, product: Product, manual: bool) {
     s.output.product = product;
     s.output.message.clear();
     #[cfg(feature = "workspace-experimental")]
-    s.output.tasks.model = None;
+    {
+        s.output.tasks.model = None;
+    }
     if manual {
         s.output.manual = Some(entry);
         tx.instant();
