@@ -5971,6 +5971,18 @@ pub struct DropCommandIds {
     pub new_tab_group: GroupId,
 }
 
+/// Result of traversing directional keyboard drop candidates until a legal
+/// destination is found. `target` and `plan` are the same typed destination and
+/// command plan a genuine pointer drop would use. `skipped` preserves the
+/// directional targets that were rejected before the first legal target, in
+/// traversal order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LegalDropTraversal {
+    pub target: DropTarget,
+    pub plan: WorkspaceCommandPlan,
+    pub skipped: Vec<DropTarget>,
+}
+
 fn validate_drop_target(workspace: &Workspace, target: DropTarget) -> Result<(), CommandPlanError> {
     if group_window_in_workspace(workspace, target.group) != Some(target.window) {
         return Err(CommandPlanError::TargetGroupNotFound {
@@ -6085,15 +6097,30 @@ fn overlap_length(first_start: f64, first_end: f64, second_start: f64, second_en
     (first_end.min(second_end) - first_start.max(second_start)).max(0.0)
 }
 
-fn choose_directional_target(
+fn directional_target_order(
     facts: &[TabRectFacts],
     source_rect: Rect,
     excluded_groups: &BTreeSet<GroupId>,
     direction: DropEdge,
-) -> Option<DropTarget> {
+) -> Vec<DropTarget> {
+    #[derive(Clone, Copy)]
+    struct ScoredTarget {
+        score: f64,
+        group: GroupId,
+        window: WindowId,
+    }
+    fn sort_targets(targets: &mut [ScoredTarget]) {
+        targets.sort_by(|left, right| {
+            left.score
+                .total_cmp(&right.score)
+                .then_with(|| left.group.cmp(&right.group))
+                .then_with(|| left.window.cmp(&right.window))
+        });
+    }
+
     let (source_x, source_y) = rect_center(source_rect);
-    let mut best: Option<(f64, GroupId, WindowId)> = None;
-    let mut fallback: Option<(f64, GroupId, WindowId)> = None;
+    let mut overlapped = Vec::new();
+    let mut fallback = Vec::new();
     for candidate in facts
         .iter()
         .copied()
@@ -6127,28 +6154,39 @@ fn choose_directional_target(
             DropEdge::Left | DropEdge::Right => (candidate_y - source_y).abs(),
             DropEdge::Top | DropEdge::Bottom => (candidate_x - source_x).abs(),
         };
-        let score = distance + perpendicular_distance;
-        let replace_fallback = fallback.is_none_or(|(best_score, best_group, _)| {
-            score < best_score || (score == best_score && candidate.group < best_group)
-        });
-        if replace_fallback {
-            fallback = Some((score, candidate.group, candidate.window));
-        }
+        let scored = ScoredTarget {
+            score: distance + perpendicular_distance,
+            group: candidate.group,
+            window: candidate.window,
+        };
         if perpendicular_overlap > 0.0 {
-            let replace = best.is_none_or(|(best_score, best_group, _)| {
-                score < best_score || (score == best_score && candidate.group < best_group)
-            });
-            if replace {
-                best = Some((score, candidate.group, candidate.window));
-            }
+            overlapped.push(scored);
+        } else {
+            fallback.push(scored);
         }
     }
-    let (_, group, window) = best.or(fallback)?;
-    Some(DropTarget {
-        window,
-        group,
-        kind: DropZoneKind::Edge(direction),
-    })
+    sort_targets(&mut overlapped);
+    sort_targets(&mut fallback);
+    overlapped
+        .into_iter()
+        .chain(fallback)
+        .map(|candidate| DropTarget {
+            window: candidate.window,
+            group: candidate.group,
+            kind: DropZoneKind::Edge(direction),
+        })
+        .collect()
+}
+
+fn choose_directional_target(
+    facts: &[TabRectFacts],
+    source_rect: Rect,
+    excluded_groups: &BTreeSet<GroupId>,
+    direction: DropEdge,
+) -> Option<DropTarget> {
+    directional_target_order(facts, source_rect, excluded_groups, direction)
+        .into_iter()
+        .next()
 }
 
 /// Choose the nearest solved neighbor in a keyboard move direction and return
@@ -6410,6 +6448,111 @@ pub fn plan_keyboard_group_move(
         },
     )?;
     plan_group_move_to_drop(workspace, group, target, new_split_group)
+}
+
+fn command_plan_is_transaction_legal(
+    workspace: &Workspace,
+    panels: &PanelCatalog,
+    plan: &WorkspaceCommandPlan,
+) -> bool {
+    let mut transaction = workspace.begin_transaction();
+    plan.execute(&mut transaction, panels).is_ok()
+}
+
+/// Traverse directional keyboard panel-drop candidates in deterministic order
+/// until one produces a transaction-legal command plan. Candidate construction
+/// uses `plan_panel_move_to_drop`, so a returned target is a genuine pointer
+/// drop destination rather than a keyboard-only approximation. Candidates whose
+/// typed target is invalid or whose exact plan fails validation are skipped.
+pub fn plan_next_legal_keyboard_panel_move(
+    workspace: &Workspace,
+    panels: &PanelCatalog,
+    solution: &LayoutSolution,
+    panel: PanelId,
+    direction: DropEdge,
+    ids: DropCommandIds,
+    activate: bool,
+) -> Result<Option<LegalDropTraversal>, CommandPlanError> {
+    let source_group = group_containing_panel_in_workspace(workspace, panel)
+        .ok_or(CommandPlanError::UnknownPanel { panel })?;
+    let window = group_window_in_workspace(workspace, source_group)
+        .ok_or(CommandPlanError::UnknownPanel { panel })?;
+    let facts = tab_rect_facts(solution);
+    let Some(source) = facts
+        .iter()
+        .copied()
+        .find(|entry| entry.window == window && entry.group == source_group)
+    else {
+        return Err(CommandPlanError::InvalidDropTarget {
+            reason: "moving panel has no solved geometry",
+        });
+    };
+    let excluded = BTreeSet::from([source_group]);
+    let mut skipped = Vec::new();
+    for target in directional_target_order(&facts, source.rect, &excluded, direction) {
+        match plan_panel_move_to_drop(workspace, panel, target, ids, activate) {
+            Ok(plan) if command_plan_is_transaction_legal(workspace, panels, &plan) => {
+                return Ok(Some(LegalDropTraversal {
+                    target,
+                    plan,
+                    skipped,
+                }));
+            }
+            _ => skipped.push(target),
+        }
+    }
+    Ok(None)
+}
+
+/// Traverse directional keyboard whole-group drop candidates in deterministic
+/// order until one produces a transaction-legal edge command plan. The exact
+/// pointer-drop planner is used for every candidate; invalid descendants,
+/// collapsed/hidden targets and depth overflows are skipped rather than
+/// terminating the traversal at the nearest geometric candidate.
+pub fn plan_next_legal_keyboard_group_move(
+    workspace: &Workspace,
+    panels: &PanelCatalog,
+    solution: &LayoutSolution,
+    group: GroupId,
+    direction: DropEdge,
+    new_split_group: GroupId,
+) -> Result<Option<LegalDropTraversal>, CommandPlanError> {
+    if !group_exists_in_workspace(workspace, group) {
+        return Err(CommandPlanError::UnknownGroup { group });
+    }
+    let window = group_window_in_workspace(workspace, group)
+        .ok_or(CommandPlanError::UnknownGroup { group })?;
+    let node = find_group_node(workspace.main(), group).or_else(|| {
+        workspace
+            .floats()
+            .iter()
+            .find_map(|floating| find_group_node(&floating.root, group))
+    });
+    let Some(node) = node else {
+        return Err(CommandPlanError::UnknownGroup { group });
+    };
+    let mut excluded = BTreeSet::new();
+    terminal_tab_group_ids(node, &mut excluded);
+    let Some(source_rect) = bounds_for_groups(solution, window, &excluded) else {
+        return Err(CommandPlanError::InvalidDropTarget {
+            reason: "moving group has no solved geometry",
+        });
+    };
+    let facts = tab_rect_facts(solution);
+    let mut skipped = Vec::new();
+    for target in directional_target_order(&facts, source_rect, &excluded, direction) {
+        match plan_group_move_to_drop(workspace, group, target, new_split_group) {
+            Ok(plan) if command_plan_is_transaction_legal(workspace, panels, &plan) => {
+                return Ok(Some(LegalDropTraversal {
+                    target,
+                    plan,
+                    skipped,
+                }));
+            }
+            _ => skipped.push(target),
+        }
+    }
+    Ok(None)
 }
 
 /// Direction for keyboard tab cycling or tab reordering.
