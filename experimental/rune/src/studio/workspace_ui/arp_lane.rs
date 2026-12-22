@@ -9,7 +9,7 @@
 
 use crate::design::{CAPTION, Tokens};
 use rune::tok::space::S1;
-use rune::{Cx, El, Key, LineCap, Shape, canvas, col, text};
+use rune::{Cx, El, Key, LineCap, Phase, Shape, canvas, col, text};
 
 pub const LANE_WIDTH: f32 = 480.0;
 pub const LANE_HEIGHT: f32 = 120.0;
@@ -42,6 +42,24 @@ pub struct ArpLaneUi {
     /// Keyboard-focused step.
     pub cursor: Option<usize>,
     pub gesture_seq: u64,
+    /// In-flight pointer drag: the ONLY pointer state, host model owns truth.
+    pub drag: Option<ArpDrag>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArpDrag {
+    pub step: usize,
+    pub start_offset: i32,
+    pub start_gate: f32,
+    pub press_x: f32,
+    pub press_y: f32,
+    pub revision: u64,
+    /// In-flight exact values — rendered live, committed exactly once at
+    /// release. Never written to the host mid-gesture: a mid-gesture write
+    /// would bump the model revision and invalidate the very gesture that
+    /// caused it.
+    pub cur_offset: i32,
+    pub cur_gate: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +69,15 @@ pub enum ArpLaneAction {
     NudgePitch { lane: String, delta: i32, revision: u64 },
     /// Gate edit in exact fractions.
     NudgeGate { lane: String, delta: f32, revision: u64 },
+    /// Pointer press at lane-local coordinates: hit-tests the step and
+    /// begins a graphical edit gesture.
+    PointerDown { lane: String, x: f32, y: f32, revision: u64 },
+    /// Pointer drag to lane-local coordinates: vertical is pitch in
+    /// semitones, horizontal is gate fraction — the graphical edit itself,
+    /// distinct from the text readout.
+    PointerMove { lane: String, x: f32, y: f32, revision: u64 },
+    /// Pointer release or cancellation: the in-flight gesture ends.
+    PointerEnd { lane: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +152,87 @@ pub fn reduce<S: ArpLaneHost>(s: &mut S, action: ArpLaneAction) -> Vec<ArpLaneIn
             let id = ui.gesture_seq;
             vec![ArpLaneIntent::GateSet { lane, step: c, gate, gesture_id: id }]
         }
+        ArpLaneAction::PointerDown { lane, x, y, revision } => {
+            let Some(model) = s.arp_lane_model(&lane) else { return vec![] };
+            if model.revision != revision || model.steps.is_empty() {
+                return vec![];
+            }
+            let n = model.steps.len().max(1) as f32;
+            let step_w = LANE_WIDTH / n;
+            let step = ((x / step_w).floor() as i32).clamp(0, model.steps.len() as i32 - 1) as usize;
+            // Pointer press keys the exact step — cursor follows the pointer.
+            let drag = match model.steps[step].offset {
+                Some(offset) if model.offsets_supported => Some(ArpDrag {
+                    step,
+                    start_offset: offset,
+                    start_gate: model.steps[step].gate,
+                    press_x: x,
+                    press_y: y,
+                    revision,
+                    cur_offset: offset,
+                    cur_gate: model.steps[step].gate,
+                }),
+                // Rests and unsupported engines: cursor keys but no edit
+                // gesture begins — there is nothing truthful to drag.
+                _ => None,
+            };
+            let ui = s.arp_lane_ui_mut();
+            ui.cursor = Some(step);
+            ui.drag = drag;
+            vec![]
+        }
+        ArpLaneAction::PointerMove { lane, x, y, revision } => {
+            let Some(model) = s.arp_lane_model(&lane) else { return vec![] };
+            if model.revision != revision {
+                s.arp_lane_ui_mut().drag = None; // stale gesture dies
+                return vec![];
+            }
+            let Some(drag) = s.arp_lane_ui().drag.clone() else { return vec![] };
+            if drag.revision != revision {
+                s.arp_lane_ui_mut().drag = None;
+                return vec![];
+            }
+            let semitone_h = LANE_HEIGHT / 2.0 / MAX_OFFSET as f32;
+            let n = model.steps.len().max(1) as f32;
+            let step_w = LANE_WIDTH / n;
+            // Vertical: exact semitone rounding of the drag delta.
+            let d_semi = (-(y - drag.press_y) / semitone_h).round() as i32;
+            let offset = clamp_offset(drag.start_offset + d_semi);
+            // Horizontal: exact gate fraction of a step width.
+            let gate = (drag.start_gate + (x - drag.press_x) / step_w).clamp(0.0, 1.0);
+            // In-flight only — the host is never written mid-gesture.
+            let ui = s.arp_lane_ui_mut();
+            if let Some(d) = ui.drag.as_mut() {
+                d.cur_offset = offset;
+                d.cur_gate = gate;
+            }
+            vec![]
+        }
+        ArpLaneAction::PointerEnd { lane } => {
+            let Some(model) = s.arp_lane_model(&lane) else { return vec![] };
+            let Some(drag) = s.arp_lane_ui().drag.clone() else { return vec![] };
+            if drag.revision != model.revision {
+                s.arp_lane_ui_mut().drag = None;
+                return vec![]; // stale gesture commits nothing
+            }
+            let base_offset = model.steps[drag.step].offset;
+            let base_gate = model.steps[drag.step].gate;
+            let ui = s.arp_lane_ui_mut();
+            ui.drag = None;
+            let mut out = vec![];
+            // Exactly-once commit: one gesture id, changed fields only.
+            if Some(drag.cur_offset) != base_offset {
+                ui.gesture_seq += 1;
+                let pid = ui.gesture_seq;
+                out.push(ArpLaneIntent::PitchSet { lane: lane.clone(), step: drag.step, offset: drag.cur_offset, gesture_id: pid });
+            }
+            if drag.cur_gate != base_gate {
+                ui.gesture_seq += 1;
+                let gid = ui.gesture_seq;
+                out.push(ArpLaneIntent::GateSet { lane, step: drag.step, gate: drag.cur_gate, gesture_id: gid });
+            }
+            out
+        }
     }
 }
 
@@ -134,7 +242,7 @@ pub fn dispatch_arp_lane<S: ArpLaneHost>(s: &mut S, action: ArpLaneAction) {
     }
 }
 
-fn lane_shape(model: &ArpLaneModel, cursor: Option<usize>, t: Tokens) -> Shape {
+fn lane_shape(model: &ArpLaneModel, cursor: Option<usize>, drag: Option<&ArpDrag>, t: Tokens) -> Shape {
     let mut shape = Shape::new();
     let n = model.steps.len().max(1) as f32;
     let step_w = LANE_WIDTH / n;
@@ -143,8 +251,13 @@ fn lane_shape(model: &ArpLaneModel, cursor: Option<usize>, t: Tokens) -> Shape {
     for (i, step) in model.steps.iter().enumerate() {
         let x0 = i as f32 * step_w;
         if let Some(offset) = step.offset {
+            // In-flight drag values render live on the dragged step.
+            let (offset, gate) = match drag {
+                Some(d) if d.step == i => (d.cur_offset, d.cur_gate),
+                _ => (offset, step.gate),
+            };
             let yc = center_y - offset as f32 * semitone_h;
-            let gate_w = step_w * step.gate.clamp(0.0, 1.0);
+            let gate_w = step_w * gate.clamp(0.0, 1.0);
             let color = if cursor == Some(i) { t.accent } else { t.text };
             shape = shape.rect([x0 + 1.0, yc - 3.0, gate_w.max(1.0), 6.0], color);
         }
@@ -163,6 +276,7 @@ fn lane_shape(model: &ArpLaneModel, cursor: Option<usize>, t: Tokens) -> Shape {
 pub fn view<S: ArpLaneHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &ArpLaneModel) -> El {
     let key = format!("wui-arp-{}", model.key);
     let lkey = model.key.clone();
+    let lkeyd = model.key.clone();
     let cursor = _s.arp_lane_ui().cursor;
 
     let mut panel = col()
@@ -181,25 +295,46 @@ pub fn view<S: ArpLaneHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model:
     }
 
     panel = panel.child(
-        canvas(lane_shape(model, cursor, t).view_box(LANE_WIDTH, LANE_HEIGHT))
+        canvas(lane_shape(model, cursor, _s.arp_lane_ui().drag.as_ref(), t).view_box(LANE_WIDTH, LANE_HEIGHT))
             .key(format!("{key}-canvas"))
             .w(LANE_WIDTH)
             .h(LANE_HEIGHT)
             .focusable(true)
             .label("arp lane steps")
+            .on_drag(move |s: &mut S, d: &mut rune::Drag, _tx| {
+                let live = match s.arp_lane_model(&lkeyd) {
+                    Some(m) => m.revision,
+                    None => return,
+                };
+                match d.phase {
+                    Phase::Down => dispatch_arp_lane(s, ArpLaneAction::PointerDown { lane: lkeyd.clone(), x: d.x, y: d.y, revision: live }),
+                    Phase::Move => dispatch_arp_lane(s, ArpLaneAction::PointerMove { lane: lkeyd.clone(), x: d.x, y: d.y, revision: live }),
+                    Phase::Up => dispatch_arp_lane(s, ArpLaneAction::PointerEnd { lane: lkeyd.clone() }),
+                }
+            })
             .on_key_preview(move |s: &mut S, ev, _tx| {
                 let live = match s.arp_lane_model(&lkey) {
                     Some(m) => m.revision,
                     None => return false,
                 };
                 let fine = ev.mods.shift;
+                let ctl = ev.mods.ctrl;
                 match ev.key {
-                    Key::Left => {
+                    Key::Left if !ctl => {
                         dispatch_arp_lane(s, ArpLaneAction::CursorKey { lane: lkey.clone(), dir: -1, revision: live });
                         true
                     }
-                    Key::Right => {
+                    Key::Right if !ctl => {
                         dispatch_arp_lane(s, ArpLaneAction::CursorKey { lane: lkey.clone(), dir: 1, revision: live });
+                        true
+                    }
+                    Key::Up if ctl => {
+                        // Accessible gate alternative: Ctrl+Up/Down exact 1/20 steps.
+                        dispatch_arp_lane(s, ArpLaneAction::NudgeGate { lane: lkey.clone(), delta: 0.05, revision: live });
+                        true
+                    }
+                    Key::Down if ctl => {
+                        dispatch_arp_lane(s, ArpLaneAction::NudgeGate { lane: lkey.clone(), delta: -0.05, revision: live });
                         true
                     }
                     Key::Up => {
