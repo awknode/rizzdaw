@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "add_return",
+      "name": "Miniature Air",
+      "effect": "reverb"
+    },
+    {
+      "op": "route",
+      "track": "Pad",
+      "send": "Miniature Air",
+      "send_db": -14.0
+    },
+    {
+      "op": "route",
+      "track": "Keys",
+      "send": "Miniature Air",
+      "send_db": -15.5
+    },
+    {
+      "op": "route",
+      "track": "Mallet",
+      "send": "Miniature Air",
+      "send_db": -15.0
+    },
+    {
+      "op": "route",
+      "track": "Lead",
+      "send": "Miniature Air",
+      "send_db": -11.5
+    },
+    {
+      "op": "route",
+      "track": "Percussion",
+      "send": "Miniature Air",
+      "send_db": -20.0
+    },
+    {
+      "op": "automate",
+      "track": "Miniature Air",
+      "lane": "volume",
+      "points": [
+        {
+          "tick": 0,
+          "value": -60.0
+        },
+        {
+          "tick": 3840,
+          "value": -10.0
+        },
+        {
+          "tick": 19200,
+          "value": -6.0
+        },
+        {
+          "tick": 23040,
+          "value": -13.0
+        },
+        {
+          "tick": 34560,
+          "value": -8.0
+        },
+        {
+          "tick": 42240,
+          "value": -16.0
+        },
+        {
+          "tick": 46080,
+          "value": -60.0
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Pad",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.08
+        },
+        {
+          "tick": 19200,
+          "value": 0.24
+        },
+        {
+          "tick": 23040,
+          "value": 0.06
+        },
+        {
+          "tick": 34560,
+          "value": 0.18
+        },
+        {
+          "tick": 46080,
+          "value": 0.08
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 7680,
+          "value": 0.16
+        },
+        {
+          "tick": 19200,
+          "value": 0.3
+        },
+        {
+          "tick": 23040,
+          "value": 0.44
+        },
+        {
+          "tick": 34560,
+          "value": 0.22
+        },
+        {
+          "tick": 42240,
+          "value": 0.14
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Mallet",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 3840,
+          "value": 0.24
+        },
+        {
+          "tick": 19200,
+          "value": 0.36
+        },
+        {
+          "tick": 23040,
+          "value": 0.48
+        },
+        {
+          "tick": 34560,
+          "value": 0.22
+        },
+        {
+          "tick": 42240,
+          "value": 0.18
+        }
+      ]
+    }
+  ]
+}

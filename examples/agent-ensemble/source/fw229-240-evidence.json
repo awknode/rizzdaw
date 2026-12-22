@@ -1,0 +1,926 @@
+{
+  "assignment": "FW229-240 cohesive ensemble miniature with new note_edit transforms and both fallbacks",
+  "cli": {
+    "actions": 29,
+    "actionsSchemaSha256": "133bf97c4fb08d077ece1bc7076e54ac723ccbdf919fa0a81deafa3a5a3f2bd2",
+    "binarySha256": "26e53d1a4bd8b577221239e53956f7087240c2c010235fec71dd3867749b7cc8",
+    "buildExit": 0,
+    "buildSeconds": 50.61,
+    "commit": "b69ce251d5c3d65bd0e4a32b2345f06934e41803",
+    "parent": "48222a41f7370a5b72edaf79d032fbdec2aa39e3",
+    "tree": "de8c33d58288e13d7b9dbf2574742299588dab87",
+    "version": "rizzdaw-cli 0.9.2"
+  },
+  "commands": {
+    "chain": [
+      "blank",
+      "apply foundation",
+      "apply control notes",
+      "apply send/transition automation",
+      "validate control",
+      "inspect control",
+      "render control",
+      "apply transform+inverse",
+      "validate final",
+      "inspect final",
+      "render final",
+      "render final repeat",
+      "apply alternate reharmonization",
+      "validate alternate",
+      "inspect alternate",
+      "render alternate",
+      "apply sparse duet",
+      "validate sparse",
+      "inspect sparse",
+      "render sparse"
+    ],
+    "evidenceCliInvocationsExcludingBuildVersionActions": 20,
+    "exit0": 20,
+    "intentionalNonzero": 0,
+    "renderFlags": "--rate 48000 --range 13 --block 512",
+    "unexpectedNonzero": 0
+  },
+  "independentReopen": "validate, inspect and render are independent CLI process reopens of the saved .rizz; final and final-repeat renders are bit-identical, and fallback projects validate independently.",
+  "limitations": [
+    "Offline render/hash/RMS evidence only; no acoustic listening or realtime CPU claim.",
+    "Send movement is automated at return-bus volume because the CLI exposes no per-track send-level automation target.",
+    "Independent reopen means independent CLI process reopen/validate/render of saved projects, not a GUI close/reopen.",
+    "The inverse edit restores pitch exactly but intentionally does not invert humanized timing/velocity; those remain the expressive transformed performance.",
+    "Alternate reharmonization replaces complete Pad/Keys note rows rather than using a harmonic-specific edit operation.",
+    "Sparse duet intentionally clears four voices with [] notes actions."
+  ],
+  "miniature": {
+    "bars": 12,
+    "deliberateRestAttackCounts": {
+      "Bass": {
+        "coda": 1,
+        "introFirstHalf": 0,
+        "turnaroundSecondHalf": 0
+      },
+      "Keys": {
+        "coda": 6,
+        "introFirstHalf": 3,
+        "turnaroundSecondHalf": 0
+      },
+      "Lead": {
+        "coda": 2,
+        "introFirstHalf": 0,
+        "turnaroundSecondHalf": 0
+      },
+      "Mallet": {
+        "coda": 0,
+        "introFirstHalf": 0,
+        "turnaroundSecondHalf": 1
+      },
+      "Pad": {
+        "coda": 5,
+        "introFirstHalf": 5,
+        "turnaroundSecondHalf": 0
+      },
+      "Percussion": {
+        "coda": 0,
+        "introFirstHalf": 0,
+        "turnaroundSecondHalf": 6
+      }
+    },
+    "dynamicContrastFinalRms": {
+      "A": 0.022321697241132577,
+      "B": 0.026540508349061024,
+      "coda": 0.01269750364775664,
+      "intro": 0.01240657733828825,
+      "reprise": 0.018729670943501454,
+      "tail": 0.0038494463944014554,
+      "turnaround": 0.018743954571442786
+    },
+    "notes": 308,
+    "ppq": 960,
+    "renderBars": 13,
+    "sections": {
+      "A": "bars2-5",
+      "B": "bars7-9",
+      "coda": "bar12",
+      "intro": "bar1",
+      "reprise": "bars10-11",
+      "turnaround": "bar6"
+    },
+    "tempoBpm": 100,
+    "ticks": 46080,
+    "title": "Low Lantern miniature",
+    "tracks": [
+      {
+        "highestKey": 72,
+        "lowestKey": 43,
+        "maxHeldNotes": 5,
+        "notes": 60,
+        "track": "Pad",
+        "velocityMax": 81,
+        "velocityMin": 42
+      },
+      {
+        "highestKey": 81,
+        "lowestKey": 58,
+        "maxHeldNotes": 2,
+        "notes": 66,
+        "track": "Keys",
+        "velocityMax": 80,
+        "velocityMin": 42
+      },
+      {
+        "highestKey": 53,
+        "lowestKey": 31,
+        "maxHeldNotes": 1,
+        "notes": 34,
+        "track": "Bass",
+        "velocityMax": 80,
+        "velocityMin": 44
+      },
+      {
+        "highestKey": 79,
+        "lowestKey": 72,
+        "maxHeldNotes": 1,
+        "notes": 56,
+        "track": "Mallet",
+        "velocityMax": 96,
+        "velocityMin": 60
+      },
+      {
+        "highestKey": 77,
+        "lowestKey": 65,
+        "maxHeldNotes": 1,
+        "notes": 30,
+        "track": "Lead",
+        "velocityMax": 96,
+        "velocityMin": 48
+      },
+      {
+        "highestKey": 53,
+        "lowestKey": 36,
+        "maxHeldNotes": 2,
+        "notes": 62,
+        "track": "Percussion",
+        "velocityMax": 76,
+        "velocityMin": 28
+      }
+    ]
+  },
+  "newTransformEvidence": {
+    "codaUntouchedKeys": [
+      74,
+      72
+    ],
+    "controlKeys": [
+      74,
+      72,
+      70,
+      69,
+      67,
+      65,
+      67,
+      69
+    ],
+    "controlRenderPreserved": {
+      "bytes": 11980868,
+      "frames": 1497600,
+      "peak": 0.1310405433177948,
+      "rms": 0.020703610066039036,
+      "seconds": 31.2,
+      "sections": {
+        "A": {
+          "peak": 0.11817964911460876,
+          "rms": 0.022321697241132577
+        },
+        "B": {
+          "peak": 0.1310405433177948,
+          "rms": 0.026541175643085776
+        },
+        "coda": {
+          "peak": 0.050322744995355606,
+          "rms": 0.012697362952785726
+        },
+        "intro": {
+          "peak": 0.06519556790590286,
+          "rms": 0.01240657733828825
+        },
+        "reprise": {
+          "peak": 0.0894845649600029,
+          "rms": 0.019807551145838202
+        },
+        "tail": {
+          "peak": 0.021542053669691086,
+          "rms": 0.003849446394276987
+        },
+        "turnaround": {
+          "peak": 0.10412296652793884,
+          "rms": 0.018743954571442786
+        }
+      },
+      "sha256": "47748d8a9576099fb981cd7a768d0dcbb5aaa5f6b11d69333e88dc01f033c383"
+    },
+    "controlRows": [
+      {
+        "duration": 620,
+        "key": 74,
+        "start": 34560,
+        "velocity": 72
+      },
+      {
+        "duration": 620,
+        "key": 72,
+        "start": 35520,
+        "velocity": 68
+      },
+      {
+        "duration": 620,
+        "key": 70,
+        "start": 36480,
+        "velocity": 64
+      },
+      {
+        "duration": 620,
+        "key": 69,
+        "start": 37440,
+        "velocity": 70
+      },
+      {
+        "duration": 620,
+        "key": 67,
+        "start": 38400,
+        "velocity": 66
+      },
+      {
+        "duration": 620,
+        "key": 65,
+        "start": 39360,
+        "velocity": 62
+      },
+      {
+        "duration": 620,
+        "key": 67,
+        "start": 40320,
+        "velocity": 70
+      },
+      {
+        "duration": 900,
+        "key": 69,
+        "start": 41280,
+        "velocity": 78
+      }
+    ],
+    "finalKeys": [
+      74,
+      72,
+      70,
+      69,
+      67,
+      65,
+      67,
+      69
+    ],
+    "finalRows": [
+      {
+        "duration": 233,
+        "key": 74,
+        "start": 34558,
+        "velocity": 72
+      },
+      {
+        "duration": 233,
+        "key": 72,
+        "start": 35039,
+        "velocity": 68
+      },
+      {
+        "duration": 233,
+        "key": 70,
+        "start": 35517,
+        "velocity": 60
+      },
+      {
+        "duration": 233,
+        "key": 69,
+        "start": 36003,
+        "velocity": 65
+      },
+      {
+        "duration": 233,
+        "key": 67,
+        "start": 36476,
+        "velocity": 61
+      },
+      {
+        "duration": 233,
+        "key": 65,
+        "start": 36963,
+        "velocity": 63
+      },
+      {
+        "duration": 233,
+        "key": 67,
+        "start": 37436,
+        "velocity": 74
+      },
+      {
+        "duration": 338,
+        "key": 69,
+        "start": 37914,
+        "velocity": 73
+      }
+    ],
+    "inverse": "diatonic steps -2 same root/scale, selection narrowed to transformed reprise span so the coda is not edited",
+    "inversePitchRestorationExact": true,
+    "transform": "diatonic steps +2 in D natural minor, rhythm_ratio [1,2], length_ratio [3,4], humanize seed229 timing\u00b18 velocity\u00b15",
+    "voice": "Lead reprise only"
+  },
+  "noUploads": "No audio, project, media or binary artifacts are committed or uploaded.",
+  "nonDuplication": "Original 12-bar D natural-minor miniature at 100 BPM written for the six FW217-228 bank voices; no F-sharp minor Tidemarks recipe, clip, note row or arrangement file was copied.",
+  "projectEvidence": {
+    "alternateRevision": "6047e163bea8cb98e0eddca47a6476111c75148ba1fa02f805397d6d0e1eb7e4",
+    "controlRevision": "e4fde8e2523fafdb39b786cf3c6c38cb39e78a4111105ab9cec6516420274560",
+    "finalRevision": "06615393267ba3f7cc544db0671b091f132430a13911f4213bebf628dc7716b0",
+    "noteCounts": {
+      "alternate": 308,
+      "control": 308,
+      "final": 308,
+      "sparse": 30
+    },
+    "projectSha256": {
+      "a0": "dcd08591028d7b14e6941669c63b63c7a7c8cf8be00179f67762772a79432657",
+      "a1": "0203468c8a386b3a27be9e25d9e5f735f1e02183893137659d646e10aae995fe",
+      "a2": "eeb578e29bc2e24fd0648f7cda838418ad9a22ec25087aa98fcf4320c86c12c1",
+      "a3": "a0b49e04c2bd8f0873b0894d3b5aa06d2d56c64b94960242d5b58376e1da1a1e",
+      "a4": "d92dab8656ee871412edd424114758333f4823c5c6b80f63fbf342a98e0d3778",
+      "a5": "ebe0a5f895d00096e8df0e3215ab01aaa151b364efd1cb0027bf5daa2a00f970",
+      "a6": "40140220410927daa6f5fb53a2107e30e8da8866ba958abe7ab207de4722dd4d"
+    },
+    "sparseRevision": "2158470dca06e2a1d30a79f811ad4414712bd0a1fa7f8ff8220d104765809ea4",
+    "trackCount": 7
+  },
+  "recipes": [
+    {
+      "actions": 8,
+      "path": "experimental/forge-visual-model/song-sketch/fw229-foundation-miniature-recipe.json",
+      "sha256": "368b56ecc1db0d6945e4b26f234e64dcffb2c2283d2bb8be21bfd6b85d219865"
+    },
+    {
+      "actions": 6,
+      "path": "experimental/forge-visual-model/song-sketch/fw230-235-control-miniature-notes-recipe.json",
+      "sha256": "5ac7d0c497ab2fb1bbf9bf52230f691d26228779111bcb259575747b0670c1a4"
+    },
+    {
+      "actions": 2,
+      "path": "experimental/forge-visual-model/song-sketch/fw236-lead-transform-inverse-recipe.json",
+      "sha256": "d33c40f9c8d9b4287926896eefea0a4cada3de7f0fd3cd650422beceaec53923"
+    },
+    {
+      "actions": 10,
+      "path": "experimental/forge-visual-model/song-sketch/fw237-238-send-transition-automation-recipe.json",
+      "sha256": "c2ef5d418bb061204832929ce2c58a2a414d3b2a7e18705e23d902b1c92f04e4"
+    },
+    {
+      "actions": 2,
+      "path": "experimental/forge-visual-model/song-sketch/fw239-alternate-reharmonization-fallback-recipe.json",
+      "sha256": "b436b1a28aedc21a3aff498cd1bb3d1d26c11aa911957f5347d0c90bb02e5cbe"
+    },
+    {
+      "actions": 6,
+      "path": "experimental/forge-visual-model/song-sketch/fw240-sparse-duet-fallback-recipe.json",
+      "sha256": "2fe60b9c01d7cef1f06a900c8f431e4622f6725c4f2bdc26cbd6cd38f0f60d3b"
+    }
+  ],
+  "renderEvidence": {
+    "alt": {
+      "bytes": 11980868,
+      "frames": 1497600,
+      "peak": 0.1291476935148239,
+      "rms": 0.020692243820924223,
+      "seconds": 31.2,
+      "sections": {
+        "A": {
+          "peak": 0.11817964911460876,
+          "rms": 0.022321697241132577
+        },
+        "B": {
+          "peak": 0.1291476935148239,
+          "rms": 0.02690922537967695
+        },
+        "coda": {
+          "peak": 0.050322744995355606,
+          "rms": 0.012697503647253288
+        },
+        "intro": {
+          "peak": 0.06519556790590286,
+          "rms": 0.01240657733828825
+        },
+        "reprise": {
+          "peak": 0.09040754288434982,
+          "rms": 0.01896761283523617
+        },
+        "tail": {
+          "peak": 0.021542053669691086,
+          "rms": 0.003849446394383805
+        },
+        "turnaround": {
+          "peak": 0.10412296652793884,
+          "rms": 0.018743954571442786
+        }
+      },
+      "sha256": "047ecd79c18702dfb8988d598ec066da30bb77af72ad3ea5f8645555fc2d0535"
+    },
+    "control": {
+      "bytes": 11980868,
+      "frames": 1497600,
+      "peak": 0.1310405433177948,
+      "rms": 0.020703610066039036,
+      "seconds": 31.2,
+      "sections": {
+        "A": {
+          "peak": 0.11817964911460876,
+          "rms": 0.022321697241132577
+        },
+        "B": {
+          "peak": 0.1310405433177948,
+          "rms": 0.026541175643085776
+        },
+        "coda": {
+          "peak": 0.050322744995355606,
+          "rms": 0.012697362952785726
+        },
+        "intro": {
+          "peak": 0.06519556790590286,
+          "rms": 0.01240657733828825
+        },
+        "reprise": {
+          "peak": 0.0894845649600029,
+          "rms": 0.019807551145838202
+        },
+        "tail": {
+          "peak": 0.021542053669691086,
+          "rms": 0.003849446394276987
+        },
+        "turnaround": {
+          "peak": 0.10412296652793884,
+          "rms": 0.018743954571442786
+        }
+      },
+      "sha256": "47748d8a9576099fb981cd7a768d0dcbb5aaa5f6b11d69333e88dc01f033c383"
+    },
+    "final": {
+      "bytes": 11980868,
+      "frames": 1497600,
+      "peak": 0.1310405433177948,
+      "repeatBitIdentical": true,
+      "rms": 0.02054850434223853,
+      "seconds": 31.2,
+      "sections": {
+        "A": {
+          "peak": 0.11817964911460876,
+          "rms": 0.022321697241132577
+        },
+        "B": {
+          "peak": 0.1310405433177948,
+          "rms": 0.026540508349061024
+        },
+        "coda": {
+          "peak": 0.050322744995355606,
+          "rms": 0.01269750364775664
+        },
+        "intro": {
+          "peak": 0.06519556790590286,
+          "rms": 0.01240657733828825
+        },
+        "reprise": {
+          "peak": 0.09736660867929459,
+          "rms": 0.018729670943501454
+        },
+        "tail": {
+          "peak": 0.021542053669691086,
+          "rms": 0.0038494463944014554
+        },
+        "turnaround": {
+          "peak": 0.10412296652793884,
+          "rms": 0.018743954571442786
+        }
+      },
+      "sha256": "2a4d823559708b12416dcdb8601740371455f04a8b624d4bcbf4792e5c30ab41"
+    },
+    "sparse": {
+      "bytes": 11980868,
+      "frames": 1497600,
+      "peak": 0.04872720316052437,
+      "rms": 0.009077013506611357,
+      "seconds": 31.2,
+      "sections": {
+        "A": {
+          "peak": 0.03617443889379501,
+          "rms": 0.009769393674135193
+        },
+        "B": {
+          "peak": 0.04872720316052437,
+          "rms": 0.010373837050987204
+        },
+        "coda": {
+          "peak": 0.03636106103658676,
+          "rms": 0.00754294331308196
+        },
+        "intro": {
+          "peak": 0.026844820007681847,
+          "rms": 0.0064610831080771005
+        },
+        "reprise": {
+          "peak": 0.043676283210515976,
+          "rms": 0.009812141916136437
+        },
+        "tail": {
+          "peak": 3.0421540841985006e-09,
+          "rms": 3.0225447036884544e-10
+        },
+        "turnaround": {
+          "peak": 0.034766122698783875,
+          "rms": 0.008676792111680499
+        }
+      },
+      "sha256": "b46add316453d8fb89a67cac6d15c230fd5445c54d16744acd3df1288af731ae"
+    }
+  },
+  "rowEvidence": {
+    "fw229Intro": "bar1 uses Pad/Keys/Bass only after the first-half bass rest; no Lead/Mallet/Percussion attacks in the first half.",
+    "fw230A": "bars2-5 establish full but moderate ensemble; A final RMS 0.022321697241132577",
+    "fw231Turnaround": "bar6 cuts Pad/Keys/Bass/Lead attacks out of the second half while Mallet/Percussion answer; return volume and depth automation transition.",
+    "fw232B": "bars7-9 are the high-density/high-RMS section; final B RMS 0.026540508349061024 versus intro 0.01240657733828825",
+    "fw233Reprise": "bars10-11 reuse the lead contour at lower density; Lead reprise is rhythm-compressed, length-shortened and seeded-humanized.",
+    "fw234Coda": "bar12 returns to Pad/Keys/Bass/Lead only; Mallet/Percussion have zero coda attacks.",
+    "fw235DeliberateRests": {
+      "Bass": {
+        "coda": 1,
+        "introFirstHalf": 0,
+        "turnaroundSecondHalf": 0
+      },
+      "Keys": {
+        "coda": 6,
+        "introFirstHalf": 3,
+        "turnaroundSecondHalf": 0
+      },
+      "Lead": {
+        "coda": 2,
+        "introFirstHalf": 0,
+        "turnaroundSecondHalf": 0
+      },
+      "Mallet": {
+        "coda": 0,
+        "introFirstHalf": 0,
+        "turnaroundSecondHalf": 1
+      },
+      "Pad": {
+        "coda": 5,
+        "introFirstHalf": 5,
+        "turnaroundSecondHalf": 0
+      },
+      "Percussion": {
+        "coda": 0,
+        "introFirstHalf": 0,
+        "turnaroundSecondHalf": 6
+      }
+    },
+    "fw236DynamicContrast": {
+      "measuredFinalSectionRms": {
+        "A": 0.022321697241132577,
+        "B": 0.026540508349061024,
+        "coda": 0.01269750364775664,
+        "intro": 0.01240657733828825,
+        "reprise": 0.018729670943501454,
+        "tail": 0.0038494463944014554,
+        "turnaround": 0.018743954571442786
+      },
+      "writtenVelocityRanges": {
+        "Bass": [
+          44,
+          80
+        ],
+        "Keys": [
+          42,
+          80
+        ],
+        "Lead": [
+          48,
+          96
+        ],
+        "Mallet": [
+          60,
+          96
+        ],
+        "Pad": [
+          42,
+          81
+        ],
+        "Percussion": [
+          28,
+          76
+        ]
+      }
+    },
+    "fw237SendMoves": {
+      "cliBoundary": "return-bus volume is automated; the current CLI has no per-track send-level automation target",
+      "returnVolumeAutomation": [
+        {
+          "tick": 0,
+          "value": -60.0
+        },
+        {
+          "tick": 3840,
+          "value": -10.0
+        },
+        {
+          "tick": 19200,
+          "value": -6.0
+        },
+        {
+          "tick": 23040,
+          "value": -13.0
+        },
+        {
+          "tick": 34560,
+          "value": -8.0
+        },
+        {
+          "tick": 42240,
+          "value": -16.0
+        },
+        {
+          "tick": 46080,
+          "value": -60.0
+        }
+      ],
+      "staticSendDb": {
+        "Keys": -15.5,
+        "Lead": -11.5,
+        "Mallet": -15.0,
+        "Pad": -14.0,
+        "Percussion": -20.0
+      }
+    },
+    "fw238TransitionAutomation": {
+      "occupiedMatrixLanes": {
+        "Lead": {
+          "bindings": [
+            {
+              "dest": "filter1.cutoff",
+              "instrument": "3b593d42-0115-44c0-8594-3f1a6a101871",
+              "slot": 1,
+              "source": "velocity",
+              "via": null
+            }
+          ],
+          "lanes": [
+            {
+              "points": [
+                {
+                  "shape": "linear",
+                  "tick": 7680,
+                  "value": 0.16
+                },
+                {
+                  "shape": "linear",
+                  "tick": 19200,
+                  "value": 0.3
+                },
+                {
+                  "shape": "linear",
+                  "tick": 23040,
+                  "value": 0.44
+                },
+                {
+                  "shape": "linear",
+                  "tick": 34560,
+                  "value": 0.22
+                },
+                {
+                  "shape": "linear",
+                  "tick": 42240,
+                  "value": 0.14
+                }
+              ],
+              "target": "forge.matrix.1.depth"
+            }
+          ],
+          "version": 2
+        },
+        "Mallet": {
+          "bindings": [
+            {
+              "dest": "filter1.cutoff",
+              "instrument": "e06e128a-3ac7-4cf6-9ba8-61c698a9743f",
+              "slot": 1,
+              "source": "velocity",
+              "via": null
+            }
+          ],
+          "lanes": [
+            {
+              "points": [
+                {
+                  "shape": "linear",
+                  "tick": 3840,
+                  "value": 0.24
+                },
+                {
+                  "shape": "linear",
+                  "tick": 19200,
+                  "value": 0.36
+                },
+                {
+                  "shape": "linear",
+                  "tick": 23040,
+                  "value": 0.48
+                },
+                {
+                  "shape": "linear",
+                  "tick": 34560,
+                  "value": 0.22
+                },
+                {
+                  "shape": "linear",
+                  "tick": 42240,
+                  "value": 0.18
+                }
+              ],
+              "target": "forge.matrix.1.depth"
+            }
+          ],
+          "version": 2
+        },
+        "Pad": {
+          "bindings": [
+            {
+              "dest": "filter1.cutoff",
+              "instrument": "a7585800-0543-4a41-a9e6-4c2955a72d4b",
+              "slot": 1,
+              "source": "lfo1",
+              "via": null
+            }
+          ],
+          "lanes": [
+            {
+              "points": [
+                {
+                  "shape": "linear",
+                  "tick": 0,
+                  "value": 0.08
+                },
+                {
+                  "shape": "linear",
+                  "tick": 19200,
+                  "value": 0.24
+                },
+                {
+                  "shape": "linear",
+                  "tick": 23040,
+                  "value": 0.06
+                },
+                {
+                  "shape": "linear",
+                  "tick": 34560,
+                  "value": 0.18
+                },
+                {
+                  "shape": "linear",
+                  "tick": 46080,
+                  "value": 0.08
+                }
+              ],
+              "target": "forge.matrix.1.depth"
+            }
+          ],
+          "version": 2
+        }
+      }
+    },
+    "fw239AlternateReharmonizationFallback": {
+      "bSection": {
+        "alternateBKeys": [
+          44,
+          48,
+          50,
+          51,
+          55,
+          56,
+          57,
+          60,
+          62,
+          63,
+          64,
+          66,
+          67,
+          69
+        ],
+        "finalBKeys": [
+          46,
+          48,
+          53,
+          55,
+          58,
+          60,
+          62,
+          64,
+          65,
+          67,
+          69,
+          72
+        ],
+        "keysChangedRows": 18,
+        "padChangedRows": 15
+      },
+      "hashDistinctFromFinal": true,
+      "recipe": "experimental/forge-visual-model/song-sketch/fw239-alternate-reharmonization-fallback-recipe.json",
+      "render": {
+        "bytes": 11980868,
+        "frames": 1497600,
+        "peak": 0.1291476935148239,
+        "rms": 0.020692243820924223,
+        "seconds": 31.2,
+        "sections": {
+          "A": {
+            "peak": 0.11817964911460876,
+            "rms": 0.022321697241132577
+          },
+          "B": {
+            "peak": 0.1291476935148239,
+            "rms": 0.02690922537967695
+          },
+          "coda": {
+            "peak": 0.050322744995355606,
+            "rms": 0.012697503647253288
+          },
+          "intro": {
+            "peak": 0.06519556790590286,
+            "rms": 0.01240657733828825
+          },
+          "reprise": {
+            "peak": 0.09040754288434982,
+            "rms": 0.01896761283523617
+          },
+          "tail": {
+            "peak": 0.021542053669691086,
+            "rms": 0.003849446394383805
+          },
+          "turnaround": {
+            "peak": 0.10412296652793884,
+            "rms": 0.018743954571442786
+          }
+        },
+        "sha256": "047ecd79c18702dfb8988d598ec066da30bb77af72ad3ea5f8645555fc2d0535"
+      }
+    },
+    "fw240SparseDuetFallback": {
+      "bassNotes": 21,
+      "emptyVoices": [
+        "Pad",
+        "Keys",
+        "Mallet",
+        "Percussion"
+      ],
+      "hashDistinctFromFinal": true,
+      "leadNotes": 9,
+      "notes": 30,
+      "recipe": "experimental/forge-visual-model/song-sketch/fw240-sparse-duet-fallback-recipe.json",
+      "render": {
+        "bytes": 11980868,
+        "frames": 1497600,
+        "peak": 0.04872720316052437,
+        "rms": 0.009077013506611357,
+        "seconds": 31.2,
+        "sections": {
+          "A": {
+            "peak": 0.03617443889379501,
+            "rms": 0.009769393674135193
+          },
+          "B": {
+            "peak": 0.04872720316052437,
+            "rms": 0.010373837050987204
+          },
+          "coda": {
+            "peak": 0.03636106103658676,
+            "rms": 0.00754294331308196
+          },
+          "intro": {
+            "peak": 0.026844820007681847,
+            "rms": 0.0064610831080771005
+          },
+          "reprise": {
+            "peak": 0.043676283210515976,
+            "rms": 0.009812141916136437
+          },
+          "tail": {
+            "peak": 3.0421540841985006e-09,
+            "rms": 3.0225447036884544e-10
+          },
+          "turnaround": {
+            "peak": 0.034766122698783875,
+            "rms": 0.008676792111680499
+          }
+        },
+        "sha256": "b46add316453d8fb89a67cac6d15c230fd5445c54d16744acd3df1288af731ae"
+      }
+    }
+  },
+  "schema": 1
+}

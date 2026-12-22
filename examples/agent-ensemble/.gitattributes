@@ -1,0 +1,2 @@
+# Keep the contributor's SHA-256 inputs byte-identical across checkouts.
+source/*.json -text
