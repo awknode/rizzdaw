@@ -10568,4 +10568,3 @@ fn uiw240_scale_factors_measured() {
         assert!(root[3] > 40.0, "strip has real height at {scale}x");
     }
 }
-
