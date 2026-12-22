@@ -80,6 +80,8 @@ pub struct Preview {
     pub matrix_ext_intents: Vec<String>,
     pub musician_flows: Vec<workspace_ui::musician_flow::MusicianFlowModel>,
     pub musician_flow_intents: Vec<String>,
+    pub navstops: Vec<workspace_ui::navstop::NavStopModel>,
+    pub navstop_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -469,6 +471,37 @@ impl Default for Preview {
             notes_toolbar_intents: Vec::new(),
             matrix_ext_intents: Vec::new(),
             musician_flow_intents: Vec::new(),
+            navstop_intents: Vec::new(),
+            navstops: {
+                use workspace_ui::navstop::*;
+                let member = |key: &str, label: &str, kind: StopKind, disabled: Option<&str>, active: bool| NavMember {
+                    key: key.into(), label: label.into(), kind,
+                    disabled_reason: disabled.map(str::to_string), active,
+                };
+                vec![
+                    NavStopModel {
+                        key: "nav".into(), root_label: "notes toolbar".into(), kind: StopKind::CompositeRoot,
+                        members: vec![
+                            member("seek-start", "start", StopKind::RulerSeek, None, false),
+                            member("seek-end", "end", StopKind::RulerSeek, None, false),
+                            member("act-transpose", "transpose", StopKind::ToolbarAction, None, true),
+                            member("act-quantize", "quantize", StopKind::ToolbarAction, Some("no notes selected"), false),
+                        ],
+                        mask: ModalMask::None,
+                        drilled: None, entry_key: Some("notes-editor".into()),
+                        narrow: true, page: "notes".into(),
+                        session: 11, revision: 1,
+                    },
+                    NavStopModel {
+                        key: "nav-masked".into(), root_label: "record panel".into(), kind: StopKind::CompositeRoot,
+                        members: vec![member("m1", "arm", StopKind::Member, None, false)],
+                        mask: ModalMask::Masked { modal: "export dialog".into() },
+                        drilled: None, entry_key: None,
+                        narrow: false, page: "record".into(),
+                        session: 11, revision: 1,
+                    },
+                ]
+            },
             musician_flows: {
                 use workspace_ui::musician_flow::*;
                 vec![
@@ -1398,6 +1431,9 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     for m in s.musician_flows.iter() {
         root = root.child(workspace_ui::musician_flow::view::<Preview>(s, _cx, t, m, 420.0));
+    }
+    for m in s.navstops.iter() {
+        root = root.child(workspace_ui::navstop::view::<Preview>(s, _cx, t, m, 420.0));
     }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
@@ -2646,6 +2682,36 @@ impl workspace_ui::musician_flow::MusicianFlowHost for Preview {
                     m.revision += 1;
                 }
             }
+        }
+    }
+}
+
+impl workspace_ui::navstop::NavStopHost for Preview {
+    fn navstop_intent(&mut self, action: workspace_ui::navstop::NavStopAction) {
+        use workspace_ui::navstop::NavStopAction as A;
+        let (tag, key, session, revision) = match &action {
+            A::DrillIn { key, session, revision } => ("drillin".to_owned(), key.clone(), *session, *revision),
+            A::EscapeBack { key, session, revision } => ("escapeback".to_owned(), key.clone(), *session, *revision),
+            A::Activate { key, member, session, revision } => (format!("activate-{member}"), key.clone(), *session, *revision),
+        };
+        if let Some(m) = self.navstops.iter_mut().find(|m| m.key == key) {
+            if m.session != session || m.revision != revision {
+                self.navstop_intents.push(format!("retired-stale:{key}"));
+                return;
+            }
+            self.navstop_intents.push(format!("{tag}:{key}"));
+            match tag.as_str() {
+                "drillin" => {
+                    // focus the active member, or the first enabled one
+                    let target = m.members.iter().find(|mm| mm.active && mm.disabled_reason.is_none())
+                        .or_else(|| m.members.iter().find(|mm| mm.disabled_reason.is_none()))
+                        .map(|mm| mm.key.clone());
+                    m.drilled = target;
+                }
+                "escapeback" => { m.drilled = None; }
+                _ => {}
+            }
+            m.revision += 1;
         }
     }
 }

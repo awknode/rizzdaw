@@ -12984,3 +12984,224 @@ fn uiw384_stale_session_refusal() {
     assert!(rt.state.musician_flow_intents.iter().any(|i| i == "retired-stale:mfl"), "stale refused");
     assert!(rt.state.musician_flows[0].loop_region.as_ref().unwrap().enabled, "stale never toggled");
 }
+// ---- UIW385–396 navigation-stop adapter ----
+
+use crate::workspace_ui::navstop as nav;
+
+fn nav_key(p: &str) -> String { format!("wui-nav-{}", p) }
+fn nav_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn nav_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw385_toolbar_root_vs_members() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let rl = nav_label(&rt, &nav_key("nav-root"));
+    assert!(rl.contains("notes toolbar — group, press Enter to enter"), "root is ONE stop with drill-in naming: {rl}");
+    // members are named as members, never as parallel roots
+    assert!(!nav_label(&rt, &nav_key("nav-member-act-transpose")).contains("— member"), "transpose is an action, not plain member");
+}
+
+#[test]
+fn uiw386_ruler_seek_vs_toolbar_action() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let seek = nav_label(&rt, &nav_key("nav-member-seek-start"));
+    assert!(seek.contains("seek to start — navigation, not an edit"), "seek distinct: {seek}");
+    let act = nav_label(&rt, &nav_key("nav-member-act-transpose"));
+    assert!(act.contains("transpose — action"), "action distinct: {act}");
+    assert!(!act.contains("navigation"), "action never confused with seek");
+    assert!(!seek.contains("— action"), "seek never confused with action");
+}
+
+#[test]
+fn uiw387_disabled_but_readable() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // disabled quantize is STILL present, focusable, readable with reason
+    let k = nav_key("nav-member-act-quantize");
+    let binding = rt.elements();
+    let el = binding.iter().find(|e| e.key.as_deref() == Some(k.as_str()));
+    assert!(el.is_some(), "disabled control present — never vanished");
+    assert!(el.unwrap().focusable, "disabled control focusable for discoverability");
+    let l = el.unwrap().label.clone().unwrap_or_default();
+    assert!(l.contains("unavailable — no notes selected"), "exact reason readable: {l}");
+    // but no activation intent fires — disabled truth
+    rt.click(&k);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(!rt.state.navstop_intents.iter().any(|i| i.contains("quantize")), "disabled never activates");
+}
+
+#[test]
+fn uiw388_active_member_identity() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let t = nav_text(&rt, &nav_key("nav-member-act-transpose-text"));
+    assert!(t.contains("●"), "active member marked: {t}");
+    assert!(!nav_text(&rt, &nav_key("nav-member-seek-start-text")).contains("●"), "inactive unmarked");
+}
+
+#[test]
+fn uiw389_keyboard_drill_in() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // drill-in picks the ACTIVE member first
+    rt.click(&nav_key("nav-root"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.navstop_intents.iter().any(|i| i == "drillin:nav"), "drill-in intent");
+    assert_eq!(rt.state.navstops[0].drilled.as_deref(), Some("act-transpose"), "drill-in targets active member");
+    // keyboard path: focus root + Enter
+    rt.update(|_s, tx| tx.focus(nav_key("nav-root"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.navstop_intents.iter().filter(|i| i == &"drillin:nav").count() >= 2, "keyboard drill-in works");
+}
+
+#[test]
+fn uiw390_escape_back_to_entry() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _| { s.navstops[0].drilled = Some("act-transpose".into()); });
+    rt.frame(0.016);
+    let l = nav_label(&rt, &nav_key("nav-escapeback"));
+    assert!(l.contains("Escape returns to notes-editor"), "exact entry identity: {l}");
+    rt.click(&nav_key("nav-escapeback"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.navstop_intents.iter().any(|i| i == "escapeback:nav"), "escape-back intent");
+    assert!(rt.state.navstops[0].drilled.is_none(), "host exited drill");
+}
+
+#[test]
+fn uiw391_modal_masking() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let m = nav_text(&rt, &nav_key("nav-masked-masked"));
+    assert!(m.contains("masked behind modal export dialog"), "exact modal identity: {m}");
+    assert!(m.contains("background not navigable"), "masking explicit");
+    // members NOT offered while masked
+    assert!(rect_of(&rt, &nav_key("nav-masked-member-m1")).is_none(), "members not navigable while masked");
+    // root label carries masking truth
+    assert!(nav_label(&rt, &nav_key("nav-masked")).contains("masked behind modal export dialog"), "root label honest");
+}
+
+#[test]
+fn uiw392_overlay_exit() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // unmasked composite: escape-back only appears when drilled — overlay exit truth
+    assert!(rect_of(&rt, &nav_key("nav-escapeback")).is_none(), "no exit affordance when not drilled");
+    rt.update(|s, _| { s.navstops[0].drilled = Some("act-transpose".into()); });
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &nav_key("nav-escapeback")).is_some(), "exit affordance while drilled");
+}
+
+#[test]
+fn uiw393_docked_one_stop_entry() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // one root stop; members exist for drill-in but root carries the entry contract
+    let rl = nav_label(&rt, &nav_key("nav-root"));
+    assert!(rl.contains("press Enter to enter"), "one-stop entry contract: {rl}");
+    // member count exact in the composite — adapter truth, not fabricated
+    assert_eq!(rt.state.navstops[0].members.len(), 4, "member truth exact");
+}
+
+#[test]
+fn uiw394_stable_return_after_page_switch() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // keys stable across a page switch — focus restoration possible by stable key
+    rt.update(|s, _| { s.navstops[0].page = "matrix".into(); });
+    rt.frame(0.016);
+    assert!(nav_text(&rt, &nav_key("nav-layout")).contains("page matrix"), "page truth exact");
+    assert!(rect_of(&rt, &nav_key("nav-root")).is_some(), "root key stable across page switch");
+    rt.update(|s, _| { s.navstops[0].page = "notes".into(); });
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &nav_key("nav-root")).is_some(), "return stable — same key, restorable focus");
+}
+
+#[test]
+fn uiw395_narrow_layout_retained_focus() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(nav_text(&rt, &nav_key("nav-layout")).contains("layout narrow"), "narrow truth visible");
+    // focus target present and focusable at narrow width
+    let binding = rt.elements();
+    let f = binding.iter().find(|e| e.key.as_deref() == Some(nav_key("nav-root").as_str())).map(|e| e.focusable).unwrap_or(false);
+    assert!(f, "narrow focus target focusable");
+    rt.update(|_s, tx| tx.focus(nav_key("nav-root"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.navstop_intents.iter().any(|i| i == "drillin:nav"), "keyboard works in narrow layout");
+}
+
+#[test]
+fn uiw396_crosscheck_descriptions_paths() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // every focusable member has a non-empty accessible description and kind-distinct naming
+    for k in ["nav-root", "nav-member-seek-start", "nav-member-seek-end", "nav-member-act-transpose", "nav-member-act-quantize"] {
+        let l = nav_label(&rt, &nav_key(k));
+        assert!(!l.is_empty(), "{k} has accessible description");
+        assert!(l.len() > 8, "{k} description is meaningful: {l}");
+    }
+    // naming helper direct verification
+    assert!(nav::accessible_name(nav::StopKind::RulerSeek, "bar 5", None).contains("navigation, not an edit"));
+    assert!(nav::accessible_name(nav::StopKind::ToolbarAction, "delete", None).contains("— action"));
+    assert!(nav::accessible_name(nav::StopKind::Member, "x", Some("reason")).contains("unavailable — reason"));
+}
+
+#[test]
+fn uiw396_fallback_stale_member_after_undo() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    {
+        use crate::workspace_ui::navstop::{NavStopAction as A, NavStopHost};
+        rt.update(|s, _tx| s.navstop_intent(A::Activate { key: "nav".into(), member: "act-transpose".into(), session: 99, revision: 1 }));
+    }
+    assert!(rt.state.navstop_intents.iter().any(|i| i == "retired-stale:nav"), "stale member activation refused after generation move");
+    assert!(!rt.state.navstop_intents.iter().any(|i| i == "activate-act-transpose:nav"), "never activated stale");
+}
+
+#[test]
+fn uiw396_fallback_disappearing_active_tab() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // active member disappears (e.g. tab hidden) — drill-in falls back to first enabled, never errors
+    rt.update(|s, _| {
+        for m in s.navstops[0].members.iter_mut() { m.active = false; }
+    });
+    rt.click(&nav_key("nav-root"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.state.navstops[0].drilled.as_deref(), Some("seek-start"), "fallback to first enabled member");
+}
+
+#[test]
+fn uiw396_fallback_long_ruler_labels() {
+    // long accessible ruler labels stay intact — never truncated mid-word in the adapter
+    let l = nav::accessible_name(nav::StopKind::RulerSeek, "bar 128 beat 3 tick 719 of the timeline ruler", None);
+    assert!(l.contains("bar 128 beat 3 tick 719 of the timeline ruler"), "full label preserved");
+    assert!(l.contains("navigation, not an edit"), "kind suffix intact");
+}
+
+#[test]
+fn uiw396_fallback_150_focus_visibility() {
+    let mut rt = xtall_runtime(1.5);
+    rt.frame(0.016);
+    let lane = rect_of(&rt, &nav_key("nav")).unwrap();
+    for k in ["nav-root", "nav-member-act-transpose"] {
+        let r = rect_of(&rt, &nav_key(k)).unwrap_or_else(|| panic!("{k} at 150%"));
+        assert!(r[2] > 4.0 && r[3] > 4.0, "{k} has visible geometry at 150%: {r:?}");
+        assert!(r[0] + r[2] <= lane[0] + lane[2] + 2.0, "{k} inside lane at 150%");
+    }
+}

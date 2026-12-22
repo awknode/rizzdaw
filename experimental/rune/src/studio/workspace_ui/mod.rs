@@ -36,6 +36,7 @@ pub mod stereo_report;
 pub mod notes_toolbar;
 pub mod matrix_ext;
 pub mod musician_flow;
+pub mod navstop;
 pub mod panel_drop;
 pub mod rack_gaps;
 pub mod patterns;
