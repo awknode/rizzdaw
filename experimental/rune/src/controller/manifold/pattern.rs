@@ -192,14 +192,17 @@ impl Rhythm {
         start: i64,
         notes: Vec<MidiNote>,
     ) -> Result<Take> {
+        let Some(track) = ctl.project().track(target) else {
+            anyhow::bail!("Invalid rhythm destination")
+        };
         ensure!(
-            ctl.project().track(target).is_some()
-                && start >= 0
+            start >= 0
                 && start
                     .checked_add(i64::from(self.bars) * TICKS_PER_BAR)
                     .is_some(),
             "Invalid rhythm destination"
         );
+        super::ensure_phrase_target(track)?;
         Ok(Take {
             original: ctl.project().clone(),
             revision: ctl.document_revision(),
@@ -251,6 +254,24 @@ mod tests {
         );
         assert!(odd[111].start + odd[111].duration <= 16 * 3840);
         assert!(Rhythm { pulses: 9, ..BEAT }.generate().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn strings_cannot_preview_an_uncommittable_generic_take() -> Result<()> {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let path = DocumentController::create(&folder.path().join("Strings.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let blank = ctl.project().clone();
+        let id = ctl.add_manifold_track(&blank)?;
+        let before = ctl.project().clone();
+        assert!(BEAT.preview(&ctl, id, 0).is_err());
+        #[cfg(feature = "workspace-experimental")]
+        assert!(
+            BEAT.preview_append(&ctl, id, &BEAT.hit_mask()?, &[])
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&before, ctl.project()));
         Ok(())
     }
 

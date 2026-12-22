@@ -342,6 +342,12 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
             "Printing Strings…"
         } else if draft_pending(s) {
             "Return to the Strings track to finish its draft."
+        } else if let Some((_, part)) = selected(s) {
+            if part.has_backing() {
+                "Open Piano Roll to inspect the Strings print and restore notes."
+            } else {
+                "This track contains clips. Open Piano Roll to check them before editing Strings."
+            }
         } else {
             "Select an editable Strings track. For printed parts, restore notes first."
         };

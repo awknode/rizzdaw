@@ -163,6 +163,96 @@ fn folder() -> Result<Folder> {
 }
 
 #[test]
+fn strings_reject_generic_midi_before_media_or_history_changes() -> Result<()> {
+    let dir = folder()?;
+    let path = DocumentController::create(&dir.0.join("Empty.rizz"))?;
+    let mut ctl = DocumentController::open(&path, true)?;
+    let blank = ctl.project().clone();
+    let id = ctl.add_manifold_track(&blank)?;
+    let before = ctl.project().clone();
+    let revision = ctl.document_revision();
+    let files = std::fs::read_dir(&dir.0)?.count();
+    let note = crate::controller::MidiNote {
+        start: 0,
+        duration: 240,
+        key: 60,
+        velocity: 96,
+    };
+    for attempt in [
+        ctl.append_midi_bars(id, 4),
+        ctl.import_midi(id, &dir.0.join("not-read.mid")),
+        ctl.record_midi(id, 0, vec![note]),
+    ] {
+        assert!(
+            attempt
+                .unwrap_err()
+                .to_string()
+                .contains("Strings step grid")
+        );
+    }
+    assert!(Arc::ptr_eq(ctl.project(), &before));
+    assert_eq!(ctl.document_revision(), revision);
+    assert_eq!(std::fs::read_dir(&dir.0)?.count(), files);
+    assert!(ctl.project().media().is_empty());
+    assert!(ctl.undo()?);
+    assert_eq!(ctl.project(), &blank);
+    Ok(())
+}
+
+#[test]
+fn strings_separate_existing_midi_without_losing_edits_or_replacing_audio() -> Result<()> {
+    let dir = folder()?;
+    let (mut ctl, id, instance) = part(&dir)?;
+    let track = ctl.project().tracks()[0].id();
+    let cid = ctl.append_midi(track)?;
+    let source = ctl.project().track(track).unwrap().clips()[0].clone();
+    ctl.add_note(&source, 480, 67, 101)?;
+    ctl.move_clip_to(cid, 960, Some(id))?;
+    let saved = dir.0.join("Mixed.rizz");
+    ctl.save_as(&saved)?;
+    drop(ctl);
+    let mut ctl = DocumentController::open(&saved, true)?;
+    let mixed = ctl.project().clone();
+    let original = mixed.track(id).unwrap();
+    let clip = original.clips()[0].clone();
+    let before = inspect(&mixed, id, true)?;
+    let depth = ctl.undo_stack().undo_len();
+    assert!(ctl.restore_manifold_part(&mixed, id, instance).is_err());
+    assert!(
+        ctl.separate_manifold_midi(&mixed, id, DeviceId::new())
+            .is_err()
+    );
+    assert!(Arc::ptr_eq(ctl.project(), &mixed));
+    ctl.separate_manifold_midi(&mixed, id, instance)?;
+    let repaired = ctl.project().clone();
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+    assert_eq!(repaired.tracks().len(), mixed.tracks().len() + 1);
+    assert_eq!(repaired.media(), mixed.media());
+    assert_eq!(inspect(&repaired, id, true)?, before);
+    assert!(repaired.track(id).unwrap().clips().is_empty());
+    assert_eq!(
+        repaired.tracks().last().unwrap().clips(),
+        std::slice::from_ref(&clip)
+    );
+    assert!(ctl.separate_manifold_midi(&mixed, id, instance).is_err());
+    assert!(ctl.undo()?);
+    assert_eq!(ctl.project(), &mixed);
+    assert!(ctl.redo()?);
+    assert_eq!(ctl.project(), &repaired);
+    let job = ctl
+        .prepare_manifold_print(id, instance, 960)?
+        .render_native()?;
+    let print = ctl.commit_manifold_print(job)?;
+    ctl.move_clip(print, 240)?;
+    let edited = ctl.project().clone();
+    assert!(ctl.restore_manifold_part(&edited, id, instance).is_err());
+    assert!(ctl.separate_manifold_midi(&edited, id, instance).is_err());
+    assert!(Arc::ptr_eq(ctl.project(), &edited));
+    assert_eq!(edited.tracks().last().unwrap().clips()[0], clip);
+    Ok(())
+}
+
+#[test]
 fn controller_undo_stale_draft_and_save_as() -> Result<()> {
     let dir = folder()?;
     let path = DocumentController::create(&dir.0.join("New.rizz"))?;

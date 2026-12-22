@@ -549,6 +549,31 @@ fn reference_is_inert_and_superseded_preparation_never_installs() -> Result<()> 
 }
 
 #[test]
+fn measured_stereo_cue_expires_then_retires_without_a_new_block() -> Result<()> {
+    let s = selected_project()?;
+    let mut rt = rune::Runtime::new(s, crate::view, (1440., 900.), rune::Env::new(true, 1.));
+    rt.update(|s, tx| {
+        let state = &mut s.grain_panel.instrument;
+        assert_eq!(state.levels(true), CueLevels::Unavailable);
+        state.peaks = Some(([0.; 2], Instant::now()));
+        assert_eq!(state.levels(true), CueLevels::MeasuredSilence);
+        let lr = [0.75, 0.125];
+        state.peaks = Some((lr, Instant::now() - FRESH));
+        assert_eq!(state.levels(true), CueLevels::Live(lr));
+        assert_eq!(state.levels(false), CueLevels::Unavailable);
+        poll(s, tx);
+        assert_eq!(s.grain_panel.instrument.levels(true), CueLevels::Stale(lr));
+        s.grain_panel.instrument.peaks = Some((lr, Instant::now() - FORGET));
+        poll(s, tx);
+        assert_eq!(
+            s.grain_panel.instrument.levels(true),
+            CueLevels::Unavailable
+        );
+    });
+    Ok(())
+}
+
+#[test]
 fn preparation_is_silent_and_a_tap_expires_without_key_up() -> Result<()> {
     let mut s = selected_project()?;
     let revision = s.grain_panel.revision;

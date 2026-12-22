@@ -1500,6 +1500,8 @@ impl DocumentController {
         let end = start.checked_add(bars * BAR).context("Track too long")?;
         let track = self.project().track(id).context("Select a track")?;
         editable(track)?;
+        #[cfg(feature = "manifold-experimental")]
+        super::manifold::ensure_phrase_target(track)?;
         let mut overlaps = track
             .clips()
             .iter()
@@ -1549,6 +1551,8 @@ impl DocumentController {
         self.audio.ensure_ready()?;
         let track = staged.track(id).context("Select a track")?;
         editable(track)?;
+        #[cfg(feature = "manifold-experimental")]
+        super::manifold::ensure_phrase_target(track)?;
         ensure!(
             track.native_instrument().is_none() || super::forge::live_midi(track),
             "Choose a MIDI track instead of a Forge print"

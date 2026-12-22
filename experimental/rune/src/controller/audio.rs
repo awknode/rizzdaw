@@ -152,6 +152,8 @@ impl AudioRenderer for Renderer {
 }
 
 #[cfg(test)]
+mod transport_tests;
+#[cfg(test)]
 mod wet_tests;
 
 // Cross the actual device renderer boundary, including same-rate driver

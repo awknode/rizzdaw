@@ -2272,6 +2272,10 @@ fn toolbar_wire(el: El, key: &str, active: bool, accent: rune::Color) -> El {
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    #[cfg(feature = "manifold-experimental")]
+    if let Some(part) = super::native_part::notes_view(s, None, p, w, h) {
+        return part;
+    }
     let u = p.scale;
     // The piano-roll cells form one composite keyboard stop. Toolbar actions
     // remain separate controls; note navigation lives on `notes-grid` below.

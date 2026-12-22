@@ -2,6 +2,7 @@
 //! owner; a finished worker never implies a note-on or permission to install.
 use super::{Origin, Studio, Tokens, button, editor, frames::Span, project, texture::Texture};
 use crate::design::{CAPTION, NUMBER};
+use crate::workspace_ui::cue_meter::{self, CueLevels, CueMeterModel};
 use crate::{browser, typing, workspace};
 use anyhow::{Context, Result, ensure};
 use rizz_core::Document;
@@ -20,6 +21,8 @@ use std::{
 };
 
 const GATE: Duration = Duration::from_millis(450);
+const FRESH: Duration = Duration::from_millis(120);
+const FORGET: Duration = Duration::from_millis(500);
 const VELOCITY: f32 = 0.65;
 pub(super) fn height(width: f32) -> f32 {
     if width >= 480. { 118. } else { 162. }
@@ -36,12 +39,22 @@ pub(super) struct State {
     ready: Option<Stamp>,
     cue: Option<GrainCue>,
     peaks: Option<([f32; 2], Instant)>,
+    stale: bool,
     next_read: Option<Instant>,
     gate: Option<(u8, Instant)>,
     message: String,
 }
 
 impl State {
+    fn levels(&self, visible: bool) -> CueLevels {
+        match self.peaks.filter(|_| visible) {
+            None => CueLevels::Unavailable,
+            Some((pair, _)) if self.stale => CueLevels::Stale(pair),
+            Some(([0., 0.], _)) => CueLevels::MeasuredSilence,
+            Some((pair, _)) => CueLevels::Live(pair),
+        }
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -343,6 +356,7 @@ pub(super) fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     {
         if let Some(pair) = cue.take() {
             state.peaks = Some((pair, now));
+            state.stale = false;
             changed = true;
         }
         state.next_read = Some(now + Duration::from_millis(33));
@@ -351,11 +365,15 @@ pub(super) fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         }
     }
     if let Some((_, sampled)) = state.peaks {
-        let expires = sampled + Duration::from_millis(120);
-        if now >= expires {
+        if now >= sampled + FORGET {
             state.peaks = None;
             changed = true;
         } else {
+            if !state.stale && now >= sampled + FRESH {
+                state.stale = true;
+                changed = true;
+            }
+            let expires = sampled + if state.stale { FORGET } else { FRESH };
             tx.wake_after(expires - now);
         }
     }
@@ -479,35 +497,58 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
     let onset = text(format!("First grain ≈ {:.1} ms", texture.onset_ms()))
         .font(CAPTION).color(t.secondary).key("grain-onset")
         .help("First spawn after a fresh gate, not measured latency. Short notes or a silent crop may produce no sound.");
-    let peak_text = |peak: f32| {
-        if peak == 0. {
-            "−∞".to_owned()
+    // Reuse the status slot: arming a key must never move the piano under
+    // the pointer. Editing and worker feedback take priority over the meter.
+    let meter = armed
+        && !editing
+        && !state.busy()
+        && entry_hint.is_none()
+        && (state.gate.is_some() || state.peaks.is_some());
+    let second_row = width < 338.;
+    let status_w = width
+        - if wide && (!meter || width >= 494.) {
+            274.
         } else {
-            format!("{:.1}", 20. * peak.log10())
-        }
+            118.
+        };
+    let cue_face = |w| {
+        cue_meter::compact(
+            t,
+            &CueMeterModel {
+                key: "grain".into(),
+                label: "Cue".into(),
+                levels: state.levels(armed),
+                revision,
+            },
+            w,
+        )
     };
-    let measured = state
-        .peaks
-        .filter(|_| armed && !editing && !state.busy())
-        .map(|([l, r], _)| format!("Cue L {}  R {} dBFS", peak_text(l), peak_text(r)));
-    let status = measured.as_deref().unwrap_or(status);
-    let head = row().gap(6.).center_y().child(prepare).child(
+    let face = if meter && !second_row {
+        cue_face(status_w)
+    } else {
         text(status.to_owned())
             .key("grain-play-status")
             .font(CAPTION)
             .color(t.accent)
-            .w(width - if wide { 274. } else { 118. })
+            .w(status_w)
             .truncate()
-            .help(status.to_owned()),
-    );
+            .help(status.to_owned())
+    };
+    let head = row().gap(6.).center_y().child(prepare).child(face);
     let mut body = col()
         .key("grain-instrument")
         .size(width, height(width))
         .gap(6.);
-    body = if wide {
+    body = if wide && meter && width < 494. {
+        body.child(head)
+    } else if wide {
         body.child(head.child(onset))
     } else {
-        body.child(head).child(onset)
+        body.child(head).child(if meter && second_row {
+            cue_face(width)
+        } else {
+            onset
+        })
     };
     let hint = |v: &'static str| text(v).font(CAPTION).color(t.secondary);
     let body = body
