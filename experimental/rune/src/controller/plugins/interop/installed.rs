@@ -72,6 +72,16 @@ fn matches_reference(actual: f64, reference: f64) -> Result<()> {
     Ok(())
 }
 
+fn check_contrast(dry: [f64; 2], stepped: [f64; 2]) -> Result<()> {
+    // A can be unity and B can exactly compensate the late ducking. Then
+    // a renderer stuck in bypass would also pass the stepped comparison.
+    ensure!(
+        (0..2).any(|i| (stepped[i] - dry[i]).abs() >= 1.),
+        "Choose A or B to make the stepped render differ from dry by ≥1 dB"
+    );
+    Ok(())
+}
+
 fn check_sources(post: [f64; 2], early: [f64; 2], late: [f64; 2]) -> Result<()> {
     ensure!(
         post[0] - early[0] >= 1. && post[1] - late[1] >= 1.,
@@ -93,6 +103,9 @@ fn rejects_ambiguous_controls_and_nonselective_ducking() {
     assert!(check_sources(post, late, early).is_err());
     assert!(check_sources(post, post, post).is_err());
     assert!(check_sources(post, [-23.; 2], [-23.; 2]).is_err());
+    assert!(check_contrast(post, [-20.1, -19.9]).is_err());
+    assert!(check_contrast(post, early).is_ok());
+    assert!(check_contrast(post, late).is_ok());
 }
 
 #[test]
@@ -134,6 +147,7 @@ fn installed_vst3_aux_input_journey() -> Result<()> {
         ctl.set_mute(source, true)?;
     }
 
+    let dry = levels(&ctl, "No insert")?;
     ctl.adopt_scan(cache.clone());
     let target = DeviceTarget::Track(owner);
     let device = ctl.add_effect(target, &plugin)?;
@@ -204,6 +218,7 @@ fn installed_vst3_aux_input_journey() -> Result<()> {
     };
     let fixed_a = manual(&mut ctl, a, "Late key, manual A")?;
     let fixed_b = manual(&mut ctl, b, "Late key, manual B")?;
+    check_contrast(dry, [fixed_a[0], fixed_b[1]])?;
     ensure!(
         (0..2).all(|i| (fixed_a[i] - fixed_b[i]).abs() >= 1.),
         "Choose gain positions that differ by ≥1 dB in both windows"
@@ -273,14 +288,17 @@ fn installed_vst3_aux_input_journey() -> Result<()> {
                 .as_slice(),
             std::slice::from_ref(&lane)
         );
-        assert_eq!(binding(ctl.project(), device, &plugin)?.0, instance);
         Ok(())
     };
     let verify = |ctl: &mut Controller, label: &str| -> Result<()> {
         active(ctl, true)?;
         check_document(ctl)?;
+        assert_eq!(binding(ctl.project(), device, &plugin)?.0, instance);
         state(ctl)?;
-        assert_eq!(ctl.plugin_automation_lane(address, &control(ctl)?)?, lane);
+        let row = control(ctl)?;
+        let ids = ctl.plugin_automation_ids(instance, std::slice::from_ref(&row));
+        assert_eq!(ids, [param]);
+        assert_eq!(ctl.plugin_automation_lane(address, &row)?, lane);
         let stepped = levels(ctl, label)?;
         matches_reference(stepped[0], fixed_a[0]).context("Missing initial automation value A")?;
         matches_reference(stepped[1], fixed_b[1]).context("Missing step to B")
@@ -299,15 +317,51 @@ fn installed_vst3_aux_input_journey() -> Result<()> {
     let mut ctl = Controller::open_preserving(&saved, true)?;
     let offline = ctl.project().clone();
     check_document(&ctl)?;
-    assert_ne!(binding(&offline, device, &plugin)?.1, initial);
+    let (saved_instance, blob) = binding(&offline, device, &plugin)?;
+    assert_eq!(saved_instance, instance);
+    assert_ne!(blob, initial);
     assert_eq!(ctl.offline_inserts(), 1);
     assert!(ctl.activate_effect(device).is_err());
     assert!(ctl.export_wav().is_err());
     assert!(ctl.plugin_automation_params(address).is_err());
     assert!(route(&mut ctl, early, Tap::PostFader).is_err());
     assert!(Arc::ptr_eq(&offline, ctl.project()));
+    let mut ctl = reopen_bypassed(ctl, owner, device)?;
+    check_document(&ctl)?;
     ctl.adopt_scan(cache);
     assert!(!ctl.plugin_live(instance));
+    assert!(ctl.export_wav().is_err());
     ctl.activate_effect(device)?;
-    verify(&mut ctl, "Reopened and explicitly activated")
+    let bypassed = |ctl: &mut Controller, label: &str| -> Result<()> {
+        active(ctl, true)?;
+        check_document(ctl)?;
+        state(ctl)?;
+        let snapshot = ctl.project().clone();
+        let revision = ctl.document_revision();
+        assert!(ctl.set_effect_param(target, device, param, a).is_err());
+        assert!(ctl.plugin_automation_params(address).is_err());
+        let rows = ctl.effect_params(instance)?;
+        assert!(ctl.plugin_automation_ids(instance, &rows).is_empty());
+        let row = rows
+            .iter()
+            .find(|p| p.info.id == param)
+            .context("Missing gain in bypass")?;
+        let step = Some(lane.points[1]);
+        assert!(
+            ctl.edit_plugin_automation(&snapshot, revision, address, row, step, None)
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&snapshot, ctl.project()));
+        assert_eq!(ctl.document_revision(), revision);
+        let rendered = levels(ctl, label)?;
+        matches_reference(rendered[0], dry[0]).context("Bypass changed the early window")?;
+        matches_reference(rendered[1], dry[1]).context("Bypass changed the keyed window")
+    };
+    bypassed(&mut ctl, "Reopened and activated in bypass")?;
+    ctl.change_effect(target, device, Some(true))?;
+    verify(&mut ctl, "Re-enabled A → B")?;
+    assert!(ctl.undo()?);
+    bypassed(&mut ctl, "Undo enable")?;
+    assert!(ctl.redo()?);
+    verify(&mut ctl, "Redo enable")
 }

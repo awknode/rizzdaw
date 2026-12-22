@@ -163,10 +163,28 @@ fn with_lane(doc: &Document, track: TrackId, lane: Lane) -> Result<Document> {
 }
 
 impl DocumentController {
+    fn automation_ready(&self, instance: Id, slot: &DeviceSlot) -> bool {
+        let rack = &self.audio.plugins;
+        slot.enabled()
+            && rack.loaded.get(&instance) == Some(slot.kind())
+            && !rack.retiring.contains(&instance)
+            && !rack.restart.contains(&instance)
+            && self.audio.plan.device_available(slot.id()) == Some(true)
+            && !rack.host.is_instrument(instance)
+    }
+
     /// One pass over the polled generic list. The UI must not call into an
     /// effect for every displayed row or treat writable as automatable.
     pub fn plugin_automation_ids(&self, instance: Id, rows: &[GenericParam]) -> Vec<u32> {
-        if !self.plugin_live(instance) || self.audio.plugins.host.is_instrument(instance) {
+        // An effect stays hosted in bypass and during a dirty restart. Don't
+        // advertise lanes that the corresponding edit would reject.
+        let slot = self
+            .project()
+            .tracks()
+            .iter()
+            .flat_map(|track| track.devices())
+            .find(|d| matches!(d.kind(), DeviceKind::Clap { instance: id, .. } if *id == instance));
+        if !slot.is_some_and(|slot| self.automation_ready(instance, slot)) {
             return Vec::new();
         }
         let supported = self.audio.plugins.host.effect_automation_ids(instance);
@@ -213,17 +231,12 @@ impl DocumentController {
             *actual == instance && slot.enabled(),
             "Insert changed or bypassed"
         );
-        let rack = &self.audio.plugins;
+        let host = &self.audio.plugins.host;
         ensure!(
-            rack.loaded.get(&instance) == Some(slot.kind())
-                && !rack.retiring.contains(&instance)
-                && !rack.restart.contains(&instance)
-                && self.audio.plan.device_available(device) == Some(true)
-                && rack.host.instance_plugin_id(instance).as_deref() == Some(plugin_id.as_str())
-                && !rack.host.is_instrument(instance),
+            self.automation_ready(instance, slot)
+                && host.instance_plugin_id(instance).as_deref() == Some(plugin_id.as_str()),
             "Activate this effect first"
         );
-        let host = &rack.host;
         let params = eligible(
             &host.effect_automation_ids(instance),
             host.generic_params(instance)?,
@@ -492,6 +505,13 @@ mod tests {
         assert_eq!(params.len(), 1);
         let p = &params[0];
         assert_eq!(p.info.id, 1);
+        assert_eq!(ctl.plugin_automation_ids(*instance, &params), [1]);
+        ctl.change_effect(DeviceTarget::Track(track), device, Some(false))?;
+        assert!(ctl.plugin_live(*instance));
+        assert!(ctl.plugin_automation_ids(*instance, &params).is_empty());
+        assert!(ctl.plugin_automation_params(target).is_err());
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.plugin_automation_ids(*instance, &params), [1]);
         assert!(
             ctl.plugin_automation_params((track, device, Id::new()))
                 .is_err()

@@ -51,6 +51,39 @@ fn parameter_probe() -> Result<(u32, [f64; 2])> {
     Ok((param, values))
 }
 
+fn installed_class(id: &str) -> Result<()> {
+    let hex = id.strip_prefix("vst3:").context("Expected vst3:<hex>")?;
+    ensure!(
+        hex.len() == 32
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+        "Expected 32 lowercase hex digits after vst3:"
+    );
+    // All rizz-vst3-fixture classes start with RIZZFXTR, not just its BUSS
+    // detectors. In particular its default Gain class can pass a state probe.
+    ensure!(
+        !hex.starts_with("52495a5a46585452"),
+        "The in-tree VST3 fixture is not an installed third-party effect"
+    );
+    Ok(())
+}
+
+#[test]
+fn installed_probe_rejects_fixture_classes_and_invalid_selectors() {
+    for id in [
+        "vst3:52495a5a465854524741494e00000001",
+        "vst3:52495a5a465854524d554c5400000004",
+        "vst3:52495a5a465854524255535300000014",
+        "vst3:1234",
+        "vst3:00112233445566778899aabbccddeezz",
+        "",
+    ] {
+        assert!(installed_class(id).is_err(), "{id}");
+    }
+    assert!(installed_class("vst3:00112233445566778899aabbccddeeff").is_ok());
+}
+
 fn scan_effect() -> Result<(ScanCache, String)> {
     let module =
         PathBuf::from(env::var_os("RIZZ_TEST_VST3_EFFECT").context("RIZZ_TEST_VST3_EFFECT")?);
@@ -61,6 +94,9 @@ fn scan_effect() -> Result<(ScanCache, String)> {
     let class = env::var_os("RIZZ_TEST_VST3_CLASS_ID")
         .map(|s| s.into_string().ok().context("Invalid VST3 class ID"))
         .transpose()?;
+    if let Some(id) = &class {
+        installed_class(id)?;
+    }
     let key = FileKey::from_file(&module)?;
     let plugins = rizz_plugin_clap::scan_one(&module)?;
     ensure!(
@@ -81,10 +117,7 @@ fn scan_effect() -> Result<(ScanCache, String)> {
         effects.next().is_none(),
         "Ambiguous effect: set RIZZ_TEST_VST3_CLASS_ID"
     );
-    ensure!(
-        !effect.id.starts_with("vst3:52495a5a4658545242555353"),
-        "The in-tree bus fixture is not an installed third-party effect"
-    );
+    installed_class(&effect.id)?;
     eprintln!("VST3 effect: {} ({})", effect.name, effect.id);
     let id = effect.id.clone();
     let mut cache = ScanCache::new();
@@ -115,6 +148,33 @@ fn binding(doc: &Document, id: DeviceId, plugin: &str) -> Result<(Id, Blob)> {
         "Expected an enabled, stateful instance of {plugin}"
     );
     Ok((*instance, blob.clone()))
+}
+
+// An empty session scan simulates a missing module. No live processor can
+// legitimately rewrite opaque state while the user bypasses the saved slot.
+fn reopen_bypassed(mut ctl: Controller, owner: TrackId, device: DeviceId) -> Result<Controller> {
+    let mut expected = ctl
+        .project()
+        .track(owner)
+        .context("Missing owner")?
+        .devices()
+        .to_vec();
+    let slot = expected
+        .iter_mut()
+        .find(|s| s.id() == device)
+        .context("Missing effect")?;
+    assert!(slot.enabled());
+    *slot = slot.as_ref().clone().with_enabled(false).into();
+    assert!(!ctl.plugins_active());
+    ctl.change_effect(DeviceTarget::Track(owner), device, Some(false))?;
+    assert_eq!(ctl.project().track(owner).unwrap().devices(), expected);
+    let saved = ctl.save_copy()?;
+    drop(ctl);
+    let ctl = Controller::open_preserving(&saved, true)?;
+    assert_eq!(ctl.project().track(owner).unwrap().devices(), expected);
+    assert!(!ctl.plugins_active());
+    assert!(ctl.export_wav().is_err());
+    Ok(ctl)
 }
 
 fn read_control(ctl: &Controller, instance: Id, param: u32, allow_switch: bool) -> Result<f64> {
@@ -222,6 +282,7 @@ fn installed_vst3_two_instances_restore_independently() -> Result<()> {
     assert!(ctl.activate_effect(left).is_err());
     assert!(ctl.set_effect_param(target, left, param, a).is_err());
     assert!(Arc::ptr_eq(&offline, ctl.project()));
+    let mut ctl = reopen_bypassed(ctl, track, left)?;
     ctl.adopt_scan(cache);
     assert_eq!(ctl.offline_inserts(), 2);
     ctl.activate_effect(right)?;
@@ -229,6 +290,10 @@ fn installed_vst3_two_instances_restore_independently() -> Result<()> {
     assert!(!ctl.plugin_live(first) && ctl.plugin_live(second));
     expect(&ctl, second, param, b)?;
     ctl.activate_effect(left)?;
+    settle(&mut ctl)?;
+    assert!(ctl.set_effect_param(target, left, param, b).is_err());
+    expect(&ctl, first, param, a)?;
+    ctl.change_effect(target, left, Some(true))?;
     settle(&mut ctl)?;
     expect(&ctl, first, param, a)?;
     expect(&ctl, second, param, b)?;
