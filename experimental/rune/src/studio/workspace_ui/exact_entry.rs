@@ -154,6 +154,20 @@ pub fn view<S: ExactEntryHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, mode
     // Current truth display.
     face = face.child(text(format!("{}: {}", model.label, model.current_text)).key(format!("{key}-current")));
     if active {
+        // UIW115/116: compact before/after readout — applied truth vs draft,
+        // physical units intact, residue (unapplied difference) explicit.
+        let draft_now2 = s.exact_entry_ui(&model.key).map(|u| u.draft.text.clone()).unwrap_or_default();
+        let same = draft_now2.trim() == model.current_text.trim();
+        let readout = if same {
+            format!("applied: {} — no unapplied changes", model.current_text)
+        } else {
+            format!("unapplied: {} → {} — draft differs", model.current_text, draft_now2)
+        };
+        face = face.child(
+            text(readout)
+                .font(CAPTION)
+                .key(format!("{key}-readout")),
+        );
         // Draft editing — real text_input widget on the permanent buffer.
         let input = text_input(&s.exact_entry_ui(&model.key).map(|u| u.draft.clone()).unwrap_or_default(), CAPTION)
             .key(format!("{key}-draft"))
