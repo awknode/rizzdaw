@@ -472,6 +472,7 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> Option<El> {
     let list = col()
         .key("auto-nav-rows")
         .w(width)
+        .growth(rune::GrowthSpec::default())
         .virtual_rows(
             matches,
             height,

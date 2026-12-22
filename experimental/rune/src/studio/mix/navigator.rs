@@ -406,6 +406,7 @@ fn section(data: &Arc<Snapshot>, pinned: bool, cursor: usize, w: f32, h: f32, t:
     let list = rune::col()
         .key(format!("{key}-rows"))
         .w(w)
+        .growth(rune::GrowthSpec::default())
         .virtual_rows(
             range.len(),
             ROW,
