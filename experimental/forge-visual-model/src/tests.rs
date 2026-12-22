@@ -3794,3 +3794,90 @@ fn fw28_fixture_preserves_keyboard_paging_descriptor_bounds() {
     );
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw29_fixture_preserves_gold_finch_automation_serialization() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw29-gold-finch-automation-serialization.json"
+    ))
+    .expect("valid FW29 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["factoryIdentity"]["name"], "Gold Finch");
+    assert_eq!(fixture["factoryIdentity"]["bank"], "Lead");
+    assert_eq!(fixture["factoryIdentity"]["genre"], "folk");
+    assert_eq!(fixture["factoryIdentity"]["character"], "flute");
+    assert_eq!(
+        fixture["factoryIdentity"]["hasFactoryPerformanceMacros"],
+        false
+    );
+    assert_eq!(
+        fixture["factoryIdentity"]["canonicalMappings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert!(
+        fixture["factoryIdentity"]["rawPatchJson"]
+            .as_str()
+            .unwrap()
+            .contains("\"preset\":\"Gold Finch\"")
+    );
+
+    let chooser = &fixture["chooserCreation"];
+    assert_eq!(chooser["matchingIndices"].as_array().unwrap().len(), 1);
+    assert_eq!(chooser["matchingIndices"][0], 0);
+    assert_eq!(chooser["chosenName"], "Gold Finch");
+    assert_eq!(chooser["draftName"], "Gold Finch");
+    assert_eq!(chooser["browserQueryAfterChoose"], "");
+    assert!(chooser["browserCursorAfterChoose"].is_null());
+    assert_eq!(chooser["chosenPatchEqualsFactoryPatch"], true);
+    assert_eq!(
+        chooser["chosenPatchSerializedEqualsFactorySerialized"],
+        true
+    );
+    assert_eq!(
+        chooser["chosenSerializedPatch"],
+        chooser["factorySerializedPatch"]
+    );
+    assert_eq!(
+        chooser["initialStatus"]["compactText"],
+        "Gold Finch · Factory · Local changes"
+    );
+
+    let automation = &fixture["automationLikeEditSerialization"];
+    assert_eq!(automation["replace"], true);
+    assert_eq!(automation["lastTouched"], "filter1.cutoff");
+    assert_eq!(automation["serializeStable"], true);
+    assert_eq!(automation["reparseEqualsBody"], true);
+    assert_eq!(automation["serializedA"], automation["serializedB"]);
+    assert_eq!(automation["finalValues"]["osc1PosWire"], 0.75);
+    assert_eq!(automation["finalValues"]["osc1PosPhysical"], 0.75);
+    assert_eq!(automation["finalValues"]["filter1CutoffPhysical"], 800.0);
+    assert!(
+        (automation["finalValues"]["filter1CutoffWire"]
+            .as_f64()
+            .unwrap()
+            - 0.5340199971093208)
+            .abs()
+            < 1e-15
+    );
+    assert_eq!(automation["body"]["preset"], "Gold Finch");
+    assert_eq!(automation["body"]["set"]["osc1.pos"], 0.75);
+    assert_eq!(
+        automation["editedStatus"]["compactText"],
+        "Gold Finch · Modified · Local changes"
+    );
+
+    let round = &fixture["roundTrip"];
+    assert_eq!(round["reconstructedAccepted"], true);
+    assert_eq!(round["reconstructedPatchEqualsRequestBody"], true);
+    assert_eq!(round["reconstructedName"], "Gold Finch");
+    assert_eq!(round["presetFieldRoundTrip"], "Gold Finch");
+    assert_eq!(round["mappingsEmptyAfterFactoryRoundTrip"], true);
+    assert_eq!(
+        round["reconstructedStatus"]["compactText"],
+        "Gold Finch · Modified · Saved patch"
+    );
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
+}
