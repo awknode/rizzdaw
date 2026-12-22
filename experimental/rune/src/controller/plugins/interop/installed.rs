@@ -6,6 +6,10 @@ use rizz_engine::{
     mix::v2::{DeviceKey, Patch, Tap},
 };
 
+mod clap {
+    include!("clap.rs");
+}
+
 fn state_control(text: &str, automated: u32) -> Result<(u32, f64)> {
     let (id, value) = text.split_once('=').context("Expected ParamID=position")?;
     let id = parameter_id(id)?;
@@ -44,10 +48,21 @@ fn levels(ctl: &Controller, label: &str) -> Result<[f64; 2]> {
     assert_eq!(wav.spec().channels, 2);
     assert_eq!(wav.spec().sample_rate, rate);
     assert_eq!(wav.duration(), 4 * rate);
+    measure(
+        rate,
+        label,
+        wav.samples::<f32>().map(|s| s.map_err(Into::into)),
+    )
+}
+
+fn measure(rate: u32, label: &str, samples: impl Iterator<Item = Result<f32>>) -> Result<[f64; 2]> {
     let mut power = [0.; 2];
     let second = rate as usize;
     let window = second..second + second / 4;
-    for (i, sample) in wav.samples::<f32>().enumerate() {
+    let mut count = 0;
+    for (i, sample) in samples.enumerate() {
+        ensure!(i < 8 * second, "{label}: too many samples");
+        count += 1;
         let sample = f64::from(sample?);
         ensure!(sample.is_finite(), "{label}: non-finite output");
         let frame = i / 2;
@@ -55,6 +70,7 @@ fn levels(ctl: &Controller, label: &str) -> Result<[f64; 2]> {
             power[frame / (2 * second)] += sample * sample;
         }
     }
+    ensure!(count == 8 * second, "{label}: incomplete stereo render");
     let db = power.map(|p| 10. * (p / f64::from(2 * (rate / 4))).log10());
     eprintln!("{label}: early {:.3}, late {:.3} dBFS", db[0], db[1]);
     ensure!(
@@ -126,6 +142,16 @@ fn installed_vst3_aux_input_journey() -> Result<()> {
         param,
     )?;
     let (cache, plugin) = scan_effect()?;
+    aux_journey(cache, plugin, width, (param, [a, b]), (marker, position))
+}
+
+fn aux_journey(
+    cache: ScanCache,
+    plugin: String,
+    width: usize,
+    (param, [a, b]): (u32, [f64; 2]),
+    (marker, position): (u32, f64),
+) -> Result<()> {
     let path = env::temp_dir().join(format!("rune-installed-{}", Id::new()));
     fs::create_dir(&path)?;
     let root = Dir(path);
@@ -177,7 +203,7 @@ fn installed_vst3_aux_input_journey() -> Result<()> {
         ctl.plugin_automation_params(address)?
             .into_iter()
             .find(|p| p.info.id == param)
-            .context("Expected a live automatable VST3 parameter")
+            .context("Expected a live continuous automatable effect parameter")
     };
     let state = |ctl: &Controller| -> Result<()> {
         ensure!(
@@ -206,7 +232,7 @@ fn installed_vst3_aux_input_journey() -> Result<()> {
     active(&mut ctl, true)?;
     // Calibrate both positions without any automation, leaving the live knob
     // at B. Ignoring the first point or the later step must both fail.
-    let manual = |ctl: &mut Controller, value, label: &str| -> Result<[f64; 2]> {
+    let manual = |ctl: &mut Controller, value, label: &str| -> Result<([f64; 2], f64)> {
         ctl.play()?;
         ctl.set_effect_param(target, device, param, value)?;
         active(ctl, true)?;
@@ -214,10 +240,13 @@ fn installed_vst3_aux_input_journey() -> Result<()> {
         active(ctl, true)?;
         state(ctl)?;
         expect(ctl, instance, param, value)?;
-        levels(ctl, label)
+        // The knob accepts normalized positions, but a CLAP automation lane
+        // carries the actual plain value (for example -6 dB, not 0.25).
+        let plain = control(ctl)?.value.context("Missing plain gain readback")?;
+        Ok((levels(ctl, label)?, plain))
     };
-    let fixed_a = manual(&mut ctl, a, "Late key, manual A")?;
-    let fixed_b = manual(&mut ctl, b, "Late key, manual B")?;
+    let (fixed_a, plain_a) = manual(&mut ctl, a, "Late key, manual A")?;
+    let (fixed_b, plain_b) = manual(&mut ctl, b, "Late key, manual B")?;
     check_contrast(dry, [fixed_a[0], fixed_b[1]])?;
     ensure!(
         (0..2).all(|i| (fixed_a[i] - fixed_b[i]).abs() >= 1.),
@@ -233,12 +262,12 @@ fn installed_vst3_aux_input_journey() -> Result<()> {
         points: vec![
             Point {
                 tick: 0,
-                value: a,
+                value: plain_a,
                 shape: Shape::Step,
             },
             Point {
                 tick: 3840,
-                value: b,
+                value: plain_b,
                 shape: Shape::Step,
             },
         ],
@@ -313,6 +342,13 @@ fn installed_vst3_aux_input_journey() -> Result<()> {
     verify(&mut ctl, "Undo tap change")?;
     let saved = ctl.save_copy()?;
     drop(ctl);
+
+    if !plugin.starts_with("vst3:") {
+        let expected = [fixed_a[0], fixed_b[1]];
+        for (tap, reference) in [(Tap::PreFader, expected), (Tap::PostFader, muted)] {
+            clap::live(&saved, &cache, address, late, tap, reference)?;
+        }
+    }
 
     let mut ctl = Controller::open_preserving(&saved, true)?;
     let offline = ctl.project().clone();

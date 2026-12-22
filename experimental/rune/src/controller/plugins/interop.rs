@@ -39,8 +39,8 @@ fn positions(text: &str) -> Result<[f64; 2]> {
 fn parameter_id(text: &str) -> Result<u32> {
     let param = text
         .parse::<u32>()
-        .context("Expected a decimal VST3 ParamID")?;
-    ensure!(param != u32::MAX, "Reserved VST3 parameter ID");
+        .context("Expected a decimal parameter ID")?;
+    ensure!(param != u32::MAX, "Reserved parameter ID");
     Ok(param)
 }
 
@@ -128,7 +128,7 @@ fn scan_effect() -> Result<(ScanCache, String)> {
     Ok((cache, id))
 }
 
-// VST3 uses the legacy external-slot carrier. Resolve by device identity,
+// Both formats use the external-slot carrier. Resolve by device identity,
 // including after the first insert is removed and the second changes index.
 fn binding(doc: &Document, id: DeviceId, plugin: &str) -> Result<(Id, Blob)> {
     let slot = slots(doc)
