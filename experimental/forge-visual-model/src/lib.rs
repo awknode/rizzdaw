@@ -891,5 +891,116 @@ pub fn measure_wavefolder_transfer_vector(topology: usize) -> Option<WavefolderT
     })
 }
 
+pub const OSCILLATOR_CYCLE_SAMPLES: usize = 2048;
+pub const CANONICAL_RECIPE_FRAME_COUNT: usize = 9;
+
+/// Exact normalized frame-axis coordinate used by the canonical Forge
+/// oscillator waveform preview. Input positions outside the descriptor ratio
+/// domain are clamped before frame selection; non-finite input is unavailable
+/// in this strict presentation model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OscillatorFrameCoordinate {
+    pub requested_position: f32,
+    pub effective_position: f32,
+    pub frame_position: f32,
+    pub first_frame: usize,
+    pub second_frame: usize,
+    pub frame_mix: f32,
+}
+
+pub fn oscillator_frame_coordinate(
+    position: f32,
+    frame_count: usize,
+) -> Option<OscillatorFrameCoordinate> {
+    if !position.is_finite() || frame_count == 0 {
+        return None;
+    }
+    let last = frame_count - 1;
+    let effective_position = position.clamp(0.0, 1.0);
+    let frame_position = effective_position * last as f32;
+    let first_frame = frame_position as usize;
+    let second_frame = (first_frame + 1).min(last);
+    Some(OscillatorFrameCoordinate {
+        requested_position: position,
+        effective_position,
+        frame_position,
+        first_frame,
+        second_frame,
+        frame_mix: frame_position.fract(),
+    })
+}
+
+/// Sample the linear adjacent-frame waveform preview at one cycle index. The
+/// frames are inputs prepared by the canonical recipe/DSP owner; this function
+/// owns only presentation interpolation geometry.
+pub fn oscillator_waveform_sample(
+    frames: &[[f32; OSCILLATOR_CYCLE_SAMPLES]],
+    position: f32,
+    cycle_index: usize,
+) -> Option<f32> {
+    if cycle_index >= OSCILLATOR_CYCLE_SAMPLES {
+        return None;
+    }
+    let coordinate = oscillator_frame_coordinate(position, frames.len())?;
+    let a = frames.get(coordinate.first_frame)?;
+    let b = frames.get(coordinate.second_frame)?;
+    Some(a[cycle_index] + coordinate.frame_mix * (b[cycle_index] - a[cycle_index]))
+}
+
+/// Geometry summary for one oscillator waveform truth vector.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OscillatorWaveformVectorSummary {
+    pub coordinate: OscillatorFrameCoordinate,
+    pub first_sample: f32,
+    pub center_sample: f32,
+    pub last_sample: f32,
+    pub min_sample: f32,
+    pub max_sample: f32,
+    pub mean_sample: f64,
+    pub all_finite: bool,
+}
+
+pub fn summarize_oscillator_waveform(
+    frames: &[[f32; OSCILLATOR_CYCLE_SAMPLES]],
+    position: f32,
+) -> Option<OscillatorWaveformVectorSummary> {
+    let coordinate = oscillator_frame_coordinate(position, frames.len())?;
+    let a = frames.get(coordinate.first_frame)?;
+    let b = frames.get(coordinate.second_frame)?;
+    let mut min_sample = f32::INFINITY;
+    let mut max_sample = f32::NEG_INFINITY;
+    let mut sum = 0.0f64;
+    let mut all_finite = true;
+    let mut first_sample = 0.0;
+    let mut center_sample = 0.0;
+    let mut last_sample = 0.0;
+    for index in 0..OSCILLATOR_CYCLE_SAMPLES {
+        let sample = a[index] + coordinate.frame_mix * (b[index] - a[index]);
+        if index == 0 {
+            first_sample = sample;
+        }
+        if index == OSCILLATOR_CYCLE_SAMPLES / 2 {
+            center_sample = sample;
+        }
+        if index == OSCILLATOR_CYCLE_SAMPLES - 1 {
+            last_sample = sample;
+        }
+        min_sample = min_sample.min(sample);
+        max_sample = max_sample.max(sample);
+        sum += f64::from(sample);
+        all_finite &= sample.is_finite();
+    }
+    Some(OscillatorWaveformVectorSummary {
+        coordinate,
+        first_sample,
+        center_sample,
+        last_sample,
+        min_sample,
+        max_sample,
+        mean_sample: sum / OSCILLATOR_CYCLE_SAMPLES as f64,
+        all_finite,
+    })
+}
+
 #[cfg(test)]
 mod tests;

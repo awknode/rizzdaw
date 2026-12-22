@@ -14,5 +14,9 @@ manifold-node = { git = "https://github.com/ShamanicArts/manifold.git", rev = "8
 manifold-pack-spectral = { git = "https://github.com/ShamanicArts/manifold.git", rev = "8c14b6a11244e1106467c0eccd4d72ed6c41aa02", default-features = false }
 manifold-pack-fx = { git = "https://github.com/ShamanicArts/manifold.git", rev = "8c14b6a11244e1106467c0eccd4d72ed6c41aa02", default-features = false }
 
+[dev-dependencies]
+rizz-dsp = { path = "../../crates/rizz-dsp" }
+rizz-vm = { path = "../../crates/rizz-vm" }
+
 [lints.rust]
 unsafe_code = "forbid"

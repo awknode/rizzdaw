@@ -342,3 +342,73 @@ fn wavefolder_real_processor_transfer_is_path_dependent_and_not_ui_default() {
         "rectified asymmetric folding must not follow the odd generic shaper signs"
     );
 }
+
+#[test]
+fn oscillator_frame_coordinate_uses_ratio_domain_and_adjacent_frame_law() {
+    assert_eq!(OSCILLATOR_CYCLE_SAMPLES, rizz_dsp::forge::tables::CYCLE);
+    let zero = oscillator_frame_coordinate(0.0, CANONICAL_RECIPE_FRAME_COUNT).unwrap();
+    assert_eq!(zero.effective_position, 0.0);
+    assert_eq!(
+        (zero.first_frame, zero.second_frame, zero.frame_mix),
+        (0, 1, 0.0)
+    );
+    let half = oscillator_frame_coordinate(0.5, CANONICAL_RECIPE_FRAME_COUNT).unwrap();
+    assert_eq!(
+        (half.first_frame, half.second_frame, half.frame_mix),
+        (4, 5, 0.0)
+    );
+    let fractional = oscillator_frame_coordinate(0.6875, CANONICAL_RECIPE_FRAME_COUNT).unwrap();
+    assert_eq!(fractional.frame_position, 5.5);
+    assert_eq!(
+        (
+            fractional.first_frame,
+            fractional.second_frame,
+            fractional.frame_mix
+        ),
+        (5, 6, 0.5)
+    );
+    let below = oscillator_frame_coordinate(-0.25, CANONICAL_RECIPE_FRAME_COUNT).unwrap();
+    assert_eq!(below.effective_position, 0.0);
+    let above = oscillator_frame_coordinate(1.25, CANONICAL_RECIPE_FRAME_COUNT).unwrap();
+    assert_eq!(above.effective_position, 1.0);
+    assert_eq!((above.first_frame, above.second_frame), (8, 8));
+    assert_eq!(
+        oscillator_frame_coordinate(f32::NAN, CANONICAL_RECIPE_FRAME_COUNT),
+        None
+    );
+    assert_eq!(oscillator_frame_coordinate(0.5, 0), None);
+}
+
+#[test]
+fn oscillator_waveform_geometry_matches_canonical_frames_bit_exactly() {
+    use rizz_dsp::forge::recipes;
+    use rizz_vm::forge::analysis::Frames;
+
+    for name in ["Basic", "Quiet Nave", "Steam Tunnel"] {
+        let recipe = recipes::find(name).expect("recipe");
+        assert_eq!(recipe.revision, 1);
+        assert_eq!(recipe.identity().catalog_version, 1);
+        let frames = recipe.frames();
+        assert_eq!(frames.len(), CANONICAL_RECIPE_FRAME_COUNT);
+        let canonical = Frames::build(recipe);
+        assert_eq!(canonical.frame_count(), CANONICAL_RECIPE_FRAME_COUNT);
+        for position in [0.0, 0.125, 0.5, 0.625, 0.9375, 1.0] {
+            let expected = canonical.samples(position);
+            assert_eq!(expected.len(), OSCILLATOR_CYCLE_SAMPLES);
+            for (index, expected_sample) in expected.iter().enumerate() {
+                let actual =
+                    oscillator_waveform_sample(&frames, position, index).expect("waveform sample");
+                assert_eq!(
+                    actual.to_bits(),
+                    expected_sample.to_bits(),
+                    "{name} position {position} sample {index}"
+                );
+            }
+            let summary = summarize_oscillator_waveform(&frames, position).expect("summary");
+            assert!(summary.all_finite);
+            assert_eq!(summary.first_sample.to_bits(), expected[0].to_bits());
+            assert_eq!(summary.center_sample.to_bits(), expected[1024].to_bits());
+            assert_eq!(summary.last_sample.to_bits(), expected[2047].to_bits());
+        }
+    }
+}
