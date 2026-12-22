@@ -12,7 +12,42 @@ use std::{
 const FILE: &str = "workspace-compose-v1.json";
 const LIMIT: u64 = 32 * 1024;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[path = "recall/library.rs"]
+pub(crate) mod library;
+#[path = "recall/picker.rs"]
+pub(crate) mod picker;
+
+fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
+
+fn publish(dir: &Path, name: &str, bytes: &[u8], limit: u64) -> io::Result<()> {
+    if bytes.len() as u64 > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    fs::create_dir_all(dir)?;
+    let temp = dir.join(format!("{name}.{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = fs::File::create_new(&temp)?;
+    let result = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    result
+        .and_then(|_| fs::rename(&temp, dir.join(name)))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
     version: u32,
@@ -62,15 +97,7 @@ impl Saved {
     }
 
     fn load(dir: &Path) -> io::Result<Self> {
-        let mut bytes = Vec::new();
-        let file = fs::File::open(dir.join(FILE))?;
-        if !file.metadata()?.is_file() {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > LIMIT {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
+        let bytes = read_bounded(&dir.join(FILE), LIMIT)?;
         let saved: Self = serde_json::from_slice(&bytes)?;
         saved.checked()?;
         Ok(saved)
@@ -78,41 +105,31 @@ impl Saved {
 
     fn write(&self, dir: &Path) -> io::Result<()> {
         self.checked()?;
-        fs::create_dir_all(dir)?;
-        let bytes = serde_json::to_vec_pretty(self)?;
-        if bytes.len() as u64 > LIMIT {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        let temp = dir.join(format!("{FILE}.{}.tmp", uuid::Uuid::new_v4()));
-        let mut file = fs::File::create_new(&temp)?;
-        let result = file.write_all(&bytes).and_then(|_| file.sync_all());
-        drop(file);
-        result
-            .and_then(|_| fs::rename(&temp, dir.join(FILE)))
-            .inspect_err(|_| {
-                let _ = fs::remove_file(&temp);
-            })
+        publish(dir, FILE, &serde_json::to_vec_pretty(self)?, LIMIT)
     }
 
-    fn apply(self, s: &mut Studio) -> bool {
-        let Ok(panel) = self.checked() else {
-            return false;
-        };
-        if s.layout.float_editor || s.automation.active() {
-            return false;
-        }
+    fn staged(&self) -> Option<Compose> {
+        let panel = self.checked().ok()?;
         let mut lower = Compose::default();
         if let Some(encoded) = self.layout.as_deref() {
             if !lower.restore(encoded, panel) {
-                return false;
+                return None;
             }
         } else {
             if !lower.activate(panel) {
-                return false;
+                return None;
             }
             lower.resize(f32::from(self.ratio_bp) / 10_000., true);
         }
-        if lower.ratio_bp() != self.ratio_bp || !super::can_leave(s) {
+        (lower.ratio_bp() == self.ratio_bp).then_some(lower)
+    }
+
+    fn apply(self, s: &mut Studio) -> bool {
+        let Some(lower) = self.staged() else {
+            return false;
+        };
+        let panel = lower.left();
+        if s.layout.float_editor || !super::can_leave(s) {
             return false;
         }
         let state = &mut s.workspace;

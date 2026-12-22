@@ -98,6 +98,7 @@ pub struct State {
     docking: bool,
     dragging: Option<region::Move>,
     focus_search: bool,
+    picker: recall::picker::State,
     pub(crate) grains_loaded: bool,
 }
 
@@ -113,6 +114,7 @@ impl Default for State {
                 key: "compose".into(),
                 label: "Compose".into(),
                 items: vec![
+                    ui::MenuItem::new("layouts", "Workspace layouts…"),
                     ui::MenuItem::new("save", "Save workspace"),
                     ui::MenuItem::new("restore", "Restore saved layout"),
                     ui::MenuItem::new("reset", "Reset Compose"),
@@ -131,6 +133,7 @@ impl Default for State {
             docking: false,
             dragging: None,
             focus_search: false,
+            picker: Default::default(),
             grains_loaded: false,
         }
     }
@@ -157,6 +160,7 @@ impl ui::Host for Studio {
                 }
             }
             ui::Intent::MenuAction { menu, item } if menu == "compose" => match item.as_str() {
+                "layouts" => recall::picker::open(self),
                 "save" => recall::save(self),
                 "restore" => recall::restore(self),
                 "reset" => recall::reset(self),
@@ -238,10 +242,13 @@ pub fn route_editor(s: &mut Studio, page: crate::Page) -> bool {
 /// The main poll is the only owner of visual jobs. Leave inactive editors
 /// dormant and never acquire device or audio resources from a Rune view.
 pub fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
-    if !active(s) || s.workspace.solo == Some(Panel::Forge) {
+    if !active(s) {
         return false;
     }
-    let mut changed = false;
+    let mut changed = recall::picker::sync(s, tx);
+    if s.workspace.solo == Some(Panel::Forge) {
+        return changed;
+    }
     if mounted(s, Panel::Sounds) {
         if std::mem::take(&mut s.workspace.focus_search) {
             tx.focus_when_shown("discovery-search", true);
@@ -408,12 +415,13 @@ pub fn maximized(s: &Studio) -> bool {
 }
 
 pub fn menu_open(s: &Studio) -> bool {
-    active(s) && s.workspace.chrome.open_menu.is_some()
+    active(s) && (s.workspace.chrome.open_menu.is_some() || s.workspace.picker.visible())
 }
 
 /// Only the Studio host owns transient interactions. Move no handlers,
 /// staged split transactions or keyboard focus to a new song.
 pub fn interrupt(s: &mut Studio) {
+    s.workspace.picker.dismiss();
     notes::interrupt_workspace(s);
     crate::audio_panel::interrupt(s);
     crate::discovery::interrupt(s);
@@ -548,7 +556,12 @@ pub fn view(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) 
         .fill(p.panel)
         .child(ui::menu::bar(s, t).absolute(4., 4.))
         .child(strip.absolute(108., 0.));
-    content(s, cx, p, w, h, header).child(ui::menu::overlay(s, t))
+    let tree = content(s, cx, p, w, h, header).child(ui::menu::overlay(s, t));
+    if s.workspace.picker.visible() {
+        tree.child(recall::picker::overlay(s, cx, w))
+    } else {
+        tree
+    }
 }
 
 fn content(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32, mut tree: El) -> El {
