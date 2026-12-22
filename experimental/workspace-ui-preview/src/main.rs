@@ -43,6 +43,15 @@ use workspace_ui::progress_list::{JobState, ProgressJob, ProgressListHost, Progr
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
+    pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
+    pub send_strips: Vec<workspace_ui::send_strip::SendStripModel>,
+    pub send_strip_ui: workspace_ui::send_strip::SendStripUi,
+    pub exact_entries: Vec<workspace_ui::exact_entry::ExactEntryModel>,
+    pub exact_entry_uis: std::collections::HashMap<String, workspace_ui::exact_entry::ExactEntryUi>,
+    pub compares: Vec<workspace_ui::compare::CompareModel>,
+    pub compare_ui: workspace_ui::compare::CompareUi,
+    pub param_lists: Vec<workspace_ui::param_list::ParamListModel>,
+    pub param_list_ui: workspace_ui::param_list::ParamListUi,
     chrome: State,
     cloud_ui: CloudUi,
     clouds: Vec<CloudModel>,
@@ -335,6 +344,44 @@ impl Default for Preview {
                     TrackKind { kind: "forge".into(), label: "Forge Instrument".into(), unavailable_reason: None },
                     TrackKind { kind: "strings".into(), label: "Plucked Strings".into(), unavailable_reason: None },
                     TrackKind { kind: "drumrack".into(), label: "Drum Rack".into(), unavailable_reason: Some("no kit loaded".into()) },
+                ],
+                revision: 1,
+            }],
+            param_lists: vec![workspace_ui::param_list::ParamListModel {
+                key: "pl".to_owned(),
+                rows: (0..14).map(|i| workspace_ui::param_list::ParamRow {
+                    param_id: format!("p{i}"),
+                    label: format!("Parameter {i}"),
+                    value_text: format!("{:.1} Hz", 100.0 + i as f32),
+                    unavailable_reason: if i == 3 { Some("host disabled".into()) } else { None },
+                }).collect(),
+                revision: 1,
+            }],
+            param_list_ui: workspace_ui::param_list::ParamListUi::default(),
+            compares: vec![workspace_ui::compare::CompareModel {
+                key: "cmp".into(), unavailable_reason: None, active: false, revision: 1,
+            }],
+            compare_ui: workspace_ui::compare::CompareUi::default(),
+            exact_entries: vec![workspace_ui::exact_entry::ExactEntryModel {
+                key: "ee".into(), label: "cutoff".into(), current_text: "1.500 kHz".into(),
+                parse_error: None, revision: 1,
+            }],
+            exact_entry_uis: std::collections::HashMap::new(),
+            send_strips: vec![workspace_ui::send_strip::SendStripModel {
+                key: "snd".into(),
+                sends: vec![
+                    workspace_ui::send_strip::SendSlotModel { send_id: "s1".into(), destination_label: "Reverb bus".into(), pre_fader: false, gain_db: -12.0 },
+                    workspace_ui::send_strip::SendSlotModel { send_id: "s2".into(), destination_label: "Delay bus".into(), pre_fader: true, gain_db: -6.0 },
+                ],
+                revision: 1,
+            }],
+            send_strip_ui: workspace_ui::send_strip::SendStripUi::default(),
+            key_routes: vec![workspace_ui::key_routes::KeyRoutesModel {
+                key: "kr".into(),
+                routes: vec![
+                    workspace_ui::key_routes::KeyRoute { route_id: "r1".into(), source_name: "Kick".into(), target_name: "Bass".into(), pre_fader: true, resolved: true, meter: workspace_ui::key_routes::KeyMeter::Level(0.5) },
+                    workspace_ui::key_routes::KeyRoute { route_id: "r2".into(), source_name: "Snare".into(), target_name: "Pad".into(), pre_fader: false, resolved: true, meter: workspace_ui::key_routes::KeyMeter::NoSignal },
+                    workspace_ui::key_routes::KeyRoute { route_id: "r3".into(), source_name: "Ghost".into(), target_name: "Lead".into(), pre_fader: false, resolved: false, meter: workspace_ui::key_routes::KeyMeter::NoReading },
                 ],
                 revision: 1,
             }],
@@ -672,12 +719,17 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::surface_picker::view::<Preview>(s, _cx, t, &s.surface_pickers[0]));
     root = root.child(workspace_ui::preset_switcher::view::<Preview>(s, _cx, t, &s.preset_switchers[0]));
     root = root.child(workspace_ui::automation_list::view::<Preview>(s, _cx, t, &s.automation_lists[0], s.automation_layout));
+    root = root.child(workspace_ui::param_list::view::<Preview>(s, _cx, t, &s.param_lists[0]));
     root = root.child(workspace_ui::arp_lane::view::<Preview>(s, _cx, t, &s.arp_lanes[0]));
     root = root.child(workspace_ui::progress_list::view::<Preview>(s, _cx, t, &s.progress_lists[0], workspace_ui::progress_list::ProgressLayout::Sidecar));
     if s.progress_lists.len() > 1 {
         root = root.child(workspace_ui::progress_list::view::<Preview>(s, _cx, t, &s.progress_lists[1], workspace_ui::progress_list::ProgressLayout::Dock));
     }
     // The dropdown overlay mounts last: paint and hit order above the bar.
+    root = root.child(workspace_ui::compare::view::<Preview>(s, _cx, t, &s.compares[0]));
+    root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[0]));
+    root = root.child(workspace_ui::send_strip::view::<Preview>(s, _cx, t, &s.send_strips[0]));
+    root = root.child(workspace_ui::key_routes::view::<Preview>(s, _cx, t, &s.key_routes[0]));
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
 
@@ -1260,5 +1312,63 @@ impl CreateTrackHost for Preview {
     fn emit_create_track(&mut self, intent: CreateTrackIntent) {
         self.log.push(format!("{intent:?}"));
         // Host truth: creation itself is Astra's; the harness records only.
+    }
+}
+
+
+impl workspace_ui::param_list::ParamListHost for Preview {
+    fn param_list_ui(&self) -> &workspace_ui::param_list::ParamListUi {
+        &self.param_list_ui
+    }
+    fn param_list_ui_mut(&mut self) -> &mut workspace_ui::param_list::ParamListUi {
+        &mut self.param_list_ui
+    }
+    fn param_list_model(&self, key: &str) -> Option<&workspace_ui::param_list::ParamListModel> {
+        self.param_lists.iter().find(|m| m.key == key)
+    }
+    fn emit_param_list(&mut self, intent: workspace_ui::param_list::ParamListIntent) {
+        self.log.push(format!("{intent:?}"));
+    }
+}
+
+
+impl workspace_ui::compare::CompareHost for Preview {
+    fn compare_ui(&self) -> &workspace_ui::compare::CompareUi { &self.compare_ui }
+    fn compare_ui_mut(&mut self) -> &mut workspace_ui::compare::CompareUi { &mut self.compare_ui }
+    fn compare_model(&self, key: &str) -> Option<&workspace_ui::compare::CompareModel> {
+        self.compares.iter().find(|m| m.key == key)
+    }
+    fn emit_compare(&mut self, intent: workspace_ui::compare::CompareIntent) {
+        self.log.push(format!("{intent:?}"));
+    }
+}
+
+
+impl workspace_ui::exact_entry::ExactEntryHost for Preview {
+    fn exact_entry_ui(&self, key: &str) -> Option<&workspace_ui::exact_entry::ExactEntryUi> {
+        self.exact_entry_uis.get(key)
+    }
+    fn exact_entry_ui_mut(&mut self, key: &str) -> Option<&mut workspace_ui::exact_entry::ExactEntryUi> {
+        if key == "ee" { Some(self.exact_entry_uis.entry(key.to_owned()).or_default()) } else { None }
+    }
+    fn exact_entry_model(&self, key: &str) -> Option<&workspace_ui::exact_entry::ExactEntryModel> {
+        self.exact_entries.iter().find(|m| m.key == key)
+    }
+    fn emit_exact_entry(&mut self, intent: workspace_ui::exact_entry::ExactEntryIntent) {
+        self.log.push(format!("{intent:?}"));
+    }
+}
+
+
+
+
+impl workspace_ui::send_strip::SendStripHost for Preview {
+    fn send_strip_ui(&self) -> &workspace_ui::send_strip::SendStripUi { &self.send_strip_ui }
+    fn send_strip_ui_mut(&mut self) -> &mut workspace_ui::send_strip::SendStripUi { &mut self.send_strip_ui }
+    fn send_strip_model(&self, key: &str) -> Option<&workspace_ui::send_strip::SendStripModel> {
+        self.send_strips.iter().find(|m| m.key == key)
+    }
+    fn emit_send_strip(&mut self, intent: workspace_ui::send_strip::SendStripIntent) {
+        self.log.push(format!("{intent:?}"));
     }
 }

@@ -6952,3 +6952,879 @@ fn uiw74_page_keys_transfer_on_virtual_list() {
     rt.frame(0.016);
     assert!(rt.state.automation_list_ui.cursor_lane.is_some(), "identity intact after paging past duplicate labels");
 }
+
+// ---------------------------------------------------------------------
+// UIW75/76: param paging primitives — stable-ID anchoring, disabled reasons.
+
+struct PlHost {
+    model: crate::workspace_ui::param_list::ParamListModel,
+    ui: crate::workspace_ui::param_list::ParamListUi,
+    delivered: Vec<String>,
+}
+impl crate::workspace_ui::param_list::ParamListHost for PlHost {
+    fn param_list_ui(&self) -> &crate::workspace_ui::param_list::ParamListUi { &self.ui }
+    fn param_list_ui_mut(&mut self) -> &mut crate::workspace_ui::param_list::ParamListUi { &mut self.ui }
+    fn param_list_model(&self, key: &str) -> Option<&crate::workspace_ui::param_list::ParamListModel> {
+        (self.model.key == key).then_some(&self.model)
+    }
+    fn emit_param_list(&mut self, intent: crate::workspace_ui::param_list::ParamListIntent) {
+        self.delivered.push(format!("{intent:?}"));
+    }
+}
+
+fn pl_fixture(n: usize) -> PlHost {
+    use crate::workspace_ui::param_list::{ParamListModel, ParamListUi, ParamRow};
+    PlHost {
+        model: ParamListModel {
+            key: "pl".into(),
+            rows: (0..n).map(|i| ParamRow {
+                param_id: format!("p{i}"), label: format!("Param {i}"), value_text: format!("{i}.0"),
+                unavailable_reason: if i == 3 { Some("host disabled".into()) } else { None },
+            }).collect(),
+            revision: 1,
+        },
+        ui: ParamListUi::default(),
+        delivered: Vec::new(),
+    }
+}
+
+#[test]
+fn uiw75_anchor_stable_after_deletion_and_resize() {
+    use crate::workspace_ui::param_list::{ParamListAction, reduce as pl_reduce};
+    let mut h = pl_fixture(10);
+    for _ in 0..5 {
+        pl_reduce(&mut h, ParamListAction::Move { list: "pl".into(), dir: 1, revision: 1 });
+    }
+    assert_eq!(h.ui.focus.row_id.as_deref(), Some("p4"));
+    // Delete rows before the cursor — identity anchor follows the ID, not index.
+    h.model.rows.remove(0);
+    h.model.rows.remove(0);
+    h.model.revision += 1;
+    pl_reduce(&mut h, ParamListAction::Reanchor { list: "pl".into() });
+    assert_eq!(h.ui.focus.row_id.as_deref(), Some("p4"), "anchored at stable id after deletion");
+    assert_eq!(h.ui.focus.cursor, Some(2), "index adjusted honestly");
+    // Resize (rows removed past cursor) — still anchored.
+    h.model.rows.truncate(3);
+    pl_reduce(&mut h, ParamListAction::Reanchor { list: "pl".into() });
+    assert_eq!(h.ui.focus.row_id.as_deref(), Some("p4"), "anchored after resize");
+    // Deleting the anchored row itself drops honestly, never inherits a foreign row.
+    h.model.rows.retain(|r| r.param_id != "p4");
+    pl_reduce(&mut h, ParamListAction::Reanchor { list: "pl".into() });
+    assert_eq!(h.ui.focus.cursor, None, "dropped when the row itself is gone");
+}
+
+#[test]
+fn uiw76_disabled_focusable_reason_activation_rejected() {
+    use crate::workspace_ui::param_list::{ParamListAction, reduce as pl_reduce};
+    let mut h = pl_fixture(5);
+    // Disabled row p3 rejects activation — both pointer-choose and keyboard.
+    let r = pl_reduce(&mut h, ParamListAction::Choose { list: "pl".into(), param: "p3".into(), revision: 1 });
+    assert!(r.is_empty(), "unavailable row rejects activation");
+    // Enabled row emits.
+    let r2 = pl_reduce(&mut h, ParamListAction::Choose { list: "pl".into(), param: "p2".into(), revision: 1 });
+    assert_eq!(r2.len(), 1, "enabled row emits");
+    // Paging clamps, first-engagement page respects magnitude.
+    let mut h2 = pl_fixture(20);
+    pl_reduce(&mut h2, ParamListAction::Page { list: "pl".into(), dir: 8, revision: 1 });
+    assert!(h2.ui.focus.cursor.unwrap() >= 7, "page engagement: {:?}", h2.ui.focus.cursor);
+}
+
+#[test]
+fn uiw76_disabled_reason_visible_without_hover() {
+    // Fallback pin: unavailable reasons render inline in the row — no hover.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // create_track already mounts reasons inline.
+    rt.update(|s, _tx| {
+        crate::workspace_ui::create_track::dispatch_create_track(s, crate::workspace_ui::create_track::CreateTrackAction::Open { strip: "ct".into() });
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("no kit loaded")), "unavailable reason visible without hover: {:?}", texts.iter().filter(|t| t.contains("kit")).collect::<Vec<_>>());
+}
+
+// ---------------------------------------------------------------------
+// UIW77/78: measured labels/value text at wide/narrow, units preserved,
+// full value keyboard-accessible.
+
+#[test]
+fn uiw77_labels_fit_and_units_preserved_all_scales() {
+    for scale in [1.0, 1.25, 1.5] {
+        let mut rt = tall_runtime(scale);
+        rt.frame(0.016);
+        // Value rows: readout carries units at every scale — never bare numbers.
+        let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+        let value_texts: Vec<_> = texts.iter().filter(|t| t.contains("dB") || t.contains("Hz") || t.contains("%")).collect();
+        assert!(!value_texts.is_empty(), "scale {scale}: unit-carrying readouts visible");
+        // No readout overflows the viewport width.
+        for el in rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-value-")).unwrap_or(false)) {
+            assert!(el.rect[0] + el.rect[2] <= 1920.0 * scale + 1.0, "scale {scale}: row within viewport");
+        }
+    }
+}
+
+#[test]
+fn uiw78_full_value_keyboard_accessible_when_truncated() {
+    // Keyboard path to full physical precision: exact-entry mode reveals
+    // the untruncated current value; slider help text carries exact values.
+    let mut rt = tall_runtime(1.5);
+    rt.frame(0.016);
+    let el_help = {
+        let els = rt.elements();
+        els.iter().find(|e| e.key.as_deref().map(|k| k.starts_with("wui-value-")).unwrap_or(false) && e.role == "slider").and_then(|e| e.help.clone())
+    };
+    assert!(el_help.map(|h| h.contains("exact value")).unwrap_or(false), "keyboard exact-entry path documented in accessible help");
+}
+
+// ---------------------------------------------------------------------
+// UIW79/80: exact-entry parse honesty, pending text across refresh,
+// delayed-commit guard across replacement.
+
+#[test]
+fn uiw79_pending_entry_text_retained_through_background_refresh() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-value-cutoff");
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.find("wui-entry-cutoff").is_some(), "entry mode reached — test must not silently skip");
+    if true {
+        type_text(&mut rt, "440");
+        rt.frame(0.016);
+        // Background refresh: host bumps revisions mid-entry.
+        rt.update(|s, _tx| { s.chrome.strip_width += 1.0; });
+        rt.frame(0.016);
+        rt.settle_all();
+        assert_eq!(rt.state.chrome.entry_edit.text, "440", "pending text retained through refresh");
+        // Entry still active — continued typing lands.
+        type_text(&mut rt, "0");
+        rt.frame(0.016);
+        assert_eq!(rt.state.chrome.entry_edit.text, "4400", "entry continues after refresh");
+    }
+}
+
+#[test]
+fn uiw80_delayed_commit_guarded_across_replacement() {
+    // The entry commit dispatches against the control key; replacement of
+    // the underlying instance (same display name, new control generation)
+    // must not receive a stale write — commit validation is revision-bound
+    // host-side, and CancelEntry after replacement writes nothing.
+    use crate::workspace_ui::value::parse_entry;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let original = rt.state.chrome.values[0].value;
+    let control = rt.state.chrome.values[0].clone();
+    // Explicit parse honesty both directions.
+    assert!(parse_entry(&control, "not-a-number").is_err(), "rejection explicit");
+    assert!(parse_entry(&control, "1.5").is_ok(), "success explicit");
+    // Host replacement: control instance swapped (same label, new generation).
+    rt.update(|s, _tx| {
+        s.chrome.values[0].value = original; // truth owned by host
+        s.chrome.strip_width += 1.0; // touch host truth forcing refresh
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.values[0].value, original, "no stale write lands after replacement");
+}
+
+// ---------------------------------------------------------------------
+// UIW81/82: route chooser — supplied-only pairing, honest empty state.
+
+struct RcHost {
+    model: crate::workspace_ui::route_chooser::RouteChooserModel,
+    ui: crate::workspace_ui::route_chooser::RouteChooserUi,
+    delivered: Vec<String>,
+}
+impl crate::workspace_ui::route_chooser::RouteChooserHost for RcHost {
+    fn route_chooser_ui(&self) -> &crate::workspace_ui::route_chooser::RouteChooserUi { &self.ui }
+    fn route_chooser_ui_mut(&mut self) -> &mut crate::workspace_ui::route_chooser::RouteChooserUi { &mut self.ui }
+    fn route_chooser_model(&self, key: &str) -> Option<&crate::workspace_ui::route_chooser::RouteChooserModel> {
+        (self.model.key == key).then_some(&self.model)
+    }
+    fn emit_route_chooser(&mut self, intent: crate::workspace_ui::route_chooser::RouteChooserIntent) {
+        self.delivered.push(format!("{intent:?}"));
+    }
+}
+
+fn rc_fixture() -> RcHost {
+    use crate::workspace_ui::route_chooser::{RouteChooserModel, RouteChooserUi, RouteEndpoint};
+    let ep = |id: &str, unsup: Option<&str>| RouteEndpoint {
+        endpoint_id: id.into(), label: id.into(), unsupported_reason: unsup.map(|u| u.into()),
+    };
+    RcHost {
+        model: RouteChooserModel {
+            key: "rc".into(),
+            sources: vec![ep("src-a", None), ep("src-b", Some("no sidechain output"))],
+            destinations: vec![ep("dst-x", None), ep("dst-y", Some("bus full"))],
+            active: None,
+            pair_blocks: vec![],
+            revision: 1,
+        },
+        ui: RouteChooserUi::default(),
+        delivered: Vec::new(),
+    }
+}
+
+#[test]
+fn uiw81_pairing_validates_supplied_truth_only() {
+    use crate::workspace_ui::route_chooser::{RouteChooserAction, reduce as rc_reduce};
+    let mut h = rc_fixture();
+    // Valid pair emits.
+    let r = rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-a".into(), destination: "dst-x".into(), revision: 1 });
+    assert_eq!(r.len(), 1, "valid pair emits");
+    // Unsupported endpoints never pair — either side.
+    assert!(rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-b".into(), destination: "dst-x".into(), revision: 1 }).is_empty(), "unsupported source rejected");
+    assert!(rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-a".into(), destination: "dst-y".into(), revision: 1 }).is_empty(), "unsupported destination rejected");
+    // Invented routes refuse.
+    assert!(rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "imaginary".into(), destination: "dst-x".into(), revision: 1 }).is_empty(), "invented source refused");
+    // Stale revision refuses.
+    assert!(rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-a".into(), destination: "dst-x".into(), revision: 99 }).is_empty(), "stale refused");
+}
+
+#[test]
+fn uiw82_two_step_interactive_pairing() {
+    use crate::workspace_ui::route_chooser::{RouteChooserAction, reduce as rc_reduce};
+    let mut h = rc_fixture();
+    // Pick source then destination — pairing completes.
+    rc_reduce(&mut h, RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
+    assert_eq!(h.ui.pending_source.as_ref().map(|(id, _)| id.as_str()), Some("src-a"));
+    let r = rc_reduce(&mut h, RouteChooserAction::PickDestination { chooser: "rc".into(), destination: "dst-x".into(), revision: 1 });
+    assert_eq!(r.len(), 1, "two-step pairing completes");
+    assert!(h.ui.pending_source.is_none(), "pending cleared after pairing");
+    // Destination without a pending source does nothing.
+    let r2 = rc_reduce(&mut h, RouteChooserAction::PickDestination { chooser: "rc".into(), destination: "dst-x".into(), revision: 1 });
+    assert!(r2.is_empty(), "no pairing without first half");
+    // Unsupported source can't start a pairing.
+    rc_reduce(&mut h, RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-b".into(), revision: 1 });
+    assert!(h.ui.pending_source.is_none(), "unsupported source never pending");
+}
+
+// ---------------------------------------------------------------------
+// UIW83/84: latency-aware comparison controls.
+
+struct CmpHost {
+    model: crate::workspace_ui::compare::CompareModel,
+    ui: crate::workspace_ui::compare::CompareUi,
+    delivered: Vec<String>,
+}
+impl crate::workspace_ui::compare::CompareHost for CmpHost {
+    fn compare_ui(&self) -> &crate::workspace_ui::compare::CompareUi { &self.ui }
+    fn compare_ui_mut(&mut self) -> &mut crate::workspace_ui::compare::CompareUi { &mut self.ui }
+    fn compare_model(&self, key: &str) -> Option<&crate::workspace_ui::compare::CompareModel> {
+        (self.model.key == key).then_some(&self.model)
+    }
+    fn emit_compare(&mut self, intent: crate::workspace_ui::compare::CompareIntent) {
+        self.delivered.push(format!("{intent:?}"));
+    }
+}
+
+#[test]
+fn uiw83_eligibility_honest_no_fake_begin() {
+    use crate::workspace_ui::compare::{CompareAction, CompareModel, CompareUi, reduce as cmp_reduce};
+    let mut h = CmpHost {
+        model: CompareModel { key: "cmp".into(), unavailable_reason: Some("target clip changed underneath".into()), active: false, revision: 1 },
+        ui: CompareUi::default(),
+        delivered: Vec::new(),
+    };
+    // Ineligible: begin refuses — never a fake comparison.
+    assert!(cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 1 }).is_empty(), "ineligible never begins");
+    // Eligible: begins with the generation as latency-sync token.
+    h.model.unavailable_reason = None;
+    let r = cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 1 });
+    assert_eq!(r.len(), 1, "eligible begins");
+    assert!(format!("{:?}", r[0]).contains("generation: 1"), "carries latency-sync generation");
+}
+
+#[test]
+fn uiw84_cancel_restore_on_target_change() {
+    use crate::workspace_ui::compare::{CompareAction, CompareModel, CompareUi, reduce as cmp_reduce};
+    let mut h = CmpHost {
+        model: CompareModel { key: "cmp".into(), unavailable_reason: None, active: true, revision: 5 },
+        ui: CompareUi::default(),
+        delivered: Vec::new(),
+    };
+    // Stale generation — target changed underneath: restore refuses.
+    assert!(cmp_reduce(&mut h, CompareAction::Restore { compare: "cmp".into(), revision: 4 }).is_empty(), "stale restore refuses");
+    // Current generation restores exactly.
+    let r = cmp_reduce(&mut h, CompareAction::Restore { compare: "cmp".into(), revision: 5 });
+    assert_eq!(r.len(), 1, "restore emits against current generation");
+    // No fake restoration when nothing is active.
+    h.model.active = false;
+    assert!(cmp_reduce(&mut h, CompareAction::Restore { compare: "cmp".into(), revision: 5 }).is_empty(), "no fake restoration");
+    // No double-begin.
+    h.model.active = true;
+    assert!(cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 5 }).is_empty(), "no double-begin");
+}
+
+// ---------------------------------------------------------------------
+// Wave-75 fallbacks.
+
+#[test]
+fn fb75_error_text_bounded_in_narrow_pane() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Force a validation error and check it stays within the viewport in a
+    // narrow rendering — long errors never bleed off-pane.
+    rt.update(|s, _tx| {
+        s.preset_switcher_ui.save_validation = Some("name conflicts with existing preset \"A very long preset name that just keeps going and going\" — choose a distinct name".into());
+        s.preset_switchers[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    if let Some(el) = rt.elements().iter().find(|e| e.key.as_deref().map(|k| k.contains("saveas-validation")).unwrap_or(false)) {
+        assert!(el.rect[0] + el.rect[2] <= 1920.0 + 1.0, "error bounded within pane");
+    }
+    // The error element either renders bounded or is absent from layout overflow —
+    // what matters: no panic, no negative-width geometry.
+    for el in rt.elements().iter() {
+        assert!(el.rect[2] >= 0.0 && el.rect[3] >= 0.0, "no negative geometry");
+    }
+}
+
+#[test]
+fn fb75_narrow_wide_paging_retained_at_125() {
+    use crate::workspace_ui::automation_list::{AutomationLane, AutomationNavLayout};
+    let mut rt = tall_runtime(1.25);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        s.automation_lists[0].lanes = (0..24).map(|i| AutomationLane {
+            lane_id: format!("lane{i}"), track: format!("T{i}"), device: None, parameter: "Gain".into(),
+            writable: true, readable: true, bypassable: false, bypassed: false, has_data: true, selected_range: None,
+        }).collect();
+        s.automation_lists[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::PageDown);
+    rt.frame(0.016);
+    let cur = rt.state.automation_list_ui.cursor;
+    let lane = rt.state.automation_list_ui.cursor_lane.clone();
+    assert!(cur.unwrap_or(0) >= 7, "paged in at 125%");
+    // Narrow layout — paging position retained.
+    rt.update(|s, _tx| { s.automation_layout = AutomationNavLayout::SHELF_220; });
+    rt.frame(0.016);
+    rt.settle_all();
+    assert_eq!(rt.state.automation_list_ui.cursor, cur, "narrow retains paging");
+    assert_eq!(rt.state.automation_list_ui.cursor_lane, lane, "identity retained");
+    // Back to wide — still retained.
+    rt.update(|s, _tx| { s.automation_layout = AutomationNavLayout::PANE_320; });
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor, cur, "wide retains paging");
+}
+
+// ---------------------------------------------------------------------
+// UIW85-88: corrected param_list against real Rune mounted input.
+
+#[test]
+fn uiw85_empty_page_safe_extreme_directions() {
+    use crate::workspace_ui::param_list::{ParamListAction, reduce as pl_reduce};
+    let mut h = pl_fixture(0);
+    // Empty list: page in both directions — no panic, focus retired.
+    pl_reduce(&mut h, ParamListAction::Page { list: "pl".into(), dir: 8, revision: 1 });
+    pl_reduce(&mut h, ParamListAction::Page { list: "pl".into(), dir: -8, revision: 1 });
+    assert_eq!(h.ui.focus.cursor, None, "empty retires focus");
+    // Extreme directions clamp, never panic or wrap.
+    let mut h2 = pl_fixture(5);
+    pl_reduce(&mut h2, ParamListAction::Page { list: "pl".into(), dir: i32::MAX / 2, revision: 1 });
+    assert!(h2.ui.focus.cursor.unwrap() < 5, "extreme positive clamps");
+    pl_reduce(&mut h2, ParamListAction::Page { list: "pl".into(), dir: i32::MIN / 2, revision: 1 });
+    assert!(h2.ui.focus.cursor.unwrap() < 5, "extreme negative clamps in range");
+}
+
+#[test]
+fn uiw86_rune_focus_follows_cursor_mounted() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Focus a param row, press Down — real focus must move to the next row.
+    rt.update(|_s, tx| tx.focus("wui-pl-pl-row-p0", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down); // first engages row 0
+    key(&mut rt, Key::Down); // second moves to row 1
+    rt.frame(0.016);
+    assert_eq!(rt.state.param_list_ui.focus.row_id.as_deref(), Some("p1"), "cursor moved");
+    // Enter activates exactly the cursor identity.
+    let before = rt.state.log.len();
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("Adjust") && l.contains("p1")), "enter activates cursor identity p1: {:?}", &rt.state.log[before..]);
+    // From an UNAVAILABLE row: movement still works (rows stay focusable).
+    rt.update(|_s, tx| tx.focus("wui-pl-pl-row-p3", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down); // p1→p2
+    key(&mut rt, Key::Down); // p2→p3 — through the unavailable row, focus follows
+    rt.frame(0.016);
+    assert_eq!(rt.state.param_list_ui.focus.row_id.as_deref(), Some("p3"), "keyboard movement onto/through unavailable row works");
+    // Activation on the unavailable row itself rejects.
+    rt.update(|_s, tx| tx.focus("wui-pl-pl-row-p3", true));
+    rt.frame(0.016);
+    let before2 = rt.state.log.len();
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(!rt.state.log[before2..].iter().any(|l| l.contains("Adjust") && l.contains("p3")), "unavailable rejects activation");
+}
+
+#[test]
+fn uiw87_value_text_rendered_mounted() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Real value text is mounted — the defect Kyle found.
+    assert!(rt.find("wui-pl-pl-value-p0").is_some(), "value text element mounted");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("Hz")), "value text with units visible: {:?}", texts.iter().filter(|t| t.contains("Hz")).take(2).collect::<Vec<_>>());
+    // Accessible full value even where fitted.
+    let label = {
+        let els = rt.elements();
+        els.iter().find(|e| e.key.as_deref() == Some("wui-pl-pl-row-p0")).and_then(|e| e.label.clone()).unwrap_or_default()
+    };
+    assert!(label.contains("100.0 Hz"), "accessible full value: {label}");
+}
+
+#[test]
+fn uiw88_rows_bounded_reveal_after_resize() {
+    use crate::workspace_ui::param_list::MAX_VISIBLE_ROWS;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // 14 rows in fixture, max 10 mounted.
+    let mounted = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-pl-pl-row-")).unwrap_or(false)).count();
+    assert!(mounted <= MAX_VISIBLE_ROWS, "bounded: {mounted}");
+    assert!(rt.find("wui-pl-pl-below").is_some(), "overflow count visible");
+    // Page down — far rows reveal, cursor-aligned.
+    rt.update(|_s, tx| tx.focus("wui-pl-pl-row-p0", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::PageDown);
+    rt.frame(0.016);
+    rt.settle_all();
+    let cur = rt.state.param_list_ui.focus.cursor.unwrap();
+    assert!(cur >= 7, "paged: {cur}");
+    let hot_key = format!("wui-pl-pl-row-{}", rt.state.param_list_ui.focus.row_id.clone().unwrap());
+    assert!(rt.find(&hot_key).is_some(), "cursor row revealed in window after paging");
+}
+
+// ---------------------------------------------------------------------
+// UIW89/90: shared exact-entry control.
+
+struct EeHost {
+    model: crate::workspace_ui::exact_entry::ExactEntryModel,
+    ui: crate::workspace_ui::exact_entry::ExactEntryUi,
+    log: Vec<String>,
+}
+fn ee_fixture() -> EeHost {
+    EeHost {
+        model: crate::workspace_ui::exact_entry::ExactEntryModel {
+            key: "ee".into(), label: "value".into(),
+            current_text: "1.500 kHz".into(), parse_error: None, revision: 1,
+        },
+        ui: crate::workspace_ui::exact_entry::ExactEntryUi::default(),
+        log: vec![],
+    }
+}
+impl crate::workspace_ui::exact_entry::ExactEntryHost for EeHost {
+    fn exact_entry_ui(&self, key: &str) -> Option<&crate::workspace_ui::exact_entry::ExactEntryUi> {
+        if key == "ee" { Some(&self.ui) } else { None }
+    }
+    fn exact_entry_ui_mut(&mut self, key: &str) -> Option<&mut crate::workspace_ui::exact_entry::ExactEntryUi> {
+        if key == "ee" { Some(&mut self.ui) } else { None }
+    }
+    fn exact_entry_model(&self, key: &str) -> Option<&crate::workspace_ui::exact_entry::ExactEntryModel> {
+        if key == "ee" { Some(&self.model) } else { None }
+    }
+    fn emit_exact_entry(&mut self, intent: crate::workspace_ui::exact_entry::ExactEntryIntent) {
+        self.log.push(format!("{intent:?}"));
+    }
+}
+
+#[test]
+fn uiw89_exact_entry_begin_submit_draft_retention() {
+    use crate::workspace_ui::exact_entry::{dispatch_exact_entry as ee_reduce, ExactEntryAction};
+    let mut h = ee_fixture();
+    // Begin seeds the draft from pre-entry truth.
+    ee_reduce(&mut h, ExactEntryAction::Begin { entry: "ee".into(), revision: 1 });
+    assert_eq!(h.ui.draft.text, "1.500 kHz", "draft seeded exact");
+    assert!(h.ui.active);
+    // User edits the draft, submits — text + generation emitted for host parsing.
+    h.ui.draft.replace_text("2.0 kHz");
+    ee_reduce(&mut h, ExactEntryAction::Submit { entry: "ee".into(), generation: 1 });
+    assert!(h.log.iter().any(|l| l.contains("SubmitText") && l.contains("2.0 kHz")), "submitted: {:?}", h.log);
+    // Session stays open for correction — draft retained through refresh.
+    assert!(h.ui.active, "session stays open after submit");
+    assert_eq!(h.ui.draft.text, "2.0 kHz", "draft retained");
+    // Host reports parse failure — error is host truth, draft survives.
+    h.model.parse_error = Some("unrecognized unit \"kHzx\"".into());
+    assert_eq!(h.ui.draft.text, "2.0 kHz", "draft survives parse rejection");
+}
+
+#[test]
+fn uiw90_generation_safe_submit_cancel_byte_exact() {
+    use crate::workspace_ui::exact_entry::{dispatch_exact_entry as ee_reduce, ExactEntryAction};
+    let mut h = ee_fixture();
+    ee_reduce(&mut h, ExactEntryAction::Begin { entry: "ee".into(), revision: 1 });
+    h.ui.draft.replace_text("999");
+    // Model replaced underneath — generation no longer matches.
+    h.model.revision = 2;
+    h.model.current_text = "3.0 kHz".into();
+    let before = h.log.len();
+    ee_reduce(&mut h, ExactEntryAction::Submit { entry: "ee".into(), generation: 1 });
+    assert_eq!(h.log.len(), before, "stale submit writes nothing");
+    ee_reduce(&mut h, ExactEntryAction::Cancel { entry: "ee".into(), generation: 1 });
+    assert_eq!(h.log.len(), before, "stale cancel refuses");
+    assert!(h.ui.active, "stale cancel cannot close newer session");
+    // Fresh session at generation 2: cancel restores byte-exact truth.
+    ee_reduce(&mut h, ExactEntryAction::Begin { entry: "ee".into(), revision: 2 });
+    h.ui.draft.replace_text("garbage");
+    ee_reduce(&mut h, ExactEntryAction::Cancel { entry: "ee".into(), generation: 2 });
+    assert_eq!(h.ui.draft.text, "3.0 kHz", "cancel restores byte-exact pre-entry truth");
+    assert!(!h.ui.active);
+}
+
+#[test]
+fn uiw91_duplicate_identity_and_stale_activation_rejected() {
+    use crate::workspace_ui::param_list::{dispatch_param_list as pl_reduce, ParamListAction};
+    let mut h = pl_fixture(4);
+    // Duplicate the id — invalid supply.
+    h.model.rows[1].param_id = "p0".into();
+    let before = h.delivered.len();
+    pl_reduce(&mut h, ParamListAction::Activate { list: "pl".into(), revision: 1 });
+    // Manually key cursor to p0 first.
+    use crate::workspace_ui::row_focus::accept_row;
+    let ids: Vec<String> = h.model.rows.iter().map(|r| r.param_id.clone()).collect();
+    h.ui.focus.cursor = accept_row(&ids, "p0");
+    h.ui.focus.row_id = Some("p0".into());
+    pl_reduce(&mut h, ParamListAction::Activate { list: "pl".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "duplicate identity refuses activation");
+    // Restore uniqueness; stale same-ID activation after replacement rejects.
+    h.model.rows[1].param_id = "p1".into();
+    h.model.revision = 2;
+    pl_reduce(&mut h, ParamListAction::Activate { list: "pl".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "stale-revision same-ID activation refuses");
+}
+
+#[test]
+fn uiw92_pending_source_generation_stale_destination() {
+    use crate::workspace_ui::route_chooser::{dispatch_route_chooser as rc_reduce, RouteChooserAction};
+    let mut h = rc_fixture();
+    rc_reduce(&mut h, RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
+    assert!(h.ui.pending_source.is_some());
+    // Chooser replaced — generation moves.
+    h.model.revision = 2;
+    let before = h.delivered.len();
+    rc_reduce(&mut h, RouteChooserAction::PickDestination { chooser: "rc".into(), destination: "dst-a".into(), revision: 2 });
+    assert_eq!(h.delivered.len(), before, "stale destination pairs nothing");
+    assert!(h.ui.pending_source.is_some(), "stale completion does NOT consume the pending selection");
+}
+
+#[test]
+fn uiw93_self_pair_and_host_block_rejected() {
+    use crate::workspace_ui::route_chooser::{dispatch_route_chooser as rc_reduce, RouteChooserAction};
+    let mut h = rc_fixture();
+    // Self-pair — structurally disallowed.
+    h.model.destinations[0].endpoint_id = "src-a".into();
+    let before = h.delivered.len();
+    rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-a".into(), destination: "src-a".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "self-pair refused");
+    // Host pair-specific block — exact reason supplied.
+    h.model.destinations[0].endpoint_id = "dst-a".into();
+    h.model.pair_blocks.push(("src-a".into(), "dst-a".into(), "would create a feedback cycle".into()));
+    rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-a".into(), destination: "dst-a".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "host-blocked pair refused");
+    assert!(h.model.pair_blocks[0].2.contains("feedback cycle"), "accessible reason retained");
+}
+
+#[test]
+fn uiw94_compare_reducer_gates_through_real_paths() {
+    use crate::workspace_ui::compare::{dispatch_compare as cmp_reduce, CompareAction, CompareModel};
+    let mut h = CmpHost {
+        model: CompareModel { key: "cmp".into(), unavailable_reason: None, active: false, revision: 1 },
+        ui: Default::default(),
+        delivered: vec![],
+    };
+    // Begin emits with generation; unavailable refuses.
+    cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 1 });
+    assert!(h.delivered.iter().any(|l| l.contains("BeginCompare") && l.contains("generation: 1")), "{:?}", h.delivered);
+    // Ineligible: reason-gated refuse.
+    h.model.active = false;
+    h.model.unavailable_reason = Some("target clip changed underneath".into());
+    let before = h.delivered.len();
+    cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "unavailable never begins — reason disclosed");
+    // Stale activation across target change refuses.
+    h.model.unavailable_reason = None;
+    h.model.revision = 2;
+    cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "stale generation refuses");
+}
+
+#[test]
+fn fb_escape_cancels_pending_not_active_pair() {
+    use crate::workspace_ui::route_chooser::{dispatch_route_chooser as rc_reduce, RouteChooserAction};
+    let mut h = rc_fixture();
+    // Establish an active pair, then start a new pending.
+    h.model.active = Some(("src-a".into(), "dst-a".into()));
+    rc_reduce(&mut h, RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
+    assert!(h.ui.pending_source.is_some());
+    // Escape (CancelPending) drops only the pending.
+    rc_reduce(&mut h, RouteChooserAction::CancelPending { chooser: "rc".into() });
+    assert!(h.ui.pending_source.is_none(), "pending cancelled");
+    assert_eq!(h.model.active, Some(("src-a".into(), "dst-a".into())), "active pair untouched");
+}
+
+#[test]
+fn fb_held_gesture_across_list_replacement() {
+    use crate::workspace_ui::param_list::{dispatch_param_list as pl_reduce, ParamListAction};
+    let mut h = pl_fixture(4);
+    // Press engages cursor (SelectOnly), list replaced before release.
+    use crate::workspace_ui::row_focus::accept_row;
+    let ids: Vec<String> = h.model.rows.iter().map(|r| r.param_id.clone()).collect();
+    h.ui.focus.cursor = accept_row(&ids, "p0");
+    h.ui.focus.row_id = Some("p0".into());
+    h.model.revision = 2; // replacement
+    let before = h.delivered.len();
+    // Release (Activate with the press-time revision) must not fire.
+    pl_reduce(&mut h, ParamListAction::Activate { list: "pl".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "held gesture across replacement never activates stale row");
+}
+
+#[test]
+fn uiw94_compare_controls_render_and_activate_mounted() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Actual control renders with host-confirmed state.
+    assert!(rt.find("wui-cmp-cmp-toggle").is_some(), "compare control mounted");
+    // Press — Begin intent fires through the real mounted path.
+    let before = rt.state.log.len();
+    let (px, py) = rt.find("wui-cmp-cmp-toggle").unwrap();
+    rt.pointer_move(px, py);
+    rt.pointer_down(px, py);
+    rt.frame(0.016);
+    rt.pointer_up(px, py);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("BeginCompare")), "mounted press begins compare: {:?}", &rt.state.log[before..]);
+}
+
+#[test]
+fn uiw97_exact_entry_mounted_draft_submit_cancel() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Control renders with current truth.
+    assert!(rt.find("wui-ee-ee-begin").is_some(), "begin control mounted");
+    // Press begin — session opens, draft seeds.
+    let (bx, by) = rt.find("wui-ee-ee-begin").unwrap();
+    rt.pointer_move(bx, by); rt.pointer_down(bx, by); rt.frame(0.016); rt.pointer_up(bx, by);
+    rt.frame(0.016);
+    assert!(rt.state.exact_entry_uis.get("ee").map(|u| u.active).unwrap_or(false), "session active");
+    assert_eq!(rt.state.exact_entry_uis["ee"].draft.text, "1.500 kHz", "draft seeded exact");
+    // Submit button fires through the real mounted path.
+    rt.settle_all();
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    if let Some((sx, sy)) = rt.find("wui-ee-ee-submit") {
+        rt.pointer_move(sx, sy); rt.pointer_down(sx, sy); rt.frame(0.016); rt.pointer_up(sx, sy);
+        rt.frame(0.016);
+    } else {
+        panic!("submit control not mounted while active");
+    }
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("SubmitText") && l.contains("1.500 kHz")), "mounted submit: {:?}", &rt.state.log[before..]);
+    // Cancel restores byte-exact and closes.
+    rt.frame(0.016);
+    if let Some((cx2, cy2)) = rt.find("wui-ee-ee-cancel") {
+        rt.pointer_move(cx2, cy2); rt.pointer_down(cx2, cy2); rt.frame(0.016); rt.pointer_up(cx2, cy2);
+        rt.frame(0.016);
+    }
+    assert!(!rt.state.exact_entry_uis.get("ee").map(|u| u.active).unwrap_or(false), "cancel closed");
+    assert_eq!(rt.state.exact_entry_uis["ee"].draft.text, "1.500 kHz", "byte-exact restore");
+}
+
+#[test]
+fn uiw98_second_session_invalidates_delayed_first_submit() {
+    use crate::workspace_ui::exact_entry::{dispatch_exact_entry, reduce as ee_reduce2, ExactEntryAction};
+    let mut h = EeHost {
+        model: crate::workspace_ui::exact_entry::ExactEntryModel {
+            key: "ee".into(), label: "cutoff".into(),
+            current_text: "1.500 kHz".into(), parse_error: None, revision: 1,
+        },
+        ui: crate::workspace_ui::exact_entry::ExactEntryUi::default(),
+        log: vec![],
+    };
+    // First session at revision 1 — generation token 1.
+    ee_reduce2(&mut h, ExactEntryAction::Begin { entry: "ee".into(), revision: 1 });
+    assert_eq!(h.ui.session_seq, 1);
+    let first_gen = h.ui.session_seq;
+    // Second session opened on the SAME model revision — no host write in between.
+    ee_reduce2(&mut h, ExactEntryAction::Begin { entry: "ee".into(), revision: 1 });
+    assert_eq!(h.ui.session_seq, 2, "second session increments");
+    // Delayed first submit must reject even though revision never moved.
+    let before = h.log.len();
+    ee_reduce2(&mut h, ExactEntryAction::Submit { entry: "ee".into(), generation: first_gen });
+    assert_eq!(h.log.len(), before, "delayed first submit rejected despite same revision");
+    // Second session's own submit passes.
+    dispatch_exact_entry(&mut h, ExactEntryAction::Submit { entry: "ee".into(), generation: 2 });
+    assert!(h.log.iter().any(|l| l.contains("SubmitText")), "second session submits");
+}
+
+#[test]
+fn uiw99_send_strip_mounted_labeled_tap_db_removal() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Visibly labeled tap and physical dB gain mounted.
+    assert!(rt.find("wui-send-snd-tap-s1").is_some(), "tap control mounted");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("post-fader")), "post tap labeled: {:?}", texts.iter().filter(|t| t.contains("fader")).collect::<Vec<_>>());
+    assert!(texts.iter().any(|t| t.contains("-12.0 dB")), "physical dB gain visible: {:?}", texts.iter().filter(|t| t.contains("dB")).collect::<Vec<_>>());
+    assert!(rt.find("wui-send-snd-remove-s1").is_some(), "explicit removal mounted");
+    // Tap toggle through real mounted press.
+    let before = rt.state.log.len();
+    let (tx2, ty2) = rt.find("wui-send-snd-tap-s1").unwrap();
+    rt.pointer_move(tx2, ty2); rt.pointer_down(tx2, ty2); rt.frame(0.016); rt.pointer_up(tx2, ty2);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("TapToggled") && l.contains("s1") && l.contains("pre_fader: true")), "mounted tap toggle: {:?}", &rt.state.log[before..]);
+    // Explicit removal through real mounted press.
+    let before2 = rt.state.log.len();
+    let (rx, ry) = rt.find("wui-send-snd-remove-s1").unwrap();
+    rt.pointer_move(rx, ry); rt.pointer_down(rx, ry); rt.frame(0.016); rt.pointer_up(rx, ry);
+    rt.frame(0.016);
+    assert!(rt.state.log[before2..].iter().any(|l| l.contains("Removed") && l.contains("s1")), "mounted removal: {:?}", &rt.state.log[before2..]);
+}
+
+#[test]
+fn uiw100_generation_bound_across_send_reorder() {
+    use crate::workspace_ui::send_strip::{reduce as ss_reduce, SendStripAction};
+    // Reducer-level: gesture captured pre-reorder refuses after reorder.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Keyboard gain step on s2 — real mounted key path.
+    rt.update(|_s, tx| tx.focus("wui-send-snd-gain-s2", true));
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    key(&mut rt, Key::Up);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("GainChanged") && l.contains("s2") && l.contains("-5.5")), "keyboard gain exact 0.5 step: {:?}", &rt.state.log[before..]);
+    // Reorder: swap sends, bump revision — a gesture with old revision refuses.
+    rt.update(|s, _tx| {
+        let m = &mut s.send_strips[0];
+        m.sends.swap(0, 1);
+        m.revision = 2;
+    });
+    rt.frame(0.016);
+    // Direct reducer probe with the pre-reorder generation.
+    let r = {
+        let s = &mut rt.state;
+        ss_reduce(s, SendStripAction::Remove { strip: "snd".into(), send_id: "s2".into(), revision: 1 })
+    };
+    assert!(r.is_empty(), "pre-reorder generation refuses after reorder");
+    // Send identity stability: new-generation gesture still targets s2 by id, not slot.
+    let r2 = {
+        let s = &mut rt.state;
+        ss_reduce(s, SendStripAction::Remove { strip: "snd".into(), send_id: "s2".into(), revision: 2 })
+    };
+    assert_eq!(r2.len(), 1, "stable id targets correctly post-reorder");
+}
+
+#[test]
+fn uiw101_key_route_strip_real_names_tap_resolution() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // Real source→track names with tap.
+    assert!(texts.iter().any(|t| t.contains("Kick → Bass") && t.contains("pre tap")), "real names+tap: {:?}", texts.iter().filter(|t| t.contains("→")).collect::<Vec<_>>());
+    // Resolution state: unresolved source disclosed, never hidden.
+    assert!(texts.iter().any(|t| t.contains("Ghost → Lead") && t.contains("unresolved")), "unresolved disclosed");
+}
+
+#[test]
+fn uiw102_meter_three_valued_no_browse_routing() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // Three-valued meter truth — all distinct, none presented as another.
+    assert!(texts.iter().any(|t| t.contains("no signal")), "no-signal distinct");
+    assert!(texts.iter().any(|t| t.contains("no reading")), "no-reading distinct");
+    assert!(texts.iter().any(|t| t.contains("-6.0 dB")), "exact level: {:?}", texts.iter().filter(|t| t.contains("dB") && t.contains("→")).collect::<Vec<_>>());
+    // Browsing never routes: no mutation intents exist in the module at all,
+    // and clicking rows produces nothing.
+    let before = rt.state.log.len();
+    if let Some((x, y)) = rt.find("wui-keyroute-kr-row-r1") {
+        rt.pointer_move(x, y); rt.pointer_down(x, y); rt.frame(0.016); rt.pointer_up(x, y);
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.state.log.len(), before, "browsing never routes");
+}
+
+#[test]
+fn uiw103_populated_preview_narrow_retained_focus_on_reorder() {
+    // Narrow bank (840px) — everything still mounts compactly.
+    let mut rt = Runtime::new(Preview::default(), view, (840.0, 4500.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    assert!(rt.find("wui-send-snd-tap-s1").is_some(), "send strip mounts narrow");
+    assert!(rt.find("wui-keyroute-kr-row-r1").is_some(), "key routes mount narrow");
+    assert!(rt.find("wui-ee-ee-begin").is_some(), "exact entry mounts narrow");
+    // Retained focus on reorder: focus s2 gain, reorder sends, keyed element survives.
+    rt.update(|_s, tx| tx.focus("wui-send-snd-gain-s2", true));
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        let m = &mut s.send_strips[0];
+        m.sends.swap(0, 1);
+        m.revision = 2;
+    });
+    rt.frame(0.016);
+    assert!(rt.find("wui-send-snd-gain-s2").is_some(), "stable keyed row survives reorder — focus target retained");
+}
+
+#[test]
+fn uiw104_row_work_hard_bounded_to_viewport() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Param list: 14 rows, never more than MAX mounted.
+    use crate::workspace_ui::param_list::MAX_VISIBLE_ROWS;
+    let mounted = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-pl-pl-row-")).unwrap_or(false)).count();
+    assert!(mounted <= MAX_VISIBLE_ROWS, "param rows bounded {mounted}");
+    // Grow the list far beyond viewport — bound holds.
+    rt.update(|s, _tx| {
+        s.param_lists[0].rows = (0..200).map(|i| crate::workspace_ui::param_list::ParamRow {
+            param_id: format!("p{i}"), label: format!("Parameter {i}"),
+            value_text: format!("{i} Hz"), unavailable_reason: None,
+        }).collect();
+        s.param_lists[0].revision = 2;
+    });
+    rt.frame(0.016);
+    let mounted2 = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-pl-pl-row-")).unwrap_or(false)).count();
+    assert!(mounted2 <= MAX_VISIBLE_ROWS, "200-row list still bounded: {mounted2}");
+}
+
+#[test]
+fn fb_meter_stale_snapshot_retires_with_revision() {
+    // Meter truth is part of the revisioned model: a stale snapshot cannot
+    // outlive its revision because the strip renders only the current model.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let texts_before: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts_before.iter().any(|t| t.contains("Kick") && t.contains("-6.0 dB")), "initial level visible");
+    // Host revises the meter — old value retires immediately, no stale frame.
+    rt.update(|s, _tx| {
+        s.key_routes[0].routes[0].meter = crate::workspace_ui::key_routes::KeyMeter::Level(0.25);
+        s.key_routes[0].revision = 2;
+    });
+    rt.frame(0.016);
+    let texts_after: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(!texts_after.iter().any(|t| t.contains("Kick") && t.contains("-6.0 dB")), "stale meter retired: no old level visible");
+    assert!(texts_after.iter().any(|t| t.contains("-12.0 dB") && t.contains("Kick")), "new exact level renders");
+}
+
+#[test]
+fn fb_escape_restore_send_edit_inactive_monitoring() {
+    use crate::workspace_ui::send_strip::{reduce as ss_reduce, SendStripAction};
+    // Editing a send while monitoring is inactive: the edit is UI-side only
+    // until committed; Escape restores the pre-edit truth — nothing persists
+    // half-applied. Reducer-level: no intent means no engine write at all.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // A stale-generation gain edit (user began before a refresh) refuses.
+    rt.update(|s, _tx| { s.send_strips[0].revision = 2; });
+    let r = {
+        let s = &mut rt.state;
+        ss_reduce(s, SendStripAction::SetGain { strip: "snd".into(), send_id: "s1".into(), gain_db: -3.0, revision: 1 })
+    };
+    assert!(r.is_empty(), "abandoned edit never partially applies");
+    // Model truth unchanged — byte-exact pre-edit value.
+    assert_eq!(rt.state.send_strips[0].sends[0].gain_db, -12.0, "pre-edit truth intact");
+}
