@@ -414,12 +414,20 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         return el();
     }
     super::configure_help(s, cx);
-    let (w, h) = cx.window_size();
+    let (host_w, host_h) = cx.window_size();
+    let joined = s.float_group.joined();
+    // Work-area recovery may lower the native minimum below the space
+    // required by two panes. Keep the joined layout and its controls on a
+    // scrollable canvas rather than replacing both editors with an error.
+    let (w, h) = if joined {
+        (host_w.max(MIXER_MIN.0), host_h.max(MIXER_MIN.1))
+    } else {
+        (host_w, host_h)
+    };
     let p = Palette::new(s.style, w, h, cx.env().scale);
     let strip = 36. * p.scale;
     let height = (h - strip).max(1.);
     let revision = s.float_group.revision;
-    let joined = s.float_group.joined();
     let hovering = s.float_group.grip.hovering;
     let mut bar = row()
         .key("float-strip")
@@ -510,14 +518,31 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             }
         }),
     );
-    let root = el()
-        .key("float-mixer-window")
+    let canvas = el()
         .size(w, h)
         .fill(p.bg)
         .hover_motion_within(crate::art::hover_enter(), crate::art::hover_exit())
         .child(body.absolute(0., strip))
         .child(bar.absolute(0., 0.));
-    grip::observe(root, Panel::Mixer)
+    let canvas = if w > host_w {
+        row()
+            .size(host_w, h)
+            .min_h(h)
+            .scroll_x()
+            .child(canvas.min_w(w))
+    } else {
+        canvas
+    };
+    let root = if h > host_h {
+        rune::col()
+            .size(host_w, host_h)
+            .scroll(ScrollSpec::default())
+            .child(canvas.min_h(h))
+    } else {
+        canvas
+    };
+    // Transfers need the actual client size, not the larger scroll content.
+    grip::observe(root.key("float-mixer-window"), Panel::Mixer)
 }
 
 fn split_controls(mut bar: El, p: &Palette, g: Geometry, revision: u64) -> El {
@@ -968,6 +993,117 @@ mod tests {
         .unwrap();
         assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
         std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn recent_row_hit_restores_one_host_and_keyboard_redock_survives_project_change()
+    -> anyhow::Result<()> {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let project = crate::Controller::create(&dir.path().join("Recent.rizz"))?;
+        let mut rt = studio()?;
+        let demo = rt.state.session_id;
+        rt.update(|s, _| {
+            s.layout.float_mixer_devices = Some(SavedGroup(GroupLayout::Joined {
+                ratio_bp: 5500,
+                vertical: false,
+                swapped: true,
+            }));
+            s.layout.recents.entries.push(crate::recents::RecentEntry {
+                path: project.clone(),
+                last_used_utc: String::new(),
+                pinned: true,
+            });
+            s.welcome = Some(crate::welcome::State::default());
+        });
+        restore_poll(&mut rt);
+        assert!(rt.shared_window_keys().is_empty());
+        // Hit the title side of the row, away from the pin/remove siblings.
+        // Exercise the mounted scroller's coordinate path across two frames.
+        rt.settle_all();
+        rt.frame(0.016);
+        let (cx, cy) = rt.find("welcome-recent-0").unwrap();
+        let (x, y) = (cx - 96., cy - 10.);
+        assert!((640.0..1280.).contains(&x) && (0.0..720.).contains(&y));
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert_ne!(rt.state.session_id, demo);
+        assert_eq!(rt.state.song.ctl.source(), project.as_path());
+        assert!(rt.state.welcome.is_none());
+        restore_poll(&mut rt);
+        restore_poll(&mut rt);
+        let old = rt.state.float_handles[Panel::Mixer.key()].key().to_owned();
+        assert_eq!(rt.shared_window_keys(), [old.as_str()]);
+        rt.with_window(&old, |w| {
+            w.window_focus(true);
+            w.frame(0.);
+            assert!(w.find("float-divider").is_some());
+            // Physical Ctrl+Shift+3 targets the joined child, not its host.
+            let chord = KeyEvent {
+                key: Key::Command('#'),
+                mods: rune::Mods {
+                    cmd: true,
+                    shift: true,
+                    ..Default::default()
+                },
+            };
+            w.key_with(chord.clone(), rune::PhysicalKeyCode::Digit3, Some('3'));
+            w.key_up(chord);
+            w.frame(0.016);
+            assert!(w.find("float-add-devices").is_some());
+            assert!(!Panel::Devices.floated(&w.state));
+        })
+        .unwrap();
+        reopen(&mut rt);
+        restore_poll(&mut rt);
+        let new = rt.state.float_handles[Panel::Mixer.key()].key().to_owned();
+        assert_ne!(old, new);
+        assert_eq!(rt.shared_window_keys(), [new.as_str()]);
+        assert!(rt.state.layout.float_mixer && !Panel::Devices.floated(&rt.state));
+        assert!(rt.state.layout.float_mixer_devices == Some(SavedGroup(GroupLayout::Separate)));
+        rt.with_window(&new, |w| {
+            w.frame(0.);
+            assert!(w.find("mix-bank").is_some() && w.find("float-divider").is_none());
+        })
+        .unwrap();
+        Ok(())
+    }
+
+    #[test]
+    fn joined_host_reveals_both_editors_below_native_minimum_and_recovers_ratio()
+    -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        rt.state.layout.float_mixer_devices = Some(SavedGroup(GroupLayout::Joined {
+            ratio_bp: 5500,
+            vertical: false,
+            swapped: true,
+        }));
+        restore_poll(&mut rt);
+        let mixer = rt.state.float_handles[Panel::Mixer.key()].key().to_owned();
+        rt.with_window(&mixer, |w| {
+            w.window_focus(true);
+            // 1280 × 720 at 200% after the native frame allowance. A normal
+            // horizontal split needs at least 680 points, beyond that screen.
+            for (size, scale, divider) in [
+                ((1200., 640.), 1.25, 660.),
+                ((624., 312.), 2., 380.),
+                ((1200., 640.), 1.25, 660.),
+            ] {
+                w.set_viewport(size, scale);
+                w.settle_all();
+                w.frame(0.016);
+                let (x, y) = w.find("float-divider").unwrap();
+                assert!((x - divider).abs() <= 1. && y > 36. && y < size.1);
+                assert!(w.find("fx-track").unwrap().0 < x);
+                assert!(w.find("mix-bank").unwrap().0 > x);
+                assert_eq!(w.state.float_group.saved_ratio(), Some(5500));
+                assert_eq!(w.state.float_group.saved_arrangement(), Some((false, true)));
+            }
+        })
+        .unwrap();
         Ok(())
     }
 
