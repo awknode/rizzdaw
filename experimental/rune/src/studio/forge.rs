@@ -54,6 +54,8 @@ pub(crate) use viz::oscillator;
 #[path = "forge/vsection.rs"]
 mod vsection;
 use editor::edit;
+#[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
+pub(crate) use editor::prepare_pattern;
 pub(super) use editor::{replace_view, select_for_editor};
 
 use std::rc::Rc;

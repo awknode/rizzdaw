@@ -535,8 +535,20 @@ fn commit(s: &mut Studio) {
         state.status = "Finish recording or restore audio before committing.".into();
         return;
     }
-    let Some(take) = state.preview.take() else {
+    if state.preview.is_none() {
         state.status = "Preview the current ring before committing.".into();
+        return;
+    }
+    // Admission precedes consumption: finishing an active Forge gesture can
+    // leave this exact take valid for retry, with no extra history entry.
+    let binding = match crate::forge::prepare_pattern(s) {
+        Ok(binding) => binding,
+        Err(reason) => {
+            s.pattern_panel.status = reason.into();
+            return;
+        }
+    };
+    let Some(take) = s.pattern_panel.preview.take() else {
         return;
     };
     let mut placed = None;
@@ -546,6 +558,7 @@ fn commit(s: &mut Studio) {
     });
     sync(s);
     if let Some(id) = placed {
+        let kept_editor = binding.is_none_or(|binding| binding.finish(s));
         if let Some(index) = s
             .song
             .doc()
@@ -555,8 +568,12 @@ fn commit(s: &mut Studio) {
         {
             s.select_clip(s.track, index);
         }
-        s.pattern_panel.status =
-            "MIDI committed · Edit the selected clip in Piano Roll. Undo removes this take.".into();
+        s.pattern_panel.status = if kept_editor {
+            "MIDI committed · Edit the selected clip in Piano Roll. Undo removes this take."
+        } else {
+            "MIDI committed · Forge source changed. Review the draft before editing further."
+        }
+        .into();
     } else {
         s.pattern_panel.status = s.notice.clone();
     }

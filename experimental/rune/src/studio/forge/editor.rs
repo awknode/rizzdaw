@@ -44,6 +44,9 @@ pub(super) struct Editor {
     pub(super) keybed: super::keybed::State,
     pub(super) draft: Draft,
     original: Weak<Document>,
+    // The VM target identifies the open control session. Its document binding
+    // can advance only across a verified Pattern commit (see prepare_pattern).
+    source_revision: u64,
     path: PathBuf,
     pub(super) page: Page,
     mappings: Vec<Mapping>,
@@ -89,7 +92,13 @@ impl Editor {
     pub(super) fn current(&self, s: &Studio) -> bool {
         self.original.as_ptr() == Arc::as_ptr(s.song.doc())
             && self.path == s.song.ctl.source()
-            && bound(s, self.draft.target())
+            && bound(
+                s,
+                Target {
+                    revision: self.source_revision,
+                    ..self.draft.target()
+                },
+            )
     }
 
     pub(super) fn title(&self, s: &Studio) -> String {
@@ -151,6 +160,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
             .unwrap_or_default(),
         draft,
         original: Arc::downgrade(s.song.doc()),
+        source_revision: target.revision,
         path: s.song.ctl.source().to_owned(),
         page: Page::Sound,
         submitted: false,
@@ -184,6 +194,111 @@ pub(super) fn edit(
     if let Some(e) = &mut s.forge.editor {
         s.notice = change(&mut e.draft).err().unwrap_or_default();
         s.pending = 6;
+    }
+}
+
+/// One synchronous Pattern take may change clips while the patch stays open.
+/// Never use patch equality alone to revive an already stale editor.
+#[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
+pub(crate) struct PatternBinding {
+    before: Arc<Document>,
+    target: Target,
+    revision: u64,
+}
+
+#[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
+pub(crate) fn prepare_pattern(s: &Studio) -> Result<Option<PatternBinding>, &'static str> {
+    if s.song.ctl.forge_edit_active() {
+        return Err("Wait for the Forge print to finish, then commit the pattern.");
+    }
+    let Some(e) = &s.forge.editor else {
+        return Ok(None);
+    };
+    if super::control_edit_active(s) || s.forge.replace.is_some() || s.forge.picker.is_some() {
+        return Err("Finish the Forge control or preset edit, then commit the pattern.");
+    }
+    let target = e.draft.target();
+    if !e.writable(s, target) {
+        // A stale clean editor has no local changes to lose. Leave its
+        // existing conflict intact without blocking work on another track.
+        return if e.dirty() {
+            Err("Forge source changed · review the unsaved patch in Forge before cancelling it.")
+        } else {
+            Ok(None)
+        };
+    }
+    let loaded = s
+        .song
+        .doc()
+        .track(target.track)
+        .and_then(|track| track.native_instrument())
+        .and_then(|slot| serde_json::from_str::<serde_json::Value>(&slot.patch_json).ok());
+    if loaded.as_ref() != Some(e.draft.original()) {
+        return Err(
+            "Forge patch changed · review the draft in Forge before committing the pattern.",
+        );
+    }
+    Ok(Some(PatternBinding {
+        before: s.song.doc().clone(),
+        target,
+        revision: e.source_revision,
+    }))
+}
+
+#[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
+impl PatternBinding {
+    /// Called only after Take::commit accepted its exact document and revision.
+    /// Keep the VM draft (including preset, routing, Grit and compare state)
+    /// untouched. A different document transition must still invalidate it.
+    pub(crate) fn finish(self, s: &mut Studio) -> bool {
+        let revision = s.song.ctl.document_revision();
+        if self.revision.checked_add(1) != Some(revision)
+            || !bound(
+                s,
+                Target {
+                    revision,
+                    ..self.target
+                },
+            )
+        {
+            return false;
+        }
+        let doc = s.song.doc();
+        let (Some(before), Some(after), Some(editor)) = (
+            self.before.track(self.target.track),
+            doc.track(self.target.track),
+            &mut s.forge.editor,
+        ) else {
+            return false;
+        };
+        let Some(slot) = after.native_instrument() else {
+            return false;
+        };
+        if editor.original.as_ptr() != Arc::as_ptr(&self.before)
+            || editor.source_revision != self.revision
+            || editor.path != s.song.ctl.source()
+            || editor.draft.target() != self.target
+            || before.native_instrument() != Some(slot)
+        {
+            return false;
+        }
+        if !Arc::ptr_eq(before, after) {
+            // Audition workers cache their document's extracted MIDI score.
+            // Drop the old queue and retain the musician's audition setting.
+            let enabled = editor.audition.enabled();
+            editor.audition = super::audition::Audition::new(
+                doc,
+                self.target.track,
+                slot.id,
+                slot.patch_json.clone(),
+            );
+            if !enabled {
+                editor.audition.set_enabled(false);
+            }
+        }
+        editor.original = Arc::downgrade(doc);
+        editor.source_revision = revision;
+        true
     }
 }
 
@@ -494,9 +609,12 @@ pub(super) fn apply(s: &mut Studio, target: Target) {
     let Some(e) = s.forge.editor.as_ref().filter(|e| e.writable(s, target)) else {
         return;
     };
-    let Some(request) = e.draft.request() else {
+    let Some(mut request) = e.draft.request() else {
         return;
     };
+    // Publish against the checked snapshot, never the latest revision by
+    // default. Keep the VM's replacement, Grit and deletion intents intact.
+    request.target.revision = e.source_revision;
     let original = e.original.clone();
     let path = e.path.clone();
     if s.forge.playable {
@@ -506,7 +624,9 @@ pub(super) fn apply(s: &mut Studio, target: Target) {
     s.run(move |ctl| {
         // run() may have cancelled another local gesture before this command.
         anyhow::ensure!(
-            original.as_ptr() == Arc::as_ptr(ctl.project()) && path == ctl.source(),
+            original.as_ptr() == Arc::as_ptr(ctl.project())
+                && path == ctl.source()
+                && request.target.revision == ctl.document_revision(),
             "Project changed before Forge could apply"
         );
         ctl.start_forge_edit(target.track, ForgeEdit::ApplyDraft(request))
@@ -1073,6 +1193,14 @@ fn performance(e: &Editor, t: Tokens, ready: bool, dock: &Dock) -> El {
 #[cfg(test)]
 #[path = "voice_entry_tests.rs"]
 mod voice_entry_tests;
+
+#[cfg(all(
+    test,
+    feature = "workspace-experimental",
+    feature = "manifold-experimental"
+))]
+#[path = "pattern_tests.rs"]
+mod pattern_tests;
 
 #[cfg(test)]
 mod tests {
