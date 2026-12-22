@@ -102,7 +102,16 @@ macro_rules! backend {
     };
 }
 
-backend!(ClapInstance, ClapProcessor);
+backend!(
+    ClapInstance,
+    ClapProcessor,
+    fn set_keyed(&mut self, keyed: bool) -> Result<(), PluginError> {
+        self.configure_key(keyed)
+    },
+    fn key_width(&self) -> Option<usize> {
+        self.active_key_width()
+    }
+);
 backend!(
     VstInstance,
     VstProcessor,

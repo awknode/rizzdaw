@@ -800,11 +800,26 @@ impl PluginHostService {
                 Some(desc.is_instrument),
             )?)
         } else {
-            Box::new(crate::ClapInstance::load_for_role(
-                &desc.path,
-                plugin_id,
-                desc.is_instrument,
-            )?)
+            let key = crate::clap_key_width(desc);
+            if !desc.is_instrument
+                && desc
+                    .audio_ports
+                    .as_ref()
+                    .is_some_and(|p| !p.is_stereo_effect())
+                && (key.is_none() || !crate::instance::ports::key_policy())
+            {
+                return Err(PluginError::Unsupported(
+                    "CLAP auxiliary input requires an opted-in scan".into(),
+                ));
+            }
+            let clap =
+                crate::ClapInstance::load_for_role(&desc.path, plugin_id, desc.is_instrument)?;
+            if !desc.is_instrument && desc.audio_ports.as_ref() != Some(clap.audio_port_layout()) {
+                return Err(PluginError::Unsupported(
+                    "CLAP layout changed; rescan plugins".into(),
+                ));
+            }
+            Box::new(clap)
         };
         if desc.is_instrument {
             instance.enable_instrument()?;

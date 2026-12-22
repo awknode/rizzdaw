@@ -53,6 +53,38 @@ pub const FEATURE_INSTRUMENT: &str = "instrument";
 /// CLAP feature tag of audio effects.
 pub const FEATURE_AUDIO_EFFECT: &str = "audio-effect";
 
+/// Host-generated capability, never accepted from a native feature list.
+pub const CLAP_KEY_FEATURE: &str = "rizz:clap-key";
+
+/// Width advertised by an opted-in physical CLAP scan. This is a discovery
+/// hint, not authorization; use `PluginHostService::key_input_width` after
+/// activation. Enable with `RIZZ_CLAP_KEY=1` and `RIZZ_MAIN_ONLY` unset.
+#[must_use]
+pub fn clap_key_width(desc: &PluginDescriptor) -> Option<usize> {
+    let ports = desc.audio_ports.as_ref()?;
+    if desc.is_instrument
+        || !desc.is_effect
+        || desc.id.is_empty()
+        || desc
+            .id
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("vst3:"))
+        || !desc.features.iter().any(|tag| tag == CLAP_KEY_FEATURE)
+        || desc.features.iter().any(|tag| {
+            tag == "rizz:main-only"
+                || tag.starts_with("rizz:unsupported:")
+                || tag.starts_with("rizz:probe-failed:")
+        })
+        || ports.outputs != [2]
+    {
+        return None;
+    }
+    match ports.inputs.as_slice() {
+        [2, width @ (1 | 2)] => Some(*width as usize),
+        _ => None,
+    }
+}
+
 /// Probes one CLAP file and returns its plugins (R-PLUG-01).
 ///
 /// Loads the binary, reads every descriptor from its plugin factory, and
@@ -121,6 +153,9 @@ pub fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError> {
         };
         match probe {
             Ok((layout, main_only)) => {
+                if desc.is_effect && !desc.is_instrument && layout.inputs.len() == 2 {
+                    desc.features.push(CLAP_KEY_FEATURE.into());
+                }
                 desc.audio_ports = Some(layout);
                 if main_only {
                     desc.features.push("rizz:main-only".into());

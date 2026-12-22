@@ -57,7 +57,33 @@ pub(crate) struct Ports {
     flags: Vec<AudioPortFlags>,
     pub kind: Kind,
     policy: Policy,
+    keyed: bool,
     pub effective: AudioPortLayout,
+}
+
+// Separate from the main-only adapter: neither an explicit strict policy
+// nor main-only may accidentally authorize a physical sidechain.
+pub(crate) fn key_policy() -> bool {
+    std::env::var_os("RIZZ_MAIN_ONLY").is_none()
+        && std::env::var_os("RIZZ_CLAP_KEY").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+fn key_candidate(inventory: &Inventory, kind: Kind, typed_aux: bool) -> Option<u32> {
+    let [main, aux] = inventory.ports(Input) else {
+        return None;
+    };
+    let [out] = inventory.ports(Output) else {
+        return None;
+    };
+    (kind == Kind::Effect
+        && typed_aux
+        && main.role == Role::Main
+        && main.channels == 2
+        && out.role == Role::Main
+        && out.channels == 2
+        && aux.role == Role::Auxiliary
+        && matches!(aux.channels, 1 | 2))
+    .then_some(aux.channels as u32)
 }
 
 impl Ports {
@@ -107,6 +133,7 @@ impl Ports {
         let mut native_flags = Vec::new();
         let mut buf = AudioPortInfoBuffer::new();
         let mut bad_type = false;
+        let mut typed_aux = false;
         let mut mono = false;
         let inventory = Inventory::capture(
             audio.count(h, true).into(),
@@ -117,6 +144,12 @@ impl Ports {
                 let info = audio.get(h, index, dir == Input, &mut buf).ok_or(())?;
                 native_flags.push(info.flags);
                 let main = info.flags.contains(AudioPortFlags::IS_MAIN);
+                if dir == Input && index == 1 && !main {
+                    typed_aux = (info.channel_count == 1
+                        && info.port_type == Some(AudioPortType::MONO))
+                        || (info.channel_count == 2
+                            && info.port_type == Some(AudioPortType::STEREO));
+                }
                 mono |=
                     main && info.channel_count == 1 && info.port_type == Some(AudioPortType::MONO);
                 bad_type |= main && info.port_type != Some(AudioPortType::STEREO);
@@ -150,20 +183,23 @@ impl Ports {
                 flags: native_flags,
                 kind,
                 policy: Policy::Strict,
+                keyed: false,
                 effective: AudioPortLayout {
                     inputs: vec![],
                     outputs: vec![1],
                 },
             });
         }
-        let policy =
-            if std::env::var_os("RIZZ_MAIN_ONLY").as_deref() != Some(std::ffi::OsStr::new("1")) {
-                Policy::Strict
-            } else if activation(h)?.is_some() {
-                Policy::Deactivate
-            } else {
-                Policy::Neutral
-            };
+        let key = key_candidate(&inventory, kind, typed_aux).filter(|_| key_policy());
+        let policy = if key.is_none()
+            && std::env::var_os("RIZZ_MAIN_ONLY").as_deref() != Some(std::ffi::OsStr::new("1"))
+        {
+            Policy::Strict
+        } else if activation(h)?.is_some() {
+            Policy::Deactivate
+        } else {
+            Policy::Neutral
+        };
         let plan = inventory.plan(kind, policy, frames).map_err(unsupported)?;
         if bad_type {
             return Err(PluginError::Unsupported(
@@ -181,15 +217,17 @@ impl Ports {
                 .into_iter()
                 .collect()
         };
-        let effective = AudioPortLayout {
+        let mut effective = AudioPortLayout {
             inputs: main(Input),
             outputs: main(Output),
         };
+        effective.inputs.extend(key);
         Ok(Self {
             inventory,
             flags: native_flags,
             kind,
             policy,
+            keyed: false,
             effective,
         })
     }
@@ -204,6 +242,37 @@ impl Ports {
 
     pub fn disabled(&self) -> bool {
         self.policy == Policy::Deactivate
+    }
+
+    pub fn key_width(&self) -> Option<usize> {
+        self.effective.inputs.get(1).map(|width| *width as usize)
+    }
+
+    pub fn keyed(&self) -> bool {
+        self.keyed
+    }
+
+    pub fn configure_key(&mut self, keyed: bool) -> Result<(), PluginError> {
+        if keyed && self.key_width().is_none() {
+            return Err(PluginError::Unsupported(
+                "No verified CLAP auxiliary input".into(),
+            ));
+        }
+        self.keyed = keyed;
+        Ok(())
+    }
+
+    // Never silently bind a replacement physical port after state load or
+    // between discovery and activation. Preserve the requested checkout mode.
+    pub fn refresh(&mut self, mut next: Self) -> Result<(), PluginError> {
+        next.configure_key(self.keyed)?;
+        if (self.key_width().is_some() || next.key_width().is_some()) && *self != next {
+            return Err(PluginError::Unsupported(
+                "CLAP key layout changed; rescan plugins".into(),
+            ));
+        }
+        *self = next;
+        Ok(())
     }
 
     pub fn activate<H>(
@@ -227,7 +296,8 @@ impl Ports {
                     .map_err(unsupported)?;
                 for dir in [Input, Output] {
                     for (index, _, action) in plan.ports(dir) {
-                        let active = action == Disposition::Main;
+                        let active = action == Disposition::Main
+                            || (self.keyed && dir == Input && index == 1);
                         set(instance, dir, index, active)?;
                         if !active {
                             disabled.push((dir, index));
@@ -274,6 +344,131 @@ fn changed() -> PluginError {
     PluginError::ActivateFailed("CLAP ports changed during activation".into())
 }
 
+fn set<H: HostHandlers>(
+    instance: &mut PluginInstance<H>,
+    dir: Direction,
+    index: u32,
+    active: bool,
+) -> Result<(), PluginError> {
+    let h = instance
+        .inactive_plugin_handle()
+        .ok_or(PluginError::AlreadyActivated)?;
+    let callback = activation(&h)?.ok_or_else(changed)?;
+    // SAFETY: callback queried on this same inactive instance. Physical
+    // index from the bounded probe; buffers use 32-bit samples exclusively.
+    if unsafe { callback(h.as_raw_ptr().cast(), dir == Input, index, active, 32) } {
+        Ok(())
+    } else {
+        Err(PluginError::ActivateFailed(format!(
+            "CLAP {dir:?} {index} refused active={active}"
+        )))
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+    use crate::processor::PortBuffers;
+
+    fn layout(width: u32, aux_id: u32) -> Ports {
+        let inventory = Inventory::capture(2, 1, false, Precision::F32, |_, index| {
+            Ok::<_, ()>(Port {
+                id: Some(if index == 0 { 42 } else { aux_id }),
+                channels: if index == 0 { 2 } else { width.into() },
+                role: if index == 0 {
+                    Role::Main
+                } else {
+                    Role::Auxiliary
+                },
+                default_active: true,
+            })
+        })
+        .unwrap();
+        let mut inputs = vec![2];
+        inputs.extend(key_candidate(&inventory, Kind::Effect, true));
+        Ports {
+            inventory,
+            flags: vec![AudioPortFlags::empty(); 3],
+            policy: Policy::Deactivate,
+            keyed: false,
+            kind: Kind::Effect,
+            effective: AudioPortLayout {
+                inputs,
+                outputs: vec![2],
+            },
+        }
+    }
+
+    #[test]
+    fn key_reprobe_rejects_replaced_id_and_changed_width() {
+        let mut ports = layout(1, 7);
+        assert_eq!(key_candidate(&ports.inventory, Kind::Effect, false), None);
+        assert_eq!(
+            key_candidate(&ports.inventory, Kind::Instrument, true),
+            None
+        );
+        assert!(layout(3, 7).configure_key(true).is_err());
+        ports.configure_key(true).unwrap();
+        assert!(ports.refresh(layout(1, 8)).is_err());
+        assert!(ports.refresh(layout(2, 7)).is_err());
+        ports.refresh(layout(1, 7)).unwrap();
+        assert!(ports.keyed());
+    }
+
+    #[test]
+    fn key_planes_are_private_chunked_and_cleared_without_allocation() {
+        for width in [1, 2] {
+            let mut layout = layout(width, 7);
+            let mut neutral = PortBuffers::new(&layout, Input, 8);
+            layout.configure_key(true).unwrap();
+            let mut keyed = PortBuffers::new(&layout, Input, 8);
+            let left = [0., 0., 0.75, -0.25, 0.5, 0., 0., 0.];
+            let right = [0., 0., -0.25, 0.5, 0., 0., 0., 0.];
+            let pair: [&[f32]; 4] = [&[1.; 8], &[-1.; 8], &left, &right];
+            crate::instrument::common::alloc_guard::assert_no_alloc(|| {
+                let check =
+                    |buffers: &mut PortBuffers, src: &[&[f32]], active: bool, signal: bool| {
+                        let audio = buffers.input(3, src, 2);
+                        let raw = audio.as_raw_buffers();
+                        assert_eq!(raw.len(), 2);
+                        assert_eq!(raw[1].channel_count, width);
+                        assert_eq!(
+                            raw[1].constant_mask,
+                            if active { 0 } else { (1 << width) - 1 }
+                        );
+                        for ch in 0..width as usize {
+                            // SAFETY: the clack view borrows three initialized frames
+                            // in every allocated channel for this call.
+                            let data =
+                                unsafe { std::slice::from_raw_parts(*raw[1].data32.add(ch), 3) };
+                            assert_ne!(data.as_ptr(), pair[2 + ch][2..].as_ptr());
+                            let expected = if !signal {
+                                [0.; 3]
+                            } else if width == 1 {
+                                [0.25, 0.125, 0.25]
+                            } else if ch == 0 {
+                                [0.75, -0.25, 0.5]
+                            } else {
+                                [-0.25, 0.5, 0.]
+                            };
+                            assert_eq!(data, expected);
+                        }
+                    };
+                check(&mut neutral, &pair, false, false);
+                check(&mut keyed, &pair, true, true);
+                check(&mut keyed, &pair[..3], true, false);
+                check(&mut keyed, &pair, true, true);
+                check(
+                    &mut keyed,
+                    &[pair[0], pair[1], pair[2], &right[..4]],
+                    true,
+                    false,
+                );
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn disabled_buffers_cover_every_channel_and_survive_poison() {
@@ -294,6 +489,7 @@ fn disabled_buffers_cover_every_channel_and_survive_poison() {
         inventory,
         flags: vec![AudioPortFlags::empty(); 6],
         policy: Policy::Deactivate,
+        keyed: false,
         kind: Kind::Effect,
         effective: AudioPortLayout {
             inputs: vec![2],
@@ -328,25 +524,4 @@ fn disabled_buffers_cover_every_channel_and_survive_poison() {
             }
         }
     });
-}
-
-fn set<H: HostHandlers>(
-    instance: &mut PluginInstance<H>,
-    dir: Direction,
-    index: u32,
-    active: bool,
-) -> Result<(), PluginError> {
-    let h = instance
-        .inactive_plugin_handle()
-        .ok_or(PluginError::AlreadyActivated)?;
-    let callback = activation(&h)?.ok_or_else(changed)?;
-    // SAFETY: callback queried on this same inactive instance. Physical
-    // index from the bounded probe; buffers use 32-bit samples exclusively.
-    if unsafe { callback(h.as_raw_ptr().cast(), dir == Input, index, active, 32) } {
-        Ok(())
-    } else {
-        Err(PluginError::ActivateFailed(format!(
-            "CLAP {dir:?} {index} refused active={active}"
-        )))
-    }
 }

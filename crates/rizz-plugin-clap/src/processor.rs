@@ -195,6 +195,7 @@ pub(crate) struct PortBuffers {
     descriptors: AudioPorts,
     masks: Vec<u64>,
     main: bool,
+    keyed: bool,
 }
 
 impl PortBuffers {
@@ -207,7 +208,10 @@ impl PortBuffers {
         let masks = side
             .iter()
             .map(|p| {
-                if p.role != Role::Main && (dir == Direction::Input || layout.disabled()) {
+                if p.role != Role::Main
+                    && !layout.keyed()
+                    && (dir == Direction::Input || layout.disabled())
+                {
                     u64::MAX >> (64 - p.channels)
                 } else {
                     0
@@ -222,6 +226,7 @@ impl PortBuffers {
             ports,
             masks,
             main: side.first().is_some_and(|p| p.role == Role::Main),
+            keyed: dir == Direction::Input && layout.keyed(),
         }
     }
 
@@ -236,12 +241,41 @@ impl PortBuffers {
     fn prepare(&mut self, n: usize, inputs: &[&[f32]], offset: usize) -> OutputAudioBuffers<'_> {
         let channels = self.main().map_or(0, <[Vec<f32>]>::len);
         for (ch, buf) in self.ports.iter_mut().flatten().enumerate() {
+            if self.keyed && ch >= channels {
+                break;
+            }
             if ch < channels
                 && let Some(src) = inputs.get(ch)
             {
                 buf[..n].copy_from_slice(&src[offset..offset + n]);
             } else {
                 buf[..n].fill(0.);
+            }
+        }
+        // The engine always supplies a stereo key. A partial pair is silence,
+        // never a duplicated left channel or the preceding block's detector.
+        if self.keyed
+            && let Some(aux) = self.ports.get_mut(1)
+        {
+            let pair = inputs
+                .get(2)
+                .and_then(|l| l.get(offset..offset + n))
+                .zip(inputs.get(3).and_then(|r| r.get(offset..offset + n)));
+            match (aux.as_mut_slice(), pair) {
+                ([mono], Some((l, r))) => {
+                    for ((dst, a), b) in mono[..n].iter_mut().zip(l).zip(r) {
+                        *dst = *a * 0.5 + *b * 0.5;
+                    }
+                }
+                ([left, right], Some((l, r))) => {
+                    left[..n].copy_from_slice(l);
+                    right[..n].copy_from_slice(r);
+                }
+                (planes, _) => {
+                    for plane in planes {
+                        plane[..n].fill(0.);
+                    }
+                }
             }
         }
         let mut audio = self
@@ -456,6 +490,7 @@ impl ClapProcessor {
     ) {
         let frames = inputs
             .iter()
+            .take(if self.inputs.keyed { 2 } else { inputs.len() })
             .map(|b| b.len())
             .chain(outputs.iter().map(|b| b.len()))
             .fold(frames, usize::min);

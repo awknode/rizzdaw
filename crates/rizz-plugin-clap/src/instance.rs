@@ -338,8 +338,8 @@ impl ClapInstance {
         &self.path
     }
 
-    /// Effective stereo layout (main ports only), read while
-    /// inactive (R-PLUG-02).
+    /// Inactive probe result. With `RIZZ_CLAP_KEY=1` and `RIZZ_MAIN_ONLY`
+    /// unset, an eligible effect also reports its verified second input.
     #[must_use]
     pub fn audio_port_layout(&self) -> &AudioPortLayout {
         &self.ports.effective
@@ -347,6 +347,25 @@ impl ClapInstance {
 
     pub(crate) fn main_only(&self) -> bool {
         self.ports.main_only()
+    }
+
+    pub(crate) fn active_key_width(&self) -> Option<usize> {
+        if !self.is_active()
+            || self
+                .flags
+                .ports_invalid
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return None;
+        }
+        self.ports.key_width()
+    }
+
+    pub(crate) fn configure_key(&mut self, keyed: bool) -> Result<(), PluginError> {
+        if self.is_active() {
+            return Err(PluginError::AlreadyActivated);
+        }
+        self.ports.configure_key(keyed)
     }
 
     pub(crate) fn automatable(&self) -> Vec<u32> {
@@ -643,12 +662,13 @@ impl PluginInstance for ClapInstance {
                 "CLAP instrument requires authorized checkout".into(),
             ));
         }
-        self.ports = Ports::probe(
+        let next = Ports::probe(
             &self.instance.get_mut().plugin_handle(),
             &self.flags,
             self.ports.kind,
             max_block as usize,
         )?;
+        self.ports.refresh(next)?;
         let config = PluginAudioConfiguration {
             sample_rate: f64::from(sample_rate),
             min_frames_count: 1,
@@ -791,13 +811,13 @@ impl PluginInstance for ClapInstance {
         let mut reader = std::io::Cursor::new(state);
         ext.load(&self.instance.get_mut().plugin_handle(), &mut reader)
             .map_err(|e| PluginError::State(e.to_string()))?;
-        self.ports = Ports::probe(
+        let next = Ports::probe(
             &self.instance.get_mut().plugin_handle(),
             &self.flags,
             self.ports.kind,
             1,
         )?;
-        Ok(())
+        self.ports.refresh(next)
     }
 
     fn poll_main_thread(&mut self) -> HostRequests {
