@@ -102,6 +102,43 @@ fn seven_real_bindings_and_five_presets_disclose_saved_and_proposed_attack() -> 
 }
 
 #[test]
+fn compose_pressure_keys_edit_the_bow_draft_and_disclose_silence() -> Result<()> {
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let mut rt = compose(studio(&dir)?);
+    let key = current(&rt.state).unwrap().0.key.clone();
+    click(&mut rt, &format!("wui-strings-{key}-presets"));
+    click(&mut rt, "strings-preset-3");
+    click(&mut rt, "strings-apply");
+    let before = selected(&rt.state).unwrap().1;
+    assert_eq!(before.attack(), Attack::Bow);
+    rt.update(|_, tx| tx.focus("strings-pressure", true));
+    rt.frame(0.016);
+    assert_eq!(rt.presented_focus_key(), Some("strings-pressure"));
+    for (key, fine, expected) in [
+        (Key::Delete, false, 0.),
+        (Key::Right, false, 0.01),
+        (Key::Up, true, 0.011),
+        (Key::Backspace, false, 0.),
+    ] {
+        let mut event = KeyEvent::from(key);
+        event.mods.shift = fine;
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        let pressure = current(&rt.state).unwrap().2.draft[4];
+        assert!((pressure - expected).abs() < 1e-6);
+        assert_eq!(
+            label(&rt, "strings-draft-attack").contains("silent"),
+            expected == 0.
+        );
+        assert_eq!(selected(&rt.state).unwrap().1, before);
+    }
+    click(&mut rt, "strings-apply");
+    assert!(label(&rt, "strings-applied-attack").contains("silent"));
+    Ok(())
+}
+
+#[test]
 fn decline_and_refused_apply_preserve_the_full_draft_and_print_guard() -> Result<()> {
     let dir = Staging::new(&std::env::temp_dir())?;
     let mut s = studio(&dir)?;

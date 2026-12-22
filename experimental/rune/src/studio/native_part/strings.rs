@@ -289,17 +289,22 @@ fn button(
 
 fn pressure(t: Tokens, m: &StringsModel, width: f32, hint: Option<&hints::Hint>) -> El {
     let strings = m.key.clone();
+    let keyboard = strings.clone();
     let revision = m.revision;
     let value = m.values[4];
+    let (_, _, min, max, _, step) = strip::STRING_PARAMS[4];
     let label = hint.map_or("Bow pressure", |h| h.label.as_str());
     // The factory's zero-pressure description assumes a pluck. Preserve the
     // host-specific silence warning even when presentation data is available.
-    let help = "Drag to set bow pressure. At zero, notes with a Bow attack are silent.";
+    let help = "Drag or use arrows. Shift for fine steps, Delete to reset. At zero, notes with a Bow attack are silent.";
     el().key("strings-pressure")
         .role("slider")
         .label(label.to_owned())
-        .range_value(value as f64, 0., 1.)
-        .range_step(0.01)
+        .range_value(value as f64, min as f64, max as f64)
+        .range_step(step as f64)
+        .a11y_value(format!("{value:.3}"))
+        .focusable(true)
+        .focus_ring(2., 1., t.accent)
         .size(width, 28.)
         .radius(4.)
         .fill(t.background)
@@ -317,6 +322,32 @@ fn pressure(t: Tokens, m: &StringsModel, width: f32, hint: Option<&hints::Hint>)
                 .color(t.text)
                 .absolute(8., 6.),
         )
+        .on_key_preview(move |s: &mut Studio, ev, _tx| {
+            use rune::Key;
+            if ev.mods.ctrl || ev.mods.cmd || ev.mods.alt || ev.mods.logo {
+                return false;
+            }
+            // Let the shared reducer read the current draft on key repeat.
+            let delta = if ev.mods.shift { step / 10. } else { step };
+            let nudge = |delta| strip::StringsAction::Nudge {
+                strings: keyboard.clone(),
+                param: 4,
+                delta,
+                revision,
+            };
+            let action = match ev.key {
+                Key::Right | Key::Up => nudge(delta),
+                Key::Left | Key::Down => nudge(-delta),
+                Key::Delete | Key::Backspace => strip::StringsAction::Reset {
+                    strings: keyboard.clone(),
+                    param: 4,
+                    revision,
+                },
+                _ => return false,
+            };
+            strip::dispatch_strings(s, action);
+            true
+        })
         .on_drag(move |s: &mut Studio, d: &mut rune::Drag, _tx| {
             if matches!(d.phase, Phase::Down | Phase::Move) {
                 strip::dispatch_strings(

@@ -28,6 +28,20 @@ fn phrase_preserves_rests_and_rounds_absolute_beat_edges() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn grain_phrase_accents_preserve_plain_velocity_and_rests() -> Result<()> {
+    let phrase = notes("60:1 60:127 - 60 67:96", 48_000, 120.)?;
+    assert_eq!(phrase.len(), 4);
+    assert_eq!(phrase[0].velocity, 1. / 127.);
+    assert_eq!(phrase[1].velocity, 1.);
+    assert_eq!((phrase[2].start, phrase[2].velocity), (72_000, 0.65));
+    assert_eq!((phrase[3].pitch, phrase[3].velocity), (67, 96. / 127.));
+    for invalid in ["60:0", "60:128", "60:", "60:1:2", "-:96", "85:96"] {
+        assert!(notes(invalid, 48_000, 120.).is_err(), "{invalid}");
+    }
+    Ok(())
+}
+
 fn selected_project() -> Result<Studio> {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow/Afterglow.rizz.json");
@@ -101,6 +115,30 @@ fn print_job(s: &mut Studio) -> Result<Job> {
         .job
         .take()
         .context("Missing print job")
+}
+
+#[test]
+fn grain_print_velocity_scales_the_same_dry_cloud_without_retiming() -> Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut s = print_fixture(folder.path())?;
+    let mut render = |phrase: &str| -> Result<Vec<f32>> {
+        s.grain_panel.instrument.phrase.text = phrase.into();
+        let Output::Printed(file, _) = print_job(&mut s)?.handle.join().unwrap()? else {
+            anyhow::bail!("Expected a published print");
+        };
+        let mut wav = hound::WavReader::open(file.import_path()?)?;
+        Ok(wav
+            .samples::<f32>()
+            .collect::<std::result::Result<_, _>>()?)
+    };
+    let soft = render("60:48")?;
+    let accent = render("60:96")?;
+    assert_eq!(soft.len(), accent.len());
+    assert!(soft.iter().any(|x| x.abs() > 1e-4));
+    for (a, b) in soft.iter().zip(accent) {
+        assert!((2. * a - b).abs() < 1e-6);
+    }
+    Ok(())
 }
 
 #[test]
@@ -870,6 +908,43 @@ fn mounted_grain_pad_down_short_click_keeps_deadline_and_enter_retriggers() -> R
     assert!(rt.state.grain_panel.instrument.gate.is_none());
     assert!(rt.find("wui-cuec-grain").is_none());
     assert!(!rt.state.playing);
+    Ok(())
+}
+
+#[test]
+fn mounted_grain_cue_distinguishes_gate_release_and_measured_silence() -> Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut rt = prepared_panel(folder.path())?;
+    rt.poll = None;
+    rt.update(|_, tx| tx.focus("grain-note-67", true));
+    rt.frame(0.016);
+    let enter = rune::KeyEvent::from(rune::Key::Enter);
+    rt.key(enter.clone());
+    rt.key_up(enter);
+    rt.frame(0.016);
+    assert_eq!(rt.state.grain_panel.instrument.gate.unwrap().0, 67);
+    let line = |rt: &rune::Runtime<Studio>, suffix: &str| {
+        let key = format!("wui-cuec-grain-{suffix}");
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str()))
+            .and_then(|e| e.text)
+            .unwrap()
+    };
+    assert_eq!(line(&rt, "state"), "unavailable");
+    assert!(line(&rt, "line").contains("Gate 67"));
+    rt.update(|s, _| {
+        s.grain_panel.instrument.peaks = Some(([0.; 2], Instant::now()));
+    });
+    rt.frame(0.016);
+    assert_eq!(line(&rt, "state"), "silence");
+    rt.update(|s, _| {
+        release(s).unwrap();
+        s.grain_panel.instrument.peaks = Some(([0.; 2], Instant::now() - FRESH));
+    });
+    rt.frame(0.016);
+    assert_eq!(line(&rt, "state"), "stale");
+    assert!(line(&rt, "line").contains("Released"));
     Ok(())
 }
 

@@ -180,7 +180,19 @@ fn notes(phrase: &str, rate: u32, bpm: f64) -> Result<Vec<print::Note>> {
         if word == "-" {
             continue;
         }
-        let pitch = word
+        // Bare pitches retain the original audition velocity. MIDI velocity
+        // zero means note-off, so only a dash can stand for a rest.
+        let (pitch, velocity) = if let Some((pitch, amount)) = word.split_once(':') {
+            let value = amount
+                .parse::<u8>()
+                .ok()
+                .filter(|v| (1..=127).contains(v))
+                .context("Use velocity 1–127 after the colon, e.g. 60:96")?;
+            (pitch, f32::from(value) / 127.)
+        } else {
+            (word, VELOCITY)
+        };
+        let pitch = pitch
             .parse::<u8>()
             .ok()
             .filter(|p| (36..=84).contains(p))
@@ -189,7 +201,7 @@ fn notes(phrase: &str, rate: u32, bpm: f64) -> Result<Vec<print::Note>> {
             start: edge(i),
             end: edge(i + 1),
             pitch,
-            velocity: VELOCITY,
+            velocity,
         });
     }
     ensure!(!notes.is_empty(), "Enter at least one note");
@@ -537,10 +549,11 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
     }
     let phrase = text_input(&state.phrase, NUMBER)
         .key("grain-phrase")
-        .label("Grain print phrase: MIDI pitches 36–84 separated by spaces, dash for rest, one quarter note each")
+        .label("Grain print phrase: MIDI pitch 36–84, optional colon and velocity 1–127, dash for rest, one quarter note each")
+        .help("Separate beats with spaces. Try 60:48 60:112 - 67 for a soft note, an accent, a rest and a note at pad velocity. The last note releases over 80 ms.")
         .single_line()
-        .max_len(240)
-        .placeholder("60 64 - 67", t.secondary)
+        .max_len(447) // 64 pitch:velocity tokens plus spaces
+        .placeholder("60:48 60:112 - 67", t.secondary)
         .size(width - 108., 28.)
         .padding(4.)
         .fill(t.background)
@@ -573,12 +586,18 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
         } else {
             118.
         };
+    // The label identifies the gate, never the source of a particular peak:
+    // a retrigger may still show the previous block from the shared cloud.
     let cue_face = |w| {
+        let label = match state.gate {
+            Some((pitch, end)) if now < end => format!("Gate {pitch}"),
+            _ => "Released".into(),
+        };
         cue_meter::compact(
             t,
             &CueMeterModel {
                 key: "grain".into(),
-                label: "Cue".into(),
+                label,
                 levels: levels.clone().unwrap_or(CueLevels::Unavailable),
                 revision,
             },
@@ -631,10 +650,10 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
     );
     if wide {
         body.child(hint(
-            "MIDI 36–84 · quarter notes · - rests    |    Dry crop → new track at playhead",
+            "MIDI 36–84 · 60:96 sets velocity · - rests · quarter notes → new track",
         ))
     } else {
-        body.child(hint("MIDI 36–84 · quarter notes · - rests"))
-            .child(hint("Dry crop → new track at playhead"))
+        body.child(hint("MIDI 36–84 · 60:96 sets velocity"))
+            .child(hint("Quarter notes · - rests · dry print"))
     }
 }
