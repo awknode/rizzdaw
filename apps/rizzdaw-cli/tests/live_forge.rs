@@ -62,6 +62,95 @@ fn run(dir: &Path, args: &[&str], input: &str, success: bool) -> Value {
 }
 
 #[test]
+fn gold_finch_saved_c4_reaches_master_and_post_fader_stem_only_with_a_note() {
+    use rizz_engine::{
+        DspProcessorFactory, EngineConfig, MediaCacheProvider, NoPlugins, OfflineRenderer, compile,
+    };
+    use rizzdaw_cli::forge::ProjectForge;
+    let folder = Staging::new(&std::env::temp_dir()).unwrap();
+    let dir = folder.path();
+    let blank = run(dir, &["blank", "Blank.rizz"], "", true);
+    assert_eq!(blank["track_count"], 0);
+    assert_eq!(blank["media_count"], 0);
+    assert_eq!(
+        run(dir, &["blank", "Blank.rizz"], "", false)["error"]["code"],
+        "output_exists"
+    );
+    let recipe = json!({"version":1,"revision":blank["revision"],"actions":[
+        {"op":"live_forge","name":"Keys","preset":"Gold Finch","bars":1},
+        {"op":"notes","track":"Keys","notes":[{"start":960,"duration":960,"key":60,"velocity":96}]}
+    ]});
+    run(
+        dir,
+        &["apply", "Blank.rizz", "-", "Gold.rizz"],
+        &recipe.to_string(),
+        true,
+    );
+    let clear = json!({"version":1,"actions":[{"op":"notes","track":"Keys","notes":[]}]});
+    run(
+        dir,
+        &["apply", "Gold.rizz", "-", "Empty.rizz"],
+        &clear.to_string(),
+        true,
+    );
+    for (name, audible) in [("Gold.rizz", true), ("Empty.rizz", false)] {
+        let path = dir.join(name);
+        let dsp = DspProcessorFactory::new();
+        let codec = ProjectForge::new(&path, &NoCodec, &dsp);
+        let doc = rizz_persist::project::decode_any(&fs::read(&path).unwrap(), &codec)
+            .unwrap()
+            .document;
+        let track = &doc.tracks()[0];
+        assert!(track.native_instrument().unwrap().enabled);
+        // Same direct-MIDI path and block APIs as Studio's separate stems and
+        // combined delivery. No backing audio can mask a missing instrument.
+        for (block, delivery) in [(512, false), (127, true)] {
+            let plan = compile(
+                &doc,
+                &MediaCacheProvider::new(rizz_media::MediaCache::new().into()),
+                &dsp,
+                &NoPlugins,
+                EngineConfig::new(48_000, block),
+            )
+            .unwrap();
+            let mut renderer = OfflineRenderer::new(plan.into(), block).unwrap();
+            let (mut l, mut r, mut tap) = (vec![0.; block], vec![0.; block], vec![[0.; 2]; block]);
+            let mut peaks = [0f32; 4];
+            let mut first = None;
+            for at in (0..48_000).step_by(block) {
+                let n = block.min(48_000 - at);
+                let mut taps = [(track.id(), &mut tap[..n])];
+                if delivery {
+                    renderer
+                        .render_measured_block(&mut l[..n], &mut r[..n], &mut taps, 0)
+                        .unwrap();
+                } else {
+                    renderer
+                        .render_taps_block(&mut l[..n], &mut r[..n], &mut taps)
+                        .unwrap();
+                }
+                for i in 0..n {
+                    for (p, x) in peaks.iter_mut().zip([l[i], r[i], tap[i][0], tap[i][1]]) {
+                        assert!(x.is_finite());
+                        if x.abs() > 1e-5 {
+                            first.get_or_insert(at + i);
+                        }
+                        *p = p.max(x.abs());
+                    }
+                }
+            }
+            eprintln!("{name} block={block} first={first:?} master LR / stem LR={peaks:?}");
+            if audible {
+                assert!(first.is_some_and(|f| (24_000..24_480).contains(&f)));
+                assert!(peaks.iter().all(|p| *p > 0.001));
+            } else {
+                assert_eq!(peaks, [0.; 4]);
+            }
+        }
+    }
+}
+
+#[test]
 fn empty_song_to_live_patterns_edits_reopen_and_replay() {
     let folder = blank();
     let dir = folder.path();
