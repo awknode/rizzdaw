@@ -30,6 +30,11 @@ pub struct Take {
 }
 
 impl Take {
+    #[cfg(feature = "workspace-experimental")]
+    pub fn start(&self) -> i64 {
+        self.start
+    }
+
     /// Positions relative to the requested start, at 960 PPQ.
     pub fn notes(&self) -> &[MidiNote] {
         &self.notes
@@ -45,7 +50,7 @@ impl Take {
 }
 
 impl Rhythm {
-    fn generate(self) -> Result<Vec<MidiNote>> {
+    fn validate(self) -> Result<()> {
         ensure!(
             (1..=32).contains(&self.steps)
                 && (1..=self.steps).contains(&self.pulses)
@@ -61,12 +66,44 @@ impl Rhythm {
                 && self.accent <= 127,
             "Invalid rhythm feel or note"
         );
+        Ok(())
+    }
+
+    fn ring(self) -> Result<[bool; 32]> {
+        self.validate()?;
         let mut hits = [false; 32];
         compute_euclidean(
             self.steps.into(),
             self.pulses.into(),
             self.rotation.into(),
             &mut hits,
+        );
+        Ok(hits)
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    pub fn hit_mask(self) -> Result<Vec<bool>> {
+        Ok(self.ring()?[..usize::from(self.steps)].to_vec())
+    }
+
+    fn generate(self) -> Result<Vec<MidiNote>> {
+        self.notes_for(&self.ring()?[..usize::from(self.steps)], &[])
+    }
+
+    // Rhythm has already been validated. An edited ring supplies the final
+    // rotated mask; regenerating from pulse count would destroy manual hits.
+    fn notes_for(self, hits: &[bool], arp: &[Option<i8>]) -> Result<Vec<MidiNote>> {
+        ensure!(
+            hits.len() == usize::from(self.steps) && arp.len() <= hits.len(),
+            "Invalid step lane"
+        );
+        ensure!(hits.iter().any(|&hit| hit), "Enable a step to preview");
+        ensure!(
+            arp.iter()
+                .flatten()
+                .all(|&offset| (-24..=24).contains(&offset)
+                    && (0..=127).contains(&(i16::from(self.key) + i16::from(offset)))),
+            "Invalid MIDI offset"
         );
         let steps = i64::from(self.steps);
         // Each boundary is measured from the bar origin to prevent drift for
@@ -79,17 +116,19 @@ impl Rhythm {
             let a = straight(step - 1);
             a + (straight(step + 1) - a) * i64::from(self.swing_percent) / 100
         };
-        let mut notes = Vec::with_capacity(usize::from(self.pulses) * usize::from(self.bars));
+        let mut notes =
+            Vec::with_capacity(hits.iter().filter(|&&hit| hit).count() * usize::from(self.bars));
         for bar in 0..i64::from(self.bars) {
             for step in 0..steps {
                 if !hits[step as usize] {
                     continue;
                 }
                 let t = edge(step);
+                let offset = arp.get(step as usize).copied().flatten().unwrap_or(0);
                 notes.push(MidiNote {
                     start: bar * TICKS_PER_BAR + t,
                     duration: ((edge(step + 1) - t) * i64::from(self.gate_percent) / 100).max(1),
-                    key: self.key,
+                    key: (i16::from(self.key) + i16::from(offset)) as u8,
                     velocity: if step == 0 {
                         self.velocity.saturating_add(self.accent).min(127)
                     } else {
@@ -102,6 +141,57 @@ impl Rhythm {
     }
 
     pub fn preview(self, ctl: &DocumentController, target: TrackId, start: i64) -> Result<Take> {
+        self.take(ctl, target, start, self.generate()?)
+    }
+
+    /// A lone empty live starter can accept this take through `record_midi`.
+    /// Otherwise reserve a fresh bar after *all* material, including audio and
+    /// any empty clips on a populated track. Never guess from the selection.
+    #[cfg(feature = "workspace-experimental")]
+    pub fn preview_append(
+        self,
+        ctl: &DocumentController,
+        target: TrackId,
+        hits: &[bool],
+        arp: &[Option<i8>],
+    ) -> Result<Take> {
+        use anyhow::Context;
+        self.validate()?;
+        ctl.ensure_midi_batch_ready()?;
+        let track = ctl.project().track(target).context("Select a track")?;
+        ensure!(!ctl.track_locked(target)?, "Unlock the track first");
+        rizz_engine::freeze::ensure_editable(track).map_err(anyhow::Error::msg)?;
+        let clips = track.clips();
+        let starter = matches!(clips, [clip] if clip.start().get() == 0
+            && clip.source_offset().get() == 0
+            && clip.end().get() >= i64::from(self.bars) * TICKS_PER_BAR
+            && crate::controller::forge::live_midi(track)
+            && DocumentController::editable_midi_grid(track, clip)
+                .is_ok_and(|grid| grid.notes.is_empty() && grid.bars >= i64::from(self.bars)));
+        let start = if starter {
+            0
+        } else {
+            let end = clips
+                .iter()
+                .map(|c| c.end().get())
+                .max()
+                .unwrap_or(0)
+                .max(0);
+            end.checked_add(TICKS_PER_BAR - 1)
+                .context("Track too long")?
+                / TICKS_PER_BAR
+                * TICKS_PER_BAR
+        };
+        self.take(ctl, target, start, self.notes_for(hits, arp)?)
+    }
+
+    fn take(
+        self,
+        ctl: &DocumentController,
+        target: TrackId,
+        start: i64,
+        notes: Vec<MidiNote>,
+    ) -> Result<Take> {
         ensure!(
             ctl.project().track(target).is_some()
                 && start >= 0
@@ -115,7 +205,7 @@ impl Rhythm {
             revision: ctl.document_revision(),
             target,
             start,
-            notes: self.generate()?,
+            notes,
         })
     }
 }
@@ -195,6 +285,80 @@ mod tests {
         let reopened = DocumentController::open(saved, true)?;
         let clip = &reopened.project().track(id).unwrap().clips()[0];
         assert_eq!(DocumentController::midi_grid(clip)?.notes[1].velocity, 77);
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn edited_mask_reuses_only_empty_starter_then_appends_exact_take() -> Result<()> {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let path = DocumentController::create(&folder.path().join("Mask.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.add_forge_track("Gold Finch")?;
+        let mut mask = BEAT.hit_mask()?;
+        assert_eq!(mask, [true, false, false, true, false, false, true, false]);
+        assert!(BEAT.preview_append(&ctl, id, &mask[..7], &[]).is_err());
+        assert!(BEAT.preview_append(&ctl, id, &[false; 8], &[]).is_err());
+        assert!(BEAT.preview_append(&ctl, id, &mask, &[Some(25)]).is_err());
+        let first = BEAT.preview_append(&ctl, id, &mask, &[])?;
+        assert_eq!(first.start(), 0);
+        let starter = ctl.project().track(id).unwrap().clips()[0].clone();
+        assert_eq!(first.commit(&mut ctl)?, starter.id());
+        let original = ctl.project().clone();
+        let depth = ctl.undo_stack().undo_len();
+        mask[1] = true;
+        mask[3] = false;
+        let next = BEAT.preview_append(&ctl, id, &mask, &[None, Some(7)])?;
+        assert_eq!(next.start(), starter.end().get());
+        assert_eq!(
+            next.notes()
+                .iter()
+                .map(|n| (n.start, n.duration, n.key, n.velocity))
+                .collect::<Vec<_>>(),
+            [(0, 288, 48, 116), (576, 192, 55, 96), (2880, 288, 48, 96)]
+        );
+        let expected = next.notes().to_vec();
+        let placed = next.commit(&mut ctl)?;
+        let clips = ctl.project().track(id).unwrap().clips();
+        assert_eq!(clips.len(), 2);
+        assert_eq!(
+            DocumentController::midi_grid(&clips[0])?.notes,
+            BEAT.generate()?
+        );
+        assert_eq!(clips[1].id(), placed);
+        assert_eq!(clips[1].start(), starter.end());
+        assert_eq!(DocumentController::midi_grid(&clips[1])?.notes, expected);
+        assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&original, ctl.project()));
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn preview_refuses_foreign_controller_and_edit_undo_with_same_snapshot() -> Result<()> {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let path = DocumentController::create(&folder.path().join("Source.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.add_forge_track("Gold Finch")?;
+        let saved = folder.path().join("Ready.rizz");
+        ctl.save_as(&saved)?;
+        drop(ctl);
+        let mut a = DocumentController::open(&saved, true)?;
+        let mut b = DocumentController::open(&saved, true)?;
+        let mask = BEAT.hit_mask()?;
+        assert_eq!(a.document_revision(), b.document_revision());
+        let foreign = BEAT.preview_append(&a, id, &mask, &[])?;
+        let before = b.project().clone();
+        assert!(foreign.commit(&mut b).is_err());
+        assert!(Arc::ptr_eq(&before, b.project()));
+        let stale = BEAT.preview_append(&a, id, &mask, &[])?;
+        let before = a.project().clone();
+        a.set_pan(id, 0.25)?;
+        assert!(a.undo()?);
+        assert!(Arc::ptr_eq(&before, a.project()));
+        assert!(stale.commit(&mut a).is_err());
+        assert!(Arc::ptr_eq(&before, a.project()));
         Ok(())
     }
 }
