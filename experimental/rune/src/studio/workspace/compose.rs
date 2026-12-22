@@ -269,10 +269,9 @@ impl Compose {
                 .any(|&p| p != self.selected && self.group_of(p) == Some(target.group))
     }
 
-    pub fn dock(&mut self, target: DropTarget) -> bool {
-        self.cancel();
+    fn stage_drop(&self, target: DropTarget) -> Option<WorkspaceTransaction> {
         if !self.can_dock(target) {
-            return false;
+            return None;
         }
         fn collect(node: &LayoutNode, ids: &mut Vec<GroupId>) {
             ids.push(node.group_id());
@@ -288,13 +287,43 @@ impl Compose {
             new_split_group: free.next().unwrap(),
             new_tab_group: free.next().unwrap(),
         };
-        let Ok(plan) = plan_panel_move_to_drop(&self.model, self.selected.id(), target, ids, true)
-        else {
-            return false;
-        };
+        let plan =
+            plan_panel_move_to_drop(&self.model, self.selected.id(), target, ids, true).ok()?;
         let mut tx = self.model.begin_transaction();
-        plan.execute(&mut tx, &self.catalog).is_ok()
-            && tx.commit(&mut self.model, &self.catalog).is_ok()
+        plan.execute(&mut tx, &self.catalog).ok()?;
+        Some(tx)
+    }
+
+    /// A drag preview uses the actual staged topology. A collapsed source
+    /// group can change the destination bounds before the split is solved.
+    pub fn preview_drop(&self, size: [f32; 2], point: [f32; 2]) -> Option<(DropTarget, Rect)> {
+        use rizz_workspace_model::hit_test_drop_zone;
+        let [w, h] = size;
+        let bounds = Rect::new(0., 0., w.into(), h.into()).ok()?;
+        let SolveOutcome::Solved(solution) = self.model.solve(&self.catalog, bounds).ok()? else {
+            return None;
+        };
+        let target = hit_test_drop_zone(
+            &solution,
+            point[0].into(),
+            point[1].into(),
+            Default::default(),
+        )?
+        .target;
+        let tx = self.stage_drop(target)?;
+        // Overflow uses the explicit Move chooser, which can scroll. Do not
+        // advertise a pointer target whose origin would move off screen.
+        let SolveOutcome::Solved(next) = tx.staged_workspace().solve(&self.catalog, bounds).ok()?
+        else {
+            return None;
+        };
+        Some((target, next.panel_rect(self.selected.id())?.rect))
+    }
+
+    pub fn dock(&mut self, target: DropTarget) -> bool {
+        self.cancel();
+        self.stage_drop(target)
+            .is_some_and(|tx| tx.commit(&mut self.model, &self.catalog).is_ok())
     }
 
     pub fn encode(&self) -> Option<String> {
@@ -385,6 +414,29 @@ impl Compose {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn geometry_preview_is_non_mutating_and_matches_post_collapse_placement() {
+        let mut host = Compose::default();
+        assert!(host.activate(Panel::Automation));
+        let size = [2120., 600.];
+        for point in [[501., 560.], [2040., 260.], [521., 331.]] {
+            let before = host.model.clone();
+            let (target, preview) = host.preview_drop(size, point).unwrap();
+            assert_eq!(host.model, before);
+            assert!(host.dock(target));
+            let actual = host
+                .solution(size[0], size[1])
+                .unwrap()
+                .0
+                .panel_rect(Panel::Automation.id())
+                .unwrap();
+            assert_eq!(actual.rect, preview);
+        }
+        assert!(host.preview_drop(size, [f32::NAN, 0.]).is_none());
+        assert!(host.preview_drop(size, [1500., -1.]).is_none());
+        assert!(host.preview_drop([720., 360.], [600., 192.]).is_none());
+    }
 
     #[test]
     fn upgrading_the_registry_does_not_steal_focus_or_reset_a_split() {
