@@ -177,6 +177,29 @@ def delivery(folder):
     return {name: folder / name for name in NAMES}
 
 
+def reported_inputs(output, a, b):
+    """Resolve only the directories returned by the two tracked exports."""
+    folders = []
+    generation = None
+    for report in (a, b):
+        require(isinstance(report, dict) and report.get('version') == 1
+                and report.get('verified_against_encoder') is True
+                and report.get('rate') == RATE and report.get('frames') == FRAMES
+                and report.get('end_tick') == 215040
+                and report.get('format') == 'stereo_float32_le',
+                'expected verified Tidemarks rune_delivery JSON')
+        digest = report.get('project_blake3')
+        require(isinstance(digest, str) and len(digest) == 64
+                and all(c in '0123456789abcdef' for c in digest), 'invalid project digest')
+        require(generation in (None, digest), 'different project generations')
+        generation = digest
+        path = report.get('directory')
+        require(isinstance(path, str) and Path(path).is_absolute(), 'missing published directory')
+        folders.append(Path(path))
+    require(folders[0] != folders[1], 'reused delivery directory')
+    return output / 'Tidemarks.wav', *folders
+
+
 def inspect(cli, native, repeat, limits):
     sets = {'native': delivery(native)}
     if repeat is not None:
@@ -216,6 +239,21 @@ def summarize(results, limits):
 
 
 def self_test():
+    root = Path.cwd()
+    receipt = dict(version=1, verified_against_encoder=True, frames=FRAMES, rate=RATE,
+                   end_tick=215040, format='stereo_float32_le', project_blake3='a' * 64,
+                   directory=str(root / 'Rune Stems A'))
+    second = dict(receipt, directory=str(root / 'Rune Stems B'))
+    require(reported_inputs(root, receipt, second) == (
+        root / 'Tidemarks.wav', root / 'Rune Stems A', root / 'Rune Stems B'), 'R5 input shape')
+    for bad in [receipt, dict(second, project_blake3='b' * 64), dict(second, frames=1),
+                dict(second, directory=''), dict(second, verified_against_encoder=False)]:
+        try:
+            reported_inputs(root, receipt, bad)
+        except ValueError:
+            continue
+        raise ValueError('invalid repeat receipt accepted')
+
     def chunk(tag, data):
         return tag + struct.pack('<I', len(data)) + data + b'\0' * (len(data) % 2)
 
@@ -282,15 +320,26 @@ def main():
     parser.add_argument('cli', nargs='?', type=Path, help='CLI master WAV')
     parser.add_argument('native', nargs='?', type=Path, help='Studio Mix + stems folder')
     parser.add_argument('--repeat', type=Path, help='second Studio delivery; exact payloads required')
+    parser.add_argument('--reports', nargs=3, type=Path, metavar=('CLI_OUTPUT', 'JSON_A', 'JSON_B'),
+                        help='runner output directory and two rune_delivery stdout files')
     parser.add_argument('--tolerance', nargs=2, metavar=('PEAK', 'RMS'), type=float,
                         help='allow these linear residual limits for CLI vs Studio master only')
     parser.add_argument('--self-test', action='store_true', help='run tiny in-memory fixtures only')
     args = parser.parse_args()
     if args.self_test:
-        if args.cli or args.native or args.repeat or args.tolerance:
+        if args.cli or args.native or args.repeat or args.tolerance or args.reports:
             parser.error('--self-test is standalone')
         self_test()
         return 0
+    if args.reports:
+        if args.cli or args.native or args.repeat or args.tolerance:
+            parser.error('--reports requires an exact comparison and supplies all paths')
+        output, a, b = args.reports
+        try:
+            args.cli, args.native, args.repeat = reported_inputs(
+                output, json.loads(a.read_bytes()), json.loads(b.read_bytes()))
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     if not args.cli or not args.native:
         parser.error('provide CLI master WAV and Studio delivery directory')
     if args.tolerance and not all(math.isfinite(x) and x >= 0 for x in args.tolerance):

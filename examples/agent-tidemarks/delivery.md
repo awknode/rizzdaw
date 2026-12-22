@@ -10,6 +10,23 @@ python3 -B examples/agent-tidemarks/compare_delivery.py --self-test
 
 ## Inputs
 
+For automated R5, set `OUT` to the fresh `run.py --render` output directory,
+`NATIVE` to a new empty private directory and `DELIVER` to the exact built
+`rune_delivery` executable. Stop on the first failure:
+
+```sh
+set -eu
+"$DELIVER" "$OUT/Tidemarks.rizz" "$NATIVE" 215040 > "$NATIVE/a.json"
+"$DELIVER" "$OUT/Tidemarks.rizz" "$NATIVE" 215040 > "$NATIVE/b.json"
+python3 -B examples/agent-tidemarks/compare_delivery.py --reports \
+  "$OUT" "$NATIVE/a.json" "$NATIVE/b.json" > "$NATIVE/comparison.json"
+```
+
+This selects `Tidemarks.wav` and each report's published `directory`. It checks
+that the tracked native deliveries report the same project generation. Keep
+the original CLI project and hashes with the run: this check cannot prove
+the provenance of an arbitrary WAV. Exit 2 means input or invocation error.
+
 Use `Tidemarks.wav` from the [example runner](README.md) with `--render`
 or `--measure`. The equivalent CLI command for the finished project is
 `rizzdaw-cli render Tidemarks.rizz Tidemarks.wav --rate 48000 --range 56`.
