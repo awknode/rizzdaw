@@ -1,7 +1,7 @@
-//! Studio host for UIW09. Only the visible-panel poll schedules work. The
+//! Studio host for the responsive EQ. Only the visible-panel poll schedules work. The
 //! view and event handlers consume a revision-pinned static response.
 
-use crate::workspace_ui::eq::{self, EqBand, EqHost, EqIntent, EqModel, EqUi};
+use crate::workspace_ui::eq::{self, EqBand, EqHost, EqIntent, EqModel, EqSize, EqUi};
 use crate::{Studio, eq_response};
 use rizz_core::{BuiltinKind, DeviceKind, DeviceSlot, ProjectId, TrackId};
 use rizz_dsp::{FilterMode, equalizer};
@@ -62,30 +62,38 @@ fn build(stamp: Stamp, slot: &DeviceSlot) -> Option<EqModel> {
     let key = format!("{}-{}-{}", stamp.session, slot.id(), stamp.rate);
     let settings = equalizer::bands(|_, d| slot.params().get(d.key));
     let solo = settings.iter().any(|b| b.enabled && b.solo);
-    let mut bands = Vec::new();
+    let mut bands = Vec::with_capacity(settings.len());
     for (index, b) in settings.iter().enumerate() {
-        // UIW09's Y axis always writes gain, even on pointer down. Only
-        // offer handles where that gesture has a truthful interpretation.
-        if solo
-            || !b.enabled
-            || b.hz > stamp.rate as f32 * 0.5
-            || b.db.abs() > eq::EQ_GAIN_SPAN_DB * 0.5
-            || !matches!(
-                b.mode,
-                FilterMode::Peak | FilterMode::LowShelf | FilterMode::HighShelf
-            )
-        {
-            continue;
-        }
         let row = &equalizer::ROWS[index];
+        let max_hz = row[2].max.min(stamp.rate as f32 * 0.5);
+        // Preserve the stored gain when switching mode. A pass/notch band
+        // and the solo audition path have no audible gain axis.
+        let (mode, has_gain) = match b.mode {
+            FilterMode::HighPass => (" HP", false),
+            FilterMode::LowPass => (" LP", false),
+            FilterMode::Notch => (" notch", false),
+            FilterMode::BandPass => (" BP", false),
+            FilterMode::Peak | FilterMode::LowShelf | FilterMode::HighShelf => ("", true),
+        };
+        let gain_capable = b.enabled && !solo && has_gain;
+        let suffix = if !b.enabled {
+            " off"
+        } else if solo {
+            if b.solo { " solo" } else { " muted" }
+        } else {
+            mode
+        };
         bands.push(EqBand {
             key: format!("{key}:{index}"),
-            label: format!("B{}", index + 1),
-            freq_hz: b.hz,
-            gain_db: b.db,
+            label: format!("B{}{suffix}", index + 1),
+            freq_hz: b.hz.clamp(row[2].min, max_hz),
+            gain_capable,
+            gain_db: if gain_capable { b.db } else { 0.0 },
             q: b.q,
-            min_gain_db: row[3].min.max(-eq::EQ_GAIN_SPAN_DB * 0.5),
-            max_gain_db: row[3].max.min(eq::EQ_GAIN_SPAN_DB * 0.5),
+            min_freq_hz: Some(row[2].min),
+            max_freq_hz: Some(max_hz),
+            min_gain_db: row[3].min,
+            max_gain_db: row[3].max,
             min_q: row[4].min,
             max_q: row[4].max,
         });
@@ -189,6 +197,7 @@ pub(crate) fn interrupt(s: &mut Studio) {
     let state = &mut s.eq_panel;
     state.ui.drag = None;
     state.ui.entry = None;
+    state.ui.entry_revision = None;
     state.ui.entry_error = None;
     state.gesture = None;
 }
@@ -279,6 +288,18 @@ impl EqHost for Studio {
     }
 }
 
+fn canvas_size(w: f32, h: f32) -> EqSize {
+    let width = w.clamp(EqSize::MINIMUM.width, EqSize::EXPANDED.width);
+    // UIW14 wraps every 220 pt. Reserve caption, exact input and its error
+    // line in addition to 16 pt + 4 pt spacing per row. Enter never shifts
+    // the graph under an in-progress pointer gesture.
+    let columns = (width / 220.).floor().max(1.) as usize;
+    let rows = equalizer::BANDS.div_ceil(columns);
+    let height =
+        (h - 66. - 20. * rows as f32).clamp(EqSize::MINIMUM.height, EqSize::EXPANDED.height);
+    EqSize { width, height }
+}
+
 pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
     let t = s.direction().tokens();
     let state = &s.eq_panel;
@@ -288,26 +309,23 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         .scroll(rune::ScrollSpec::default());
     let current = state.stamp == Some(Stamp::read(s));
     if current && let Some(model) = &state.model {
-        let caption = if model.bands.is_empty() {
-            "Static EQ · No editable bell or shelf handles in this range"
-        } else {
-            "Static EQ · Drag bell or shelf · Enter Hz · Page Up/Down Q"
-        };
-        let content = eq::view(s, cx, t, model)
-            .min_w(eq::EQ_WIDTH)
-            .min_h(eq::EQ_HEIGHT);
+        let caption =
+            "Static EQ · Drag Hz / gain · Shift-drag Q · Enter Hz · Pass and notch: Hz / Q only";
+        let size = canvas_size(w, h);
+        let content = eq::view_sized(s, cx, t, model, size)
+            .w(size.width)
+            .min_w(size.width)
+            .min_h(size.height);
         panel = panel.child(
             text(caption)
                 .font(crate::design::CAPTION)
                 .color(t.secondary),
         );
-        return panel.child(
-            row()
-                .w(w)
-                .min_h(eq::EQ_HEIGHT + 40.)
-                .scroll_x()
-                .child(content),
-        );
+        return panel.child(if w < size.width {
+            row().w(w).scroll_x().child(content)
+        } else {
+            content
+        });
     }
     let status = if current && state.failed {
         "EQ response unavailable"
@@ -322,11 +340,11 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eq::{EqAction, dispatch_eq};
+    use eq::{EqAction, EqParam, dispatch_eq};
     use rizz_core::edit::DeviceTarget;
+    use rune::{Env, Mods, PhysicalInput, Runtime};
 
-    #[test]
-    fn latest_selection_and_one_undo_for_both_axes() -> anyhow::Result<()> {
+    fn fixture() -> anyhow::Result<Studio> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow.rizz.json");
         let mut s = Studio::new(crate::score::Score::load(&path, true)?);
@@ -337,6 +355,181 @@ mod tests {
                 .insert_builtin(DeviceTarget::Track(id), 0, BuiltinKind::Equalizer)?;
         }
         s.track = 0;
+        Ok(s)
+    }
+
+    #[test]
+    fn two_full_rows_and_shift_drag_at_scene_size() -> anyhow::Result<()> {
+        let mut s = fixture()?;
+        prepare_capture(&mut s);
+        let model = s.eq_panel.model.as_ref().unwrap();
+        let key = format!("wui-eq-{}-surface", model.key);
+        let b6_x = eq::freq_to_x(model, 2500.);
+        let q = model.bands[5].q;
+        let before = s.song.doc().clone();
+        let history = s.song.ctl.undo_stack().undo_len();
+        let mut rt = Runtime::new(
+            s,
+            |s, cx: &mut Cx<Studio>| view(s, cx, 950., 366.),
+            (950., 366.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.016);
+        rt.settle_all();
+        let elements = rt.elements();
+        let [left, top, width, height] = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str()))
+            .unwrap()
+            .rect;
+        assert!((width - 950.).abs() < 1. && (height - 260.).abs() < 1.);
+        let mut row_y = [0.; 2];
+        let mut last_right = 0.;
+        for i in 0..8 {
+            let prefix = format!("B{} ", i + 1);
+            let label = elements
+                .iter()
+                .find(|e| {
+                    !e.exiting
+                        && e.text.as_deref().is_some_and(|t| {
+                            t.starts_with(&prefix) && t.contains("Hz") && t.contains("dB Q")
+                        })
+                })
+                .unwrap_or_else(|| panic!("missing {prefix}readout"));
+            let [x, y, w, h] = label.rect;
+            assert!(
+                w > 100.
+                    && h > 0.
+                    && x >= 0.
+                    && x + w <= 950.5
+                    && y >= top + height
+                    && y + h <= 366.5,
+                "clipped {prefix}{:?}",
+                label.rect
+            );
+            if i % 4 == 0 {
+                row_y[i / 4] = y;
+            } else {
+                assert!((y - row_y[i / 4]).abs() < 1. && x >= last_right);
+            }
+            last_right = x + w;
+        }
+        assert!(row_y[1] >= row_y[0] + 16.);
+
+        // Off-centre click must not snap B6 to the pointer or create undo.
+        let (x, y) = (left + b6_x * width + 4., top + height / 2.);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.physical_input(PhysicalInput::Modifiers(Mods::SHIFT));
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 50., y - height / 4.);
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.pointer_up(x + 50., y - height / 4.);
+        rt.frame(0.016);
+        let edited = rt.state.song.doc().tracks()[0].devices()[0].params();
+        assert!(edited.get("band6_freq_hz").unwrap() > 2500.);
+        assert!((edited.get("band6_q").unwrap() - 2. * q).abs() < 0.001);
+        assert_eq!(edited.get("band6_gain_db"), None);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), history + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn low_rate_limits_frequency_without_losing_high_gain_bands() {
+        let stamp = Stamp {
+            session: ProjectId::new(),
+            track: Some(TrackId::new()),
+            revision: 1,
+            rate: 16_000,
+        };
+        let slot = DeviceSlot::new(
+            rizz_core::DeviceId::new(),
+            DeviceKind::Builtin(BuiltinKind::Equalizer),
+        )
+        .with_params(rizz_core::ParamValues::new().with("band8_gain_db", 16.));
+        let model = std::thread::spawn(move || build(stamp, &slot))
+            .join()
+            .unwrap()
+            .unwrap();
+        assert_eq!(model.bands.len(), 8);
+        let shelf = &model.bands[7];
+        assert!(shelf.gain_capable);
+        assert_eq!(shelf.freq_bounds(&model), (20., 8000.));
+        assert_eq!(shelf.freq_hz, 8000.);
+        assert_eq!(shelf.gain_db, 16.);
+        assert_eq!((shelf.min_gain_db, shelf.max_gain_db), (-18., 18.));
+        assert_eq!((shelf.min_q, shelf.max_q), (0.1, 18.));
+    }
+
+    #[test]
+    fn pass_drag_changes_frequency_only_and_rejects_forged_gain() -> anyhow::Result<()> {
+        let mut s = fixture()?;
+        let track = s.song.doc().tracks()[0].id();
+        let device = s.song.doc().tracks()[0].devices()[0].id();
+        for (key, value) in [("band6_gain_db", 15.), ("band6_mode", 4.)] {
+            s.song
+                .ctl
+                .set_builtin_param(DeviceTarget::Track(track), device, key, value)?;
+        }
+        prepare_capture(&mut s);
+        let before = s.song.doc().clone();
+        let model = s.eq_panel.model.as_ref().unwrap();
+        let revision = model.revision;
+        let b = &model.bands[5];
+        let band = b.key.clone();
+        assert!(!b.gain_capable);
+        assert_eq!(b.gain_db, 0.);
+        let limit = 20_000_f32.min(model.sample_rate / 2.);
+        assert_eq!(b.freq_bounds(model), (20., limit));
+        assert!(
+            s.song
+                .ctl
+                .set_eq_band(track, device, revision, 5, [Some(800.), Some(2.), None])
+                .is_err()
+        );
+        dispatch_eq(
+            &mut s,
+            EqAction::Set {
+                band: band.clone(),
+                param: EqParam::Gain,
+                value: 4.,
+                revision,
+            },
+        );
+        assert!(Arc::ptr_eq(&before, s.song.doc()));
+        dispatch_eq(
+            &mut s,
+            EqAction::Begin {
+                band: band.clone(),
+                revision,
+                q_mode: false,
+            },
+        );
+        dispatch_eq(
+            &mut s,
+            EqAction::Update {
+                band: band.clone(),
+                freq_hz: 50_000.,
+                vertical: -3.,
+            },
+        );
+        dispatch_eq(&mut s, EqAction::End { band });
+        let edited = s.song.doc().tracks()[0].devices()[0].params();
+        assert_eq!(edited.get("band6_freq_hz"), Some(limit));
+        assert_eq!(edited.get("band6_gain_db"), Some(15.));
+        assert!(s.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, s.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn latest_selection_and_one_undo_for_both_axes() -> anyhow::Result<()> {
+        let mut s = fixture()?;
         assert!(update(&mut s, false));
         assert!(s.eq_panel.job.is_some());
         s.track = 1;

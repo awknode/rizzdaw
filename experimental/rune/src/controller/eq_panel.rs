@@ -1,4 +1,4 @@
-//! Finalize one UIW09 gesture. A history gesture around two scalar writes
+//! Finalize one EQ gesture. A history gesture around two scalar writes
 //! cannot roll back the first write if the second fails. Stage both first.
 
 use super::DocumentController;
@@ -40,10 +40,11 @@ impl DocumentController {
             "Band unavailable during bypass or solo"
         );
         ensure!(
-            matches!(
-                b.mode,
-                FilterMode::Peak | FilterMode::LowShelf | FilterMode::HighShelf
-            ),
+            values[1].is_none()
+                || matches!(
+                    b.mode,
+                    FilterMode::Peak | FilterMode::LowShelf | FilterMode::HighShelf
+                ),
             "Band has no gain control"
         );
         let mut next = self.project().clone();
