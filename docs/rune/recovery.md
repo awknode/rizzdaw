@@ -8,12 +8,21 @@ for this session only. The original and all completed checkpoints remain on
 disk, even after undo, Save as, or a clean exit. An offer means there is a
 different saved version, not proof of a crash.
 
-The timer starts when Studio first observes unsaved changes. Every 120 seconds
-while dirty, it can queue one immutable document plus its extensions. Clean
-documents and an already checkpointed undo snapshot do not trigger writes.
+On the experimental workspace branch after WSP1, Studio queues the first
+eligible unsaved edit immediately. While edits continue, it coalesces revisions
+on a ten-second schedule. A gesture or pending plugin edit defers capture until
+commit; it does not restart that interval. Failed writes show a notice and
+retry after five seconds. WSP1 and the ordinary non-workspace policy use a
+120-second interval. Clean documents and an already checkpointed undo snapshot
+do not trigger writes.
 Checkpointing never marks the session saved. Edits during a write remain live;
 the next interval can capture them. A queued job is not yet a backup: a crash
 or exit can lose changes since the last completed checkpoint.
+
+Welcome searches the recent-project list. If an original is missing from that
+list, open it explicitly to scan its checkpoint family. On systems without a
+native file chooser, use **Open path…** and **Save as path…**. Save a recovered
+project under a fresh sibling name and verify it before resuming work.
 
 ## Storage and limits
 
