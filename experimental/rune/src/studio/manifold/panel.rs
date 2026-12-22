@@ -228,6 +228,17 @@ fn controls_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool) 
         .label("Plucked String controls")
         .gap(if compact { S1 } else { S2 })
         .focus_group();
+    if !editor.modulation.is_empty() && !editor.modulation_connected {
+        // Disconnected: frozen readings must not pass as live. Show the
+        // state once, honestly.
+        list = list.child(
+            text("modulation feed disconnected — displayed values are the base, not live modulation")
+                .font(CAPTION)
+                .color(t.warning)
+                .key("manifold-modulation-disconnected")
+                .role("status"),
+        );
+    }
     for slot in 0..PARAMS.len() {
         let control = &set[slot];
         let entering = editor.entry.is_some() && editor.cursor == slot;
@@ -259,6 +270,14 @@ fn control_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize, control
     // Lane/base distinction: edits always target the persisted base. Lane
     // state shows only when the host supplied it; decay and brightness are
     // the discovered automation surface and say so.
+    let modulation_note = if editor.modulation_connected {
+        editor.modulation.get(p.key).map(|m| {
+            let sign = if m.value >= 0.0 { "+" } else { "" };
+            format!("mod {sign}{:.2} (host t{})", m.value, m.stamp)
+        })
+    } else {
+        None
+    };
     let lane_note = match editor.lanes.get(p.key) {
         Some(lane) if lane.exists => {
             let mut text_note = if lane.active {
@@ -312,6 +331,17 @@ fn control_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize, control
                 .font(CAPTION)
                 .color(color)
                 .key(format!("manifold-lane-{}", p.key)),
+        )
+    } else {
+        face
+    };
+    let face = if let Some(note) = modulation_note {
+        face.child(
+            text(note)
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("manifold-mod-{}", p.key))
+                .role("note"),
         )
     } else {
         face

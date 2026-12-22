@@ -417,6 +417,60 @@ fn lane_note_appears_only_when_host_supplies() {
 }
 
 
+
+#[test]
+fn modulation_display_tracks_host_liveness() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    assert!(rt.find("manifold-mod-decay").is_none(), "nothing fabricated");
+    assert!(rt.find("manifold-modulation-disconnected").is_none());
+    // Supply while disconnected: no live display, no disconnected banner
+    // either (nothing was ever live).
+    rt.update(|s, _| {
+        manifold::dispatch(
+            s,
+            Action::SupplyModulation {
+                instance: InstanceId(1),
+                key: "decay",
+                value: 0.42,
+                stamp: 7,
+            },
+        );
+    });
+    rt.frame(0.016);
+    assert!(rt.find("manifold-mod-decay").is_none(), "disconnected supply is not live");
+    assert!(
+        rt.find("manifold-modulation-disconnected").is_some(),
+        "disconnected state is visible once readings exist"
+    );
+    // Host connects: timestamped reading displays.
+    rt.update(|s, _| {
+        manifold::dispatch(
+            s,
+            Action::ModulationConnected {
+                instance: InstanceId(1),
+                connected: true,
+            },
+        );
+    });
+    rt.frame(0.016);
+    assert!(rt.find("manifold-mod-decay").is_some(), "live reading displayed");
+    assert!(rt.find("manifold-modulation-disconnected").is_none());
+    // Disconnect again: frozen values must not pass as live.
+    rt.update(|s, _| {
+        manifold::dispatch(
+            s,
+            Action::ModulationConnected {
+                instance: InstanceId(1),
+                connected: false,
+            },
+        );
+    });
+    rt.frame(0.016);
+    assert!(rt.find("manifold-mod-decay").is_none(), "frozen value not shown as live");
+    assert!(rt.find("manifold-modulation-disconnected").is_some());
+}
+
 #[test]
 fn replacement_dialog_confirms_and_cancels() {
     let mut rt = runtime();
