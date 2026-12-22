@@ -19,6 +19,7 @@ pub mod multiband;
 pub mod oscillator;
 pub mod drop_overlay;
 pub mod console_nav;
+pub mod create_track;
 pub mod label_fit;
 pub mod meter_detail;
 pub mod mod_routes;
