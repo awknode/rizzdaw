@@ -46,16 +46,33 @@ pub fn format_value(kind: PointValueKind, v: f32) -> String {
 /// Signed plain vs percent parsing — exact roundtrip with format (UIW205).
 pub fn parse_value(kind: PointValueKind, text: &str) -> Option<f32> {
     let trimmed = text.trim();
-    let body = match kind {
-        PointValueKind::Percent => trimmed.strip_suffix('%').unwrap_or(trimmed),
-        PointValueKind::Hz => trimmed.strip_suffix("kHz").or_else(|| trimmed.strip_suffix("Hz")).unwrap_or(trimmed),
-        PointValueKind::Db => trimmed.strip_suffix("dB").unwrap_or(trimmed),
-        PointValueKind::Seconds => trimmed.strip_suffix("ms").or_else(|| trimmed.strip_suffix('s')).unwrap_or(trimmed),
-        PointValueKind::Plain => trimmed,
-    }
-    .trim();
+    // Unit-aware scaling (UIW337 finding): format_value emits kHz/ms for
+    // large/small magnitudes, so the suffix carries the scale — stripping
+    // without scaling corrupts the roundtrip ("+2.40 kHz" must parse to
+    // 2400 Hz, "500 ms" to 0.5 s). Exact inverse of format_value.
+    let (body, scale) = match kind {
+        PointValueKind::Percent => (trimmed.strip_suffix('%').unwrap_or(trimmed), 1.0),
+        PointValueKind::Hz => {
+            if let Some(b) = trimmed.strip_suffix("kHz") {
+                (b, 1000.0)
+            } else {
+                (trimmed.strip_suffix("Hz").unwrap_or(trimmed), 1.0)
+            }
+        }
+        PointValueKind::Db => (trimmed.strip_suffix("dB").unwrap_or(trimmed), 1.0),
+        PointValueKind::Seconds => {
+            if let Some(b) = trimmed.strip_suffix("ms") {
+                (b, 0.001)
+            } else {
+                (trimmed.strip_suffix('s').unwrap_or(trimmed), 1.0)
+            }
+        }
+        PointValueKind::Plain => (trimmed, 1.0),
+    };
+    let body = body.trim();
     // Malformed unit paste: any residual non-numeric junk refuses (fallback).
     let v: f32 = body.parse().ok()?;
+    let v = v * scale;
     if v.is_finite() { Some(v) } else { None }
 }
 

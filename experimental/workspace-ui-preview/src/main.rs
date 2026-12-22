@@ -70,6 +70,8 @@ pub struct Preview {
     pub transport_intents: Vec<String>,
     pub portabilities: Vec<workspace_ui::portability_collect::PortabilityModel>,
     pub portability_intents: Vec<String>,
+    pub precisions: Vec<workspace_ui::automation_precision::AutomationPrecisionModel>,
+    pub precision_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -454,6 +456,40 @@ impl Default for Preview {
             transform_intents: Vec::new(),
             transport_intents: Vec::new(),
             portability_intents: Vec::new(),
+            precision_intents: Vec::new(),
+            precisions: {
+                use workspace_ui::automation_precision::*;
+                use workspace_ui::automation_strip::PointValueKind as K;
+                vec![
+                    AutomationPrecisionModel {
+                        key: "apr".into(), param_id: "p-filter-cut".into(),
+                        label: "filter cutoff".into(), kind: K::Hz,
+                        current_value: Some(2400.0), pending_text: Some("+1.2 kHz".into()),
+                        min: 20.0, max: 20000.0, default_value: Some(8000.0),
+                        missing_target: None,
+                        shape: Some(SegmentShape::Curve { curve: -0.5 }),
+                        overlapping_selections: vec![(960, 2880), (1920, 3840)],
+                        recording: RecordingState::Unavailable { reason: "track is record-disabled".into() },
+                        frozen: None, stale_host: false, slow_drag: true,
+                        supports_reset: true, supports_recording: true,
+                        session: 6, revision: 1,
+                    },
+                    AutomationPrecisionModel {
+                        key: "apr-f".into(), param_id: "p-pan".into(),
+                        label: "pan".into(), kind: K::Plain,
+                        current_value: Some(-0.25), pending_text: None,
+                        min: -1.0, max: 1.0, default_value: None,
+                        missing_target: Some("parameter removed when insert was bypassed".into()),
+                        shape: Some(SegmentShape::Stepped),
+                        overlapping_selections: vec![],
+                        recording: RecordingState::Active,
+                        frozen: Some("track is frozen to audio".into()),
+                        stale_host: false, slow_drag: false,
+                        supports_reset: false, supports_recording: true,
+                        session: 6, revision: 1,
+                    },
+                ]
+            },
             portabilities: {
                 use workspace_ui::portability_collect::*;
                 vec![
@@ -1216,6 +1252,9 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     for m in s.portabilities.iter() {
         root = root.child(workspace_ui::portability_collect::view::<Preview>(s, _cx, t, m, 420.0));
+    }
+    for m in s.precisions.iter() {
+        root = root.child(workspace_ui::automation_precision::view::<Preview>(s, _cx, t, m, 420.0));
     }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
@@ -2324,6 +2363,36 @@ impl workspace_ui::portability_collect::PortabilityHost for Preview {
                 }
                 "dirtyconfirm" => { m.dirty_confirm_given = true; }
                 _ => {}
+            }
+            m.revision += 1;
+        }
+    }
+}
+
+impl workspace_ui::automation_precision::AutomationPrecisionHost for Preview {
+    fn automation_precision_intent(&mut self, action: workspace_ui::automation_precision::AutomationPrecisionAction) {
+        use workspace_ui::automation_precision::AutomationPrecisionAction as A;
+        let (tag, key, session, revision, text) = match &action {
+            A::SubmitText { key, session, revision, text, .. } => ("submit", key.clone(), *session, *revision, text.clone()),
+            A::Reset { key, session, revision, .. } => ("reset", key.clone(), *session, *revision, String::new()),
+        };
+        if let Some(m) = self.precisions.iter_mut().find(|m| m.key == key) {
+            if m.session != session || m.revision != revision {
+                self.precision_intents.push(format!("retired-stale:{key}"));
+                return;
+            }
+            self.precision_intents.push(format!("{tag}:{key}:{text}"));
+            if tag == "submit" {
+                // host parses signed/plain unit input, enforces exact bounds —
+                // refused writes never move the value.
+                if let Ok(v) = workspace_ui::automation_precision::parse_within_bounds(m.kind, &text, m.min, m.max) {
+                    m.current_value = Some(v);
+                    m.pending_text = None;
+                } else {
+                    self.precision_intents.push(format!("refused:{key}"));
+                }
+            } else if let Some(d) = m.default_value {
+                m.current_value = Some(d);
             }
             m.revision += 1;
         }
