@@ -1,0 +1,52 @@
+{
+  "inputs": [
+    "Automap MIDI 0",
+    "Automap Propellerhead Mixer 1",
+    "Automap Propellerhead 2"
+  ],
+  "outputs": [
+    "Microsoft GS Wavetable Synth 0",
+    "Automap MIDI 1",
+    "Automap Propellerhead Mixer 2",
+    "Automap Propellerhead 3"
+  ],
+  "trials": [
+    {
+      "out": "Microsoft GS Wavetable Synth 0",
+      "sent": [
+        144,
+        60,
+        100
+      ],
+      "received_on": []
+    },
+    {
+      "out": "Automap MIDI 1",
+      "sent": [
+        144,
+        60,
+        100
+      ],
+      "received_on": []
+    },
+    {
+      "out": "Automap Propellerhead Mixer 2",
+      "sent": [
+        144,
+        60,
+        100
+      ],
+      "received_on": []
+    },
+    {
+      "out": "Automap Propellerhead 3",
+      "sent": [
+        144,
+        60,
+        100
+      ],
+      "received_on": []
+    }
+  ],
+  "loopback_detected": false
+}
