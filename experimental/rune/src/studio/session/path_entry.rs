@@ -4,7 +4,7 @@ use super::{
     Palette, Path, PathBuf, Studio, Transition, Tx, chosen_project_path, open_chosen, publish_as,
 };
 use rizz_core::ProjectId;
-use rune::{El, Key, KeyEvent, TextEdit, TextStyle, el, text_input};
+use rune::{El, FileDialogOptions, Key, KeyEvent, TextEdit, TextStyle, el, text_input};
 
 #[derive(Default)]
 pub(crate) struct PathState {
@@ -52,11 +52,15 @@ impl Ticket {
     }
 
     pub(super) fn current(&self, s: &mut Studio, save: bool) -> bool {
+        self.current_for(s, &Action::project_file(save))
+    }
+
+    fn current_for(&self, s: &mut Studio, action: &Action) -> bool {
         if self.revision != s.song.ctl.document_revision() || self.source != s.song.ctl.source() {
-            s.notice = if save {
-                "Project changed while choosing a destination · retry Save"
-            } else {
-                "Project changed while choosing a file · retry Open"
+            s.notice = match action {
+                Action::Open(_) => "Project changed while choosing a file · retry Open",
+                Action::Save => "Project changed while choosing a destination · retry Save",
+                Action::Collect => "Project changed while choosing a folder · retry Collect",
             }
             .into();
             return false;
@@ -68,6 +72,13 @@ impl Ticket {
 pub(super) enum Action {
     Open(Option<PathBuf>),
     Save,
+    Collect,
+}
+
+impl Action {
+    fn project_file(save: bool) -> Self {
+        if save { Self::Save } else { Self::Open(None) }
+    }
 }
 
 struct Draft {
@@ -80,11 +91,12 @@ struct Draft {
 const FIELD: &str = "project-path";
 
 pub(super) fn fallback(s: &mut Studio, tx: &mut Tx, ticket: Ticket, action: Action, error: String) {
-    if !ticket.current(s, matches!(action, Action::Save)) {
+    if !ticket.current_for(s, &action) {
         return;
     }
     let suggested = match &action {
         Action::Open(missing) => missing.clone(),
+        Action::Collect => ticket.source.parent().map(Path::to_owned),
         Action::Save => ticket.source.parent().map(|dir| {
             // Don't propagate a reserved recovery/backup name to the new
             // project: it would never acquire an in-place Save target.
@@ -122,19 +134,44 @@ pub(super) fn fallback(s: &mut Studio, tx: &mut Tx, ticket: Ticket, action: Acti
     tx.instant();
 }
 
-fn begin_manual(s: &mut Studio, tx: &mut Tx, save: bool, continuing: bool) {
+fn begin_manual(s: &mut Studio, tx: &mut Tx, action: Action, continuing: bool) {
     if s.project_path.active() || s.prompt.is_some() != continuing {
         return;
     }
     crate::link::before_chooser(s);
     let ticket = Ticket::begin(s);
     s.project_path.invalidate();
-    let action = if save {
-        Action::Save
-    } else {
-        Action::Open(None)
-    };
     fallback(s, tx, ticket, action, String::new());
+}
+
+impl Studio {
+    /// Share the Open/Save chooser slot: any newer project request retires
+    /// a delayed folder reply, even if the same document is still mounted.
+    pub(crate) fn choose_collect_folder(
+        &mut self,
+        tx: &mut Tx,
+        options: Option<FileDialogOptions>,
+    ) {
+        let Some(options) = options else {
+            begin_manual(self, tx, Action::Collect, false);
+            return;
+        };
+        if self.prompt.is_some() || self.project_path.active() {
+            return;
+        }
+        crate::link::before_chooser(self);
+        let ticket = Ticket::begin(self);
+        tx.open_folder(options, move |s: &mut Studio, answer, tx| match answer {
+            _ if !ticket.accept(s) => {}
+            Ok(Some(parent)) => {
+                if ticket.current_for(s, &Action::Collect) {
+                    crate::collect::collect_into(s, &parent);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => fallback(s, tx, ticket, Action::Collect, e.to_string()),
+        });
+    }
 }
 
 fn cancel(s: &mut Studio, tx: &mut Tx, id: ProjectId) {
@@ -152,16 +189,25 @@ fn cancel(s: &mut Studio, tx: &mut Tx, id: ProjectId) {
     }
 }
 
-fn checked_path(text: &str, save: bool) -> Result<PathBuf, &'static str> {
+fn checked_path(text: &str, action: &Action) -> Result<PathBuf, &'static str> {
     let path = PathBuf::from(text);
     if !path.is_absolute() || text.contains(['\0', '\n', '\r']) {
         return Err("Enter a full local path, including the drive or leading /.");
     }
-    if !save {
-        if !path.is_file() {
-            return Err("File not found or inaccessible. Check the full path.");
+    match action {
+        Action::Collect => {
+            if !path.is_dir() {
+                return Err("Enter an existing parent folder for the collected copy.");
+            }
+            return Ok(path);
         }
-        return Ok(path);
+        Action::Open(_) => {
+            if !path.is_file() {
+                return Err("File not found or inaccessible. Check the full path.");
+            }
+            return Ok(path);
+        }
+        Action::Save => {}
     }
     if path.is_dir() {
         return Err("Enter a new filename inside the folder.");
@@ -185,14 +231,18 @@ fn submit(s: &mut Studio, tx: &mut Tx, id: ProjectId) {
     if ticket.session != s.session_id || ticket.pending != s.prompt {
         return;
     }
-    let save = matches!(draft.action, Action::Save);
-    if !ticket.current(s, save) {
+    if !ticket.current_for(s, &draft.action) {
         return;
     }
-    match checked_path(&draft.edit.text, save) {
+    match checked_path(&draft.edit.text, &draft.action) {
         Err(reason) => draft.message = reason.into(),
         Ok(path) => {
             match &draft.action {
+                Action::Collect => {
+                    if crate::collect::collect_into(s, &path) {
+                        return;
+                    }
+                }
                 Action::Save => {
                     if publish_as(s, tx, &path, ticket.pending.is_some()) {
                         return;
@@ -222,12 +272,14 @@ pub(crate) fn path_button(p: &Palette, save: bool) -> El {
     };
     p.control(key, label, 106., false, |_| {})
         .size(106. * p.scale, 22. * p.scale)
-        .on_press(move |s: &mut Studio, tx: &mut Tx| begin_manual(s, tx, save, false))
+        .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            begin_manual(s, tx, Action::project_file(save), false);
+        })
 }
 
 pub(super) fn continue_button(p: &Palette) -> El {
     p.control("save-path-continue", "Save as path…", 116., false, |_| {})
-        .on_press(|s: &mut Studio, tx: &mut Tx| begin_manual(s, tx, true, true))
+        .on_press(|s: &mut Studio, tx: &mut Tx| begin_manual(s, tx, Action::Save, true))
 }
 
 /// Mount last on both Welcome and Studio. Only one modal owns focus at a
@@ -246,6 +298,11 @@ pub(crate) fn project_overlay(s: &Studio, p: &Palette, w: f32, h: f32, tree: El)
     let id = draft.ticket.id;
     let u = p.scale;
     let (title, hint, action) = match &draft.action {
+        Action::Collect => (
+            "Collect project and media",
+            "Full path to an existing parent folder. A new subfolder will hold the copy, including unsaved edits.",
+            "Collect",
+        ),
         Action::Open(missing) => (
             if missing.is_some() {
                 "Locate project"

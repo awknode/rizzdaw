@@ -1,0 +1,216 @@
+// Included in plugins::tests::interop to share Dir and the real poll/settle loop.
+// Opt in only for a trusted, independently installed native effect: scan_one
+// and activation execute the module in this test process. No system cache,
+// native editor, installation changes, or binary copies are required.
+//
+// RIZZ_TEST_VST3_EFFECT: absolute native module file, not the bundle directory.
+// RIZZ_TEST_VST3_CLASS_ID: exact vst3:<hex> ID if multiple effects are present.
+// RIZZ_TEST_VST3_PARAM_ID: decimal VST3 ParamID (never an enumeration index).
+// RIZZ_TEST_VST3_VALUES: two safe, distinct, non-default normalized positions
+// separated by a comma. Choose a continuous, persistent knob, not a switch,
+// program, meter or tempo-dependent control. The generic API cannot identify
+// every multistep VST3 parameter. Quantization outside EPS fails the probe.
+use super::*;
+use std::env;
+
+const EPS: f64 = 1e-5;
+
+fn positions(text: &str) -> Result<[f64; 2]> {
+    let (a, b) = text
+        .split_once(',')
+        .context("Expected two normalized values: A,B")?;
+    let values = [a.trim().parse::<f64>()?, b.trim().parse::<f64>()?];
+    ensure!(
+        values.iter().all(|v| (0.0..=1.0).contains(v)) && (values[0] - values[1]).abs() > 2. * EPS,
+        "Choose two distinct finite positions in [0,1]"
+    );
+    Ok(values)
+}
+
+fn scan_effect() -> Result<(ScanCache, String)> {
+    let module =
+        PathBuf::from(env::var_os("RIZZ_TEST_VST3_EFFECT").context("RIZZ_TEST_VST3_EFFECT")?);
+    ensure!(
+        module.is_absolute() && rizz_plugin::is_vst3_binary(&module),
+        "Expected the absolute path of a native VST3 module file"
+    );
+    let class = env::var_os("RIZZ_TEST_VST3_CLASS_ID")
+        .map(|s| s.into_string().ok().context("Invalid VST3 class ID"))
+        .transpose()?;
+    let key = FileKey::from_file(&module)?;
+    let plugins = rizz_plugin_clap::scan_one(&module)?;
+    ensure!(
+        key == FileKey::from_file(&module)?,
+        "Module changed during scan"
+    );
+    let mut effects = plugins.iter().filter(|d| {
+        d.id.starts_with("vst3:")
+            && d.is_effect
+            && !d.is_instrument
+            && d.is_supported()
+            && class.as_ref().is_none_or(|id| id == &d.id)
+    });
+    let effect = effects
+        .next()
+        .context("No matching supported VST3 effect")?;
+    ensure!(
+        effects.next().is_none(),
+        "Ambiguous effect: set RIZZ_TEST_VST3_CLASS_ID"
+    );
+    eprintln!("VST3 effect: {} ({})", effect.name, effect.id);
+    let id = effect.id.clone();
+    let mut cache = ScanCache::new();
+    cache.upsert(CacheEntry {
+        key,
+        status: EntryStatus::Ok { plugins },
+    });
+    Ok((cache, id))
+}
+
+// VST3 uses the legacy external-slot carrier. Resolve by device identity,
+// including after the first insert is removed and the second changes index.
+fn binding(doc: &Document, id: DeviceId, plugin: &str) -> Result<(Id, Blob)> {
+    let slot = slots(doc)
+        .find(|slot| slot.id() == id)
+        .context("Missing effect slot")?;
+    let DeviceKind::Clap {
+        instance,
+        plugin_id,
+        state: Some(blob),
+        ..
+    } = slot.kind()
+    else {
+        anyhow::bail!("Missing captured state for {id}")
+    };
+    ensure!(
+        slot.enabled() && plugin_id == plugin && !blob.as_bytes().is_empty(),
+        "Expected an enabled, stateful instance of {plugin}"
+    );
+    Ok((*instance, blob.clone()))
+}
+
+fn read(ctl: &Controller, instance: Id, param: u32) -> Result<f64> {
+    let p = ctl
+        .effect_params(instance)?
+        .into_iter()
+        .find(|p| p.info.id == param)
+        .with_context(|| format!("Missing parameter {param} on {instance}"))?;
+    ensure!(
+        p.is_editable() && !p.info.is_hidden && !p.info.is_stepped,
+        "Parameter {param} ({}) must be visible, writable and continuous",
+        p.info.name
+    );
+    let value = p
+        .normalized
+        .filter(|v| (0.0..=1.0).contains(v))
+        .context("No finite normalized parameter readback")?;
+    eprintln!("{instance} · {param} ({}) = {value:.8}", p.info.name);
+    Ok(value)
+}
+
+fn expect(ctl: &Controller, instance: Id, param: u32, expected: f64) -> Result<()> {
+    let actual = read(ctl, instance, param)?;
+    ensure!(
+        (actual - expected).abs() <= EPS,
+        "Instance {instance}, parameter {param}: expected {expected}, read {actual}"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a trusted installed VST3 effect, explicit parameter ID and two safe values"]
+fn installed_vst3_two_instances_restore_independently() -> Result<()> {
+    let param = env::var("RIZZ_TEST_VST3_PARAM_ID")
+        .context("RIZZ_TEST_VST3_PARAM_ID")?
+        .parse::<u32>()
+        .context("Expected a decimal VST3 ParamID")?;
+    ensure!(param != u32::MAX, "Reserved VST3 parameter ID");
+    let [a, b] = positions(&env::var("RIZZ_TEST_VST3_VALUES").context("RIZZ_TEST_VST3_VALUES")?)?;
+    let (cache, plugin) = scan_effect()?;
+    let path = env::temp_dir().join(format!("rune-interop-{}", Id::new()));
+    fs::create_dir(&path)?;
+    let root = Dir(path);
+    let source = Controller::create(&root.0.join("Interop.rizz"))?;
+    let mut ctl = Controller::open(&source, true)?;
+    let track = ctl.project().tracks()[0].id();
+    let target = DeviceTarget::Track(track);
+    ctl.import_audio(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow/break.wav"),
+        track,
+        0,
+    )?;
+    ctl.adopt_scan(cache.clone());
+    let left = ctl.add_effect(target, &plugin)?;
+    let right = ctl.add_effect(target, &plugin)?;
+    settle(&mut ctl)?;
+    let (first, initial_a) = binding(ctl.project(), left, &plugin)?;
+    let (second, initial_b) = binding(ctl.project(), right, &plugin)?;
+    assert_ne!(left, right);
+    assert_ne!(first, second);
+    assert!(ctl.plugin_live(first) && ctl.plugin_live(second));
+    let old_a = read(&ctl, first, param)?;
+    let old_b = read(&ctl, second, param)?;
+    ensure!(
+        [old_a, old_b]
+            .iter()
+            .all(|v| (a - v).abs() > 2. * EPS && (b - v).abs() > 2. * EPS),
+        "Choose positions different from each instance's initial value"
+    );
+
+    ctl.change_effect(target, left, Some(false))?;
+    assert!(ctl.set_effect_param(target, left, param, a).is_err());
+    ctl.change_effect(target, left, Some(true))?;
+    settle(&mut ctl)?;
+    expect(&ctl, first, param, old_a)?;
+    expect(&ctl, second, param, old_b)?;
+
+    // Keep the null driver processing until queued edits have reached the
+    // processor and the controller's debounced state capture has completed.
+    ctl.play()?;
+    ctl.set_effect_param(target, left, param, a)?;
+    settle(&mut ctl)?;
+    expect(&ctl, first, param, a)?;
+    expect(&ctl, second, param, old_b)?;
+    ctl.set_effect_param(target, right, param, b)?;
+    settle(&mut ctl)?;
+    expect(&ctl, first, param, a)?;
+    expect(&ctl, second, param, b)?;
+    ctl.stop()?;
+    settle(&mut ctl)?;
+    let saved = ctl.save_copy()?;
+    drop(ctl);
+
+    // Empty session scan simulates unavailability without moving the installed
+    // module. A denied activation must leave both saved slots untouched.
+    let mut ctl = Controller::open_preserving(&saved, true)?;
+    let offline = ctl.project().clone();
+    assert_eq!(ctl.offline_inserts(), 2);
+    let (saved_a, blob_a) = binding(&offline, left, &plugin)?;
+    let (saved_b, blob_b) = binding(&offline, right, &plugin)?;
+    assert_eq!((saved_a, saved_b), (first, second));
+    // State may include changing runtime data. Changed bytes alone are not
+    // evidence of recall; verify the actual parameter on fresh instances below.
+    assert_ne!(blob_a, initial_a);
+    assert_ne!(blob_b, initial_b);
+    assert!(ctl.activate_effect(left).is_err());
+    assert!(ctl.set_effect_param(target, left, param, a).is_err());
+    assert!(Arc::ptr_eq(&offline, ctl.project()));
+    ctl.adopt_scan(cache);
+    assert_eq!(ctl.offline_inserts(), 2);
+    ctl.activate_effect(right)?;
+    assert_eq!(ctl.offline_inserts(), 1);
+    assert!(!ctl.plugin_live(first) && ctl.plugin_live(second));
+    expect(&ctl, second, param, b)?;
+    ctl.activate_effect(left)?;
+    settle(&mut ctl)?;
+    expect(&ctl, first, param, a)?;
+    expect(&ctl, second, param, b)?;
+
+    ctl.change_effect(target, left, None)?;
+    settle(&mut ctl)?;
+    assert!(!ctl.plugin_live(first) && ctl.plugin_live(second));
+    assert!(!slots(ctl.project()).any(|slot| slot.id() == left));
+    assert_eq!(binding(ctl.project(), right, &plugin)?.0, second);
+    assert!(ctl.set_effect_param(target, left, param, a).is_err());
+    expect(&ctl, second, param, b)
+}

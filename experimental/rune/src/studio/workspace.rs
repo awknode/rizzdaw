@@ -1,5 +1,8 @@
 //! Studio adapter for the first Compose surface. No project state, drafts,
 //! audio readers or services live here. Model and chrome share stable IDs.
+#[cfg(test)]
+#[path = "workspace/capture_audio_tests.rs"]
+mod capture_audio_tests;
 #[path = "workspace/compose.rs"]
 mod compose;
 #[cfg(test)]
@@ -499,28 +502,70 @@ pub fn capture_oscillator(s: &mut Studio) {
     forge::oscillator::prepare_capture(s);
 }
 
-pub fn capture_audio(s: &mut Studio) {
-    capture(s);
-    let choice = s
-        .song
-        .doc()
-        .tracks()
-        .iter()
-        .enumerate()
-        .find_map(|(ti, track)| {
-            track
-                .clips()
-                .iter()
-                .position(|clip| {
-                    !rizz_engine::freeze::has_pattern(clip)
-                        && s.song.events(clip).is_empty()
-                        && s.song.peaks.contains_key(&clip.media())
+// Match the Audio inspector's native clock, not the sampler's trim limits.
+// A pattern or even an empty rack can have resident WAV data and peaks.
+fn capture_audio_target(song: &crate::Score) -> Option<(usize, usize)> {
+    use rizz_core::{ConstantTempoMap, TimeMap};
+    let doc = song.doc();
+    for (ti, track) in doc.tracks().iter().enumerate() {
+        for (ci, clip) in track.clips().iter().enumerate() {
+            if !song.events(clip).is_empty()
+                || rizz_engine::freeze::has_pattern(clip)
+                || clip.passthrough().as_json().is_some_and(|json| {
+                    serde_json::from_str::<serde_json::Value>(json)
+                        .is_ok_and(|fields| fields.get("org.rizzdaw.rack").is_some())
                 })
-                .map(|ci| (ti, ci))
-        });
-    if let Some((track, clip)) = choice {
-        s.select_clip(track, clip);
+            {
+                continue;
+            }
+            let id = clip.media();
+            let (Some(media), Some(peaks), Some(pcm)) = (
+                doc.media().get(&id),
+                song.peaks.get(&id),
+                song.ctl.native_audio(id),
+            ) else {
+                continue;
+            };
+            if pcm.frames() as u64 == media.length_frames()
+                && pcm.sample_rate() == media.native_rate()
+                && (1..=2).contains(&pcm.num_channels())
+                && pcm.num_channels() == usize::from(peaks.channels())
+                && peaks.frames() == media.length_frames()
+                && usize::try_from(clip.source_offset().get()).is_ok_and(|n| n < pcm.frames())
+                && let Ok(map) = ConstantTempoMap::new(doc.tempo(), pcm.sample_rate())
+                && map.ticks_to_samples(clip.end()) > map.ticks_to_samples(clip.start())
+            {
+                return Some((ti, ci));
+            }
+        }
     }
+    None
+}
+
+/// For a capture fixture, import a WAV into Arrange and save, or use
+/// `rizzdaw-cli apply Song.rizz recipe.json Capture.rizz` with the action
+/// `{"op":"audio","name":"Audio","file":"Source.wav"}` (no rack).
+/// Open the resulting project explicitly. A neighboring WAV alone isn't a clip.
+pub fn capture_audio(s: &mut Studio) {
+    // The demo can be backing a welcome or failed-open relink screen.
+    if s.page == crate::Page::Relink || s.welcome.is_some() {
+        eprintln!("compose-audio: open the saved project explicitly and resolve missing media");
+        return;
+    }
+    let Some((track, clip)) = capture_audio_target(&s.song) else {
+        s.notice = "compose-audio: no usable audio clip. Import a WAV into Arrange and save, \
+                    or apply a CLI audio recipe."
+            .into();
+        eprintln!("{}", s.notice);
+        return;
+    };
+    s.select_clip(track, clip);
+    s.switch(crate::Page::Arrange);
+    s.layout.float_editor = false;
+    s.layout.bottom_tab = BottomTab::Editor;
+    s.layout.bottom_open = true;
+    s.layout.bottom_height_editor = 420.;
+    open(s);
     show(s, Panel::Audio, false);
 }
 

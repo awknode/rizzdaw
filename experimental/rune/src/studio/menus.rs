@@ -550,6 +550,7 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
             list.push(item("save-as", "Save as…", "Ctrl+Shift+S", true));
             list.push(item("save-copy", "Save a copy", "", true));
             list.push(item("collect-save", "Collect and save…", "", true));
+            list.push(item("collect-path", "Collect to folder path…", "", true));
             list.push(Sep);
             list.push(item("import", "Import audio…", "Ctrl+I", true));
             list.push(item("menu-import-midi", "Import MIDI file…", "", true));
@@ -771,6 +772,7 @@ fn execute(s: &mut Studio, tx: &mut Tx, key: &str) {
         "save-as" => session::save_dialog(s, tx, false),
         "save-copy" => s.save(),
         "collect-save" => super::collect::start(s, tx),
+        "collect-path" => super::collect::start_path(s, tx),
         "import" => session::import_dialog(s, tx),
         "menu-import-midi" => super::notes::import(s, tx),
         "export" => s.switch(Page::Output),

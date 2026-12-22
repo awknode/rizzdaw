@@ -1,25 +1,35 @@
 use super::Studio;
 use rune::{FileDialogOptions, Tx};
+use std::path::Path;
+
+#[cfg(test)]
+#[path = "collect/tests.rs"]
+mod tests;
 
 pub fn start(s: &mut Studio, tx: &mut Tx) {
-    super::link::before_chooser(s);
-    let session_id = s.session_id;
     let options = FileDialogOptions {
         title: "Collect project and media in a new subfolder".into(),
         directory: s.song.ctl.source().parent().map(Into::into),
         ..Default::default()
     };
-    tx.open_folder(options, move |s: &mut Studio, answer, _| {
-        if session_id != s.session_id || s.prompt.is_some() {
-            return;
+    s.choose_collect_folder(tx, Some(options));
+}
+
+/// Available even when the native picker never replies or reports Cancel.
+pub fn start_path(s: &mut Studio, tx: &mut Tx) {
+    s.choose_collect_folder(tx, None);
+}
+
+/// Both routes copy the live snapshot without saving or switching projects.
+pub(crate) fn collect_into(s: &mut Studio, parent: &Path) -> bool {
+    match s.song.ctl.collect_copy(parent) {
+        Ok(path) => {
+            s.notice = format!("Collected copy · {}", path.display());
+            true
         }
-        s.notice = match answer {
-            Ok(Some(parent)) => match s.song.ctl.collect_copy(&parent) {
-                Ok(path) => format!("Collected copy · {}", path.display()),
-                Err(e) => format!("Collect failed: {e:#}"),
-            },
-            Ok(None) => return,
-            Err(e) => format!("Collect: {e}"),
-        };
-    });
+        Err(e) => {
+            s.notice = format!("Collect failed: {e:#}");
+            false
+        }
+    }
 }

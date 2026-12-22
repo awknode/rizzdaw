@@ -819,6 +819,11 @@ impl DocumentController {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(any(windows, target_os = "linux"))]
+    mod interop {
+        include!("plugins/interop.rs");
+    }
+
     use super::*;
     use rizz_plugin::{CacheEntry, EntryStatus};
     use std::fs;

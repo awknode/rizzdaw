@@ -77,6 +77,11 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ("Save project", "Ctrl+S", Run(|s, tx| s.save_current(tx))),
     ("Collect project and media…", "", Run(super::collect::start)),
     (
+        "Collect to folder path…",
+        "",
+        Run(super::collect::start_path),
+    ),
+    (
         "Save as…",
         "Ctrl+Shift+S",
         Run(|s, tx| session::save_dialog(s, tx, false)),
