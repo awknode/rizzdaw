@@ -1,0 +1,328 @@
+{
+  "boundaries": [
+    "this is a canonical score-note voice allocation/reference trace, not a MIDI adapter inputownership proof; FW5 owns host MIDI lane semantics",
+    "gate traces expose voice manager causality and exact generations but are not audible loudness, envelope completion or tuning quality measurements",
+    "allocation counters count alloc/realloc/dealloc calls on this thread during render only; zero does not prove every host adapter is allocation-free",
+    "audio fingerprints are machine-local oracle evidence for this exact revision, not cross-platform bitstream promises because floating-point/FFT backend rounding may vary",
+    "the trace capacity is bounded; overflow keeps the first missed row and never allocates or logs inside the audio callback"
+  ],
+  "cases": [
+    {
+      "allocatorInstalled": true,
+      "audio": {
+        "allFinite": true,
+        "firstNonzeroInterleavedIndex": 0,
+        "fnv1a64Bits": "47813f923a7ec529",
+        "maxAbs": 0.03424472734332085
+      },
+      "firstMissed": null,
+      "frames": 320,
+      "patchJson": "{\"version\":1,\"set\":{\"polyphony\":2,\"env1.release\":0.5,\"osc1.level\":0.45}}",
+      "polyphony": 2,
+      "renderAllocationCalls": 0,
+      "sampleRate": 48000,
+      "trace": [
+        {
+          "frame": 0,
+          "generation": 1,
+          "key": 60,
+          "kind": "start",
+          "lane": 0,
+          "noteTick": 960,
+          "slot": 0,
+          "stolen": null,
+          "velocity": 0.787401556968689
+        },
+        {
+          "frame": 20,
+          "generation": 2,
+          "key": 64,
+          "kind": "start",
+          "lane": 1,
+          "noteTick": 960,
+          "slot": 1,
+          "stolen": null,
+          "velocity": 0.7086614370346069
+        },
+        {
+          "frame": 40,
+          "generation": 3,
+          "key": 67,
+          "kind": "start",
+          "lane": 2,
+          "noteTick": 960,
+          "slot": 1,
+          "stolen": {
+            "generation": 2,
+            "slot": 1
+          },
+          "velocity": 0.6299212574958801
+        },
+        {
+          "frame": 60,
+          "generation": 4,
+          "key": 72,
+          "kind": "start",
+          "lane": 3,
+          "noteTick": 960,
+          "slot": 1,
+          "stolen": {
+            "generation": 3,
+            "slot": 1
+          },
+          "velocity": 0.5511810779571533
+        },
+        {
+          "frame": 100,
+          "generation": 1,
+          "kind": "release",
+          "slot": 0
+        },
+        {
+          "frame": 160,
+          "generation": 4,
+          "kind": "release",
+          "slot": 1
+        }
+      ],
+      "traceCapacity": 32,
+      "traceCount": 6,
+      "traceOverflowed": false,
+      "traceRetained": 6,
+      "voiceCounts": {
+        "releases": 2,
+        "retargets": 0,
+        "starts": 4,
+        "steals": 2
+      }
+    },
+    {
+      "allocatorInstalled": true,
+      "audio": {
+        "allFinite": true,
+        "firstNonzeroInterleavedIndex": 0,
+        "fnv1a64Bits": "2059b96ccded7435",
+        "maxAbs": 0.053864337503910065
+      },
+      "firstMissed": null,
+      "frames": 320,
+      "patchJson": "{\"version\":1,\"set\":{\"polyphony\":3,\"env1.release\":0.5,\"osc1.level\":0.45}}",
+      "polyphony": 3,
+      "renderAllocationCalls": 0,
+      "sampleRate": 48000,
+      "trace": [
+        {
+          "frame": 0,
+          "generation": 1,
+          "key": 60,
+          "kind": "start",
+          "lane": 0,
+          "noteTick": 960,
+          "slot": 0,
+          "stolen": null,
+          "velocity": 0.787401556968689
+        },
+        {
+          "frame": 20,
+          "generation": 2,
+          "key": 64,
+          "kind": "start",
+          "lane": 1,
+          "noteTick": 960,
+          "slot": 1,
+          "stolen": null,
+          "velocity": 0.7086614370346069
+        },
+        {
+          "frame": 40,
+          "generation": 3,
+          "key": 67,
+          "kind": "start",
+          "lane": 2,
+          "noteTick": 960,
+          "slot": 2,
+          "stolen": null,
+          "velocity": 0.6299212574958801
+        },
+        {
+          "frame": 60,
+          "generation": 4,
+          "key": 72,
+          "kind": "start",
+          "lane": 3,
+          "noteTick": 960,
+          "slot": 2,
+          "stolen": {
+            "generation": 3,
+            "slot": 2
+          },
+          "velocity": 0.5511810779571533
+        },
+        {
+          "frame": 100,
+          "generation": 1,
+          "kind": "release",
+          "slot": 0
+        },
+        {
+          "frame": 120,
+          "generation": 2,
+          "kind": "release",
+          "slot": 1
+        },
+        {
+          "frame": 160,
+          "generation": 4,
+          "kind": "release",
+          "slot": 2
+        }
+      ],
+      "traceCapacity": 32,
+      "traceCount": 7,
+      "traceOverflowed": false,
+      "traceRetained": 7,
+      "voiceCounts": {
+        "releases": 3,
+        "retargets": 0,
+        "starts": 4,
+        "steals": 1
+      }
+    },
+    {
+      "allocatorInstalled": true,
+      "audio": {
+        "allFinite": true,
+        "firstNonzeroInterleavedIndex": 0,
+        "fnv1a64Bits": "279e8574b3f54fd1",
+        "maxAbs": 0.07148012518882751
+      },
+      "firstMissed": null,
+      "frames": 320,
+      "patchJson": "{\"version\":1,\"set\":{\"polyphony\":4,\"env1.release\":0.5,\"osc1.level\":0.45}}",
+      "polyphony": 4,
+      "renderAllocationCalls": 0,
+      "sampleRate": 48000,
+      "trace": [
+        {
+          "frame": 0,
+          "generation": 1,
+          "key": 60,
+          "kind": "start",
+          "lane": 0,
+          "noteTick": 960,
+          "slot": 0,
+          "stolen": null,
+          "velocity": 0.787401556968689
+        },
+        {
+          "frame": 20,
+          "generation": 2,
+          "key": 64,
+          "kind": "start",
+          "lane": 1,
+          "noteTick": 960,
+          "slot": 1,
+          "stolen": null,
+          "velocity": 0.7086614370346069
+        },
+        {
+          "frame": 40,
+          "generation": 3,
+          "key": 67,
+          "kind": "start",
+          "lane": 2,
+          "noteTick": 960,
+          "slot": 2,
+          "stolen": null,
+          "velocity": 0.6299212574958801
+        },
+        {
+          "frame": 60,
+          "generation": 4,
+          "key": 72,
+          "kind": "start",
+          "lane": 3,
+          "noteTick": 960,
+          "slot": 3,
+          "stolen": null,
+          "velocity": 0.5511810779571533
+        },
+        {
+          "frame": 100,
+          "generation": 1,
+          "kind": "release",
+          "slot": 0
+        },
+        {
+          "frame": 120,
+          "generation": 2,
+          "kind": "release",
+          "slot": 1
+        },
+        {
+          "frame": 140,
+          "generation": 3,
+          "kind": "release",
+          "slot": 2
+        },
+        {
+          "frame": 160,
+          "generation": 4,
+          "kind": "release",
+          "slot": 3
+        }
+      ],
+      "traceCapacity": 32,
+      "traceCount": 8,
+      "traceOverflowed": false,
+      "traceRetained": 8,
+      "voiceCounts": {
+        "releases": 4,
+        "retargets": 0,
+        "starts": 4,
+        "steals": 0
+      }
+    }
+  ],
+  "fixture": "fw22-mixed-polyphony-trace",
+  "measurementSetup": {
+    "allocatorRule": "render only is guarded; patch binding, table construction, node preparation, positions and output buffers are worker-side preparation outside the guarded callback",
+    "frames": 320,
+    "noteTick": 960,
+    "notes": [
+      {
+        "key": 60,
+        "lane": 0,
+        "off": 100,
+        "start": 0,
+        "velocity": 100
+      },
+      {
+        "key": 64,
+        "lane": 1,
+        "off": 120,
+        "start": 20,
+        "velocity": 90
+      },
+      {
+        "key": 67,
+        "lane": 2,
+        "off": 140,
+        "start": 40,
+        "velocity": 80
+      },
+      {
+        "key": 72,
+        "lane": 3,
+        "off": 160,
+        "start": 60,
+        "velocity": 70
+      }
+    ],
+    "sampleRate": 48000,
+    "tempoBpm": 120.0,
+    "traceRule": "Hooks::gate rows are stamped with the sample frame before that sample's control hook, matching the canonical node dispatch order"
+  },
+  "schema": 1,
+  "source": "canonical rizz-engine ForgeNode/CompiledNote render oracle with Hooks gate trace and rizz-engine alloc_guard counting allocator; dev-only extraction, no DSP/UI/host changes"
+}

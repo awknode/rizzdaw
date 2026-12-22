@@ -3108,3 +3108,122 @@ fn fw21_fixture_preserves_dynamic_cache_invalidation_measurements() {
     assert!(static_table["timing"]["medianNs"].as_u64().unwrap() <= 1000);
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 5);
 }
+
+#[test]
+fn fw22_fixture_preserves_mixed_polyphony_reference_trace() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw22-mixed-polyphony-trace.json"))
+            .expect("valid FW22 fixture");
+    fn case(fixture: &serde_json::Value, polyphony: u64) -> &serde_json::Value {
+        fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["polyphony"] == polyphony)
+            .unwrap()
+    }
+    fn close(value: &serde_json::Value, expected: f64, tolerance: f64) {
+        assert!(
+            (value.as_f64().unwrap() - expected).abs() <= tolerance,
+            "{value} != {expected}"
+        );
+    }
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["measurementSetup"]["sampleRate"], 48000);
+    assert_eq!(fixture["measurementSetup"]["frames"], 320);
+    let notes = fixture["measurementSetup"]["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 4);
+    assert_eq!(notes[0]["start"], 0);
+    assert_eq!(notes[0]["off"], 100);
+    assert_eq!(notes[0]["lane"], 0);
+    assert_eq!(notes[0]["key"], 60);
+    assert_eq!(notes[3]["start"], 60);
+    assert_eq!(notes[3]["off"], 160);
+    assert_eq!(notes[3]["lane"], 3);
+    assert_eq!(notes[3]["key"], 72);
+
+    let poly2 = case(&fixture, 2);
+    assert_eq!(poly2["allocatorInstalled"], true);
+    assert_eq!(poly2["renderAllocationCalls"], 0);
+    assert_eq!(poly2["traceCount"], 6);
+    assert_eq!(poly2["traceRetained"], 6);
+    assert_eq!(poly2["traceOverflowed"], false);
+    assert!(poly2["firstMissed"].is_null());
+    assert_eq!(poly2["voiceCounts"]["starts"], 4);
+    assert_eq!(poly2["voiceCounts"]["releases"], 2);
+    assert_eq!(poly2["voiceCounts"]["retargets"], 0);
+    assert_eq!(poly2["voiceCounts"]["steals"], 2);
+    let rows = poly2["trace"].as_array().unwrap();
+    assert_eq!(rows[0]["frame"], 0);
+    assert_eq!(rows[0]["kind"], "start");
+    assert_eq!(rows[0]["slot"], 0);
+    assert_eq!(rows[0]["generation"], 1);
+    assert_eq!(rows[0]["lane"], 0);
+    assert_eq!(rows[0]["key"], 60);
+    close(&rows[0]["velocity"], 100.0 / 127.0, 1e-7);
+    assert_eq!(rows[1]["frame"], 20);
+    assert_eq!(rows[1]["slot"], 1);
+    assert_eq!(rows[1]["generation"], 2);
+    assert_eq!(rows[2]["frame"], 40);
+    assert_eq!(rows[2]["slot"], 1);
+    assert_eq!(rows[2]["generation"], 3);
+    assert_eq!(rows[2]["stolen"]["slot"], 1);
+    assert_eq!(rows[2]["stolen"]["generation"], 2);
+    assert_eq!(rows[3]["frame"], 60);
+    assert_eq!(rows[3]["slot"], 1);
+    assert_eq!(rows[3]["generation"], 4);
+    assert_eq!(rows[3]["stolen"]["slot"], 1);
+    assert_eq!(rows[3]["stolen"]["generation"], 3);
+    assert_eq!(rows[4]["frame"], 100);
+    assert_eq!(rows[4]["kind"], "release");
+    assert_eq!(rows[4]["slot"], 0);
+    assert_eq!(rows[4]["generation"], 1);
+    assert_eq!(rows[5]["frame"], 160);
+    assert_eq!(rows[5]["slot"], 1);
+    assert_eq!(rows[5]["generation"], 4);
+    assert_eq!(poly2["audio"]["allFinite"], true);
+    assert_eq!(poly2["audio"]["firstNonzeroInterleavedIndex"], 0);
+    assert_eq!(poly2["audio"]["fnv1a64Bits"], "47813f923a7ec529");
+    close(&poly2["audio"]["maxAbs"], 0.03424472734332085, 1e-9);
+
+    let poly3 = case(&fixture, 3);
+    assert_eq!(poly3["renderAllocationCalls"], 0);
+    assert_eq!(poly3["traceCount"], 7);
+    assert_eq!(poly3["voiceCounts"]["starts"], 4);
+    assert_eq!(poly3["voiceCounts"]["releases"], 3);
+    assert_eq!(poly3["voiceCounts"]["steals"], 1);
+    let rows = poly3["trace"].as_array().unwrap();
+    assert_eq!(rows[2]["slot"], 2);
+    assert_eq!(rows[2]["generation"], 3);
+    assert!(rows[2]["stolen"].is_null());
+    assert_eq!(rows[3]["slot"], 2);
+    assert_eq!(rows[3]["generation"], 4);
+    assert_eq!(rows[3]["stolen"]["slot"], 2);
+    assert_eq!(rows[3]["stolen"]["generation"], 3);
+    assert_eq!(rows[4]["frame"], 100);
+    assert_eq!(rows[5]["frame"], 120);
+    assert_eq!(rows[6]["frame"], 160);
+    assert_eq!(poly3["audio"]["fnv1a64Bits"], "2059b96ccded7435");
+    close(&poly3["audio"]["maxAbs"], 0.053864337503910065, 1e-9);
+
+    let poly4 = case(&fixture, 4);
+    assert_eq!(poly4["renderAllocationCalls"], 0);
+    assert_eq!(poly4["traceCount"], 8);
+    assert_eq!(poly4["voiceCounts"]["starts"], 4);
+    assert_eq!(poly4["voiceCounts"]["releases"], 4);
+    assert_eq!(poly4["voiceCounts"]["steals"], 0);
+    let rows = poly4["trace"].as_array().unwrap();
+    for (index, slot) in [0u64, 1, 2, 3].into_iter().enumerate() {
+        assert_eq!(rows[index]["kind"], "start");
+        assert_eq!(rows[index]["slot"], slot);
+        assert_eq!(rows[index]["generation"], slot + 1);
+        assert!(rows[index]["stolen"].is_null());
+    }
+    assert_eq!(rows[4]["frame"], 100);
+    assert_eq!(rows[5]["frame"], 120);
+    assert_eq!(rows[6]["frame"], 140);
+    assert_eq!(rows[7]["frame"], 160);
+    assert_eq!(poly4["audio"]["fnv1a64Bits"], "279e8574b3f54fd1");
+    close(&poly4["audio"]["maxAbs"], 0.07148012518882751, 1e-9);
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 5);
+}
