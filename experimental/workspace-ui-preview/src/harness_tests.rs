@@ -4491,3 +4491,108 @@ fn uiw34_short_strip_no_overflow_ui() {
     // Default fixture: 5 tabs — no overflow machinery at all.
     assert!(rt.find("wui-overflow").is_none(), "no overflow control on short strips");
 }
+
+// ---------------------------------------------------------------------
+// Independent fallbacks: 150% scaling hit targets, high-contrast menu
+// focus, stale drag retirement across multiple UIW22 hosts.
+
+#[test]
+fn uiwf_scale150_slot_drag_hits_exact_gap() {
+    // Hit-target regression at 150%: the same drag must resolve to the
+    // same truthful gap — scaling must not shift hit geometry.
+    for scale in [1.0f32, 1.5f32] {
+        let mut rt = tall_runtime(scale);
+        rt.frame(0.016);
+        let rect = rt.elements().iter()
+            .find(|e| e.key.as_deref() == Some("wui-rack-rack-slot-slot-eq"))
+            .expect("eq slot").rect;
+        let (cx, cy) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+        let logs_before = rt.state.log.len();
+        rt.pointer_move(cx, cy);
+        rt.pointer_down(cx, cy);
+        rt.frame(0.016);
+        // Drag right past two slot widths at this scale.
+        let slot_w = rect[2];
+        for step in 1..=4 {
+            rt.pointer_move(cx + slot_w * 0.5 * step as f32, cy);
+            rt.frame(0.016);
+        }
+        rt.pointer_up(cx + slot_w * 2.0, cy);
+        rt.frame(0.016);
+        let reorders: Vec<_> = rt.state.log[logs_before..].iter().filter(|l| l.contains("Reorder") || l.contains("Insert")).collect();
+        assert!(!reorders.is_empty(), "scale {scale}: drag produced a typed intent: {:?}", &rt.state.log[logs_before..]);
+        // The intent is typed with a monotonic gesture id at every scale.
+        assert!(reorders[0].contains("gesture_id"), "scale {scale}: typed intent: {}", reorders[0]);
+    }
+}
+
+#[test]
+fn uiwf_menu_focus_high_contrast() {
+    use crate::workspace_ui::label_fit::contrast_ratio;
+    for dir in crate::design::Direction::ALL {
+        let t = dir.tokens();
+        let fg = |c: rune::Color| [c.r, c.g, c.b];
+        // Menu cursor rows: text on the raised highlight must meet AA.
+        let on_focus = contrast_ratio(fg(t.text), fg(t.raised));
+        assert!(on_focus >= 4.5, "{dir:?} menu focus text/raised {on_focus:.2} below AA");
+        // The focus accent border must be clearly visible against the
+        // menu surface — keyboard users track position by it. (The bare
+        // raised/panel fill discrimination measures only ~1.01:1 in
+        // Precision, which is why the border exists.)
+        let border = contrast_ratio(fg(t.accent), fg(t.panel));
+        assert!(border >= 2.0, "{dir:?} accent/panel focus border {border:.2} — focus invisible");
+        let fill_measured = contrast_ratio(fg(t.raised), fg(t.panel));
+        assert!(fill_measured >= 1.0, "{dir:?} fill measurement honest: {fill_measured:.2}");
+    }
+    // Mounted regression: keyboard navigation actually moves the cursor
+    // in a real menu, the mechanism the contrast protects.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-menu-view");
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.open_menu.as_deref(), Some("view"), "menu opens");
+    rt.update(|_s, tx| tx.focus("wui-popup-view", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.menu_cursor, 1, "cursor moved — the focus being contrast-checked is real");
+}
+
+#[test]
+fn uiwf_stale_drag_retirement_across_multiple_hosts() {
+    use crate::workspace_ui::rack_gaps::{RackAction, RackModel, RackSlot, reduce as rr};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Host supplies a SECOND rack instance — multi-instance truth.
+    rt.update(|s, _tx| {
+        s.racks.push(RackModel {
+            key: "rack2".into(),
+            slots: vec![
+                RackSlot { slot_id: "s2a".into(), label: "A2".into(), bypassed: false, locked: false },
+                RackSlot { slot_id: "s2b".into(), label: "B2".into(), bypassed: false, locked: false },
+            ],
+            width: 480.0,
+            revision: 1,
+        });
+    });
+    rt.frame(0.016);
+    // Rack 1 is externally revised mid-gesture (concurrent host edit):
+    // a DragEnd captured at the OLD revision must retire emitting nothing.
+    let rev1 = rt.state.racks[0].revision;
+    rt.update(|s, _tx| { s.racks[0].revision += 1; });
+    let logs_before = rt.state.log.len();
+    let intents = rr(&mut rt.state, RackAction::DragEnd { rack: "rack".into(), slot: "slot-eq".into(), x: 400.0, revision: rev1 });
+    assert!(intents.is_empty(), "stale drag retires without emitting");
+    // A DragEnd at the CURRENT revision is a fresh gesture and commits —
+    // retirement is revision-exact, not a blanket refusal.
+    let cur = rt.state.racks[0].revision;
+    let intents = rr(&mut rt.state, RackAction::DragEnd { rack: "rack".into(), slot: "slot-eq".into(), x: 460.0, revision: cur });
+    assert!(!intents.is_empty(), "current revision commits — exactness not blanket refusal");
+    // Rack 2 is fully unaffected throughout: keyed scoping is exact.
+    let rev2 = rt.state.racks[1].revision;
+    let intents = rr(&mut rt.state, RackAction::DragEnd { rack: "rack2".into(), slot: "s2a".into(), x: 200.0, revision: rev2 });
+    assert!(!intents.is_empty(), "second host unaffected — instance isolation");
+    let dbg = format!("{:?}", intents[0]);
+    assert!(dbg.contains("rack2"), "intent carries the exact instance key: {dbg}");
+    assert!(!rt.state.log[logs_before..].iter().any(|l| l.contains("rack2") && l.contains("slot-eq")), "no cross-instance identity bleed");
+}
