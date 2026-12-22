@@ -1,8 +1,8 @@
 //! Navigate the current Compose geometry without persisting pixel positions.
 use super::{Compose, Panel};
 use rizz_workspace_model::{
-    DropEdge, WindowId, WorkspaceCommand, plan_directional_focus,
-    plan_next_legal_keyboard_panel_move,
+    DockingRestrictions, DropEdge, RestrictedPanelDockingRequest, WindowId, WorkspaceCommand,
+    plan_directional_focus, plan_next_restricted_keyboard_panel_move,
 };
 
 impl Compose {
@@ -34,19 +34,34 @@ impl Compose {
         if self.previewing() {
             return false;
         }
-        let Some((bounds, mut solution)) = self.drop_surface(size) else {
+        let Some((bounds, solution)) = self.drop_surface(size) else {
             return false;
         };
-        let ids = self.drop_ids();
-        while let Ok(Some(step)) = plan_next_legal_keyboard_panel_move(
-            &self.model,
-            &self.catalog,
-            &solution,
-            self.selected.id(),
+        let request = RestrictedPanelDockingRequest {
+            panel: self.selected.id(),
             direction,
-            ids,
-            true,
-        ) {
+            ids: self.drop_ids(),
+            activate: true,
+        };
+        let mut restrictions = DockingRestrictions {
+            pinned_moving_panels: vec![Panel::Forge.id()],
+            allow_center: false,
+            ..Default::default()
+        };
+        // One edge per group in this direction. Each failed fit excludes
+        // one more group for this move only, keeping the solved geometry intact.
+        for _ in 0..solution.panels.len() {
+            let Some(step) = plan_next_restricted_keyboard_panel_move(
+                &self.model,
+                &self.catalog,
+                &solution,
+                request,
+                &restrictions,
+            )
+            .ok()
+            .and_then(|result| result.legal) else {
+                return false;
+            };
             let mut tx = self.model.begin_transaction();
             if self.can_dock(step.target)
                 && step.plan.execute(&mut tx, &self.catalog).is_ok()
@@ -54,11 +69,7 @@ impl Compose {
             {
                 return tx.commit(&mut self.model, &self.catalog).is_ok();
             }
-            // Transaction legality alone doesn't guarantee a fit. Remove
-            // rejected candidates only from the search, never from the tree.
-            solution.panels.retain(|p| {
-                p.group != step.target.group && !step.skipped.iter().any(|t| t.group == p.group)
-            });
+            restrictions.pinned_target_groups.push(step.target.group);
         }
         false
     }
@@ -130,6 +141,39 @@ mod tests {
         let layout = host.solution(1800., 600.).unwrap().0;
         assert_eq!(layout.panel_rect(Panel::Notes.id()).unwrap().rect, preview);
         assert_eq!(host.focus_direction(SIZE, Top), Some(Panel::Automation));
+    }
+
+    #[test]
+    fn all_right_splits_fail_minima_without_consuming_the_next_move() {
+        let mut host = Compose::default();
+        split_editor(&mut host, Panel::Automation, Right);
+        assert!(host.activate(Panel::Notes));
+        let before = host.model.clone();
+        let (bounds, _) = host.drop_surface(SIZE).unwrap();
+        // Both rightward targets admit a transaction, but the fourth column
+        // needs three 560 pt editors plus the 440 pt Forge.
+        for group in [host.group_of(Panel::Automation).unwrap(), SOUND] {
+            let tx = host
+                .stage_drop(DropTarget {
+                    window: WindowId::MAIN,
+                    group,
+                    kind: DropZoneKind::Edge(Right),
+                })
+                .unwrap();
+            assert!(matches!(
+                tx.staged_workspace().solve(&host.catalog, bounds),
+                Ok(rizz_workspace_model::SolveOutcome::InsufficientSpace(_))
+            ));
+        }
+        assert!(!host.move_direction(SIZE, Right));
+        assert_eq!(host.model, before);
+        assert_eq!(host.left(), Panel::Notes);
+        assert!(!host.previewing());
+
+        assert!(host.move_direction([2400., 600.], Right));
+        assert_eq!(host.model.revision(), before.revision() + 1);
+        assert_eq!(host.group_of(Panel::Forge), Some(SOUND));
+        assert!(host.mounted(Panel::Forge));
     }
 
     #[test]
