@@ -394,7 +394,7 @@ pub fn view<S: PatternHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model:
             col()
                 .key(format!("{key}-ctl-{label}"))
                 .role("spinbutton")
-                .label(format!("{} {label}", model.key))
+                .label(format!("{} {label} {current}", model.key))
                 .a11y_value(format!("{current}"))
                 .focusable(true)
                 .on_key_preview(move |s: &mut S, ev, _tx| {

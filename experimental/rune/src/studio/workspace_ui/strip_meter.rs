@@ -244,6 +244,15 @@ pub fn view<S: StripMeterHost + 'static>(
 
     // Overload reset intent — keyboard (R) and pointer, refused when disabled.
     if model.overload_latched.iter().any(|x| *x) {
+        // 255: name exactly which channels are latched — never a bare
+        // "reset" that could mean either side.
+        let channels = match (model.overload_latched[0], model.overload_latched[1]) {
+            (true, true) => "left and right",
+            (true, false) => "left",
+            (false, true) => "right",
+            (false, false) => unreachable!(),
+        };
+        let reset_label = format!("reset {} overload for {}", channels, model.label);
         let keyr = model.key.clone();
         let keyr2 = model.key.clone();
         root = root.child(
@@ -251,7 +260,7 @@ pub fn view<S: StripMeterHost + 'static>(
                 .key(format!("{key}-clip-reset"))
                 .role("button")
                 .focusable(true)
-                .label("reset overload indicators")
+                .label(reset_label)
                 .child(text("reset clip".to_owned()).font(CAPTION).color(t.danger))
                 .on_key(move |s: &mut S, ev, _tx| {
                     if enabled && (ev.key == Key::Enter || ev.key == Key::Text("r".into())) {
@@ -288,7 +297,7 @@ pub fn view<S: StripMeterHost + 'static>(
                     .key(format!("{key}-gain-down"))
                     .role("button")
                     .focusable(true)
-                    .label("gain down 0.1 dB")
+                    .label(format!("{} strip gain down 0.1 dB", model.label))
                     .child(text("-".to_owned()).font(CAPTION))
                     .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
                         if enabled {
@@ -301,7 +310,7 @@ pub fn view<S: StripMeterHost + 'static>(
                     .key(format!("{key}-gain-up"))
                     .role("button")
                     .focusable(true)
-                    .label("gain up 0.1 dB")
+                    .label(format!("{} strip gain up 0.1 dB", model.label))
                     .child(text("+".to_owned()).font(CAPTION))
                     .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
                         if enabled {
@@ -335,7 +344,7 @@ pub fn view<S: StripMeterHost + 'static>(
                     .key(format!("{key}-pan-center"))
                     .role("button")
                     .focusable(true)
-                    .label("center pan")
+                    .label(format!("center {} strip pan", model.label))
                     .child(text("center".to_owned()).font(CAPTION))
                     .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
                         if enabled {
@@ -603,12 +612,18 @@ pub fn narrow<S: NarrowStripHost + 'static>(
     if clipped_any && model.enabled {
         let keyr = model.key.clone();
         let keyr2 = model.key.clone();
+        let nchannels = match (model.clipped[0], model.clipped[1]) {
+            (true, true) => "left and right",
+            (true, false) => "left",
+            (false, true) => "right",
+            (false, false) => unreachable!(),
+        };
         root = root.child(
             row()
                 .key(format!("{key}-reset"))
                 .role("button")
                 .focusable(true)
-                .label("reset clip indicators")
+                .label(format!("reset {nchannels} clip for {}", model.label))
                 .child(text("rst".to_owned()).font(CAPTION).color(t.danger))
                 .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
                     s.narrow_strip_intent(NarrowStripAction::ResetClip { key: keyr.clone(), revision });

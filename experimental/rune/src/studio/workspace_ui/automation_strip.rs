@@ -126,12 +126,21 @@ pub fn view<S: AutomationStripHost + 'static>(
     let interactive = model.enabled && !model.read_only && !model.stale;
     let doc = model.doc_revision;
 
+    // 258: the lane's accessible identity carries the value truth —
+    // point vs interpolated vs manual — so assistive navigation never
+    // has to enter the lane to know what it's looking at.
+    let (value_text, value_kind) = match &model.playhead {
+        PlayheadValue::OnPoint { value, .. } => (format_value(model.kind, *value), "point"),
+        PlayheadValue::Interpolated { value } => (format_value(model.kind, *value), "interpolated"),
+        PlayheadValue::Manual { value } => (format_value(model.kind, *value), "manual"),
+        PlayheadValue::Empty => ("no points".to_owned(), "empty"),
+    };
     let mut root = col()
         .key(key.clone())
         .role("group")
         .w(width)
         .focusable(true)
-        .label(format!("{} automation", model.label));
+        .label(format!("{} lane — playhead on {value_kind} value {value_text}", model.label));
 
     // Identity + state line — stale/disabled/read-only explicit (UIW211).
     let state_bits: Vec<&str> = [
@@ -151,12 +160,6 @@ pub fn view<S: AutomationStripHost + 'static>(
     );
 
     // Playhead value — unambiguous point vs interpolated vs manual (UIW206).
-    let (value_text, value_kind) = match &model.playhead {
-        PlayheadValue::OnPoint { value, .. } => (format_value(model.kind, *value), "point"),
-        PlayheadValue::Interpolated { value } => (format_value(model.kind, *value), "interpolated"),
-        PlayheadValue::Manual { value } => (format_value(model.kind, *value), "manual"),
-        PlayheadValue::Empty => ("no points".to_owned(), "empty"),
-    };
     root = root.child(
         text(format!("{value_text} · {value_kind}"))
             .font(CAPTION)
