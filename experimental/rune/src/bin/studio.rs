@@ -1166,6 +1166,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     return true;
                 }
                 #[cfg(feature = "workspace-experimental")]
+                if automation::navigator_escape(s, tx) {
+                    return true;
+                }
+                #[cfg(feature = "workspace-experimental")]
                 if !tx.text_focused() && workspace::escape(s, tx) {
                     return true;
                 }
