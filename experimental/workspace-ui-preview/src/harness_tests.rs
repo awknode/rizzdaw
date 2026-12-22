@@ -3480,3 +3480,58 @@ fn uiw28_factory_custom_render_exactly() {
     assert!(labels.iter().any(|l| l == "Velvet Bow (factory) — active"), "factory+active exact");
     assert!(labels.iter().any(|l| l == "My Lead (custom)"), "custom kind exact");
 }
+
+// ---------------------------------------------------------------------
+// UIW29: automation list — capability honesty, exact ranges, typed reveal.
+use crate::workspace_ui::automation_list::{AutomationListAction, matches as al_matches, reduce as al_reduce};
+
+fn al_rev(rt: &Runtime<Preview>) -> u64 {
+    rt.state.automation_lists[0].revision
+}
+
+#[test]
+fn uiw29_search_across_track_device_parameter() {
+    let rt = tall_runtime(1.0);
+    let m = &rt.state.automation_lists[0];
+    assert_eq!(al_matches(m, "pad").len(), 2, "track match");
+    assert_eq!(al_matches(m, "forge").len(), 1, "device match");
+    assert_eq!(al_matches(m, "cutoff").len(), 1, "parameter match");
+    assert_eq!(al_matches(m, "").len(), 3, "empty all");
+}
+
+#[test]
+fn uiw29_capabilities_and_ranges_render_exactly() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "Pad · Forge · cutoff — write · sel 4.00–8.00"), "exact range+caps: {:?}", labels);
+    assert!(labels.iter().any(|l| l == "Pad · volume — write · bypassed"), "bypassed honest");
+    assert!(labels.iter().any(|l| l == "Master · tempo — read-only · empty"), "read-only+empty honest");
+}
+
+#[test]
+fn uiw29_reveal_typed_and_phantom_lanes_refuse() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = al_rev(&rt);
+    // Cursor to first lane, confirm: typed reveal exact id.
+    al_reduce(&mut rt.state, AutomationListAction::CursorKey { list: "al".into(), dir: 1, revision: rev });
+    let intents = al_reduce(&mut rt.state, AutomationListAction::Confirm { list: "al".into(), revision: rev });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("Reveal") && format!("{:?}", intents[0]).contains("\"l1\""));
+    // Lane 3: no data AND unreadable? — l3 is readable but empty: revealable (it exists musically? readable yes).
+    // Adjust: cursor to l3 — readable, so reveals. The refuse case needs no-data+unreadable.
+    rt.update(|s, _tx| {
+        s.automation_lists[0].lanes[2].readable = false;
+    });
+    let rev = al_rev(&rt);
+    for _ in 0..3 {
+        al_reduce(&mut rt.state, AutomationListAction::CursorKey { list: "al".into(), dir: 1, revision: rev });
+    }
+    assert_eq!(rt.state.automation_list_ui.cursor, Some(2));
+    let intents = al_reduce(&mut rt.state, AutomationListAction::Confirm { list: "al".into(), revision: rev });
+    assert!(intents.is_empty(), "lane with no data and no read capability is not a musical lane");
+    // Stale refused.
+    let intents = al_reduce(&mut rt.state, AutomationListAction::Confirm { list: "al".into(), revision: 99 });
+    assert!(intents.is_empty(), "stale refused");
+}

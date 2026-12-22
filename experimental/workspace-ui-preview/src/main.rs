@@ -36,6 +36,7 @@ use workspace_ui::transfer::{TransferHost, TransferIntent, TransferMode, Transfe
 use workspace_ui::mod_routes::{ModRoute, ModRoutesHost, ModRoutesIntent, ModRoutesModel, ModRoutesUi};
 use workspace_ui::surface_picker::{Destination, SurfaceEntry, SurfacePickerHost, SurfacePickerIntent, SurfacePickerModel, SurfacePickerUi, SurfaceStatus};
 use workspace_ui::preset_switcher::{PresetEntry, PresetIntent, PresetKind, PresetSwitcherHost, PresetSwitcherModel, PresetSwitcherUi};
+use workspace_ui::automation_list::{AutomationLane, AutomationListHost, AutomationListIntent, AutomationListModel, AutomationListUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -74,6 +75,8 @@ pub struct Preview {
     surface_pickers: Vec<SurfacePickerModel>,
     preset_switcher_ui: PresetSwitcherUi,
     preset_switchers: Vec<PresetSwitcherModel>,
+    automation_list_ui: AutomationListUi,
+    automation_lists: Vec<AutomationListModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -290,6 +293,16 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            automation_list_ui: AutomationListUi::default(),
+            automation_lists: vec![AutomationListModel {
+                key: "al".to_owned(),
+                lanes: vec![
+                    AutomationLane { lane_id: "l1".into(), track: "Pad".into(), device: Some("Forge".into()), parameter: "cutoff".into(), writable: true, readable: true, bypassable: true, bypassed: false, has_data: true, selected_range: Some((4.0, 8.0)) },
+                    AutomationLane { lane_id: "l2".into(), track: "Pad".into(), device: None, parameter: "volume".into(), writable: true, readable: true, bypassable: true, bypassed: true, has_data: true, selected_range: None },
+                    AutomationLane { lane_id: "l3".into(), track: "Master".into(), device: None, parameter: "tempo".into(), writable: false, readable: true, bypassable: false, bypassed: false, has_data: false, selected_range: None },
+                ],
+                revision: 1,
+            }],
             preset_switcher_ui: PresetSwitcherUi::default(),
             preset_switchers: vec![PresetSwitcherModel {
                 key: "ps".to_owned(),
@@ -587,6 +600,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::mod_routes::view::<Preview>(s, _cx, t, &s.mod_routes[0]));
     root = root.child(workspace_ui::surface_picker::view::<Preview>(s, _cx, t, &s.surface_pickers[0]));
     root = root.child(workspace_ui::preset_switcher::view::<Preview>(s, _cx, t, &s.preset_switchers[0]));
+    root = root.child(workspace_ui::automation_list::view::<Preview>(s, _cx, t, &s.automation_lists[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -1094,5 +1108,21 @@ impl PresetSwitcherHost for Preview {
     fn emit_preset_switcher(&mut self, intent: PresetIntent) {
         self.log.push(format!("{intent:?}"));
         self.preset_switchers[0].revision += 1;
+    }
+}
+
+impl AutomationListHost for Preview {
+    fn automation_list_ui(&self) -> &AutomationListUi {
+        &self.automation_list_ui
+    }
+    fn automation_list_ui_mut(&mut self) -> &mut AutomationListUi {
+        &mut self.automation_list_ui
+    }
+    fn automation_list_model(&self, key: &str) -> Option<&AutomationListModel> {
+        self.automation_lists.iter().find(|m| m.key == key)
+    }
+    fn emit_automation_list(&mut self, intent: AutomationListIntent) {
+        self.log.push(format!("{intent:?}"));
+        self.automation_lists[0].revision += 1;
     }
 }
