@@ -23,6 +23,21 @@ silently ignored. No plugin cache, opt-ins or private projects are supplied.
 
 ## External producers
 
+### Native reference (static)
+
+Build `cargo build --release --locked -p rizzdaw-cli --example seed_reference`.
+Copy the artifact to an isolated scratch folder alongside `seed_reference.py`,
+`seed_suite.py`, `seeded.py`, `seeded_graph.py`, `fixtures.py` and the remaining
+`tools/renderer_lab/*.py` support files. Use the **absolute** scratch path to
+`seed_reference.py` as `--left` and the Manifold `seed_producer` executable
+as `--right`. Run `--mode static --seed 42 --seed 11` first without reduction.
+The reference validates the generated document and PCM, loads the native
+Forge codec, runs one full graph with the exact block schedule, then delays
+source taps using the actual plan. Preserve `native.json` and `native.sha256`
+alongside each fixture's receipt. Only the wrapper is hashed by the suite.
+The reference refuses `live` with 77; its static pass cannot establish MIDI
+event delivery, graph swap continuity or installed transport state.
+
 Replace `studio` with `static` or `live` and both executable paths and revisions
 with the corresponding producer paths and revisions. Run each mode separately
 in a new output directory. A producer is invoked without a shell as:
