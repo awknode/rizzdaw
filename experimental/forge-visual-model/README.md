@@ -1708,3 +1708,16 @@ Playback-relevant `version`/`set`/`route` data and a two-note offline render are
 bit-identical before and after reopen. The only identified residue is
 representation metadata (`preset` display/origin label plus persistence/session
 wrapper identity), not additional timbre state.
+
+## FW91–92 continuous/stepped readouts and matrix depth edit
+
+`cargo run --locked --release --example fw91_92_readout_matrix_depth` uses the
+real factory preset `Twin Tunnels` to compare continuous pitch readouts
+(`osc1.detune` in cents, `glide.time` in ms/s) with discrete stepped/choice
+readouts (`osc1.unison`, `polyphony`, `mode`, glide trigger/type). It then edits
+`matrix.1.depth` to physical −35% through canonical `Draft::set_plain` and
+verifies exact normalized wire0.325, preserved base depth0.08 and effective route
+depth−0.35. Finding: continuous-vs-stepped distinction is correct, but canonical
+matrix depth text `-0.350` lacks signed-percent presentation (`-35.0%`), a
+musician-visible scale mismatch. Minimal claimed fix is presentation-only signed
+percent formatting for matrix depth, with no wire/DSP/automation-ID change.

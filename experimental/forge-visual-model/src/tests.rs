@@ -6782,3 +6782,44 @@ fn renamed_expressive_variation_keeps_playback_patch_and_session_state_exact() {
     assert_eq!(value["set"]["osc1.pos"], 0.18);
     assert_eq!(value["set"]["osc1.level"], 0.65);
 }
+
+#[test]
+fn twin_tunnels_matrix_depth_edit_is_exact_and_readout_mismatch_is_explicit() {
+    use rizz_vm::forge::{Draft, Preset, Target, control::ScalarControl};
+    let preset = rizz_dsp::forge::presets::find("Twin Tunnels").unwrap();
+    let factory = Preset::from_factory(preset).unwrap();
+    let target = Target {
+        track: rizz_core::TrackId::from_u128(9101),
+        slot: rizz_core::DeviceId::from_u128(9102),
+        revision: 1,
+    };
+    let mut draft = Draft::new(target, factory.patch).unwrap();
+    assert_eq!(
+        ScalarControl::bind(&draft, "osc1.detune")
+            .unwrap()
+            .readout(),
+        "8.00 cents"
+    );
+    assert_eq!(
+        ScalarControl::bind(&draft, "osc1.unison")
+            .unwrap()
+            .readout(),
+        "2"
+    );
+    assert_eq!(
+        ScalarControl::bind(&draft, "mode").unwrap().readout(),
+        "poly"
+    );
+    draft.set_plain("matrix.1.depth", -0.35).unwrap();
+    assert_eq!(draft.patch()["set"]["matrix.1.depth"], 0.325);
+    let route = draft.routes_to("filter1.cutoff")[0];
+    assert_eq!(route.base_depth, 0.08);
+    assert_eq!(route.depth, -0.35);
+    assert!(route.depth_overridden);
+    assert_eq!(
+        ScalarControl::bind(&draft, "matrix.1.depth")
+            .unwrap()
+            .readout(),
+        "-0.350"
+    );
+}
