@@ -10,6 +10,9 @@ use std::{
 };
 
 #[cfg(feature = "workspace-experimental")]
+#[path = "output/report.rs"]
+mod report;
+#[cfg(feature = "workspace-experimental")]
 #[path = "output/tasks.rs"]
 mod tasks;
 
@@ -49,6 +52,7 @@ struct RenderStamp {
     gain: f32,
     rate: u32,
     range: WavRange,
+    selection: (usize, usize),
     depth: WavDepth,
 }
 
@@ -57,6 +61,7 @@ impl RenderStamp {
         self.revision == s.song.ctl.document_revision()
             && self.rate == s.song.ctl.render_rate()
             && Some(self.range) == range(s)
+            && (!matches!(self.range, WavRange::Ticks(..)) || self.selection == (s.track, s.clip))
             && self.depth == s.output.depth
     }
 }
@@ -360,11 +365,12 @@ fn start(s: &mut Studio, path: &Path, range: WavRange, depth: WavDepth) {
     };
     match job {
         Ok(job) => {
-            s.output.stamp = (s.output.product != Product::Stems).then(|| RenderStamp {
+            s.output.stamp = Some(RenderStamp {
                 revision: ctl.document_revision(),
                 gain: ctl.project().master().volume_db().get(),
                 rate: ctl.render_rate(),
                 range,
+                selection: (s.track, s.clip),
                 depth,
             });
             begin_job(s, progress, job);
@@ -478,26 +484,30 @@ fn master_preview(s: &Studio) -> (String, String, bool) {
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
-    panel(s, p, w, h, None)
+    panel(s, p, w, h, None, None)
 }
 
 /// Called by the Studio page router when a real Rune context is available.
 #[cfg(feature = "workspace-experimental")]
 pub fn view_with_cx(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) -> El {
-    let list = tasks::view(s, cx, (w - 64. * p.scale).max(300. * p.scale));
-    panel(s, p, w, h, list)
+    let width = (w - 64. * p.scale).max(300. * p.scale);
+    let list = tasks::view(s, cx, width);
+    panel(s, p, w, h, list, report::view(s, cx, p, width))
 }
 
-fn panel(s: &Studio, p: &Palette, w: f32, h: f32, list: Option<El>) -> El {
+fn panel(
+    s: &Studio,
+    p: &Palette,
+    w: f32,
+    h: f32,
+    list: Option<El>,
+    report: Option<(El, f32)>,
+) -> El {
     let u = p.scale;
     let width = w.max(364. * u);
     let narrow = width < 660. * u;
     let extra = if narrow { 40. } else { 0. } + if list.is_some() { 28. } else { 0. };
     let bottom = (448. + extra) * u;
-    #[cfg(feature = "workspace-experimental")]
-    let report = tasks::stem_report(s, width - 64. * u);
-    #[cfg(not(feature = "workspace-experimental"))]
-    let report: Option<(El, f32)> = None;
     let height = h.max(bottom + report.as_ref().map_or(0., |(_, h)| *h));
     let mut body = contents(s, p, width, height, list, extra)
         .min_w(width)
@@ -672,7 +682,10 @@ fn contents(s: &Studio, p: &Palette, w: f32, h: f32, list: Option<El>, extra: f3
     }
     if !s.output.message.is_empty() {
         let rendered = s.output.message.starts_with("Rendered in ");
-        let message = if rendered && let Some(stamp) = &s.output.stamp {
+        let message = if rendered
+            && s.output.product != Product::Stems
+            && let Some(stamp) = &s.output.stamp
+        {
             let label = if stamp.matches(s) {
                 "Rendered master"
             } else {

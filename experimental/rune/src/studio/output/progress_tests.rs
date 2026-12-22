@@ -267,7 +267,7 @@ fn silent_stem_report_tracks_the_delivered_job_and_retires_on_master_export() ->
     let names = rt.state.output.progress.completed_silent_stems().unwrap();
     assert_eq!(names.len(), 4);
     let id = &rt.state.output.tasks.model.as_ref().unwrap().jobs[0].job_id;
-    let key = format!("wui-exi-stems-{id}-name-0");
+    let key = format!("wui-exr-{id}-0-stem-0");
     assert!(rt.find(&key).is_some());
     assert!(rt.state.output.message.contains(&names[0]));
     let last = rt.state.output.last.clone().unwrap();
@@ -290,6 +290,80 @@ fn silent_stem_report_tracks_the_delivered_job_and_retires_on_master_export() ->
     rt.frame(0.016);
     assert!(rt.state.output.progress.completed_silent_stems().is_none());
     assert!(rt.find(&key).is_none());
+    assert!(rt.find("export-report-master").is_some());
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "workspace-experimental")]
+fn published_delivery_navigates_only_while_the_render_snapshot_matches() -> anyhow::Result<()> {
+    use crate::workspace_ui::export_issues::{ExportReportAction, ExportReportHost};
+    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow.rizz.json");
+    let mut s = Studio::new(crate::Score::load(&source, true)?);
+    s.switch(Page::Output);
+    let doc = s.song.doc().clone();
+    for track in doc.tracks() {
+        s.song.ctl.set_mute(track.id(), true)?;
+    }
+    s.song.ctl.set_loop(Some((240, 480)), true)?;
+    let mut rt = Runtime::new(s, crate::view, (1600., 1080.), rune::Env::new(true, 1.));
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    rt.poll = Some(crate::poll);
+    rt.frame(0.);
+    rt.click("range-loop");
+    rt.click("deliver");
+    rt.resolve_file_dialog(Some(folder.path().to_owned()))
+        .unwrap();
+    rt.frame(0.016);
+    finish(&mut rt);
+    rt.frame(0.016);
+
+    let tasks = rt.state.output.tasks.model.as_ref().unwrap();
+    let report = format!("{}-0", tasks.jobs[0].job_id);
+    let before = rt.state.song.doc().clone();
+    let delayed = ExportReportAction::NavigateToTrack {
+        report: report.clone(),
+        stem: "2".into(),
+        track_index: 2,
+        job: tasks.revision,
+        revision: rt.state.song.ctl.document_revision(),
+    };
+    let text = |rt: &Runtime<Studio>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .and_then(|e| e.text.clone())
+            .unwrap()
+    };
+    assert!(text(&rt, "export-report-master").contains("Master silent"));
+    assert!(text(&rt, "export-report-missing").contains("RMS"));
+    assert!(
+        rt.find(&format!("wui-exr-{report}-master")).is_none(),
+        "no invented L/R peak"
+    );
+    let row = format!("wui-exr-{report}-stem-2");
+    let position = rt.state.position;
+    rt.click(&row);
+    assert!(rt.state.page == Page::Arrange);
+    assert_eq!((rt.state.track, rt.state.anchor), (2, 240));
+    assert_eq!(rt.state.position, position);
+    assert!(std::sync::Arc::ptr_eq(rt.state.song.doc(), &before));
+
+    // Undo restores the same document pointer but not the render revision.
+    rt.update(|s, tx| {
+        s.switch(Page::Output);
+        s.select_track(0);
+        s.song.ctl.set_master_volume(-6.).unwrap();
+        assert!(s.song.ctl.undo().unwrap());
+        tx.instant();
+    });
+    rt.frame(0.016);
+    assert!(std::sync::Arc::ptr_eq(rt.state.song.doc(), &before));
+    assert!(text(&rt, "export-report-status").starts_with("Stale report"));
+    rt.state.export_report_intent(delayed);
+    assert!(rt.state.page == Page::Output);
+    assert_eq!(rt.state.track, 0);
     Ok(())
 }
 
