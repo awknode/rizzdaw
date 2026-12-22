@@ -439,6 +439,80 @@ fn two_sample_rates_render_supported_notes() {
     }
 }
 
+fn render_schedule_with_preset(
+    preset: &str,
+    total_frames: usize,
+    absolute_events: &[(usize, InstrumentEvent)],
+    partition_pattern: &[usize],
+    max_frames: usize,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut instrument = instrument(48_000.0, max_frames, DEFAULT_MAX_VOICES);
+    apply_factory_preset(&mut instrument, preset).expect("preset applies");
+    let mut left = Vec::with_capacity(total_frames);
+    let mut right = Vec::with_capacity(total_frames);
+    let mut position = 0usize;
+    let mut partition_index = 0usize;
+    while position < total_frames {
+        let frames = partition_pattern[partition_index % partition_pattern.len()]
+            .min(total_frames - position);
+        partition_index += 1;
+        let events = absolute_events
+            .iter()
+            .filter(|(offset, _)| *offset >= position && *offset < position + frames)
+            .map(|(offset, event)| timed((*offset - position) as u32, *event))
+            .collect::<Vec<_>>();
+        let (block_l, block_r, _) = render(&mut instrument, &events, frames);
+        left.extend_from_slice(&block_l);
+        right.extend_from_slice(&block_r);
+        position += frames;
+    }
+    (left, right)
+}
+
+#[test]
+fn live_style_and_256_frame_print_bow_events_are_bit_identical() {
+    let live_partitions = [1, 7, 31, 128, 333, 512, 17, 250, 89, 641];
+    let print_partitions = [256];
+    let typing_velocity = 96.0 / 127.0;
+    let scenarios: [(usize, Vec<(usize, InstrumentEvent)>); 4] = [
+        (2048, vec![(37, bow_note_on(1, 60.0, typing_velocity))]),
+        (
+            4096,
+            vec![
+                (37, bow_note_on(1, 60.0, typing_velocity)),
+                (523, InstrumentEvent::PitchBend { semitones: 1.0 }),
+                (1543, InstrumentEvent::PitchBend { semitones: 0.0 }),
+                (2500, note_off(1)),
+            ],
+        ),
+        (
+            4096,
+            vec![
+                (37, InstrumentEvent::SustainPedal { down: true }),
+                (53, bow_note_on(1, 60.0, typing_velocity)),
+                (701, note_off(1)),
+                (1200, InstrumentEvent::SustainPedal { down: false }),
+            ],
+        ),
+        (
+            2048,
+            vec![
+                (37, bow_note_on(1, 60.0, typing_velocity)),
+                (101, bow_note_on(2, 64.0, typing_velocity)),
+                (997, InstrumentEvent::Panic),
+            ],
+        ),
+    ];
+    for preset in ["Glass Bow", "Velvet Bow"] {
+        for (total, events) in &scenarios {
+            let live = render_schedule_with_preset(preset, *total, events, &live_partitions, 641);
+            let print = render_schedule_with_preset(preset, *total, events, &print_partitions, 256);
+            assert_eq!(live.0, print.0, "{preset} left mismatch");
+            assert_eq!(live.1, print.1, "{preset} right mismatch");
+        }
+    }
+}
+
 #[test]
 fn irregular_and_fixed_partitions_are_bit_identical() {
     let absolute_events = vec![

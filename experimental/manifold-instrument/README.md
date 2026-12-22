@@ -80,6 +80,7 @@ cargo run --locked --release --example render_probe -- 16 2.0
 cargo run --locked --release --example render_probe -- 16 2.0 tail 48000
 cargo run --locked --release --example render_probe -- 4 2.0 bow 48000
 cargo run --locked --release --example bow_headroom_probe -- 'Glass Bow' 8 2.0 48000
+cargo run --locked --release --example bow_print_parity_probe
 ```
 
 `render_probe` arguments are `[voices] [seconds] [stress|tail|bow] [sample_rate]`;
@@ -94,6 +95,12 @@ use C4/D4/E4/F4/G4/A4/B4/C5, all reachable typing-key pitches. It reports
 sustained peak/RMS, counts of samples whose absolute value exceeds ±1 before
 release, exact repeat equality and post-release silence. The probe applies the
 preset directly and makes no hidden gain change.
+
+`bow_print_parity_probe` compares the same absolute-sample bow attack, bend,
+sustain-pedal and panic schedules through an irregular live-style partition
+pattern (`1,7,31,128,333,512,17,250,89,641`) against fixed 256-frame print
+blocks for both bow presets. It reports exact mismatch counts, maximum absolute
+differences, peaks and print-output BLAKE3 values.
 
 ## Limitations
 
