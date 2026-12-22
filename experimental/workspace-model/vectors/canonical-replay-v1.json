@@ -1,0 +1,301 @@
+{
+  "format": "rizz-workspace-canonical-replay",
+  "version": 1,
+  "scenario": "Studio cold-start canonical replay: pinned Forge, realistic 13-tab lower pane, and one separate floating group joining Mixer+Devices",
+  "panels": [
+    {
+      "id": 1,
+      "name": "Forge",
+      "kind": "forge",
+      "min_width": 80.0,
+      "min_height": 40.0
+    },
+    {
+      "id": 2,
+      "name": "Arrange",
+      "kind": "arrange",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 3,
+      "name": "Clips",
+      "kind": "clips",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 4,
+      "name": "Notes",
+      "kind": "notes",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 5,
+      "name": "Automation",
+      "kind": "automation",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 6,
+      "name": "Routing",
+      "kind": "routing",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 7,
+      "name": "Browser",
+      "kind": "browser",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 8,
+      "name": "Properties",
+      "kind": "properties",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 9,
+      "name": "Meters",
+      "kind": "meters",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 10,
+      "name": "Markers",
+      "kind": "markers",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 11,
+      "name": "Tempo",
+      "kind": "tempo",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 12,
+      "name": "Inspector",
+      "kind": "inspector",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 13,
+      "name": "Media",
+      "kind": "media",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 14,
+      "name": "Plugins",
+      "kind": "plugins",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 15,
+      "name": "Mixer",
+      "kind": "mixer",
+      "min_width": 40.0,
+      "min_height": 30.0
+    },
+    {
+      "id": 16,
+      "name": "Devices",
+      "kind": "devices",
+      "min_width": 40.0,
+      "min_height": 30.0
+    }
+  ],
+  "initial": {
+    "main_rect": {
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1200.0,
+      "height": 800.0
+    },
+    "upper_group": 1,
+    "lower_group": 2,
+    "root_split_group": 100,
+    "root_ratio_bp": 5000,
+    "forge_panel": 1,
+    "lower_members": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+    ],
+    "lower_active": 2,
+    "floating": {
+      "window": 7,
+      "group": 701,
+      "members": [
+        15,
+        16
+      ],
+      "active": 15,
+      "rect": {
+        "x": 900.0,
+        "y": 80.0,
+        "width": 360.0,
+        "height": 260.0
+      }
+    }
+  },
+  "restrictions": {
+    "pinned_moving_panels": [
+      1
+    ],
+    "pinned_target_owner_panels": [
+      1
+    ],
+    "allowed_edges": [
+      "left",
+      "right",
+      "top",
+      "bottom"
+    ],
+    "allow_center": true
+  },
+  "replay": {
+    "window_order": [
+      0,
+      7
+    ],
+    "focus": {
+      "api": "plan_directional_focus",
+      "source_panel": 1,
+      "direction": "bottom",
+      "expected_target_panel": 2,
+      "expected_revision": 1
+    },
+    "move": {
+      "api": "plan_next_restricted_keyboard_panel_move + plan_panel_move_to_drop",
+      "panel": 8,
+      "direction": "top",
+      "new_split_group": 901,
+      "new_tab_group": 902,
+      "activate": false,
+      "expected_refusal": {
+        "group": 1,
+        "reason": "pinned-target-owner"
+      },
+      "expected_target": {
+        "window": 7,
+        "group": 701,
+        "edge": "top"
+      },
+      "expected_revision": 2
+    },
+    "provider": {
+      "api": "close_panel + restore_provider_additions",
+      "panel": 14,
+      "destination": {
+        "group": 2,
+        "index": 11,
+        "activate": true
+      },
+      "close_revision": 3,
+      "restore_revision": 4,
+      "expected_restored": [
+        14
+      ]
+    },
+    "fallback": {
+      "api": "close_panel + reopen_panel_with_fallback",
+      "panel": 13,
+      "preferred_group": 999,
+      "fallback": {
+        "group": 2,
+        "index": 11,
+        "activate": false
+      },
+      "close_revision": 5,
+      "reopen_revision": 6,
+      "expected_used": "fallback"
+    }
+  },
+  "expected_final": {
+    "revision": 6,
+    "lower_members": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      9,
+      10,
+      11,
+      12,
+      14,
+      13
+    ],
+    "lower_active": 2,
+    "mixer_devices_members": [
+      15,
+      16
+    ],
+    "mixer_devices_active": 15,
+    "panel8_window": 7,
+    "closed_count": 0,
+    "visible_panel_count": 16
+  },
+  "studio_integration": {
+    "exact_apis": [
+      "solve_workspace",
+      "plan_directional_focus",
+      "WorkspaceCommandPlan::execute",
+      "WorkspaceTransaction::commit",
+      "plan_next_restricted_keyboard_panel_move",
+      "plan_panel_move_to_drop",
+      "WorkspaceTransaction::close_panel",
+      "WorkspaceTransaction::restore_provider_additions",
+      "WorkspaceTransaction::reopen_panel_with_fallback"
+    ],
+    "expected_commits": [
+      {
+        "step": "focus",
+        "revision": 1
+      },
+      {
+        "step": "move",
+        "revision": 2
+      },
+      {
+        "step": "provider-close",
+        "revision": 3
+      },
+      {
+        "step": "provider-restore",
+        "revision": 4
+      },
+      {
+        "step": "fallback-close",
+        "revision": 5
+      },
+      {
+        "step": "fallback-reopen",
+        "revision": 6
+      }
+    ]
+  }
+}
