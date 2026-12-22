@@ -146,7 +146,7 @@ def run_body(insp, proc, result, projpath, cap, step):
         ready = os.path.join(os.environ["TEMP"], "w03-cap-ready")
         if os.path.exists(ready):
             os.remove(ready)
-        capproc = subprocess.Popen([sys.executable, CAP_TOOL, cap, "18", ready])
+        capproc = subprocess.Popen([sys.executable, CAP_TOOL, cap, "34", ready])
         twait = time.time()
         while not os.path.exists(ready) and time.time() - twait < 15:
             time.sleep(0.1)
@@ -185,6 +185,24 @@ def run_body(insp, proc, result, projpath, cap, step):
         time.sleep(0.5)
         insp.event({"focus": True})
         mark("focus-regained")
+        time.sleep(1.5)
+        # panic phase: re-arm typing (begin() re-prepares after cancel), then
+        # a held note must die when stop_transport triggers typing::cancel ->
+        # ctl.panic_monitor() -> voice.panic() even though key-up never precedes it
+        insp.event({"type": "key", "name": "f"})
+        time.sleep(0.15)
+        insp.event({"type": "key-up", "name": "f"})
+        mark("f-rearm-tap")
+        time.sleep(9.5)  # monitor voice re-preparation
+        insp.event({"type": "key", "name": "f"})
+        mark("f-down")
+        time.sleep(2.0)
+        ml.tap(insp, "stop", settle=0.3)
+        mark("stop-tapped")
+        time.sleep(2.5)
+        insp.event({"type": "key-up", "name": "f"})
+        mark("f-up-late")
+        time.sleep(3.5)
         capproc.wait(timeout=25)
         result["injection_log"] = log
 
@@ -219,11 +237,16 @@ def run_body(insp, proc, result, projpath, cap, step):
         f_settle = settle_time(times["focus-lost"], times["focus-regained"] + 0.5)
         tail_end = times["focus-regained"] + 2.0
         endfloor = sounding(tail_end, 17.8)
+        note_f = sounding(times["f-down"] + 0.3, times["stop-tapped"] - 0.15)
+        p_settle = settle_time(times["stop-tapped"], times["f-up-late"] + 1.0)
+        post_panic = sounding(times["f-up-late"] + 0.5, 33.5)
         result["measures"] = {
             "baseline": base, "note_a": note_a, "a_settle_time": a_settle,
             "chord_adg": chord, "chord_settle_time": c_settle,
             "note_s": note_s, "focus_cancel_settle_time": f_settle,
-            "end_floor": endfloor}
+            "end_floor": endfloor,
+            "note_f_rearmed": note_f, "stop_panic_settle_time": p_settle,
+            "post_panic_floor": post_panic}
 
         step("baseline-quiet", base < NOISE_CEIL, "rms %.5f" % base)
         step("note-a-sounds", note_a > NOTE_FLOOR, "rms %.5f vs floor %.5f" % (note_a, base))
@@ -234,13 +257,21 @@ def run_body(insp, proc, result, projpath, cap, step):
         step("focus-loss-cancels-note", f_settle is not None,
              "settled at t=%.2f after focus loss at %.2f (key never released)" % (f_settle or -1, times["focus-lost"]))
         step("refocus-no-stuck-note", endfloor < NOISE_CEIL, "rms %.5f after refocus" % endfloor)
+        step("rearm-note-f-sounds", note_f > NOTE_FLOOR, "rms %.5f (typing re-armed after cancel)" % note_f)
+        step("stop-panic-cancels-held-note", p_settle is not None,
+             "settled at t=%.2f after stop at %.2f (key never released)" % (p_settle or -1, times["stop-tapped"]))
+        step("post-panic-no-stuck-note", post_panic < NOISE_CEIL, "rms %.5f" % post_panic)
 
         # panic control surface: record whether midi-panic exists on any reachable page
         ks = ml.keys(insp)
         result["notes"].append("midi-panic in tree on final page: %s" % ("midi-panic" in ks))
-        result["notes"].append("panic control lives in the MIDI input panel (midiin.rs); "
-                               "focus-loss cancel path already exercises panic_monitor internally "
-                               "(typing.rs reset_gates -> ctl.panic_monitor)")
+        result["notes"].append("typing panic semantics verified via stop_transport -> typing::cancel -> "
+                               "ctl.panic_monitor() -> voice.panic() (monitor.rs reset_if_requested). "
+                               "The separate midi-panic button (record page) is MIDI-input-scoped per code: "
+                               "panic_input -> input.panic -> release_all/clear_monitor_events, which does "
+                               "NOT call ctl.panic_monitor; it cannot be reached without leaving the typing "
+                               "context (keybed eligible only on Devices page/bottom-tab), so its effect on "
+                               "typing-held notes is answered by code inspection: none by design.")
 
         oks = [s["ok"] for s in result["steps"]]
 
