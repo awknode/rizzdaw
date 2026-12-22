@@ -2634,7 +2634,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     && current(s).is_some_and(|c| Arc::ptr_eq(c, &original)) {
                     show_edge(s);
                 }
-            }).label(format!("{total} stored{selection}, {played} play, {} hidden, {} shortened. Shift Home reveals the first trim. Ctrl Shift T selects trimmed notes, Ctrl Shift A selects played notes.",report.hidden,report.shortened));
+            }).label(format!("{total} stored{selection}, {played} play, {} hidden, {} shortened. Shift Home reveals the first trim. {primary} Shift T selects trimmed notes, {primary} Shift A selects played notes.",report.hidden,report.shortened, primary = super::commands::PRIMARY));
             toolbar = toolbar.child(
                 toolbar_wire(
                     button,
@@ -3103,19 +3103,20 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .role("grid")
         .label(format!(
             concat!(
-                "Piano roll for {}. {} notes, {} bars. {}Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+Left or Right moves the loop one pass earlier or later. Ctrl+Shift+W previews a copy one stored loop earlier in this clip, Ctrl+Shift+D one loop later. Enter applies, Escape cancels. Ctrl+Shift+P compares with the stored loop. Ctrl+Shift+Home reveals its first missed edge without seeking. Ctrl+Shift+End extends the loop to cover the selection without toggling playback. Ctrl+Shift+Page Up selects attacks in the loop, Page Down with the same modifiers includes held notes. ",
+                "Piano roll for {}. {} notes, {} bars. {}Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. {primary}+Shift+Left or Right moves the loop one pass earlier or later. {primary}+Shift+W previews a copy one stored loop earlier in this clip, {primary}+Shift+D one loop later. Enter applies, Escape cancels. {primary}+Shift+P compares with the stored loop. {primary}+Shift+Home reveals its first missed edge without seeking. {primary}+Shift+End extends the loop to cover the selection without toggling playback. {primary}+Shift+Page Up selects attacks in the loop, Page Down with the same modifiers includes held notes. ",
                 "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. Q picks up its written duration as an exact advance and gate. N rests one step. B or C finds the previous or next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
-                "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
-                "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
-                "Ctrl+Shift+H accents every nth selected attack, counting chords once. {}",
-                "Ctrl+Shift+Up doubles the loop from its start, Ctrl+Shift+Down halves an even tick span. Shift+Page Up or Page Down doubles or halves the loop while keeping its end fixed. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Ctrl+Shift+B splits selected sustains at the step cursor. ",
-                "Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+Shift+U selects all attacks at the primary note's onset. Ctrl+Shift+G selects attacks between two source ticks, excluding the end. ",
-                "Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection."
+                "{primary}+Shift+M previews moving the first attack to the step cursor. {primary}+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
+                "{primary}+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
+                "{primary}+Shift+H accents every nth selected attack, counting chords once. {}",
+                "{primary}+Shift+Up doubles the loop from its start, {primary}+Shift+Down halves an even tick span. Shift+Page Up or Page Down doubles or halves the loop while keeping its end fixed. Shift+Up/Down transposes the selection one semitone. {primary}+Shift+L joins each selected note to the next attack of its pitch. {primary}+Shift+B splits selected sustains at the step cursor. ",
+                "Shift-click toggles notes; Shift-drag empty cells selects a rectangle. {primary}+Shift+U selects all attacks at the primary note's onset. {primary}+Shift+G selects attacks between two source ticks, excluding the end. ",
+                "{primary}+A selects all, {primary}+Shift+A selects played notes, {primary}+Shift+T selects trimmed notes. Shortened notes belong to both. {primary}+C copies, {primary}+X cuts, {primary}+V pastes, {primary}+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. {primary}+D duplicates. Delete removes selection."
             ),
             clip.name(),
             grid.notes.len(), grid.bars,
             harmony.as_ref().map_or_else(String::new, |r| format!("{} ", r.detail)),
-            if cfg!(feature = "workspace-experimental") { "V scales selected velocities by percent. M draws a velocity ramp by source tick. " } else { "" }
+            if cfg!(feature = "workspace-experimental") { "V scales selected velocities by percent. M draws a velocity ramp by source tick. " } else { "" },
+            primary = super::commands::PRIMARY
         ))
         .row_count(rows as usize)
         .column_count(vis_cols as usize)
@@ -4292,7 +4293,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 } else if tiers.slim {
                     format!("{} · Tick {} · Vel {}", pitch(n.key), n.start, n.velocity)
                 } else if s.notes.batch.multiple() {
-                    format!("{} selected · Ctrl+Shift+L Legato", s.notes.batch.count())
+                    format!(
+                        "{} selected · {}+Shift+L Legato",
+                        s.notes.batch.count(),
+                        super::commands::PRIMARY
+                    )
                 } else {
                     format!(
                         "#{}    ·    {}    ·    Tick {}    ·    Length {}    ·    Velocity {}",
@@ -4429,9 +4434,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     } else if !cramped {
         panel = panel.child(
             p.label(
-                if tiers.slim { "Shift-click notes to select · Ctrl+C / V / D" } else {
+                super::commands::shortcut(if tiers.slim { "Shift-click notes to select · Ctrl+C / V / D" } else {
                     "Shift-click notes to select   ·   Shift-drag empty cells to select or a note to resize   ·   Ctrl+C / V / D   ·   Drag Vel to paint"
-                },
+                }),
                 12.,
                 550.,
                 p.dim,

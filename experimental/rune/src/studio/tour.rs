@@ -17,6 +17,9 @@ pub struct Step {
 pub const STEPS: &[Step] = &[
     Step {
         title: "Play and stop",
+        #[cfg(target_os = "macos")]
+        body: "Space starts and stops playback.\nSearch Cmd+K for Return to start.",
+        #[cfg(not(target_os = "macos"))]
         body: "Space starts and stops playback from anywhere.
 Ctrl+Home returns to the start of the song.",
         keys: "Space",
@@ -30,10 +33,17 @@ double-click a clip to edit its notes.",
     },
     Step {
         title: "Tracks",
+        #[cfg(target_os = "macos")]
+        body: "Search Cmd+K for Add audio track.\nClick a track header to select it; right-click\nfor duplication, freezing and more.",
+        #[cfg(not(target_os = "macos"))]
         body: "Ctrl+T adds a track. Click a track header
 to select it; right-click for duplication,
 freezing and more.",
-        keys: "Ctrl+T",
+        keys: if cfg!(target_os = "macos") {
+            "Cmd+K"
+        } else {
+            "Ctrl+T"
+        },
     },
     Step {
         title: "Notes and drums",
@@ -65,6 +75,9 @@ can move with the song.",
     },
     Step {
         title: "Save and export",
+        #[cfg(target_os = "macos")]
+        body: "Cmd+S saves a native project. For a demo,\nsave beside its audio. Cmd+8 opens Output\nto render a finished WAV.",
+        #[cfg(not(target_os = "macos"))]
         body: "Ctrl+S saves in place — a timestamped backup
 is written beside the project every time.
 Ctrl+8 renders a finished WAV.",
@@ -143,13 +156,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                 .absolute(18. * u, 34. * u),
         )
         .child(
-            p.label(step.body, 13.5, 500., p.ink)
+            p.label(super::commands::shortcut(step.body), 13.5, 500., p.ink)
                 .absolute(18. * u, 66. * u),
         );
 
     if !step.keys.is_empty() {
         card = card.child(
-            p.label(step.keys, 12., 600., p.dim)
+            p.label(super::commands::shortcut(step.keys), 12., 600., p.dim)
                 .absolute(18. * u, card_h - 66. * u),
         );
     }

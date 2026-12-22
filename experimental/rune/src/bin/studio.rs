@@ -29,6 +29,9 @@ mod journey;
 mod layout;
 #[path = "../studio/link.rs"]
 mod link;
+#[cfg(target_os = "macos")]
+#[path = "../studio/macos.rs"]
+mod macos;
 #[cfg(feature = "manifold-experimental")]
 #[allow(dead_code)]
 #[path = "../studio/manifold/mod.rs"]
@@ -1272,11 +1275,14 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         )
     } else if s.edit.group.len() > 1 && matches!(s.page, Page::Edit | Page::Arrange) {
         format!(
-            "{} clips selected    /    Ctrl+C  Copy     Ctrl+X  Cut     Ctrl+D  Duplicate     Delete     Click a clip to reset",
-            s.edit.group.len()
+            "{} clips selected    /    {}",
+            s.edit.group.len(),
+            commands::shortcut(
+                "Ctrl+C  Copy     Ctrl+X  Cut     Ctrl+D  Duplicate     Delete     Click a clip to reset"
+            )
         )
     } else if s.page != Page::Arrange {
-        "Ctrl+1  Arrange     Ctrl+2  Mixer     Ctrl+3  Devices     Ctrl+4  Edit     Esc  Return to arrangement".to_owned()
+        commands::shortcut("Ctrl+1  Arrange     Ctrl+2  Mixer     Ctrl+3  Devices     Ctrl+4  Edit     Esc  Return to arrangement").into_owned()
     } else {
         format!(
             "{} tracks    /    {} clips    /    {:.1} kHz    /    {} verified waveforms      ·      Arrows  Select      Enter  Seek      Space  Play / stop      Esc  Arrangement",
@@ -1420,6 +1426,10 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
         rune::Key::Command('s') if event.mods.shift => session::save_dialog(s, tx, false),
         rune::Key::Command('s') => s.save_current(tx),
         rune::Key::Command('k') => commands::open(s),
+        #[cfg(target_os = "macos")]
+        rune::Key::Command(',') if !event.mods.alt && !event.mods.shift && s.welcome.is_none() => {
+            s.switch(Page::Settings)
+        }
         rune::Key::Command('j') if matches!(s.page, Page::Arrange | Page::Edit | Page::Bounce) => {
             bounce::consolidate(s)
         }
@@ -1505,22 +1515,8 @@ fn main() -> anyhow::Result<()> {
         ));
     }
     // Project selection: positional argument (double-click association and
-    // shell use), then the RIZZ_PROJECT override, then the demo. The demo is
-    // beside the executable in packaged layouts; the compile-time source-tree
-    // path is the development fallback, never the other way round.
-    let exe_demo = std::env::current_exe().ok().and_then(|exe| {
-        exe.parent().map(|dir| {
-            dir.join("examples")
-                .join("night-market")
-                .join("Night Market.rizz.json")
-        })
-    });
-    let dev_demo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/night-market/Night Market.rizz.json");
-    let demo = match exe_demo {
-        Some(p) if p.is_file() => p,
-        _ => dev_demo,
-    };
+    // shell use), then the RIZZ_PROJECT override, then startup preferences.
+    // Only prepare bundled media when actually opening the demo.
     let positional = positional_project_arg();
     let explicit = positional.or_else(|| std::env::var_os("RIZZ_PROJECT").map(PathBuf::from));
     // Startup behavior applies only when no explicit project is given —
@@ -1538,18 +1534,16 @@ fn main() -> anyhow::Result<()> {
     let path = match explicit {
         Some(path) => path,
         None => match behavior {
-            layout::StartupBehavior::Welcome => {
-                show_welcome = true;
-                demo.clone()
-            }
-            layout::StartupBehavior::LastProject => prefs
-                .recents
-                .last_existing()
-                .map(|e| e.path.clone())
-                .unwrap_or_else(|| {
+            layout::StartupBehavior::Welcome | layout::StartupBehavior::LastProject => {
+                if matches!(behavior, layout::StartupBehavior::LastProject)
+                    && let Some(recent) = prefs.recents.last_existing()
+                {
+                    recent.path.clone()
+                } else {
                     show_welcome = true;
-                    demo.clone()
-                }),
+                    welcome::startup_demo()?
+                }
+            }
             layout::StartupBehavior::Blank => blank_project_path(),
             layout::StartupBehavior::Template => {
                 let spec = templates::by_id(&prefs.default_template).unwrap_or(&templates::EMPTY);
@@ -1580,7 +1574,11 @@ fn main() -> anyhow::Result<()> {
     }
     let mut state = match Score::open(&path) {
         Ok(song) => Studio::new(song),
-        Err(e) if path != demo => {
+        Err(e) if !show_welcome => {
+            let demo = welcome::startup_demo()?;
+            if path == demo {
+                return Err(e);
+            }
             let mut s = Studio::new(Score::open(&demo)?);
             if !relink::offer(&mut s, &path) {
                 return Err(e);
@@ -1606,8 +1604,7 @@ fn main() -> anyhow::Result<()> {
     // Explicit project opens are user intent and belong in recent-project
     // memory; so do freshly created blank/template projects. Only the
     // implicit demo boot (the welcome hub's backdrop) is excluded.
-    let demo_boot = show_welcome && path == demo;
-    if !demo_boot && path.is_file() {
+    if !show_welcome && path.is_file() {
         state.layout.recents.record(&path);
         state.layout.mark();
         state.layout.flush(&state.paths.local);

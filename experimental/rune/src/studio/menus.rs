@@ -53,8 +53,14 @@ const TRIGGER_W: [f32; 5] = [46., 44., 50., 80., 48.];
 /// Trigger rectangles `[x0, y0, x1, y1]` in scaled window points, sharing the
 /// bar's layout math with the scrim's press hit-test so a press landing on a
 /// trigger while a menu is open switches instead of merely dismissing.
-fn trigger_rects(u: f32) -> [(Menu, [f32; 4]); 5] {
-    let mut x = 8. * u;
+fn trigger_rects(u: f32, zoom: f32) -> [(Menu, [f32; 4]); 5] {
+    // The Mac titlebar buttons occupy native points, independent of Studio's
+    // interface density. Convert their clearance to Rune window coordinates.
+    let mut x = if cfg!(target_os = "macos") {
+        76. / zoom
+    } else {
+        8. * u
+    };
     let mut out = [(Menu::File, [0.; 4]); 5];
     for (i, (menu, _)) in MENUS.into_iter().enumerate() {
         let w = TRIGGER_W[i] * u;
@@ -614,7 +620,12 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
                 ("ideas", Page::Ideas),
                 ("settings", Page::Settings),
             ] {
-                list.push(radio(key, page_name(page), "", page == s.page));
+                let keys = if page == Page::Settings {
+                    super::commands::SETTINGS_KEYS
+                } else {
+                    ""
+                };
+                list.push(radio(key, page_name(page), keys, page == s.page));
             }
             list.push(Sep);
             list.extend([
@@ -1172,6 +1183,7 @@ fn item_row(
 ) -> El {
     let u = p.scale;
     let key = item.key;
+    let shortcut = super::commands::shortcut(item.shortcut);
     let (role, checked) = match item.role {
         Role::Action => ("menuitem", None),
         Role::Check(on) => ("menuitemcheckbox", Some(on)),
@@ -1180,10 +1192,10 @@ fn item_row(
     let mut row = el()
         .key(key)
         .role(role)
-        .label(if item.shortcut.is_empty() {
+        .label(if shortcut.is_empty() {
             item.label.clone()
         } else {
-            format!("{} {}", item.label, item.shortcut)
+            format!("{} {shortcut}", item.label)
         })
         .size((width - 12.) * u, (ROW - 4.) * u)
         .radius(4. * u)
@@ -1259,14 +1271,14 @@ fn item_row(
     // closing it. The label elides ahead of the column rather than running
     // underneath it ("Developer diagnostics" + F12 collided at every scale,
     // reported at 125%); the accessibility label keeps the full text.
-    let (sc_x, max_chars) = hint_layout(width, item.shortcut);
+    let (sc_x, max_chars) = hint_layout(width, &shortcut);
     children = children.child(
         p.label(crate::art::short(&item.label, max_chars), 12.5, 550., ink)
             .absolute(22. * u, 5. * u),
     );
-    if !item.shortcut.is_empty() {
+    if !shortcut.is_empty() {
         children = children.child(
-            p.label(item.shortcut, 10.5, 550., p.dim)
+            p.label(shortcut, 10.5, 550., p.dim)
                 .absolute(sc_x * u, 7. * u),
         );
     }
@@ -1293,7 +1305,8 @@ pub fn bar(s: &Studio, p: &Palette, w: f32) -> El {
         .size(w, BAR_H * u)
         .fill(p.panel)
         .border_sides([0., 0., 1., 0.], p.grid);
-    for ((menu, name), (_, rect)) in MENUS.into_iter().zip(trigger_rects(u)) {
+    let triggers = trigger_rects(u, s.ui_zoom);
+    for ((menu, name), (_, rect)) in MENUS.into_iter().zip(triggers) {
         let shown = s.menus.open == Some(menu);
         let key = format!("menu-{}", name.to_ascii_lowercase());
         let trigger = el()
@@ -1337,19 +1350,26 @@ pub fn bar(s: &Studio, p: &Palette, w: f32) -> El {
     }
     // Right cluster: undo/redo quick access, dirty state, palette entry.
     let mut right = w - 10. * u;
-    let commands_w = 132. * u;
-    right -= commands_w;
+    let primary = super::commands::PRIMARY;
+    // The additional inset must not push Undo or the edited marker over Help.
+    let compact = cfg!(target_os = "macos") && right - triggers[4].1[2] < 330. * u;
+    let (commands_w, label) = if compact {
+        (60., "Cmd+K")
+    } else {
+        (132., "Commands   Ctrl+K")
+    };
+    right -= commands_w * u;
     row = row.child(
         tooltip_keys(
             p.control(
                 "commands",
-                "Commands   Ctrl+K",
-                132.,
+                &super::commands::shortcut(label),
+                commands_w,
                 false,
                 super::commands::open,
             ),
             "Open the command palette",
-            ["Ctrl", "K"],
+            [primary, "K"],
         )
         .absolute(right, 2. * u),
     );
@@ -1389,7 +1409,7 @@ pub fn bar(s: &Studio, p: &Palette, w: f32) -> El {
             } else {
                 "Redo the last undone edit"
             },
-            if undo { ["Ctrl", "Z"] } else { ["Ctrl", "Y"] },
+            [primary, if undo { "Z" } else { "Y" }],
         );
         row = row.child(button.absolute(right, 2. * u));
     }
@@ -1447,6 +1467,7 @@ pub fn overlay(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     s.menus.viewport.set(height / u);
     let max_scroll = (content - height).max(0.) / u;
     let scroll = s.menus.scroll.clamp(0., max_scroll);
+    let triggers = trigger_rects(u, s.ui_zoom);
 
     let scrim = el()
         .key("menu-scrim")
@@ -1467,7 +1488,7 @@ pub fn overlay(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 return;
             }
             let hit = tx.press_point().and_then(|point| {
-                trigger_rects(u).into_iter().find_map(|(m, rect)| {
+                triggers.into_iter().find_map(|(m, rect)| {
                     (point.window_x >= rect[0]
                         && point.window_x < rect[2]
                         && point.window_y >= rect[1]
@@ -1741,6 +1762,23 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn zoomed_titlebar_keeps_clearance_and_scrim_switches_menus() -> anyhow::Result<()> {
+        let mut rt = runtime()?;
+        for zoom in [0.5, 1., 2.] {
+            rt.state.ui_zoom = zoom;
+            rt.frame(0.016);
+            assert!(trigger_rects(1., zoom)[0].1[0] * zoom >= 76. - 0.01);
+            rt.click("menu-file");
+            assert_eq!(rt.state.menus.open, Some(Menu::File));
+            rt.click("menu-edit");
+            assert_eq!(rt.state.menus.open, Some(Menu::Edit));
+            key(&mut rt, Key::Escape);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn menu_opens_executes_and_light_dismisses() -> anyhow::Result<()> {
         let mut rt = runtime()?;
         rt.frame(0.);
@@ -1947,7 +1985,8 @@ mod tests {
         for (menu, _) in MENUS {
             for entry in entries(&s, menu) {
                 let Entry::Item(item) = entry else { continue };
-                let (_sc_x, max_chars) = hint_layout(WIDTH, item.shortcut);
+                let (_sc_x, max_chars) =
+                    hint_layout(WIDTH, &crate::commands::shortcut(item.shortcut));
                 assert!(
                     item.label.chars().count() <= max_chars,
                     "{menu:?} item {:?} ({} chars) exceeds its budget of {max_chars} before the {:?} hint",
