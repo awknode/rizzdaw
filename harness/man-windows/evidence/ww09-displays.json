@@ -1,12 +1,12 @@
 {
   "header": {
-    "studio_path": "C:\\Users\\kyle\\scratch\\man-ws\\experimental\\rune\\target\\release\\studio.exe",
-    "studio_sha256": "ab6e301430ad6522e99ffa5630107d000c49426476494fc055bf4021dfdc9c66",
-    "studio_bytes": 70766080,
-    "pipe": "manww09-26600",
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-ws2\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "54eb125082673dc27e1601214419a0b1222b987936753a1c549cc54dd59c3cdb",
+    "studio_bytes": 73586688,
+    "pipe": "manww09-28788",
     "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww09",
     "declared_backend": "os window management, mixed-DPI two-display",
-    "timestamp": "2026-12-22T08:16:31-0500",
+    "timestamp": "2026-12-22T15:19:14-0500",
     "monitors": [
       [
         -3840,
@@ -42,7 +42,7 @@
     {
       "step": "os-windows-found",
       "ok": true,
-      "detail": "float=12255696 main=38279406"
+      "detail": "float=14493154 main=13247910"
     },
     {
       "step": "float-to-secondary",
