@@ -25,7 +25,7 @@ pub(crate) fn collect_into(s: &mut Studio, parent: &Path) -> bool {
     match s.song.ctl.collect_copy(parent) {
         Ok(path) => {
             s.notice = format!(
-                "Collected copy · Move the whole folder to keep the media with {}",
+                "Collected copy · Current session stays open. Move the whole folder with {}",
                 path.display()
             );
             true

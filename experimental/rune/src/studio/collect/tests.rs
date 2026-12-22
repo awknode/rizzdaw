@@ -85,6 +85,8 @@ fn manual_collect_retries_invalid_folders_and_copies_unsaved_media() -> anyhow::
     enter(&mut rt, &parent);
     assert!(!rt.state.project_path.active());
     assert!(rt.state.notice.starts_with("Collected copy"));
+    assert!(rt.state.notice.contains("Current session stays open"));
+    assert!(rt.state.notice.contains("Song.rizz"));
     assert_eq!(rt.state.song.ctl.source(), source);
     assert_eq!(rt.state.song.ctl.document_revision(), rev);
     assert!(rt.state.song.ctl.undo_stack().is_dirty());
