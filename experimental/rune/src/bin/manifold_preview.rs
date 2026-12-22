@@ -3,13 +3,13 @@
 //! document. The harness plays the host role for the fixture instance —
 //! applying emitted intents to the in-memory instance record — and records
 //! every intent in a visible log so reviewers can watch exactly what the
-//! panel emits. Compiled standalone: the module never enters the Studio
-//! binary until Astra registers it.
+//! panel emits. Studio mounts the same panel from `native_part` with its
+//! own document-backed host. Only this binary owns the fixture harness.
 #![forbid(unsafe_code)]
 
 // The module is library-shaped: the harness exercises the interactive
 // surface, while host-integration items (state writing, health transitions,
-// some descriptor metadata) only gain callers when Astra composes the module.
+// some descriptor metadata) also have callers in the separate Studio binary.
 #[allow(dead_code)]
 #[path = "../studio/manifold/mod.rs"]
 mod manifold;

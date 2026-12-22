@@ -7,6 +7,9 @@ use crate::manifold::{self, Action, Health, InstanceId, reduce};
 use crate::{Preview, view};
 use rune::{Env, Key, KeyEvent, Runtime};
 
+#[path = "native_harness_tests.rs"]
+mod native;
+
 fn runtime() -> Runtime<Preview> {
     Runtime::new(Preview::default(), view, (1920., 1080.), Env::new(true, 1.))
 }
@@ -15,14 +18,14 @@ fn compact_runtime() -> Runtime<Preview> {
     Runtime::new(Preview::default(), view, (480., 800.), Env::new(true, 1.))
 }
 
-fn key(rt: &mut Runtime<Preview>, k: Key) {
+fn key<T: 'static>(rt: &mut Runtime<T>, k: Key) {
     let event = KeyEvent::from(k);
     rt.key(event.clone());
     rt.key_up(event);
     rt.frame(0.016);
 }
 
-fn type_text(rt: &mut Runtime<Preview>, text: &str) {
+fn type_text<T: 'static>(rt: &mut Runtime<T>, text: &str) {
     for c in text.chars() {
         key(rt, Key::Text(c.to_string()));
     }
@@ -99,7 +102,7 @@ fn typed_character_seeds_entry() {
     rt.frame(0.016);
     key(&mut rt, Key::Text("0".to_owned()));
     rt.frame(0.016);
-    let entry = rt
+    let _entry = rt
         .state
         .manifold
         .editor
@@ -430,12 +433,13 @@ fn body_runtime(width: f32, height: f32) -> Runtime<Preview> {
     Runtime::new(Preview::default(), view, (width, height), Env::new(true, 1.))
 }
 
-fn click_scrolled(rt: &mut Runtime<Preview>, key: &str) {
+fn click_scrolled<T: 'static>(rt: &mut Runtime<T>, key: &str) {
     // A real musician scrolls the clipped control into view, then clicks.
     // The proof exercises exactly that: native scroll-into-view, then a real
     // pointer click on the now-visible element.
     rt.update(|_s, tx| tx.scroll_into_view(key.to_owned()));
     rt.settle_all();
+    rt.frame(0.016);
     rt.click(key);
     rt.frame(0.016);
 }
@@ -444,8 +448,8 @@ fn pointer_proof_at(width: f32, height: f32) {
     let mut rt = body_runtime(width, height);
     rt.frame(0.016);
     // Real pointer clicks: every parameter row activates for entry.
-    for slot in 0..7 {
-        let key = format!("manifold-param-{}", PARAMS[slot].key);
+    for param in &PARAMS {
+        let key = format!("manifold-param-{}", param.key);
         if rt.find(&key).is_some() {
             click_scrolled(&mut rt, &key);
         }
@@ -455,8 +459,8 @@ fn pointer_proof_at(width: f32, height: f32) {
         click_scrolled(&mut rt, "manifold-preset-1");
     }
     // Apply commits through a real pointer click.
-    if rt.find("manifold-apply").is_some() {
-        click_scrolled(&mut rt, "manifold-apply");
+    if rt.find("manifold-btn-Apply").is_some() {
+        click_scrolled(&mut rt, "manifold-btn-Apply");
     }
     // The proof is interaction completion without panic or deadlock; state
     // correctness of each path is covered by the dedicated tests.
@@ -518,13 +522,13 @@ fn no_interactive_clipping_inside_module() {
     // in the tree is the full row height (or absent because unrealized).
     let mut rt = body_runtime(1024.0, 388.0);
     rt.frame(0.016);
-    for slot in 0..7 {
-        let key = format!("manifold-param-{}", PARAMS[slot].key);
+    for param in &PARAMS {
+        let key = format!("manifold-param-{}", param.key);
         if let Some(el) = rt.elements().iter().find(|e| e.key.as_deref() == Some(key.as_str())) {
             assert!(
                 el.rect[3] >= 20.0,
                 "row {} not half-clipped: {:?}",
-                PARAMS[slot].key,
+                param.key,
                 el.rect
             );
         }
@@ -955,7 +959,7 @@ fn waveform_renders_supplied_data_and_keyboard_navigates() {
     let before = rt.state.manifold.editor.as_ref().unwrap().waveform.as_ref().unwrap().region;
     key(&mut rt, Key::Text("]".to_string()));
     let after = rt.state.manifold.editor.as_ref().unwrap().waveform.as_ref().unwrap().region;
-    assert!(after.1 < before.1 || after.1 > before.1, "region end moved");
+    assert_ne!(after.1, before.1, "region end moved");
     assert!(
         rt.state.log.iter().any(|l| l.contains("SetRegion")),
         "typed region intent emitted: {:?}",
