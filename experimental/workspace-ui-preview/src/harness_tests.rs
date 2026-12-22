@@ -3903,6 +3903,7 @@ fn uiw29b_bounded_rows_honest_overflow() {
         .count();
     assert_eq!(row_count, MAX_ROWS, "exactly MAX_ROWS mount: {row_count}");
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
-    let expected = format!("{} more lanes not shown — narrow the search", 100 + 3 - MAX_ROWS);
+    // 3 fixture lanes + 97 added = 100 total; overflow is exact.
+    let expected = format!("{} more lanes not shown — narrow the search", 100 - MAX_ROWS);
     assert!(labels.iter().any(|l| l == &expected), "honest overflow count: {:?}", labels.iter().filter(|l| l.contains("not shown")).collect::<Vec<_>>());
 }
