@@ -98,43 +98,92 @@ struct Stage {
     path: PathBuf,
     pin: File,
     digest: String,
+    #[cfg(windows)]
+    creator: Option<File>,
 }
 
 impl Stage {
     fn prepare(target: &Path, copy: &Document, ext: &Extensions) -> Result<Self> {
-        let path = target.with_file_name(format!(".rune-{}.rizz", ProjectId::new()));
-        let (path, digest) = project::publish_generation(target, &path, copy, ext)?;
-        Self::adopt(path, digest, copy)
-    }
-
-    fn adopt(path: PathBuf, digest: String, copy: &Document) -> Result<Self> {
-        let pin = File::open(&path)?;
-        generated::Scratch::verify_file(&pin, &path)?;
-        let (loaded, observed) = project::read_session(&path, true)?;
-        // A different valid project may have acquired the name before open.
-        // Never give Drop permission to unlink it based on its own readback.
-        ensure!(
-            observed.as_ref() == Some(&digest),
-            "Collected project replaced before verification"
-        );
-        let stage = Self { path, pin, digest };
-        ensure!(
-            *loaded.document == *copy,
-            "Cannot preserve all project fields in the collected copy"
-        );
+        let stage = Self::write_generation(target, copy, ext)?;
+        stage.verify(copy, ext)?;
         Ok(stage)
     }
 
-    fn check(&self) -> Result<()> {
+    fn write_generation(target: &Path, copy: &Document, ext: &Extensions) -> Result<Self> {
+        // publish_generation returns a name and digest, but opening that name
+        // afterwards could pin somebody else's byte-identical replacement.
+        // Pin the file at exclusive creation, before any readback by name.
+        let processors = rizz_engine::DspProcessorFactory::new();
+        let forge = rizzdaw_cli::forge::ProjectForge::new(target, &project::Builtins, &processors);
+        let bytes = rizz_persist::encode_rizz(copy, ext, &forge)?;
+        let digest = blake3::hash(&bytes).to_string();
+        let dir = target.parent().context("Missing collection folder")?;
+        ensure!(plain_directory(dir)?, "Collection folder redirected");
+        let path = dir.join(format!(".rune-{}.rizz", ProjectId::new()));
+        let mut options = File::options();
+        #[cfg(windows)]
+        {
+            // Scratch has no dev/ino on Windows. Deny delete sharing so an
+            // equal-length replacement cannot inherit the old creation time.
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(0x1 | 0x2); // FILE_SHARE_READ | FILE_SHARE_WRITE
+        }
+        let mut creator = options.write(true).create_new(true).open(&path)?;
+        creator.write_all(&bytes)?;
+        creator.sync_all()?;
+        #[cfg(windows)]
+        let pin = {
+            let pin = File::open(&path)?;
+            generated::Scratch::verify_file(&creator, &path)?;
+            pin
+        };
+        #[cfg(not(windows))]
+        let pin = creator;
+        Ok(Self {
+            path,
+            pin,
+            digest,
+            #[cfg(windows)]
+            creator: Some(creator),
+        })
+    }
+
+    fn verify(&self, copy: &Document, ext: &Extensions) -> Result<()> {
+        generated::Scratch::verify_file(&self.pin, &self.path)?;
+        let (loaded, observed) = project::read_session(&self.path, true)?;
+        ensure!(
+            observed.as_ref() == Some(&self.digest),
+            "Collected project replaced before verification"
+        );
+        // Retain save_atomic's wire round-trip check as well as Collect's
+        // stricter snapshot equality. Opaque fields must survive on their own.
+        let processors = rizz_engine::DspProcessorFactory::new();
+        let forge =
+            rizzdaw_cli::forge::ProjectForge::new(&self.path, &project::Builtins, &processors);
+        let reencoded =
+            rizz_persist::project::to_json_value(&loaded.document, &Extensions::default(), &forge)?;
+        ensure!(
+            *loaded.document == *copy
+                && reencoded == rizz_persist::project::to_json_value(copy, ext, &forge)?,
+            "Cannot preserve all project fields in the collected copy"
+        );
+        generated::Scratch::verify_file(&self.pin, &self.path)
+    }
+
+    fn check(&mut self) -> Result<()> {
         generated::Scratch::verify_file(&self.pin, &self.path)?;
         ensure!(
             hash_file(&self.path)? == self.digest,
             "Collected project changed during verification"
         );
-        Ok(())
+        // Only release delete sharing for our own link/unlink, after the
+        // slow digest check. The overlapping read pin stays open throughout.
+        #[cfg(windows)]
+        drop(self.creator.take());
+        generated::Scratch::verify_file(&self.pin, &self.path)
     }
 
-    fn publish(self, target: &Path, copy: &Document) -> Result<()> {
+    fn publish(mut self, target: &Path, copy: &Document) -> Result<()> {
         let dir = target.parent().context("Missing collection folder")?;
         let media_dir = media_dir_for(target);
         ensure!(
@@ -163,6 +212,7 @@ impl Stage {
             plain_directory(dir)? && plain_directory(&media_dir)? && independent_file(&self.path)?,
             "Collection folder or project redirected during verification"
         );
+        generated::Scratch::verify_file(&self.pin, &self.path)?;
         fs::hard_link(&self.path, target).context("Publishing collected project")?;
         generated::Scratch::verify_file(&self.pin, target)
     }
@@ -432,24 +482,98 @@ mod tests {
         let ctl = DocumentController::open(source, true)?;
         let dir = reserve_folder(folder.path(), "Song")?;
         let target = dir.join("Song.rizz");
-        let (path, digest) = project::publish_generation(
-            &target,
-            &dir.join(".rune-stage.rizz"),
-            ctl.project(),
-            ctl.extensions(),
-        )?;
+        let stage = Stage::write_generation(&target, ctl.project(), ctl.extensions())?;
+        let path = stage.path.clone();
+        let digest = stage.digest.clone();
         let displaced = dir.join("displaced.rizz");
-        fs::rename(&path, &displaced)?;
         let replacement = DocumentController::create(&dir.join("Other.rizz"))?;
         let other = fs::read(&replacement)?;
-        fs::rename(replacement, &path)?;
-        assert!(Stage::adopt(path.clone(), digest.clone(), ctl.project()).is_err());
+        #[cfg(not(windows))]
+        {
+            fs::rename(&path, &displaced)?;
+            fs::rename(replacement, &path)?;
+        }
+        #[cfg(windows)]
+        {
+            assert!(fs::rename(&path, &displaced).is_err());
+            fs::write(&displaced, fs::read(&path)?)?;
+            fs::write(&path, &other)?;
+        }
+        assert!(stage.verify(ctl.project(), ctl.extensions()).is_err());
+        drop(stage);
         assert_eq!(fs::read(&path)?, other);
         assert_eq!(hash_file(&displaced)?, digest);
         assert!(!target.exists());
         let retry = ctl.collect_copy(folder.path())?;
         assert!(retry.ends_with("Song Collected 2/Song.rizz"));
         assert_eq!(fs::read(path)?, other);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn identical_independent_replacement_is_never_adopted_linked_or_deleted() -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let source = DocumentController::create(&folder.path().join("Song.rizz"))?;
+        let ctl = DocumentController::open(source, true)?;
+        for before_readback in [true, false] {
+            let dir = reserve_folder(folder.path(), "Song")?;
+            let target = dir.join("Song.rizz");
+            fs::create_dir(media_dir_for(&target))?;
+            let stage = if before_readback {
+                Stage::write_generation(&target, ctl.project(), ctl.extensions())?
+            } else {
+                Stage::prepare(&target, ctl.project(), ctl.extensions())?
+            };
+            let path = stage.path.clone();
+            let displaced = dir.join("displaced.rizz");
+            fs::rename(&path, &displaced)?;
+            fs::copy(&displaced, &path)?;
+            // Every check except the creator's identity would admit this file.
+            let replacement = fs::metadata(&path)?;
+            assert_ne!(replacement.ino(), fs::metadata(&displaced)?.ino());
+            assert!(independent_file(&path)?);
+            let (loaded, observed) = project::read_session(&path, true)?;
+            assert_eq!(&loaded.document, ctl.project());
+            assert_eq!(observed.as_ref(), Some(&stage.digest));
+            if before_readback {
+                assert!(stage.verify(ctl.project(), ctl.extensions()).is_err());
+                drop(stage);
+            } else {
+                assert!(stage.publish(&target, ctl.project()).is_err());
+            }
+            assert!(!target.exists());
+            assert_eq!(fs::metadata(&path)?.ino(), replacement.ino());
+            assert_eq!(fs::read(&path)?, fs::read(&displaced)?);
+        }
+        let retry = ctl.collect_copy(folder.path())?;
+        assert!(retry.ends_with("Song Collected 3/Song.rizz"));
+        DocumentController::open(retry, true)?;
+        Ok(())
+    }
+
+    #[test]
+    fn same_file_and_document_with_different_generation_fails_readback() -> Result<()> {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let source = DocumentController::create(&folder.path().join("Song.rizz"))?;
+        let ctl = DocumentController::open(source, true)?;
+        let target = reserve_folder(folder.path(), "Song")?.join("Song.rizz");
+        let stage = Stage::write_generation(&target, ctl.project(), ctl.extensions())?;
+        let path = stage.path.clone();
+        let mut json = rizz_persist::container::decode(&fs::read(&path)?)?;
+        json.push(b' ');
+        let changed = rizz_persist::container::encode(&json)?;
+        fs::write(&path, &changed)?;
+        generated::Scratch::verify_file(&stage.pin, &path)?;
+        let (loaded, observed) = project::read_session(&path, true)?;
+        assert_eq!(&loaded.document, ctl.project());
+        assert_ne!(observed.as_ref(), Some(&stage.digest));
+        assert!(stage.verify(ctl.project(), ctl.extensions()).is_err());
+        drop(stage);
+        assert_eq!(fs::read(path)?, changed);
+        assert!(!target.exists());
         Ok(())
     }
 
