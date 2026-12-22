@@ -663,6 +663,26 @@ fn commit_row<S: Host + 'static>(state: &State, t: Tokens) -> El {
                 b
             }
         })
+        .child({
+            // U20: print availability is host-certified. Unavailable print
+            // stays visible but disabled, and its exact reason is the
+            // control's accessible help — never silently inert.
+            let (print_enabled, print_help) = match instance.map(|i| &i.print_availability) {
+                Some(super::state::PrintAvailability::Available) => {
+                    (true, "Print the instrument's output to audio".to_owned())
+                }
+                Some(super::state::PrintAvailability::Unavailable { reason }) => {
+                    (false, format!("Print unavailable: {reason}"))
+                }
+                None => (false, "Print unavailable: no instance".to_owned()),
+            };
+            let b = button::<S>(t, "Print", print_enabled).help(&print_help);
+            if print_enabled {
+                b.on_press(|s: &mut S| dispatch(s, Action::RequestPrint))
+            } else {
+                b
+            }
+        })
         .child(spacer())
         .child({
             let b = button::<S>(t, "Undo", can_undo);

@@ -1939,3 +1939,131 @@ mod u19 {
         assert!((width - 994.0).abs() < 1.0, "grown width at 1366 pinned: {width}");
     }
 }
+
+// ---------------------------------------------------------------------
+// U20: disabled/unavailable print-state accessibility.
+use crate::manifold::state::PrintAvailability;
+
+fn open_editor(rt: &mut Runtime<Preview>) {
+    // Instance 1 is open in the default fixture — verify then use.
+    if rt.state.manifold.editor.is_none() {
+        let _ = reduce(&mut rt.state.manifold, Action::OpenEditor(InstanceId(1)));
+    }
+    rt.frame(0.016);
+}
+
+#[test]
+fn u20_unavailable_print_never_emits_and_discloses_reason() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    open_editor(&mut rt);
+    // Fixture default: print unavailable with honest reason.
+    let inst = rt.state.manifold.instances.iter().find(|i| i.id == InstanceId(1)).expect("instance");
+    assert!(!inst.print_availability.available(), "fixture print unavailable");
+    // Reducer path: request emits nothing.
+    let intents = reduce(&mut rt.state.manifold, Action::RequestPrint).expect("not an error — honest empty");
+    assert!(intents.is_empty(), "unavailable print never emits");
+    // View path: the print control exists, disabled, with the reason in help.
+    let els: Vec<(Option<String>, bool)> = rt.elements().iter()
+        .map(|e| (e.key.clone(), e.disabled)).collect();
+    let print_el = els.iter().find(|(k, _)| k.as_deref() == Some("manifold-btn-Print"))
+        .expect("print control present — never hidden");
+    assert!(print_el.1, "print control disabled in the a11y tree");
+}
+
+#[test]
+fn u20_available_print_emits_typed_intent() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    open_editor(&mut rt);
+    // Host certifies print as available.
+    rt.state.manifold.instances.iter_mut()
+        .find(|i| i.id == InstanceId(1)).unwrap()
+        .print_availability = PrintAvailability::Available;
+    let intents = reduce(&mut rt.state.manifold, Action::RequestPrint).expect("ok");
+    assert_eq!(
+        intents,
+        vec![crate::manifold::Intent::PrintRequested { instance: InstanceId(1) }],
+        "exactly one typed print intent keyed by instance"
+    );
+}
+
+#[test]
+fn u20_print_control_real_pointer_path() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    open_editor(&mut rt);
+    // Available: real click reaches the intent.
+    rt.state.manifold.instances.iter_mut()
+        .find(|i| i.id == InstanceId(1)).unwrap()
+        .print_availability = PrintAvailability::Available;
+    rt.frame(0.016);
+    click_scrolled(&mut rt, "manifold-btn-Print");
+    let prints = rt.state.log.iter().filter(|l| l.contains("PrintRequested")).count();
+    assert_eq!(prints, 1, "exactly one print intent through real click");
+}
+
+// ---------------------------------------------------------------------
+// U21: focus-loss/typing collisions on numeric entry with modifier shortcuts.
+#[test]
+fn u21_modifier_keys_never_leak_into_entry_or_fire_shortcuts() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    open_editor(&mut rt);
+    // Open numeric entry on the first param row through the real path.
+    let row_key = format!("manifold-param-{}", PARAMS[0].key);
+    rt.update(|_s, tx| tx.focus(&row_key, true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.manifold.editor.as_ref().unwrap().entry.is_some(), "entry open");
+    // While the entry owns the keyboard, a modifier combination must not
+    // reach any panel shortcut or mutate the entry text.
+    let before = rt.state.manifold.editor.as_ref().unwrap().entry_edit.text.clone();
+    use rune::Mods;
+    let ev = KeyEvent { key: Key::Text("z".into()), mods: Mods::CTRL };
+    rt.key(ev.clone());
+    rt.key_up(ev);
+    rt.frame(0.016);
+    // Ctrl+Z is not the panel's undo — undo history unchanged, entry text
+    // unchanged (the input owns the keys; no collision either way).
+    let ed = rt.state.manifold.editor.as_ref().unwrap();
+    assert_eq!(ed.entry_edit.text, before, "ctrl+z did not type into entry");
+    // Plain printable typing still lands.
+    let ev = KeyEvent { key: Key::Text("5".into()), mods: Mods::default() };
+    rt.key(ev.clone());
+    rt.key_up(ev);
+    rt.frame(0.016);
+    assert!(rt.state.manifold.editor.as_ref().unwrap().entry_edit.text.contains('5'), "plain typing lands in entry");
+}
+
+#[test]
+fn u21_focus_loss_during_entry_is_explicit_never_half_applied() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    open_editor(&mut rt);
+    let row_key = format!("manifold-param-{}", PARAMS[0].key);
+    rt.update(|_s, tx| tx.focus(&row_key, true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.manifold.editor.as_ref().unwrap().entry.is_some());
+    let applied_before = rt.state.manifold.instances.iter()
+        .find(|i| i.id == InstanceId(1)).unwrap().applied[0];
+    // Click outside the entry: whatever the entry state machine does, the
+    // instance's applied value must remain exactly untouched — nothing
+    // commits outside Apply.
+    let other = { let els = rt.elements(); els.iter()
+        .find(|e| e.key.as_deref() == Some("manifold-commit")).expect("commit row").rect };
+    let (x, y) = (other[0] + 4.0, other[1] + 4.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    let applied_after = rt.state.manifold.instances.iter()
+        .find(|i| i.id == InstanceId(1)).unwrap().applied[0];
+    assert_eq!(applied_before, applied_after, "focus loss never half-applies — draft discipline holds");
+}

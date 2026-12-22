@@ -47,6 +47,22 @@ impl Health {
     }
 }
 
+/// Whether printing this instance's output to audio is available, as
+/// certified by the host (U20). The panel never invents availability —
+/// an unavailable print carries the host's exact reason so the disabled
+/// control can expose it to accessibility instead of being silently inert.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PrintAvailability {
+    Available,
+    Unavailable { reason: String },
+}
+
+impl PrintAvailability {
+    pub fn available(&self) -> bool {
+        matches!(self, PrintAvailability::Available)
+    }
+}
+
 /// One instrument instance as the host last reported it.
 #[derive(Clone, Debug)]
 pub struct Instance {
@@ -61,6 +77,10 @@ pub struct Instance {
     /// Original serialized state bytes, preserved byte-exact whenever health
     /// is not Ready or whenever the host supplied them. Never mutated here.
     pub original_bytes: Option<Vec<u8>>,
+    /// Host-certified print availability (U20). Default unavailable with an
+    /// honest reason: a host that never certifies printing never shows an
+    /// active print control.
+    pub print_availability: PrintAvailability,
 }
 
 impl Instance {
@@ -74,6 +94,9 @@ impl Instance {
             applied: values,
             revision: 0,
             original_bytes: Some(descriptor::CORE_FIXTURE.as_bytes().to_vec()),
+            print_availability: PrintAvailability::Unavailable {
+                reason: "print pipeline not connected in the development fixture".to_owned(),
+            },
         }
     }
 }
@@ -320,6 +343,10 @@ pub enum Action {
     Redo,
     /// Musician explicitly reloads a stale draft from current host state.
     ReloadStale,
+    /// Musician requests printing the instance's output to audio. The
+    /// reducer enforces host-certified availability — unavailable print
+    /// never emits.
+    RequestPrint,
     /// Resolve an armed dirty-instance switch: keep parks the current draft
     /// for later return, discard drops it. No switch happens without this
     /// explicit choice.
@@ -448,6 +475,9 @@ pub enum Intent {
     /// stays editable regardless of device state. Navigation only — the
     /// intent executes nothing itself.
     OpenMidiEditor { instance: InstanceId },
+    /// The musician confirmed printing this instance's output to audio.
+    /// Only emitted when the host certified print as available.
+    PrintRequested { instance: InstanceId },
     /// Save a byte-exact copy of the unavailable device's preserved state.
     /// A copy, never a mutation of the original.
     SaveStateCopy { instance: InstanceId },
@@ -792,6 +822,23 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
                 return Err(Refusal::NoEditor);
             }
             Ok(vec![Intent::OpenMidiEditor {
+                instance: editor.instance,
+            }])
+        }
+        RequestPrint => {
+            let editor = state.editor.as_ref().ok_or(Refusal::NoEditor)?;
+            let instance = state
+                .instances
+                .iter()
+                .find(|i| i.id == editor.instance)
+                .ok_or(Refusal::NoEditor)?;
+            // U20: unavailable print never emits — the honest refusal is
+            // the entire contract. The reason stays on the model for the
+            // control's accessibility disclosure.
+            if !instance.print_availability.available() {
+                return Ok(vec![]);
+            }
+            Ok(vec![Intent::PrintRequested {
                 instance: editor.instance,
             }])
         }
