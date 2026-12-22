@@ -1,0 +1,193 @@
+{
+  "schema": 1,
+  "name": "FW241-252 six-voice performance ingestion sheet",
+  "cliCommit": "b69ce251d5c3d65bd0e4a32b2345f06934e41803",
+  "rows": [
+    {
+      "voice": "Keys",
+      "patch": "Hush Felt Keys",
+      "gestureA": {
+        "name": "soft even broken chord",
+        "span": "bars1-2 / ticks0..7680"
+      },
+      "gestureB": {
+        "name": "accented syncopated broken chord",
+        "span": "bars3-4 / ticks7680..15360"
+      },
+      "observedOriginalKeyRange": [
+        62,
+        81
+      ],
+      "practicalRange": "keys53..81 practical; keep velocity below96 for felt attack",
+      "modifiedMove": {
+        "transpose": 2,
+        "velocity_delta": 8
+      },
+      "inverseMove": {
+        "transpose": -2,
+        "velocity_delta": -8
+      },
+      "stableRecipes": {
+        "original": "fw242-247-original-gesture-matrix-recipe.json",
+        "modified": "fw248-modified-gesture-recipe.json",
+        "inverse": "fw250-inverse-gesture-recipe.json"
+      }
+    },
+    {
+      "voice": "Pad",
+      "patch": "Lantern Field Pad",
+      "gestureA": {
+        "name": "close sustained chords",
+        "span": "bars1-2 / ticks0..7680"
+      },
+      "gestureB": {
+        "name": "wide broken voicing",
+        "span": "bars3-4 / ticks7680..15360"
+      },
+      "observedOriginalKeyRange": [
+        31,
+        77
+      ],
+      "practicalRange": "keys41..76 practical; below41 darkens quickly, above76 crowds keys/lead",
+      "modifiedMove": {
+        "transpose": -2,
+        "velocity_delta": 4
+      },
+      "inverseMove": {
+        "transpose": 2,
+        "velocity_delta": -4
+      },
+      "stableRecipes": {
+        "original": "fw242-247-original-gesture-matrix-recipe.json",
+        "modified": "fw248-modified-gesture-recipe.json",
+        "inverse": "fw250-inverse-gesture-recipe.json"
+      }
+    },
+    {
+      "voice": "Bass",
+      "patch": "Twine Octave Bass",
+      "gestureA": {
+        "name": "long restrained roots",
+        "span": "bars1-2 / ticks0..7680"
+      },
+      "gestureB": {
+        "name": "active octave/root alternation",
+        "span": "bars3-4 / ticks7680..15360"
+      },
+      "observedOriginalKeyRange": [
+        31,
+        50
+      ],
+      "practicalRange": "keys28..48 practical; higher octave rows are aliasing checks, not ordinary bass register",
+      "modifiedMove": {
+        "transpose": 12,
+        "velocity_delta": -6
+      },
+      "inverseMove": {
+        "transpose": -12,
+        "velocity_delta": 6
+      },
+      "stableRecipes": {
+        "original": "fw242-247-original-gesture-matrix-recipe.json",
+        "modified": "fw248-modified-gesture-recipe.json",
+        "inverse": "fw250-inverse-gesture-recipe.json"
+      }
+    },
+    {
+      "voice": "Mallet",
+      "patch": "Copper Rain Mallet",
+      "gestureA": {
+        "name": "soft even repeated taps",
+        "span": "bars1-2 / ticks0..7680"
+      },
+      "gestureB": {
+        "name": "wide velocity-accented leaps",
+        "span": "bars3-4 / ticks7680..15360"
+      },
+      "observedOriginalKeyRange": [
+        72,
+        81
+      ],
+      "practicalRange": "keys64..88 practical; velocity contrast is the primary gesture",
+      "modifiedMove": {
+        "shift_ticks": 120,
+        "velocity_delta": 10
+      },
+      "inverseMove": {
+        "shift_ticks": -120,
+        "velocity_delta": -10
+      },
+      "stableRecipes": {
+        "original": "fw242-247-original-gesture-matrix-recipe.json",
+        "modified": "fw248-modified-gesture-recipe.json",
+        "inverse": "fw250-inverse-gesture-recipe.json"
+      }
+    },
+    {
+      "voice": "Lead",
+      "patch": "Glass Meridian Lead",
+      "gestureA": {
+        "name": "legato stepwise line",
+        "span": "bars1-2 / ticks0..7680"
+      },
+      "gestureB": {
+        "name": "wide accented interval line",
+        "span": "bars3-4 / ticks7680..15360"
+      },
+      "observedOriginalKeyRange": [
+        69,
+        81
+      ],
+      "practicalRange": "keys67..91 practical; legato overlaps should remain short",
+      "modifiedMove": {
+        "transpose": -2,
+        "velocity_delta": 10
+      },
+      "inverseMove": {
+        "transpose": 2,
+        "velocity_delta": -10
+      },
+      "stableRecipes": {
+        "original": "fw242-247-original-gesture-matrix-recipe.json",
+        "modified": "fw248-modified-gesture-recipe.json",
+        "inverse": "fw250-inverse-gesture-recipe.json"
+      }
+    },
+    {
+      "voice": "Percussion",
+      "patch": "Static Bloom Percussion",
+      "gestureA": {
+        "name": "straight modulation grid",
+        "span": "bars1-2 / ticks0..7680"
+      },
+      "gestureB": {
+        "name": "offbeat syncopated grid",
+        "span": "bars3-4 / ticks7680..15360"
+      },
+      "observedOriginalKeyRange": [
+        36,
+        53
+      ],
+      "practicalRange": "keys35..72 timbral rows; pitch is noise color, not harmony",
+      "modifiedMove": {
+        "shift_ticks": 60,
+        "velocity_delta": 6
+      },
+      "inverseMove": {
+        "shift_ticks": -60,
+        "velocity_delta": -6
+      },
+      "stableRecipes": {
+        "original": "fw242-247-original-gesture-matrix-recipe.json",
+        "modified": "fw248-modified-gesture-recipe.json",
+        "inverse": "fw250-inverse-gesture-recipe.json"
+      }
+    }
+  ],
+  "fallbacks": {
+    "highVsReducedPolyphony": "original high-performance project versus fw251-reduced-polyphony-fallback-recipe.json",
+    "octaveAliasingByPitch": "fw252-octave-aliasing-check-recipe.json copies Bass gesture A exactly +12 for pairwise pitch verification"
+  },
+  "depthRepresentation": "route rows carry identity; matrix.N.depth stores wire (signed+1)/2",
+  "uploads": "none"
+}

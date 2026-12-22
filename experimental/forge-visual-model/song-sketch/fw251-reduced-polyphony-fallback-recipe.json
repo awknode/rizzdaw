@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Keys",
+      "set": {
+        "polyphony": 4
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Pad",
+      "set": {
+        "polyphony": 3
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Bass",
+      "set": {
+        "polyphony": 2
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Mallet",
+      "set": {
+        "polyphony": 3
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Lead",
+      "set": {
+        "polyphony": 2
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Percussion",
+      "set": {
+        "polyphony": 4
+      }
+    }
+  ]
+}

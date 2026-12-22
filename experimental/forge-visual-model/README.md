@@ -2223,3 +2223,14 @@ Lead/Bass duet clearing four voices. Final renders repeat bit-identically under
 independent CLI process reopen. No F♯ minor Tidemarks material was copied; no
 DSP/product/CLI/Studio/Rune mutation and no audio/project/media/binary artifacts
 are committed.
+
+### FW241–252 six-voice performance ingestion sheet
+
+`FW241-252-PERFORMANCE-SHEET.md` maps each FW217–228 ensemble voice to two
+contrasting gestures with stable original/modified/inverse recipes, practical
+ranges, measured deltas and both fallbacks. It uses exact isolated CLI
+`b69ce251d5c3d65bd0e4a32b2345f06934e41803` and original four-bar musical
+material. Inverse application restores ordered MIDI rows and audio exactly;
+reduced-polyphony and octave-copy fallback renders are distinct. Validator:
+`cargo run --locked --release --example fw241_252_performance_sheet`. Media,
+project files and binaries remain uncommitted.

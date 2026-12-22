@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Keys",
+      "edit": {
+        "from_tick": 7680,
+        "to_tick": 15360,
+        "transpose": 2,
+        "velocity_delta": 8
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Pad",
+      "edit": {
+        "from_tick": 7680,
+        "to_tick": 15360,
+        "transpose": -2,
+        "velocity_delta": 4
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Bass",
+      "edit": {
+        "from_tick": 7680,
+        "to_tick": 15360,
+        "transpose": 12,
+        "velocity_delta": -6
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Mallet",
+      "edit": {
+        "from_tick": 7680,
+        "to_tick": 15360,
+        "shift_ticks": 120,
+        "velocity_delta": 10
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "edit": {
+        "from_tick": 7680,
+        "to_tick": 15360,
+        "transpose": -2,
+        "velocity_delta": 10
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Percussion",
+      "edit": {
+        "from_tick": 7680,
+        "to_tick": 15360,
+        "shift_ticks": 60,
+        "velocity_delta": 6
+      }
+    }
+  ]
+}

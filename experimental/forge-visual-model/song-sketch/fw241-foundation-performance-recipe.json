@@ -1,0 +1,375 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "live_forge",
+      "name": "Keys",
+      "bars": 4,
+      "patch": {
+        "preset": "Hush Felt Keys",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc2.level",
+            "slot": 2,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 3,
+            "source": "key"
+          }
+        ],
+        "set": {
+          "env1.attack": 0.0018,
+          "env1.decay": 0.6492379,
+          "env1.release": 0.6314774,
+          "env1.sustain": 0.38,
+          "env2.attack": 0.0004,
+          "env2.decay": 0.599806,
+          "env2.release": 0.5243564,
+          "env2.sustain": 0.0,
+          "filter1.cutoff": 0.58,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.1,
+          "matrix.1.depth": 0.67,
+          "matrix.2.depth": 0.65,
+          "matrix.3.depth": 0.56,
+          "mode": "poly",
+          "osc1.level": 0.43,
+          "osc1.pos": 0.38,
+          "osc1.random": 0.08,
+          "osc1.spread": 0.22,
+          "osc1.table": "Gold Keys",
+          "osc1.unison": 1,
+          "osc2.level": 0.1,
+          "osc2.pos": 0.3,
+          "osc2.table": "Wire Chime",
+          "polyphony": 10
+        },
+        "version": 1
+      }
+    },
+    {
+      "op": "live_forge",
+      "name": "Pad",
+      "bars": 4,
+      "patch": {
+        "preset": "Lantern Field Pad",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "lfo1"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc1.pos",
+            "slot": 2,
+            "source": "lfo2"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 3,
+            "source": "env2"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 4,
+            "source": "velocity"
+          }
+        ],
+        "set": {
+          "env1.attack": 0.115,
+          "env1.decay": 0.8323084,
+          "env1.release": 0.7978005,
+          "env1.sustain": 0.78,
+          "env2.attack": 0.21,
+          "env2.decay": 0.8558976,
+          "env2.release": 0.7900294,
+          "env2.sustain": 1.0,
+          "filter1.cutoff": 0.43,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.17,
+          "lfo1.bipolar": true,
+          "lfo1.global": true,
+          "lfo1.origin": "transport",
+          "lfo1.shape": "triangle",
+          "lfo1.sync": "1/1",
+          "lfo2.bipolar": true,
+          "lfo2.global": true,
+          "lfo2.origin": "transport",
+          "lfo2.shape": "sine",
+          "lfo2.sync": "1/2",
+          "matrix.1.depth": 0.62,
+          "matrix.2.depth": 0.59,
+          "matrix.3.depth": 0.61,
+          "matrix.4.depth": 0.55,
+          "mode": "poly",
+          "osc1.detune": 0.17,
+          "osc1.level": 0.37,
+          "osc1.pos": 0.24,
+          "osc1.random": 0.26,
+          "osc1.spread": 0.74,
+          "osc1.table": "Underpass Choir",
+          "osc1.unison": 4,
+          "osc2.detune": 0.13,
+          "osc2.level": 0.25,
+          "osc2.pos": 0.58,
+          "osc2.spread": 0.66,
+          "osc2.table": "Slow Braid",
+          "osc2.unison": 3,
+          "polyphony": 8
+        },
+        "version": 1
+      }
+    },
+    {
+      "op": "live_forge",
+      "name": "Bass",
+      "bars": 4,
+      "patch": {
+        "preset": "Twine Octave Bass",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc1.level",
+            "slot": 2,
+            "source": "velocity"
+          }
+        ],
+        "set": {
+          "env1.attack": 0.0002,
+          "env1.decay": 0.544619,
+          "env1.release": 0.4834147,
+          "env1.sustain": 0.72,
+          "filter1.cutoff": 0.34,
+          "filter1.drive": 0.12,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.13,
+          "glide.time": 0.013,
+          "glide.trigger": "legato",
+          "glide.type": "time",
+          "matrix.1.depth": 0.62,
+          "matrix.2.depth": 0.57,
+          "mode": "legato",
+          "osc1.level": 0.56,
+          "osc1.pos": 0.22,
+          "osc1.random": 0.1,
+          "osc1.spread": 0.16,
+          "osc1.table": "Low Voltage",
+          "osc1.unison": 1,
+          "osc2.level": 0.12,
+          "osc2.pos": 0.08,
+          "osc2.table": "Basic",
+          "polyphony": 4
+        },
+        "version": 1
+      }
+    },
+    {
+      "op": "live_forge",
+      "name": "Mallet",
+      "bars": 4,
+      "patch": {
+        "preset": "Copper Rain Mallet",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc2.level",
+            "slot": 2,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 3,
+            "source": "env2"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 4,
+            "source": "key"
+          }
+        ],
+        "set": {
+          "env1.attack": 0.0001,
+          "env1.decay": 0.6146092,
+          "env1.release": 0.5689702,
+          "env1.sustain": 0.08,
+          "env2.attack": 5e-05,
+          "env2.decay": 0.5349951,
+          "env2.release": 0.4650049,
+          "env2.sustain": 0.0,
+          "filter1.cutoff": 0.68,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.15,
+          "matrix.1.depth": 0.74,
+          "matrix.2.depth": 0.73,
+          "matrix.3.depth": 0.62,
+          "matrix.4.depth": 0.575,
+          "mode": "poly",
+          "osc1.level": 0.48,
+          "osc1.pos": 0.48,
+          "osc1.random": 0.14,
+          "osc1.spread": 0.24,
+          "osc1.table": "Wire Chime",
+          "osc1.unison": 1,
+          "osc2.level": 0.17,
+          "osc2.pos": 0.34,
+          "osc2.table": "Gold Keys",
+          "polyphony": 8
+        },
+        "version": 1
+      }
+    },
+    {
+      "op": "live_forge",
+      "name": "Lead",
+      "bars": 4,
+      "patch": {
+        "preset": "Glass Meridian Lead",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc1.pos",
+            "slot": 2,
+            "source": "key"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc1.pos",
+            "slot": 3,
+            "source": "lfo1"
+          }
+        ],
+        "set": {
+          "env1.attack": 0.0006,
+          "env1.decay": 0.588575,
+          "env1.release": 0.5759368,
+          "env1.sustain": 0.7,
+          "filter1.cutoff": 0.61,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.18,
+          "glide.time": 0.021,
+          "glide.trigger": "legato",
+          "glide.type": "time",
+          "lfo1.bipolar": true,
+          "lfo1.origin": "note",
+          "lfo1.shape": "sine",
+          "lfo1.sync": "1/8",
+          "matrix.1.depth": 0.66,
+          "matrix.2.depth": 0.55,
+          "matrix.3.depth": 0.54,
+          "mode": "legato",
+          "osc1.level": 0.5,
+          "osc1.pos": 0.44,
+          "osc1.random": 0.06,
+          "osc1.spread": 0.18,
+          "osc1.table": "Glass Pennant",
+          "osc1.unison": 1,
+          "osc2.level": 0.13,
+          "osc2.pos": 0.25,
+          "osc2.table": "Basic",
+          "polyphony": 5
+        },
+        "version": 1
+      }
+    },
+    {
+      "op": "live_forge",
+      "name": "Percussion",
+      "bars": 4,
+      "patch": {
+        "preset": "Static Bloom Percussion",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "lfo1"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 2,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc1.pos",
+            "slot": 3,
+            "source": "env1"
+          }
+        ],
+        "set": {
+          "env1.attack": 5e-05,
+          "env1.decay": 0.5124633,
+          "env1.release": 0.4746288,
+          "env1.sustain": 0.0,
+          "filter1.cutoff": 0.59,
+          "filter1.drive": 0.16,
+          "filter1.mode": "band",
+          "filter1.resonance": 0.25,
+          "lfo1.bipolar": true,
+          "lfo1.global": true,
+          "lfo1.origin": "transport",
+          "lfo1.shape": "steps",
+          "lfo1.sync": "1/16",
+          "matrix.1.depth": 0.64,
+          "matrix.2.depth": 0.6,
+          "matrix.3.depth": 0.58,
+          "mode": "poly",
+          "osc1.level": 0.58,
+          "osc1.pos": 0.54,
+          "osc1.random": 0.34,
+          "osc1.spread": 0.12,
+          "osc1.table": "Sand Tray",
+          "osc1.unison": 1,
+          "osc2.level": 0.11,
+          "osc2.pos": 0.31,
+          "osc2.table": "Basic",
+          "polyphony": 8
+        },
+        "version": 1
+      }
+    },
+    {
+      "op": "tempo",
+      "bpm": 100
+    },
+    {
+      "op": "master",
+      "volume_db": -3.0
+    }
+  ]
+}
