@@ -19,17 +19,30 @@ pub enum MeterStatus {
     DeviceLoss,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SideMeters {
+    /// Per-side dBFS readings. `None` = unavailable for THIS side (mono
+    /// source, missing tap) — never presented as silence. Negative
+    /// infinity is a VALID reading (digital silence) distinct from both.
+    pub peak_db: Option<f32>,
+    pub hold_db: Option<f32>,
+    pub rms_db: Option<f32>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeterDetailModel {
     pub key: String,
     /// Host-supplied channel identifier this detail belongs to.
     pub channel: String,
     pub status: MeterStatus,
-    /// dBFS readings. `None` = no reading available. Negative infinity is
-    /// a VALID reading (digital silence) and is rendered as such.
-    pub peak_db: Option<f32>,
-    pub hold_db: Option<f32>,
-    pub rms_db: Option<f32>,
+    /// Per-side readings: left/right independently truthful — one side
+    /// can be unavailable while the other reads real signal.
+    pub left: SideMeters,
+    pub right: SideMeters,
+    /// Host mute truth: a muted channel is INTENTIONALLY silent by user
+    /// action — distinct from both signal silence and unavailability,
+    /// and disclosed as mute rather than implying the source is quiet.
+    pub muted: bool,
     /// Channel-specific signed gain reduction in dB, as supplied. `None`
     /// when the channel has no dynamics section or no reading.
     pub gain_reduction_db: Option<f32>,
@@ -85,10 +98,12 @@ pub fn dispatch_meter_detail<S: MeterDetailHost>(s: &mut S, action: MeterDetailA
 /// infinity as the honest silence marker, positive infinity rejected as
 /// invalid rather than rendered.
 pub fn db_text(value: Option<f32>) -> String {
+    // Truthful units: these are digital full-scale readings — "dBFS",
+    // never the bare "dB" that could be misread as an analog reference.
     match value {
-        None => "no reading".to_owned(),
-        Some(v) if v == f32::NEG_INFINITY => "-inf dB".to_owned(),
-        Some(v) if v.is_finite() => format!("{:+.1} dB", v),
+        None => "unavailable".to_owned(),
+        Some(v) if v == f32::NEG_INFINITY => "-inf dBFS (silence)".to_owned(),
+        Some(v) if v.is_finite() => format!("{:+.1} dBFS", v),
         Some(_) => "invalid reading".to_owned(),
     }
 }
@@ -114,22 +129,39 @@ pub fn view<S: MeterDetailHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
         );
     }
 
-    let rows_data = [
-        ("peak", model.peak_db),
-        ("hold", model.hold_db),
-        ("rms", model.rms_db),
-    ];
-    for (name, value) in rows_data {
+    // Mute disclosure FIRST: a muted channel's readings may be real, but
+    // the audible truth is intentional silence — distinct from -inf.
+    if model.muted {
         panel = panel.child(
-            row()
-                .key(format!("{key}-{name}"))
-                .child(
-                    text(format!("{name} {}", db_text(value)))
-                        .font(CAPTION)
-                        .color(if value.is_some() { t.text } else { t.secondary })
-                        .key(format!("{key}-{name}-label")),
-                ),
+            text("channel muted — output intentionally silent")
+                .font(CAPTION)
+                .color(t.warning)
+                .key(format!("{key}-muted")),
         );
+    }
+
+    // Per-side rows: each side states its own truth — unavailable, real
+    // silence, or a reading. Compact fit: bounded at 40 chars so narrow
+    // detail panes never overflow.
+    for (side_name, side) in [("L", &model.left), ("R", &model.right)] {
+        for (name, value) in [
+            ("peak", side.peak_db),
+            ("hold", side.hold_db),
+            ("rms", side.rms_db),
+        ] {
+            let full = format!("{side_name} {name} {}", db_text(value));
+            let fitted = super::label_fit::fit(&full, 40);
+            panel = panel.child(
+                row()
+                    .key(format!("{key}-{side_name}-{name}"))
+                    .child(
+                        text(fitted)
+                            .font(CAPTION)
+                            .color(if value.is_some() { t.text } else { t.secondary })
+                            .key(format!("{key}-{side_name}-{name}-label")),
+                    ),
+            );
+        }
     }
     // Gain reduction: channel-specific signed dB, honest absence.
     panel = panel.child(

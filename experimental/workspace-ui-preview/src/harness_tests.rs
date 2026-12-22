@@ -3012,10 +3012,10 @@ use crate::workspace_ui::meter_detail::{MeterDetailAction, MeterStatus, db_text,
 
 #[test]
 fn uiw24_db_text_exact_and_honest() {
-    assert_eq!(db_text(Some(-3.2)), "-3.2 dB");
-    assert_eq!(db_text(Some(0.0)), "+0.0 dB", "signed zero exact");
-    assert_eq!(db_text(Some(f32::NEG_INFINITY)), "-inf dB", "silence is a valid reading");
-    assert_eq!(db_text(None), "no reading", "absence is not zero");
+    assert_eq!(db_text(Some(-3.2)), "-3.2 dBFS");
+    assert_eq!(db_text(Some(0.0)), "+0.0 dBFS", "signed zero exact");
+    assert_eq!(db_text(Some(f32::NEG_INFINITY)), "-inf dBFS (silence)", "silence is a valid reading");
+    assert_eq!(db_text(None), "unavailable", "absence is not zero and not silence");
     assert_eq!(db_text(Some(f32::NAN)), "invalid reading", "never render garbage");
 }
 
@@ -3024,21 +3024,22 @@ fn uiw24_readings_render_exactly() {
     let mut rt = tall_runtime(1.0);
     rt.frame(0.016);
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
-    assert!(labels.iter().any(|l| l == "peak -3.2 dB"), "exact peak: {:?}", labels);
-    assert!(labels.iter().any(|l| l == "hold -1.5 dB"), "exact hold");
-    assert!(labels.iter().any(|l| l == "rms -18.7 dB"), "exact rms");
-    assert!(labels.iter().any(|l| l == "gain reduction -4.6 dB"), "channel-specific signed GR");
+    assert!(labels.iter().any(|l| l == "L peak -3.2 dBFS"), "exact left peak: {:?}", labels.iter().filter(|l| l.contains("peak")).collect::<Vec<_>>());
+    assert!(labels.iter().any(|l| l == "R peak -4.1 dBFS"), "exact right peak — sides independent");
+    assert!(labels.iter().any(|l| l == "L hold -1.5 dBFS"), "exact hold");
+    assert!(labels.iter().any(|l| l == "L rms -18.7 dBFS"), "exact rms");
+    assert!(labels.iter().any(|l| l == "gain reduction -4.6 dBFS"), "channel-specific signed GR");
 }
 
 #[test]
 fn uiw24_device_loss_vs_silence_distinct() {
     let mut rt = tall_runtime(1.0);
     // Silence: live status, -inf readings — renders as valid readings.
-    rt.state.meters[0].peak_db = Some(f32::NEG_INFINITY);
+    rt.state.meters[0].left.peak_db = Some(f32::NEG_INFINITY);
     rt.state.meters[0].revision += 1;
     rt.frame(0.016);
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
-    assert!(labels.iter().any(|l| l == "peak -inf dB"), "silence is a real reading not an error");
+    assert!(labels.iter().any(|l| l == "L peak -inf dBFS (silence)"), "silence is a real reading not an error: {:?}", labels.iter().filter(|l| l.contains("peak")).collect::<Vec<_>>());
     assert!(!labels.iter().any(|l| l.contains("device lost")), "no loss claim when live");
     // Device loss: distinct honest state, no readings rendered at all.
     // Harness truth: direct field mutation does not invalidate rendering;
@@ -3052,9 +3053,9 @@ fn uiw24_device_loss_vs_silence_distinct() {
     rt.settle_all();
     rt.frame(0.016);
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
-    eprintln!("after loss: {:?}", labels.iter().filter(|l| l.starts_with("peak") || l.contains("lost")).collect::<Vec<_>>());
+    
     assert!(labels.iter().any(|l| l.contains("Audio device lost")), "loss disclosed exactly");
-    assert!(!labels.iter().any(|l| l.starts_with("peak ")), "no fake peak during loss");
+    assert!(!labels.iter().any(|l| l.starts_with("L peak") || l.starts_with("R peak")), "no fake peak during loss");
 }
 
 #[test]
@@ -3087,24 +3088,7 @@ fn uiw24_absent_gr_is_honest() {
     });
     rt.frame(0.016);
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
-    assert!(labels.iter().any(|l| l == "gain reduction no reading"), "absent GR honest not zero-filled");
-}
-
-#[test]
-fn uiw24_minimal_loss_render() {
-    let mut rt = tall_runtime(1.0);
-    // Exact failing sequence probe: two sequential mutations.
-    rt.frame(0.016);
-    rt.state.meters[0].peak_db = Some(f32::NEG_INFINITY);
-    rt.state.meters[0].revision += 1;
-    rt.frame(0.016);
-    let l1: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
-    eprintln!("probe after m1: {:?}", l1.iter().filter(|l| l.starts_with("peak")).collect::<Vec<_>>());
-    rt.state.meters[0].status = MeterStatus::DeviceLoss;
-    rt.state.meters[0].revision += 1;
-    rt.frame(0.016);
-    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
-    eprintln!("probe after m2: {:?}", labels.iter().filter(|l| l.contains("device") || l.starts_with("peak")).collect::<Vec<_>>());
+    assert!(labels.iter().any(|l| l == "gain reduction unavailable"), "absent GR honest not zero-filled");
 }
 
 // ---------------------------------------------------------------------
@@ -4335,5 +4319,63 @@ fn uiw32_design_tokens_meet_contrast() {
         // Danger must stay legible — it labels destructive actions.
         let danger = contrast_ratio(fg(t.danger), panel);
         assert!(danger >= 3.0, "{dir:?} danger/panel {danger:.2} below floor");
+    }
+}
+
+// ---------------------------------------------------------------------
+// UIW33: per-side unavailable vs silence vs mute, truthful units.
+
+#[test]
+fn uiw33_per_side_independent_states() {
+    let mut rt = tall_runtime(1.0);
+    // Left silent, right unavailable — simultaneously distinct.
+    rt.update(|s, _tx| {
+        s.meters[0].left.peak_db = Some(f32::NEG_INFINITY);
+        s.meters[0].right.peak_db = None;
+        s.meters[0].revision += 1;
+    });
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "L peak -inf dBFS (silence)"), "left silence exact: {:?}", labels.iter().filter(|l| l.contains("peak")).collect::<Vec<_>>());
+    assert!(labels.iter().any(|l| l == "R peak unavailable"), "right unavailable — NOT silence, NOT zero");
+}
+
+#[test]
+fn uiw33_mute_distinct_from_silence() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.meters[0].muted = true;
+        s.meters[0].revision += 1;
+    });
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.contains("muted") && l.contains("intentionally silent")), "mute disclosed as intentional action: {:?}", labels.iter().filter(|l| l.contains("mute")).collect::<Vec<_>>());
+    // Real readings still render truthfully — mute doesn't erase the signal truth.
+    assert!(labels.iter().any(|l| l == "L peak -3.2 dBFS"), "readings stay truthful under mute");
+}
+
+#[test]
+fn uiw33_truthful_units_everywhere() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // Every meter dB reading carries the full-scale unit — bare "dB"
+    // never appears in THIS module's rows (other widgets have their own
+    // unit contracts).
+    for l in labels.iter().filter(|l| l.starts_with("L ") || l.starts_with("R ") || l.starts_with("gain reduction")) {
+        if l.contains("dB") {
+            assert!(l.contains("dBFS"), "truthful unit: {l}");
+        }
+    }
+}
+
+#[test]
+fn uiw33_compact_fit_bounded() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // All meter labels bounded at 40 chars — compact panes never overflow.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    for l in labels.iter().filter(|l| l.starts_with("L ") || l.starts_with("R ")) {
+        assert!(l.chars().count() <= 40, "compact fit: {l:?}");
     }
 }
