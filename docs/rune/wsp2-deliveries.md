@@ -14,6 +14,12 @@
 
 ### Decisions after the snapshots
 
+**Working changes, read-only follow-up at `603516aea`.** Against the 452 published tips after the documentation push, there were 477 distinct branch-reachable unpublished commits, 80 more detached-only and 34 auxiliary-only. All integration work through `a43060880` was published. These counts use `git rev-list --count` for local heads excluding the published tips, worktree heads excluding both sets and finally `--all` excluding all three. Owner worktrees stayed in place. The private first-pass file `wsp2-a-git.tsv` SHA-256 is `fe0fb9e235d0166a80383ccfcf9df1e3783cd7eeb66ddaaf5d6ca4538391afb1`.
+
+We compared the 156 changed or untracked `.rs`, `.toml` and `.py` files across eight dirty checkouts with `git hash-object --no-filters` against `git rev-list --objects a43060880`. Of those, 154 matched blobs somewhere in candidate history (historical presence only). Two PowerShell files matched line-for-line ignoring line endings at the candidate or `d6f3d442c`. Untracked soak artifacts and captures remain private, with no qualification credit.
+
+The two distinct source files belong to **WT274**, `task/rune-r8-integration` (7, deferred owner draft). The proposed track-wide written-attack count and shortcut change are uncommitted. `studio/notes.rs::show_edge` covers current-clip trimming and `studio/notes/batch.rs::select_loop` selects scheduled attacks in a rehearsal window; neither provides a whole-track census. `src/bin/studio.rs` still uses Command-J for Consolidate. Changing that binding requires owner review and mounted regression coverage. No draft contents were copied.
+
 | Source | Disposition and consumer |
 |---|---|
 | `task/man-forge-native`, `task/man-rune-ui`, `task/man-studio-integration`, `task/man-windows-checks` | 2 Bow/Grains adaptations `7155304a` and `bf4cea32`, panel/state through `543a9ca07`; 6 Studio predecessor; 5 separate Windows harness. Keep the retained renderer and Manifold pin. |
@@ -22,7 +28,7 @@
 | `task/workspace-forge-visual-093` | 2 [FW265–300 examples](../../examples/forge-performance/README.md) `b0908dec0`, grid comparator `8a478c862`, 65 original files and attributed upstream grid/notice. FW253–264 production remains a separate reference (5). Six Ensemble drafts already have a Studio consumer. Preserve standalone plugin, headless bridge, probes and experimental DSP separately (5). |
 | `244a89770`, `99cf9a9c2` | 5 ordered burst analyzer recovered at `aba739f28` for complete offline traces only. 6 alternate key preflight superseded; 2 sibling and mixed-edge feedback tests adapted to `crates/rizz-engine/tests/vst3_key_routes.rs` at `830cfbaed`. Offline CLAP repair coverage `f17d0d2ca` checks selection, neighbor and history. |
 | PR9 `f50ac1288`, `2297d29c5`; `task/macos-studio` `ff0e4bff0` | 2 [factory backing verifier](check_wsp2_factory.py) `8a478c862`; exact Darwin sibling WAV guard `d14bcbe09` in CLI, native test pending. Retain historical receivers, packaging and release scripts on source branches. |
-| Eight unresolved remote rows | Classic paged retry `6e8d00cb9` and historical notice gate `a037661ad` require separate Classic/release review. T-164 needs contract approval. T-229 needs real host verification. Three Mac lines still lack bundle, lifecycle and native evidence. R7 Beatcut/selection/scheduler research stays isolated. No wholesale imports. |
+| Eight unresolved remote rows | Classic paged retry `6e8d00cb9` and historical notice gate `c7c8ae2c4` on tip `a037661ad` require separate Classic/release review. `apps/rizzdaw/src/audio.rs::page_failure` clears pending transport, unlike the branch's retained explicit seek. The notice checks target the desktop 0.9.2 package. T-164 needs contract approval. T-229 needs real host verification. Three Mac lines still lack bundle, lifecycle and native evidence. R7 Beatcut/selection/scheduler research stays isolated. No wholesale imports. |
 
 ## Completion freeze — corrective preflight `f2c6dad66`
 
