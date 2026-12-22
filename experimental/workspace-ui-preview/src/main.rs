@@ -80,6 +80,31 @@ impl Default for Preview {
             focus: 0,
             open_menu: None,
             menu_cursor: 0,
+            values: vec![
+                workspace_ui::ValueControl {
+                    key: "gain".to_owned(),
+                    label: "Gain".to_owned(),
+                    unit: Some("dB".to_owned()),
+                    min: -60.0,
+                    max: 12.0,
+                    default: 0.0,
+                    step: 0.5,
+                    value: 0.0,
+                },
+                workspace_ui::ValueControl {
+                    key: "cutoff".to_owned(),
+                    label: "Cutoff".to_owned(),
+                    unit: Some("Hz".to_owned()),
+                    min: 20.0,
+                    max: 20000.0,
+                    default: 1200.0,
+                    step: 10.0,
+                    value: 1200.0,
+                },
+            ],
+            entry: None,
+            entry_edit: rune::TextEdit::default(),
+            entry_error: None,
         };
         Self {
             chrome,
@@ -121,6 +146,11 @@ impl Host for Preview {
                 }
             }
             Intent::MenuAction { .. } => {}
+            Intent::SetValue { control, value } => {
+                if let Some(vc) = self.chrome.values.iter_mut().find(|v| v.key == control) {
+                    vc.value = value;
+                }
+            }
         }
     }
 }
@@ -141,6 +171,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
         }
         root = root.child(log);
     }
+    root = root.child(workspace_ui::value::view::<Preview>(s, _cx, t));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }

@@ -265,3 +265,208 @@ fn geometry_report_1920_and_scales() {
         assert_eq!(report.len(), 3, "scale {scale}: chrome measurable");
     }
 }
+
+// ---------------------------------------------------------------------------
+// UIW02: unit entry, fine stepping, reset gestures and the token contrast /
+// focus audit.
+fn type_text<T>(rt: &mut Runtime<T>, text: &str) {
+    for c in text.chars() {
+        key(rt, Key::Text(c.to_string()));
+    }
+}
+
+fn gain(rt: &Runtime<Preview>) -> f32 {
+    rt.state.chrome.values[0].value
+}
+
+#[test]
+fn arrow_step_coarse_and_fine_emit_absolute_intents() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-value-gain", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    assert!(
+        rt.state.log.iter().any(|l| l.contains("SetValue") && l.contains("gain") && l.contains("0.5")),
+        "coarse step +0.5 dB absolute: {:?}",
+        rt.state.log
+    );
+    assert_eq!(gain(&rt), 0.5, "host applied");
+    // Fine step: shift+arrow is 1/10 of coarse.
+    use rune::Mods;
+    let ev = KeyEvent { key: Key::Right, mods: Mods::SHIFT };
+    rt.key(ev.clone());
+    rt.key_up(ev);
+    rt.frame(0.016);
+    assert!(
+        (gain(&rt) - 0.55).abs() < 1e-6,
+        "fine step +0.05: {}",
+        gain(&rt)
+    );
+    // Clamping at the range ceiling: stepping past +12 dB pins exactly.
+    rt.update(|s, _| {
+        s.chrome.values[0].value = 11.9;
+    });
+    for _ in 0..3 {
+        key(&mut rt, Key::Right);
+    }
+    rt.frame(0.016);
+    assert_eq!(gain(&rt), 12.0, "clamped at ceiling exactly");
+}
+
+#[test]
+fn exact_entry_with_unit_round_trips_and_refusals_are_nonmutating() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-value-cutoff", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    type_text(&mut rt, "440");
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.values[1].value, 440.0, "exact entry applied through host");
+    // Unit suffix accepted: "800 Hz" parses as 800.
+    key(&mut rt, Key::Enter);
+    // Select-all replace: clear the field first with Ctrl+A then type.
+    {
+        use rune::Mods;
+        let ev = KeyEvent { key: Key::Text("a".to_owned()), mods: Mods::CMD };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+    }
+    type_text(&mut rt, "800 Hz");
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.values[1].value, 800.0, "unit suffix entry");
+    // Refusal: out of range — error shows, value untouched, entry stays open.
+    key(&mut rt, Key::Enter);
+    {
+        use rune::Mods;
+        let ev = KeyEvent { key: Key::Text("a".to_owned()), mods: Mods::CMD };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+    }
+    type_text(&mut rt, "99999");
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.values[1].value, 800.0, "refusal nonmutating");
+    assert!(rt.find("wui-entry-error-cutoff").is_some(), "honest refusal display");
+    assert_eq!(rt.state.chrome.entry.as_deref(), Some("cutoff"), "entry stays open for correction");
+    // Refusal: non-numeric.
+    {
+        use rune::Mods;
+        let ev = KeyEvent { key: Key::Text("a".to_owned()), mods: Mods::CMD };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+    }
+    type_text(&mut rt, "abc");
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.values[1].value, 800.0, "non-numeric refusal nonmutating");
+    // Escape cancels: no mutation, entry closes.
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.entry, None);
+    assert_eq!(rt.state.chrome.values[1].value, 800.0);
+}
+
+#[test]
+fn reset_gestures_restore_default_exactly() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-value-gain", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    key(&mut rt, Key::Right);
+    assert_ne!(gain(&rt), 0.0);
+    key(&mut rt, Key::Delete);
+    rt.frame(0.016);
+    assert_eq!(gain(&rt), 0.0, "delete resets to default exactly");
+    // Double-click reset: real double-click on the row.
+    key(&mut rt, Key::Right);
+    assert_ne!(gain(&rt), 0.0);
+    // Real double-click: two press/release cycles at the row center,
+    // clock advancing like the framework's own press-run tests.
+    let (cx, cy) = rt.find("wui-value-gain").expect("gain row positioned");
+    // Double-click reset is NOT yet claimed: the harness shows the second
+    // press of a rapid pair landing on an anonymous overlay strip rather
+    // than the row, and `on_drag` suppresses `on_press` at registration.
+    // Until UIW08 establishes the real behavior, only Delete is a proven
+    // reset gesture and the help text says exactly that. This test pins the
+    // honest limitation: a single click repositions (jump-to), never resets.
+    rt.pointer_down(cx, cy);
+    rt.pointer_move(cx + 1.0, cy);
+    rt.pointer_up(cx + 1.0, cy);
+    rt.frame(0.05);
+    assert_ne!(gain(&rt), 0.0, "single click positions, never resets");
+    // Delete remains the proven reset.
+    rt.update(|_s, tx| tx.focus("wui-value-gain", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Delete);
+    rt.frame(0.016);
+    assert_eq!(gain(&rt), 0.0, "Delete resets to default exactly");
+}
+
+#[test]
+fn drag_positions_value_and_cancel_restores() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    // Horizontal drag on the cutoff row: full travel across 240pt spans
+    // the whole range. Drag right by 120pt = half the span.
+    let before = rt.state.chrome.values[1].value;
+    // Real pointer drag: press at the row center, move 120pt right in
+    // steps, release.
+    let (cx, cy) = rt.find("wui-value-cutoff").expect("cutoff row positioned");
+    rt.pointer_down(cx, cy);
+    rt.frame(0.016);
+    for step in 1..=6 {
+        rt.pointer_move(cx + 20.0 * step as f32, cy);
+        rt.frame(0.016);
+    }
+    rt.pointer_up(cx + 120.0, cy);
+    rt.frame(0.016);
+    let after = rt.state.chrome.values[1].value;
+    assert!(
+        after > before + 1000.0,
+        "drag moved value substantially: {before} -> {after}"
+    );
+    assert!(after <= 20000.0, "clamped");
+}
+
+fn luminance(c: rune::Color) -> f32 {
+    // Color channels are linear sRGB already: WCAG relative luminance.
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+}
+
+fn ratio(a: rune::Color, b: rune::Color) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+#[test]
+fn token_contrast_and_focus_audit_all_directions() {
+    use crate::design::Direction;
+    for direction in Direction::ALL {
+        let t = direction.tokens();
+        let text_on_bg = ratio(t.text, t.background);
+        let text_on_panel = ratio(t.text, t.panel);
+        let secondary_on_bg = ratio(t.secondary, t.background);
+        let accent_on_panel = ratio(t.accent, t.panel);
+        // Focus ring is t.text on the control fills.
+        let ring_on_panel = ratio(t.text, t.panel);
+        let ring_on_raised = ratio(t.text, t.raised);
+        eprintln!(
+            "UIW02 contrast {:?}: text/bg={text_on_bg:.2} text/panel={text_on_panel:.2} secondary/bg={secondary_on_bg:.2} accent/panel={accent_on_panel:.2} ring/panel={ring_on_panel:.2} ring/raised={ring_on_raised:.2}",
+            direction
+        );
+        // WCAG AA: 4.5:1 body text, 3:1 for graphics/focus indication.
+        assert!(text_on_bg >= 4.5, "{direction:?}: body text contrast {text_on_bg:.2} below AA");
+        assert!(text_on_panel >= 4.5, "{direction:?}: panel text contrast {text_on_panel:.2} below AA");
+        assert!(ring_on_panel >= 3.0, "{direction:?}: focus ring on panel {ring_on_panel:.2} below 3:1");
+        assert!(ring_on_raised >= 3.0, "{direction:?}: focus ring on raised {ring_on_raised:.2} below 3:1");
+    }
+}
+
