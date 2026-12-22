@@ -987,6 +987,16 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     }
     let was = s.playing;
     s.playing = info.status.playing;
+    // The Record header reads the acknowledged device position, not the
+    // optimistic editor cursor. A stopped seek can arrive after pending drains.
+    // Publish this last change even on the idle path; don't redraw on silence.
+    #[cfg(feature = "workspace-experimental")]
+    if s.page == Page::Record {
+        finished |= s.frame.as_ref().is_none_or(|old| {
+            old.status.position_samples != info.status.position_samples
+                || old.status.sample_rate != info.status.sample_rate
+        });
+    }
     // A prepared keybed monitor can sound at any moment independent of the
     // transport: its measured peaks belong on the track and master meters
     // even while stopped, so telemetry publication must not idle out.

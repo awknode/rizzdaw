@@ -3370,6 +3370,11 @@ mod tests {
             })
             .and_then(|e| e.key)
             .expect("fixture WAV");
+        // The real list includes folders before the fixture WAV. A mounted
+        // row may still be wholly outside the scrollport at this height.
+        rt.update(|_, tx| tx.scroll_into_view(row.clone()));
+        rt.settle_all();
+        rt.frame(0.016);
         rt.click(&row);
         rt.frame(0.016);
         assert!(!rt.state.song.ctl.browser_import_active());

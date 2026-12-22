@@ -1501,6 +1501,13 @@ mod tests {
         test: &str,
         run: impl FnOnce(&std::path::Path) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        isolated_case(&format!("welcome::tests::{test}"), run)
+    }
+
+    pub(super) fn isolated_case(
+        test: &str,
+        run: impl FnOnce(&std::path::Path) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         use std::{env, fs, process::Command};
 
         // Studio::new starts the browser before paths can be redirected. Isolate
@@ -1515,7 +1522,7 @@ mod tests {
             let result = Command::new(env::current_exe()?)
                 .current_dir(&root)
                 .arg("--exact")
-                .arg(format!("welcome::tests::{test}"))
+                .arg(test)
                 .env(CHILD, &root)
                 .envs(["TMPDIR", "TMP", "TEMP"].map(|k| (k, &tmp)))
                 .envs(

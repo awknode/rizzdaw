@@ -6,9 +6,18 @@ use std::fs;
 
 #[test]
 fn recovery_review_changed_folder_copy_uses_opaque_ids_and_no_row_actions() -> Result<()> {
-    let staging = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
-    let root = staging.path();
+    crate::welcome::tests::isolated_case(
+        "welcome::review::tests::recovery_review_changed_folder_copy_uses_opaque_ids_and_no_row_actions",
+        changed_folder_copy,
+    )
+}
+
+fn changed_folder_copy(root: &std::path::Path) -> Result<()> {
     let song = root.join("Mix.rizz");
+    ensure!(
+        !crate::recents::is_internal_path(&song),
+        "transient fixture would be excluded from Recents"
+    );
     let audio = root.join("Take.wav");
     fs::write(
         &audio,
