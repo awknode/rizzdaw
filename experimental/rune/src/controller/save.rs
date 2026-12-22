@@ -18,7 +18,9 @@ pub struct SaveTarget(());
 impl SaveTarget {
     pub(super) fn adopt_snapshot(
         ctl: &Controller,
+        _: &std::path::Path,
         _: std::sync::Arc<rizz_core::Document>,
+        _: &str,
     ) -> Result<Self> {
         Self::adopt(ctl)
     }
@@ -189,17 +191,17 @@ mod guarded {
         /// bytes: after create-new publication or a freshly verified open.
         pub fn adopt(ctl: &Controller) -> Result<Self> {
             let opened = ctl.history.opened_digest.as_ref().context(STALE)?;
-            let target = Self::adopt_snapshot(ctl, ctl.project().clone())?;
-            ensure!(&target.generation.digest == opened, STALE);
-            Ok(target)
+            ensure!(!ctl.undo_stack().is_dirty(), STALE);
+            Self::adopt_snapshot(ctl, ctl.source(), ctl.project().clone(), opened)
         }
         pub(in crate::controller) fn adopt_snapshot(
             ctl: &Controller,
+            path: &Path,
             saved: Arc<Document>,
+            digest: &str,
         ) -> Result<Self> {
             // A successful Save As must not grant in-place permission to a
             // recovery, backup or interrupted stage name rejected on reopen.
-            let path = ctl.source();
             let name = path.file_name().and_then(|s| s.to_str()).context(STALE)?;
             let name = name.to_ascii_lowercase();
             // project::publish can leave a complete verified.rizz inside its
@@ -219,20 +221,20 @@ mod guarded {
                 STALE
             );
             ensure!(
-                !ctl.undo_stack().is_dirty()
-                    && path
-                        .extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("rizz")),
+                path.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("rizz")),
                 STALE
             );
             // On Windows pin before capture so even an equal-size replacement
             // cannot slip between the last digest check and acquiring the pin.
             #[cfg(windows)]
             let pin = Some(pin(path).context(STALE)?);
+            let generation = Generation::capture(path, &saved).context(STALE)?;
+            ensure!(generation.digest == digest, STALE);
             Ok(Self {
                 path: path.to_owned(),
                 session: Arc::downgrade(&ctl.history.save_session),
-                generation: Generation::capture(path, &saved).context(STALE)?,
+                generation,
                 #[cfg(windows)]
                 pin,
                 saved,
@@ -332,6 +334,35 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn save_as_replaced_before_adoption_keeps_dirty_original() -> Result<()> {
+        let folder = Folder::new()?;
+        let original = Controller::create(&folder.0.join("original.rizz"))?;
+        let mut ctl = Controller::open_preserving(&original, true)?;
+        ctl.set_tempo(149.)?;
+        let snapshot = ctl.captured_project()?;
+        let (path, digest) = crate::controller::project::publish_generation(
+            &original,
+            &folder.0.join("copy.rizz"),
+            &snapshot,
+            ctl.extensions(),
+        )?;
+        // Same document, different valid container bytes. A parsed document
+        // comparison alone cannot establish the writer's generation.
+        let mut json = rizz_persist::container::decode(&fs::read(&path)?)?;
+        json.push(b' ');
+        fs::write(&path, rizz_persist::container::encode_with_level(&json, 1)?)?;
+        assert!(ctl.finish_save_as(path, snapshot, digest).is_err());
+        assert_eq!(ctl.source(), original);
+        assert!(ctl.undo_stack().is_dirty());
+        assert!(
+            ctl.save_as_verified(&folder.0.join("retry.rizz"))?
+                .is_some()
+        );
+        assert!(!ctl.undo_stack().is_dirty());
+        Ok(())
     }
 
     #[test]

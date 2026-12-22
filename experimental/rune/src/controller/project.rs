@@ -160,6 +160,15 @@ pub(super) fn publish(
     doc: &Document,
     extensions: &Extensions,
 ) -> Result<PathBuf> {
+    publish_generation(source, target, doc, extensions).map(|(path, _)| path)
+}
+
+pub(super) fn publish_generation(
+    source: &Path,
+    target: &Path,
+    doc: &Document,
+    extensions: &Extensions,
+) -> Result<(PathBuf, String)> {
     let target = std::path::absolute(target)?;
     let canonical = canonical_path(source.parent().context("source has no directory")?)?;
     let dir = canonical.as_path();
@@ -181,7 +190,7 @@ pub(super) fn publish(
     let stage = dir.join(format!(".rune-{}", ProjectId::new()));
     fs::create_dir(&stage).context("creating copy staging directory")?;
     let file = stage.join("verified.rizz");
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<String> {
         // Only a durable snapshot needs its generated siblings. Ordinary
         // admission checks (import, print, new MIDI) must stay read-only.
         super::drums::pending(doc)?.publish()?;
@@ -189,14 +198,15 @@ pub(super) fn publish(
         let processors = rizz_engine::DspProcessorFactory::new();
         let forge = rizzdaw_cli::forge::ProjectForge::new(source, &codec, &processors);
         save_atomic(&file, doc, extensions, &forge, &SaveOptions::default())?;
+        let digest = rizz_persist::paths::hash_file(&file)?;
         fs::hard_link(&file, &target)
             .with_context(|| format!("publishing {}", target.display()))?;
-        Ok(())
+        Ok(digest)
     })();
     let _ = fs::remove_file(file);
     let _ = fs::remove_dir(stage);
-    result?;
+    let digest = result?;
     #[cfg(unix)]
     let _ = fs::File::open(dir).and_then(|f| f.sync_all());
-    Ok(target)
+    Ok((target, digest))
 }

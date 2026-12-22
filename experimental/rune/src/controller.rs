@@ -207,9 +207,33 @@ impl DocumentController {
     pub fn save_as_verified(&mut self, path: &Path) -> Result<Option<save::SaveTarget>> {
         self.commit_plugin_changes()?;
         let saved = self.captured_project()?;
-        self.source = self.publish_snapshot(path, &saved)?;
+        project::admission(self.project(), self.render_rate(), self.source())?;
+        let (published, digest) =
+            project::publish_generation(&self.source, path, &saved, &self.extensions)?;
+        self.finish_save_as(published, saved, digest)
+    }
+
+    fn finish_save_as(
+        &mut self,
+        path: PathBuf,
+        saved: Arc<Document>,
+        digest: String,
+    ) -> Result<Option<save::SaveTarget>> {
+        // A verified backup may legitimately lack overwrite permission. A
+        // replaced file, even one with the same notes but different extensions,
+        // must never switch the session or clear its dirty marker.
+        let target = save::SaveTarget::adopt_snapshot(self, &path, saved.clone(), &digest).ok();
+        if target.is_none() {
+            let (loaded, observed) = project::read_session(&path, true)?;
+            ensure!(
+                observed.as_ref() == Some(&digest) && loaded.document == *saved,
+                "Save As file changed during publication · choose another name"
+            );
+        }
+        self.source = path;
+        self.history.opened_digest = Some(digest);
         self.history.mark_saved();
-        Ok(save::SaveTarget::adopt_snapshot(self, saved).ok())
+        Ok(target)
     }
     /// Blocking load. `null_audio` uses the real engine on a timed null driver.
     pub fn open(path: impl AsRef<Path>, null_audio: bool) -> Result<Self> {
