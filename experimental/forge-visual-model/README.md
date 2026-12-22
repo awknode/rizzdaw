@@ -1389,3 +1389,26 @@ all 128 canonical factory names. Direct Rune join site remains
 `experimental/rune/src/studio/forge/editor.rs` `compare_surface`, key pattern
 `forge-compare-row-{key}`. No preset selection execution, audio/audition
 claim, fixture bundle or Rune mutation.
+
+## FW62 end-to-end consumable comparison projection
+
+`build_comparison_projection` combines FW53–FW61 projections into one bounded
+Studio-consumable model. It accepts control-thread inputs already derived from
+real Draft and ParamBlock-compatible state: canonical changed rows, visible
+section order, optional activity classifications, route rows, user-preset
+provenance, selection and a row cap. Output rows carry exact section identity,
+stable flattened ordering, readout keys, activity badges and before/after text;
+routes are sorted by slot. `STUDIO_COMPARE_SURFACE_JOIN_SITE` names the exact
+join site: `experimental/rune/src/studio/forge/editor.rs::compare_surface`,
+key pattern `forge-compare-row-{key}`.
+
+The projection hard-bounds input/output rows at 512 and rejects overlong text
+(512 Unicode scalar values) rather than emitting unbounded UI state. Rows over
+the caller cap are omitted only after deterministic ordering and counted in
+`omitted_row_count`; activity rows for non-changed keys reject instead of
+silently drifting. The stdout example
+`fw62_end_to_end_comparison_projection` uses a real Gold Finch Draft, canonical
+`DraftCompare` rows, atomic `ParamBlock` values, FW55/56 cutoff readout
+fitting, real route mutation, active/inactive classification and missing
+user-preset provenance. It does not mutate drafts after projection, inspect
+live audio, create fixtures, edit Rune/Studio or claim audition.

@@ -5669,3 +5669,145 @@ fn user_preset_load_missing_metadata_has_no_false_factory_association() {
         user_preset_load_provenance(None, Some("Gold Finch"), None, &["", "Gold Finch"]).is_err()
     );
 }
+
+#[test]
+fn end_to_end_comparison_projection_is_stable_bounded_and_joinable() {
+    let orders = [
+        ComparisonSectionOrder {
+            section_id: "oscillator1",
+            visual_title: "Oscillator 1",
+            accessibility_caption: "Oscillator 1",
+            ordered_keys: &["osc1.pos", "osc1.level"],
+        },
+        ComparisonSectionOrder {
+            section_id: "filter1",
+            visual_title: "Filter 1",
+            accessibility_caption: "Filter 1",
+            ordered_keys: &["filter1.cutoff"],
+        },
+    ];
+    let changes = [
+        PatchComparisonChangedParameter {
+            key: "filter1.cutoff".into(),
+            before: "100 Hz".into(),
+            after: "200 Hz".into(),
+        },
+        PatchComparisonChangedParameter {
+            key: "osc1.pos".into(),
+            before: "0.2".into(),
+            after: "0.3".into(),
+        },
+        PatchComparisonChangedParameter {
+            key: "osc1.level".into(),
+            before: "0.4".into(),
+            after: "0.5".into(),
+        },
+    ];
+    let activities = [
+        oscillator_control_activity("osc1.pos", 0.5, ExternalLevelModulation::Absent).unwrap(),
+        oscillator_control_activity("osc1.level", 0.5, ExternalLevelModulation::Absent).unwrap(),
+        filter_control_activity("filter1.cutoff", "low").unwrap(),
+    ];
+    let routes = [
+        compare_modulation_route(
+            None,
+            Some(&ComparisonModulationRoute {
+                slot: 2,
+                source: "env1".into(),
+                via: None,
+                destination: "osc1.pos".into(),
+                depth: 0.2,
+                depth_overridden: false,
+            }),
+        )
+        .unwrap(),
+        compare_modulation_route(
+            Some(&ComparisonModulationRoute {
+                slot: 1,
+                source: "lfo1".into(),
+                via: None,
+                destination: "filter1.cutoff".into(),
+                depth: 0.1,
+                depth_overridden: false,
+            }),
+            None,
+        )
+        .unwrap(),
+    ];
+    let provenance = user_preset_load_provenance(None, None, None, &["Gold Finch"]).unwrap();
+    let projection = build_comparison_projection(ComparisonProjectionInput {
+        changes: &changes,
+        section_orders: &orders,
+        activities: &activities,
+        routes: &routes,
+        provenance: Some(&provenance),
+        selected_key: Some("filter1.cutoff"),
+        max_rows: 2,
+    })
+    .unwrap();
+    assert_eq!(
+        projection
+            .rows
+            .iter()
+            .map(|row| row.key.as_str())
+            .collect::<Vec<_>>(),
+        ["osc1.pos", "osc1.level"]
+    );
+    assert_eq!(projection.total_change_count, 3);
+    assert_eq!(projection.emitted_row_count, 2);
+    assert_eq!(projection.omitted_row_count, 1);
+    assert_eq!(
+        projection
+            .routes
+            .iter()
+            .map(|row| row.slot)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert!(projection.bounded_output);
+    assert_eq!(projection.join_site.function, "compare_surface");
+    assert_eq!(projection.rows[0].readout_key, "forge-compare-row-osc1.pos");
+    assert!(
+        projection
+            .selected
+            .as_ref()
+            .unwrap()
+            .present_in_current_diff
+    );
+
+    let unbounded = vec![
+        PatchComparisonChangedParameter {
+            key: "osc1.pos".into(),
+            before: "0".into(),
+            after: "1".into()
+        };
+        COMPARISON_PROJECTION_MAX_ROWS + 1
+    ];
+    assert!(
+        build_comparison_projection(ComparisonProjectionInput {
+            changes: &unbounded,
+            section_orders: &orders,
+            activities: &[],
+            routes: &[],
+            provenance: None,
+            selected_key: None,
+            max_rows: 1
+        })
+        .is_err()
+    );
+
+    let mut long = changes.clone();
+    long[0].before = "x".repeat(COMPARISON_PROJECTION_MAX_TEXT_SCALARS + 1);
+    assert!(
+        build_comparison_projection(ComparisonProjectionInput {
+            changes: &long,
+            section_orders: &orders,
+            activities: &activities,
+            routes: &routes,
+            provenance: Some(&provenance),
+            selected_key: None,
+            max_rows: 2
+        })
+        .is_err()
+    );
+}

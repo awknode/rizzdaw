@@ -4235,3 +4235,273 @@ pub fn user_preset_load_provenance(
         accessible_text: accessible,
     })
 }
+
+/// Stable named Studio join site for the complete comparison projection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StudioCompareJoinSite {
+    pub path: &'static str,
+    pub function: &'static str,
+    pub readout_key_pattern: &'static str,
+}
+
+pub const STUDIO_COMPARE_SURFACE_JOIN_SITE: StudioCompareJoinSite = StudioCompareJoinSite {
+    path: "experimental/rune/src/studio/forge/editor.rs",
+    function: "compare_surface",
+    readout_key_pattern: "forge-compare-row-{key}",
+};
+
+/// Hard row bound for one consumable comparison projection. Text inputs are
+/// independently length-validated so output cannot grow without bound.
+pub const COMPARISON_PROJECTION_MAX_ROWS: usize = 512;
+pub const COMPARISON_PROJECTION_MAX_TEXT_SCALARS: usize = 512;
+
+fn bounded_text(field: &str, text: &str) -> Result<(), String> {
+    if text.chars().count() > COMPARISON_PROJECTION_MAX_TEXT_SCALARS {
+        return Err(format!(
+            "{field} exceeds {COMPARISON_PROJECTION_MAX_TEXT_SCALARS} Unicode scalar values"
+        ));
+    }
+    Ok(())
+}
+
+/// Inputs already projected from real Draft/ParamBlock-compatible host state.
+/// The visual crate deliberately does not mutate drafts or inspect live audio;
+/// callers supply canonical comparison rows, section order, optional activity
+/// and route rows, provenance, selection and the desired row cap.
+#[derive(Clone, Debug)]
+pub struct ComparisonProjectionInput<'a> {
+    pub changes: &'a [PatchComparisonChangedParameter],
+    pub section_orders: &'a [ComparisonSectionOrder<'a>],
+    pub activities: &'a [ControlPathActivity],
+    pub routes: &'a [ModulationRouteComparison],
+    pub provenance: Option<&'a UserPresetLoadProvenance>,
+    pub selected_key: Option<&'a str>,
+    pub max_rows: usize,
+}
+
+/// Section identity for the flattened projection without duplicating rows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonProjectionSection {
+    pub section_id: String,
+    pub visual_title: String,
+    pub accessibility_caption: String,
+    pub change_count: usize,
+    pub first_flattened_change_index: Option<usize>,
+    pub last_flattened_change_index: Option<usize>,
+}
+
+/// One stable comparison row ready for direct Studio consumption.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonProjectionRow {
+    pub key: String,
+    pub before: String,
+    pub after: String,
+    pub section_id: String,
+    pub section_visual_title: String,
+    pub section_accessibility_caption: String,
+    pub section_change_index: usize,
+    pub flattened_change_index: usize,
+    pub activity: Option<ActivePathActivity>,
+    pub activity_reason: Option<String>,
+    pub enable_control: bool,
+    pub readout_key: String,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+/// Complete bounded, stable-order comparison projection. Consumers can render
+/// rows directly at `compare_surface` without re-sorting or inferring identity.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForgeComparisonProjection {
+    pub join_site: StudioCompareJoinSite,
+    pub sections: Vec<ComparisonProjectionSection>,
+    pub rows: Vec<ComparisonProjectionRow>,
+    pub total_change_count: usize,
+    pub emitted_row_count: usize,
+    pub omitted_row_count: usize,
+    pub bounded_output: bool,
+    pub selected: Option<ComparisonSelectionState>,
+    pub routes: Vec<ModulationRouteComparison>,
+    pub provenance: Option<UserPresetLoadProvenance>,
+    pub compact_status: String,
+    pub accessible_status: String,
+}
+
+/// Build the FW62 end-to-end Studio-consumable projection. Ordering is the
+/// explicit visible section/key order; routes are sorted by matrix slot. Rows
+/// beyond `max_rows` are omitted only after exact deterministic ordering and
+/// counted in `omitted_row_count`.
+pub fn build_comparison_projection(
+    input: ComparisonProjectionInput<'_>,
+) -> Result<ForgeComparisonProjection, String> {
+    if input.changes.len() > COMPARISON_PROJECTION_MAX_ROWS {
+        return Err(format!(
+            "Comparison projection accepts at most {COMPARISON_PROJECTION_MAX_ROWS} input rows"
+        ));
+    }
+    if input.max_rows == 0 || input.max_rows > COMPARISON_PROJECTION_MAX_ROWS {
+        return Err(format!(
+            "Comparison projection max rows must be 1..={COMPARISON_PROJECTION_MAX_ROWS}"
+        ));
+    }
+    for change in input.changes {
+        bounded_text("Comparison change key", &change.key)?;
+        bounded_text("Comparison before value", &change.before)?;
+        bounded_text("Comparison after value", &change.after)?;
+    }
+    if input.routes.len() > 16 {
+        return Err("Comparison projection accepts at most 16 matrix routes".into());
+    }
+
+    let grouping = group_changed_parameters_by_section(input.section_orders, input.changes)?;
+    let mut activity_by_key = std::collections::BTreeMap::new();
+    for activity in input.activities {
+        bounded_text("Activity key", &activity.key)?;
+        bounded_text("Activity compact text", &activity.compact_text)?;
+        bounded_text("Activity accessible text", &activity.accessible_text)?;
+        if activity_by_key
+            .insert(activity.key.clone(), activity)
+            .is_some()
+        {
+            return Err(format!(
+                "Duplicate comparison activity for {}",
+                activity.key
+            ));
+        }
+    }
+    let change_keys: std::collections::BTreeSet<_> = input
+        .changes
+        .iter()
+        .map(|change| change.key.as_str())
+        .collect();
+    if let Some(key) = activity_by_key
+        .keys()
+        .find(|key| !change_keys.contains(key.as_str()))
+    {
+        return Err(format!(
+            "Comparison activity {key} does not correspond to a changed row"
+        ));
+    }
+
+    let mut rows = Vec::new();
+    for section in &grouping.sections {
+        for change in &section.changes {
+            let activity = activity_by_key.get(&change.key);
+            let activity_label = activity.map(|row| row.activity.label());
+            let compact = match activity_label {
+                Some(label) => format!(
+                    "{} · {} · {} → {}",
+                    change.key, label, change.before, change.after
+                ),
+                None => format!("{} · {} → {}", change.key, change.before, change.after),
+            };
+            let accessible = match activity {
+                Some(row) => format!(
+                    "{} Comparison change: before {}; after {}.",
+                    row.accessible_text, change.before, change.after
+                ),
+                None => format!(
+                    "Comparison change {}: before {}; after {}. Activity classification was not supplied.",
+                    change.key, change.before, change.after
+                ),
+            };
+            rows.push(ComparisonProjectionRow {
+                key: change.key.clone(),
+                before: change.before.clone(),
+                after: change.after.clone(),
+                section_id: change.section_id.clone(),
+                section_visual_title: change.section_visual_title.clone(),
+                section_accessibility_caption: change.section_accessibility_caption.clone(),
+                section_change_index: change.section_change_index,
+                flattened_change_index: change.flattened_change_index,
+                activity: activity.map(|row| row.activity),
+                activity_reason: activity.map(|row| row.reason.clone()),
+                enable_control: activity.is_some_and(|row| row.enable_control),
+                readout_key: STUDIO_COMPARE_SURFACE_JOIN_SITE
+                    .readout_key_pattern
+                    .replace("{key}", &change.key),
+                compact_text: compact,
+                accessible_text: accessible,
+            });
+        }
+    }
+    rows.sort_by_key(|row| row.flattened_change_index);
+    let total = rows.len();
+    let omitted = total.saturating_sub(input.max_rows);
+    rows.truncate(input.max_rows);
+
+    let sections = grouping
+        .sections
+        .iter()
+        .filter(|section| !section.changes.is_empty())
+        .map(|section| ComparisonProjectionSection {
+            section_id: section.section_id.clone(),
+            visual_title: section.visual_title.clone(),
+            accessibility_caption: section.accessibility_caption.clone(),
+            change_count: section.changes.len(),
+            first_flattened_change_index: section
+                .changes
+                .first()
+                .map(|row| row.flattened_change_index),
+            last_flattened_change_index: section
+                .changes
+                .last()
+                .map(|row| row.flattened_change_index),
+        })
+        .collect::<Vec<_>>();
+
+    let mut routes = input.routes.to_vec();
+    routes.sort_by_key(|row| row.slot);
+    for pair in routes.windows(2) {
+        if pair[0].slot == pair[1].slot {
+            return Err(format!("Duplicate comparison route slot {}", pair[0].slot));
+        }
+    }
+    for route in &routes {
+        bounded_text("Route compact text", &route.compact_text)?;
+        bounded_text("Route accessible text", &route.accessible_text)?;
+    }
+    if let Some(provenance) = input.provenance {
+        bounded_text("Preset provenance compact text", &provenance.compact_text)?;
+        bounded_text(
+            "Preset provenance accessible text",
+            &provenance.accessible_text,
+        )?;
+    }
+    let selected = input
+        .selected_key
+        .map(|key| comparison_selection_state(key, &grouping))
+        .transpose()?;
+    let compact_status = if omitted == 0 {
+        format!("{total} comparison changes")
+    } else {
+        format!(
+            "{} of {total} comparison changes · {omitted} omitted",
+            rows.len()
+        )
+    };
+    let accessible_status = if total == 0 {
+        "No comparison changes. Stable empty projection.".to_owned()
+    } else if omitted == 0 {
+        format!("{total} comparison changes in stable visible-section order.")
+    } else {
+        format!(
+            "{} of {total} comparison changes are shown in stable visible-section order; {omitted} are omitted by the row bound.",
+            rows.len()
+        )
+    };
+    Ok(ForgeComparisonProjection {
+        join_site: STUDIO_COMPARE_SURFACE_JOIN_SITE,
+        sections,
+        rows,
+        total_change_count: total,
+        emitted_row_count: total.saturating_sub(omitted),
+        omitted_row_count: omitted,
+        bounded_output: true,
+        selected,
+        routes,
+        provenance: input.provenance.cloned(),
+        compact_status,
+        accessible_status,
+    })
+}
