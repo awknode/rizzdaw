@@ -98,7 +98,7 @@ fn preview_step(s: &mut Studio, target: Target, delta: isize, tx: &mut rune::Tx)
     };
     match picker
         .browser
-        .preview_key(&mut e.draft, &picker.library, key)
+        .audition_key(&mut e.draft, &picker.library, key)
     {
         Ok(Some(_)) => {
             s.notice = String::new();
@@ -165,8 +165,18 @@ fn activate_cursor(s: &mut Studio, target: Target, tx: &mut rune::Tx) {
     activate_row(s, target, cursor, &name, tx);
 }
 
+fn dismiss(s: &mut Studio) {
+    if s.forge.picker.take().is_some()
+        && let Some(e) = s.forge.editor.as_mut()
+        && e.draft.cancel_browse()
+    {
+        e.audition.cancel_preview();
+        s.pending = 6;
+    }
+}
+
 pub(crate) fn close_picker(s: &mut Studio, tx: &mut rune::Tx) {
-    s.forge.picker = None;
+    dismiss(s);
     // Escape egress and successful activation both return focus to the
     // surface chrome rather than dropping it into the void.
     dock::focus(s, tx, "forge-play-browse");
@@ -237,21 +247,7 @@ pub(crate) fn view(s: &Studio, target: Target, t: Tokens, w: f32, h: f32) -> El 
             }
             tx.instant();
         })
-        .on_input_key(move |s: &mut Studio, ev, tx| {
-            if ev.key == rune::Key::Escape {
-                close_picker(s, tx);
-                return true;
-            }
-            if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
-                return false;
-            }
-            match ev.key {
-                rune::Key::Up => preview_step(s, target, -1, tx),
-                rune::Key::Down => preview_step(s, target, 1, tx),
-                _ => return false,
-            }
-            true
-        })
+        .on_input_key(move |s: &mut Studio, ev, tx| picker_key(s, target, ev, tx))
         .on_submit(move |s: &mut Studio, tx| {
             // Enter in the search field activates the cursor row only;
             // with no cursor it is inert — no preview, no replacement.
@@ -392,7 +388,7 @@ pub(crate) fn view(s: &Studio, target: Target, t: Tokens, w: f32, h: f32) -> El 
                 s.forge.picker.as_ref().is_some_and(|p| p.had_focus)
             };
             if close {
-                s.forge.picker = None;
+                dismiss(s);
                 tx.instant();
             }
         })

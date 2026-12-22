@@ -339,6 +339,9 @@ impl<'a> DraftPreview<'a> {
 }
 
 pub struct Draft {
+    // One move-only rollback point, owned by this exact editor session.
+    // Only the reversible browser path may carry it across a mutation.
+    before_browse: Option<Box<Draft>>,
     target: Target,
     original: Value,
     current: Value,
@@ -406,6 +409,7 @@ impl Draft {
     pub fn new(target: Target, patch: Value) -> Result<Self, String> {
         validate(&patch)?;
         Ok(Self {
+            before_browse: None,
             target,
             original: patch.clone(),
             current: patch,
@@ -434,7 +438,20 @@ impl Draft {
         }
     }
     fn bumped(&mut self) {
+        self.before_browse = None;
         self.edit_revision = self.edit_revision.wrapping_add(1);
+    }
+    /// Return to the draft that preceded the first arrow preview, including
+    /// its macro bindings, last touch and pending shaper. A later ordinary
+    /// edit (including an explicit row choice) already retired this point.
+    pub fn cancel_browse(&mut self) -> bool {
+        let Some(mut previous) = self.before_browse.take() else {
+            return false;
+        };
+        previous.edit_revision = self.edit_revision;
+        previous.bumped();
+        *self = *previous;
+        true
     }
     pub fn original(&self) -> &Value {
         &self.original
@@ -468,7 +485,14 @@ impl Draft {
         let scalar_equal = DESCRIPTORS
             .iter()
             .all(|descriptor| self.value(descriptor.key) == factory_draft.value(descriptor.key));
-        scalar_equal && self.routes() == factory_draft.routes()
+        scalar_equal
+            && self.routes() == factory_draft.routes()
+            && RATE_PATTERNS.iter().all(|key| {
+                compare::rate_patterns_semantically_equal(
+                    self.patch()["set"].get(*key),
+                    factory_patch["set"].get(*key),
+                )
+            })
     }
     /// Canonical Option A factory-modified state. This is a whole-patch
     /// semantic comparison, not a host-parameter-only comparison: matrix
@@ -482,14 +506,9 @@ impl Draft {
         let Some(factory) = rizz_dsp::forge::presets::find(name) else {
             return FactoryModification::Custom;
         };
-        let selected_patch = self
-            .preset
-            .as_ref()
-            .filter(|preset| preset.name == name)
-            .map(|preset| preset.patch.clone());
-        let Ok(factory_patch) =
-            selected_patch.map_or_else(|| serde_json::from_str::<Value>(&factory.patch_json()), Ok)
-        else {
+        // A portable preset can retain a factory name after being edited.
+        // Its own payload must never become the factory comparison oracle.
+        let Ok(factory_patch) = serde_json::from_str::<Value>(&factory.patch_json()) else {
             return FactoryModification::Modified;
         };
         if self.semantically_equals_factory(&factory_patch) {

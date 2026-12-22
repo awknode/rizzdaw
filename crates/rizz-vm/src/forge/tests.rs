@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn browse_preserves_dirty_bindings_but_cannot_roll_back_a_newer_edit() {
+    use super::browser::{PresetBrowseKey, PresetBrowser};
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let mut library = ["Deep Diction", "Parade Float"]
+        .map(|name| Preset::from_factory(rizz_dsp::forge::presets::find(name).unwrap()).unwrap());
+    let mut browser = PresetBrowser::new();
+    draft.select(&library[0]).unwrap();
+    draft.set_plain("osc1.pos", 0.615).unwrap();
+    let before = draft.request().unwrap();
+    let last = draft.last_touched();
+    for _ in 0..4 {
+        browser
+            .audition_key(&mut draft, &library, PresetBrowseKey::Next)
+            .unwrap();
+    }
+    let revision = draft.edit_revision();
+    assert!(draft.cancel_browse());
+    assert!(draft.edit_revision() > revision);
+    assert_eq!(draft.request().unwrap().body, before.body);
+    assert_eq!(draft.mappings(&[]), library[0].mappings);
+    assert_eq!(draft.last_touched(), last);
+    assert!(!draft.cancel_browse());
+    browser
+        .audition_key(&mut draft, &library, PresetBrowseKey::Previous)
+        .unwrap();
+    draft.set_plain("osc1.pos", 0.225).unwrap();
+    assert!(!draft.cancel_browse());
+    library[0].patch["set"]["osc1.pos"] = json!(0.391);
+    browser
+        .audition_key(&mut draft, &library, PresetBrowseKey::Next)
+        .unwrap();
+    browser.choose(&mut draft, &library[0]).unwrap();
+    assert!(!draft.cancel_browse());
+    assert_eq!(draft.factory_modification(), FactoryModification::Modified);
+}
+
+#[test]
 fn factory_pattern_removal_survives_reexpansion() {
     let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     let pattern = json!({"steps":[{"length":"1/2","rate":"1/4"}]});

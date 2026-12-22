@@ -276,6 +276,15 @@ impl Audition {
         self.changed = Some(Instant::now());
     }
 
+    /// Invalidate even a result already queued for this frame. The restored
+    /// draft has a fresh edit revision and will settle normally in poll.
+    pub(super) fn cancel_preview(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.output.stop();
+        self.status = None;
+        self.changed = None;
+    }
+
     pub fn status(&self) -> Option<&str> {
         self.terminal.as_deref().or(self.status.as_deref())
     }
@@ -296,7 +305,11 @@ impl Audition {
     pub fn maintain(&mut self, mut body: impl FnMut() -> Option<String>, revision: u64) -> bool {
         while let Ok((generation, play, result)) = self.rx.try_recv() {
             self.in_flight = self.in_flight.saturating_sub(1);
-            if generation != self.generation || self.terminal.is_some() || !play {
+            if generation != self.generation
+                || self.queued != revision
+                || self.terminal.is_some()
+                || !play
+            {
                 continue;
             }
             match result {
@@ -335,7 +348,7 @@ impl Audition {
             if self.queued == revision {
                 return self.in_flight > 0;
             }
-            self.generation += 1;
+            self.generation = self.generation.wrapping_add(1);
             self.queued = revision;
             let patch_json = body().unwrap_or_else(|| self.original_patch.clone());
             let job = Job {

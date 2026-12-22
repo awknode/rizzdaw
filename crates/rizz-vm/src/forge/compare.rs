@@ -289,7 +289,7 @@ impl DraftCompare {
     }
 }
 
-fn rate_patterns_semantically_equal(
+pub(super) fn rate_patterns_semantically_equal(
     loaded: Option<&serde_json::Value>,
     draft: Option<&serde_json::Value>,
 ) -> bool {

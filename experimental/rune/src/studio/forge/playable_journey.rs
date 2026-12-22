@@ -1510,6 +1510,12 @@ fn playable_picker_search_preview_cancel() -> anyhow::Result<()> {
         rt.find("forge-picker").is_none(),
         "Escape did not close the picker"
     );
+    let draft = &rt.state.forge.editor.as_ref().unwrap().draft;
+    assert_eq!(draft.name(), original_name);
+    assert!(
+        !draft.dirty(),
+        "abandoned preview must not leave Apply armed"
+    );
     rt.click("forge-cancel");
     rt.frame(0.016);
     assert!(rt.state.forge.editor.is_none());
@@ -1709,6 +1715,10 @@ fn playable_picker_focus_contract() -> anyhow::Result<()> {
     let (_cleanup, source) = forge_project("pickfocus", &[preset])?;
     let mut rt = runtime(&source)?;
     open_playable(&mut rt);
+    let draft = &mut rt.state.forge.editor.as_mut().unwrap().draft;
+    draft.set_plain("osc1.pos", 0.615).unwrap();
+    let before = draft.patch().clone();
+    let last = draft.last_touched();
     rt.click("forge-play-browse");
     rt.frame(0.016);
 
@@ -1748,6 +1758,9 @@ fn playable_picker_focus_contract() -> anyhow::Result<()> {
         rt.find("forge-picker").is_none(),
         "focus leaving the picker did not cancel it"
     );
+    let draft = &rt.state.forge.editor.as_ref().unwrap().draft;
+    assert_eq!(draft.patch(), &before);
+    assert_eq!(draft.last_touched(), last);
 
     // Escape egresses explicitly from inside: reopen, preview, Escape.
     rt.click("forge-play-browse");
@@ -1758,6 +1771,10 @@ fn playable_picker_focus_contract() -> anyhow::Result<()> {
     assert!(
         rt.find("forge-picker").is_none(),
         "Escape inside the picker did not close it"
+    );
+    assert_eq!(
+        rt.state.forge.editor.as_ref().unwrap().draft.patch(),
+        &before
     );
 
     // Arrows afterwards belong to the surface again and must not overwrite

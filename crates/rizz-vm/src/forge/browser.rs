@@ -604,6 +604,30 @@ impl PresetBrowser {
         Ok(Some(preset))
     }
 
+    /// Arrow previews can be abandoned with `Draft::cancel_browse`. Stage the
+    /// first selection before moving the actual draft aside; later selections
+    /// reuse that same return point. Empty and invalid choices leave it intact.
+    pub fn audition_key<'a>(
+        &mut self,
+        draft: &mut Draft,
+        presets: &'a [Preset],
+        key: PresetBrowseKey,
+    ) -> Result<Option<&'a Preset>, String> {
+        if let Some(previous) = draft.before_browse.take() {
+            let result = self.preview_key(draft, presets, key);
+            draft.before_browse = Some(previous);
+            return result;
+        }
+        let mut staged = Draft::new(draft.target(), draft.original().clone())?;
+        staged.edit_revision = draft.edit_revision();
+        let result = self.preview_key(&mut staged, presets, key)?;
+        if result.is_some() {
+            std::mem::swap(draft, &mut staged);
+            draft.before_browse = Some(Box::new(staged));
+        }
+        Ok(result)
+    }
+
     /// Apply one keyboard browsing action as a local draft preview selection.
     /// Returns the selected preset. Empty result sets are a no-op.
     pub fn preview_key<'a>(

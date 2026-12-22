@@ -20,7 +20,6 @@ use rizz_vm::forge::control::{
 use rizz_vm::forge::{Draft, Preset, Target};
 use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
 use rune::{El, Phase, TextEdit, col, row, spacer, text};
-use serde_json::Value;
 
 /// The canonical continuous scalar prefix, in `forge_node::control_id` order.
 /// These are the seven host-backed parameters of the independent VST3
@@ -49,23 +48,6 @@ pub(super) fn open(s: &mut Studio, target: Target) {
     editor::open(s, target, None);
     if s.forge.editor.is_some() {
         s.forge.playable = true;
-    }
-}
-
-/// The factory expansion oracle for modified-state feedback: the same
-/// canonical construction the controller uses when a preset is applied, so
-/// an untouched preset matches its document representation exactly.
-fn factory_patch(name: &str) -> Option<Value> {
-    let json = rizzdaw_cli::forge_edit::patch(None, &serde_json::json!({"preset": name})).ok()?;
-    serde_json::from_str(&json).ok()
-}
-
-/// True when the current patch diverges from the factory preset it names.
-/// Custom or unknown patches have no factory reference and report false.
-pub(crate) fn modified(draft: &Draft) -> bool {
-    match factory_patch(draft.name()) {
-        Some(factory) => draft.patch() != &factory,
-        None => false,
     }
 }
 
@@ -397,7 +379,8 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
     let dock = Dock::new(s, "forge-play-filter1.cutoff", t.accent);
 
     let identity = e.title(s);
-    let is_modified = modified(&e.draft);
+    use rizz_vm::forge::FactoryModification;
+    let relation = e.draft.factory_modification();
 
     let status = if e.submitted {
         "Rendering verified print…".into()
@@ -406,7 +389,7 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
     } else if e.draft.dirty() {
         "Draft · Apply to track".into()
     } else {
-        "Playing".into()
+        "Applied".into()
     };
     let status = if e.audition.enabled() && e.audition.status().is_some() {
         format!("{status} · audition silent")
@@ -438,13 +421,29 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
                 .help_when_truncated(identity)
                 .key("forge-play-title"),
         );
-    if is_modified {
+    if relation == FactoryModification::Modified {
         header = header.child(
             text("Modified")
                 .font(CAPTION)
                 .color(t.warning)
                 .key("forge-play-modified")
                 .label("Modified from the factory preset"),
+        );
+    } else {
+        let origin = if relation == FactoryModification::Unmodified {
+            "Factory"
+        } else if e.draft.patch().get("preset").is_some() {
+            "Embedded · no factory match"
+        } else {
+            "Custom"
+        };
+        header = header.child(
+            text(origin)
+                .font(CAPTION)
+                .color(t.secondary)
+                .truncate()
+                .key("forge-play-origin")
+                .label(origin),
         );
     }
 
