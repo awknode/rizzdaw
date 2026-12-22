@@ -866,6 +866,93 @@ impl Workspace {
         })
     }
 
+    /// Validate a split-subtree move to a complete window edge without
+    /// changing topology. The returned target is the current window root, so
+    /// descendants, collapsed projections and depth are interpreted against
+    /// the same tree the transaction will use.
+    pub fn preflight_group_edge_move(
+        &self,
+        request: GroupEdgeMoveRequest,
+    ) -> Result<GroupEdgeMovePreflight, TransactionError> {
+        if request.ratio_bp == 0 || request.ratio_bp >= 10_000 {
+            return Err(TransactionError::Validation(
+                ValidationError::InvalidSplitRatio {
+                    group: request.new_split_group,
+                    ratio_bp: request.ratio_bp,
+                },
+            ));
+        }
+        let find_in_windows = |group| {
+            if let Some(node) = find_group_node(self.main(), group) {
+                return Some((WindowId::MAIN, node));
+            }
+            self.floats.iter().find_map(|floating| {
+                find_group_node(&floating.root, group).map(|node| (floating.window, node))
+            })
+        };
+        let Some((source_window, source_node)) = find_in_windows(request.group) else {
+            return Err(TransactionError::UnknownGroup {
+                group: request.group,
+            });
+        };
+        if !matches!(source_node, LayoutNode::Split(_)) {
+            return Err(TransactionError::InvalidGroupMove {
+                reason: "edge move source is not a split subtree",
+            });
+        }
+        let target_root = if request.target_window == WindowId::MAIN {
+            Some(self.main())
+        } else {
+            self.floats
+                .iter()
+                .find(|floating| floating.window == request.target_window)
+                .map(|floating| &floating.root)
+        };
+        let Some(target_root) = target_root else {
+            return Err(TransactionError::UnknownWindow {
+                window: request.target_window,
+            });
+        };
+        let target_group = target_root.group_id();
+        if group_is_projection_collapsed(self, request.group) {
+            return Err(TransactionError::GroupCollapsed {
+                group: request.group,
+            });
+        }
+        if group_is_projection_collapsed(self, target_group) {
+            return Err(TransactionError::GroupCollapsed {
+                group: target_group,
+            });
+        }
+        if workspace_group_contains(self, request.group, target_group) {
+            return Err(TransactionError::InvalidGroupMove {
+                reason: "target window root is inside the moving subtree",
+            });
+        }
+        let (axis, side) = match request.edge {
+            DropEdge::Left => (Axis::Horizontal, SplitSide::First),
+            DropEdge::Right => (Axis::Horizontal, SplitSide::Second),
+            DropEdge::Top => (Axis::Vertical, SplitSide::First),
+            DropEdge::Bottom => (Axis::Vertical, SplitSide::Second),
+        };
+        let retires_window = (source_window != WindowId::MAIN)
+            .then(|| {
+                self.floats.iter().find_map(|floating| {
+                    (floating.window == source_window && floating.root.group_id() == request.group)
+                        .then_some(floating.window)
+                })
+            })
+            .flatten();
+        Ok(GroupEdgeMovePreflight {
+            source_window,
+            target_window: request.target_window,
+            target_group,
+            axis,
+            side,
+            retires_window,
+        })
+    }
+
     pub fn solve(
         &self,
         panels: &PanelCatalog,
@@ -1870,6 +1957,32 @@ pub struct TabGroupStackMovePreflight {
     pub retires_window: Option<WindowId>,
 }
 
+/// Request to move an existing split subtree to a whole-window edge. The edge
+/// determines the split axis and whether the moved subtree is first or second:
+/// left/top place it first; right/bottom place it second. `ratio_bp` is the
+/// preferred first-child share of the new edge split in basis points.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct GroupEdgeMoveRequest {
+    pub group: GroupId,
+    pub target_window: WindowId,
+    pub edge: DropEdge,
+    pub new_split_group: GroupId,
+    pub ratio_bp: u16,
+}
+
+/// Pure preflight result for moving a split subtree to a window edge.
+/// `target_group` is the current root group of the target window, so the new
+/// split wraps the complete window contents rather than a speculative half.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct GroupEdgeMovePreflight {
+    pub source_window: WindowId,
+    pub target_window: WindowId,
+    pub target_group: GroupId,
+    pub axis: Axis,
+    pub side: SplitSide,
+    pub retires_window: Option<WindowId>,
+}
+
 /// Transaction or move failure. Transaction operations transform and validate
 /// a candidate clone first; when any error is returned the staged workspace is
 /// left unchanged.
@@ -1945,6 +2058,9 @@ pub enum TransactionError {
     InvalidTabGroupMove {
         reason: &'static str,
     },
+    InvalidGroupMove {
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for TransactionError {
@@ -2004,6 +2120,7 @@ impl fmt::Display for TransactionError {
             Self::InvalidTabGroupMove { reason } => {
                 write!(f, "invalid tab-group stack move: {reason}")
             }
+            Self::InvalidGroupMove { reason } => write!(f, "invalid group move: {reason}"),
         }
     }
 }
@@ -2080,6 +2197,30 @@ impl WorkspaceTransaction {
 
         insert_group_target_detached(&mut detached, moved, target)?;
         self.replace_staged(detached, panels)
+    }
+
+    /// Move a visible split subtree to a complete edge of an existing window.
+    /// The subtree is detached and reinserted unchanged beside the current
+    /// window root. Collapsed source/target projections and ancestor cycles
+    /// are rejected before removal; depth or duplicate-ID failures are rejected
+    /// by validation of the candidate, leaving the staged workspace unchanged.
+    pub fn move_group_to_window_edge(
+        &mut self,
+        panels: &PanelCatalog,
+        request: GroupEdgeMoveRequest,
+    ) -> Result<(), TransactionError> {
+        let preflight = self.workspace.preflight_group_edge_move(request)?;
+        self.move_group(
+            panels,
+            request.group,
+            GroupMoveTarget::BesideGroup {
+                target_group: preflight.target_group,
+                new_split_group: request.new_split_group,
+                axis: preflight.axis,
+                ratio_bp: request.ratio_bp,
+                side: preflight.side,
+            },
+        )
     }
 
     /// Move every member of one visible tab group into another visible tab
@@ -5137,6 +5278,9 @@ pub enum WorkspaceCommand {
     MoveTabGroupIntoStack {
         request: TabGroupStackMoveRequest,
     },
+    MoveGroupToWindowEdge {
+        request: GroupEdgeMoveRequest,
+    },
     ActivateTab {
         panel: PanelId,
     },
@@ -5242,6 +5386,9 @@ impl WorkspaceCommandPlan {
                 }
                 WorkspaceCommand::MoveTabGroupIntoStack { request } => {
                     transaction.move_tab_group_into_stack(panels, *request)
+                }
+                WorkspaceCommand::MoveGroupToWindowEdge { request } => {
+                    transaction.move_group_to_window_edge(panels, *request)
                 }
                 WorkspaceCommand::ActivateTab { panel } => transaction.activate_tab(panels, *panel),
                 WorkspaceCommand::SetSplitRatio { group, ratio_bp } => {
