@@ -1505,7 +1505,9 @@ fn compiled_track_order(doc: &Document, patches: &[MixPatch]) -> Result<Vec<usiz
     // Matches `rizz_engine::mix::Graph::build` Kahn topological order with
     // `BTreeSet<usize>` document-index tie-breaking over outputs, sends,
     // duck sidechains, and device keys so fan-in and master accumulation match
-    // `render.rs` compiled track/input order bit-for-bit.
+    // `render.rs` compiled track/input order bit-for-bit. Explicitly refuses
+    // duplicate track IDs, invalid target roles, and dangling routes before
+    // building edges (never silently drops via `filter_map`).
     let tracks = doc.tracks();
     let n = tracks.len();
     let ids: HashMap<TrackId, usize> = tracks
@@ -1513,24 +1515,56 @@ fn compiled_track_order(doc: &Document, patches: &[MixPatch]) -> Result<Vec<usiz
         .enumerate()
         .map(|(i, t)| (t.id(), i))
         .collect();
+    if ids.len() != n {
+        return Err(RunErr::Invalid(
+            "duplicate track ID in routing graph".into(),
+        ));
+    }
+    let roles: Vec<MixRole> = patches.iter().map(|p| p.role).collect();
     let mut outgoing = vec![Vec::new(); n];
     let mut degree = vec![0usize; n];
     for (i, p) in patches.iter().enumerate() {
-        for j in p
-            .output
-            .into_iter()
-            .chain(p.sends.iter().map(|s| s.target))
-            .filter_map(|id| ids.get(&id).copied())
-        {
+        p.validate_targets(|id| ids.get(&id).map(|&j| roles[j]))
+            .map_err(|e| RunErr::Invalid(format!("invalid routing target: {e}")))?;
+        if let Some(dest) = p.output {
+            let Some(&j) = ids.get(&dest) else {
+                return Err(RunErr::Invalid(format!(
+                    "track `{}` has dangling output route {dest}",
+                    tracks[i].name()
+                )));
+            };
             outgoing[i].push(j);
             degree[j] += 1;
         }
-        for j in p
-            .duck_from
-            .into_iter()
-            .chain(p.device_keys.iter().map(|k| k.source))
-            .filter_map(|id| ids.get(&id).copied())
-        {
+        for send in &p.sends {
+            let Some(&j) = ids.get(&send.target) else {
+                return Err(RunErr::Invalid(format!(
+                    "track `{}` has dangling send target {}",
+                    tracks[i].name(),
+                    send.target
+                )));
+            };
+            outgoing[i].push(j);
+            degree[j] += 1;
+        }
+        if let Some(src) = p.duck_from {
+            let Some(&j) = ids.get(&src) else {
+                return Err(RunErr::Invalid(format!(
+                    "track `{}` has dangling duck_from source {src}",
+                    tracks[i].name()
+                )));
+            };
+            outgoing[j].push(i);
+            degree[i] += 1;
+        }
+        for key in &p.device_keys {
+            let Some(&j) = ids.get(&key.source) else {
+                return Err(RunErr::Invalid(format!(
+                    "track `{}` has dangling device_key source {}",
+                    tracks[i].name(),
+                    key.source
+                )));
+            };
             outgoing[j].push(i);
             degree[i] += 1;
         }

@@ -7,7 +7,7 @@
 //!   ordered, stale-generation-checked SPSC transactions
 //! - click-free live plan swap (`transfer_live_state_from`) carrying DSP state + PDC rings.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -19,7 +19,10 @@ use manifold_native::parameter_transactions::{
     ParameterEdit, ParameterTransactionRing, ScheduledParameterEdit, SubmitError,
     TransactionOutcome,
 };
-use manifold_node::{CustomNodeConfig, CustomNodeFactory, CustomNodeSpec, NodeRegistry};
+use manifold_node::{
+    CustomNode, CustomNodeConfig, CustomNodeFactory, CustomNodeSpec, CustomPortSpec,
+    CustomProcessCtx, NodeCapabilities, NodeRegistry,
+};
 use rizz_core::time::{ConstantTempoMap, TimeMap};
 use rizz_core::{BuiltinKind, DeviceId, DeviceKind, Document, TrackId};
 use rizz_engine::MediaProvider;
@@ -55,6 +58,186 @@ pub fn device_node_id(id: DeviceId) -> NodeId {
 
 pub fn track_mix_node_id(id: TrackId) -> NodeId {
     stable_node_id(4, &id)
+}
+
+pub fn track_tap_node_id(id: TrackId) -> NodeId {
+    stable_node_id(5, &id)
+}
+
+const TAP_EXPORT_KIND: u32 = 0x525A_5450;
+
+struct TapRecorderNode {
+    buf_l: Vec<f32>,
+    buf_r: Vec<f32>,
+    written: usize,
+}
+
+impl CustomNode for TapRecorderNode {
+    fn process(&mut self, ctx: &mut CustomProcessCtx<'_>) {
+        let frames = ctx.frames();
+        if let Some([in_l, in_r]) = ctx.input_audio(0) {
+            let cap = self.buf_l.len().saturating_sub(self.written);
+            let n = frames.min(cap);
+            if n > 0 {
+                self.buf_l[self.written..self.written + n].copy_from_slice(&in_l[..n]);
+                self.buf_r[self.written..self.written + n].copy_from_slice(&in_r[..n]);
+                self.written += n;
+            }
+            if let Some([out_l, out_r]) = ctx.output_audio(0) {
+                out_l[..frames].copy_from_slice(&in_l[..frames]);
+                out_r[..frames].copy_from_slice(&in_r[..frames]);
+            }
+        }
+    }
+    fn set_parameter(&mut self, _id: u32, _value: f32) -> bool {
+        false
+    }
+    fn parameter_target(&self, _id: u32) -> Option<f32> {
+        None
+    }
+    fn reset(&mut self) {
+        self.written = 0;
+    }
+    fn export_resource(
+        &self,
+        slot: u32,
+        kind: u32,
+        offset: u32,
+        _meta_out: &mut [f32],
+        data_out: &mut [f32],
+    ) -> Option<(usize, usize)> {
+        if kind != TAP_EXPORT_KIND {
+            return None;
+        }
+        let src = match slot {
+            0 => &self.buf_l,
+            1 => &self.buf_r,
+            _ => return None,
+        };
+        let off = offset as usize;
+        let avail = self.written.saturating_sub(off);
+        let n = avail.min(data_out.len());
+        data_out[..n].copy_from_slice(&src[off..off + n]);
+        Some((0, n))
+    }
+}
+
+struct TapRecorderFactory {
+    spec: Arc<CustomNodeSpec>,
+    capacity_frames: usize,
+}
+
+impl TapRecorderFactory {
+    fn new(capacity_frames: usize) -> Self {
+        Self {
+            spec: Arc::new(CustomNodeSpec {
+                type_id: "rizz/spike-tap-recorder".into(),
+                display_name: "Spike Tap Recorder".into(),
+                version: "0.1.0".into(),
+                inputs: vec![CustomPortSpec::audio("in")],
+                outputs: vec![CustomPortSpec::audio("out")],
+                parameters: vec![],
+            }),
+            capacity_frames,
+        }
+    }
+}
+
+impl CustomNodeFactory for TapRecorderFactory {
+    fn spec(&self) -> &CustomNodeSpec {
+        &self.spec
+    }
+    fn capabilities(&self) -> NodeCapabilities {
+        NodeCapabilities::NONE
+    }
+    fn always_active(&self) -> bool {
+        true
+    }
+    fn prepare(
+        &self,
+        _config: &CustomNodeConfig,
+        _sr: f32,
+        _max_frames: usize,
+    ) -> Result<Box<dyn CustomNode>, GraphError> {
+        Ok(Box::new(TapRecorderNode {
+            buf_l: vec![0.0; self.capacity_frames],
+            buf_r: vec![0.0; self.capacity_frames],
+            written: 0,
+        }))
+    }
+}
+
+/// Computes `rizz_engine::mix::Graph::build` compiled Kahn topological track order
+/// with `BTreeSet<usize>` document-index tie-breaking over `output`, `sends`,
+/// `duck_from`, and `device_keys`. Explicitly refuses duplicate track IDs, invalid
+/// target roles, dangling route IDs, and cycles before building edges.
+pub fn compiled_track_order(
+    doc: &Document,
+    patches: &[MixPatch],
+) -> Result<Vec<usize>, GraphError> {
+    let tracks = doc.tracks();
+    let n = tracks.len();
+    if patches.len() != n {
+        return Err(GraphError::InvalidPreparation);
+    }
+    let ids: HashMap<TrackId, usize> = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id(), i))
+        .collect();
+    if ids.len() != n {
+        return Err(GraphError::InvalidPreparation);
+    }
+    let roles: Vec<MixRole> = patches.iter().map(|p| p.role).collect();
+    let mut outgoing = vec![Vec::new(); n];
+    let mut degree = vec![0usize; n];
+    for (i, p) in patches.iter().enumerate() {
+        p.validate_targets(|id| ids.get(&id).map(|&j| roles[j]))
+            .map_err(|_| GraphError::InvalidPreparation)?;
+        if let Some(dest) = p.output {
+            let Some(&j) = ids.get(&dest) else {
+                return Err(GraphError::InvalidPreparation);
+            };
+            outgoing[i].push(j);
+            degree[j] += 1;
+        }
+        for send in &p.sends {
+            let Some(&j) = ids.get(&send.target) else {
+                return Err(GraphError::InvalidPreparation);
+            };
+            outgoing[i].push(j);
+            degree[j] += 1;
+        }
+        if let Some(src) = p.duck_from {
+            let Some(&j) = ids.get(&src) else {
+                return Err(GraphError::InvalidPreparation);
+            };
+            outgoing[j].push(i);
+            degree[i] += 1;
+        }
+        for key in &p.device_keys {
+            let Some(&j) = ids.get(&key.source) else {
+                return Err(GraphError::InvalidPreparation);
+            };
+            outgoing[j].push(i);
+            degree[i] += 1;
+        }
+    }
+    let mut ready: BTreeSet<usize> = (0..n).filter(|&i| degree[i] == 0).collect();
+    let mut order = Vec::with_capacity(n);
+    while let Some(i) = ready.pop_first() {
+        order.push(i);
+        for &j in &outgoing[i] {
+            degree[j] -= 1;
+            if degree[j] == 0 {
+                ready.insert(j);
+            }
+        }
+    }
+    if order.len() != n {
+        return Err(GraphError::Cycle);
+    }
+    Ok(order)
 }
 
 pub const MASTER_OUT_NODE_ID: NodeId = 0x1000_0000_0000_0001;
@@ -95,7 +278,9 @@ pub struct CompiledManifoldSession {
     pub cursor: Arc<SharedTimelineCursor>,
     pub loop_samples: Option<(i64, i64)>,
     pub track_strip_nodes: HashMap<TrackId, NodeId>,
+    pub track_tap_nodes: HashMap<TrackId, NodeId>,
     pub device_nodes: HashMap<DeviceId, NodeId>,
+    pub compiled_order: Vec<usize>,
 }
 
 pub struct ManifoldDawBackend {
@@ -119,7 +304,7 @@ impl ManifoldDawBackend {
         overrides: &SpikeOverrides,
         extra_factories: Vec<Arc<dyn CustomNodeFactory>>,
     ) -> Result<Self, GraphError> {
-        let session = compile_document(
+        let session = compile_document_inner(
             doc,
             media,
             sample_rate,
@@ -128,6 +313,7 @@ impl ManifoldDawBackend {
             limits,
             overrides,
             extra_factories,
+            None,
         )?;
         Ok(Self {
             session,
@@ -137,6 +323,68 @@ impl ManifoldDawBackend {
             tx_rollback_scratch: Vec::with_capacity(512),
             silence: vec![0.0; max_frames],
         })
+    }
+
+    /// Compile with zero-latency post-fader tap recorders attached to every track
+    /// (`capacity_frames` preallocated off-thread) for exact tap verification.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compile_with_taps(
+        doc: &Document,
+        media: &dyn MediaProvider,
+        sample_rate: u32,
+        max_frames: usize,
+        plan_generation: u64,
+        limits: CompileLimits,
+        overrides: &SpikeOverrides,
+        extra_factories: Vec<Arc<dyn CustomNodeFactory>>,
+        tap_capacity_frames: usize,
+    ) -> Result<Self, GraphError> {
+        let session = compile_document_inner(
+            doc,
+            media,
+            sample_rate,
+            max_frames,
+            plan_generation,
+            limits,
+            overrides,
+            extra_factories,
+            Some(tap_capacity_frames),
+        )?;
+        Ok(Self {
+            session,
+            transactions: ParameterTransactionRing::default(),
+            tx_scratch: Vec::with_capacity(512),
+            tx_edits_scratch: Vec::with_capacity(512),
+            tx_rollback_scratch: Vec::with_capacity(512),
+            silence: vec![0.0; max_frames],
+        })
+    }
+
+    pub fn export_track_tap(&self, track: TrackId, frames: usize) -> Option<(Vec<f32>, Vec<f32>)> {
+        let nid = *self.session.track_tap_nodes.get(&track)?;
+        let mut meta = [0.0f32; 4];
+        let mut l = vec![0.0f32; frames];
+        let mut r = vec![0.0f32; frames];
+        let (_, nl) = self.session.plan.export_node_resource(
+            nid,
+            0,
+            TAP_EXPORT_KIND,
+            0,
+            &mut meta,
+            &mut l,
+        )?;
+        let (_, nr) = self.session.plan.export_node_resource(
+            nid,
+            1,
+            TAP_EXPORT_KIND,
+            0,
+            &mut meta,
+            &mut r,
+        )?;
+        if nl != frames || nr != frames {
+            return None;
+        }
+        Some((l, r))
     }
 
     pub fn recompile_and_swap(
@@ -305,6 +553,31 @@ pub fn compile_document(
     overrides: &SpikeOverrides,
     extra_factories: Vec<Arc<dyn CustomNodeFactory>>,
 ) -> Result<CompiledManifoldSession, GraphError> {
+    compile_document_inner(
+        doc,
+        media,
+        sample_rate,
+        max_frames,
+        plan_generation,
+        limits,
+        overrides,
+        extra_factories,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_document_inner(
+    doc: &Document,
+    media: &dyn MediaProvider,
+    sample_rate: u32,
+    max_frames: usize,
+    plan_generation: u64,
+    limits: CompileLimits,
+    overrides: &SpikeOverrides,
+    extra_factories: Vec<Arc<dyn CustomNodeFactory>>,
+    tap_capacity_frames: Option<usize>,
+) -> Result<CompiledManifoldSession, GraphError> {
     let time_map = ConstantTempoMap::new(doc.tempo(), sample_rate)
         .map_err(|_| GraphError::InvalidPreparation)?;
     let cursor = Arc::new(SharedTimelineCursor::new(0));
@@ -420,11 +693,20 @@ pub fn compile_document(
     for factory in extra_factories {
         registry.register_arc(factory)?;
     }
+    let tap_spec = if let Some(cap) = tap_capacity_frames {
+        let tap_factory = TapRecorderFactory::new(cap);
+        let spec = Arc::clone(&tap_factory.spec);
+        registry.register(tap_factory)?;
+        Some(spec)
+    } else {
+        None
+    };
 
     // Build GraphDescription from Document (two-pass for arbitrary group/send/duck ordering).
     let mut nodes: Vec<NodeSpec> = Vec::new();
     let mut connections: Vec<Connection> = Vec::new();
     let mut track_strip_nodes: HashMap<TrackId, NodeId> = HashMap::new();
+    let mut track_tap_nodes: HashMap<TrackId, NodeId> = HashMap::new();
     let mut device_nodes: HashMap<DeviceId, NodeId> = HashMap::new();
     let mut track_pre_fader: HashMap<TrackId, NodeId> = HashMap::new();
     let mut track_post_fader: HashMap<TrackId, NodeId> = HashMap::new();
@@ -433,10 +715,13 @@ pub fn compile_document(
 
     let any_solo = doc.tracks().iter().any(|t| t.solo());
     let mut next_sum_id: NodeId = 0x2000_0000_0000_0001;
+    let compiled_order = compiled_track_order(doc, &track_patches)?;
 
-    // Collect incoming bus/send feeds per destination TrackId in document track order.
+    // Collect incoming bus/send feeds per destination TrackId in compiled Kahn topological
+    // order matching `rizz_engine::plan` (`routes` iteration) and `render.rs:401`.
     let mut incoming_feeds: HashMap<TrackId, Vec<(TrackId, MixTap, f32)>> = HashMap::new();
-    for (ti, track) in doc.tracks().iter().enumerate() {
+    for &ti in &compiled_order {
+        let track = &doc.tracks()[ti];
         let patch = &track_patches[ti];
         if let Some(dest) = patch.output {
             incoming_feeds
@@ -560,6 +845,23 @@ pub fn compile_document(
         });
         track_strip_nodes.insert(track.id(), strip_id);
         track_post_fader.insert(track.id(), strip_id);
+        if let Some(ref tap_spec) = tap_spec {
+            let tap_id = track_tap_node_id(track.id());
+            nodes.push(NodeSpec {
+                id: tap_id,
+                kind: NodeKind::Custom {
+                    spec: Arc::clone(tap_spec),
+                    config: CustomNodeConfig::new(),
+                },
+            });
+            connections.push(Connection {
+                from: strip_id,
+                output_port: 0,
+                to: tap_id,
+                input_port: 0,
+            });
+            track_tap_nodes.insert(track.id(), tap_id);
+        }
     }
     let _ = track_input_node;
 
@@ -611,11 +913,12 @@ pub fn compile_document(
         }
     }
 
-    // Only tracks with `output.is_none()` sum directly into the master bus.
+    // Only tracks with `output.is_none()` sum directly into the master bus,
+    // ordered by compiled Kahn topological track order (`render.rs:449-462`).
     let mut track_outputs: Vec<NodeId> = Vec::new();
-    for (ti, track) in doc.tracks().iter().enumerate() {
+    for &ti in &compiled_order {
         if track_patches[ti].output.is_none() {
-            track_outputs.push(track_post_fader[&track.id()]);
+            track_outputs.push(track_post_fader[&doc.tracks()[ti].id()]);
         }
     }
 
@@ -765,7 +1068,9 @@ pub fn compile_document(
         cursor,
         loop_samples,
         track_strip_nodes,
+        track_tap_nodes,
         device_nodes,
+        compiled_order,
     })
 }
 
