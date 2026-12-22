@@ -53,12 +53,39 @@ cargo test --offline --locked -j1 -q --manifest-path experimental/rune/Cargo.tom
 | Engine | 9/9 including compensated handover, parallel sibling and mixed feedback | `72854c2b6970e6ee69a0b774cfa30e6569a4bdd8b0a4e71f0f668424d7a5d8b6` |
 | Studio | 24/24 of 955 discovered: 22 playable + 2 Notes returns | `4d6a579c180e517deb13f55ba9de87b461a59ebe02c417d30a810b41115cf8fa` |
 
+### Supplementary handover, routing and detector checks
+
+At `0c8c38715`, same clean pre/post guards including the nested fixture cwd. Both Cargo invocations returned 0; 44 additional engine tests passed. `vst3_key_audio` launches an isolated child: the parent and child report the same test, counted once. Also ran the five Linux journey driver controls on this pin (5/5, exit 0).
+
+```sh
+cargo test --locked --offline -j1 -p rizz-engine --test routing_keys --test routing_v2 --test routing_compat --message-format=json -- --test-threads=1
+CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=1 CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --offline -j1 -p rizz-engine --test rt_safety --test key_meter --test vst3_key_audio --message-format=json -- --test-threads=1 --nocapture
+python3 -B docs/rune/rw25-journey/test_re2.py -v
+```
+
+| Target | Passed | Test executable SHA-256 |
+|---|---:|---|
+| `routing_compat` | 7 (+1 ignored: external frozen v1 CLI comparison) | `008035cab180095fa5733059d0d1448495a5a3183d266c80b3bfab788186f392` |
+| `routing_keys` | 6 | `d66e1a363e0dc076a50161352bc8afac4608bb98bdacd34f49687434d790769f` |
+| `routing_v2` | 10 | `c7c55098286c7562df6a98aeaf52e6169fa5761362c900578840d76a6c5ace99` |
+| `key_meter` | 1 | `2179e4e906afe132d9e840c3ca8558cf55ed0a0ffb1349b3765ebe362329e992` |
+| `rt_safety` | 19 | `99516933eff70c405ed6d13075ff08312d4d369a8ec9e1c806bf8afac1e993de` |
+| `vst3_key_audio` | 1 | `6bafd25a57fcdf3110a31a61638f8f6442f61ebf793c03e6f39ede3392d6cfc0` |
+
+The RT suite includes newest-plan retirement, full retire queue, allocation-guarded swaps and state continuity through both compile paths. The native detector fixture exercises scanning, mono/stereo keys, PDC on either side, pre/post taps, bypass, automation, live transport fade, offline samples, state capture and keyed reactivation. Installed-effect activation, physical playback, timing under contention and monitored listening remain open.
+
+**Persistence fault injection (R-FILE-02):** `cargo test --locked --offline -j1 -p rizz-persist --features fault-injection --message-format=json -- --test-threads=1` on `0c8c38715`, clean guards, exit 0. **88 passed, 0 failed, 0 ignored** across library, integration targets and doctest. Atomic save 10/10 included all five `faults::` cases: retention after sync, corrupted container and JSON rejection, every named step and no publication on a failed first save. This feature was enabled only for the debug test invocation.
+
+### Wider Studio runs and follow-up
+
 **Expanded run on the same Studio test binary**: `--test-threads=1 forge::controls:: forge::editor::` returned 101, **64 passed, 2 failed, 1 ignored** (fixture regeneration). Both failures repeated with exact filters. These results are separate from the 24 above.
 
 - `forge::editor::tests::ensemble_browses_compares_and_unloads_only_untouched_drafts`: the test directly edited state outside a handler, leaving the old Unload control mounted. Test-only successor `7ee50b1754bdc2520c1d93b5df4da007c5ae3e4d`, tree `998e8b19bdebc428d0da144070571757c62f6a71`, uses `rt.update`, asserts successful edit and revision change, and preserves the unload, disabled browse/load, publication, exact patch and undo checks. Guarded both-feature exact rerun 1/1, exit 0. The production pin remains `0c8c38715`.
 - `forge::editor::tests::audition_renders_settled_edits_against_the_clip_score`: the independent output stream returned device unavailable at `editor.rs:6497` on this headless Linux host. No `/dev/snd`; the default CPAL device handle alone did not establish usability. Preserve the playback assertion and [repeat with verified output](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7962272562). No playback pass claimed.
 
 **Virtual control on test-only `7ee50b175`**: Studio test SHA-256 `76794306fcd015589830abd4aa32fcfebb5bad8f5fbecf8055cfee6b9a81bf87`. With `ALSA_CONFIG_PATH` pointing to a process-local config containing `pcm.!default { type null hint.description "WSP2 virtual discard only" }`, the exact audition case returned 0 (1/1). The full `--test-threads=1 forge::controls:: forge::editor::` union then returned 0, **66 passed, 0 failed, 1 ignored** (`forge_fixture` regeneration), 888 filtered out. Clean pin and executable hash guards. This exercises a discard device; retain the unavailable-default result and physical-output gate.
+
+**Post-pin hygiene**: `rustfmt --edition 2024 --check --config skip_children=true` reported indentation in `render.rs` on the pin and line wrapping in the revised Ensemble test on `efdaf9f93`. `b88d36a26b204c5176be6dbfb4cf64056c371334` corrects only whitespace in Rust. The same check passed for `crates/rizz-engine/{src/render,tests/vst3_key_routes}.rs` and `experimental/rune/src/studio/forge/{controls,playable,playable_journey,editor}.rs`. The [RE2 run sheet](rw26-callback.md) now checks the parent, both features, executable discovery and failed build exits. `bash -n` and five mock JSON selection controls passed. No callback timing measured by these checks. No PowerShell executable or `cargo-deny` here; full `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1` remains outstanding. No qualification transfer to the branch tip.
 
 ## Prior product `a43060880`: guarded delivery and actual Studio edit
 
