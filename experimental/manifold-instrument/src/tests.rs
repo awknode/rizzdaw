@@ -603,6 +603,23 @@ fn high_sample_rate_low_note_uses_exact_supported_range_policy() {
 }
 
 #[test]
+fn high_sample_rates_repeat_expected_fundamentals() {
+    for sample_rate in [96_000.0, 192_000.0] {
+        for (pitch, target_hz, off_hz) in [(69.0, 440.0, 330.0), (81.0, 880.0, 660.0)] {
+            let mut instrument = instrument(sample_rate, 8192, 1);
+            let (left, _, _) = render(&mut instrument, &[timed(0, note_on(1, pitch, 0.9))], 8192);
+            let steady = &left[1536..7680];
+            let target = dft_mag(steady, target_hz, f64::from(sample_rate));
+            let off_target = dft_mag(steady, off_hz, f64::from(sample_rate));
+            assert!(
+                target > off_target * 2.0,
+                "{sample_rate} Hz pitch {pitch}: target {target} vs off {off_target}"
+            );
+        }
+    }
+}
+
+#[test]
 fn over_capacity_event_batches_are_rejected_before_mutation() {
     let mut instrument = instrument(48_000.0, 128, 1);
     let events = (0..=MAX_EVENTS_PER_BLOCK)
