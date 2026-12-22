@@ -3834,3 +3834,75 @@ fn uiw27b_disabled_surfaces_have_no_destination_buttons() {
     assert!(rt.find("wui-sp-sp-dest-tape-0").is_none(), "disabled surface exposes no destinations");
     assert!(rt.find("wui-sp-sp-dest-eq-0").is_some(), "enabled surface exposes its supplied destinations");
 }
+
+// ---------------------------------------------------------------------
+// UIW29b: automation list real input, bounded rows.
+use crate::workspace_ui::automation_list::MAX_ROWS;
+
+#[test]
+fn uiw29b_pointer_click_reveals_exact_lane() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-al-al-row-l2");
+    rt.frame(0.016);
+    let log = &rt.state.log;
+    assert!(
+        log.iter().any(|l| l.contains("Reveal") && l.contains("\"l2\"")),
+        "pointer click reveals exact lane: {log:?}",
+    );
+    assert_eq!(rt.state.automation_list_ui.cursor, Some(1), "pointer keys the visible row");
+}
+
+#[test]
+fn uiw29b_keyboard_search_enter_escape_real_input() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "cutoff");
+    rt.settle_all();
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.starts_with("Pad · Forge · cutoff")), "match visible");
+    assert!(!labels.iter().any(|l| l.starts_with("Pad · volume")), "non-match filtered");
+    // Enter reveals the only match.
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("Reveal") && l.contains("\"l1\"")), "Enter reveals: {:?}", rt.state.log);
+    // Escape clears the search back to the full list.
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.search_edit.text, "", "Escape clears");
+}
+
+#[test]
+fn uiw29b_bounded_rows_honest_overflow() {
+    let mut rt = tall_runtime(1.0);
+    // Host supplies 100 lanes.
+    rt.update(|s, _tx| {
+        for i in 4..=100 {
+            s.automation_lists[0].lanes.push(crate::workspace_ui::automation_list::AutomationLane {
+                lane_id: format!("x{i}"),
+                track: format!("T{i}"),
+                device: None,
+                parameter: "p".into(),
+                writable: true,
+                readable: true,
+                bypassable: true,
+                bypassed: false,
+                has_data: true,
+                selected_range: None,
+            });
+        }
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let row_count = rt.elements().iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-al-al-row-")))
+        .count();
+    assert_eq!(row_count, MAX_ROWS, "exactly MAX_ROWS mount: {row_count}");
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    let expected = format!("{} more lanes not shown — narrow the search", 100 + 3 - MAX_ROWS);
+    assert!(labels.iter().any(|l| l == &expected), "honest overflow count: {:?}", labels.iter().filter(|l| l.contains("not shown")).collect::<Vec<_>>());
+}

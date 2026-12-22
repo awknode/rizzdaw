@@ -8,7 +8,7 @@
 
 use crate::design::{CAPTION, Tokens};
 use rune::tok::space::S1;
-use rune::{Cx, El, col, row, text};
+use rune::{Cx, El, Key, col, row, text, text_input};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AutomationLane {
@@ -37,16 +37,24 @@ pub struct AutomationListModel {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AutomationListUi {
-    pub query: String,
+    pub search_edit: rune::TextEdit,
     pub cursor: Option<usize>,
     pub gesture_seq: u64,
 }
 
+/// Bounded rendering: at most this many rows mount, however long the
+/// filtered list — the remainder is an honest count, never phantom rows.
+pub const MAX_ROWS: usize = 64;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum AutomationListAction {
-    EditQuery { list: String, text: String },
+    SearchChanged { list: String },
+    /// Escape clears the search — the keyboard way back to the full list.
+    ClearSearch { list: String },
     CursorKey { list: String, dir: i32, revision: u64 },
     Confirm { list: String, revision: u64 },
+    /// Pointer selection of a specific visible row.
+    SelectRow { list: String, lane: String, revision: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,12 +84,20 @@ pub fn matches<'a>(model: &'a AutomationListModel, query: &str) -> Vec<&'a Autom
 
 pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) -> Vec<AutomationListIntent> {
     match action {
-        AutomationListAction::EditQuery { list, text } => {
+        AutomationListAction::SearchChanged { list } => {
             if s.automation_list_model(&list).is_none() {
                 return vec![];
             }
             let ui = s.automation_list_ui_mut();
-            ui.query = text;
+            ui.cursor = None;
+            vec![]
+        }
+        AutomationListAction::ClearSearch { list } => {
+            if s.automation_list_model(&list).is_none() {
+                return vec![];
+            }
+            let ui = s.automation_list_ui_mut();
+            ui.search_edit.replace_text("");
             ui.cursor = None;
             vec![]
         }
@@ -90,7 +106,7 @@ pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) ->
             if model.revision != revision {
                 return vec![];
             }
-            let query = s.automation_list_ui().query.clone();
+            let query = s.automation_list_ui().search_edit.text.clone();
             let n = matches(model, &query).len();
             if n == 0 {
                 return vec![];
@@ -108,7 +124,7 @@ pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) ->
             if model.revision != revision {
                 return vec![];
             }
-            let query = s.automation_list_ui().query.clone();
+            let query = s.automation_list_ui().search_edit.text.clone();
             let cursor = s.automation_list_ui().cursor;
             let Some(c) = cursor else { return vec![] };
             let rows = matches(model, &query);
@@ -124,6 +140,28 @@ pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) ->
             let id = ui.gesture_seq;
             vec![AutomationListIntent::Reveal { list, lane, gesture_id: id }]
         }
+        AutomationListAction::SelectRow { list, lane, revision } => {
+            let Some(model) = s.automation_list_model(&list) else { return vec![] };
+            if model.revision != revision {
+                return vec![];
+            }
+            let query = s.automation_list_ui().search_edit.text.clone();
+            // Pointer truth: the clicked lane must be in the visible rows.
+            let rows = matches(model, &query);
+            let Some(lane_ref) = rows.iter().find(|l| l.lane_id == lane) else { return vec![] };
+            if !lane_ref.has_data && !lane_ref.readable {
+                return vec![];
+            }
+            let index = rows.iter().position(|l| l.lane_id == lane).unwrap_or(0);
+            let lane_id = lane.clone();
+            {
+                let ui = s.automation_list_ui_mut();
+                ui.cursor = Some(index);
+                ui.gesture_seq += 1;
+            }
+            let id = s.automation_list_ui().gesture_seq;
+            vec![AutomationListIntent::Reveal { list, lane: lane_id, gesture_id: id }]
+        }
     }
 }
 
@@ -135,15 +173,53 @@ pub fn dispatch_automation_list<S: AutomationListHost>(s: &mut S, action: Automa
 
 pub fn view<S: AutomationListHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &AutomationListModel) -> El {
     let key = format!("wui-al-{}", model.key);
-    let query = s.automation_list_ui().query.clone();
+    let query = s.automation_list_ui().search_edit.text.clone();
     let cursor = s.automation_list_ui().cursor;
     let rows = matches(model, &query);
+    let alkey = model.key.clone();
+    let alkey2 = model.key.clone();
 
     let mut panel = col()
         .key(key.clone())
         .role("group")
         .label("Automation lanes")
-        .gap(S1);
+        .gap(S1)
+        .child(
+            text_input(&s.automation_list_ui().search_edit, CAPTION)
+                .key(format!("{key}-search"))
+                .label("search automation lanes")
+                .single_line()
+                .h(26.0)
+                .on_edit(|s: &mut S| &mut s.automation_list_ui_mut().search_edit)
+                .on_input_change(move |s: &mut S, _tx| {
+                    dispatch_automation_list(s, AutomationListAction::SearchChanged { list: alkey.clone() });
+                })
+                .on_input_key(move |s: &mut S, ev, _tx| {
+                    let live = match s.automation_list_model(&alkey2) {
+                        Some(m) => m.revision,
+                        None => return false,
+                    };
+                    match ev.key {
+                        Key::Down => {
+                            dispatch_automation_list(s, AutomationListAction::CursorKey { list: alkey2.clone(), dir: 1, revision: live });
+                            true
+                        }
+                        Key::Up => {
+                            dispatch_automation_list(s, AutomationListAction::CursorKey { list: alkey2.clone(), dir: -1, revision: live });
+                            true
+                        }
+                        Key::Enter => {
+                            dispatch_automation_list(s, AutomationListAction::Confirm { list: alkey2.clone(), revision: live });
+                            true
+                        }
+                        Key::Escape => {
+                            dispatch_automation_list(s, AutomationListAction::ClearSearch { list: alkey2.clone() });
+                            true
+                        }
+                        _ => false,
+                    }
+                }),
+        );
 
     if rows.is_empty() {
         panel = panel.child(
@@ -154,7 +230,11 @@ pub fn view<S: AutomationListHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
         );
     }
 
-    for (i, lane) in rows.iter().enumerate() {
+    // Bounded: at most MAX_ROWS mount; the remainder is an honest count.
+    let bounded: Vec<_> = rows.iter().take(MAX_ROWS).collect();
+    let overflow = rows.len().saturating_sub(MAX_ROWS);
+
+    for (i, lane) in bounded.iter().enumerate() {
         let device = lane.device.as_deref().map(|d| format!(" · {d}")).unwrap_or_default();
         let caps = format!(
             "{}{}{}",
@@ -170,15 +250,39 @@ pub fn view<S: AutomationListHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
         if cursor == Some(i) {
             label = format!("› {label}");
         }
+        let lane_id = lane.lane_id.clone();
+        let alkey_row = model.key.clone();
         panel = panel.child(
             row()
                 .key(format!("{key}-row-{}", lane.lane_id))
+                .focusable(true)
+                .role("button")
+                .label(format!("reveal {} {}", lane.track, lane.parameter))
                 .child(
                     text(label)
                         .font(CAPTION)
                         .color(if lane.writable { t.text } else { t.secondary })
                         .key(format!("{key}-label-{i}")),
-                ),
+                )
+                .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                    let live = match s.automation_list_model(&alkey_row) {
+                        Some(m) => m.revision,
+                        None => return,
+                    };
+                    dispatch_automation_list(s, AutomationListAction::SelectRow {
+                        list: alkey_row.clone(),
+                        lane: lane_id.clone(),
+                        revision: live,
+                    });
+                }),
+        );
+    }
+    if overflow > 0 {
+        panel = panel.child(
+            text(format!("{overflow} more lanes not shown — narrow the search"))
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-overflow")),
         );
     }
     panel
