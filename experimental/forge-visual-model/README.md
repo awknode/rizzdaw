@@ -1541,3 +1541,20 @@ re-enter. Plugin numeric IDs verified are `0x46470001`, `0x46470003` and
 `0x46470005`; matrix depth correctly has no hosted scalar identity. Evidence is
 control-thread identity/conversion only: no live host automation, audio-render,
 fixture bundle, Studio mutation or DSP claim.
+
+## FW63–72 fallbacks
+
+`forge_stable_source_identity(target)` uses canonical stable save/load
+`TrackId`/`DeviceId` and deliberately excludes `Target.revision`, which is a
+document-generation guard rather than source identity.
+`compare_ambiguous_user_names_by_source` therefore distinguishes two identical
+user-visible names by stable source identity and explicitly reports when both
+rows resolve to the same source. Display names remain presentation metadata and
+never decide comparison identity by themselves.
+
+The unavailable-factory fallback is already fail-closed in the FW63/64 adapter:
+`compare_factory_patch_to_draft("Missing Factory",…)` returns typed
+`UnknownFactory` before comparison. Stdout example `fw63_72_fallbacks` verifies
+the edited live Draft patch bytes and edit revision are unchanged and the
+`filter1.cutoff`/`osc1.pos` edits remain available. No fixture bundle, Studio
+mutation or audio claim.

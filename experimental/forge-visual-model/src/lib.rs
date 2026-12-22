@@ -5518,3 +5518,61 @@ pub fn hosted_scalar_value_identity(
         accessibility_label: control.accessibility_fallback_label(),
     })
 }
+
+/// Stable Forge source identity for user patches. `Target.revision` is a
+/// document-generation guard, not source identity, so it is deliberately
+/// excluded; canonical TrackId/DeviceId are stable across save/load.
+pub fn forge_stable_source_identity(target: &rizz_vm::forge::Target) -> String {
+    format!("track/{}/device/{}", target.track, target.slot)
+}
+
+/// Identity result used when two user-visible preset names are ambiguous.
+/// Display names remain presentation metadata; stable source identity decides
+/// which instrument instance/draft is being compared.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AmbiguousUserNameIdentityComparison {
+    pub display_name: String,
+    pub left_source_identity: String,
+    pub right_source_identity: String,
+    pub display_names_ambiguous: bool,
+    pub stable_sources_distinct: bool,
+    pub comparison_identity_key: String,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+pub fn compare_ambiguous_user_names_by_source(
+    display_name: &str,
+    left_target: &rizz_vm::forge::Target,
+    right_target: &rizz_vm::forge::Target,
+) -> Result<AmbiguousUserNameIdentityComparison, String> {
+    if display_name.trim().is_empty() {
+        return Err("Ambiguous user preset display name must be nonempty".into());
+    }
+    let left = forge_stable_source_identity(left_target);
+    let right = forge_stable_source_identity(right_target);
+    let distinct = left != right;
+    let key = format!("{display_name}::{left}::{right}");
+    Ok(AmbiguousUserNameIdentityComparison {
+        display_name: display_name.to_owned(),
+        left_source_identity: left.clone(),
+        right_source_identity: right.clone(),
+        display_names_ambiguous: true,
+        stable_sources_distinct: distinct,
+        comparison_identity_key: key,
+        compact_text: if distinct {
+            format!("ambiguous {display_name} · compare by stable source")
+        } else {
+            format!("ambiguous {display_name} · same stable source")
+        },
+        accessible_text: if distinct {
+            format!(
+                "Both user-visible names are {display_name}. Compare them by stable source identity: left {left}, right {right}. Display name alone is not identity."
+            )
+        } else {
+            format!(
+                "Both user-visible names are {display_name}, but both rows resolve to the same stable source {left}; they are not distinct comparison sources."
+            )
+        },
+    })
+}

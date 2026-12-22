@@ -6205,3 +6205,65 @@ fn hosted_scalar_identity_matches_canonical_rotary_keys_and_values() {
     assert!((level_value.normalized - 0.8).abs() < 1e-9);
     assert!((level_value.physical - 0.8).abs() < 1e-9);
 }
+
+#[test]
+fn ambiguous_user_names_use_stable_source_identity_not_display_or_revision() {
+    let left = rizz_vm::forge::Target {
+        track: rizz_core::TrackId::from_u128(6301),
+        slot: rizz_core::DeviceId::from_u128(6401),
+        revision: 1,
+    };
+    let right = rizz_vm::forge::Target {
+        track: rizz_core::TrackId::from_u128(6302),
+        slot: rizz_core::DeviceId::from_u128(6402),
+        revision: 1,
+    };
+    let comparison = compare_ambiguous_user_names_by_source("My Bass", &left, &right).unwrap();
+    assert!(comparison.display_names_ambiguous);
+    assert!(comparison.stable_sources_distinct);
+    assert_ne!(
+        comparison.left_source_identity,
+        comparison.right_source_identity
+    );
+    assert!(
+        comparison
+            .accessible_text
+            .contains("Display name alone is not identity")
+    );
+
+    let newer_revision = rizz_vm::forge::Target {
+        revision: 9,
+        ..left
+    };
+    assert_eq!(
+        forge_stable_source_identity(&left),
+        forge_stable_source_identity(&newer_revision)
+    );
+    let same = compare_ambiguous_user_names_by_source("My Bass", &left, &newer_revision).unwrap();
+    assert!(!same.stable_sources_distinct);
+    assert!(compare_ambiguous_user_names_by_source("", &left, &right).is_err());
+}
+
+#[test]
+fn unavailable_factory_reference_leaves_live_draft_untouched() {
+    let target = rizz_vm::forge::Target {
+        track: rizz_core::TrackId::from_u128(6303),
+        slot: rizz_core::DeviceId::from_u128(6403),
+        revision: 1,
+    };
+    let factory =
+        rizz_vm::forge::Preset::from_factory(rizz_dsp::forge::presets::find("Gold Finch").unwrap())
+            .unwrap();
+    let mut draft = rizz_vm::forge::Draft::new(target, factory.patch).unwrap();
+    draft.set_plain("filter1.cutoff", 8000.).unwrap();
+    let before_patch = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let error = compare_factory_patch_to_draft("Missing Factory", &draft, 64).unwrap_err();
+    assert!(matches!(
+        error,
+        FactoryDraftComparisonError::UnknownFactory(_)
+    ));
+    assert_eq!(draft.patch(), &before_patch);
+    assert_eq!(draft.edit_revision(), before_revision);
+    assert!((draft.plain("filter1.cutoff").unwrap() - 8000.).abs() < 0.01);
+}
