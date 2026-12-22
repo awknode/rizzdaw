@@ -17,7 +17,7 @@ fn authorize(consent: &str, id: &str) -> Result<()> {
     ensure!(
         !id.is_empty()
             && !id.chars().any(|c| c.is_whitespace() || c.is_control())
-            && !id.starts_with("vst3:")
+            && !id.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("vst3:"))
             && !id.starts_with("org.rizzdaw."),
         "Expected an exact third-party CLAP plugin ID, not a fixture or VST3 class"
     );
@@ -31,6 +31,7 @@ fn rejects_missing_consent_and_project_fixture_ids_without_loading() {
         "",
         " com.example.fx",
         "vst3:1234",
+        "VST3:1234",
         "org.rizzdaw.test-plugin",
         "org.rizzdaw.layout.aux",
     ] {
@@ -49,6 +50,10 @@ fn installed_clap_aux_input_journey() -> Result<()> {
     let input = |key: &str| env::var(key).with_context(|| format!("Set {key}"));
     let plugin = input("RIZZ_TEST_CLAP_ID")?;
     authorize(&input("RIZZ_TEST_CLAP_ALLOW")?, &plugin)?;
+    ensure!(
+        input("RIZZ_CLAP_KEY")? == "1" && env::var_os("RIZZ_MAIN_ONLY").is_none(),
+        "Set RIZZ_CLAP_KEY=1 and unset RIZZ_MAIN_ONLY before scanning"
+    );
     let width = input("RIZZ_TEST_CLAP_AUX_WIDTH")?.parse::<usize>()?;
     ensure!(matches!(width, 1 | 2), "Expected auxiliary width 1 or 2");
     let param = parameter_id(&input("RIZZ_TEST_CLAP_PARAM_ID")?)?;
@@ -81,6 +86,7 @@ fn installed_clap_aux_input_journey() -> Result<()> {
             && effect.path == module
             && effect.is_effect
             && !effect.is_instrument
+            && rizz_plugin_clap::clap_key_width(effect) == Some(width)
             && effect.is_supported(),
         "Requested class is not a supported CLAP effect; check host auxiliary support"
     );

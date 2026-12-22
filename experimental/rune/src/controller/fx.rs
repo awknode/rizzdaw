@@ -152,7 +152,7 @@ impl DocumentController {
             .find(|slot| slot.id() == device)
             .context("Key device removed")?;
         self.guard_device_key(owner.id(), slot)?;
-        patch.device_keys.retain(|key| key.device != device);
+        patch.disconnect_key(device);
         let unbound = patch.apply(owner).map_err(anyhow::Error::msg)?;
         let mut tracks = doc.tracks().to_vec();
         tracks[owner_index] = Arc::new(unbound);

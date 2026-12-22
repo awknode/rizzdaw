@@ -162,6 +162,65 @@ fn key_permission_does_not_extend_to_arbitrary_hosted_inserts() {
 }
 
 #[test]
+fn clap_keys_bind_class_and_instance_and_survive_offline_retirement() {
+    use rizz_engine::mix::v2::ClapKeyBinding;
+    let mut p = Proj::new();
+    let src = p.add_track(track(vec![]));
+    let slot = plugin_slot("org.example.detector");
+    let DeviceKind::Clap {
+        instance,
+        plugin_id,
+        ..
+    } = slot.kind()
+    else {
+        unreachable!()
+    };
+    let binding = ClapKeyBinding {
+        device: slot.id(),
+        instance: *instance,
+        plugin_id: plugin_id.clone(),
+    };
+    let owner = track(vec![]).with_devices(vec![slot.clone().into()]);
+    let mut patch = Patch {
+        device_keys: vec![key(&slot, src, Tap::PostFader)],
+        clap_keys: vec![binding.clone()],
+        ..Patch::default()
+    };
+    let id = p.add_track(patch.apply(&owner).unwrap());
+    let bytes = project::encode_rizz(&p.doc, &Extensions::default(), &NoCodec).unwrap();
+    let saved = project::decode_rizz(&bytes, &NoCodec).unwrap();
+    let doc = &saved.document;
+    assert_eq!(Patch::read(doc.track(id).unwrap()).unwrap(), patch);
+    let plan = build(doc).unwrap();
+    assert_eq!(plan.device_available(slot.id()), Some(false));
+    assert_eq!(plan.device_key_peak(slot.id()), Some((src, 0.)));
+    let retiring = without_plugin_instances(doc, [*instance]);
+    assert_eq!(
+        Patch::read(retiring.track(id).unwrap()).unwrap(),
+        Patch::default()
+    );
+    assert_eq!(Patch::read(doc.track(id).unwrap()).unwrap(), patch);
+    let mut wrong = patch.clone();
+    wrong.clap_keys[0].plugin_id.push_str(".replacement");
+    assert!(wrong.apply(&owner).is_err());
+    wrong.clap_keys[0] = binding.clone();
+    wrong.clap_keys[0].instance = rizz_core::PluginInstanceId::new();
+    assert!(wrong.apply(&owner).is_err());
+    wrong.clap_keys = vec![binding.clone(), binding];
+    assert!(wrong.apply(&owner).is_err());
+    patch.disconnect_key(slot.id());
+    let repaired = patch.apply(doc.track(id).unwrap()).unwrap();
+    assert_eq!(Patch::read(&repaired).unwrap(), Patch::default());
+    assert!(
+        !repaired
+            .passthrough()
+            .as_json()
+            .unwrap()
+            .contains("clap_keys")
+    );
+}
+
+#[test]
 fn missing_source_disables_the_edge_but_only_disconnect_erases_the_saved_key() {
     let mut p = Proj::new();
     let source = p.add_track(track(vec![]));

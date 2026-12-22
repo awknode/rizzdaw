@@ -32,9 +32,6 @@ impl Target {
             return None;
         };
         let ctl = &s.song.ctl;
-        if !plugin_id.starts_with("vst3:") {
-            return None;
-        }
         // A scan alone cannot establish that the running insert has a key bus.
         let channels = ctl
             .effect_key_width(*instance)

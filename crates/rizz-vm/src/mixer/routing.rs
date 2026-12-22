@@ -135,7 +135,7 @@ pub fn plan(doc: &Document, revision: Option<u64>, intent: Intent) -> Result<Edi
                     });
                 }
             } else {
-                p.device_keys.retain(|k| k.device != device);
+                p.disconnect_key(device);
             }
             "Edit Device Key"
         }

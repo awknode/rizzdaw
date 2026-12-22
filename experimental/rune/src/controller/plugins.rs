@@ -357,7 +357,7 @@ impl DocumentController {
     pub(super) fn verify_key_target(&self, slot: &DeviceSlot, instance: Id) -> Result<()> {
         let rack = &self.audio.plugins;
         let DeviceKind::Clap { plugin_id, .. } = slot.kind() else {
-            anyhow::bail!("Select a VST3 effect")
+            anyhow::bail!("Select an external effect")
         };
         ensure!(
             rack.loaded.get(&instance) == Some(slot.kind())

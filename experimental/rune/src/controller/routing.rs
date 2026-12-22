@@ -371,10 +371,15 @@ impl DocumentController {
             .iter()
             .find(|slot| slot.id() == device)
             .context("Insert no longer on this track")?;
-        ensure!(
-            matches!(slot.kind(), DeviceKind::Clap { instance: live, plugin_id, .. } if *live == instance && plugin_id.starts_with("vst3:")),
-            "Select the same VST3 effect on this track"
-        );
+        let DeviceKind::Clap {
+            instance: live,
+            plugin_id,
+            ..
+        } = slot.kind()
+        else {
+            anyhow::bail!("Select an external effect on this track");
+        };
+        ensure!(*live == instance, "Select the same effect on this track");
         self.guard_device_key(owner, slot)?;
         if let Some(id) = source {
             ensure!(id != owner, "A track cannot key its own insert");
@@ -382,6 +387,11 @@ impl DocumentController {
             // processor. Disconnect remains possible offline or during retirement.
             self.verify_key_target(slot, instance)?;
         }
+        let binding = (!plugin_id.starts_with("vst3:")).then(|| v2::ClapKeyBinding {
+            device,
+            instance,
+            plugin_id: plugin_id.clone(),
+        });
         self.change_route(owner, source, |patch| {
             if let Some(source) = source {
                 let route = v2::DeviceKey {
@@ -397,9 +407,10 @@ impl DocumentController {
                     *old = route;
                 } else {
                     patch.device_keys.push(route);
+                    patch.clap_keys.extend(binding);
                 }
             } else {
-                patch.device_keys.retain(|key| key.device != device);
+                patch.disconnect_key(device);
             }
         })
     }

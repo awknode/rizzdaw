@@ -159,9 +159,9 @@ pub fn without_plugin_instances(
                     .ok()
                     .and_then(|mut patch| {
                         let count = patch.device_keys.len();
-                        patch
-                            .device_keys
-                            .retain(|k| devices.iter().any(|slot| slot.id() == k.device));
+                        for slot in track.devices().iter().filter(|slot| !keep(slot)) {
+                            patch.disconnect_key(slot.id());
+                        }
                         if patch.device_keys.len() == count {
                             return None;
                         }

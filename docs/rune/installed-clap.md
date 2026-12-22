@@ -1,10 +1,12 @@
 # Installed CLAP auxiliary-input check (Linux and Windows)
 
-This is an **opt-in procedure, not an installed-plugin result**. It requires
-CLAP auxiliary-port discovery, keyed processor checkout and CLAP routing in
-Rune. At `769cfea01` the CLAP backend lacks keyed checkout and
-`set_effect_key` accepts only VST3. Integrate the host changes before trying
-this check. An unsupported layout, failed route or missing test is not a pass.
+This is an **opt-in procedure, not an installed-plugin result**. Use the
+post-RW26 keyed host and controller together. Set `RIZZ_CLAP_KEY=1` and leave
+`RIZZ_MAIN_ONLY` unset during discovery and hosting. Explicitly rescan a
+previously rejected module. A saved CLAP route binds the device, instance and
+class; it cannot approve a module. With the opt-in disabled, the saved edge
+can still be removed offline. Older builds cannot read the extra routing
+field; work on a copy. An unsupported layout or missing test is not a pass.
 
 Use a fresh shell and an independently installed effect you are authorized to
 run. The single-file probe executes native code in the test process, including

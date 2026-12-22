@@ -176,6 +176,17 @@ pub mod v2 {
         pub tap: Tap,
     }
 
+    /// A CLAP edge must not silently follow a replacement in the same slot.
+    /// This records identity only. The native host must independently approve
+    /// the module and negotiate an actual key port on every activation.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ClapKeyBinding {
+        pub device: DeviceId,
+        pub instance: rizz_core::PluginInstanceId,
+        pub plugin_id: String,
+    }
+
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     #[serde(default, deny_unknown_fields)]
     pub struct Duck {
@@ -213,6 +224,8 @@ pub mod v2 {
         pub duck: Duck,
         #[serde(default)]
         pub device_keys: Vec<DeviceKey>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub clap_keys: Vec<ClapKeyBinding>,
         pub volume: Vec<Point>,
         pub pan: Vec<Point>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -261,6 +274,7 @@ pub mod v2 {
                     ..Duck::default()
                 },
                 device_keys: vec![],
+                clap_keys: vec![],
                 volume: p.volume,
                 pan: p.pan,
                 cutoff: p.cutoff,
@@ -320,7 +334,27 @@ pub mod v2 {
             {
                 return Err("Only one key per device".into());
             }
+            for binding in &self.clap_keys {
+                if !devices.remove(&binding.device)
+                    || binding.plugin_id.is_empty()
+                    || binding
+                        .plugin_id
+                        .chars()
+                        .any(|c| c.is_whitespace() || c.is_control())
+                    || binding
+                        .plugin_id
+                        .get(..5)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("vst3:"))
+                {
+                    return Err("Invalid, duplicate or orphan CLAP key binding".into());
+                }
+            }
             self.common().validate()
+        }
+
+        pub fn disconnect_key(&mut self, device: DeviceId) {
+            self.device_keys.retain(|k| k.device != device);
+            self.clap_keys.retain(|k| k.device != device);
         }
 
         pub fn validate_for(&self, track: &Track) -> Result<(), String> {
@@ -336,9 +370,19 @@ pub mod v2 {
                     .ok_or_else(|| format!("Key device {} is not on this track", key.device))?;
                 // Persist the route even while the module is offline. Native
                 // checkout separately verifies role, layout and activation.
+                let binding = self.clap_keys.iter().find(|b| b.device == key.device);
                 let routable = match slot.kind() {
-                    DeviceKind::Builtin(kind) => rizz_dsp::key::supports_key(*kind),
-                    DeviceKind::Clap { plugin_id, .. } => plugin_id.starts_with("vst3:"),
+                    DeviceKind::Builtin(kind) => {
+                        binding.is_none() && rizz_dsp::key::supports_key(*kind)
+                    }
+                    DeviceKind::Clap {
+                        plugin_id,
+                        instance,
+                        ..
+                    } => match binding {
+                        Some(b) => &b.plugin_id == plugin_id && b.instance == *instance,
+                        None => plugin_id.starts_with("vst3:"),
+                    },
                 };
                 if !routable {
                     return Err(format!("Device {} does not support a key", key.device));
