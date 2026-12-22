@@ -1594,3 +1594,111 @@ fn mb_invalid_sample_rate_honest_state() {
     rt.frame(0.016);
     assert!(rt.find("wui-mb-mb-invalid").is_some(), "invalid keyed");
 }
+
+// ---------------------------------------------------------------------
+// UIW13: scoped multi-instance chrome — honest capabilities, reorder/
+// close as host-owned requests, key isolation across instances.
+use crate::workspace_ui::{Action as ChromeAction, ChromeCapabilities, Intent as ChromeIntent, State as ChromeState, Tab, reduce as chrome_reduce};
+
+fn chrome_state(caps: ChromeCapabilities) -> ChromeState {
+    ChromeState {
+        tabs: vec![Tab::new("a", "A"), Tab::new("b", "B"), Tab::new("c", "C")],
+        active: Some("a".into()),
+        capabilities: caps,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn uiw13_capabilities_default_off_and_gate_intents() {
+    // Honest default: undeclared capabilities emit nothing.
+    let mut state = chrome_state(ChromeCapabilities::default());
+    let intents = chrome_reduce(&mut state, ChromeAction::CloseTab("a".into()));
+    assert!(intents.is_empty(), "close refused without declared capability");
+    let intents = chrome_reduce(&mut state, ChromeAction::ReorderTab { tab: "a".into(), delta: 1 });
+    assert!(intents.is_empty(), "reorder refused without declared capability");
+    // Model never mutated locally either way.
+    assert_eq!(state.tabs.len(), 3, "close never applies locally");
+}
+
+#[test]
+fn uiw13_reorder_close_emit_only_with_capability_and_never_apply_locally() {
+    let mut state = chrome_state(ChromeCapabilities { reorder: true, close: true });
+    let intents = chrome_reduce(&mut state, ChromeAction::ReorderTab { tab: "a".into(), delta: 1 });
+    assert_eq!(intents, vec![ChromeIntent::ReorderTab { tab: "a".into(), delta: 1 }]);
+    assert_eq!(state.tabs[0].key, "a", "order unchanged locally — host owns it");
+    let intents = chrome_reduce(&mut state, ChromeAction::CloseTab("b".into()));
+    assert_eq!(intents, vec![ChromeIntent::CloseTab { tab: "b".into() }]);
+    assert_eq!(state.tabs.len(), 3, "close never removes locally");
+    // Unknown tab: refused.
+    let intents = chrome_reduce(&mut state, ChromeAction::CloseTab("zz".into()));
+    assert!(intents.is_empty());
+    // Zero-delta reorder: refused as meaningless.
+    let intents = chrome_reduce(&mut state, ChromeAction::ReorderTab { tab: "a".into(), delta: 0 });
+    assert!(intents.is_empty(), "zero move never emitted");
+}
+
+#[test]
+fn uiw13_focused_variants_follow_roving_focus() {
+    let mut state = chrome_state(ChromeCapabilities { reorder: true, close: true });
+    state.focus = 1; // tab b
+    let intents = chrome_reduce(&mut state, ChromeAction::ReorderFocused(-1));
+    assert_eq!(intents, vec![ChromeIntent::ReorderTab { tab: "b".into(), delta: -1 }]);
+    let intents = chrome_reduce(&mut state, ChromeAction::CloseFocused);
+    assert_eq!(intents, vec![ChromeIntent::CloseTab { tab: "b".into() }]);
+}
+
+#[test]
+fn uiw13_instances_are_key_scoped_no_collisions() {
+    // Two independent chrome instances: actions on one never reach the
+    // other, and identical tab keys in different instances stay distinct
+    // because every intent carries only the instance-local key.
+    let mut one = chrome_state(ChromeCapabilities { reorder: true, close: true });
+    let mut two = chrome_state(ChromeCapabilities { reorder: true, close: true });
+    let before_two = two.clone();
+    let _ = chrome_reduce(&mut one, ChromeAction::MoveFocus(2));
+    let _ = chrome_reduce(&mut one, ChromeAction::CloseTab("a".into()));
+    assert_eq!(two.focus, before_two.focus, "instance two focus untouched");
+    assert_eq!(two.tabs, before_two.tabs, "instance two tabs untouched");
+    assert_eq!(two.active, before_two.active);
+    assert_eq!(one.focus, 2);
+    assert_eq!(two.focus, 0);
+    // Focus movement wraps per-instance independently.
+    let _ = chrome_reduce(&mut two, ChromeAction::MoveFocus(-1));
+    assert_eq!(two.focus, 2, "wraps within its own tab count");
+    assert_eq!(one.focus, 2, "unrelated instance unaffected");
+}
+
+#[test]
+fn uiw13_preview_host_applies_reorder_and_close_as_truth() {
+    // Integration path: reducer intent → host applies → active/focus
+    // invariants hold after close of the active tab.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let active_before = rt.state.chrome.active.clone();
+    let count_before = rt.state.chrome.tabs.len();
+    // Close the active tab through the host application path.
+    let key = active_before.clone().unwrap();
+    let intents = {
+        let caps = rt.state.chrome.capabilities;
+        assert!(caps.close, "preview declares close");
+        chrome_reduce_host(&mut rt.state, key.clone())
+    };
+    assert!(intents, "close intent emitted and applied");
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.tabs.len(), count_before - 1, "host applied close");
+    assert_ne!(rt.state.chrome.active, active_before, "active moved off closed tab");
+    assert!(rt.state.chrome.focus < rt.state.chrome.tabs.len().max(1), "focus in bounds");
+}
+
+fn chrome_reduce_host(preview: &mut Preview, key: String) -> bool {
+    use crate::workspace_ui::Host as _;
+    let intents = chrome_reduce(&mut preview.chrome, ChromeAction::CloseTab(key));
+    if intents.is_empty() {
+        return false;
+    }
+    for intent in intents {
+        preview.emit(intent);
+    }
+    true
+}

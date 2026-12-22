@@ -95,6 +95,10 @@ impl Default for Preview {
             tabs: vec![arrangement, notes, mixer, devices, forge],
             active: Some("arrangement".to_owned()),
             menus,
+            capabilities: workspace_ui::ChromeCapabilities {
+                reorder: true,
+                close: true,
+            },
             focus: 0,
             open_menu: None,
             menu_cursor: 0,
@@ -287,6 +291,23 @@ impl Host for Preview {
         match intent {
             Intent::ActivateTab { tab } => {
                 self.chrome.active = Some(tab);
+            }
+            Intent::ReorderTab { tab, delta } => {
+                if let Some(index) = self.chrome.tabs.iter().position(|t| t.key == tab) {
+                    let count = self.chrome.tabs.len() as isize;
+                    let target = (index as isize + delta).clamp(0, count - 1) as usize;
+                    let tb = self.chrome.tabs.remove(index);
+                    self.chrome.tabs.insert(target, tb);
+                }
+            }
+            Intent::CloseTab { tab } => {
+                self.chrome.tabs.retain(|t| t.key != tab);
+                if self.chrome.active.as_deref() == Some(tab.as_str()) {
+                    self.chrome.active = self.chrome.tabs.first().map(|t| t.key.clone());
+                }
+                if self.chrome.focus >= self.chrome.tabs.len() {
+                    self.chrome.focus = self.chrome.tabs.len().saturating_sub(1);
+                }
             }
             Intent::TogglePin { tab } => {
                 if let Some(tb) = self.chrome.tabs.iter_mut().find(|t| t.key == tab) {
