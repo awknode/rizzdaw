@@ -1,0 +1,1159 @@
+{
+  "format": "rizz-workspace-legacy-layout-mapping-vectors",
+  "version": 1,
+  "source_independence": "These vectors are derived from the documented legacy zone semantics, not by executing or depending on Rune/Studio code.",
+  "legacy_semantics": {
+    "arrangement": "always central and always present",
+    "bottom_tabs_canonical_order": [
+      "editor",
+      "mixer",
+      "devices"
+    ],
+    "floating_window_canonical_order": [
+      "mixer",
+      "devices",
+      "editor",
+      "browser"
+    ],
+    "browser_docked_or_collapsed_when": "!float_browser; browser_open=false maps to collapsed browser group rather than destroying its width-bearing topology",
+    "bottom_member_docked_or_collapsed_when": "corresponding panel is not floated; bottom_open=false maps to collapsed bottom group rather than destroying its height-bearing topology",
+    "floating_visible_when": "corresponding float flag is true, independent of browser_open/bottom_open",
+    "closed_inventory": "legacy zone visibility produces no closed inventory because zone close gestures are reversible collapse/visibility operations in this mapping",
+    "active_fallback": "if the legacy active bottom tab is floated, the first canonical docked member becomes active and a warning is recorded",
+    "empty_bottom_slot": "if bottom_open leaves no docked panel members, the pure model omits the placeholder zone and records a warning"
+  },
+  "geometry_rules": {
+    "logical_extent": "physical_extent / placement scale factor",
+    "ratio_rounding": "round-to-nearest basis points with halves away from zero, clamped into 1..=9999",
+    "browser_ratio": "browser_width / logical main width * 10000",
+    "bottom_arrange_ratio": "(logical main height - bottom height of the legacy active bottom tab) / logical main height * 10000",
+    "ratio_scope": "stored preferred extents before host panel minima and before any Studio runtime clamps",
+    "maximized_or_full_screen": "use the restore frame when present; OS window state itself is not representable"
+  },
+  "ids": {
+    "panels": {
+      "arrange": 1,
+      "browser": 2,
+      "editor": 3,
+      "mixer": 4,
+      "devices": 5
+    },
+    "groups": {
+      "arrange": 10,
+      "browser": 11,
+      "bottom": 12,
+      "center_split": 20,
+      "browser_split": 21,
+      "mixer_float": 31,
+      "devices_float": 32,
+      "editor_float": 33,
+      "browser_float": 34
+    },
+    "windows": {
+      "mixer": 1,
+      "devices": 2,
+      "editor": 3,
+      "browser": 4
+    }
+  },
+  "cases": [
+    {
+      "name": "default-editor-bottom",
+      "legacy": {
+        "browser_open": false,
+        "browser_width": 320.0,
+        "bottom_open": true,
+        "bottom_height_editor": 300.0,
+        "bottom_height_mixer": 300.0,
+        "bottom_height_devices": 300.0,
+        "bottom_tab": "editor",
+        "float_mixer": false,
+        "float_devices": false,
+        "float_editor": false,
+        "float_browser": false,
+        "placement_main": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_mixer": null,
+        "placement_devices": null,
+        "placement_editor": null,
+        "placement_browser": null
+      },
+      "expected": {
+        "main": {
+          "split": {
+            "id": 21,
+            "axis": "horizontal",
+            "ratio_bp": 1667,
+            "first": {
+              "tabs": {
+                "id": 11,
+                "members": [
+                  "browser"
+                ],
+                "active": "browser"
+              }
+            },
+            "second": {
+              "split": {
+                "id": 20,
+                "axis": "vertical",
+                "ratio_bp": 7222,
+                "first": {
+                  "tabs": {
+                    "id": 10,
+                    "members": [
+                      "arrange"
+                    ],
+                    "active": "arrange"
+                  }
+                },
+                "second": {
+                  "tabs": {
+                    "id": 12,
+                    "members": [
+                      "editor",
+                      "mixer",
+                      "devices"
+                    ],
+                    "active": "editor"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "floats": [],
+        "closed": [],
+        "collapsed": [
+          11
+        ],
+        "warnings": []
+      },
+      "notes": "Default legacy zone state: browser zone collapsed with its width-preserving split still present; Editor active in the bottom tab group."
+    },
+    {
+      "name": "browser-docked-mixer-active-fractional-scale",
+      "legacy": {
+        "browser_open": true,
+        "browser_width": 320.0,
+        "bottom_open": true,
+        "bottom_height_editor": 300.0,
+        "bottom_height_mixer": 210.0,
+        "bottom_height_devices": 260.0,
+        "bottom_tab": "mixer",
+        "float_mixer": false,
+        "float_devices": false,
+        "float_editor": false,
+        "float_browser": false,
+        "placement_main": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            2560,
+            1440
+          ],
+          "scale": 1.25,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_mixer": null,
+        "placement_devices": null,
+        "placement_editor": null,
+        "placement_browser": null
+      },
+      "expected": {
+        "main": {
+          "split": {
+            "id": 21,
+            "axis": "horizontal",
+            "ratio_bp": 1563,
+            "first": {
+              "tabs": {
+                "id": 11,
+                "members": [
+                  "browser"
+                ],
+                "active": "browser"
+              }
+            },
+            "second": {
+              "split": {
+                "id": 20,
+                "axis": "vertical",
+                "ratio_bp": 7396,
+                "first": {
+                  "tabs": {
+                    "id": 10,
+                    "members": [
+                      "arrange"
+                    ],
+                    "active": "arrange"
+                  }
+                },
+                "second": {
+                  "tabs": {
+                    "id": 12,
+                    "members": [
+                      "editor",
+                      "mixer",
+                      "devices"
+                    ],
+                    "active": "mixer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "floats": [],
+        "closed": [],
+        "collapsed": [],
+        "warnings": [
+          "inactive-bottom-heights-not-represented"
+        ]
+      },
+      "notes": "2560x1440 physical at scale 1.25 is 2048x1152 logical; ratios use round-to-nearest basis points."
+    },
+    {
+      "name": "bottom-collapsed-retains-tab-group-and-height",
+      "legacy": {
+        "browser_open": true,
+        "browser_width": 320.0,
+        "bottom_open": false,
+        "bottom_height_editor": 300.0,
+        "bottom_height_mixer": 300.0,
+        "bottom_height_devices": 300.0,
+        "bottom_tab": "mixer",
+        "float_mixer": false,
+        "float_devices": false,
+        "float_editor": false,
+        "float_browser": false,
+        "placement_main": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_mixer": null,
+        "placement_devices": null,
+        "placement_editor": null,
+        "placement_browser": null
+      },
+      "expected": {
+        "main": {
+          "split": {
+            "id": 21,
+            "axis": "horizontal",
+            "ratio_bp": 1667,
+            "first": {
+              "tabs": {
+                "id": 11,
+                "members": [
+                  "browser"
+                ],
+                "active": "browser"
+              }
+            },
+            "second": {
+              "split": {
+                "id": 20,
+                "axis": "vertical",
+                "ratio_bp": 7222,
+                "first": {
+                  "tabs": {
+                    "id": 10,
+                    "members": [
+                      "arrange"
+                    ],
+                    "active": "arrange"
+                  }
+                },
+                "second": {
+                  "tabs": {
+                    "id": 12,
+                    "members": [
+                      "editor",
+                      "mixer",
+                      "devices"
+                    ],
+                    "active": "mixer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "floats": [],
+        "closed": [],
+        "collapsed": [
+          12
+        ],
+        "warnings": []
+      },
+      "notes": "Closing the bottom zone collapses the bottom group in place, preserving members, active tab, split ID and preferred ratio."
+    },
+    {
+      "name": "browser-and-bottom-collapsed-minimal-geometry",
+      "legacy": {
+        "browser_open": false,
+        "browser_width": 320.0,
+        "bottom_open": false,
+        "bottom_height_editor": 300.0,
+        "bottom_height_mixer": 300.0,
+        "bottom_height_devices": 300.0,
+        "bottom_tab": "devices",
+        "float_mixer": false,
+        "float_devices": false,
+        "float_editor": false,
+        "float_browser": false,
+        "placement_main": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_mixer": null,
+        "placement_devices": null,
+        "placement_editor": null,
+        "placement_browser": null
+      },
+      "expected": {
+        "main": {
+          "split": {
+            "id": 21,
+            "axis": "horizontal",
+            "ratio_bp": 1667,
+            "first": {
+              "tabs": {
+                "id": 11,
+                "members": [
+                  "browser"
+                ],
+                "active": "browser"
+              }
+            },
+            "second": {
+              "split": {
+                "id": 20,
+                "axis": "vertical",
+                "ratio_bp": 7222,
+                "first": {
+                  "tabs": {
+                    "id": 10,
+                    "members": [
+                      "arrange"
+                    ],
+                    "active": "arrange"
+                  }
+                },
+                "second": {
+                  "tabs": {
+                    "id": 12,
+                    "members": [
+                      "editor",
+                      "mixer",
+                      "devices"
+                    ],
+                    "active": "devices"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "floats": [],
+        "closed": [],
+        "collapsed": [
+          11,
+          12
+        ],
+        "warnings": []
+      },
+      "notes": "Both legacy zones can collapse while their width/height-bearing split topology remains intact."
+    },
+    {
+      "name": "active-mixer-floated-falls-back-to-editor",
+      "legacy": {
+        "browser_open": false,
+        "browser_width": 320.0,
+        "bottom_open": true,
+        "bottom_height_editor": 251.0,
+        "bottom_height_mixer": 388.0,
+        "bottom_height_devices": 217.0,
+        "bottom_tab": "mixer",
+        "float_mixer": true,
+        "float_devices": false,
+        "float_editor": false,
+        "float_browser": false,
+        "placement_main": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_mixer": {
+          "position": [
+            100,
+            80
+          ],
+          "content_size": [
+            920,
+            640
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_devices": null,
+        "placement_editor": null,
+        "placement_browser": null
+      },
+      "expected": {
+        "main": {
+          "split": {
+            "id": 21,
+            "axis": "horizontal",
+            "ratio_bp": 1667,
+            "first": {
+              "tabs": {
+                "id": 11,
+                "members": [
+                  "browser"
+                ],
+                "active": "browser"
+              }
+            },
+            "second": {
+              "split": {
+                "id": 20,
+                "axis": "vertical",
+                "ratio_bp": 6407,
+                "first": {
+                  "tabs": {
+                    "id": 10,
+                    "members": [
+                      "arrange"
+                    ],
+                    "active": "arrange"
+                  }
+                },
+                "second": {
+                  "tabs": {
+                    "id": 12,
+                    "members": [
+                      "editor",
+                      "devices"
+                    ],
+                    "active": "editor"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "floats": [
+          {
+            "window": 1,
+            "group": 31,
+            "panel": "mixer",
+            "rect": [
+              100.0,
+              80.0,
+              920.0,
+              640.0
+            ]
+          }
+        ],
+        "closed": [],
+        "collapsed": [
+          11
+        ],
+        "warnings": [
+          "active-bottom-tab-floated-fallback-editor",
+          "inactive-bottom-heights-not-represented"
+        ]
+      },
+      "notes": "The floated Mixer is absent from the docked tab group; fallback active tab is the first canonical docked member."
+    },
+    {
+      "name": "devices-and-browser-floating-in-canonical-order",
+      "legacy": {
+        "browser_open": true,
+        "browser_width": 320.0,
+        "bottom_open": true,
+        "bottom_height_editor": 300.0,
+        "bottom_height_mixer": 210.0,
+        "bottom_height_devices": 260.0,
+        "bottom_tab": "devices",
+        "float_mixer": false,
+        "float_devices": true,
+        "float_editor": false,
+        "float_browser": true,
+        "placement_main": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_mixer": null,
+        "placement_devices": {
+          "position": [
+            200,
+            120
+          ],
+          "content_size": [
+            920,
+            640
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_editor": null,
+        "placement_browser": {
+          "position": [
+            300,
+            140
+          ],
+          "content_size": [
+            920,
+            640
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        }
+      },
+      "expected": {
+        "main": {
+          "split": {
+            "id": 20,
+            "axis": "vertical",
+            "ratio_bp": 7593,
+            "first": {
+              "tabs": {
+                "id": 10,
+                "members": [
+                  "arrange"
+                ],
+                "active": "arrange"
+              }
+            },
+            "second": {
+              "tabs": {
+                "id": 12,
+                "members": [
+                  "editor",
+                  "mixer"
+                ],
+                "active": "editor"
+              }
+            }
+          }
+        },
+        "floats": [
+          {
+            "window": 2,
+            "group": 32,
+            "panel": "devices",
+            "rect": [
+              200.0,
+              120.0,
+              920.0,
+              640.0
+            ]
+          },
+          {
+            "window": 4,
+            "group": 34,
+            "panel": "browser",
+            "rect": [
+              300.0,
+              140.0,
+              920.0,
+              640.0
+            ]
+          }
+        ],
+        "closed": [],
+        "collapsed": [],
+        "warnings": [
+          "active-bottom-tab-floated-fallback-editor",
+          "inactive-bottom-heights-not-represented"
+        ]
+      },
+      "notes": "Browser is not docked while floated even when browser_open is true. Float order follows Mixer, Devices, Editor, Browser."
+    },
+    {
+      "name": "all-bottom-panels-floating-omit-empty-slot",
+      "legacy": {
+        "browser_open": true,
+        "browser_width": 320.0,
+        "bottom_open": true,
+        "bottom_height_editor": 300.0,
+        "bottom_height_mixer": 300.0,
+        "bottom_height_devices": 300.0,
+        "bottom_tab": "editor",
+        "float_mixer": true,
+        "float_devices": true,
+        "float_editor": true,
+        "float_browser": false,
+        "placement_main": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_mixer": {
+          "position": [
+            100,
+            80
+          ],
+          "content_size": [
+            920,
+            640
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_devices": {
+          "position": [
+            200,
+            120
+          ],
+          "content_size": [
+            920,
+            640
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_editor": {
+          "position": [
+            300,
+            160
+          ],
+          "content_size": [
+            920,
+            640
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_browser": null
+      },
+      "expected": {
+        "main": {
+          "split": {
+            "id": 21,
+            "axis": "horizontal",
+            "ratio_bp": 1667,
+            "first": {
+              "tabs": {
+                "id": 11,
+                "members": [
+                  "browser"
+                ],
+                "active": "browser"
+              }
+            },
+            "second": {
+              "tabs": {
+                "id": 10,
+                "members": [
+                  "arrange"
+                ],
+                "active": "arrange"
+              }
+            }
+          }
+        },
+        "floats": [
+          {
+            "window": 1,
+            "group": 31,
+            "panel": "mixer",
+            "rect": [
+              100.0,
+              80.0,
+              920.0,
+              640.0
+            ]
+          },
+          {
+            "window": 2,
+            "group": 32,
+            "panel": "devices",
+            "rect": [
+              200.0,
+              120.0,
+              920.0,
+              640.0
+            ]
+          },
+          {
+            "window": 3,
+            "group": 33,
+            "panel": "editor",
+            "rect": [
+              300.0,
+              160.0,
+              920.0,
+              640.0
+            ]
+          }
+        ],
+        "closed": [],
+        "collapsed": [],
+        "warnings": [
+          "empty-bottom-slot-omitted"
+        ]
+      },
+      "notes": "The legacy placeholder strip has no panel content in the pure model, so the empty bottom zone is omitted with a warning."
+    },
+    {
+      "name": "maximized-float-uses-restore-frame",
+      "legacy": {
+        "browser_open": false,
+        "browser_width": 320.0,
+        "bottom_open": true,
+        "bottom_height_editor": 300.0,
+        "bottom_height_mixer": 300.0,
+        "bottom_height_devices": 300.0,
+        "bottom_tab": "mixer",
+        "float_mixer": true,
+        "float_devices": false,
+        "float_editor": false,
+        "float_browser": false,
+        "placement_main": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_mixer": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            2560,
+            1440
+          ],
+          "scale": 1.0,
+          "maximized": true,
+          "full_screen": false,
+          "restore": [
+            [
+              100,
+              80
+            ],
+            [
+              920,
+              640
+            ]
+          ]
+        },
+        "placement_devices": null,
+        "placement_editor": null,
+        "placement_browser": null
+      },
+      "expected": {
+        "main": {
+          "split": {
+            "id": 21,
+            "axis": "horizontal",
+            "ratio_bp": 1667,
+            "first": {
+              "tabs": {
+                "id": 11,
+                "members": [
+                  "browser"
+                ],
+                "active": "browser"
+              }
+            },
+            "second": {
+              "split": {
+                "id": 20,
+                "axis": "vertical",
+                "ratio_bp": 7222,
+                "first": {
+                  "tabs": {
+                    "id": 10,
+                    "members": [
+                      "arrange"
+                    ],
+                    "active": "arrange"
+                  }
+                },
+                "second": {
+                  "tabs": {
+                    "id": 12,
+                    "members": [
+                      "editor",
+                      "devices"
+                    ],
+                    "active": "editor"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "floats": [
+          {
+            "window": 1,
+            "group": 31,
+            "panel": "mixer",
+            "rect": [
+              100.0,
+              80.0,
+              920.0,
+              640.0
+            ]
+          }
+        ],
+        "closed": [],
+        "collapsed": [
+          11
+        ],
+        "warnings": [
+          "active-bottom-tab-floated-fallback-editor",
+          "os-window-state-not-represented"
+        ]
+      },
+      "notes": "OS maximize/full-screen state is outside the pure model; the monitor-independent restore frame is mapped."
+    },
+    {
+      "name": "missing-main-placement-with-docked-zones-is-error",
+      "legacy": {
+        "browser_open": true,
+        "browser_width": 320.0,
+        "bottom_open": true,
+        "bottom_height_editor": 300.0,
+        "bottom_height_mixer": 300.0,
+        "bottom_height_devices": 300.0,
+        "bottom_tab": "editor",
+        "float_mixer": false,
+        "float_devices": false,
+        "float_editor": false,
+        "float_browser": false,
+        "placement_main": null,
+        "placement_mixer": null,
+        "placement_devices": null,
+        "placement_editor": null,
+        "placement_browser": null
+      },
+      "expect_error": "missing-main-placement-for-ratio",
+      "notes": "A docked or collapsed browser/bottom ratio needs a logical main reference; the mapper must not invent one."
+    },
+    {
+      "name": "missing-float-placement-is-error",
+      "legacy": {
+        "browser_open": false,
+        "browser_width": 320.0,
+        "bottom_open": true,
+        "bottom_height_editor": 300.0,
+        "bottom_height_mixer": 300.0,
+        "bottom_height_devices": 300.0,
+        "bottom_tab": "editor",
+        "float_mixer": true,
+        "float_devices": false,
+        "float_editor": false,
+        "float_browser": false,
+        "placement_main": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_mixer": null,
+        "placement_devices": null,
+        "placement_editor": null,
+        "placement_browser": null
+      },
+      "expect_error": "missing-floating-placement:mixer",
+      "notes": "Legacy runtime uses an OS-chosen position, which is not reproducible finite logical geometry without host input."
+    },
+    {
+      "name": "bottom-collapsed-with-mixer-floating",
+      "legacy": {
+        "browser_open": false,
+        "browser_width": 320.0,
+        "bottom_open": false,
+        "bottom_height_editor": 300.0,
+        "bottom_height_mixer": 300.0,
+        "bottom_height_devices": 300.0,
+        "bottom_tab": "mixer",
+        "float_mixer": true,
+        "float_devices": false,
+        "float_editor": false,
+        "float_browser": false,
+        "placement_main": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_mixer": {
+          "position": [
+            100,
+            80
+          ],
+          "content_size": [
+            920,
+            640
+          ],
+          "scale": 1.25,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_devices": null,
+        "placement_editor": null,
+        "placement_browser": null
+      },
+      "expected": {
+        "main": {
+          "split": {
+            "id": 21,
+            "axis": "horizontal",
+            "ratio_bp": 1667,
+            "first": {
+              "tabs": {
+                "id": 11,
+                "members": [
+                  "browser"
+                ],
+                "active": "browser"
+              }
+            },
+            "second": {
+              "split": {
+                "id": 20,
+                "axis": "vertical",
+                "ratio_bp": 7222,
+                "first": {
+                  "tabs": {
+                    "id": 10,
+                    "members": [
+                      "arrange"
+                    ],
+                    "active": "arrange"
+                  }
+                },
+                "second": {
+                  "tabs": {
+                    "id": 12,
+                    "members": [
+                      "editor",
+                      "devices"
+                    ],
+                    "active": "editor"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "floats": [
+          {
+            "window": 1,
+            "group": 31,
+            "panel": "mixer",
+            "rect": [
+              80.0,
+              64.0,
+              736.0,
+              512.0
+            ]
+          }
+        ],
+        "closed": [],
+        "collapsed": [
+          11,
+          12
+        ],
+        "warnings": [
+          "active-bottom-tab-floated-fallback-editor"
+        ]
+      },
+      "notes": "Position and size are divided by the placement scale factor; collapsed docked members retain canonical tab order and height."
+    },
+    {
+      "name": "oversized-browser-ratio-clamps-to-basis-point-bound",
+      "legacy": {
+        "browser_open": true,
+        "browser_width": 2000.0,
+        "bottom_open": true,
+        "bottom_height_editor": 10.0,
+        "bottom_height_mixer": 300.0,
+        "bottom_height_devices": 300.0,
+        "bottom_tab": "editor",
+        "float_mixer": false,
+        "float_devices": false,
+        "float_editor": false,
+        "float_browser": false,
+        "placement_main": {
+          "position": [
+            0,
+            0
+          ],
+          "content_size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "maximized": false,
+          "full_screen": false,
+          "restore": null
+        },
+        "placement_mixer": null,
+        "placement_devices": null,
+        "placement_editor": null,
+        "placement_browser": null
+      },
+      "expected": {
+        "main": {
+          "split": {
+            "id": 21,
+            "axis": "horizontal",
+            "ratio_bp": 9999,
+            "first": {
+              "tabs": {
+                "id": 11,
+                "members": [
+                  "browser"
+                ],
+                "active": "browser"
+              }
+            },
+            "second": {
+              "split": {
+                "id": 20,
+                "axis": "vertical",
+                "ratio_bp": 9907,
+                "first": {
+                  "tabs": {
+                    "id": 10,
+                    "members": [
+                      "arrange"
+                    ],
+                    "active": "arrange"
+                  }
+                },
+                "second": {
+                  "tabs": {
+                    "id": 12,
+                    "members": [
+                      "editor",
+                      "mixer",
+                      "devices"
+                    ],
+                    "active": "editor"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "floats": [],
+        "closed": [],
+        "collapsed": [],
+        "warnings": [
+          "browser-ratio-clamped-to-9999"
+        ]
+      },
+      "notes": "Stored preferred extents are mapped directly before host minima; only the model ratio representation is clamped."
+    }
+  ]
+}
