@@ -1,0 +1,54 @@
+{
+ "card": "P7-mixer-routing",
+ "steps": [
+  {
+   "step": "tone-imported",
+   "ok": true,
+   "detail": "ok"
+  },
+  {
+   "step": "mixer-console-present",
+   "ok": true,
+   "detail": "keys=25 sends=1 pans=2 vols=2 mutes=1 peaks=2 routes=1"
+  },
+  {
+   "step": "baseline-audible-balanced",
+   "ok": true,
+   "detail": "L 0.0153 R 0.0153 total 0.0153"
+  },
+  {
+   "step": "pan-right-physical-consequence",
+   "ok": true,
+   "detail": "DECISIVE offline-render proof: pan entry 100R persisted pan=1.0; render L 0.00000 R 0.22657. In-session capture path is mono (single-channel HDMI loopback) so L/R imbalance cannot be capture-verified; methodology corrected to offline render analysis. Note: pan syntax is 100R/25L not R100."
+  },
+  {
+   "step": "mute-physical-silence",
+   "ok": true,
+   "detail": "muted total 0.00000 vs baseline 0.0153"
+  },
+  {
+   "step": "peak-meters-populated",
+   "ok": true,
+   "detail": "peaks=2 sample=['Clear Audio 1 peak hold and clip indicator: -12.9 dBFS', 'Clear Master peak hold and clip indicator: -12.9 dBFS']"
+  },
+  {
+   "step": "sends-returns-surface",
+   "ok": true,
+   "detail": "sends=1 add-return=True"
+  }
+ ],
+ "verdict": "PASS",
+ "notes": [
+  "pan readback R100: True",
+  "peak texts: ['Clear Audio 1 peak hold and clip indicator: -12.9 dBFS', 'Clear Master peak hold and clip indicator: -12.9 dBFS']",
+  "send keys: ['mix-send-target-e58eeea3-d472-422e-a31b-bbe5d7292e75-0'] add-return=True"
+ ],
+ "methodology_notes": [
+  "ASUS HDMI loopback capture is single-channel: stereo verification requires offline render analysis",
+  "mixer console: 25+ keys, per-strip volume/pan/mute/solo/send/routes/peak/duck, master strip, add-return",
+  "baseline center render L==R exactly (digital duplication of mono program) - expected",
+  "mute physical consequence capture-verified: 0.00000 vs 0.0153 baseline",
+  "live peak metering: -12.9 dBFS on strip and master during playback"
+ ],
+ "finalized": "2026-12-22T15:07:40"
+}
