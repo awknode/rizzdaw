@@ -42,15 +42,17 @@ impl EnvelopeId {
     }
 
     fn descriptor(self, field: ControlField) -> ControlDescriptor {
-        let (unit, minimum, maximum, default) = match field {
-            ControlField::Attack => ("s", 0.0, 10.0, 0.005),
-            ControlField::Decay => ("s", 0.001, 20.0, 0.2),
-            ControlField::Sustain => ("", 0.0, 1.0, 0.8),
-            ControlField::Release => ("s", 0.001, 20.0, 0.2),
+        let (unit, minimum, maximum, default, taper) = match field {
+            ControlField::Attack => ("s", 0.0, 10.0, 0.005, ControlTaper::Linear),
+            ControlField::Decay => ("s", 0.001, 20.0, 0.2, ControlTaper::Log),
+            ControlField::Sustain => ("r", 0.0, 1.0, 0.8, ControlTaper::Linear),
+            ControlField::Release => ("s", 0.001, 20.0, 0.2, ControlTaper::Log),
             ControlField::AttackCurve | ControlField::DecayCurve | ControlField::ReleaseCurve => {
-                ("%", -100.0, 100.0, 0.0)
+                ("%", -100.0, 100.0, 0.0, ControlTaper::Linear)
             }
-            ControlField::Retrigger => ("", 0.0, 2.0, 0.0),
+            ControlField::Retrigger => {
+                ("", 0.0, 2.0, 0.0, ControlTaper::Choice(&RETRIGGER_CHOICES))
+            }
         };
         ControlDescriptor {
             key: self.control_key(field),
@@ -59,9 +61,25 @@ impl EnvelopeId {
             minimum,
             maximum,
             default,
+            taper,
+            smoothing_ms: match taper {
+                ControlTaper::Linear | ControlTaper::Log => 5.0,
+                ControlTaper::Choice(_) => 0.0,
+            },
         }
     }
 }
+
+/// Forge parameter taper metadata relevant to presentation/gesture mapping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlTaper {
+    Linear,
+    Log,
+    Choice(&'static [&'static str]),
+}
+
+/// Retrigger choice labels in stable catalog order.
+pub const RETRIGGER_CHOICES: [&str; 3] = ["restart", "legato", "reset-to-zero"];
 
 /// Stable envelope control field. Numeric ordering matches the catalog rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +119,8 @@ pub struct ControlDescriptor {
     pub minimum: f32,
     pub maximum: f32,
     pub default: f32,
+    pub taper: ControlTaper,
+    pub smoothing_ms: f32,
 }
 
 /// Plain control values using stable descriptor units.

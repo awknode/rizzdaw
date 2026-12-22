@@ -30,7 +30,7 @@ Explicitly unavailable or outside scope:
 ## DTO semantics
 
 `AdsrControlValues` uses stable descriptor units: attack/decay/release in
-seconds, sustain as normalized `0..1`, and curves in percent `-100..100`.
+seconds, sustain as normalized ratio-unit `r` `0..1`, and curves in percent `-100..100`. Descriptors also expose the stable Linear/Log/Choice taper and 5 ms/0 ms smoothing metadata.
 `TimeLevelPoint` uses mathematical upward-positive level coordinates; screen
 vertical inversion remains renderer responsibility. `ShapedLevelPoint.time_s`
 is segment-local. `EnvelopeGeometry` deliberately separates note-on-relative
