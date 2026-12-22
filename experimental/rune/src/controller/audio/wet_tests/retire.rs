@@ -86,6 +86,83 @@ fn full_retirement_queue_keeps_sounding_then_installs_latest_plan() -> Result<()
 }
 
 #[test]
+fn queued_play_cannot_block_recovery_before_the_next_telemetry_poll() -> Result<()> {
+    assert!(alloc_guard::is_installed());
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = Controller::create(&dir.path().join("Retry.rizz"))?;
+    let mut ctl = Controller::open(path, true)?;
+    let mut current = device();
+    ctl.replace_output(Some(Default::default()), Box::new(current.clone()))?;
+    for failure in [None, Some(false), Some(true)] {
+        let old = current.callbacks().unwrap();
+        ctl.play()?;
+        // Fail before the first block. No Stop, edit or display poll between
+        // failure and retry can retire the abandoned request on our behalf.
+        match failure {
+            None => old.report(StreamFault::DeviceNotAvailable),
+            Some(backend) => ctl.audio.inject_fault(backend),
+        }
+        current = device();
+        ctl.replace_output(Some(Default::default()), Box::new(current.clone()))?;
+        assert_eq!(render(&old), [0.; 1024]);
+        let fresh = current.callbacks().unwrap();
+        render(&fresh);
+        let frame = ctl.telemetry();
+        assert!(!frame.device_lost && !frame.null_audio && !frame.status.fault_reset);
+        assert!(!frame.status.playing);
+        assert_eq!(frame.status.position_samples, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn monitor_panic_loop_wrap_and_clip_end_do_not_stop_transport() -> Result<()> {
+    assert!(alloc_guard::is_installed());
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = Controller::create(&dir.path().join("Boundaries.rizz"))?;
+    let mut ctl = Controller::open(path, true)?;
+    ctl.set_tempo(120.)?;
+    let track = ctl.project().tracks()[0].id();
+    ctl.append_midi(track)?;
+    assert_eq!(
+        ctl.project().track(track).unwrap().clips()[0].end().get(),
+        3840
+    );
+    ctl.set_loop(Some((0, 3840)), true)?;
+    let current = device();
+    ctl.replace_output(Some(Default::default()), Box::new(current.clone()))?;
+    let cb = current.callbacks().unwrap();
+    let next = device();
+    let switch =
+        |ctl: &mut Controller| ctl.replace_output(Some(Default::default()), Box::new(next.clone()));
+    ctl.play()?;
+    ctl.panic_monitor();
+    ctl.seek(3839)?;
+    assert!(switch(&mut ctl).is_err());
+    // One tick = 25 frames. Wrap once, then cross the same edge unlooped.
+    for (looping, expected) in [(true, 487), (false, 96_487)] {
+        if !looping {
+            ctl.set_loop(None, false)?;
+            ctl.seek(3839)?;
+        }
+        render(&cb);
+        let status = ctl.telemetry().status;
+        assert!(status.playing);
+        assert_eq!(status.position_samples, expected);
+        assert!(switch(&mut ctl).is_err());
+    }
+    // Studio Pause and Link Pause use Stop followed by Seek.
+    ctl.stop()?;
+    ctl.seek(960)?;
+    assert!(switch(&mut ctl).is_err());
+    render(&cb);
+    assert!(!ctl.telemetry().status.playing);
+    assert_eq!(next.open_count(), 0);
+    switch(&mut ctl)?;
+    Ok(())
+}
+
+#[test]
 fn queued_play_survives_rejected_output_switch_and_device_loss_allows_recovery() -> Result<()> {
     assert!(alloc_guard::is_installed());
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
