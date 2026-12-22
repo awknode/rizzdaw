@@ -4288,3 +4288,52 @@ fn uiw31_terminal_vanished_stale_refuse() {
     });
     assert!(intents.is_empty(), "stale revision refuses");
 }
+
+// ---------------------------------------------------------------------
+// UIW32: label-fit + contrast (fallback B).
+
+use crate::workspace_ui::label_fit::{contrast_ratio, fit};
+
+#[test]
+fn uiw32_fit_bounded_exact_unicode_safe() {
+    // Short strings pass through untouched.
+    assert_eq!(fit("abc", 5), "abc");
+    assert_eq!(fit("abc", 3), "abc");
+    // Long strings truncate with an ellipsis INSIDE the budget.
+    let out = fit("Glass Keys Extended Remix", 10);
+    assert_eq!(out.chars().count(), 10, "exact budget: {out:?}");
+    assert!(out.ends_with('…'), "truncation honestly signalled");
+    assert_eq!(out, "Glass Key…", "content exact");
+    // Degenerate budgets.
+    assert_eq!(fit("abc", 0), "");
+    assert_eq!(fit("abc", 1), "…");
+    // Unicode: never severs a combining cluster — 'e' + U+0301.
+    let accented = "cafe\u{0301}oooooo";
+    let out = fit(accented, 5);
+    assert!(out.chars().count() <= 5);
+    // The cut must not leave a bare 'e' where the combining mark was dropped mid-cluster.
+    assert!(!out.ends_with("e…") || accented.chars().nth(4) != Some('\u{0301}'), "cluster whole: {out:?}");
+}
+
+#[test]
+fn uiw32_design_tokens_meet_contrast() {
+    for dir in crate::design::Direction::ALL {
+        let t = dir.tokens();
+        let fg = |c: rune::Color| [c.r, c.g, c.b];
+        let panel = fg(t.panel);
+        let bg = fg(t.background);
+        // Body text on panel surfaces: AA normal text requires 4.5:1.
+        let body = contrast_ratio(fg(t.text), panel);
+        assert!(body >= 4.5, "{dir:?} text/panel {body:.2} below AA 4.5");
+        // Secondary text on panel: AA large/AA-decorative floor 3.0 —
+        // secondary is captions, pin the honest value.
+        let sec = contrast_ratio(fg(t.secondary), panel);
+        assert!(sec >= 3.0, "{dir:?} secondary/panel {sec:.2} below 3.0 floor");
+        // Text on the deepest background too.
+        let on_bg = contrast_ratio(fg(t.text), bg);
+        assert!(on_bg >= 4.5, "{dir:?} text/background {on_bg:.2} below AA");
+        // Danger must stay legible — it labels destructive actions.
+        let danger = contrast_ratio(fg(t.danger), panel);
+        assert!(danger >= 3.0, "{dir:?} danger/panel {danger:.2} below floor");
+    }
+}

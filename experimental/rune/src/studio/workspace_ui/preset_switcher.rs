@@ -414,7 +414,7 @@ pub fn view<S: PresetSwitcherHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
     for (i, entry) in rows.iter().enumerate() {
         let kind = if entry.kind == PresetKind::Factory { "factory" } else { "custom" };
         let active = model.active.as_deref() == Some(&entry.preset_id);
-        let mut label = format!("{} ({kind}){}", entry.name, if active { " — active" } else { "" });
+        let mut label = super::label_fit::fit(&format!("{} ({kind}){}", entry.name, if active { " — active" } else { "" }), 48);
         if cursor == Some(i) {
             label = format!("› {label}");
         }
