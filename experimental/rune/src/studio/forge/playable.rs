@@ -288,13 +288,7 @@ fn knob_column(
     // one shared entry slot, keyed by descriptor, committed through the same
     // canonical parse. Enter commits, Escape cancels, a rejected parse keeps
     // the typed text open for correction.
-    let entry = s
-        .forge
-        .controls
-        .entry
-        .as_ref()
-        .filter(|(k, _)| *k == key)
-        .map(|(_, edit)| edit);
+    let entry = s.forge.controls.entry_for(key);
     let readout_slot = if let Some(edit) = entry {
         rune::text_input(edit, rune::TextStyle::new(11., 500.))
             .key(format!("forge-entry-{key}"))
@@ -310,40 +304,44 @@ fn knob_column(
             .fill(t.background)
             .radius(4.)
             .focus_ring(1., 1., t.accent)
-            .on_edit(move |s: &mut Studio| {
-                let entry = s
-                    .forge
+            .on_edit_opt(move |s: &mut Studio| {
+                s.forge
                     .controls
                     .entry
                     .as_mut()
-                    .expect("entry open while editing");
-                &mut entry.1
+                    .filter(|(open, _)| *open == key)
+                    .map(|(_, edit)| edit)
             })
-            .on_key_preview(move |s: &mut Studio, ev, tx| {
-                if ev.key == rune::Key::Escape {
+            .on_focus_change(move |s: &mut Studio, focused, tx| {
+                if !focused && s.forge.controls.entry_for(key).is_some() {
                     s.forge.controls.entry = None;
                     tx.instant();
+                }
+            })
+            .on_key_preview(move |s: &mut Studio, ev, tx| {
+                if ev.key == rune::Key::Escape && s.forge.controls.entry_for(key).is_some() {
+                    s.forge.controls.entry = None;
+                    dock::focus(s, tx, format!("forge-play-{key}"));
                     true
                 } else {
                     false
                 }
             })
             .on_submit(move |s: &mut Studio, tx| {
-                let Some((_, edit)) = s.forge.controls.entry.take() else {
+                let Some(edit) = s.forge.controls.entry_for(key) else {
                     return;
                 };
                 let typed = edit.text.clone();
-                let retry = typed.clone();
                 super::edit(s, target, move |draft| {
                     let value = parse(d, &typed)?;
                     draft.set(d.key, value)
                 });
                 if s.notice.is_empty() {
+                    s.forge.controls.entry = None;
                     dock::focus(s, tx, format!("forge-play-{}", d.key));
                 } else {
-                    let mut again = TextEdit::default();
-                    again.replace_text(&retry);
-                    s.forge.controls.entry = Some((d.key, again));
+                    // Keep the original caret and edit history for retry.
+                    tx.focus(format!("forge-entry-{key}"), false);
                     tx.instant();
                 }
             })

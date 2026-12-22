@@ -59,7 +59,7 @@ pub(super) struct State {
 }
 
 impl State {
-    fn entry_for(&self, key: &str) -> Option<&TextEdit> {
+    pub(super) fn entry_for(&self, key: &str) -> Option<&TextEdit> {
         self.entry
             .as_ref()
             .filter(|(open, _)| *open == key)

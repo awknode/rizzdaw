@@ -662,19 +662,25 @@ pub(crate) fn carry_devices(
         let reset_detector = match (&mut nd.key, &mut od.key) {
             (None, None) => false,
             (Some(key), Some(prev))
-                if key.tap == prev.tap
+                if loc.track.map(|i| new_plan.tracks[i].id)
+                        == oloc.track.map(|i| old_plan.tracks[i].id)
+                    && new_plan.device_info(loc).arrival == old_plan.device_info(oloc).arrival
+                    && key.main_delay.same_len(&prev.main_delay) =>
+            {
+                // A detector change must not drop program samples already
+                // waiting at this insert, even when the insert is bypassed.
+                let same_key = key.tap == prev.tap
                     && new_plan.tracks[key.input.source].id
                         == old_plan.tracks[prev.input.source].id
-                    && loc.track.map(|i| new_plan.tracks[i].id)
-                        == oloc.track.map(|i| old_plan.tracks[i].id)
-                    && key.main_delay.same_len(&prev.main_delay)
-                    && key.input.delay.same_len(&prev.input.delay) =>
-            {
+                    && key.input.delay.same_len(&prev.input.delay);
                 if audible {
                     key.main_delay.swap_if_same_len(&mut prev.main_delay);
-                    key.input.delay.swap_if_same_len(&mut prev.input.delay);
+                    if same_key {
+                        key.input.delay.swap_if_same_len(&mut prev.input.delay);
+                    }
                 }
-                new_plan.device_info(loc).enabled && !old_plan.device_info(oloc).enabled
+                !same_key
+                    || (new_plan.device_info(loc).enabled && !old_plan.device_info(oloc).enabled)
             }
             _ => true,
         };
