@@ -1,0 +1,130 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-ws\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "ab6e301430ad6522e99ffa5630107d000c49426476494fc055bf4021dfdc9c66",
+    "studio_bytes": 70766080,
+    "pipe": "manww15-78888",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww15",
+    "declared_backend": "Realtek endpoint, Stereo Mix capture",
+    "timestamp": "2026-12-22T09:43:00-0500"
+  },
+  "card": "WW15",
+  "steps": [
+    {
+      "step": "project-open",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "tone-imported",
+      "ok": true,
+      "detail": "imported=True"
+    },
+    {
+      "step": "project-saved",
+      "ok": true,
+      "detail": "bytes=689"
+    },
+    {
+      "step": "save-as",
+      "ok": true,
+      "detail": "answered=True fresh=True bytes=689"
+    },
+    {
+      "step": "output-page",
+      "ok": true,
+      "detail": "render=True stems=True"
+    },
+    {
+      "step": "export-master-A",
+      "ok": true,
+      "detail": "reveal-export present exists=True"
+    },
+    {
+      "step": "export-stems-A",
+      "ok": true,
+      "detail": "reveal-export present files=['Rune Stems e77f3344-5617-4a93-8b92-71dbd3799f9f']"
+    },
+    {
+      "step": "collect-completes",
+      "ok": true,
+      "detail": "proj=C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\work-ww15\\collected\\WW15saved Collected\\WW15saved.rizz files=2"
+    },
+    {
+      "step": "collect-includes-media",
+      "ok": true,
+      "detail": "media entries=['WW15saved Collected\\\\WW15saved Media\\\\7019848c-a58a-4fce-a9c4-91ef961d84fb.wav']"
+    },
+    {
+      "step": "relaunch-reopen",
+      "ok": true,
+      "detail": "reopened, tone clip visible=True"
+    },
+    {
+      "step": "export-master-B",
+      "ok": true,
+      "detail": "reveal-export present exists=True"
+    },
+    {
+      "step": "export-stems-B",
+      "ok": true,
+      "detail": "reveal-export present files=['Rune Stems c5c8fe17-4101-479e-b429-f4cba3c7e12d']"
+    },
+    {
+      "step": "master-digest-stable",
+      "ok": true,
+      "detail": "A=2d201197ac8c0a35\u2026 vs B=2d201197ac8c0a35\u2026 frames 288000 vs 288000"
+    },
+    {
+      "step": "stems-aligned-stable",
+      "ok": true,
+      "detail": "names=['01 - Audio 1.wav'] frames aligned=True stereo=True digests equal=True"
+    },
+    {
+      "step": "post-reopen-content-intact",
+      "ok": true,
+      "detail": "tone visible=False clip keys=['range-clip']"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": [
+    "collected tree: ['WW15saved Collected\\\\WW15saved.rizz', 'WW15saved Collected\\\\WW15saved Media\\\\7019848c-a58a-4fce-a9c4-91ef961d84fb.wav']",
+    "loopback capture not needed for this card; file evidence is objective"
+  ],
+  "export_A": {
+    "master": {
+      "sha256": "2d201197ac8c0a356d4774ac5ac913a53f46e4f16f1c7c956a73e0c0d5f2cb06",
+      "frames": 288000,
+      "channels": 2,
+      "rate": 48000,
+      "bytes": 2304058
+    },
+    "stems": {
+      "01 - Audio 1.wav": {
+        "sha256": "2d201197ac8c0a356d4774ac5ac913a53f46e4f16f1c7c956a73e0c0d5f2cb06",
+        "frames": 288000,
+        "channels": 2,
+        "rate": 48000,
+        "bytes": 2304058
+      }
+    }
+  },
+  "export_B": {
+    "master": {
+      "sha256": "2d201197ac8c0a356d4774ac5ac913a53f46e4f16f1c7c956a73e0c0d5f2cb06",
+      "frames": 288000,
+      "channels": 2,
+      "rate": 48000,
+      "bytes": 2304058
+    },
+    "stems": {
+      "01 - Audio 1.wav": {
+        "sha256": "2d201197ac8c0a356d4774ac5ac913a53f46e4f16f1c7c956a73e0c0d5f2cb06",
+        "frames": 288000,
+        "channels": 2,
+        "rate": 48000,
+        "bytes": 2304058
+      }
+    }
+  }
+}

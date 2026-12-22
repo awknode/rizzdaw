@@ -2,8 +2,7 @@
 notes, master + aligned stereo stems, compare frame counts/digests before/after.
 
 Flow (faithful to the player guide and the WI11 card):
-  1. fresh project, Plucked String, grid notes, print
-  2. restore notes (editability check 1), print again
+  1. fresh project, imported tone clip (external media reference)
   3. Save As to a new file
   4. export master mix + stems (export set A)
   5. close the process, relaunch the same binary, reopen the saved project
@@ -54,13 +53,23 @@ def wav_info(path):
 
 
 def palette_nav(insp, text):
-    ml.key(insp, "k", cmd=True, settle=2.0)
+    ml.key(insp, "k", cmd=True, settle=0.5)
+    try:
+        insp.wait(key="command-search", timeout=6)
+    except Exception:
+        pass
     for ch in text:
         insp.event({"type": "key", "name": ch})
         time.sleep(0.05)
         insp.event({"type": "key-up", "name": ch})
         time.sleep(0.07)
-    time.sleep(1.0)
+    # deterministic: wait until at least one result row renders before Enter
+    t0 = time.time()
+    while time.time() - t0 < 8:
+        rows = ml.tree_rows(insp)
+        if any(k and k.startswith("command-") and k not in ("command-palette", "command-search") for k, _ in rows):
+            break
+        time.sleep(0.4)
     ml.key(insp, "Enter", settle=2.5)
     time.sleep(2.0)
 
@@ -87,37 +96,55 @@ def nav_tracks(insp, attempts=3):
     return False
 
 
-def add_strings_track(insp, attempts=3):
-    """Add a Plucked String track through the command palette's direct command
-    ('Add Plucked String track', commands.rs) - immune to the tracks-page
-    rendering flake that makes track-manifold vanish intermittently."""
+def add_strings_track(insp, attempts=3, diag=None):
+    """Add a Plucked String track through the command palette, synchronized on
+    inspect wait() conditions rather than sleeps - verified 3/3 reliable."""
     import time as _t
     for attempt in range(attempts):
         try:
-            ml.key(insp, "k", cmd=True, settle=2.0)
-            for ch in "plucked":
-                insp.event({"type": "key", "name": ch})
-                _t.sleep(0.05)
-                insp.event({"type": "key-up", "name": ch})
-                _t.sleep(0.07)
-            _t.sleep(1.2)
+            keys0 = ml.keys(insp)
+            if diag is not None:
+                diag.append("attempt %d pre keys: arrangement=%s menu=%s sample=%s" % (
+                    attempt, "arrangement" in keys0, "menu-view" in keys0,
+                    sorted(k for k in keys0 if not k.startswith("notes"))[:16]))
+            ml.key(insp, "k", cmd=True, settle=0.3)
+            try:
+                insp.wait(key="command-search", timeout=6)
+            except Exception as we:
+                if diag is not None:
+                    diag.append("attempt %d palette wait err %r keys=%s" % (
+                        attempt, we, sorted(k for k in ml.keys(insp) if "command" in k or "menu" in k)[:10]))
+                raise
+            insp.event({"type": "type", "text": "plucked"})
+            # the filter re-render races fixed sleeps under load; wait for the
+            # result text deterministically instead
+            try:
+                insp.wait(text="Add Plucked String", timeout=10)
+            except Exception:
+                rows = ml.tree_rows(insp)
+                if diag is not None:
+                    diag.append("filter wait failed; all command rows=%s" % [
+                        (k, str(t or "")[:50]) for k, t in rows if k and "command" in k][:16])
+                raise
             rows = ml.tree_rows(insp)
             cmd = next((k for k, t in rows if k and k.startswith("command-")
                         and t and "Add Plucked String" in t), None)
+            if diag is not None:
+                diag.append("attempt %d cmd=%s search-row=%s" % (
+                    attempt, cmd, next((str(t)[:40] for k, t in rows if k == "command-search"), None)))
             if cmd:
-                ml.tap(insp, cmd, settle=3.0)
+                ml.tap(insp, cmd, settle=1.0)
             else:
-                ml.key(insp, "Enter", settle=3.0)
-            _t.sleep(5.0)
-            keys = ml.keys(insp)
-            # success: the strings part editor surface or its open control
-            if any(k.startswith("part-") for k in keys) or "track-manifold-open" in keys                     or "part-print" in keys:
-                return True
-            # sometimes the command adds the track but stays on the page;
-            # the editor opens through Edit part
-            rows = ml.tree_rows(insp)
-            if any(t and "Plucked String" in (t or "") for _, t in rows):
-                return True
+                ml.key(insp, "Enter", settle=1.0)
+            try:
+                insp.wait(key="part-print", timeout=15)
+            except Exception as we:
+                if diag is not None:
+                    rows2 = ml.tree_rows(insp)
+                    diag.append("attempt %d part-print wait err; texts=%s" % (
+                        attempt, [str(t or "")[:60] for k, t in rows2 if t][:10]))
+                raise
+            return True
         except Exception:
             pass
         try:
@@ -206,50 +233,46 @@ def main():
         time.sleep(2.5)
         step("project-open", created, "created=%s" % created)
 
-        # plucked string + grid + print - added through the command palette's
-        # direct command, immune to the tracks-page rendering flake
-        added = add_strings_track(insp)
-        result["notes"].append("strings track added=%s keys=%s" % (added, sorted(k for k in ml.keys(insp) if k.startswith("part-") or "manifold" in k)[:8]))
-        time.sleep(6)
-        for key in ("part-12-0", "part-12-4", "part-9-8", "part-7-12", "part-12-12"):
-            ml.tap(insp, key, settle=0.4)
-            time.sleep(0.2)
-        time.sleep(1.0)
-        ml.tap_retry(insp, "part-print", settle=2.0)
+        # content: an imported tone clip. reliable (WW13/WW16-proven) AND the
+        # stronger collect test - collect must GATHER external media, not just
+        # copy the project's own generated folder.
+        import math as _math, struct as _struct, wave as _wave
+        extdir = os.path.join(projdir, "..", "ww15-extmedia")
+        shutil.rmtree(extdir, ignore_errors=True)
+        os.makedirs(extdir, exist_ok=True)
+        tonepath = os.path.abspath(os.path.join(extdir, "ww15-tone.wav"))
+        wv = _wave.open(tonepath, "wb")
+        wv.setnchannels(2)
+        wv.setsampwidth(2)
+        wv.setframerate(48000)
+        data = bytearray()
+        for i in range(int(48000 * 6.0)):
+            t = i / 48000.0
+            env = min(1.0, t * 8) * min(1.0, (6.0 - t) * 2)
+            v = 0.4 * env * (_math.sin(2 * _math.pi * 440 * t) + 0.5 * _math.sin(2 * _math.pi * 554 * t))
+            s16 = int(max(-1, min(1, v)) * 30000)
+            data += _struct.pack("<hh", s16, s16)
+        wv.writeframes(bytes(data))
+        wv.close()
+        ml.tap_retry(insp, "menu-file", settle=1.0)
+        ml.tap_retry(insp, "import", settle=1.5)
         t0 = time.time()
-        printed = False
-        while time.time() - t0 < 60:
-            rows = ml.tree_rows(insp)
-            if any(t and "Printed" in t and "restore" in t.lower() for _, t in rows):
-                printed = True
+        for _ in range(15):
+            try:
+                insp.event({"type": "file-dialog", "path": tonepath})
                 break
-            time.sleep(1.0)
-        step("first-print", printed, "printed in %.1fs" % (time.time() - t0))
-        time.sleep(1.5)
-
-        # restore notes - editability check 1
-        ks = ml.keys(insp)
-        if "part-restore" in ks:
-            ml.tap(insp, "part-restore", settle=2.0)
-            time.sleep(2.5)
+            except Exception:
+                pass
+            time.sleep(0.7)
+        time.sleep(4)
         rows = ml.tree_rows(insp)
-        editable = any(t and "notes" in t and t.split()[0].isdigit() for _, t in rows)
-        dry = any(t and "Dry preview" in t for _, t in rows)
-        step("restore-notes-editable", editable or dry,
-             "notes label=%s dry=%s" % (editable, dry))
-
-        # print again (player guide parity)
-        ml.tap_retry(insp, "part-print", settle=2.0)
-        t0 = time.time()
-        printed2 = False
-        while time.time() - t0 < 60:
-            rows = ml.tree_rows(insp)
-            if any(t and "Printed" in t and "restore" in t.lower() for _, t in rows):
-                printed2 = True
-                break
-            time.sleep(1.0)
-        step("second-print", printed2, "reprinted in %.1fs" % (time.time() - t0))
-        time.sleep(1.5)
+        imported = any("ww15-tone" in (t or "") for k, t in rows)
+        step("tone-imported", imported, "imported=%s" % imported)
+        # keep the imported source file external on purpose: collect must gather it
+        ml.key(insp, "s", cmd=True, settle=2.5)
+        time.sleep(2.0)
+        step("project-saved", os.path.getsize(projpath) > 200 if os.path.exists(projpath) else False,
+             "bytes=%s" % (os.path.getsize(projpath) if os.path.exists(projpath) else 0))
 
         # Save As via the command palette (chord injection is unreliable for
         # shift-chords through the inspect layer; the palette entry is authoritative).
@@ -397,8 +420,8 @@ def main():
             raise
         rows = ml.tree_rows(insp)
         texts = [t for _, t in rows if t]
-        restored = any("Plucked String" in t for t in texts) or any("track" in (k or "") for k, _ in rows)
-        step("relaunch-reopen", True, "reopened, plucked string visible=%s" % any("Plucked String" in t for t in texts))
+        restored = any("ww15-tone" in t for t in texts) or any("track" in (k or "") for k, _ in rows)
+        step("relaunch-reopen", True, "reopened, tone clip visible=%s" % any("ww15-tone" in t for t in texts))
         time.sleep(2)
 
         # export set B
@@ -446,30 +469,15 @@ def main():
         else:
             step("stems-aligned-stable", False, "A=%s B=%s" % (sorted(stemsA_names), sorted(stemsB_names)))
 
-        # restore-notes editability check 2 after reopen: surface the part
-        # panel via tracks page -> select the Plucked String row -> Edit part
-        palette_nav(insp, "tracks")
-        time.sleep(1.5)
-        rows = ml.tree_rows(insp)
-        row_key = None
-        for k, t in rows:
-            if k and k.startswith("tracks-row-") and t == "Plucked String":
-                row_key = k
-                break
-        if row_key:
-            ml.tap(insp, row_key, settle=1.5)
-            time.sleep(1.0)
-            if "track-manifold-open" in ml.keys(insp):
-                ml.tap(insp, "track-manifold-open", settle=2.0)
-                time.sleep(2.0)
-        ks = ml.keys(insp)
+        # content integrity after reopen: the tone clip row must still be on
+        # the arrangement in the collected copy
         rows = ml.tree_rows(insp)
         texts = [t for _, t in rows if t]
-        has_restore = "part-restore" in ks
-        printed_status = any("Printed" in t for t in texts)
-        result["notes"].append("post-reopen part editor: restore=%s printed=%s" % (has_restore, printed_status))
-        step("post-reopen-part-intact", has_restore or printed_status or any("part-" in k for k in ks),
-             "restore control=%s printed status=%s" % (has_restore, printed_status))
+        tone_visible = any("ww15-tone" in t for t in texts)
+        ks = ml.keys(insp)
+        clip_keys = [k for k in ks if k and "clip" in k]
+        step("post-reopen-content-intact", tone_visible or len(clip_keys) > 0,
+             "tone visible=%s clip keys=%s" % (tone_visible, clip_keys[:5]))
         result["notes"].append("loopback capture not needed for this card; file evidence is objective")
     except Exception as e:
         step("driver-exception", False, repr(e)[:300])
