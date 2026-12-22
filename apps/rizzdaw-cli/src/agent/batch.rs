@@ -176,12 +176,15 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
             timing_change = Some(index);
             continue;
         }
-        if action.value["op"] == "live_forge" {
+        if let Some(op @ ("live_forge" | "midi_clip")) = action.value["op"].as_str() {
             if let Some(key) = &action.duplicate {
                 return Err(invalid_action(index, format!("duplicate field {key:?}")));
             }
-            doc = super::catalog::check("live_forge", &action.value)
-                .and_then(|()| forge.live_track(&doc, index, &action.value))
+            doc = super::catalog::check(op, &action.value)
+                .and_then(|()| match op {
+                    "midi_clip" => forge.midi_clip(&doc, index, &action.value),
+                    _ => forge.live_track(&doc, index, &action.value),
+                })
                 .and_then(|next| checked(Arc::new(next)))
                 .map_err(|message| invalid_action(index, message))?;
             timing_change = Some(index);

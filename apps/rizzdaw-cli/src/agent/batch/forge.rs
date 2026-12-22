@@ -253,6 +253,37 @@ impl<'a> Drafts<'a> {
         Ok(next)
     }
 
+    pub(super) fn midi_clip(
+        &mut self,
+        doc: &Document,
+        index: usize,
+        action: &Value,
+    ) -> std::result::Result<Document, String> {
+        let i = edit::track_index(doc, text(action, "track")?)?;
+        let track = &doc.tracks()[i];
+        // Reject compatibility scores before selection. A pending patch edit
+        // lives in the draft; the track must still carry its original slot.
+        let expected = "track: expected an enabled live Forge MIDI track";
+        if !live_midi(track) {
+            return Err(expected.into());
+        }
+        rizz_engine::freeze::ensure_editable(track)?;
+        let draft = self.select(track.id(), index)?.ok_or(expected)?;
+        let Source::Direct(old) = &draft.source else {
+            return Err(expected.into());
+        };
+        if !old.enabled || track.native_instrument() != Some(old) {
+            return Err(expected.into());
+        }
+        let (updated, asset) = edit::live_forge::add_clip(track, action)?;
+        let mut tracks = doc.tracks().to_vec();
+        tracks[i] = Arc::new(updated);
+        let next = asset.stage(doc.clone().with_tracks(tracks))?;
+        draft.index = index;
+        self.sources.push((index, asset));
+        Ok(next)
+    }
+
     pub(super) fn rise(
         &mut self,
         index: usize,

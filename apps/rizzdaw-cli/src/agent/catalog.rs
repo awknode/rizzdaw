@@ -125,7 +125,7 @@ fn definitions() -> Vec<Value> {
             json!({"op":"wobble","track":"Bass","pattern":["1/4","1/8","1/8T","1/16"],"step":"1/4","depth":0.7,"vowel":false,"bars":[33,48]}),
         ),
         action(
-            "Create an editable direct Forge MIDI track and one empty pattern at tick 0. Supply exactly one of preset or patch. Use notes or compose, then forge by track name. Apply generates a silent backing WAV within the recipe audio budget.",
+            "Create an editable direct Forge MIDI track and one empty pattern named after the track at tick 0. Supply exactly one of preset or patch. Use midi_clip for more sections, notes or compose for music, and forge for sound. Apply generates a silent backing WAV within the recipe audio budget.",
             &["name"],
             json!({"name":name,
                 "bars":{"type":"integer","minimum":1,"maximum":rizz_engine::music::MAX_PATTERN_BARS,"default":8},
@@ -134,6 +134,14 @@ fn definitions() -> Vec<Value> {
                     "required":["version","set"],"additionalProperties":false,
                     "properties":{"version":{"const":1},"set":{"type":"object"},"route":{"type":"array","maxItems":16},"preset":{"type":"string"}}}}),
             json!({"op":"live_forge","name":"Bass","preset":"Deep Diction"}),
+        ),
+        action(
+            "Add an empty MIDI pattern to an enabled live Forge track at a one-based project bar. Gaps and adjacent clips are allowed; overlaps are rejected. Choose a unique non-UUID name on this track. Pass it as clip to notes or compose; note ticks start at zero within the clip. Apply generates a silent backing WAV within the recipe audio budget.",
+            &["track", "name", "at_bar", "bars"],
+            json!({"track":track,"name":name,
+                "at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/rizz_core::time::TICKS_PER_BAR},
+                "bars":{"type":"integer","minimum":1,"maximum":rizz_engine::music::MAX_PATTERN_BARS}}),
+            json!({"op":"midi_clip","track":"Bass","name":"Chorus","at_bar":9,"bars":8}),
         ),
         action(
             "Convert an editable synth track to Forge or edit a supported saved score. Direct Forge MIDI tracks keep their editable clips without a print. Plan validates the score without saving; apply writes one print per compatibility track, up to 64 MiB beside the new project.",
