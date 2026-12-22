@@ -24,6 +24,14 @@ pub(super) fn offer_generation(
     reviewed: Option<blake3::Hash>,
 ) -> bool {
     let Ok(Some(draft)) = Repair::inspect_generation(path, reviewed) else {
+        // A refused deferred Open leaves this panel mounted. Retain the
+        // publication for retry, but don't leave its old success message up.
+        if let Some((copy, hash)) = &s.relink.published
+            && copy == path
+            && reviewed == Some(*hash)
+        {
+            s.relink.message = "Cannot open repaired copy. Check the file before retrying.".into();
+        }
         return false;
     };
     s.relink = State {
@@ -306,32 +314,123 @@ mod tests {
 
     #[test]
     fn multiple_missing_files_and_dirty_session_still_prompt() -> anyhow::Result<()> {
-        let dir = Folder(std::env::temp_dir().join(format!("studio-relink-{}", ProjectId::new())));
-        fs::create_dir(&dir.0)?;
-        let current = Controller::create(&dir.0.join("active.rizz"))?;
+        use std::{env, process::Command};
+
+        // Successful retry reconstructs Studio and immediately flushes recents.
+        // Redirect the whole child, including the second Studio::new.
+        const CHILD: &str = "RIZZ_TEST_RELINK_ROOT";
+        if env::var_os(CHILD).is_none() {
+            let dir = Folder(env::temp_dir().join(format!("studio-relink-{}", ProjectId::new())));
+            fs::create_dir(&dir.0)?;
+            let root = rizz_persist::paths::canonical_path(&dir.0)?;
+            let status = Command::new(env::current_exe()?)
+                .args([
+                    "--exact",
+                    "relink::tests::multiple_missing_files_and_dirty_session_still_prompt",
+                ])
+                .current_dir(&root)
+                .env(CHILD, &root)
+                .envs(
+                    [
+                        "HOME",
+                        "USERPROFILE",
+                        "LOCALAPPDATA",
+                        "APPDATA",
+                        "XDG_DATA_HOME",
+                        "XDG_CONFIG_HOME",
+                    ]
+                    .map(|key| (key, &root)),
+                )
+                .status()?;
+            anyhow::ensure!(status.success() && root.join("passed").is_file());
+            return Ok(());
+        }
+        let root = env::current_dir()?;
+        anyhow::ensure!(env::var_os(CHILD).as_deref() == Some(root.as_os_str()));
+        anyhow::ensure!(crate::link::AppPaths::local().local == root.join("RizzDAW-Rune"));
+        let current = Controller::create(&root.join("active.rizz"))?;
+        let baseline = fs::read(&current)?;
         let mut s = Studio::new(Score::load(&current, true)?);
         let track = s.song.doc().tracks()[0].id();
         s.song.ctl.set_pan(track, 0.5)?;
+        let edit = s.song.doc().clone();
+        let session = s.session_id;
         assert!(!offer(&mut s, &current));
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow");
-        let missing = dir.0.join("missing.rizz.json");
+        let missing = root.join("missing.rizz.json");
         fs::copy(examples.join("Afterglow.rizz.json"), &missing)?;
-        assert!(offer(&mut s, &missing));
-        assert!(s.page == Page::Relink);
-        let draft = s.relink.draft.as_mut().unwrap();
-        assert_eq!(draft.issues().len(), 4);
-        for index in 0..4 {
-            let path = examples.join(draft.issues()[index].media.path_relative().unwrap());
-            draft.locate(index, &path)?;
-        }
+        let original = fs::read(&missing)?;
         let mut rt = rune::Runtime::new(s, crate::view, (1280., 720.), rune::Env::new(true, 1.));
         rt.frame(0.);
+        let request = Transition::Reviewed(missing.clone(), blake3::hash(&original));
+        rt.update(|s, tx| s.request(request, tx));
+        rt.frame(0.016);
+        rt.click("discard");
+        rt.frame(0.016);
+        assert!(rt.state.page == Page::Relink && rt.state.prompt.is_none());
+        assert_eq!(rt.state.relink.draft.as_ref().unwrap().issues().len(), 4);
+        for _ in 0..4 {
+            let state = &rt.state.relink;
+            let issue = &state.draft.as_ref().unwrap().issues()[state.selected];
+            let path = examples.join(issue.media.path_relative().unwrap());
+            rt.click("relink-locate");
+            rt.resolve_file_dialog(Some(path)).unwrap();
+            rt.frame(0.016);
+        }
         rt.click("relink-publish");
-        assert!(
-            matches!(&rt.state.prompt, Some(Transition::Open(path)) if path.is_file() && path != &missing)
-        );
+        rt.frame(0.016);
+        let (copy, digest) = rt.state.relink.published.clone().unwrap();
+        let bytes = fs::read(&copy)?;
+        assert_ne!(copy, missing);
+        assert_eq!(digest, blake3::hash(&bytes));
+        let pending = Transition::Reviewed(copy.clone(), digest);
+        assert!(rt.state.prompt.as_ref() == Some(&pending));
+        rt.click("cancel-discard");
+        rt.frame(0.016);
+        assert!(rt.state.prompt.is_none() && rt.find("relink-locate").is_none());
+
+        // A repairable substitute must neither open nor replace the old draft.
+        // Retry must use the publication digest, not re-read it from this path.
+        fs::write(&copy, &original)?;
+        assert!(Repair::inspect(&copy)?.is_some());
+        rt.click("relink-publish");
+        rt.frame(0.016);
+        assert!(rt.state.prompt.as_ref() == Some(&pending));
+        rt.click("discard");
+        rt.frame(0.016);
+        assert!(rt.state.notice.contains("changed since review"));
+        assert!(rt.state.page == Page::Relink && rt.state.prompt.is_none());
+        assert_eq!(rt.state.relink.draft.as_ref().unwrap().source(), missing);
+        assert!(rt.elements().iter().any(|el| {
+            el.text
+                .as_deref()
+                .is_some_and(|text| text.starts_with("Cannot open repaired copy"))
+        }));
+        assert_eq!(rt.state.session_id, session);
         assert_eq!(rt.state.song.ctl.source(), current);
+        assert_eq!(rt.state.song.doc(), &edit);
         assert!(rt.state.song.ctl.undo_stack().is_dirty());
+        assert_eq!(fs::read(&copy)?, original);
+
+        fs::write(&copy, &bytes)?;
+        rt.click("relink-publish");
+        rt.frame(0.016);
+        assert!(rt.state.prompt.as_ref() == Some(&pending));
+        rt.click("discard");
+        rt.frame(0.016);
+        assert_eq!(rt.state.song.ctl.source(), copy);
+        assert_ne!(rt.state.session_id, session);
+        assert_eq!(fs::read(&copy)?, bytes);
+        assert_eq!(fs::read(current)?, baseline);
+        assert_eq!(fs::read(missing)?, original);
+        for entry in fs::read_dir(&root)? {
+            let file = entry?;
+            let name = file.file_name();
+            if name.to_string_lossy().starts_with("Rune Relinked ") {
+                assert_eq!(file.path(), copy, "retry published a second copy");
+            }
+        }
+        fs::write(root.join("passed"), [])?;
         Ok(())
     }
 }
