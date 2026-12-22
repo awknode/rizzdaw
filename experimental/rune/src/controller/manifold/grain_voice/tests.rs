@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "tests/replay.rs"]
+mod replay;
+
 fn voice() -> GrainVoice {
     let pcm = (0..4096)
         .flat_map(|i| {
@@ -76,6 +79,57 @@ fn attacks_release_and_disable_ramp_without_losing_held_notes() {
     v.render(&mut l, &mut r);
     assert!(l[0] > 0.24 && l[3838] > 0.);
     assert!(l[3839..].iter().all(|&x| x == 0.));
+}
+
+#[test]
+fn release_replacement_continues_from_current_level_and_finishes_heap_free() {
+    use rizz_engine::alloc_guard;
+    assert!(alloc_guard::is_installed());
+    let mut v = GrainVoice::prepare([0.5, -0.25].repeat(257), 48_000, 48_000).unwrap();
+    let (mut l, mut r) = ([0.; 4096], [0.; 4096]);
+    alloc_guard::assert_no_alloc(|| {
+        // Rectangular grains tile the signal after the initial 10 ms wait.
+        for (id, value) in [(0, 10.), (1, 100.), (4, 0.), (7, 4.)] {
+            assert!(v.set_parameter(id, value));
+        }
+        v.note_on(60, 1.);
+        v.render(&mut l[..1], &mut r[..1]);
+        assert!((v.gain - 1. / 240.).abs() < 1e-7);
+        v.render(&mut l[..238], &mut r[..238]);
+        assert!(v.gain < 1.);
+        v.render(&mut l[..1], &mut r[..1]);
+        assert_eq!(v.gain, 1.);
+        v.render(&mut l, &mut r);
+        assert!(l[4095] > 0. && r[4095] < 0.);
+
+        v.note_off(60);
+        v.render(&mut l[..1920], &mut r[..1920]);
+        let halfway = v.gain;
+        assert!((halfway - 0.5).abs() < 0.0001);
+        v.note_on(67, 0.75);
+        v.render(&mut l[..1], &mut r[..1]);
+        // No new density wait or discontinuous gain reset during release.
+        assert!((v.gain - (halfway + (0.75 - halfway) / 240.)).abs() < 1e-6);
+        assert!((l[0] - 0.25 * v.gain).abs() < 1e-6);
+        assert!((r[0] + 0.125 * v.gain).abs() < 1e-6);
+        v.render(&mut l[..239], &mut r[..239]);
+        assert_eq!(v.gain, 0.75);
+
+        // A duplicate strike is counted. Releasing the top key restores the
+        // previous held pitch, then the final release lasts exactly 80 ms.
+        v.note_on(72, 0.5);
+        v.note_on(72, 0.25);
+        v.note_off(72);
+        assert_eq!(v.pitch(), 12.);
+        v.note_on(72, 0.);
+        assert_eq!(v.pitch(), 7.);
+        v.note_off(67);
+        v.render(&mut l[..3839], &mut r[..3839]);
+        assert!(!v.idle() && v.gain > 0.);
+        v.render(&mut l, &mut r);
+        assert!(v.idle());
+        assert!(l.iter().chain(&r).all(|&x| x == 0.));
+    });
 }
 
 #[test]
