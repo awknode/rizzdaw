@@ -18,18 +18,18 @@ use granular::GrainSource;
 #[cfg(feature = "manifold-experimental")]
 use rizzdaw_rune::controller::manifold::granular::GrainSource;
 
-const BUDGET: u64 = 256 * 1024 * 1024;
+pub(super) const BUDGET: u64 = 256 * 1024 * 1024;
 const COLUMNS: usize = 480;
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Clone)]
 pub(super) struct Selection {
-    session: ProjectId,
+    pub(super) session: ProjectId,
     revision: u64,
     track: TrackId,
     clip: ClipId,
-    media: MediaId,
-    path: PathBuf,
+    pub(super) media: MediaId,
+    pub(super) path: PathBuf,
 }
 
 impl Selection {
@@ -190,6 +190,11 @@ pub(super) fn poll(s: &mut Studio) -> bool {
     let Some(selection) = &state.loader.requested else {
         return false;
     };
+    // A superseded print or monitor preparation still owns the decode budget.
+    #[cfg(feature = "manifold-experimental")]
+    if state.instrument.busy() {
+        return false;
+    }
     let revision = state.revision;
     if let Some((_, job)) = &state.loader.job {
         if !job.is_finished() {

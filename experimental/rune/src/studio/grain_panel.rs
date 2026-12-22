@@ -1,4 +1,5 @@
-//! Disposable UIW07b previews. Only the embedded F19 reference supplies voices.
+//! The F19 example is a static snapshot. Only verified project audio can
+//! feed the optional dry monitor and phrase printer.
 use crate::Studio;
 use crate::design::{CAPTION, LABEL, NUMBER, SECTION, Tokens};
 use crate::workspace_ui::cloud::{
@@ -15,6 +16,9 @@ mod editor;
 mod frames;
 #[path = "grain_hints.rs"]
 mod hints;
+#[cfg(feature = "manifold-experimental")]
+#[path = "grain_panel/instrument.rs"]
+mod instrument;
 #[path = "grain_panel/project.rs"]
 mod project;
 pub(crate) use project::request as request_clip;
@@ -25,6 +29,8 @@ pub(crate) struct State {
     ui: CloudUi,
     capture: Option<Capture>,
     loader: project::Loader,
+    #[cfg(feature = "manifold-experimental")]
+    instrument: instrument::State,
     entry: Option<editor::Entry>,
     revision: u64,
 }
@@ -205,6 +211,8 @@ pub(crate) fn load(s: &mut Studio) {
 
 /// Call on hide/focus loss. An in-flight read may finish; its result cannot land.
 pub(crate) fn interrupt(s: &mut Studio) {
+    #[cfg(feature = "manifold-experimental")]
+    instrument::interrupt(s);
     let state = &mut s.grain_panel;
     state.ui.drag = None;
     state.entry = None;
@@ -218,6 +226,8 @@ pub(crate) fn interrupt(s: &mut Studio) {
 /// Only the visible workspace poll may admit or publish a clip job.
 pub(crate) fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
     let changed = project::poll(s);
+    #[cfg(feature = "manifold-experimental")]
+    let changed = instrument::poll(s, tx) || changed;
     if s.grain_panel.loader.waiting() {
         tx.wake_after(std::time::Duration::from_millis(16));
     }
@@ -315,6 +325,8 @@ impl CloudHost for Studio {
         m.voices.clear();
         self.grain_panel.revision = self.grain_panel.revision.wrapping_add(1);
         m.data_revision = self.grain_panel.revision;
+        #[cfg(feature = "manifold-experimental")]
+        instrument::interrupt(self);
     }
 }
 
@@ -341,6 +353,8 @@ fn button(
             if s.grain_panel.loader.waiting() {
                 tx.wake_after(std::time::Duration::from_millis(16));
             }
+            #[cfg(feature = "manifold-experimental")]
+            instrument::wake(s, tx);
             tx.instant();
         })
         .child(text(face.to_owned()).font(LABEL).color(t.text))
@@ -533,6 +547,13 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         170.
     };
     let height = (controls_y + controls_h).max(74. + wave_row + 10.);
+    let playable =
+        cfg!(feature = "manifold-experimental") && matches!(c.origin, Origin::Clip { .. });
+    #[cfg(feature = "manifold-experimental")]
+    let (instrument_y, height) = (
+        height,
+        height + if playable { instrument::HEIGHT } else { 0. },
+    );
     let (subtitle, count, detail) = match &c.origin {
         Origin::Reference {
             occurrence,
@@ -557,7 +578,7 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 "Selected clip · {} Hz · {} native frames · {name}",
                 c.sample_rate, m.frame_count
             ),
-            "Pre-gain waveform · No grain data".into(),
+            "Pre-gain waveform · No live dots".into(),
             format!("Source {}..{}", crop.bounds.start, crop.bounds.end),
         ),
     };
@@ -619,21 +640,31 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 .absolute(controls_x, controls_y + 142.),
         );
     }
+    #[cfg(feature = "manifold-experimental")]
+    if playable {
+        panel = panel.child(instrument::view(s, t, body_w, revision).absolute(left, instrument_y));
+    }
     if body_w >= 360. {
         panel = panel.child(
-            text("Preview only")
-                .font(LABEL)
-                .color(t.accent)
-                .absolute(left + body_w - 88., 7.),
+            text(if playable {
+                "Dry + print"
+            } else {
+                "Preview only"
+            })
+            .font(LABEL)
+            .color(t.accent)
+            .absolute(left + body_w - 88., 7.),
         );
     }
     if body_w >= 480. {
         panel = panel.child(
-            text(
+            text(if playable {
+                "Grain instrument"
+            } else {
                 c.hints
                     .as_ref()
-                    .map_or("Grain preview", |hints| hints.title.as_str()),
-            )
+                    .map_or("Grain preview", |hints| hints.title.as_str())
+            })
             .font(SECTION)
             .color(t.text)
             .w(body_w - 364.)
