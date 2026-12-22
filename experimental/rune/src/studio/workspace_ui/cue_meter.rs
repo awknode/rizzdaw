@@ -149,6 +149,11 @@ pub fn view<S>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &CueMeterModel) -> El 
 /// host panel offers; all children stay inside it.
 pub const COMPACT_H: f32 = 24.0;
 
+/// Test-visible bar fraction (same math as the meter internals).
+pub fn bar_frac_test(v: f32) -> f32 {
+    bar_fraction(v)
+}
+
 pub fn compact(t: Tokens, model: &CueMeterModel, width: f32) -> El {
     let key = format!("wui-cuec-{}", model.key);
     let (state_text, levels, live) = match &model.levels {
