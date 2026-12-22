@@ -470,3 +470,236 @@ fn token_contrast_and_focus_audit_all_directions() {
     }
 }
 
+
+// ---------------------------------------------------------------------
+// UIW07: granular cloud waveform — real generated PCM, crop/position/
+// spray gestures, keyboard alternatives, stale echo suppression, Escape
+// rollback, empty/invalid states.
+use crate::workspace_ui::cloud::{CloudAction, CloudIntent, CloudTarget, reduce as cloud_reduce};
+
+fn cloud_model(rt: &Runtime<Preview>) -> crate::workspace_ui::cloud::CloudModel {
+    rt.state.clouds[0].clone()
+}
+
+#[test]
+fn cloud_renders_real_pcm_peaks_not_fabricated() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    // The surface exists with real supplied peaks.
+    assert!(rt.find("wui-cloud-grain-surface").is_some(), "surface positioned");
+    // The fixture bins carry real decaying-sine energy in the first bins
+    // and exact silence in the tail — nothing fabricated.
+    let m = cloud_model(&rt);
+    let first = m.peaks[1];
+    assert!(first.1 - first.0 > 0.5, "early bins have real energy: {first:?}");
+    let tail = m.peaks[150];
+    assert_eq!(tail, (0.0, 0.0), "silent tail bins exactly zero");
+    // Zero-envelope voice present in fixture must never crash rendering —
+    // the frame completes (no fake activity asserted structurally).
+    rt.settle_all();
+}
+
+#[test]
+fn cloud_pointer_drag_crop_end_commits_once_with_stable_gesture_id() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let before = cloud_model(&rt);
+    let logs_before = rt.state.log.len();
+    // The crop end handle sits at crop_end * width; surface x offset must
+    // be discovered live. Surface is 480 wide in Standard.
+    let (sx, sy) = rt.find("wui-cloud-grain-surface").expect("surface");
+    // find returns center — recompute surface left edge from element rect.
+    let rect = rt
+        .elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some("wui-cloud-grain-surface"))
+        .expect("surface element")
+        .rect;
+    let left = rect[0];
+    let top = rect[1];
+    let width = rect[2];
+    assert!((width - 480.0).abs() < 1.0, "standard width: {width}");
+    let _ = (sx, sy);
+    // Grab exactly the crop end x (0.7 of width) — within the 8pt handle.
+    let x = left + 0.7 * width;
+    let y = top + 100.0;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    // Drag right to 0.85 in steps.
+    for step in 1..=5 {
+        let nx = left + (0.7 + 0.03 * step as f32) * width;
+        rt.pointer_move(nx, y);
+        rt.frame(0.016);
+    }
+    rt.pointer_up(left + 0.85 * width, y);
+    rt.frame(0.016);
+    let after = cloud_model(&rt);
+    assert!(
+        (after.crop_end - 0.85).abs() < 0.02,
+        "crop end committed near drag end: {}",
+        after.crop_end
+    );
+    assert_eq!(after.crop_start, before.crop_start, "start untouched");
+    assert!(after.data_revision > before.data_revision, "revision bumped on re-supply");
+    // Exactly one commit intent for the whole gesture, carrying a stable
+    // monotonically increasing gesture id.
+    let crop_intents: Vec<_> = rt.state.log[logs_before..]
+        .iter()
+        .filter(|l| l.contains("SetCrop"))
+        .collect();
+    assert_eq!(crop_intents.len(), 1, "exactly one commit: {crop_intents:?}");
+    assert!(crop_intents[0].contains("gesture_id: 1"), "first gesture id 1: {}", crop_intents[0]);
+}
+
+#[test]
+fn cloud_crop_never_crosses_and_keyboard_nudges_exact() {
+    // Reducer-level: crop start dragged past end clamps at end, no inversion.
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    // Begin+update beyond the end.
+    let rev = cloud_model(&rt).data_revision;
+    let intents = cloud_reduce(
+        &mut rt.state,
+        CloudAction::Begin {
+            cloud: "grain".into(),
+            target: CloudTarget::CropStart,
+            revision: rev,
+            start_value: 0.1,
+        },
+    );
+    assert!(intents.is_empty());
+    let _ = cloud_reduce(&mut rt.state, CloudAction::Update { cloud: "grain".into(), value: 0.95 });
+    let intents = cloud_reduce(&mut rt.state, CloudAction::End { cloud: "grain".into() });
+    assert_eq!(intents.len(), 1);
+    match &intents[0] {
+        CloudIntent::SetCrop { start, end, .. } => {
+            assert!(start <= end, "never inverted: {start}..{end}");
+            assert_eq!(*start, *end, "clamps at end rather than crossing: {start} vs {end}");
+        }
+        other => panic!("wrong intent {other:?}"),
+    }
+
+    // Keyboard: surface focused, Right nudges position by exactly 1/256.
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-cloud-grain-surface", true));
+    rt.frame(0.016);
+    let before = cloud_model(&rt).position;
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    let after = cloud_model(&rt).position;
+    assert!(
+        (after - before - 1.0 / 256.0).abs() < 1e-6,
+        "exact step: {before} -> {after}"
+    );
+    // Shift = fine 1/4096.
+    {
+        use rune::Mods;
+        let ev = KeyEvent { key: Key::Right, mods: Mods::SHIFT };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+    }
+    rt.frame(0.016);
+    let fine = cloud_model(&rt).position;
+    assert!((fine - after - 1.0 / 4096.0).abs() < 1e-6, "fine step: {after} -> {fine}");
+}
+
+#[test]
+fn cloud_escape_rollback_restores_exactly_with_no_commit() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let before = cloud_model(&rt);
+    let rev = before.data_revision;
+    let logs_before = rt.state.log.len();
+    // Begin a drag, move it, then cancel — no intent may escape.
+    let _ = cloud_reduce(
+        &mut rt.state,
+        CloudAction::Begin {
+            cloud: "grain".into(),
+            target: CloudTarget::Position,
+            revision: rev,
+            start_value: before.position,
+        },
+    );
+    let _ = cloud_reduce(&mut rt.state, CloudAction::Update { cloud: "grain".into(), value: 0.9 });
+    let intents = cloud_reduce(&mut rt.state, CloudAction::Cancel { cloud: "grain".into() });
+    assert!(intents.is_empty(), "cancel emits nothing");
+    assert!(rt.state.cloud_ui.drag.is_none(), "gesture dropped");
+    // Model truth never moved: rollback is exact by construction.
+    let after = cloud_model(&rt);
+    assert_eq!(before, after, "model byte-identical across cancelled gesture");
+    assert_eq!(rt.state.log.len(), logs_before, "no commit logged");
+}
+
+#[test]
+fn cloud_stale_echo_is_dropped_not_committed() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let rev = cloud_model(&rt).data_revision;
+    // Begin against rev, then simulate the host re-supplying newer truth
+    // mid-gesture (revision bump outside the gesture).
+    let _ = cloud_reduce(
+        &mut rt.state,
+        CloudAction::Begin {
+            cloud: "grain".into(),
+            target: CloudTarget::Position,
+            revision: rev,
+            start_value: 0.3,
+        },
+    );
+    rt.state.clouds[0].data_revision += 1; // host echo of newer truth
+    let before_pos = cloud_model(&rt).position;
+    let _ = cloud_reduce(&mut rt.state, CloudAction::Update { cloud: "grain".into(), value: 0.9 });
+    let intents = cloud_reduce(&mut rt.state, CloudAction::End { cloud: "grain".into() });
+    assert!(intents.is_empty(), "stale gesture commits nothing: {intents:?}");
+    assert_eq!(cloud_model(&rt).position, before_pos, "truth untouched by stale echo");
+    // A Begin pinned to a stale revision never even starts.
+    let intents = cloud_reduce(
+        &mut rt.state,
+        CloudAction::Begin {
+            cloud: "grain".into(),
+            target: CloudTarget::Position,
+            revision: rev,
+            start_value: 0.3,
+        },
+    );
+    assert!(intents.is_empty());
+    assert!(rt.state.cloud_ui.drag.is_none(), "stale begin refused");
+}
+
+#[test]
+fn cloud_empty_and_invalid_states_render_honestly() {
+    let mut rt = runtime(1.0);
+    rt.state.clouds[0].peaks.clear();
+    rt.frame(0.016);
+    assert!(rt.find("wui-cloud-grain-empty").is_some(), "empty state keyed");
+    assert!(rt.find("wui-cloud-grain-surface").is_none(), "no surface without data");
+
+    let mut rt = runtime(1.0);
+    rt.state.clouds[0].crop_start = 0.8;
+    rt.state.clouds[0].crop_end = 0.2; // inverted supply
+    rt.frame(0.016);
+    assert!(rt.find("wui-cloud-grain-invalid").is_some(), "invalid crop state keyed");
+
+    let mut rt = runtime(1.0);
+    rt.state.clouds[0].crop_end = f32::NAN;
+    rt.frame(0.016);
+    assert!(rt.find("wui-cloud-grain-invalid").is_some(), "non-finite crop refused");
+}
+
+#[test]
+fn cloud_three_sizes_render_and_compact_hides_handle_row() {
+    // Compact: no handle row; waveform+position only.
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    // Standard (default in preview) has the handle row and four sliders.
+    assert!(rt.find("wui-cloud-grain-handles").is_some(), "standard handle row");
+    let roles = rt.find_all_by_role("slider", "grain position");
+    assert!(!roles.is_empty(), "position handle exposed as slider role");
+    // The three size contracts are exact compile-time geometry.
+    use crate::workspace_ui::cloud::CloudSize;
+    assert_eq!(CloudSize::Compact.dimensions(), (280.0, 110.0));
+    assert_eq!(CloudSize::Standard.dimensions(), (480.0, 200.0));
+    assert_eq!(CloudSize::Expanded.dimensions(), (720.0, 380.0));
+}

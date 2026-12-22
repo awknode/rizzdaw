@@ -11,6 +11,7 @@
 //! meaning of every intent; interaction state (roving focus, open menu,
 //! menu cursor) belongs to the reducer.
 
+pub mod cloud;
 pub mod menu;
 pub mod state;
 pub mod strip;
