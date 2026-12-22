@@ -25,6 +25,8 @@ pub enum Panel {
     Routing,
     Oscillator,
     Audio,
+    Sounds,
+    Drums,
     Forge,
 }
 
@@ -42,6 +44,8 @@ impl Panel {
         Self::Routing,
         Self::Oscillator,
         Self::Audio,
+        Self::Sounds,
+        Self::Drums,
     ];
 
     pub fn from_key(key: &str) -> Option<Self> {
@@ -72,6 +76,8 @@ impl Panel {
             Self::Routing => "routing",
             Self::Oscillator => "oscillator",
             Self::Audio => "audio",
+            Self::Sounds => "sounds",
+            Self::Drums => "drums",
             Self::Forge => "forge",
         }
     }
@@ -91,6 +97,8 @@ impl Panel {
             Self::Routing => 9,
             Self::Oscillator => 10,
             Self::Audio => 11,
+            Self::Sounds => 12,
+            Self::Drums => 13,
         })
     }
 }

@@ -17,6 +17,9 @@ const STEP: i64 = 240;
 mod tests;
 
 #[cfg(feature = "workspace-experimental")]
+#[path = "discovery/native.rs"]
+pub(crate) mod discovery;
+#[cfg(feature = "workspace-experimental")]
 #[path = "native_part/strings.rs"]
 mod strings;
 #[cfg(feature = "workspace-experimental")]

@@ -29,6 +29,8 @@ impl Panel {
             Self::Routing => "Mix Map",
             Self::Oscillator => "OSC",
             Self::Audio => "Audio",
+            Self::Sounds => "Sounds",
+            Self::Drums => "Drums",
             Self::Forge => "Forge",
         }
     }
@@ -48,6 +50,8 @@ impl Panel {
             Self::Routing => (570. * u, 318. * u),
             Self::Oscillator => (510., 250.),
             Self::Audio => (680., 260.),
+            Self::Sounds => (520., 240.),
+            Self::Drums => (1060. * u, 500. * u),
         }
     }
 
@@ -68,6 +72,8 @@ impl Panel {
             Self::Routing => crate::routing::view(s, p, width, height),
             Self::Oscillator => forge::oscillator::view(s, cx, width, height),
             Self::Audio => crate::audio_panel::view(s, cx, width, height),
+            Self::Sounds => crate::discovery::view(s, cx, width, height),
+            Self::Drums => crate::drums::view(s, p, width, height),
         };
         // Protect the grid and fixed tool rows at high UI zoom.
         let body = body.min_w(width).min_h(height);
@@ -91,6 +97,7 @@ pub struct State {
     solo: Option<Panel>,
     docking: bool,
     dragging: Option<region::Move>,
+    focus_search: bool,
     pub(crate) grains_loaded: bool,
 }
 
@@ -123,6 +130,7 @@ impl Default for State {
             solo: None,
             docking: false,
             dragging: None,
+            focus_search: false,
             grains_loaded: false,
         }
     }
@@ -212,6 +220,7 @@ pub fn route_editor(s: &mut Studio, page: crate::Page) -> bool {
         crate::Page::Automation => Panel::Automation,
         crate::Page::Routing => Panel::Routing,
         crate::Page::Notes => Panel::Notes,
+        crate::Page::Drums => Panel::Drums,
         _ => return false,
     };
     show(s, panel, false);
@@ -226,6 +235,13 @@ pub fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
         return false;
     }
     let mut changed = false;
+    if mounted(s, Panel::Sounds) {
+        if std::mem::take(&mut s.workspace.focus_search) {
+            tx.focus_when_shown("discovery-search", true);
+            changed = true;
+        }
+        changed |= crate::discovery::sync(s);
+    }
     if mounted(s, Panel::Audio) {
         changed |= crate::audio_panel::sync(s);
     }
@@ -312,6 +328,11 @@ pub fn capture_audio(s: &mut Studio) {
     show(s, Panel::Audio, false);
 }
 
+pub fn capture_sounds(s: &mut Studio) {
+    capture(s);
+    show(s, Panel::Sounds, false);
+}
+
 #[cfg(feature = "manifold-experimental")]
 pub fn capture_pattern(s: &mut Studio) {
     capture(s);
@@ -387,6 +408,8 @@ pub fn menu_open(s: &Studio) -> bool {
 pub fn interrupt(s: &mut Studio) {
     notes::interrupt_workspace(s);
     crate::audio_panel::interrupt(s);
+    crate::discovery::interrupt(s);
+    s.workspace.focus_search = false;
     s.workspace.dragging = None;
     forge::precision::interrupt(s);
     forge::oscillator::interrupt(s);
@@ -478,6 +501,10 @@ fn show(s: &mut Studio, panel: Panel, maximize: bool) {
     }
     if panel == Panel::Audio {
         crate::audio_panel::sync(s);
+    }
+    if panel == Panel::Sounds {
+        crate::discovery::sync(s);
+        s.workspace.focus_search = true;
     }
     #[cfg(feature = "manifold-experimental")]
     match panel {

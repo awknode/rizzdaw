@@ -371,6 +371,10 @@ impl Ticket {
     }
 }
 
+pub(crate) fn interrupt(s: &mut Studio) {
+    s.discovery.review = None;
+}
+
 pub(crate) fn sync(s: &mut Studio) -> bool {
     if s.discovery.filtered != s.discovery.query.text {
         s.discovery.filter(s.discovery.category);

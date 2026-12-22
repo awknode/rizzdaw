@@ -4,6 +4,9 @@
 #[cfg(feature = "workspace-experimental")]
 #[path = "../studio/audio_panel.rs"]
 mod audio_panel;
+#[cfg(feature = "workspace-experimental")]
+#[path = "../studio/discovery.rs"]
+mod discovery;
 #[path = "../studio/dock.rs"]
 mod dock;
 #[cfg(feature = "workspace-experimental")]
@@ -211,6 +214,8 @@ pub struct Studio {
     workspace: workspace::State,
     #[cfg(feature = "workspace-experimental")]
     audio_panel: audio_panel::State,
+    #[cfg(feature = "workspace-experimental")]
+    discovery: discovery::State,
     #[cfg(feature = "workspace-experimental")]
     float_group: float::GroupState,
     #[cfg(feature = "workspace-experimental")]
@@ -521,6 +526,8 @@ impl Studio {
             workspace: Default::default(),
             #[cfg(feature = "workspace-experimental")]
             audio_panel: Default::default(),
+            #[cfg(feature = "workspace-experimental")]
+            discovery: Default::default(),
             #[cfg(feature = "workspace-experimental")]
             float_group: Default::default(),
             #[cfg(feature = "workspace-experimental")]
@@ -1644,6 +1651,8 @@ fn main() -> anyhow::Result<()> {
             ("compose-oscillator", workspace::capture_oscillator),
             #[cfg(feature = "workspace-experimental")]
             ("compose-audio", workspace::capture_audio),
+            #[cfg(feature = "workspace-experimental")]
+            ("compose-sounds", workspace::capture_sounds),
             #[cfg(feature = "workspace-experimental")]
             ("compose-split", workspace::capture_split),
             #[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
