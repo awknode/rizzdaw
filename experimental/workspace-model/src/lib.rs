@@ -790,6 +790,82 @@ impl Workspace {
         validate_workspace(self, panels)
     }
 
+    /// Validate a whole-tab-group stack move without changing topology. The
+    /// result exposes the exact panels, selected tab, destination index and
+    /// floating-window retirement that the corresponding transaction will use.
+    pub fn preflight_tab_group_stack_move(
+        &self,
+        request: TabGroupStackMoveRequest,
+    ) -> Result<TabGroupStackMovePreflight, TransactionError> {
+        if request.source_group == request.target_group {
+            return Err(TransactionError::InvalidTabGroupMove {
+                reason: "source and target groups must differ",
+            });
+        }
+        let find_in_windows = |group| {
+            if let Some(node) = find_group_node(self.main(), group) {
+                return Some((WindowId::MAIN, node));
+            }
+            self.floats.iter().find_map(|floating| {
+                find_group_node(&floating.root, group).map(|node| (floating.window, node))
+            })
+        };
+        let Some((source_window, source_node)) = find_in_windows(request.source_group) else {
+            return Err(TransactionError::UnknownGroup {
+                group: request.source_group,
+            });
+        };
+        let Some((target_window, target_node)) = find_in_windows(request.target_group) else {
+            return Err(TransactionError::UnknownGroup {
+                group: request.target_group,
+            });
+        };
+        if group_is_projection_collapsed(self, request.source_group) {
+            return Err(TransactionError::GroupCollapsed {
+                group: request.source_group,
+            });
+        }
+        if group_is_projection_collapsed(self, request.target_group) {
+            return Err(TransactionError::GroupCollapsed {
+                group: request.target_group,
+            });
+        }
+        let LayoutNode::Tabs(source) = source_node else {
+            return Err(TransactionError::InvalidTabGroupMove {
+                reason: "source group is not a tab group",
+            });
+        };
+        let LayoutNode::Tabs(target) = target_node else {
+            return Err(TransactionError::TargetNotTabGroup {
+                group: request.target_group,
+            });
+        };
+        if request.index > target.members.len() {
+            return Err(TransactionError::InvalidTabIndex {
+                group: request.target_group,
+                index: request.index,
+                len: target.members.len(),
+            });
+        }
+        let retires_window = (source_window != WindowId::MAIN)
+            .then(|| {
+                self.floats.iter().find_map(|floating| {
+                    (floating.window == source_window
+                        && floating.root.group_id() == request.source_group)
+                        .then_some(floating.window)
+                })
+            })
+            .flatten();
+        Ok(TabGroupStackMovePreflight {
+            source_window,
+            target_window,
+            moved_panels: source.members.clone(),
+            active_panel: source.active,
+            index: request.index,
+            retires_window,
+        })
+    }
+
     pub fn solve(
         &self,
         panels: &PanelCatalog,
@@ -1767,6 +1843,33 @@ pub struct GridArrangementRequest {
     pub new_split_groups: Vec<GroupId>,
 }
 
+/// Request to move every tab owned by one existing tab group into another
+/// existing tab group. `index` is interpreted in the target group after source
+/// removal; because source and target must be distinct tab groups, it is the
+/// target's current insertion position. The source member order is inserted as
+/// one contiguous block and the source active tab becomes the destination
+/// active tab, preserving the selected tab through the move.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct TabGroupStackMoveRequest {
+    pub source_group: GroupId,
+    pub target_group: GroupId,
+    pub index: usize,
+}
+
+/// Pure preflight result for a tab-group stack move. `retires_window` is the
+/// floating window that will disappear because the source group is its final
+/// visible root. No geometry or topology is speculatively changed by computing
+/// this value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TabGroupStackMovePreflight {
+    pub source_window: WindowId,
+    pub target_window: WindowId,
+    pub moved_panels: Vec<PanelId>,
+    pub active_panel: PanelId,
+    pub index: usize,
+    pub retires_window: Option<WindowId>,
+}
+
 /// Transaction or move failure. Transaction operations transform and validate
 /// a candidate clone first; when any error is returned the staged workspace is
 /// left unchanged.
@@ -1839,6 +1942,9 @@ pub enum TransactionError {
     InvalidGather {
         reason: &'static str,
     },
+    InvalidTabGroupMove {
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for TransactionError {
@@ -1895,6 +2001,9 @@ impl fmt::Display for TransactionError {
             ),
             Self::InvalidArrangement { reason } => write!(f, "invalid equal arrangement: {reason}"),
             Self::InvalidGather { reason } => write!(f, "invalid gather-to-main: {reason}"),
+            Self::InvalidTabGroupMove { reason } => {
+                write!(f, "invalid tab-group stack move: {reason}")
+            }
         }
     }
 }
@@ -1970,6 +2079,43 @@ impl WorkspaceTransaction {
         };
 
         insert_group_target_detached(&mut detached, moved, target)?;
+        self.replace_staged(detached, panels)
+    }
+
+    /// Move every member of one visible tab group into another visible tab
+    /// group as a contiguous ordered block. The source active tab becomes the
+    /// destination active tab. Empty source structure is pruned by normal
+    /// structural rules; if it was the final root of a floating window, that
+    /// float is retired by reassembly. All mutation occurs on the candidate
+    /// clone, so any validation failure leaves the staged workspace unchanged.
+    pub fn move_tab_group_into_stack(
+        &mut self,
+        panels: &PanelCatalog,
+        request: TabGroupStackMoveRequest,
+    ) -> Result<(), TransactionError> {
+        let preflight = self.workspace.preflight_tab_group_stack_move(request)?;
+        let mut detached = detach_workspace(&self.workspace);
+        for panel in &preflight.moved_panels {
+            if !remove_panel_detached(&mut detached, *panel) {
+                return Err(TransactionError::UnknownPanel { panel: *panel });
+            }
+        }
+        for (offset, panel) in preflight.moved_panels.iter().copied().enumerate() {
+            insert_panel_target_detached(
+                &mut detached,
+                panel,
+                PanelMoveTarget::Tabs {
+                    group: request.target_group,
+                    index: preflight.index + offset,
+                    activate: false,
+                },
+            )?;
+        }
+        if !activate_panel_detached(&mut detached, preflight.active_panel) {
+            return Err(TransactionError::UnknownPanel {
+                panel: preflight.active_panel,
+            });
+        }
         self.replace_staged(detached, panels)
     }
 
@@ -4988,6 +5134,9 @@ pub enum WorkspaceCommand {
     ArrangeGrid {
         request: GridArrangementRequest,
     },
+    MoveTabGroupIntoStack {
+        request: TabGroupStackMoveRequest,
+    },
     ActivateTab {
         panel: PanelId,
     },
@@ -5090,6 +5239,9 @@ impl WorkspaceCommandPlan {
                 } => transaction.arrange_window(panels, *window, *arrangement, new_split_groups),
                 WorkspaceCommand::ArrangeGrid { request } => {
                     transaction.arrange_grid(panels, request)
+                }
+                WorkspaceCommand::MoveTabGroupIntoStack { request } => {
+                    transaction.move_tab_group_into_stack(panels, *request)
                 }
                 WorkspaceCommand::ActivateTab { panel } => transaction.activate_tab(panels, *panel),
                 WorkspaceCommand::SetSplitRatio { group, ratio_bp } => {
