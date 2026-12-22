@@ -712,9 +712,9 @@ mod tests {
                 .iter()
                 .find(|e| !e.exiting && e.key.as_deref() == Some(key))
         };
-        assert!(find("wui-pattern-rhythm-commit").is_none());
-        let note = find("wui-pattern-rhythm-commit-blocked").unwrap();
-        assert!(!note.focusable);
+        let note = find("wui-pattern-rhythm-commit").unwrap();
+        assert!(note.focusable);
+        assert!(find("wui-pattern-rhythm-commit-label").is_none());
         let reason = find("wui-pattern-rhythm-commit-block-reason").unwrap();
         assert_eq!(
             reason.text.as_deref().unwrap(),

@@ -58,10 +58,11 @@ fn status(rt: &Runtime<Studio>) -> String {
 // This fixture mounts just the two editors. Run the same readiness poll as
 // visible Compose before interacting with a previously blocked Commit.
 fn resume_take(rt: &mut Runtime<Studio>) {
-    assert!(rt.find("wui-pattern-rhythm-commit-blocked").is_some());
+    assert!(rt.find("wui-pattern-rhythm-commit-block-reason").is_some());
     rt.update(|s, _| assert!(pattern_panel::sync(s)));
     rt.frame(0.016);
     assert!(rt.find(COMMIT).is_some());
+    assert!(rt.find("wui-pattern-rhythm-commit-label").is_some());
 }
 
 #[test]
@@ -427,8 +428,14 @@ fn replaced_patch_blocks_dirty_commit_even_after_undo_restores_the_snapshot() ->
         let depth = rt.state.song.ctl.undo_stack().undo_len();
         rt.click(PREVIEW);
         rt.frame(0.016);
-        assert!(rt.find("wui-pattern-rhythm-commit-blocked").is_some());
-        assert!(rt.find(COMMIT).is_none());
+        assert!(rt.find("wui-pattern-rhythm-commit-block-reason").is_some());
+        assert!(rt.find(COMMIT).is_some());
+        rt.update(|_, tx| tx.focus(COMMIT, true));
+        rt.frame(0.016);
+        let enter = rune::KeyEvent::from(rune::Key::Enter);
+        rt.key(enter.clone());
+        rt.key_up(enter);
+        rt.frame(0.016);
         assert!(status(&rt).contains("Forge source changed"));
         apply(&mut rt.state, target);
         assert!(Arc::ptr_eq(rt.state.song.doc(), &before));

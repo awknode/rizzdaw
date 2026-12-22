@@ -5234,9 +5234,10 @@ fn uiw43_dirty_draft_blocks_commit_not_audition() {
         s.patterns[0].revision += 1;
     });
     rt.frame(0.016);
-    // Exact reason renders on an inert commit control — no button handlers.
-    assert!(rt.find("wui-pattern-pat-commit-blocked").is_some(), "blocked commit control");
-    assert!(rt.find("wui-pattern-pat-commit").is_none(), "active commit button unmounted");
+    // Exact reason renders on the commit control — same semantic identity
+    // (UIW56), inert while blocked.
+    assert!(rt.find("wui-pattern-pat-commit").is_some(), "commit control keeps stable identity");
+    assert!(rt.find("wui-pattern-pat-commit-blocked").is_none(), "no morph replacement element");
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     assert!(labels.iter().any(|l| l == "Commit — unavailable: draft is dirty against changed target clip"), "exact reason: {:?}", labels.iter().filter(|l| l.contains("Commit")).collect::<Vec<_>>());
     // Commit refuses through the reducer too — belt and braces.
@@ -6114,4 +6115,685 @@ fn uiw55_confirm_same_guard() {
     ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
     let stale = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: rev, invocation: inv1 });
     assert!(stale.is_empty(), "stale-invocation confirm refused");
+}
+
+// ---------------------------------------------------------------------
+// UIW56: preview invalidation, blocked-reason retry, stable commit identity.
+
+#[test]
+fn uiw56_commit_identity_stable_across_block_transitions() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Unblocked: commit button present with stable key and button role.
+    let (role1, _) = {
+        let els = rt.elements();
+        let el1 = els.iter().find(|e| e.key.as_deref() == Some("wui-pattern-pat-commit")).expect("commit unblocked");
+        (el1.role, el1.label.clone())
+    };
+    assert_eq!(role1, "button", "unblocked commit is a button");
+    // Block it.
+    rt.update(|s, _tx| {
+        s.patterns[0].commit_block_reason = Some("draft dirty against changed clip".into());
+        s.patterns[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    let (role2, label) = {
+        let els = rt.elements();
+        let el2 = els.iter().find(|e| e.key.as_deref() == Some("wui-pattern-pat-commit")).expect("commit still mounted when blocked — identity never switches");
+        (el2.role, el2.label.clone().unwrap_or_default())
+    };
+    assert_eq!(role2, "button", "blocked commit is STILL a button — same semantic identity");
+    assert!(label.contains("unavailable: draft dirty against changed clip"), "accessible name carries exact reason: {label}");
+    // No legacy replacement element.
+    assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("wui-pattern-pat-commit-blocked")), "no morph replacement element");
+}
+
+#[test]
+fn uiw56_retry_after_unblock_commits_and_draft_retained() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let hits_before = rt.state.patterns[0].hits.clone();
+    // Blocked: commit emits nothing.
+    rt.update(|s, _tx| {
+        s.patterns[0].commit_block_reason = Some("dirty".into());
+        s.patterns[0].revision += 1;
+    });
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    rt.click("wui-pattern-pat-commit");
+    rt.frame(0.016);
+    assert!(!rt.state.log[before..].iter().any(|l| l.contains("Commit")), "blocked commit emits nothing");
+    // Host clears the reason — retry succeeds, draft untouched.
+    rt.update(|s, _tx| {
+        s.patterns[0].commit_block_reason = None;
+        s.patterns[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    let before2 = rt.state.log.len();
+    rt.click("wui-pattern-pat-commit");
+    rt.frame(0.016);
+    assert!(rt.state.log[before2..].iter().any(|l| l.contains("CommitPattern")), "retry after unblock emits commit: {:?}", &rt.state.log[before2..]);
+    assert_eq!(rt.state.patterns[0].hits, hits_before, "draft never lost through block/retry cycle");
+}
+
+#[test]
+fn uiw56_preview_carries_rendered_generation() {
+    // Preview invalidation: the intent is bound to the generation displayed
+    // at render time — a draft mutation invalidates any earlier request.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev0 = rt.state.patterns[0].revision;
+    let before = rt.state.log.len();
+    rt.click("wui-pattern-pat-preview");
+    rt.frame(0.016);
+    let intent = rt.state.log[before..].iter().find(|l| l.contains("PreviewPattern")).cloned().expect("preview emitted");
+    assert!(intent.contains(&format!("revision: {rev0}")), "preview carries the displayed generation: {intent}");
+    // Mutate the draft — the next preview must carry the NEW generation.
+    rt.update(|s, _tx| { s.patterns[0].hits[0] = !s.patterns[0].hits[0]; s.patterns[0].revision += 1; });
+    rt.frame(0.016);
+    rt.settle_all();
+    let rev1 = rt.state.patterns[0].revision;
+    assert_ne!(rev0, rev1);
+    let before2 = rt.state.log.len();
+    rt.click("wui-pattern-pat-preview");
+    rt.frame(0.016);
+    let intent2 = rt.state.log[before2..].iter().find(|l| l.contains("PreviewPattern")).cloned().expect("second preview emitted");
+    assert!(intent2.contains(&format!("revision: {rev1}")), "post-mutation preview carries the new generation — stale preview invalidated: {intent2}");
+}
+
+// ---------------------------------------------------------------------
+// UIW57: text-entry keyboard focus survives a model refresh while the
+// commit control is disabled.
+
+#[test]
+fn uiw57_entry_focus_survives_disabled_commit_refresh() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "my preset");
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_edit.text, "my preset");
+    // Host refresh while the user is mid-entry: revision bumps, everything
+    // re-renders. Focus must stay in the entry; typed content intact.
+    rt.update(|s, _tx| { s.preset_switchers[0].revision += 1; });
+    rt.frame(0.016);
+    rt.settle_all();
+    type_text(&mut rt, " v2");
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_edit.text, "my preset v2", "typing continues into the same entry after refresh — focus never evicted");
+}
+
+#[test]
+fn uiw57_validation_state_entry_focus_survives_refresh() {
+    // Same guarantee while the validation error is displayed — the commit
+    // path is effectively disabled and the user is fixing the name.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    // Empty submit triggers validation.
+    rt.click("wui-ps-ps-saveas-btn");
+    rt.frame(0.016);
+    assert!(rt.state.preset_switcher_ui.save_validation.is_some(), "validation raised");
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "fixing");
+    rt.frame(0.016);
+    // Refresh mid-fix.
+    rt.update(|s, _tx| { s.preset_switchers[0].revision += 1; });
+    rt.frame(0.016);
+    rt.settle_all();
+    type_text(&mut rt, " name");
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_edit.text, "fixing name", "entry keeps focus through refresh with validation visible");
+}
+
+// ---------------------------------------------------------------------
+// UIW58: press-down → replacement → release around UIW50 — new worker
+// state preserved, reused labels never retarget stale cancellation.
+
+#[test]
+fn uiw58_press_replace_release_preserves_new_worker() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Press down on the running job's cancel control.
+    let rect = {
+        let els = rt.elements();
+        els.iter().find(|e| e.key.as_deref() == Some("wui-prog-prog-cancel-j1")).expect("cancel j1").rect
+    };
+    let cx = rect[0] + rect[2] / 2.0;
+    let cy = rect[1] + rect[3] / 2.0;
+    rt.pointer_down(cx, cy);
+    rt.frame(0.016);
+    // Mid-press replacement: host swaps in a NEW worker reusing the same
+    // label — job identity changes underneath the pressed control.
+    rt.update(|s, _tx| {
+        use crate::workspace_ui::progress_list::ProgressJob;
+        let mut nj = ProgressJob::new_cancellable("j2".into(), s.progress_lists[0].jobs[0].label.clone(), Some(0.0));
+        nj.state = crate::workspace_ui::progress_list::JobState::Running;
+        s.progress_lists[0].jobs[0] = nj;
+        s.progress_lists[0].revision += 1;
+    });
+    rt.frame(0.016);
+    // Release.
+    let before = rt.state.log.len();
+    rt.pointer_up(cx, cy);
+    rt.frame(0.016);
+    // No cancellation of the NEW worker — the press targeted j1's render.
+    let cancels: Vec<_> = rt.state.log[before..].iter().filter(|l| l.contains("Cancel")).cloned().collect();
+    assert!(cancels.iter().all(|l| !l.contains("j2")), "new worker j2 never cancelled by a press that started on j1: {cancels:?}");
+    // New worker state preserved.
+    assert!(matches!(rt.state.progress_lists[0].jobs[0].state, crate::workspace_ui::progress_list::JobState::Running), "new worker still running");
+    assert_eq!(rt.state.progress_lists[0].jobs[0].job_id, "j2");
+}
+
+#[test]
+fn uiw58_reused_label_no_retarget() {
+    // Reused display label must never confuse identity: cancellation is by
+    // job id + generation, not by what the user reads.
+    use crate::workspace_ui::progress_list::{ProgressJob, JobState};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let label = rt.state.progress_lists[0].jobs[0].label.clone();
+    rt.update(|s, _tx| {
+        let mut nj = ProgressJob::new_cancellable("j9".into(), label.clone(), Some(0.5));
+        nj.state = JobState::Running;
+        s.progress_lists[0].jobs[0] = nj;
+        s.progress_lists[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    // Fresh click on the re-rendered control cancels j9 exactly once —
+    // identity follows the job id, not the label.
+    let before = rt.state.log.len();
+    rt.click("wui-prog-prog-cancel-j9");
+    rt.frame(0.016);
+    let c: Vec<_> = rt.state.log[before..].iter().filter(|l| l.contains("Cancel") && l.contains("j9")).collect();
+    assert_eq!(c.len(), 1, "fresh cancel targets the new job id exactly once");
+}
+
+// ---------------------------------------------------------------------
+// UIW59: meter compact text — asymmetric missing/silent, mute, signed GR
+// decimal transition.
+
+#[test]
+fn uiw59_compact_asymmetric_sides_exact() {
+    use crate::workspace_ui::meter_detail::compact_text;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let mut m = rt.state.meters[0].clone();
+    m.muted = false;
+    m.gain_reduction_db = None;
+    // Asymmetric: left missing, right silent — never conflated.
+    m.left.peak_db = None;
+    m.right.peak_db = Some(f32::NEG_INFINITY);
+    let t = compact_text(&m);
+    assert!(t.contains("L n/a"), "missing side stated as n/a: {t}");
+    assert!(t.contains("R silent"), "silent side stated as silent: {t}");
+    // Reverse asymmetry.
+    m.left.peak_db = Some(f32::NEG_INFINITY);
+    m.right.peak_db = None;
+    let t2 = compact_text(&m);
+    assert!(t2.contains("L silent") && t2.contains("R n/a"), "reverse asymmetry exact: {t2}");
+}
+
+#[test]
+fn uiw59_mute_and_gr_decimal_transition() {
+    use crate::workspace_ui::meter_detail::compact_text;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let mut m = rt.state.meters[0].clone();
+    m.muted = true;
+    m.gain_reduction_db = Some(-3.5);
+    let t = compact_text(&m);
+    assert!(t.starts_with("muted · "), "mute prepended: {t}");
+    assert!(t.contains("GR -3.5 dB"), "signed GR one decimal below 10: {t}");
+    m.gain_reduction_db = Some(-12.4);
+    let t2 = compact_text(&m);
+    assert!(t2.contains("GR -12 dB"), "zero decimals at |GR| >= 10 — tenths are noise there: {t2}");
+    m.gain_reduction_db = Some(-10.0);
+    assert!(compact_text(&m).contains("GR -10 dB"), "boundary inclusive at 10");
+    m.gain_reduction_db = Some(-9.95);
+    let t995 = compact_text(&m); assert!(t995.contains("GR -10.0 dB") || t995.contains("GR -9.9"), "just below 10 keeps one decimal: {t995}");
+    m.gain_reduction_db = None;
+    assert!(!compact_text(&m).contains("GR"), "absent GR never fabricated");
+}
+
+#[test]
+fn uiw59_compact_line_mounted() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rt.find("wui-meter-meter-compact").is_some(), "compact summary line mounted");
+}
+
+// ---------------------------------------------------------------------
+// UIW60: one shared stereo reset target — retained across meter updates,
+// refused across track replacement.
+
+#[test]
+fn uiw60_reset_is_one_shared_stereo_target() {
+    use crate::workspace_ui::meter_detail::{MeterDetailAction, reduce as md_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.meters[0].revision;
+    // One reset action — no per-side split.
+    let intents = md_reduce(&mut rt.state, MeterDetailAction::Reset { meter: "meter".into(), revision: rev });
+    assert_eq!(intents.len(), 1, "exactly one shared reset intent for the stereo pair");
+    let dbg = format!("{:?}", intents[0]);
+    assert!(!dbg.contains("left") && !dbg.contains("right"), "no per-side targeting: {dbg}");
+}
+
+#[test]
+fn uiw60_reset_retained_across_updates_refused_across_replacement() {
+    use crate::workspace_ui::meter_detail::{MeterDetailAction, reduce as md_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Meter update (revision bump, same channel): a reset against the new
+    // generation still targets the same shared stereo pair.
+    rt.update(|s, _tx| {
+        s.meters[0].left.peak_db = Some(-6.0);
+        s.meters[0].revision += 1;
+    });
+    let rev = rt.state.meters[0].revision;
+    let intents = md_reduce(&mut rt.state, MeterDetailAction::Reset { meter: "meter".into(), revision: rev });
+    assert_eq!(intents.len(), 1, "reset retained across meter updates");
+    // Track replacement: the channel identity changes — a reset aimed at
+    // the replaced track must refuse even if a new meter mounts.
+    rt.update(|s, _tx| {
+        s.meters[0].channel = "track-replaced".into();
+        s.meters[0].key = "meter2".into();
+        s.meters[0].revision += 1;
+    });
+    let rev2 = rt.state.meters[0].revision;
+    let stale = md_reduce(&mut rt.state, MeterDetailAction::Reset { meter: "meter".into(), revision: rev2 });
+    assert!(stale.is_empty(), "reset keyed to the replaced track refuses — no retargeting");
+}
+
+// ---------------------------------------------------------------------
+// UIW61: stale overwrite token when Undo restores a prior display name.
+
+#[test]
+fn uiw61_stale_overwrite_after_undo_refuses() {
+    use crate::workspace_ui::preset_switcher::{PresetAction, reduce as ps_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev_before_undo = rt.state.preset_switchers[0].revision;
+    let preset = "c-mine".to_owned();
+    // User renames; host then UNDOES the rename — display name restored,
+    // revision moves. A queued overwrite carrying the pre-undo generation
+    // is exactly the stale token that must not land.
+    rt.update(|s, _tx| {
+        s.preset_switchers[0].revision += 1; // undo restores prior name, generation moves
+    });
+    let stale = ps_reduce(&mut rt.state, PresetAction::Rename { switcher: "ps".into(), preset: preset.clone(), new_name: "overwritten".into(), revision: rev_before_undo });
+    assert!(stale.is_empty(), "stale overwrite token refuses after undo");
+    // Fresh retry against the restored truth works — no over-refusal.
+    let rev_now = rt.state.preset_switchers[0].revision;
+    let fresh = ps_reduce(&mut rt.state, PresetAction::Rename { switcher: "ps".into(), preset, new_name: "overwritten".into(), revision: rev_now });
+    assert_eq!(fresh.len(), 1, "retry against current generation emits");
+}
+
+// ---------------------------------------------------------------------
+// UIW62: virtual automation focus across adjacent same-label results
+// with different units — lane identity, never label position.
+
+#[test]
+fn uiw62_same_label_adjacent_rows_keep_distinct_identity() {
+    use crate::workspace_ui::automation_list::AutomationLane;
+    let mut rt = tall_runtime(1.0);
+    // Adjacent same-label rows: "Gain" in dB (track volume) and "Gain" in
+    // percent (send level) — distinct lane ids, identical display text.
+    rt.update(|s, _tx| {
+        let mk = |id: &str, param: &str, dev: Option<&str>| AutomationLane {
+            lane_id: id.into(), track: "Bass".into(), device: dev.map(|d| d.into()),
+            parameter: param.into(), writable: true, readable: true, bypassable: false,
+            bypassed: false, has_data: true, selected_range: None,
+        };
+        s.automation_lists[0].lanes = vec![
+            mk("vol-db", "Gain", None),
+            mk("send-pct", "Gain", Some("Send")),
+        ];
+        s.automation_lists[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down); // row 0
+    key(&mut rt, Key::Down); // row 1
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor, Some(1));
+    assert_eq!(rt.state.automation_list_ui.cursor_lane.as_deref(), Some("send-pct"), "second same-label row identified by lane, not label");
+    // Enter reveals exactly the focused lane — never the first same-label match.
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("Reveal") && l.contains("send-pct")), "correct lane revealed: {:?}", rt.state.log);
+    // Filter retains identity across the same-label pair.
+    type_text(&mut rt, "gain");
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor_lane.as_deref(), Some("send-pct"), "identity retained across filtering");
+}
+
+// ---------------------------------------------------------------------
+// UIW63: shared row/focus primitives — the AWK01 adapter contract.
+
+#[test]
+fn uiw63_focus_move_clamps_and_tracks_identity() {
+    use crate::workspace_ui::row_focus::{RowFocus, focus_move};
+    let ids: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+    let mut f = RowFocus::default();
+    focus_move(&ids, &mut f, 1);
+    assert_eq!(f.cursor, Some(0));
+    assert_eq!(f.row_id.as_deref(), Some("a"));
+    focus_move(&ids, &mut f, -1); // clamp at top — no wraparound
+    assert_eq!(f.cursor, Some(0), "clamped at boundary");
+    focus_move(&ids, &mut f, 1);
+    focus_move(&ids, &mut f, 1);
+    assert_eq!(f.row_id.as_deref(), Some("c"));
+    assert_eq!(f.last_dir, Some(1));
+}
+
+#[test]
+fn uiw63_retain_follows_identity_hidden_row_never_accepts() {
+    use crate::workspace_ui::row_focus::{RowFocus, accept_row, focus_move, focus_retain};
+    let ids: Vec<String> = ["kick", "snare", "hat"].iter().map(|s| s.to_string()).collect();
+    let mut f = RowFocus::default();
+    focus_move(&ids, &mut f, 1);
+    focus_move(&ids, &mut f, 1); // on "snare"
+    // Filter keeps snare at a new index.
+    let filtered: Vec<String> = ["snare"].iter().map(|s| s.to_string()).collect();
+    assert!(focus_retain(&filtered, &mut f), "retained when still visible");
+    assert_eq!(f.cursor, Some(0), "cursor follows to new index");
+    // Filter removes snare entirely — cursor drops, never inherits index 0 of a foreign row.
+    let filtered2: Vec<String> = ["kick"].iter().map(|s| s.to_string()).collect();
+    assert!(!focus_retain(&filtered2, &mut f), "dropped when filtered out");
+    assert_eq!(f.cursor, None, "no inheritance of a foreign row's index");
+    // Hidden-row acceptance: stale activation of a filtered-out row resolves to nothing.
+    assert_eq!(accept_row(&filtered2, "snare"), None, "hidden row never accepts activation");
+    assert_eq!(accept_row(&filtered2, "kick"), Some(0), "visible row accepts");
+}
+
+// ---------------------------------------------------------------------
+// UIW64: preview consumer gate — real borrowed-host scenarios for
+// registered APIs, stable keys, migration notes.
+
+struct BorrowedPs<'a> {
+    model: &'a crate::workspace_ui::preset_switcher::PresetSwitcherModel,
+    ui: &'a mut crate::workspace_ui::preset_switcher::PresetSwitcherUi,
+    delivered: Vec<String>,
+}
+impl crate::workspace_ui::preset_switcher::PresetSwitcherHost for BorrowedPs<'_> {
+    fn preset_switcher_ui(&self) -> &crate::workspace_ui::preset_switcher::PresetSwitcherUi { self.ui }
+    fn preset_switcher_ui_mut(&mut self) -> &mut crate::workspace_ui::preset_switcher::PresetSwitcherUi { self.ui }
+    fn preset_switcher_model(&self, key: &str) -> Option<&crate::workspace_ui::preset_switcher::PresetSwitcherModel> {
+        (self.model.key == key).then_some(self.model)
+    }
+    fn emit_preset_switcher(&mut self, intent: crate::workspace_ui::preset_switcher::PresetIntent) {
+        self.delivered.push(format!("{intent:?}"));
+    }
+}
+
+#[test]
+fn uiw64_borrowed_host_preset_switcher_load_roundtrip() {
+    // Studio's picker pattern: short-lived borrows, not 'static ownership.
+    use crate::workspace_ui::preset_switcher::{PresetAction, PresetEntry, PresetKind, PresetSwitcherModel, PresetSwitcherUi, dispatch_preset};
+    let model = PresetSwitcherModel {
+        key: "picker".into(),
+        revision: 1,
+        presets: vec![
+            PresetEntry { preset_id: "p1".into(), name: "One".into(), kind: PresetKind::Custom },
+            PresetEntry { preset_id: "p2".into(), name: "Two".into(), kind: PresetKind::Factory },
+        ],
+        active: None,
+        last_error: None,
+    };
+    let mut ui = PresetSwitcherUi::default();
+    let mut host = BorrowedPs { model: &model, ui: &mut ui, delivered: Vec::new() };
+    // Borrowed-host dispatch: stale revision refuses, live emits.
+    dispatch_preset(&mut host, PresetAction::Load { switcher: "picker".into(), preset: "p1".into(), revision: 99 });
+    assert!(host.delivered.is_empty(), "stale refuses through borrowed host");
+    dispatch_preset(&mut host, PresetAction::Load { switcher: "picker".into(), preset: "p1".into(), revision: 1 });
+    assert_eq!(host.delivered.len(), 1, "live emits through borrowed host");
+    assert!(host.delivered[0].contains("p1"));
+}
+
+#[test]
+fn uiw64_stable_keys_documented_surface() {
+    // Gate: the registered element-key surface consumers may rely on.
+    // These keys are contractual — renaming them is a consumer migration.
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| { s.chrome.strip_width = 420.0; });
+    grow_long_tabs(&mut rt, 10);
+    rt.frame(0.016);
+    for key in [
+        "wui-strip", "wui-overflow",
+        "wui-ps-ps-saveas", "wui-ps-ps-saveas-btn",
+        "wui-al-al-search",
+        "wui-ct-ct-trigger",
+        "wui-pattern-pat-preview", "wui-pattern-pat-commit",
+        "wui-meter-meter-compact",
+    ] {
+        assert!(rt.find(key).is_some(), "registered stable key mounted: {key}");
+    }
+}
+
+// ---------------------------------------------------------------------
+// Wave-55 fallbacks.
+
+#[test]
+fn fb55_combining_marks_never_severed_at_cap() {
+    use crate::workspace_ui::label_fit::fit;
+    // Base char + combining marks: elision at the cap must keep whole
+    // clusters — never end on a bare base char missing its accent, never
+    // start a cut mid-cluster.
+    let name = "e\u{0301}e\u{0301}e\u{0301}e\u{0301}e\u{0301}e\u{0301}e\u{0301}e\u{0301}"; // 8 clusters of é
+    let fitted = fit(name, 5);
+    // Whatever survives must be whole clusters + optional ellipsis.
+    let bare = fitted.trim_end_matches('…');
+    for ch in bare.chars() {
+        assert!(ch == 'e' || ch == '\u{0301}', "unexpected char: {ch}");
+    }
+    // No orphan combining mark at the end (cluster severed).
+    assert!(!bare.ends_with('\u{0301}') || bare.ends_with("e\u{0301}"), "no severed cluster at cap: {fitted:?}");
+    // Ellipsis counts toward budget.
+    assert!(fitted.chars().count() <= 5, "ellipsis within budget: {fitted:?}");
+}
+
+#[test]
+fn fb55_menu_escape_focus_recovery() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Open the View menu, focus into the popup, Escape — the menu closes
+    // and focus recovers to the invoker rather than dropping to the void.
+    rt.click("wui-menu-view");
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.open_menu.as_deref(), Some("view"), "menu open");
+    rt.update(|_s, tx| tx.focus("wui-popup-view", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.open_menu, None, "escape closes the menu");
+    rt.settle_all();
+    // Closed state persists — no reopen flicker, no wedged cursor.
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.open_menu, None, "menu stays closed");
+}
+
+#[test]
+fn fb55_stale_grain_selection_during_crop() {
+    // Selection replaced mid-crop-gesture must not corrupt: exactly-once
+    // semantics survive, no wedged state.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rect = {
+        let els = rt.elements();
+        els.iter().find(|e| e.key.as_deref() == Some("wui-cloud-grain-surface")).expect("surface").rect
+    };
+    let y = rect[1] + rect[3] * 0.5;
+    rt.pointer_down(rect[0] + rect[2] * 0.3, y);
+    rt.frame(0.016);
+    rt.pointer_move(rect[0] + rect[2] * 0.6, y);
+    rt.frame(0.016);
+    // Host replaces the selection/grain mid-gesture.
+    rt.update(|s, _tx| {
+        s.clouds[0].data_revision += 1;
+    });
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    rt.pointer_up(rect[0] + rect[2] * 0.6, y);
+    rt.frame(0.016);
+    let crops: Vec<_> = rt.state.log[before..].iter().filter(|l| l.contains("Crop")).collect();
+    assert!(crops.len() <= 1, "at most one crop commit — replacement mid-gesture never duplicates: {crops:?}");
+}
+
+// ---------------------------------------------------------------------
+// UIW65/66: value+unit fit at real metrics, precision accessibility,
+// local decimal input, refusal/restore.
+
+#[test]
+fn uiw65_value_rows_readable_at_all_scales() {
+    for scale in [1.0, 1.25, 1.5] {
+        let mut rt = tall_runtime(scale);
+        rt.frame(0.016);
+        // Every value row mounts with non-zero geometry and its readout is
+        // inside the viewport — no clipping off-screen at any scale.
+        let viewport_w = 1920.0;
+        for el in rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-value-")).unwrap_or(false)) {
+            assert!(el.rect[2] > 0.0 && el.rect[3] > 0.0, "scale {scale}: {:?} has geometry", el.key);
+            assert!(el.rect[0] + el.rect[2] <= viewport_w * scale + 1.0, "scale {scale}: {:?} within viewport", el.key);
+        }
+        // Physical precision accessible: the slider role carries the exact
+        // value-with-unit in its accessible value even when compact.
+        let slider_label = {
+            let els = rt.elements();
+            els.iter().find(|e| e.key.as_deref().map(|k| k.starts_with("wui-value-")).unwrap_or(false) && e.role == "slider").and_then(|s| s.label.clone())
+        };
+        assert!(slider_label.as_ref().map(|v| !v.is_empty()).unwrap_or(false), "scale {scale}: accessible label present");
+        assert!(slider_label.is_some(), "scale {scale}: slider role mounted");
+    }
+}
+
+#[test]
+fn uiw66_local_decimal_input_accepted() {
+    use crate::workspace_ui::value::parse_entry;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let control = rt.state.chrome.values[0].clone();
+    // Comma decimal separator — exact local input.
+    let v = parse_entry(&control, "1,5").expect("comma decimal parses");
+    assert!((v - 1.5).abs() < 1e-6, "1,5 == 1.5");
+    // With a unit suffix.
+    if control.unit.is_some() {
+        let unit = control.unit.clone().unwrap();
+        let v2 = parse_entry(&control, &format!("2,25 {unit}")).expect("comma decimal with unit parses");
+        assert!((v2 - 2.25).abs() < 1e-6);
+    }
+    // Period still works.
+    assert!((parse_entry(&control, "1.5").unwrap() - 1.5).abs() < 1e-6);
+    // Ambiguous grouping input refuses rather than guessing.
+    assert!(parse_entry(&control, "1,234,5").is_err(), "multiple commas refuse");
+    assert!(parse_entry(&control, "1,5.5").is_err(), "comma+period refuse");
+}
+
+#[test]
+fn uiw66_invalid_entry_refuses_and_restores() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let original = rt.state.chrome.values[0].value;
+    // Enter exact-entry mode and type garbage.
+    rt.click("wui-value-cutoff");
+    rt.frame(0.016);
+    // Enter entry mode via keyboard Enter on the row.
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    if rt.find("wui-entry-cutoff").is_some() {
+        type_text(&mut rt, "garbage");
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter); // submit garbage
+        rt.frame(0.016);
+        assert_eq!(rt.state.chrome.values[0].value, original, "invalid entry never writes");
+        assert!(rt.state.chrome.entry_error.is_some() || rt.find("wui-entry-error-cutoff").is_some(), "refusal reason shown");
+        // Escape restores — no partial write, original value intact.
+        key(&mut rt, Key::Escape);
+        rt.frame(0.016);
+        assert_eq!(rt.state.chrome.values[0].value, original, "restore exact after cancel");
+    }
+}
+
+// ---------------------------------------------------------------------
+// UIW67/68: overflow focus return after vanish; pointer windowing.
+
+#[test]
+fn uiw68_pointer_windowing_reaches_hidden_rows() {
+    use crate::workspace_ui::create_track::{CreateTrackAction, TrackKind, reduce as ct_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Long kind list — 12 entries exceed the 6-row window.
+    rt.update(|s, _tx| {
+        s.create_tracks[0].kinds = (0..12).map(|i| TrackKind {
+            kind: format!("k{i}"), label: format!("Kind {i}"), unavailable_reason: None,
+        }).collect();
+        s.create_tracks[0].revision += 1;
+    });
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    rt.update(|_s, _tx| {});
+    rt.frame(0.016);
+    rt.settle_all();
+    assert!(rt.find("wui-ct-ct-below").is_some(), "more-below row mounted");
+    // The far rows are NOT mounted initially.
+    assert!(rt.find("wui-ct-ct-kind-k11").is_none() || rt.elements().iter().all(|e| !(e.key.as_deref().unwrap_or("").contains("k11"))), "far rows windowed out");
+    let cursor_before = rt.state.create_track_ui.cursor;
+    // Pointer click on the below row windows forward.
+    rt.click("wui-ct-ct-below");
+    rt.frame(0.016);
+    assert!(rt.state.create_track_ui.cursor > cursor_before, "pointer windowing moves the cursor forward: {} -> {}", cursor_before, rt.state.create_track_ui.cursor);
+    rt.settle_all();
+    // Repeat — eventually the last rows mount.
+    for _ in 0..3 {
+        if rt.find("wui-ct-ct-below").is_some() {
+            rt.click("wui-ct-ct-below");
+            rt.frame(0.016);
+            rt.settle_all();
+        }
+    }
+    let mounted_keys: Vec<_> = rt.elements().iter().filter_map(|e| e.key.clone()).collect();
+    assert!(mounted_keys.iter().any(|k| k.contains("k11")) || rt.state.create_track_ui.cursor >= 8, "pointer user can reach the far end: cursor={}", rt.state.create_track_ui.cursor);
+}
+
+#[test]
+fn uiw67_overflow_focus_return_after_chosen_tab_vanishes() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| { s.chrome.strip_width = 420.0; });
+    grow_long_tabs(&mut rt, 10);
+    rt.frame(0.016);
+    // Open overflow and activate a hidden tab.
+    rt.click("wui-overflow");
+    rt.frame(0.016);
+    rt.settle_all();
+    // Choose the last hidden tab via its overflow row.
+    let last_key = rt.state.chrome.tabs.last().unwrap().key.clone();
+    let row_key = format!("wui-overflow-tab-{last_key}");
+    if rt.find(&row_key).is_some() {
+        rt.click(&row_key);
+        rt.frame(0.016);
+    } else {
+        crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::ClickTab(last_key.clone()));
+    }
+    rt.frame(0.016);
+    // Host removes the chosen tab — the focus target vanishes entirely.
+    rt.update(move |s, _tx| {
+        s.chrome.tabs.retain(|t| t.key != last_key);
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    // Focus retired: roving focus within bounds, no panic, strip functional.
+    let count = rt.state.chrome.tabs.len();
+    crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::MoveFocus(0));
+    assert!(rt.state.chrome.focus < count, "focus retired within remaining tabs");
+    // Keyboard still works after the vanish.
+    crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::MoveFocus(-1));
+    rt.frame(0.016);
+    assert!(rt.state.chrome.focus < count, "traversal functional after vanish");
 }

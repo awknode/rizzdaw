@@ -22,6 +22,17 @@ pub fn parse_entry(control: &ValueControl, text: &str) -> Result<f32, String> {
             .trim(),
         None => trimmed,
     };
+    // Local decimal input (UIW66): a single comma with no period is a
+    // decimal separator in much of the world — accept it exactly. A string
+    // with both, or multiple commas, is ambiguous and refuses honestly
+    // rather than guessing at thousands grouping.
+    let normalized;
+    let body = if body.matches(',').count() == 1 && !body.contains('.') {
+        normalized = body.replacen(',', ".", 1);
+        normalized.as_str()
+    } else {
+        body
+    };
     let value: f32 = body
         .parse()
         .map_err(|_| format!("Not a number for {}", control.label))?;

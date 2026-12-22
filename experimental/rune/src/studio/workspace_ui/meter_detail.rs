@@ -108,6 +108,49 @@ pub fn db_text(value: Option<f32>) -> String {
     }
 }
 
+/// One-line compact summary for narrow layouts (UIW59). Asymmetric sides
+/// are stated exactly per side — a missing reading is never implied silent
+/// and silence is never implied missing. Mute is prepended honestly; gain
+/// reduction is signed and transitions decimals by magnitude: whole-decibel
+/// precision (0 decimals) at |GR| >= 10 dB where tenths are noise, one
+/// decimal below — the reading is exact either way, never rounded away.
+pub fn compact_text(model: &MeterDetailModel) -> String {
+    fn side_short(v: Option<f32>) -> String {
+        match v {
+            None => "n/a".to_owned(),
+            Some(v) if v == f32::NEG_INFINITY => "silent".to_owned(),
+            Some(v) if v.is_finite() => format!("{v:+.1}"),
+            Some(_) => "invalid".to_owned(),
+        }
+    }
+    let mut out = String::new();
+    if model.muted {
+        out.push_str("muted · ");
+    }
+    // Units stay truthful even in compact form: when either side shows a
+    // numeric reading the pair carries dBFS once — "n/a"/"silent" are
+    // states, not readings, and never borrow the unit.
+    let any_numeric = [model.left.peak_db, model.right.peak_db].iter()
+        .any(|v| matches!(v, Some(x) if x.is_finite()));
+    out.push_str(&format!(
+        "L {} R {}{}",
+        side_short(model.left.peak_db),
+        side_short(model.right.peak_db),
+        if any_numeric { " dBFS" } else { "" },
+    ));
+    if let Some(gr) = model.gain_reduction_db {
+        if gr.is_finite() {
+            let text = if gr.abs() >= 10.0 {
+                format!("{gr:+.0}")
+            } else {
+                format!("{gr:+.1}")
+            };
+            out.push_str(&format!(" · GR {text} dB"));
+        }
+    }
+    out
+}
+
 pub fn view<S: MeterDetailHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &MeterDetailModel) -> El {
     let key = format!("wui-meter-{}", model.key);
     let revision = model.revision;
@@ -148,6 +191,19 @@ pub fn view<S: MeterDetailHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
                 .key(format!("{key}-muted")),
         );
     }
+
+    // Compact one-line summary (UIW59) — narrow layouts consume exactly
+    // this string; per-side detail rows below stay the full truth.
+    panel = panel.child(
+        row()
+            .key(format!("{key}-compact"))
+            .child(
+                text(compact_text(model))
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .key(format!("{key}-compact-label")),
+            ),
+    );
 
     // Per-side rows: each side states its own truth — unavailable, real
     // silence, or a reading. Compact fit: bounded at 40 chars so narrow

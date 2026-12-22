@@ -466,55 +466,61 @@ pub fn view<S: PatternHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model:
                     .child(text("Preview").font(CAPTION).color(t.text)),
             )
             .child(
-                if let Some(reason) = &commit_block {
-                    // Dirty-draft block: the commit control renders inert
-                    // — no handlers, dimmed — with the exact host reason.
-                    // Audition is untouched: preview is never a write.
-                    col()
-                        .key(format!("{key}-commit-blocked"))
-                        .role("note")
-                        .label(format!("Commit unavailable: {reason}"))
-                        .padding(S2)
-                        .radius(4.0)
-                        .border(1.0, t.stroke)
-                        .child(
-                            text(format!("Commit — unavailable: {reason}"))
-                                .font(CAPTION)
-                                .color(t.secondary)
-                                .key(format!("{key}-commit-block-reason")),
-                        )
-                } else {
-                    col()
+                {
+                    // UIW56: the commit control keeps ONE semantic identity
+                    // whether blocked or not — same key, same role, same
+                    // position. When blocked it is inert-with-reason (no
+                    // handlers, dimmed, accessible name carries the exact
+                    // host reason) rather than morphing into a different
+                    // element. Audition is untouched: preview is never a
+                    // write.
+                    let blocked = commit_block.is_some();
+                    let mut btn = col()
                         .key(format!("{key}-commit"))
                         .role("button")
-                        .label("Commit pattern to MIDI")
+                        .label(match &commit_block {
+                            Some(reason) => format!("Commit pattern to MIDI — unavailable: {reason}"),
+                            None => "Commit pattern to MIDI".to_owned(),
+                        })
                         .focusable(true)
                         .padding(S2)
                         .radius(4.0)
-                        .border(1.0, t.stroke)
-                        .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
-                            dispatch_pattern(
-                                s,
-                                PatternAction::Commit {
-                                    pattern: pkey5.clone(),
-                                    revision,
-                                },
-                            );
-                        })
-                        .on_key_preview(move |s: &mut S, ev, _tx| match ev.key {
-                            Key::Enter => {
+                        .border(1.0, t.stroke);
+                    if !blocked {
+                        btn = btn
+                            .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
                                 dispatch_pattern(
                                     s,
                                     PatternAction::Commit {
-                                        pattern: pkey5b.clone(),
+                                        pattern: pkey5.clone(),
                                         revision,
                                     },
                                 );
-                                true
-                            }
-                            _ => false,
+                            })
+                            .on_key_preview(move |s: &mut S, ev, _tx| match ev.key {
+                                Key::Enter => {
+                                    dispatch_pattern(
+                                        s,
+                                        PatternAction::Commit {
+                                            pattern: pkey5b.clone(),
+                                            revision,
+                                        },
+                                    );
+                                    true
+                                }
+                                _ => false,
+                            });
+                    }
+                    btn = btn.child(
+                        text(match &commit_block {
+                            Some(reason) => format!("Commit — unavailable: {reason}"),
+                            None => "Commit".to_owned(),
                         })
-                        .child(text("Commit").font(CAPTION).color(t.accent))
+                        .font(CAPTION)
+                        .color(if blocked { t.secondary } else { t.accent })
+                        .key(if blocked { format!("{key}-commit-block-reason") } else { format!("{key}-commit-label") }),
+                    );
+                    btn
                 },
             ),
     );
