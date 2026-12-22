@@ -499,7 +499,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32) -> Opt
         let bowed = state.attack() == Attack::Bow;
         let hint = match (bowed, state.base().bow_pressure > 0.) {
             (true, false) => "Silent · raise Bow pressure",
-            (true, true) => "Velocity controls bow pressure",
+            (true, true) => "Velocity controls pressure · bow preview and print −12 dB",
             (false, true) => "Pluck + bow · set pressure to zero for pluck only",
             (false, false) => "Plucked attack",
         };

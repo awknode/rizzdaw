@@ -9,6 +9,11 @@ use rizz_manifold_instrument::{
     InstrumentEvent as Event, MAX_EVENTS_PER_BLOCK, PrepareConfig, PreparedInstrument, TimedEvent,
 };
 
+/// The existing dry monitor multiplies the summed output by 0.25. Bowed
+/// voices sustain through the whole chord, unlike decaying plucked attacks.
+/// Match the cue on print without altering the saved patch or voice dynamics.
+pub(crate) const BOW_PRINT_GAIN: f32 = 0.25;
+
 fn prepare(rate: u32, base: Values) -> Result<PreparedInstrument> {
     let mut voice = PreparedInstrument::prepare(PrepareConfig::new(rate as f32, BLOCK))?;
     for (key, value) in [
@@ -47,11 +52,20 @@ impl Request {
     pub fn render_native(self) -> Result<Prepared> {
         let mut voice = prepare(self.rate(), self.base())?;
         let attack = self.attack();
-        self.render(|block| dry_block(&mut voice, attack, block))
+        self.render(|block| {
+            let mut block = block;
+            dry_block(&mut voice, attack, &mut block)?;
+            if attack == Attack::Bow {
+                for sample in block.left.iter_mut().chain(block.right.iter_mut()) {
+                    *sample *= BOW_PRINT_GAIN;
+                }
+            }
+            Ok(())
+        })
     }
 }
 
-fn dry_block(voice: &mut PreparedInstrument, attack: Attack, block: Block<'_>) -> Result<()> {
+fn dry_block(voice: &mut PreparedInstrument, attack: Attack, block: &mut Block<'_>) -> Result<()> {
     let mut remaining = block.edges;
     let mut pos = 0;
     while pos < block.controls.len() {

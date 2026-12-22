@@ -409,6 +409,74 @@ fn unprinted_or_tempo_stale_parts_block_delivery_until_reprinted() -> Result<()>
 }
 
 #[test]
+fn bowed_print_matches_typing_cue_for_sustained_eight_note_chords() -> Result<()> {
+    use crate::controller::monitor::Input;
+    let keys = [60, 62, 64, 65, 67, 69, 71, 72];
+    for preset in &rizz_manifold_instrument::FACTORY_PRESETS[3..] {
+        let dir = folder()?;
+        let (mut ctl, id, owner) = part(&dir)?;
+        let patch: Patch = serde_json::from_str(preset.state_json)?;
+        let doc = ctl.project().clone();
+        ctl.apply_manifold_edit(&doc, id, owner, patch.values, Lanes::default())?;
+        let doc = ctl.project().clone();
+        ctl.apply_string_patch(&doc, id, owner, patch.values, Attack::Bow)?;
+        let doc = ctl.project().clone();
+        let notes = keys
+            .iter()
+            .enumerate()
+            .map(|(i, &key)| score::Note {
+                occurrence: i as i32,
+                channel: 0,
+                key,
+                velocity: 96,
+                start: 0,
+                duration: 3840,
+            })
+            .collect();
+        ctl.replace_manifold_notes(&doc, id, owner, notes)?;
+        let Source::Native(state) = inspect(ctl.project(), id, true)? else {
+            anyhow::bail!("missing bow")
+        };
+        let mut player = voice::Audition::prepare(&state, ctl.render_rate())?;
+        let job = ctl
+            .prepare_manifold_print(id, owner, 4800)?
+            .render_native()?;
+        ctl.commit_manifold_print(job)?;
+        let doc = ctl.project();
+        let media = &doc.media()[&doc.track(id).unwrap().clips()[0].media()];
+        let mut wav = hound::WavReader::open(media.path_absolute())?;
+        let mut pcm = wav.samples::<f32>();
+        let attacks = keys.map(|pitch| Input::NoteOn {
+            sample: 0,
+            channel: 0,
+            pitch,
+            note_id: i32::from(pitch),
+            velocity: 96. / 127.,
+        });
+        let mut peak = 0f32;
+        for block in 0..150 {
+            let (mut l, mut r) = ([0.; 512], [0.; 512]);
+            player
+                .process(if block == 0 { &attacks } else { &[] }, &mut l, &mut r)
+                .unwrap();
+            for sample in l.into_iter().zip(r).flat_map(|(a, b)| [a, b]) {
+                let printed = pcm.next().context("short bow print")??;
+                assert_eq!(
+                    printed.to_bits(),
+                    (sample * 0.25).to_bits(),
+                    "{} block {block}",
+                    preset.name
+                );
+                peak = peak.max(printed.abs());
+            }
+        }
+        eprintln!("{} sustained cue/print peak {peak}", preset.name);
+        assert!((0.01..1.).contains(&peak));
+    }
+    Ok(())
+}
+
+#[test]
 fn bow_only_with_zero_pressure_never_substitutes_a_pluck() -> Result<()> {
     use crate::controller::monitor::Input;
     let mut part = Instrument::new(TrackId::new());
