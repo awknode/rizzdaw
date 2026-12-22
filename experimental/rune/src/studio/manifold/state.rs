@@ -1,0 +1,1039 @@
+//! Host-neutral editor state machine for one `manifold/plucked-string`
+//! instance. Pure data in, intents out: no audio, no DSP, no fabricated play
+//! state. Every mutation a musician confirms is emitted as typed intents
+//! keyed by instance + stable parameter key; the host (Astra's controller)
+//! owns applying them to the real voice adapter.
+//!
+//! Draft discipline mirrors the shared-instrument contract: panel gestures
+//! edit one bound draft, nothing reaches the instance until Apply, Cancel
+//! restores nothing because nothing was ever written, and a host-side
+//! replacement invalidates the stale draft instead of silently overwriting
+//! newer state.
+
+use super::descriptor::{self, PARAMS, Param};
+use rune::TextEdit;
+
+/// Host-assigned stable instance identity. The panel never fabricates one:
+/// the development fixture uses the explicit fixture id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InstanceId(pub u64);
+
+/// Instance health as certified by the host. Missing or incompatible
+/// instruments render inert and recoverable; their original state bytes are
+/// preserved untouched in the instance record.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)] // non-ready states are supplied by the integrating host
+pub enum Health {
+    Ready,
+    /// The adapter/dependency is absent. Original bytes preserved; MIDI
+    /// stays editable host-side.
+    Missing,
+    /// State bytes failed certification (schema/type/version/range).
+    Incompatible { reason: String },
+}
+
+impl Health {
+    #[allow(dead_code)]
+    pub fn ready(&self) -> bool {
+        matches!(self, Health::Ready)
+    }
+    #[allow(dead_code)]
+    pub fn label(&self) -> &'static str {
+        match self {
+            Health::Ready => "Ready",
+            Health::Missing => "Missing",
+            Health::Incompatible { .. } => "Incompatible",
+        }
+    }
+}
+
+/// One instrument instance as the host last reported it.
+#[derive(Clone, Debug)]
+pub struct Instance {
+    pub id: InstanceId,
+    pub name: String,
+    pub health: Health,
+    /// Last applied physical values in PARAMS order.
+    pub applied: [f32; 7],
+    /// Host revision counter: bumps on every host-side replacement. A draft
+    /// taken at an older revision is stale.
+    pub revision: u64,
+    /// Original serialized state bytes, preserved byte-exact whenever health
+    /// is not Ready or whenever the host supplied them. Never mutated here.
+    pub original_bytes: Option<Vec<u8>>,
+}
+
+impl Instance {
+    pub fn fixture(id: InstanceId, name: &str) -> Self {
+        let values = descriptor::parse_core_state(descriptor::CORE_FIXTURE)
+            .expect("the pinned contract fixture always parses");
+        Self {
+            id,
+            name: name.to_owned(),
+            health: Health::Ready,
+            applied: values,
+            revision: 0,
+            original_bytes: Some(descriptor::CORE_FIXTURE.as_bytes().to_vec()),
+        }
+    }
+}
+
+/// Host-supplied live readings. The panel binds feedback exclusively to
+/// readings the host actually supplied through `Action::SupplyFeedback`;
+/// absent readings render as an explicit disconnected state, never a
+/// fabricated value.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Feedback {
+    /// Peak output level in dBFS, when the host measured one.
+    pub level_dbfs: Option<f32>,
+    /// Voices the host reports as sounding.
+    pub voices: Option<u32>,
+    /// Host timestamp of the reading, opaque to the panel.
+    pub stamp: u64,
+}
+
+/// Preset entry for the development fixture list. Real preset storage is
+/// host-owned; this list is visibly development content.
+#[derive(Clone, Debug)]
+pub struct Preset {
+    pub name: String,
+    pub values: [f32; 7],
+    pub favorite: bool,
+}
+
+/// Numeric-entry transient: text being typed at one parameter plus the last
+/// exact refusal, so the musician sees why a value did not commit.
+#[derive(Clone, Debug, Default)]
+pub struct Entry {
+    pub edit: TextEdit,
+    pub error: Option<String>,
+}
+
+/// Editor session for one instance.
+#[derive(Clone, Debug)]
+pub struct Editor {
+    pub instance: InstanceId,
+    /// Working copy; nothing reaches the instance until Apply.
+    pub draft: [f32; 7],
+    /// Host revision the draft was taken at.
+    pub baseline_revision: u64,
+    /// Committed applied-value snapshots for Undo; Redo is the forward arm.
+    pub undo: Vec<[f32; 7]>,
+    pub redo: Vec<[f32; 7]>,
+    /// Keyboard roving stop, index into PARAMS.
+    pub cursor: usize,
+    pub entry: Option<Entry>,
+    pub feedback: Option<Feedback>,
+    /// Host replacement landed after baseline: further edits are refused
+    /// until the musician explicitly reloads or discards the draft.
+    pub stale: bool,
+    /// Dirty-switch protection: a preset choice is armed and modal until the
+    /// musician confirms discarding the dirty draft.
+    pub pending_switch: Option<usize>,
+}
+
+impl Editor {
+    pub fn open(instance: &Instance) -> Self {
+        Self {
+            instance: instance.id,
+            draft: instance.applied,
+            baseline_revision: instance.revision,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            cursor: 0,
+            entry: None,
+            feedback: None,
+            stale: false,
+            pending_switch: None,
+        }
+    }
+
+    /// Dirty when the draft differs from the last applied values in any
+    /// saved parameter. Representation is plain f32, so comparison is exact.
+    pub fn dirty(&self, instance: &Instance) -> bool {
+        self.draft != instance.applied
+    }
+}
+
+/// Typed UI input. Every variant is a pure intention; `reduce` decides what
+/// it means. Host notifications (replacement, feedback, health) arrive
+/// through the same funnel so the state machine stays the single writer of
+/// editor truth.
+#[derive(Clone, Debug)]
+#[allow(dead_code)] // host-notification variants are constructed by the integrating host, not the fixture harness
+pub enum Action {
+    // Add-instrument flow.
+    OpenAddFlow,
+    CloseAddFlow,
+    SelectCategory(usize),
+    SelectInstrument(usize),
+    ConfirmAdd,
+    // Editor lifecycle.
+    OpenEditor(InstanceId),
+    CloseEditor,
+    // Parameter gestures, index into PARAMS.
+    Step {
+        param: usize,
+        delta: f32,
+        fine: bool,
+    },
+    /// Drag-to-position fraction 0..=1 for one parameter.
+    SetExact {
+        param: usize,
+        value: f32,
+    },
+    ResetParam(usize),
+    MoveCursor(isize),
+    // Numeric entry.
+    BeginEntry {
+        param: usize,
+        seed: String,
+    },
+    CancelEntry,
+    CommitEntry,
+    // Commit discipline.
+    Apply,
+    Cancel,
+    Undo,
+    Redo,
+    /// Musician explicitly reloads a stale draft from current host state.
+    ReloadStale,
+    // Presets.
+    SelectPreset(usize),
+    ToggleFavorite(usize),
+    ConfirmSwitch,
+    DeclineSwitch,
+    // Host notifications.
+    HostReplaced {
+        instance: InstanceId,
+        revision: u64,
+        applied: [f32; 7],
+    },
+    SetHealth {
+        instance: InstanceId,
+        health: Health,
+    },
+    SupplyFeedback {
+        instance: InstanceId,
+        feedback: Feedback,
+    },
+}
+
+/// Typed intent emitted outward, keyed by instance + stable parameter key.
+/// The host adapter consumes these; the panel never touches audio state.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Intent {
+    /// One saved parameter commit, part of an applied patch.
+    SetParam {
+        instance: InstanceId,
+        key: &'static str,
+        value: f32,
+    },
+    /// The musician confirmed adding an instrument of this type.
+    AddInstrument { type_id: &'static str },
+}
+
+/// Exact refusal reasons — never silent drops.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Refusal {
+    /// The draft predates a host replacement. Reload or close explicitly.
+    StaleDraft,
+    /// Exact entry parsed but violates the descriptor range.
+    OutOfRange {
+        key: &'static str,
+        value: f32,
+        min: f32,
+        max: f32,
+    },
+    /// Exact entry text did not parse as a physical value.
+    BadEntry { param: &'static str },
+    /// The instance is missing or incompatible: everything stays inert.
+    Inert,
+    /// Nothing to undo/redo.
+    EmptyHistory,
+    /// No editor session is open for this action.
+    NoEditor,
+}
+
+impl Refusal {
+    pub fn describe(&self) -> String {
+        match self {
+            Refusal::StaleDraft => {
+                "The instrument changed outside this editor. Reload the draft or close it."
+                    .to_owned()
+            }
+            Refusal::OutOfRange {
+                key,
+                value,
+                min,
+                max,
+            } => format!("{key} {value} is outside {min}..={max}"),
+            Refusal::BadEntry { param } => format!("Not a number for {param}"),
+            Refusal::Inert => {
+                "This instrument is unavailable; its saved state is preserved.".to_owned()
+            }
+            Refusal::EmptyHistory => "Nothing to undo.".to_owned(),
+            Refusal::NoEditor => "No editor session.".to_owned(),
+        }
+    }
+}
+
+/// The add-instrument discovery catalog. Forge is the shipped instrument;
+/// Manifold entries are development fixtures and labelled as such.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    Forge,
+    Manifold,
+}
+
+pub const CATEGORIES: [Category; 2] = [Category::Forge, Category::Manifold];
+
+impl Category {
+    pub fn name(self) -> &'static str {
+        match self {
+            Category::Forge => "Forge",
+            Category::Manifold => "Manifold",
+        }
+    }
+    /// Instruments discoverable under this category: (type id, display name,
+    /// development-fixture flag).
+    pub fn instruments(self) -> Vec<(&'static str, &'static str, bool)> {
+        match self {
+            Category::Forge => vec![("rizzdaw/forge", "Forge", false)],
+            Category::Manifold => vec![(
+                descriptor::TYPE_ID,
+                "Plucked String",
+                true,
+            )],
+        }
+    }
+}
+
+/// Add-flow transient.
+#[derive(Clone, Debug, Default)]
+pub struct AddFlow {
+    pub open: bool,
+    pub category: usize,
+    pub instrument: usize,
+}
+
+/// Module root state. Host-owned instance records plus at most one editor
+/// session, the add-instrument flow and the development preset list.
+#[derive(Clone, Debug)]
+pub struct State {
+    pub instances: Vec<Instance>,
+    pub editor: Option<Editor>,
+    pub add_flow: AddFlow,
+    pub presets: Vec<Preset>,
+    /// Last refusal, surfaced in the panel instead of dropped.
+    pub notice: Option<String>,
+}
+
+impl State {
+    /// Development fixture: one Plucked String instance at contract defaults
+    /// plus a small preset list derived from the same descriptor — no
+    /// fabricated sound claims anywhere.
+    pub fn fixture() -> Self {
+        let base = descriptor::parse_core_state(descriptor::CORE_FIXTURE).unwrap();
+        let with = |key: &str, value: f32| {
+            let mut values = base;
+            values[descriptor::position(key).unwrap()] = value;
+            values
+        };
+        Self {
+            instances: vec![Instance::fixture(InstanceId(1), "Plucked String 1")],
+            editor: None,
+            add_flow: AddFlow::default(),
+            presets: vec![
+                Preset {
+                    name: "Factory default".to_owned(),
+                    values: base,
+                    favorite: true,
+                },
+                Preset {
+                    name: "Long ring".to_owned(),
+                    values: with("decay", 12.0),
+                    favorite: false,
+                },
+                Preset {
+                    name: "Dull snap".to_owned(),
+                    values: {
+                        let mut v = with("brightness", 0.18);
+                        v[descriptor::position("decay").unwrap()] = 0.4;
+                        v
+                    },
+                    favorite: false,
+                },
+                Preset {
+                    name: "Bowed edge".to_owned(),
+                    values: with("bowPressure", 0.65),
+                    favorite: false,
+                },
+            ],
+            notice: None,
+        }
+    }
+
+    pub fn instance(&self, id: InstanceId) -> Option<&Instance> {
+        self.instances.iter().find(|i| i.id == id)
+    }
+    fn instance_mut(&mut self, id: InstanceId) -> Option<&mut Instance> {
+        self.instances.iter_mut().find(|i| i.id == id)
+    }
+}
+
+fn param_at(index: usize) -> Option<&'static Param> {
+    PARAMS.get(index)
+}
+
+/// The single writer of editor truth. Returns emitted intents on success or
+/// one exact refusal. Intents are only emitted for committed truth (Apply,
+/// preset loads after protection, add confirmations); draft gestures never
+/// emit because nothing audible or persistent has happened yet.
+pub fn reduce(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusal> {
+    state.notice = None;
+    match reduce_inner(state, action) {
+        Ok(intents) => Ok(intents),
+        Err(refusal) => {
+            state.notice = Some(refusal.describe());
+            Err(refusal)
+        }
+    }
+}
+
+fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusal> {
+    use Action::*;
+    match action {
+        OpenAddFlow => {
+            state.add_flow.open = true;
+            state.add_flow.category = 0;
+            state.add_flow.instrument = 0;
+            Ok(vec![])
+        }
+        CloseAddFlow => {
+            state.add_flow.open = false;
+            Ok(vec![])
+        }
+        SelectCategory(index) => {
+            if index < CATEGORIES.len() {
+                state.add_flow.category = index;
+                state.add_flow.instrument = 0;
+            }
+            Ok(vec![])
+        }
+        SelectInstrument(index) => {
+            let count = CATEGORIES[state.add_flow.category].instruments().len();
+            if index < count {
+                state.add_flow.instrument = index;
+            }
+            Ok(vec![])
+        }
+        ConfirmAdd => {
+            if !state.add_flow.open {
+                return Ok(vec![]);
+            }
+            let (type_id, _, _) =
+                CATEGORIES[state.add_flow.category].instruments()[state.add_flow.instrument];
+            state.add_flow.open = false;
+            Ok(vec![Intent::AddInstrument { type_id }])
+        }
+
+        OpenEditor(id) => {
+            let instance = state.instances.iter().find(|i| i.id == id).ok_or(Refusal::NoEditor)?;
+            state.editor = Some(Editor::open(instance));
+            Ok(vec![])
+        }
+        CloseEditor => {
+            state.editor = None;
+            Ok(vec![])
+        }
+
+        Step { param, delta, fine } => {
+            mutate_draft(state, |_editor, draft| {
+                let p = param_at(param).ok_or(Refusal::NoEditor)?;
+                let step = if fine { p.step / 10.0 } else { p.step };
+                draft[param] = p.clamp(draft[param] + step * delta);
+                Ok(())
+            })?;
+            Ok(vec![])
+        }
+        SetExact { param, value } => {
+            mutate_draft(state, |_editor, draft| {
+                let p = param_at(param).ok_or(Refusal::NoEditor)?;
+                if !p.in_range(value) {
+                    return Err(Refusal::OutOfRange {
+                        key: p.key,
+                        value,
+                        min: p.min,
+                        max: p.max,
+                    });
+                }
+                draft[param] = value;
+                Ok(())
+            })?;
+            Ok(vec![])
+        }
+        ResetParam(param) => {
+            mutate_draft(state, |_editor, draft| {
+                let p = param_at(param).ok_or(Refusal::NoEditor)?;
+                draft[param] = p.default;
+                Ok(())
+            })?;
+            Ok(vec![])
+        }
+        MoveCursor(delta) => {
+            let editor = state.editor.as_mut().ok_or(Refusal::NoEditor)?;
+            let len = PARAMS.len() as isize;
+            editor.cursor = (editor.cursor as isize + delta).rem_euclid(len) as usize;
+            Ok(vec![])
+        }
+
+        BeginEntry { param, seed } => {
+            let editor = state.editor.as_mut().ok_or(Refusal::NoEditor)?;
+            if param < PARAMS.len() {
+                editor.cursor = param;
+                let mut edit = TextEdit::default();
+                edit.replace_text(&seed);
+                editor.entry = Some(Entry { edit, error: None });
+            }
+            Ok(vec![])
+        }
+        CancelEntry => {
+            if let Some(editor) = state.editor.as_mut() {
+                editor.entry = None;
+            }
+            Ok(vec![])
+        }
+        CommitEntry => {
+            let State {
+                editor, instances, ..
+            } = state;
+            let editor = editor.as_mut().ok_or(Refusal::NoEditor)?;
+            if editor.stale {
+                return Err(Refusal::StaleDraft);
+            }
+            let instance = instances
+                .iter()
+                .find(|i| i.id == editor.instance)
+                .ok_or(Refusal::NoEditor)?;
+            if !instance.health.ready() {
+                return Err(Refusal::Inert);
+            }
+            let (index, text) = match editor.entry.as_ref() {
+                Some(entry) => (editor.cursor, entry.edit.text.clone()),
+                None => return Ok(vec![]),
+            };
+            let p = param_at(index).ok_or(Refusal::NoEditor)?;
+            match descriptor::parse_entry(p, &text) {
+                Ok(value) if p.in_range(value) => {
+                    editor.draft[index] = value;
+                    editor.entry = None;
+                    Ok(vec![])
+                }
+                Ok(value) => {
+                    let refusal = Refusal::OutOfRange {
+                        key: p.key,
+                        value,
+                        min: p.min,
+                        max: p.max,
+                    };
+                    if let Some(entry) = editor.entry.as_mut() {
+                        entry.error = Some(refusal.describe());
+                    }
+                    Err(refusal)
+                }
+                Err(_) => {
+                    let refusal = Refusal::BadEntry { param: p.key };
+                    if let Some(entry) = editor.entry.as_mut() {
+                        entry.error = Some(refusal.describe());
+                    }
+                    Err(refusal)
+                }
+            }
+        }
+
+        Apply => {
+            let State {
+                editor, instances, ..
+            } = state;
+            let editor = editor.as_mut().ok_or(Refusal::NoEditor)?;
+            if editor.stale {
+                return Err(Refusal::StaleDraft);
+            }
+            let draft = editor.draft;
+            let instance = instances
+                .iter_mut()
+                .find(|i| i.id == editor.instance)
+                .ok_or(Refusal::NoEditor)?;
+            if !instance.health.ready() {
+                return Err(Refusal::Inert);
+            }
+            let instance_id = instance.id;
+            let previous = instance.applied;
+            let changed: Vec<Intent> = PARAMS
+                .iter()
+                .enumerate()
+                .filter(|(slot, _)| draft[*slot] != previous[*slot])
+                .map(|(slot, p)| Intent::SetParam {
+                    instance: instance_id,
+                    key: p.key,
+                    value: draft[slot],
+                })
+                .collect();
+            instance.applied = draft;
+            instance.revision += 1;
+            editor.undo.push(previous);
+            editor.redo.clear();
+            editor.baseline_revision = instance.revision;
+            Ok(changed)
+        }
+        Cancel => {
+            // Nothing was ever written, so cancelling is dropping the draft.
+            // The session stays open against current host state.
+            let State {
+                editor, instances, ..
+            } = state;
+            let editor = editor.as_mut().ok_or(Refusal::NoEditor)?;
+            let instance = instances
+                .iter()
+                .find(|i| i.id == editor.instance)
+                .ok_or(Refusal::NoEditor)?;
+            editor.draft = instance.applied;
+            editor.baseline_revision = instance.revision;
+            editor.stale = false;
+            editor.entry = None;
+            editor.pending_switch = None;
+            Ok(vec![])
+        }
+        Undo => {
+            let State {
+                editor, instances, ..
+            } = state;
+            let editor = editor.as_mut().ok_or(Refusal::NoEditor)?;
+            if editor.stale {
+                return Err(Refusal::StaleDraft);
+            }
+            let previous = editor.undo.pop().ok_or(Refusal::EmptyHistory)?;
+            let instance_id = editor.instance;
+            let instance = instances
+                .iter_mut()
+                .find(|i| i.id == instance_id)
+                .ok_or(Refusal::NoEditor)?;
+            let current = instance.applied;
+            let changed: Vec<Intent> = PARAMS
+                .iter()
+                .enumerate()
+                .filter(|(slot, _)| previous[*slot] != current[*slot])
+                .map(|(slot, p)| Intent::SetParam {
+                    instance: instance_id,
+                    key: p.key,
+                    value: previous[slot],
+                })
+                .collect();
+            instance.applied = previous;
+            instance.revision += 1;
+            editor.redo.push(current);
+            editor.draft = previous;
+            editor.baseline_revision = instance.revision;
+            Ok(changed)
+        }
+        Redo => {
+            let State {
+                editor, instances, ..
+            } = state;
+            let editor = editor.as_mut().ok_or(Refusal::NoEditor)?;
+            if editor.stale {
+                return Err(Refusal::StaleDraft);
+            }
+            let next = editor.redo.pop().ok_or(Refusal::EmptyHistory)?;
+            let instance_id = editor.instance;
+            let instance = instances
+                .iter_mut()
+                .find(|i| i.id == instance_id)
+                .ok_or(Refusal::NoEditor)?;
+            let current = instance.applied;
+            let changed: Vec<Intent> = PARAMS
+                .iter()
+                .enumerate()
+                .filter(|(slot, _)| next[*slot] != current[*slot])
+                .map(|(slot, p)| Intent::SetParam {
+                    instance: instance_id,
+                    key: p.key,
+                    value: next[slot],
+                })
+                .collect();
+            instance.applied = next;
+            instance.revision += 1;
+            editor.undo.push(current);
+            editor.draft = next;
+            editor.baseline_revision = instance.revision;
+            Ok(changed)
+        }
+        ReloadStale => {
+            let State {
+                editor, instances, ..
+            } = state;
+            let editor = editor.as_mut().ok_or(Refusal::NoEditor)?;
+            let instance = instances
+                .iter()
+                .find(|i| i.id == editor.instance)
+                .ok_or(Refusal::NoEditor)?;
+            editor.draft = instance.applied;
+            editor.baseline_revision = instance.revision;
+            editor.stale = false;
+            Ok(vec![])
+        }
+
+        SelectPreset(index) => {
+            if index >= state.presets.len() {
+                return Ok(vec![]);
+            }
+            let values = state.presets[index].values;
+            let State {
+                editor, instances, ..
+            } = state;
+            let editor = editor.as_mut().ok_or(Refusal::NoEditor)?;
+            if editor.stale {
+                return Err(Refusal::StaleDraft);
+            }
+            let instance = instances
+                .iter()
+                .find(|i| i.id == editor.instance)
+                .ok_or(Refusal::NoEditor)?;
+            if !instance.health.ready() {
+                return Err(Refusal::Inert);
+            }
+            if editor.dirty(instance) {
+                // Dirty-switch protection: arm, never silently discard.
+                editor.pending_switch = Some(index);
+                return Ok(vec![]);
+            }
+            editor.draft = values;
+            Ok(vec![])
+        }
+        ToggleFavorite(index) => {
+            if let Some(preset) = state.presets.get_mut(index) {
+                preset.favorite = !preset.favorite;
+            }
+            Ok(vec![])
+        }
+        ConfirmSwitch => {
+            let editor = state.editor.as_mut().ok_or(Refusal::NoEditor)?;
+            let index = editor.pending_switch.take().ok_or(Refusal::NoEditor)?;
+            if index < state.presets.len() {
+                editor.draft = state.presets[index].values;
+            }
+            Ok(vec![])
+        }
+        DeclineSwitch => {
+            if let Some(editor) = state.editor.as_mut() {
+                editor.pending_switch = None;
+            }
+            Ok(vec![])
+        }
+
+        HostReplaced {
+            instance,
+            revision,
+            applied,
+        } => {
+            let record = state.instance_mut(instance).ok_or(Refusal::NoEditor)?;
+            record.applied = applied;
+            record.revision = revision;
+            if let Some(editor) = state.editor.as_mut()
+                && editor.instance == instance
+                && editor.baseline_revision != revision
+            {
+                // Never overwrite the draft silently: mark it stale and let
+                // the musician decide.
+                editor.stale = true;
+            }
+            Ok(vec![])
+        }
+        SetHealth { instance, health } => {
+            let record = state.instance_mut(instance).ok_or(Refusal::NoEditor)?;
+            record.health = health;
+            Ok(vec![])
+        }
+        SupplyFeedback { instance, feedback } => {
+            if let Some(editor) = state.editor.as_mut()
+                && editor.instance == instance
+            {
+                editor.feedback = Some(feedback);
+            }
+            Ok(vec![])
+        }
+    }
+}
+
+/// Shared guard for draft mutation: no editor, a stale draft or an inert
+/// instance refuses exactly; otherwise the closure edits the working copy.
+fn mutate_draft(
+    state: &mut State,
+    edit: impl Fn(&mut Editor, &mut [f32; 7]) -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
+    let State {
+        editor, instances, ..
+    } = state;
+    let editor = editor.as_mut().ok_or(Refusal::NoEditor)?;
+    if editor.stale {
+        return Err(Refusal::StaleDraft);
+    }
+    let ready = instances
+        .iter()
+        .find(|i| i.id == editor.instance)
+        .ok_or(Refusal::NoEditor)?
+        .health
+        .ready();
+    if !ready {
+        return Err(Refusal::Inert);
+    }
+    let mut draft = editor.draft;
+    edit(editor, &mut draft)?;
+    editor.draft = draft;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open() -> State {
+        let mut s = State::fixture();
+        reduce(&mut s, Action::OpenEditor(InstanceId(1))).unwrap();
+        s
+    }
+
+    #[test]
+    fn discovery_lists_categories_and_instruments() {
+        assert_eq!(CATEGORIES.len(), 2);
+        assert_eq!(CATEGORIES[0].name(), "Forge");
+        assert_eq!(CATEGORIES[1].name(), "Manifold");
+        let forge = Category::Forge.instruments();
+        assert_eq!(forge[0].0, "rizzdaw/forge");
+        assert!(!forge[0].2, "Forge is shipped, not a fixture");
+        let manifold = Category::Manifold.instruments();
+        assert_eq!(manifold[0].0, "manifold/plucked-string");
+        assert!(manifold[0].2, "Manifold entries are development fixtures");
+    }
+
+    #[test]
+    fn add_flow_confirm_emits_typed_intent() {
+        let mut s = State::fixture();
+        reduce(&mut s, Action::OpenAddFlow).unwrap();
+        reduce(&mut s, Action::SelectCategory(1)).unwrap();
+        let intents = reduce(&mut s, Action::ConfirmAdd).unwrap();
+        assert_eq!(
+            intents,
+            vec![Intent::AddInstrument {
+                type_id: "manifold/plucked-string"
+            }]
+        );
+        assert!(!s.add_flow.open, "flow closes on confirm");
+    }
+
+    #[test]
+    fn draft_edits_emit_nothing_until_apply() {
+        let mut s = open();
+        let intents = reduce(
+            &mut s,
+            Action::SetExact {
+                param: 0,
+                value: 5.0,
+            },
+        )
+        .unwrap();
+        assert!(intents.is_empty(), "draft gesture must not emit");
+        let instance = s.instance(InstanceId(1)).unwrap();
+        assert_eq!(instance.applied[0], 2.5, "instance untouched before Apply");
+        let applied = reduce(&mut s, Action::Apply).unwrap();
+        assert_eq!(
+            applied,
+            vec![Intent::SetParam {
+                instance: InstanceId(1),
+                key: "decay",
+                value: 5.0
+            }]
+        );
+        assert_eq!(s.instance(InstanceId(1)).unwrap().applied[0], 5.0);
+    }
+
+    #[test]
+    fn apply_emits_only_changed_keys() {
+        let mut s = open();
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        reduce(&mut s, Action::SetExact { param: 6, value: 1.2 }).unwrap();
+        let intents = reduce(&mut s, Action::Apply).unwrap();
+        assert_eq!(intents.len(), 2);
+        assert!(intents.iter().any(|i| matches!(i, Intent::SetParam { key: "decay", value: 5.0, .. })));
+        assert!(intents.iter().any(|i| matches!(i, Intent::SetParam { key: "level", value: 1.2, .. })));
+    }
+
+    #[test]
+    fn cancel_restores_draft_without_touching_instance() {
+        let mut s = open();
+        reduce(&mut s, Action::SetExact { param: 1, value: 0.1 }).unwrap();
+        reduce(&mut s, Action::Cancel).unwrap();
+        let editor = s.editor.as_ref().unwrap();
+        assert_eq!(editor.draft[1], 0.72, "draft reset to applied");
+        assert_eq!(s.instance(InstanceId(1)).unwrap().applied[1], 0.72);
+    }
+
+    #[test]
+    fn undo_redo_walk_committed_states() {
+        let mut s = open();
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        reduce(&mut s, Action::Apply).unwrap();
+        reduce(&mut s, Action::SetExact { param: 0, value: 8.0 }).unwrap();
+        reduce(&mut s, Action::Apply).unwrap();
+        let undone = reduce(&mut s, Action::Undo).unwrap();
+        assert!(undone.iter().any(|i| matches!(i, Intent::SetParam { key: "decay", value: 5.0, .. })));
+        assert_eq!(s.instance(InstanceId(1)).unwrap().applied[0], 5.0);
+        let redone = reduce(&mut s, Action::Redo).unwrap();
+        assert!(redone.iter().any(|i| matches!(i, Intent::SetParam { key: "decay", value: 8.0, .. })));
+        assert_eq!(s.instance(InstanceId(1)).unwrap().applied[0], 8.0);
+    }
+
+    #[test]
+    fn out_of_range_exact_entry_refuses_exactly() {
+        let mut s = open();
+        let refusal = reduce(&mut s, Action::SetExact {
+            param: 0,
+            value: 25.0,
+        })
+        .unwrap_err();
+        assert_eq!(
+            refusal,
+            Refusal::OutOfRange {
+                key: "decay",
+                value: 25.0,
+                min: 0.05,
+                max: 20.0
+            }
+        );
+        assert!(s.notice.is_some(), "refusal surfaces in the panel");
+    }
+
+    #[test]
+    fn host_replacement_marks_draft_stale_and_refuses_edits() {
+        let mut s = open();
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        let mut replaced = s.instance(InstanceId(1)).unwrap().applied;
+        replaced[0] = 1.0;
+        reduce(&mut s, Action::HostReplaced {
+            instance: InstanceId(1),
+            revision: 7,
+            applied: replaced,
+        })
+        .unwrap();
+        assert!(s.editor.as_ref().unwrap().stale);
+        assert_eq!(
+            reduce(&mut s, Action::SetExact { param: 0, value: 3.0 }).unwrap_err(),
+            Refusal::StaleDraft
+        );
+        assert_eq!(
+            reduce(&mut s, Action::Apply).unwrap_err(),
+            Refusal::StaleDraft,
+            "stale draft never overwrites newer host state"
+        );
+        // Explicit reload recovers against current host truth.
+        reduce(&mut s, Action::ReloadStale).unwrap();
+        assert!(!s.editor.as_ref().unwrap().stale);
+        assert_eq!(s.editor.as_ref().unwrap().draft[0], 1.0);
+        reduce(&mut s, Action::SetExact { param: 0, value: 3.0 }).unwrap();
+    }
+
+    #[test]
+    fn dirty_preset_switch_requires_confirmation() {
+        let mut s = open();
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        // Clean selection loads directly.
+        reduce(&mut s, Action::Cancel).unwrap();
+        reduce(&mut s, Action::SelectPreset(1)).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().draft[0], 12.0);
+        // Dirty selection arms instead of discarding.
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        reduce(&mut s, Action::SelectPreset(0)).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().pending_switch, Some(0));
+        assert_eq!(s.editor.as_ref().unwrap().draft[0], 5.0, "not discarded yet");
+        reduce(&mut s, Action::DeclineSwitch).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().draft[0], 5.0);
+        reduce(&mut s, Action::SelectPreset(0)).unwrap();
+        reduce(&mut s, Action::ConfirmSwitch).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().draft, s.presets[0].values);
+    }
+
+    #[test]
+    fn inert_instances_refuse_everything_but_stay_open() {
+        let mut s = open();
+        reduce(&mut s, Action::SetHealth {
+            instance: InstanceId(1),
+            health: Health::Missing,
+        })
+        .unwrap();
+        assert_eq!(
+            reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap_err(),
+            Refusal::Inert
+        );
+        assert_eq!(reduce(&mut s, Action::Apply).unwrap_err(), Refusal::Inert);
+        // Original bytes preserved untouched.
+        let instance = s.instance(InstanceId(1)).unwrap();
+        assert_eq!(
+            instance.original_bytes.as_deref(),
+            Some(descriptor::CORE_FIXTURE.as_bytes())
+        );
+    }
+
+    #[test]
+    fn feedback_only_when_supplied() {
+        let mut s = open();
+        assert!(s.editor.as_ref().unwrap().feedback.is_none());
+        reduce(&mut s, Action::SupplyFeedback {
+            instance: InstanceId(1),
+            feedback: Feedback {
+                level_dbfs: Some(-12.0),
+                voices: Some(3),
+                stamp: 1,
+            },
+        })
+        .unwrap();
+        let feedback = s.editor.as_ref().unwrap().feedback.unwrap();
+        assert_eq!(feedback.level_dbfs, Some(-12.0));
+        assert_eq!(feedback.voices, Some(3));
+    }
+
+    #[test]
+    fn entry_commit_round_trip() {
+        let mut s = open();
+        reduce(&mut s, Action::BeginEntry {
+            param: 0,
+            seed: String::new(),
+        })
+        .unwrap();
+        { let e = s.editor.as_mut().unwrap().entry.as_mut().unwrap(); e.edit.replace_text("4.25"); e.error=None; }
+        reduce(&mut s, Action::CommitEntry).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().draft[0], 4.25);
+        assert!(s.editor.as_ref().unwrap().entry.is_none());
+        // Bad entry keeps the field open with an exact error.
+        reduce(&mut s, Action::BeginEntry {
+            param: 0,
+            seed: String::new(),
+        })
+        .unwrap();
+        { let e = s.editor.as_mut().unwrap().entry.as_mut().unwrap(); e.edit.replace_text("lots"); e.error=None; }
+        reduce(&mut s, Action::CommitEntry).unwrap_err();
+        let entry = s.editor.as_ref().unwrap().entry.as_ref().unwrap();
+        assert!(entry.error.is_some());
+    }
+
+    #[test]
+    fn writeback_round_trips_through_core_state() {
+        let mut s = open();
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        reduce(&mut s, Action::Apply).unwrap();
+        let applied = s.instance(InstanceId(1)).unwrap().applied;
+        let json = descriptor::write_core_state(&applied);
+        let reparsed = descriptor::parse_core_state(&json).unwrap();
+        assert_eq!(applied, reparsed);
+    }
+}
