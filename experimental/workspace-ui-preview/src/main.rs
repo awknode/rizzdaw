@@ -21,6 +21,7 @@ use rune::tok::space::{S2, S6};
 use rune::{Cx, El, col, text};
 use workspace_ui::cloud::{CloudHost, CloudIntent, CloudModel, CloudSize, CloudUi, GrainVoice};
 use workspace_ui::precision::{PrecisionControl, PrecisionHost, PrecisionIntent, PrecisionUi};
+use workspace_ui::eq::{EqBand, EqHost, EqIntent, EqModel, EqUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -29,6 +30,8 @@ pub struct Preview {
     clouds: Vec<CloudModel>,
     precision_ui: PrecisionUi,
     precision: Vec<PrecisionControl>,
+    eq_ui: EqUi,
+    eqs: Vec<EqModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -182,12 +185,57 @@ impl Default for Preview {
                 revision: 1,
             },
         ];
+        // EQ fixture: externally supplied response curve — generated
+        // bell-ish shape in (hz, db) bins exactly as a host DSP thread
+        // would prepare it; the module never evaluates it.
+        let response: Vec<(f32, f32)> = (0..96)
+            .map(|i| {
+                let f = 20.0_f32 * (9600.0_f32 / 20.0).powf(i as f32 / 95.0);
+                let center = 1000.0_f32;
+                let width_oct = 1.2_f32;
+                let dist = (f / center).log2().abs();
+                let db = if dist < width_oct { 6.0 * (1.0 - dist / width_oct) } else { 0.0 };
+                (f, db)
+            })
+            .collect();
+        let eqs = vec![EqModel {
+            key: "eq".to_owned(),
+            bands: vec![
+                EqBand {
+                    key: "eq:low".to_owned(),
+                    label: "Low".to_owned(),
+                    freq_hz: 200.0,
+                    gain_db: 0.0,
+                    q: 0.9,
+                    min_gain_db: -12.0,
+                    max_gain_db: 12.0,
+                    min_q: 0.3,
+                    max_q: 8.0,
+                },
+                EqBand {
+                    key: "eq:mid".to_owned(),
+                    label: "Mid".to_owned(),
+                    freq_hz: 1000.0,
+                    gain_db: 6.0,
+                    q: 1.1,
+                    min_gain_db: -12.0,
+                    max_gain_db: 12.0,
+                    min_q: 0.3,
+                    max_q: 8.0,
+                },
+            ],
+            response,
+            sample_rate: 48000.0,
+            revision: 1,
+        }];
         Self {
             chrome,
             cloud_ui: CloudUi::default(),
             clouds,
             precision_ui: PrecisionUi::default(),
             precision,
+            eq_ui: EqUi::default(),
+            eqs,
             log: Vec::new(),
             direction: Direction::Instrument,
         }
@@ -260,6 +308,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
         CloudSize::Standard,
     ));
     root = root.child(workspace_ui::precision::view_all::<Preview>(s, _cx, t, &s.precision));
+    root = root.child(workspace_ui::eq::view::<Preview>(s, _cx, t, &s.eqs[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -331,6 +380,43 @@ impl PrecisionHost for Preview {
                 m.value = value;
                 m.revision += 1;
             }
+        }
+    }
+}
+
+impl EqHost for Preview {
+    fn eq_ui(&self) -> &EqUi {
+        &self.eq_ui
+    }
+    fn eq_ui_mut(&mut self) -> &mut EqUi {
+        &mut self.eq_ui
+    }
+    fn eq_model(&self, key: &str) -> Option<&EqModel> {
+        self.eqs.iter().find(|m| m.key == key)
+    }
+    fn emit_eq(&mut self, intent: EqIntent) {
+        self.log.push(format!("{intent:?}"));
+        // Host role: apply absolute writes and bump the revision.
+        match intent {
+            EqIntent::SetFreq { band, hz, .. } => {
+                if let Some(b) = self.eqs[0].bands.iter_mut().find(|b| b.key == band) {
+                    b.freq_hz = hz;
+                    self.eqs[0].revision += 1;
+                }
+            }
+            EqIntent::SetGain { band, db, .. } => {
+                if let Some(b) = self.eqs[0].bands.iter_mut().find(|b| b.key == band) {
+                    b.gain_db = db;
+                    self.eqs[0].revision += 1;
+                }
+            }
+            EqIntent::SetQ { band, q, .. } => {
+                if let Some(b) = self.eqs[0].bands.iter_mut().find(|b| b.key == band) {
+                    b.q = q;
+                    self.eqs[0].revision += 1;
+                }
+            }
+            _ => {}
         }
     }
 }
