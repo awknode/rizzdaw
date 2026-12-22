@@ -446,9 +446,11 @@ pub(super) fn view(s: &Studio, strip: &RoutingStrip, index: usize, width: f32, t
             );
         }
         if reason.is_none() {
-            face = face
-                .hover_fill(t.accent.alpha(0.22))
-                .on_press(move |s: &mut Studio, tx| choose(s, address, generation, target, tx));
+            face = face.hover_fill(t.accent.alpha(0.22)).on_press(
+                move |s: &mut Studio, tx: &mut Tx| {
+                    choose(s, address, generation, target, tx);
+                },
+            );
         }
         rows = rows.child(face.absolute(0., row as f32 * ROW));
     }
