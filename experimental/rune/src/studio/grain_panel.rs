@@ -1,5 +1,4 @@
-//! UIW07b: inspect one F19 capture. This editor owns a disposable preview;
-//! neither a transport tick nor a project edit supplies new grain positions.
+//! Disposable UIW07b previews. Only the embedded F19 reference supplies voices.
 use crate::Studio;
 use crate::design::{CAPTION, LABEL, NUMBER, SECTION, Tokens};
 use crate::workspace_ui::cloud::{
@@ -12,12 +11,17 @@ use serde::Deserialize;
 const FIXTURE: &str = include_str!("../../fixtures/uiw07-granular-cloud.json");
 #[path = "grain_hints.rs"]
 mod hints;
+#[path = "grain_panel/project.rs"]
+mod project;
+pub(crate) use project::request as request_clip;
 const KEY: &str = "f19";
 
 #[derive(Default)]
 pub(crate) struct State {
     ui: CloudUi,
     capture: Option<Capture>,
+    loader: project::Loader,
+    revision: u64,
 }
 
 struct Capture {
@@ -25,8 +29,28 @@ struct Capture {
     original: CloudModel,
     preview: CloudModel,
     sample_rate: u32,
-    occurrence: u64,
-    frame_index: u64,
+    origin: Origin,
+}
+
+enum Origin {
+    Reference {
+        occurrence: u64,
+        frame_index: u64,
+    },
+    Clip {
+        selection: project::Selection,
+        name: String,
+        first: u64,
+    },
+}
+
+impl Capture {
+    fn current(&self, s: &Studio) -> bool {
+        match &self.origin {
+            Origin::Reference { .. } => true,
+            Origin::Clip { selection, .. } => selection.current(s),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -157,27 +181,63 @@ fn capture(json: &str) -> Option<Capture> {
         preview: original.clone(),
         original,
         sample_rate: data.sample_rate,
-        occurrence: scenario.voice_occurrence,
-        frame_index: scenario.frame_index,
+        origin: Origin::Reference {
+            occurrence: scenario.voice_occurrence,
+            frame_index: scenario.frame_index,
+        },
     })
 }
 
 /// Called by the Studio activation path, never by the view or audio thread.
 pub(crate) fn load(s: &mut Studio) {
-    if s.grain_panel.capture.is_none() {
-        s.grain_panel.capture = capture(FIXTURE);
-    } else {
-        reset(s);
+    interrupt(s);
+    let state = &mut s.grain_panel;
+    state.capture = capture(FIXTURE);
+    if let Some(c) = &mut state.capture {
+        c.preview.data_revision = state.revision;
     }
 }
 
-fn reset(s: &mut Studio) {
-    s.grain_panel.ui.drag = None;
-    if let Some(c) = &mut s.grain_panel.capture {
-        let revision = c.preview.data_revision + 1;
-        c.preview.clone_from(&c.original);
-        c.preview.data_revision = revision;
+/// Call on hide/focus loss. An in-flight read may finish; its result cannot land.
+pub(crate) fn interrupt(s: &mut Studio) {
+    let state = &mut s.grain_panel;
+    state.ui.drag = None;
+    state.revision = state.revision.wrapping_add(1);
+    state.loader.cancel();
+    if let Some(c) = &mut state.capture {
+        c.preview.data_revision = state.revision;
     }
+}
+
+/// Only the visible workspace poll may admit or publish a clip job.
+pub(crate) fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
+    let changed = project::poll(s);
+    if s.grain_panel.loader.waiting() {
+        tx.wake_after(std::time::Duration::from_millis(16));
+    }
+    if changed {
+        tx.invalidate_memos_by_prefix("grain-panel");
+        tx.instant();
+    }
+    changed
+}
+
+fn reset(s: &mut Studio) {
+    interrupt(s);
+    if let Some(c) = &mut s.grain_panel.capture {
+        c.preview.clone_from(&c.original);
+        c.preview.data_revision = s.grain_panel.revision;
+    }
+}
+
+fn crop(start: f32, end: f32, frames: u64) -> Option<(f32, f32)> {
+    let n = frames as f64;
+    let a = (f64::from(start) * n).round();
+    let b = (f64::from(end) * n).round();
+    if !(0.0..=n).contains(&a) || !(a + 2.0..=n).contains(&b) {
+        return None;
+    }
+    Some(((a / n) as f32, (b / n) as f32))
 }
 
 impl CloudHost for Studio {
@@ -190,11 +250,19 @@ impl CloudHost for Studio {
     }
 
     fn cloud_model(&self, key: &str) -> Option<&CloudModel> {
-        let m = &self.grain_panel.capture.as_ref()?.preview;
-        (m.key == key).then_some(m)
+        let c = self.grain_panel.capture.as_ref()?;
+        (c.preview.key == key && c.current(self)).then_some(&c.preview)
     }
 
     fn emit_cloud(&mut self, intent: CloudIntent) {
+        if !self
+            .grain_panel
+            .capture
+            .as_ref()
+            .is_some_and(|c| c.current(self))
+        {
+            return;
+        }
         let Some(c) = &mut self.grain_panel.capture else {
             return;
         };
@@ -213,20 +281,17 @@ impl CloudHost for Studio {
             } if cloud == m.key => {
                 // Keep the editor usable when the handles meet. Quantize to
                 // actual frame edges and reject an empty or one-frame region.
-                let n = m.frame_count as f32;
-                let a = (start * n).round();
-                let b = (end * n).round();
-                if !(0.0..=n).contains(&a) || !(a + 2.0..=n).contains(&b) {
+                let Some(edges) = crop(start, end, m.frame_count) else {
                     return;
-                }
-                m.crop_start = a / n;
-                m.crop_end = b / n;
+                };
+                (m.crop_start, m.crop_end) = edges;
             }
             _ => return,
         }
         self.grain_panel.ui.drag = None;
         m.voices.clear();
-        m.data_revision += 1;
+        self.grain_panel.revision = self.grain_panel.revision.wrapping_add(1);
+        m.data_revision = self.grain_panel.revision;
     }
 }
 
@@ -250,6 +315,9 @@ fn button(
         .center()
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
             action(s);
+            if s.grain_panel.loader.waiting() {
+                tx.wake_after(std::time::Duration::from_millis(16));
+            }
             tx.instant();
         })
         .child(text(face.to_owned()).font(LABEL).color(t.text))
@@ -304,6 +372,7 @@ fn controls(m: &CloudModel, t: Tokens, width: f32, hints: Option<&hints::Hints>)
             line = line.help(hints.help[i].clone());
         }
         for (sign, face, delta) in [("less", "−", -0.01), ("more", "+", 0.01)] {
+            let cloud_key = m.key.clone();
             line = line.child(button(
                 t,
                 &format!("grain-{key}-{sign}"),
@@ -314,7 +383,7 @@ fn controls(m: &CloudModel, t: Tokens, width: f32, hints: Option<&hints::Hints>)
                     cloud::dispatch_cloud(
                         s,
                         CloudAction::Nudge {
-                            cloud: KEY.into(),
+                            cloud: cloud_key.clone(),
                             target,
                             delta,
                             revision,
@@ -328,12 +397,43 @@ fn controls(m: &CloudModel, t: Tokens, width: f32, hints: Option<&hints::Hints>)
     rows
 }
 
+fn sources(t: Tokens) -> El {
+    row()
+        .gap(6.)
+        .child(button(
+            t,
+            "grain-selected-clip",
+            "Selected clip",
+            "Verify and preview the selected audio clip",
+            124.,
+            request_clip,
+        ))
+        .child(button(
+            t,
+            "grain-reference",
+            "F19 reference",
+            "Show the generated F19 reference capture",
+            124.,
+            load,
+        ))
+}
+
 pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
     let t = s.direction().tokens();
-    let Some(c) = &s.grain_panel.capture else {
-        return text("F19 captured voice unavailable")
-            .font(LABEL)
-            .color(t.secondary);
+    let Some(c) = s.grain_panel.capture.as_ref().filter(|c| c.current(s)) else {
+        return col()
+            .key("grain-panel")
+            .size(w, h)
+            .fill(t.panel)
+            .padding(12.)
+            .gap(12.)
+            .child(sources(t))
+            .child(
+                text(s.grain_panel.loader.status())
+                    .key("grain-source-status")
+                    .font(LABEL)
+                    .color(t.secondary),
+            );
     };
     // The snapshot describes only the original parameters. Hide it even
     // during an uncommitted drag; Escape restores it without recomputing it.
@@ -342,20 +442,23 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         .cloud_ui()
         .drag
         .as_ref()
-        .filter(|d| d.cloud == KEY && d.revision == c.preview.data_revision)
+        .filter(|d| d.cloud == c.preview.key && d.revision == c.preview.data_revision)
     {
         transient = c.preview.clone();
         transient.voices.clear();
         match d.target {
             CloudTarget::Position => transient.position = d.current,
             CloudTarget::Spray => transient.spray = d.current,
-            CloudTarget::CropStart if d.current < transient.crop_end => {
-                transient.crop_start = d.current
+            CloudTarget::CropStart | CloudTarget::CropEnd => {
+                let (a, b) = if d.target == CloudTarget::CropStart {
+                    (d.current, transient.crop_end)
+                } else {
+                    (transient.crop_start, d.current)
+                };
+                if let Some(edges) = crop(a, b, transient.frame_count) {
+                    (transient.crop_start, transient.crop_end) = edges;
+                }
             }
-            CloudTarget::CropEnd if d.current > transient.crop_start => {
-                transient.crop_end = d.current
-            }
-            _ => {}
         }
         &transient
     } else {
@@ -385,38 +488,41 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
     let controls_x = if side { left + wave_w + 16. } else { left };
     let controls_y = if side { 74. } else { 74. + wave_row + 10. };
     let height = (controls_y + 170.).max(74. + wave_row + 10.);
-    let subtitle = format!(
-        "Generated source · {} Hz · {} frames",
-        c.sample_rate, m.frame_count
-    );
-    let status = if m.voices.is_empty() {
-        "Dots hidden"
-    } else {
-        "Snapshot"
+    let (subtitle, count, detail) = match &c.origin {
+        Origin::Reference {
+            occurrence,
+            frame_index,
+        } => {
+            let status = if m.voices.is_empty() {
+                "Dots hidden"
+            } else {
+                "Snapshot"
+            };
+            (
+                format!(
+                    "F19 reference · Generated source · {} Hz · {} frames",
+                    c.sample_rate, m.frame_count
+                ),
+                format!("{} grains captured · {status}", c.original.voices.len()),
+                format!("Voice {occurrence} · render frame {frame_index}"),
+            )
+        }
+        Origin::Clip { name, first, .. } => (
+            format!(
+                "Selected clip · {} Hz · {} native frames · {name}",
+                c.sample_rate, m.frame_count
+            ),
+            "Pre-gain waveform · No grain data".into(),
+            format!("Source {first}..{}", *first + m.frame_count),
+        ),
     };
-    let count = format!("{} grains captured · {status}", c.original.voices.len());
     let mut panel = el()
         .key("grain-panel")
         .size(width, height)
         .min_h(height)
         .min_w(width)
         .fill(t.panel)
-        .child(
-            text(
-                c.hints
-                    .as_ref()
-                    .map_or("Grain preview", |hints| hints.title.as_str()),
-            )
-            .font(SECTION)
-            .color(t.text)
-            .absolute(left, 8.),
-        )
-        .child(
-            text("Preview only")
-                .font(LABEL)
-                .color(t.accent)
-                .absolute(left + body_w - 88., 10.),
-        )
+        .child(sources(t).absolute(left, 0.))
         .child(
             text(subtitle)
                 .font(CAPTION)
@@ -444,7 +550,7 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 t,
                 "grain-reset",
                 "Reset",
-                "Reset preview to the F19 capture",
+                "Reset this source preview",
                 70.,
                 reset,
             )
@@ -456,15 +562,32 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 .color(t.secondary)
                 .absolute(controls_x, controls_y + 142.),
         );
+    if body_w >= 360. {
+        panel = panel.child(
+            text("Preview only")
+                .font(LABEL)
+                .color(t.accent)
+                .absolute(left + body_w - 88., 7.),
+        );
+    }
     if body_w >= 480. {
         panel = panel.child(
-            text(format!(
-                "Voice {} · render frame {}",
-                c.occurrence, c.frame_index
-            ))
-            .font(CAPTION)
-            .color(t.secondary)
-            .absolute(left + body_w - 188., 50.),
+            text(
+                c.hints
+                    .as_ref()
+                    .map_or("Grain preview", |hints| hints.title.as_str()),
+            )
+            .font(SECTION)
+            .color(t.text)
+            .w(body_w - 364.)
+            .truncate()
+            .absolute(left + 266., 4.),
+        );
+        panel = panel.child(
+            text(detail)
+                .font(CAPTION)
+                .color(t.secondary)
+                .absolute(left + body_w - 188., 50.),
         );
     }
     if width > w {
@@ -493,7 +616,13 @@ mod tests {
     #[test]
     fn generated_stereo_peaks_and_grains_keep_full_buffer_coordinates() {
         let c = capture(FIXTURE).unwrap();
-        assert_eq!((c.occurrence, c.frame_index), (7, 4095));
+        assert!(matches!(
+            c.origin,
+            Origin::Reference {
+                occurrence: 7,
+                frame_index: 4095
+            }
+        ));
         let m = c.original;
         assert_eq!(m.peaks.len(), 96);
         assert_eq!(m.peaks[0], (-0.34502053, 0.27355477));
