@@ -15,6 +15,14 @@ fn note_on(occurrence_id: u64, pitch_midi: f32, velocity: f32) -> InstrumentEven
     }
 }
 
+fn bow_note_on(occurrence_id: u64, pitch_midi: f32, velocity: f32) -> InstrumentEvent {
+    InstrumentEvent::BowNoteOn {
+        occurrence_id,
+        pitch_midi,
+        velocity,
+    }
+}
+
 fn note_off(occurrence_id: u64) -> InstrumentEvent {
     InstrumentEvent::NoteOff { occurrence_id }
 }
@@ -182,6 +190,152 @@ fn velocity_scales_attack_energy() {
 }
 
 #[test]
+fn bow_note_on_is_bow_only_sustained_and_distinct_from_pluck() {
+    let mut bowed = instrument(48_000.0, 8192, 1);
+    bowed
+        .set_control("bowPressure", 0.75)
+        .expect("bow pressure");
+    let mut plucked = instrument(48_000.0, 8192, 1);
+
+    let (bowed_left, _, _) = render(&mut bowed, &[timed(0, bow_note_on(1, 57.0, 1.0))], 8192);
+    let (plucked_left, _, _) = render(&mut plucked, &[timed(0, note_on(1, 57.0, 1.0))], 8192);
+
+    let bow_attack = peak(&bowed_left[..256]);
+    let pluck_attack = peak(&plucked_left[..256]);
+    assert!(
+        bow_attack < pluck_attack * 0.25,
+        "bow attack {bow_attack} should not contain the pluck transient {pluck_attack}"
+    );
+    let bow_tail = rms(&bowed_left[6144..]);
+    let pluck_tail = rms(&plucked_left[6144..]);
+    assert!(
+        bow_tail > 0.002 && bow_tail > pluck_tail * 1.5,
+        "bow tail {bow_tail} vs plucked decay tail {pluck_tail}"
+    );
+    let target = dft_mag(&bowed_left[2048..], 220.0, 48_000.0);
+    let off_target = dft_mag(&bowed_left[2048..], 175.0, 48_000.0);
+    assert!(
+        target > off_target * 2.0,
+        "bowed 220 Hz target {target} vs off {off_target}"
+    );
+}
+
+#[test]
+fn bow_velocity_scales_occurrence_pressure_for_life() {
+    let mut instrument = instrument(48_000.0, 512, 1);
+    instrument
+        .set_control("bowPressure", 0.8)
+        .expect("bow pressure");
+    let mut left = vec![0.0; 512];
+    let mut right = vec![0.0; 512];
+    instrument
+        .process_planar(
+            &[timed(0, bow_note_on(1, 69.0, 0.5))],
+            [&mut left, &mut right],
+        )
+        .expect("valid bow attack");
+    let initial = instrument.voices[0].kernel.target_parameter(5).unwrap();
+    assert!((initial - 0.4).abs() < 1e-6, "initial {initial}");
+    instrument
+        .process_planar(
+            &[timed(
+                0,
+                InstrumentEvent::SetControl {
+                    key: "bowPressure",
+                    value: 0.5,
+                },
+            )],
+            [&mut left, &mut right],
+        )
+        .expect("updated bow pressure");
+    let updated = instrument.voices[0].kernel.target_parameter(5).unwrap();
+    assert!((updated - 0.25).abs() < 1e-6, "updated {updated}");
+
+    let mut invalid = vec![0.0; 128];
+    let mut invalid_r = vec![0.0; 128];
+    assert!(matches!(
+        instrument.process_planar(
+            &[timed(0, bow_note_on(2, 69.0, 0.0))],
+            [&mut invalid, &mut invalid_r],
+        ),
+        Err(ProcessError::InvalidVelocity { .. })
+    ));
+}
+
+#[test]
+fn bow_velocity_changes_sustained_energy() {
+    let mut strong = instrument(48_000.0, 8192, 1);
+    let mut soft = instrument(48_000.0, 8192, 1);
+    for instrument in [&mut strong, &mut soft] {
+        instrument
+            .set_control("bowPressure", 0.75)
+            .expect("bow pressure");
+    }
+    let (strong_left, _, _) = render(&mut strong, &[timed(0, bow_note_on(1, 57.0, 1.0))], 8192);
+    let (soft_left, _, _) = render(&mut soft, &[timed(0, bow_note_on(1, 57.0, 0.35))], 8192);
+    let strong_tail = rms(&strong_left[6144..]);
+    let soft_tail = rms(&soft_left[6144..]);
+    assert!(
+        strong_tail > soft_tail * 1.2,
+        "strong bow {strong_tail} vs soft bow {soft_tail}"
+    );
+}
+
+#[test]
+fn bow_note_on_uses_same_identity_and_pitch_validation() {
+    let mut instrument = instrument(48_000.0, 128, 1);
+    let mut left = vec![0.0; 128];
+    let mut right = vec![0.0; 128];
+    let duplicate = [
+        timed(0, note_on(1, 69.0, 0.8)),
+        timed(1, bow_note_on(1, 70.0, 0.8)),
+    ];
+    assert!(matches!(
+        instrument.process_planar(&duplicate, [&mut left, &mut right]),
+        Err(ProcessError::DuplicateOccurrenceId {
+            index: 1,
+            occurrence_id: 1
+        })
+    ));
+
+    let bent_out_of_range = [
+        timed(0, InstrumentEvent::PitchBend { semitones: 2.0 }),
+        timed(0, bow_note_on(2, 118.0, 0.8)),
+    ];
+    assert!(matches!(
+        instrument.process_planar(&bent_out_of_range, [&mut left, &mut right]),
+        Err(ProcessError::UnsupportedPitch { index: 1, .. })
+    ));
+}
+
+#[test]
+fn bowed_presets_are_distinct_and_sustain_real_bow_input() {
+    let mut rendered = Vec::new();
+    for name in ["Glass Bow", "Velvet Bow"] {
+        let mut instrument = instrument(48_000.0, 8192, 1);
+        apply_factory_preset(&mut instrument, name).expect("bowed preset applies");
+        assert!(instrument.controls().bow_pressure > 0.0);
+        let (left, _, _) = render(
+            &mut instrument,
+            &[timed(0, bow_note_on(1, 57.0, 1.0))],
+            8192,
+        );
+        let tail = rms(&left[6144..]);
+        let target = dft_mag(&left[2048..], 220.0, 48_000.0);
+        let off_target = dft_mag(&left[2048..], 175.0, 48_000.0);
+        assert!(
+            tail > 0.001 && target > off_target * 2.0,
+            "{name}: tail {tail}, target {target}, off {off_target}"
+        );
+        assert!(
+            !rendered.iter().any(|prior: &Vec<f32>| *prior == left),
+            "{name} renders identically to another bowed preset"
+        );
+        rendered.push(left);
+    }
+}
+
+#[test]
 fn retrigger_after_silence_repeats_attack_bit_exactly() {
     let mut instrument = instrument(48_000.0, 4096, 4);
     let (first_l, first_r, _) = render(
@@ -335,18 +489,21 @@ fn state_recall_across_instances_is_clean_and_deterministic() {
 }
 
 #[test]
-fn four_original_presets_are_valid_distinct_and_audible() {
-    assert_eq!(FACTORY_PRESETS.len(), 4);
+fn five_original_presets_are_valid_distinct_and_audible() {
+    assert_eq!(FACTORY_PRESETS.len(), 5);
     let mut unique = Vec::new();
+    let mut bowed = 0usize;
     for preset in FACTORY_PRESETS {
         let mut instrument = instrument(48_000.0, 1024, 2);
         apply_factory_preset(&mut instrument, preset.name).expect("preset applies");
         let controls = instrument.controls();
+        bowed += usize::from(controls.bow_pressure > 0.0);
         assert!(!unique.contains(&controls), "duplicate preset controls");
         unique.push(controls);
         let (left, _, _) = render(&mut instrument, &[timed(0, note_on(1, 69.0, 0.8))], 1024);
         assert!(peak(&left) > 0.005, "{} is not audible", preset.name);
     }
+    assert!(bowed >= 2, "expected distinct bowed presets");
     assert!(apply_factory_preset(&mut instrument(48_000.0, 64, 1), "missing").is_err());
 }
 
