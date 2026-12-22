@@ -69,7 +69,11 @@ From this directory:
 cargo test --locked --lib -- --test-threads=1
 cargo test --locked --test rt_alloc -- --test-threads=1 --nocapture
 cargo run --locked --release --example render_probe -- 16 2.0
+cargo run --locked --release --example render_probe -- 16 2.0 tail 48000
 ```
+
+`render_probe` arguments are `[voices] [seconds] [stress|tail] [sample_rate]`;
+the default remains the original 48 kHz continuous stress mode.
 
 ## Limitations
 
