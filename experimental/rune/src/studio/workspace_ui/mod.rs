@@ -22,7 +22,9 @@ pub mod state;
 pub mod strip;
 pub mod value;
 
-pub use state::{Action, Intent, Menu, MenuItem, State, Tab, ValueControl, reduce};
+pub use state::{
+    Action, ChromeCapabilities, Intent, Menu, MenuItem, State, Tab, ValueControl, reduce,
+};
 
 /// Host surface: state access plus the typed intent sink.
 pub trait Host {

@@ -91,6 +91,18 @@ impl ValueControl {
     }
 }
 
+/// Honest capability declaration for one chrome instance (UIW13). Every
+/// flag defaults to `false`: a host that has not declared a capability
+/// never sees the action — the chrome does not assume reorder or close is
+/// meaningful everywhere. Astra's `Host::target_actions()` maps onto these.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChromeCapabilities {
+    /// Tabs may be reordered; reorder intents may be emitted.
+    pub reorder: bool,
+    /// Tabs may be closed; close intents may be emitted.
+    pub close: bool,
+}
+
 /// The passive view model. Hosts write these fields directly whenever the
 /// truth changes; interaction state below is the chrome's own.
 #[derive(Clone, Debug, Default)]
@@ -100,6 +112,8 @@ pub struct State {
     /// Key of the active target tab, if any.
     pub active: Option<String>,
     pub menus: Vec<Menu>,
+    /// What this instance honestly supports (UIW13). Host-supplied.
+    pub capabilities: ChromeCapabilities,
     // ---- value controls, host-supplied truth (UIW02) ----
     pub values: Vec<ValueControl>,
     // ---- interaction state, chrome-owned ----
@@ -150,6 +164,15 @@ pub enum Action {
     ResetValue { control: String },
     /// Drag positioning / absolute target.
     SetValueAbsolute { control: String, value: f32 },
+    // ---- multi-instance chrome actions (UIW13) ----
+    /// Move a tab by key within the presentation order — a request only;
+    /// the host owns the order.
+    ReorderTab { tab: String, delta: isize },
+    /// Reorder the roving-focused tab.
+    ReorderFocused(isize),
+    /// Close a tab by key — a request only; the host decides.
+    CloseTab(String),
+    CloseFocused,
 }
 
 /// Typed output intents. Hosts own every consequence.
@@ -162,6 +185,10 @@ pub enum Intent {
     MenuAction { menu: String, item: String },
     /// Absolute value target for a control — the host applies or refuses.
     SetValue { control: String, value: f32 },
+    /// Presentation-order move request. Never applied locally.
+    ReorderTab { tab: String, delta: isize },
+    /// Close request. Never applied locally — the tab list is host truth.
+    CloseTab { tab: String },
 }
 
 fn activate(state: &State, key: &str) -> Option<Intent> {
@@ -343,6 +370,38 @@ pub fn reduce(state: &mut State, action: Action) -> Vec<Intent> {
                 value: vc.clamp(value),
             }]
         }
+        Action::ReorderTab { tab, delta } => {
+            if !state.capabilities.reorder || delta == 0 {
+                return vec![];
+            }
+            if !state.tabs.iter().any(|t| t.key == tab) {
+                return vec![];
+            }
+            vec![Intent::ReorderTab { tab, delta }]
+        }
+        Action::ReorderFocused(delta) => match state.tabs.get(state.focus) {
+            Some(tab) => {
+                let key = tab.key.clone();
+                reduce(state, Action::ReorderTab { tab: key, delta })
+            }
+            None => vec![],
+        },
+        Action::CloseTab(tab) => {
+            if !state.capabilities.close {
+                return vec![];
+            }
+            if !state.tabs.iter().any(|t| t.key == tab) {
+                return vec![];
+            }
+            vec![Intent::CloseTab { tab }]
+        }
+        Action::CloseFocused => match state.tabs.get(state.focus) {
+            Some(tab) => {
+                let key = tab.key.clone();
+                reduce(state, Action::CloseTab(key))
+            }
+            None => vec![],
+        },
     }
 }
 
@@ -382,6 +441,7 @@ mod tests {
                 ],
             }],
             focus: 0,
+            capabilities: ChromeCapabilities::default(),
             open_menu: None,
             menu_cursor: 0,
             values: vec![],
