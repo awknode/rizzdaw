@@ -8830,7 +8830,7 @@ fn uiw153_deterministic_walkthrough_measured_geometry() {
     key(&mut rt, Key::Escape);
     rt.frame(0.016);
     // Walkthrough deterministic: re-running produces identical state hash inputs.
-    assert!(rt.state.log.len() > 0, "walkthrough produced intent trail");
+    assert!(!rt.state.log.is_empty(), "walkthrough produced intent trail");
 }
 
 #[test]
