@@ -859,3 +859,171 @@ fn uiw07b_pointer_position_drag_commits_within_crop_units() {
     );
     assert_ne!(after.position, 0.55, "NOT naive full-buffer x");
 }
+
+// ---------------------------------------------------------------------
+// UIW08: precision controls — begin/value/end sequence, exactly-once
+// commit, stale echo suppression, rotary/bipolar, entry and reset.
+use crate::workspace_ui::precision::{PrecisionAction, PrecisionIntent, parse_entry, reduce as prec_reduce};
+
+fn prec(rt: &Runtime<Preview>, key: &str) -> crate::workspace_ui::precision::PrecisionControl {
+    rt.state.precision.iter().find(|c| c.key == key).unwrap().clone()
+}
+
+fn prec_logs(rt: &Runtime<Preview>, since: usize) -> Vec<String> {
+    rt.state.log[since..].iter().filter(|l| l.contains("Gesture") || l.contains("SetValue")).cloned().collect()
+}
+
+#[test]
+fn prec_nudge_emits_full_begin_value_end_sequence_exactly_once() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-prec-cutoff", true));
+    rt.frame(0.016);
+    let before = prec(&rt, "cutoff").value;
+    let logs_at = rt.state.log.len();
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    let after = prec(&rt, "cutoff").value;
+    assert!((after - before - 10.0).abs() < 1e-4, "exact step: {before} -> {after}");
+    let logs = prec_logs(&rt, logs_at);
+    let begins = logs.iter().filter(|l| l.contains("BeginGesture")).count();
+    let sets = logs.iter().filter(|l| l.contains("SetValue")).count();
+    let ends = logs.iter().filter(|l| l.contains("EndGesture")).count();
+    assert_eq!((begins, sets, ends), (1, 1, 1), "exactly one full sequence: {logs:?}");
+    // Same gesture id brackets the sequence.
+    let gid = logs.iter().find(|l| l.contains("BeginGesture")).unwrap()
+        .split("gesture_id: ").nth(1).unwrap().split('}').next().unwrap().to_owned();
+    assert!(logs.iter().all(|l| l.contains(&format!("gesture_id: {gid}"))), "stable id {gid}: {logs:?}");
+    // Fine: shift+arrow steps step/10.
+    {
+        use rune::Mods;
+        let ev = KeyEvent { key: Key::Right, mods: Mods::SHIFT };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+    }
+    rt.frame(0.016);
+    assert!((prec(&rt, "cutoff").value - after - 1.0).abs() < 1e-4, "fine step exactly 1.0");
+}
+
+#[test]
+fn prec_drag_sequence_commits_exactly_once_even_with_double_up() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let rev = prec(&rt, "cutoff").revision;
+    let logs_at = rt.state.log.len();
+    // Reducer-level: begin/update/end then a second end — structurally inert.
+    let intents = prec_reduce(&mut rt.state, PrecisionAction::Begin { control: "cutoff".into(), revision: rev });
+    assert_eq!(intents.len(), 1, "begin emits BeginGesture");
+    let _ = prec_reduce(&mut rt.state, PrecisionAction::Update { control: "cutoff".into(), value: 440.0 });
+    let intents = prec_reduce(&mut rt.state, PrecisionAction::End { control: "cutoff".into() });
+    assert_eq!(intents.len(), 2, "end emits SetValue + EndGesture: {intents:?}");
+    match &intents[0] {
+        PrecisionIntent::SetValue { value, .. } => assert_eq!(*value, 440.0),
+        other => panic!("wrong order {other:?}"),
+    }
+    let intents = prec_reduce(&mut rt.state, PrecisionAction::End { control: "cutoff".into() });
+    assert!(intents.is_empty(), "second End structurally inert — no duplicate commit");
+    // Apply the real emitted intents manually already happened through host
+    // in the keyboard path; here the reducer-only path didn't emit to host.
+    let _ = logs_at;
+}
+
+#[test]
+fn prec_cancel_and_stale_echo_are_nonmutating() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let before = prec(&rt, "cutoff");
+    let rev = before.revision;
+    // Cancel: begin, update, cancel — nothing emitted but Begin.
+    let _ = prec_reduce(&mut rt.state, PrecisionAction::Begin { control: "cutoff".into(), revision: rev });
+    let _ = prec_reduce(&mut rt.state, PrecisionAction::Update { control: "cutoff".into(), value: 999.0 });
+    let intents = prec_reduce(&mut rt.state, PrecisionAction::Cancel { control: "cutoff".into() });
+    assert!(intents.is_empty(), "cancel emits nothing");
+    assert_eq!(prec(&rt, "cutoff").value, before.value, "truth untouched");
+    // Stale echo: begin pinned to old revision after host write.
+    let rev_now = prec(&rt, "cutoff").revision;
+    let intents = prec_reduce(&mut rt.state, PrecisionAction::Begin { control: "cutoff".into(), revision: rev_now - 1 + 1 });
+    assert_eq!(intents.len(), 1, "current revision begins fine");
+    // Invalidate mid-gesture by host write, then End commits nothing.
+    rt.state.precision[0].revision += 1;
+    rt.state.precision[0].value = 5000.0;
+    let intents = prec_reduce(&mut rt.state, PrecisionAction::End { control: "cutoff".into() });
+    assert!(intents.is_empty(), "invalidated gesture commits nothing: {intents:?}");
+    assert_eq!(prec(&rt, "cutoff").value, 5000.0, "newer truth preserved");
+    // Update after invalidation drops the drag entirely.
+    let _ = prec_reduce(&mut rt.state, PrecisionAction::Update { control: "cutoff".into(), value: 1.0 });
+    assert!(rt.state.precision_ui.drag.is_none(), "stale drag dropped");
+}
+
+#[test]
+fn prec_entry_units_refusals_and_reset() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    // parse vectors.
+    let c = prec(&rt, "cutoff");
+    assert_eq!(parse_entry(&c, "440"), Ok(440.0));
+    assert_eq!(parse_entry(&c, "800 Hz"), Ok(800.0));
+    assert_eq!(parse_entry(&c, "  800 Hz  "), Ok(800.0));
+    assert!(parse_entry(&c, "99999").is_err(), "out of range refuses");
+    assert!(parse_entry(&c, "abc").is_err());
+    assert!(parse_entry(&c, "").is_err());
+    // Keyboard path: Enter opens, type, Enter commits full sequence.
+    rt.update(|_s, tx| tx.focus("wui-prec-cutoff", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    type_text(&mut rt, "440");
+    let logs_at = rt.state.log.len();
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert_eq!(prec(&rt, "cutoff").value, 440.0, "entry commits through host");
+    let logs = prec_logs(&rt, logs_at);
+    assert_eq!(logs.iter().filter(|l| l.contains("SetValue")).count(), 1, "one commit");
+    // Refusal: out of range — error keyed, nonmutating.
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    {
+        use rune::Mods;
+        let ev = KeyEvent { key: Key::Text("a".to_owned()), mods: Mods::CMD };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+    }
+    type_text(&mut rt, "99999");
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert_eq!(prec(&rt, "cutoff").value, 440.0, "refusal nonmutating");
+    assert!(rt.find("wui-prec-error-cutoff").is_some(), "error displayed");
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    // Reset: Delete restores default exactly with full sequence.
+    rt.update(|_s, tx| tx.focus("wui-prec-cutoff", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Delete);
+    rt.frame(0.016);
+    assert_eq!(prec(&rt, "cutoff").value, 1200.0, "reset exact");
+}
+
+#[test]
+fn prec_bipolar_detent_honesty_and_rotary_presence() {
+    use crate::workspace_ui::precision::has_center_detent;
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let pan = prec(&rt, "pan");
+    assert!(has_center_detent(&pan), "symmetric bipolar gets detent");
+    let mut asym = pan.clone();
+    asym.max = 2.0;
+    assert!(!has_center_detent(&asym), "asymmetric supply honestly drops the detent");
+    assert!(rt.find("wui-prec-pan").is_some(), "rotary pan row keyed");
+    // Rotary keyboard: same exact step contract.
+    rt.update(|_s, tx| tx.focus("wui-prec-pan", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    assert!((prec(&rt, "pan").value - 0.05).abs() < 1e-6, "rotary steps exactly");
+    // Clamp at range end.
+    for _ in 0..30 {
+        key(&mut rt, Key::Right);
+    }
+    rt.frame(0.016);
+    assert_eq!(prec(&rt, "pan").value, 1.0, "clamps at max");
+}

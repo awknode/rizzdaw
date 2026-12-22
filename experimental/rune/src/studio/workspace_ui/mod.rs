@@ -13,6 +13,7 @@
 
 pub mod cloud;
 pub mod menu;
+pub mod precision;
 pub mod state;
 pub mod strip;
 pub mod value;
