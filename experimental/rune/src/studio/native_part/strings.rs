@@ -1,0 +1,622 @@
+//! Compose is another presentation of the native editor, including its draft,
+//! replacement guard and single Apply batch. UIW11 never owns a second patch.
+use super::{Attack, Studio, draft_pending, patch_attack, selected, sync_panel, ui};
+use crate::workspace_ui::strings::{
+    self as strip, StringsHost, StringsIntent, StringsModel, StringsUi,
+};
+use rizzdaw_rune::design::{CAPTION, LABEL, Tokens};
+use rune::{Cx, El, Phase, el, text};
+
+#[derive(Default)]
+pub(super) struct State {
+    ui: StringsUi,
+    epoch: u64,
+    model: Option<StringsModel>,
+    bound: Option<(super::TrackId, super::DeviceId, u64)>,
+    handle: Option<ui::InstanceId>,
+    attack: Attack,
+    browser: bool,
+}
+
+fn target(s: &Studio) -> Option<(&ui::State, &ui::Editor)> {
+    let (id, _, revision) = s.native.bound?;
+    let track = s.song.doc().tracks().get(s.track)?;
+    if id != track.id()
+        || revision != s.song.ctl.document_revision()
+        || !track.clips().is_empty()
+        || !crate::typing::native_candidate(track)
+        || s.native.job.is_some()
+    {
+        return None;
+    }
+    let panel = s.native.panel.as_ref()?;
+    let e = panel.editor.as_ref()?;
+    let instance = panel.instance(e.instance)?;
+    (instance.health.ready() && !e.descriptor_mismatch).then_some((panel, e))
+}
+
+fn editable(e: &ui::Editor) -> bool {
+    !e.stale && e.pending_switch.is_none() && e.entry.is_none()
+}
+
+/// A host replacement, preset choice or Apply invalidates old events. Within
+/// one pick drag UIW11 sends every absolute position with the down revision.
+fn project(s: &mut Studio, same_gesture: bool) -> bool {
+    let Some((panel, e)) = target(s) else {
+        return s.native.strings.model.take().is_some();
+    };
+    let state = &s.native.strings;
+    let values = e.draft;
+    let handle = e.instance;
+    if !same_gesture
+        && state.handle == Some(handle)
+        && state
+            .model
+            .as_ref()
+            .is_some_and(|m| m.values == values && m.revision == state.epoch)
+    {
+        return false;
+    }
+    let preset = panel
+        .presets
+        .iter()
+        .find(|p| p.values == values)
+        .map(|p| p.name.clone());
+    let state = &mut s.native.strings;
+    if !same_gesture {
+        state.epoch = state.epoch.wrapping_add(1);
+        state.browser = false;
+    }
+    state.handle = Some(handle);
+    state.model = Some(StringsModel {
+        key: format!("part-{}", handle.0),
+        values,
+        preset,
+        revision: state.epoch,
+    });
+    true
+}
+
+pub(crate) fn workspace_sync(s: &mut Studio) -> bool {
+    let track = s.song.doc().tracks().get(s.track);
+    // An unrelated selection must not discard the shared Notes draft.
+    let guarded = draft_pending(s)
+        && s.native.bound.is_some_and(|(id, _, _)| {
+            track.is_none_or(|t| t.id() != id) && s.song.doc().track(id).is_some()
+        });
+    if guarded || track.is_none_or(|t| !t.clips().is_empty() || !crate::typing::native_candidate(t))
+    {
+        return s.native.strings.model.take().is_some();
+    }
+    let changed = sync_panel(s, true);
+    if s.native.strings.bound != s.native.bound || s.native.strings.model.is_none() {
+        s.native.strings.bound = s.native.bound;
+        s.native.strings.model = None;
+        if let Some((_, part)) = selected(s) {
+            s.native.strings.attack = part.attack();
+        }
+    }
+    project(s, false) || changed
+}
+
+/// Scene setup only. Prefer a real editable instance already in the song.
+/// The normal tab activation path never inserts an instrument.
+pub(crate) fn capture_strings(s: &mut Studio) {
+    let found = s.song.doc().tracks().iter().position(|track| {
+        track.clips().is_empty()
+            && crate::typing::native_candidate(track)
+            && matches!(
+                super::inspect(s.song.doc(), track.id(), true),
+                Ok(super::Source::Native(_))
+            )
+    });
+    if let Some(index) = found {
+        s.select_track(index);
+    } else {
+        if !crate::forge::can_add_track(s) {
+            return;
+        }
+        let snapshot = s.song.doc().clone();
+        let mut added = None;
+        s.run(|c| {
+            added = Some(c.add_manifold_track(&snapshot)?);
+            Ok(())
+        });
+        let Some(index) = s
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .position(|t| Some(t.id()) == added)
+        else {
+            return;
+        };
+        crate::forge::track_added(s);
+        s.select_track(index);
+    }
+    workspace_sync(s);
+}
+
+fn current(s: &Studio) -> Option<(&StringsModel, &ui::State, &ui::Editor)> {
+    let (panel, e) = target(s)?;
+    let state = &s.native.strings;
+    let model = state.model.as_ref()?;
+    (state.bound == s.native.bound
+        && state.handle == Some(e.instance)
+        && model.values == e.draft
+        && state.epoch == model.revision)
+        .then_some((model, panel, e))
+}
+
+impl StringsHost for Studio {
+    fn strings_ui(&self) -> &StringsUi {
+        &self.native.strings.ui
+    }
+    fn strings_ui_mut(&mut self) -> &mut StringsUi {
+        &mut self.native.strings.ui
+    }
+    fn strings_model(&self, key: &str) -> Option<&StringsModel> {
+        let (model, _, e) = current(self)?;
+        (model.key == key && editable(e)).then_some(model)
+    }
+    fn emit_strings(&mut self, intent: StringsIntent) {
+        match intent {
+            StringsIntent::SetParam {
+                strings,
+                param,
+                value,
+                gesture_id,
+            } => {
+                if self.strings_model(&strings).is_none()
+                    || self.strings_ui().gesture_seq != gesture_id
+                {
+                    return;
+                }
+                let Some(&(key, ..)) = strip::STRING_PARAMS.get(param) else {
+                    return;
+                };
+                let Some(param) = ui::descriptor::position(key) else {
+                    return;
+                };
+                ui::dispatch(self, ui::Action::SetExact { param, value });
+                project(self, true);
+            }
+            StringsIntent::OpenPresetBrowser { strings, .. } => {
+                if self.strings_model(&strings).is_some() {
+                    self.native.strings.browser = !self.native.strings.browser;
+                }
+            }
+        }
+    }
+}
+
+fn perform(s: &mut Studio, revision: u64, action: ui::Action) {
+    let Some((model, panel, e)) = current(s) else {
+        return;
+    };
+    if model.revision != revision {
+        return;
+    }
+    let allowed = match action {
+        ui::Action::Cancel => true,
+        ui::Action::ConfirmSwitch | ui::Action::DeclineSwitch => {
+            !e.stale && e.pending_switch.is_some()
+        }
+        ui::Action::SelectPreset(_) => editable(e),
+        ui::Action::Apply => editable(e) && panel.instance(e.instance).is_some_and(|i| e.dirty(i)),
+        _ => false,
+    };
+    if !allowed {
+        return;
+    }
+    // Only Apply emits SetParam intents, routed by the existing Studio host.
+    ui::dispatch(s, action);
+    s.native.strings.model = None;
+    workspace_sync(s);
+}
+
+fn articulation(attack: Attack, pressure: f32) -> &'static str {
+    match (attack, pressure > 0.) {
+        (Attack::Bow, false) => "Bow · silent at zero pressure",
+        (Attack::Bow, true) => "Bow · velocity controls pressure",
+        (Attack::Pluck, false) => "Pluck · no bow",
+        (Attack::Pluck, true) => "Pluck + bow",
+    }
+}
+
+fn button(
+    t: Tokens,
+    key: &str,
+    caption: &str,
+    width: f32,
+    revision: u64,
+    action: ui::Action,
+) -> El {
+    el().key(key.to_owned())
+        .role("button")
+        .label(caption.to_owned())
+        .size(width, 28.)
+        .center()
+        .radius(4.)
+        .fill(t.raised)
+        .border(1., t.stroke)
+        .hover_border(t.accent)
+        .focus_ring(2., 1., t.accent)
+        .focusable(true)
+        .on_press(move |s: &mut Studio| perform(s, revision, action.clone()))
+        .child(text(caption.to_owned()).font(CAPTION).color(t.text))
+}
+
+fn pressure(t: Tokens, m: &StringsModel, width: f32) -> El {
+    let strings = m.key.clone();
+    let revision = m.revision;
+    let value = m.values[4];
+    el().key("strings-pressure")
+        .role("slider")
+        .label("Bow pressure")
+        .range_value(value as f64, 0., 1.)
+        .range_step(0.01)
+        .size(width, 28.)
+        .radius(4.)
+        .fill(t.background)
+        .hover_border(t.accent)
+        .help("Drag to set bow pressure. At zero, notes with a Bow attack are silent.")
+        .child(
+            el().size(width * value, 28.)
+                .fill(t.accent.alpha(0.22))
+                .absolute(0., 0.)
+                .a11y_hidden(),
+        )
+        .child(
+            text(format!("Bow pressure   {value:.3}"))
+                .font(LABEL)
+                .color(t.text)
+                .absolute(8., 6.),
+        )
+        .on_drag(move |s: &mut Studio, d: &mut rune::Drag, _tx| {
+            if matches!(d.phase, Phase::Down | Phase::Move) {
+                strip::dispatch_strings(
+                    s,
+                    strip::StringsAction::Set {
+                        strings: strings.clone(),
+                        param: 4,
+                        value: d.x / width,
+                        revision,
+                    },
+                );
+            }
+        })
+}
+
+/// Compose supplies at least 760 × 340 logical points. UIW11 describes the
+/// capabilities of the pressure setting. The adjacent readout names the
+/// actual saved attack and the one that Apply will use, independently.
+pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
+    let t = s.direction().tokens();
+    let mut root = el()
+        .key("strings-workspace")
+        .role("group")
+        .label("Expressive Strings")
+        .size(w, h)
+        .fill(t.panel);
+    let Some((model, panel, editor)) = current(s) else {
+        let message = if s.native.job.is_some() {
+            "Printing Strings…"
+        } else if draft_pending(s) {
+            "Return to the Strings track to finish its draft."
+        } else {
+            "Select an editable Strings track. For printed parts, restore notes first."
+        };
+        return root.child(
+            text(message)
+                .font(LABEL)
+                .color(t.secondary)
+                .absolute(16., 16.),
+        );
+    };
+    let Some(instance) = panel.instance(editor.instance) else {
+        return root;
+    };
+    let dirty = editor.dirty(instance);
+    let revision = model.revision;
+    let x = strip::STRIP_WIDTH + 32.;
+    let width = (w - x - 16.).max(200.);
+    let mut side = el().size(width, h).absolute(x, 0.);
+    root = root.child(
+        text(format!(
+            "Strings   /   {}   ·   Pressure response",
+            instance.name
+        ))
+        .font(LABEL)
+        .color(t.accent)
+        .w(strip::STRIP_WIDTH)
+        .truncate_fade()
+        .absolute(14., 10.),
+    );
+    if !editable(editor) {
+        let (message, caption, action) = if editor.stale {
+            (
+                "The part changed. Reload its current values before editing.".into(),
+                "Reload",
+                ui::Action::Cancel,
+            )
+        } else if let Some(preset) = editor.pending_switch.and_then(|i| panel.presets.get(i)) {
+            root = root.child(
+                button(
+                    t,
+                    "strings-keep",
+                    "Keep draft",
+                    112.,
+                    revision,
+                    ui::Action::DeclineSwitch,
+                )
+                .absolute(144., 96.),
+            );
+            (
+                format!("Replace your current draft with {}?", preset.name),
+                "Replace",
+                ui::Action::ConfirmSwitch,
+            )
+        } else {
+            (
+                "Finish numeric entry in Notes, or discard the draft.".into(),
+                "Discard",
+                ui::Action::Cancel,
+            )
+        };
+        return root
+            .child(
+                text(message)
+                    .font(LABEL)
+                    .color(t.warning)
+                    .absolute(14., 54.),
+            )
+            .child(
+                button(t, "strings-resolve", caption, 112., revision, action).absolute(14., 96.),
+            );
+    }
+    root = root.child(
+        strip::view(s, cx, t, model)
+            .w(strip::STRIP_WIDTH)
+            .absolute(14., 36.),
+    );
+    let attack = s.native.strings.attack;
+    let saved = articulation(attack, instance.applied[4]);
+    let proposed = if dirty {
+        patch_attack(panel, model.values, attack)
+    } else {
+        attack
+    };
+    side = side
+        .child(
+            text("CURRENT ATTACK")
+                .font(CAPTION)
+                .color(t.secondary)
+                .absolute(0., 10.),
+        )
+        .child(
+            text(saved)
+                .key("strings-applied-attack")
+                .font(LABEL)
+                .color(t.text)
+                .absolute(0., 30.),
+        );
+    if s.native.strings.browser {
+        side = side.child(
+            text("Factory presets")
+                .font(LABEL)
+                .color(t.accent)
+                .absolute(0., 64.),
+        );
+        for (i, p) in panel.presets.iter().enumerate() {
+            side = side.child(
+                button(
+                    t,
+                    &format!("strings-preset-{i}"),
+                    &p.name,
+                    width,
+                    revision,
+                    ui::Action::SelectPreset(i),
+                )
+                .absolute(0., 88. + 32. * i as f32),
+            );
+        }
+    } else {
+        let silent = proposed == Attack::Bow && model.values[4] == 0.;
+        side = side
+            .child(
+                text(if dirty {
+                    "DRAFT   /   ON APPLY"
+                } else {
+                    "APPLIED"
+                })
+                .font(CAPTION)
+                .color(t.secondary)
+                .absolute(0., 68.),
+            )
+            .child(
+                text(articulation(proposed, model.values[4]))
+                    .key("strings-draft-attack")
+                    .font(LABEL)
+                    .color(if silent { t.warning } else { t.accent })
+                    .absolute(0., 88.),
+            )
+            .child(pressure(t, model, width).absolute(0., 118.))
+            .child(
+                text("Drag the strip to move the pick.")
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .absolute(0., 168.),
+            )
+            .child(
+                text("Arrows step · Shift for fine steps")
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .absolute(0., 190.),
+            )
+            .child(
+                text("Delete resets a parameter.")
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .absolute(0., 212.),
+            );
+        for (i, key) in ["decay", "brightness"].into_iter().enumerate() {
+            if let Some(value) = editor.lanes.get(key).and_then(|lane| lane.supplied_value) {
+                side = side.child(
+                    text(format!("Lane · {key}   {value:.3}"))
+                        .font(CAPTION)
+                        .color(t.warning)
+                        .absolute(0., 236. + i as f32 * 18.),
+                );
+            }
+        }
+    }
+    let half = (width - 8.) * 0.5;
+    side = side
+        .child(
+            button(
+                t,
+                "strings-cancel",
+                "Cancel",
+                half,
+                revision,
+                ui::Action::Cancel,
+            )
+            .disabled(!dirty)
+            .absolute(0., h - 44.),
+        )
+        .child(
+            button(
+                t,
+                "strings-apply",
+                "Apply",
+                half,
+                revision,
+                ui::Action::Apply,
+            )
+            .disabled(!dirty)
+            .absolute(half + 8., h - 44.),
+        );
+    root.child(side)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Controller, Score, native_part};
+    use rune::{Env, Runtime};
+
+    #[test]
+    fn compose_pick_and_pressure_share_the_native_draft_and_one_apply() -> anyhow::Result<()> {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let path = Controller::create(&dir.path().join("Compose.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let initial = s.song.doc().tracks().len();
+        assert!(!workspace_sync(&mut s));
+        assert_eq!(s.song.doc().tracks().len(), initial);
+        capture_strings(&mut s);
+        capture_strings(&mut s);
+        assert_eq!(s.song.doc().tracks().len(), initial + 1);
+        let (id, before) = selected(&s).unwrap();
+        let history = s.song.ctl.undo_stack().undo_len();
+        let model = current(&s).unwrap().0.clone();
+        for (index, &(key, _, min, max, default, _)) in strip::STRING_PARAMS.iter().enumerate() {
+            let p = &ui::descriptor::PARAMS[index];
+            assert_eq!((p.key, p.min, p.max, p.default), (key, min, max, default));
+        }
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| workspace_view(s, cx, 760., 350.),
+            (760., 350.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        assert!(
+            rt.find(&format!("wui-strings-{}-strip", model.key))
+                .is_some()
+        );
+        let set = |s: &mut Studio, param, value| {
+            strip::dispatch_strings(
+                s,
+                strip::StringsAction::Set {
+                    strings: model.key.clone(),
+                    revision: model.revision,
+                    param,
+                    value,
+                },
+            )
+        };
+        set(&mut rt.state, 2, 0.4);
+        set(&mut rt.state, 2, 0.8);
+        set(&mut rt.state, 4, 0.6);
+        assert_eq!(current(&rt.state).unwrap().2.draft[2], 0.8);
+        assert_eq!(selected(&rt.state).unwrap().1, before);
+        rt.frame(0.016);
+        rt.click("strings-apply");
+        rt.frame(0.016);
+        let (_, applied) = selected(&rt.state).unwrap();
+        assert_eq!(applied.attack(), Attack::Pluck);
+        assert_eq!(applied.base().bow_pressure, 0.6);
+        assert_eq!(applied.base().pick_position, 0.8);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), history + 1);
+        set(&mut rt.state, 2, 0.2); // old pointer move after Apply
+        assert!(!native_part::draft_pending(&rt.state));
+        let current_model = current(&rt.state).unwrap().0.clone();
+        rt.state.song.ctl.set_mute(id, true)?;
+        strip::dispatch_strings(
+            &mut rt.state,
+            strip::StringsAction::Reset {
+                strings: current_model.key,
+                revision: current_model.revision,
+                param: 4,
+            },
+        );
+        assert!(!native_part::draft_pending(&rt.state));
+        Ok(())
+    }
+
+    #[test]
+    fn bow_preset_is_guarded_and_zero_pressure_preserves_bow_attack() -> anyhow::Result<()> {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let path = Controller::create(&dir.path().join("Bowed.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        capture_strings(&mut s);
+        let m = current(&s).unwrap().0.clone();
+        strip::dispatch_strings(
+            &mut s,
+            strip::StringsAction::Set {
+                strings: m.key,
+                revision: m.revision,
+                param: 1,
+                value: 0.31,
+            },
+        );
+        let act = |s: &mut Studio, action| {
+            let revision = current(s).unwrap().0.revision;
+            perform(s, revision, action);
+        };
+        act(&mut s, ui::Action::SelectPreset(3));
+        assert_eq!(current(&s).unwrap().2.pending_switch, Some(3));
+        assert_eq!(current(&s).unwrap().2.draft[1], 0.31);
+        act(&mut s, ui::Action::ConfirmSwitch);
+        assert_eq!(current(&s).unwrap().0.preset.as_deref(), Some("Glass Bow"));
+        assert_eq!(selected(&s).unwrap().1.attack(), Attack::Pluck);
+        act(&mut s, ui::Action::Apply);
+        assert_eq!(selected(&s).unwrap().1.attack(), Attack::Bow);
+        let m = current(&s).unwrap().0.clone();
+        strip::dispatch_strings(
+            &mut s,
+            strip::StringsAction::Reset {
+                strings: m.key,
+                revision: m.revision,
+                param: 4,
+            },
+        );
+        act(&mut s, ui::Action::Apply);
+        let part = selected(&s).unwrap().1;
+        assert_eq!(part.attack(), Attack::Bow);
+        assert_eq!(part.base().bow_pressure, 0.);
+        assert!(articulation(part.attack(), part.base().bow_pressure).contains("silent"));
+        Ok(())
+    }
+}

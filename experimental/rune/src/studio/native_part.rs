@@ -16,8 +16,16 @@ const STEP: i64 = 240;
 #[path = "native_part/tests.rs"]
 mod tests;
 
+#[cfg(feature = "workspace-experimental")]
+#[path = "native_part/strings.rs"]
+mod strings;
+#[cfg(feature = "workspace-experimental")]
+pub(crate) use strings::{capture_strings, workspace_sync, workspace_view};
+
 #[derive(Default)]
 pub struct State {
+    #[cfg(feature = "workspace-experimental")]
+    strings: strings::State,
     panel: Option<ui::State>,
     bound: Option<(TrackId, DeviceId, u64)>,
     generation: u64,
@@ -105,6 +113,13 @@ fn sync(s: &mut Studio) -> bool {
     if s.page != Page::Notes {
         return false;
     }
+    let show_lanes = s.native.tone;
+    sync_panel(s, show_lanes)
+}
+
+// Compose and Notes use one guarded editor. Only the native poll owns the
+// print receiver; refreshing a second presentation never polls that job.
+fn sync_panel(s: &mut Studio, show_lanes: bool) -> bool {
     let rev = s.song.ctl.document_revision();
     let Some(track) = s.song.doc().tracks().get(s.track) else {
         return false;
@@ -113,7 +128,7 @@ fn sync(s: &mut Studio) -> bool {
         .bound
         .is_some_and(|(id, _, r)| id == track.id() && r == rev)
     {
-        if s.native.tone
+        if show_lanes
             && s.native.lane_tick != Some(s.anchor)
             && let Some((_, part)) = selected(s)
             && let Some(panel) = &mut s.native.panel
@@ -202,6 +217,16 @@ fn sync(s: &mut Studio) -> bool {
     true
 }
 
+fn patch_attack(panel: &ui::State, values: [f32; 7], fallback: Attack) -> Attack {
+    match panel.presets.iter().find(|p| p.values == values) {
+        Some(p) if matches!(p.key.as_str(), "strings/glass-bow" | "strings/velvet-bow") => {
+            Attack::Bow
+        }
+        Some(_) => Attack::Pluck,
+        None => fallback,
+    }
+}
+
 impl ui::Host for Studio {
     fn manifold(&self) -> &ui::State {
         self.native.panel.as_ref().expect("mounted native panel")
@@ -258,18 +283,7 @@ impl ui::Host for Studio {
             return;
         }
         let snapshot = self.song.doc().clone();
-        let attack = match self
-            .manifold()
-            .presets
-            .iter()
-            .find(|p| p.values == array(base))
-        {
-            Some(p) if matches!(p.key.as_str(), "strings/glass-bow" | "strings/velvet-bow") => {
-                Attack::Bow
-            }
-            Some(_) => Attack::Pluck,
-            None => state.attack(),
-        };
+        let attack = patch_attack(self.manifold(), array(base), state.attack());
         self.run(|c| c.apply_string_patch(&snapshot, id, owner, base, attack));
         if !self.notice.is_empty() {
             self.native.bound = None;
