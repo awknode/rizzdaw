@@ -2261,3 +2261,14 @@ the role index documents the CLI macro gap. Optional exact CLI `db0b9ff0`
 bounded chord-inversion and swung-grid quantize checks pass. Validator:
 `cargo run --locked --release --example fw265_276_twelve_sounds`. Generated
 projects/media remain private and uncommitted.
+
+### FW277–288 editable arrangement workflow
+
+`FW277-288-ARRANGEMENT-WORKFLOW.md` proves an end-to-end small arrangement
+workflow using six FW265–276 sounds: editable independent clip duplication,
+reusable harmonic/rhythm cells, reprise variation, point automation, Matrix
+modulation, sends, returns, gain staging, alternate arrangement, fresh-process
+saved/reopened render comparison and three real CLI blocker cases with a
+musician guide. Validator: `cargo run --locked --release --example
+fw277_288_arrangement_workflow`. Generated projects/media remain private and
+uncommitted.

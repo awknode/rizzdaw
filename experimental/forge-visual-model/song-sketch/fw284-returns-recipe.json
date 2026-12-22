@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "add_return",
+      "name": "Cell Verb",
+      "effect": "reverb"
+    },
+    {
+      "op": "add_return",
+      "name": "Cell Echo",
+      "effect": "delay"
+    },
+    {
+      "op": "automate",
+      "track": "Cell Verb",
+      "lane": "volume",
+      "points": [
+        {
+          "tick": 0,
+          "value": -12.0
+        },
+        {
+          "tick": 30720,
+          "value": -7.0
+        },
+        {
+          "tick": 61440,
+          "value": -12.0
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Cell Echo",
+      "lane": "volume",
+      "points": [
+        {
+          "tick": 0,
+          "value": -18.0
+        },
+        {
+          "tick": 30720,
+          "value": -11.0
+        },
+        {
+          "tick": 61440,
+          "value": -16.0
+        }
+      ]
+    }
+  ]
+}

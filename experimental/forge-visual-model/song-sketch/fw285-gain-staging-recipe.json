@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "mix",
+      "track": "Anchor Wire Sub",
+      "volume_db": -2.0,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Copper Chorus Poly Keys",
+      "volume_db": -4.0
+    },
+    {
+      "op": "mix",
+      "track": "Aerial Field Atmosphere",
+      "volume_db": -5.0
+    },
+    {
+      "op": "mix",
+      "track": "Meridian Bright Lead",
+      "volume_db": -2.5
+    },
+    {
+      "op": "mix",
+      "track": "Bloom Grid Percussion",
+      "volume_db": -6.0
+    },
+    {
+      "op": "mix",
+      "track": "A7 Horizon Transition",
+      "volume_db": -8.0
+    },
+    {
+      "op": "master",
+      "volume_db": -2.5
+    }
+  ]
+}

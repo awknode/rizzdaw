@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "route",
+      "track": "Aerial Field Atmosphere",
+      "send": "Cell Verb",
+      "send_db": -12.0
+    },
+    {
+      "op": "route",
+      "track": "Meridian Bright Lead",
+      "send": "Cell Verb",
+      "send_db": -10.0
+    },
+    {
+      "op": "route",
+      "track": "Copper Chorus Poly Keys",
+      "send": "Cell Echo",
+      "send_db": -15.0
+    },
+    {
+      "op": "route",
+      "track": "A7 Horizon Transition",
+      "send": "Cell Verb",
+      "send_db": -7.0
+    }
+  ]
+}
