@@ -426,8 +426,32 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
     assert_eq!(rt.state.song.clips, 0, "{}", rt.state.notice);
     let original = fs::read(&song)?;
     file_menu(&mut rt, "import");
+    #[cfg(target_os = "linux")]
+    {
+        // Linux offers a portal-independent path first. Exercise its real
+        // System… button before answering the native chooser.
+        rt.frame(0.016);
+        assert!(rt.find("import-path").is_some(), "{}", rt.state.notice);
+        rt.click("import-native");
+        rt.poll = Some(poll);
+    }
     rt.resolve_file_dialog(Some(wav)).unwrap();
     rt.frame(0.016);
+    #[cfg(target_os = "linux")]
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while rt.state.song.ctl.browser_import_active() {
+            anyhow::ensure!(
+                std::time::Instant::now() < deadline,
+                "import timed out: {}",
+                rt.state.notice
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            rt.frame(0.016);
+        }
+        rt.frame(0.016);
+        assert!(rt.find("import-audio").is_none(), "{}", rt.state.notice);
+    }
     assert_eq!(rt.state.song.clips, 1, "{}", rt.state.notice);
     assert_eq!(rt.state.song.peaks.len(), 1);
     rt.click("Undo");
