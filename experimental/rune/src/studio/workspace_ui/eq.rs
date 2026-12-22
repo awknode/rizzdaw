@@ -436,6 +436,31 @@ pub const EQ_WIDTH: f32 = 480.0;
 pub const EQ_HEIGHT: f32 = 200.0;
 pub const EQ_GAIN_SPAN_DB: f32 = 24.0; // ±12 dB display window
 
+/// Responsive canvas size (UIW14). The frequency/gain mappings are
+/// normalized 0..1 and therefore resolution-independent — the size only
+/// scales rendering and pointer hit geometry, never the parameter math.
+/// Additive: `view` keeps the minimum size exactly; `view_sized` opts in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EqSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl EqSize {
+    /// 480×200 — the contract minimum, and the default.
+    pub const MINIMUM: Self = Self { width: 480.0, height: 200.0 };
+    /// 840×260 — the standard target.
+    pub const TARGET: Self = Self { width: 840.0, height: 260.0 };
+    /// 1200×360 — expanded.
+    pub const EXPANDED: Self = Self { width: 1200.0, height: 360.0 };
+}
+
+impl Default for EqSize {
+    fn default() -> Self {
+        Self::MINIMUM
+    }
+}
+
 fn gain_to_y(db: f32) -> f32 {
     // +12 dB at top, -12 at bottom.
     (0.5 - db / EQ_GAIN_SPAN_DB).clamp(0.0, 1.0)
@@ -445,7 +470,7 @@ fn y_to_gain(y: f32) -> f32 {
     (0.5 - y.clamp(0.0, 1.0)) * EQ_GAIN_SPAN_DB
 }
 
-fn eq_shape(model: &EqModel, drag: Option<&EqDrag>, t: Tokens) -> Shape {
+fn eq_shape(model: &EqModel, drag: Option<&EqDrag>, t: Tokens, size: EqSize) -> Shape {
     let mut shape = Shape::new();
     // Response curve: exactly the supplied (hz, db) bins, log-mapped.
     if model.response.len() >= 2 {
@@ -454,8 +479,8 @@ fn eq_shape(model: &EqModel, drag: Option<&EqDrag>, t: Tokens) -> Shape {
             .iter()
             .map(|&(hz, db)| {
                 [
-                    freq_to_x(model, hz) * EQ_WIDTH,
-                    gain_to_y(db) * EQ_HEIGHT,
+                    freq_to_x(model, hz) * size.width,
+                    gain_to_y(db) * size.height,
                 ]
             })
             .collect();
@@ -463,9 +488,9 @@ fn eq_shape(model: &EqModel, drag: Option<&EqDrag>, t: Tokens) -> Shape {
     }
     // Center line and ±6/±12 grid.
     for db in [-12.0, -6.0, 0.0, 6.0, 12.0] {
-        let y = gain_to_y(db) * EQ_HEIGHT;
+        let y = gain_to_y(db) * size.height;
         let c = if db == 0.0 { t.stroke } else { t.panel };
-        shape = shape.rect([0.0, y - 0.5, EQ_WIDTH, 1.0], c);
+        shape = shape.rect([0.0, y - 0.5, size.width, 1.0], c);
     }
     // Band handles at their exact positions, dragged bands at preview.
     for band in &model.bands {
@@ -473,14 +498,25 @@ fn eq_shape(model: &EqModel, drag: Option<&EqDrag>, t: Tokens) -> Shape {
             Some(d) => (d.freq, if d.q_mode { band.gain_db } else { d.gain }),
             None => (band.freq_hz, band.gain_db),
         };
-        let x = freq_to_x(model, hz) * EQ_WIDTH;
-        let y = gain_to_y(db) * EQ_HEIGHT;
+        let x = freq_to_x(model, hz) * size.width;
+        let y = gain_to_y(db) * size.height;
         shape = shape.rect([x - 3.0, y - 3.0, 6.0, 6.0], t.accent);
     }
     shape
 }
 
-pub fn view<S: EqHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &EqModel) -> El {
+pub fn view<S: EqHost + 'static>(s: &S, cx: &mut Cx<S>, t: Tokens, model: &EqModel) -> El {
+    view_sized(s, cx, t, model, EqSize::MINIMUM)
+}
+
+/// Sized variant (UIW14): identical interaction contract at any size.
+pub fn view_sized<S: EqHost + 'static>(
+    s: &S,
+    _cx: &mut Cx<S>,
+    t: Tokens,
+    model: &EqModel,
+    size: EqSize,
+) -> El {
     let key = format!("wui-eq-{}", model.key);
     if model.response.is_empty() {
         return col()
@@ -506,7 +542,7 @@ pub fn view<S: EqHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &EqMo
     }
     let state = s.eq_ui();
     let drag = state.drag.as_ref();
-    let shape = eq_shape(model, drag, t);
+    let shape = eq_shape(model, drag, t, size);
     let revision = model.revision;
     let mkey = model.key.clone();
 
@@ -517,23 +553,21 @@ pub fn view<S: EqHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &EqMo
         .gap(S1);
 
     let nyq = nyquist(model);
-    let surface = canvas(shape.view_box(EQ_WIDTH, EQ_HEIGHT))
+    let surface = canvas(shape.view_box(size.width, size.height))
         .key(format!("{key}-surface"))
-        .w(EQ_WIDTH)
-        .h(EQ_HEIGHT)
+        .w(size.width)
+        .h(size.height)
         .on_drag(move |s: &mut S, d: &mut rune::Drag, _tx| match d.phase {
             Phase::Down => {
                 // Hit-test the nearest band handle within 10pt; otherwise
                 // the press is inert (no phantom band creation).
-                let fx = d.x / EQ_WIDTH;
-                let fy = d.y / EQ_HEIGHT;
-                let hz = x_to_freq_model(mkey.as_str(), s, fx);
-                let db = y_to_gain(fy);
+                let fx = d.x / size.width;
+                let fy = d.y / size.height;
                 let mut best: Option<(String, f32)> = None;
                 if let Some(model) = s.eq_model(&mkey) {
                     for band in &model.bands {
-                        let bx = freq_to_x(model, band.freq_hz) * EQ_WIDTH;
-                        let by = gain_to_y(band.gain_db) * EQ_HEIGHT;
+                        let bx = freq_to_x(model, band.freq_hz) * size.width;
+                        let by = gain_to_y(band.gain_db) * size.height;
                         let dist = ((bx - d.x).powi(2) + (by - d.y).powi(2)).sqrt();
                         if dist <= 10.0 && best.as_ref().is_none_or(|(_, bd)| dist < *bd) {
                             best = Some((band.key.clone(), dist));
@@ -541,32 +575,63 @@ pub fn view<S: EqHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &EqMo
                     }
                 }
                 if let Some((band, _)) = best {
-                    let _ = (hz, db);
+                    // Grab-offset contract (RW6): the press position is
+                    // scratch-pinned for the whole gesture and NO Update is
+                    // dispatched at Down — a click without motion emits
+                    // nothing but the Begin/End bracket, never a jump to
+                    // the click coordinates. Shift at press time selects
+                    // the real Q mode (vertical travel adjusts Q).
+                    d.set_data_xy([fx, fy]);
                     dispatch_eq(
                         s,
                         EqAction::Begin {
                             band: band.clone(),
                             revision,
-                            q_mode: false,
+                            q_mode: d.press_mods().shift,
                         },
                     );
-                    if let Some(model) = s.eq_model(&mkey) {
-                        let hz = x_to_freq(model, fx);
-                        let vertical = y_to_gain(fy);
-                        let _ = (hz, vertical);
-                        dispatch_eq(s, EqAction::Update { band, freq_hz: hz, vertical });
-                    }
                 }
             }
             Phase::Move => {
-                let fx = (d.x / EQ_WIDTH).clamp(0.0, 1.0);
-                let fy = (d.y / EQ_HEIGHT).clamp(0.0, 1.0);
+                let fx = (d.x / size.width).clamp(0.0, 1.0);
+                let fy = (d.y / size.height).clamp(0.0, 1.0);
+                let [press_fx, press_fy] = d.data_xy();
                 if let Some(model) = s.eq_model(&mkey) {
-                    let hz = clamp_freq(model, x_to_freq(model, fx));
-                    let vertical = y_to_gain(fy);
-                    let band = s.eq_ui().drag.as_ref().map(|d| d.band.clone());
-                    if let Some(band) = band {
-                        dispatch_eq(s, EqAction::Update { band, freq_hz: hz, vertical });
+                    let drag_state = s.eq_ui().drag.clone();
+                    if let Some(drag) = drag_state {
+                        // Frequency: exact log-domain ratio from the grab
+                        // point — dragging back to the press position
+                        // restores the exact start frequency.
+                        let press_hz = x_to_freq(model, press_fx);
+                        let now_hz = x_to_freq(model, fx);
+                        let hz = clamp_freq(model, drag.start_freq * (now_hz / press_hz));
+                        let press_v = y_to_gain(press_fy);
+                        let now_v = y_to_gain(fy);
+                        let band_key = drag.band.clone();
+                        let band_def = model.bands.iter().find(|b| {
+                            format!("{}:{}", model.key, b.key) == band_key || b.key == band_key
+                        });
+                        let vertical = if drag.q_mode {
+                            // Real Q mode: vertical travel scales Q by
+                            // exact powers of two — half the canvas height
+                            // upward doubles twice (×4). Downward divides.
+                            let octaves = -(fy - press_fy) * 4.0;
+                            let q = drag.start_q * 2.0_f32.powf(octaves);
+                            match band_def {
+                                Some(b) => q.clamp(b.min_q, b.max_q),
+                                None => q.max(0.01),
+                            }
+                        } else {
+                            // Gain: exact linear delta from the grab point,
+                            // clamped to the band's contract range.
+                            let delta = now_v - press_v;
+                            let g = drag.start_gain + delta;
+                            match band_def {
+                                Some(b) => g.clamp(b.min_gain_db, b.max_gain_db),
+                                None => g,
+                            }
+                        };
+                        dispatch_eq(s, EqAction::Update { band: drag.band, freq_hz: hz, vertical });
                     }
                 }
             }
@@ -586,8 +651,21 @@ pub fn view<S: EqHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &EqMo
     // Numeric alternative: one focusable row per band with exact entry
     // plus keyboard nudges. Arrows move frequency in exact octaves/12
     // semitone steps, up/down gain in 0.5 dB, Q with shift.
-    let mut bands_row = row().key(format!("{key}-bands")).gap(S2);
+    // Responsive readout wrapping (UIW14/RW6): bands flow into rows of
+    // `per_row` columns chosen from the canvas width — at 950pt four per
+    // row (4×2 for eight bands), at minimum width two per row — so no
+    // readout ever truncates off-canvas at any contracted size.
+    let per_row = (size.width / 220.0).floor().max(1.0) as usize;
+    let mut bands_row = col().key(format!("{key}-bands")).gap(S1);
+    let mut current_row = row().gap(S2);
+    let mut in_row = 0usize;
     for band in &model.bands {
+        if in_row == per_row {
+            bands_row = bands_row.child(current_row);
+            current_row = row().gap(S2);
+            in_row = 0;
+        }
+        in_row += 1;
         let bkey = band.key.clone();
         let bkey2 = band.key.clone();
         let entering = state.entry.as_deref() == Some(band.key.as_str());
@@ -727,16 +805,16 @@ pub fn view<S: EqHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &EqMo
                 );
             }
         }
-        bands_row = bands_row.child(band_col);
+        current_row = current_row.child(band_col);
+    }
+    if in_row > 0 {
+        bands_row = bands_row.child(current_row);
     }
     root = root.child(bands_row);
     let _ = S1;
     root
 }
 
-fn x_to_freq_model<S: EqHost>(key: &str, s: &S, x: f32) -> f32 {
-    s.eq_model(key).map(|m| x_to_freq(m, x)).unwrap_or(0.0)
-}
 
 fn clamp_freq_key<S: EqHost>(s: &S, band: &str, hz: f32) -> f32 {
     find_model(s, band).map(|m| clamp_freq(m, hz)).unwrap_or(hz)

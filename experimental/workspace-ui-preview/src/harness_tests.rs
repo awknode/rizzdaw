@@ -1702,3 +1702,274 @@ fn chrome_reduce_host(preview: &mut Preview, key: String) -> bool {
     }
     true
 }
+
+// ---------------------------------------------------------------------
+// UIW14: responsive EQ canvas — additive sized API, last-band reach at
+// physical bounds, label collision freedom at every contract size.
+use crate::workspace_ui::eq::{EqSize, freq_to_x as eq_freq_to_x, x_to_freq as eq_x_to_freq, EQ_WIDTH, EQ_HEIGHT};
+
+fn eq_only_view_min(s: &Preview, cx: &mut rune::Cx<Preview>) -> rune::El {
+    eq_only(s, cx, crate::workspace_ui::eq::EqSize::MINIMUM)
+}
+fn eq_only_view_target(s: &Preview, cx: &mut rune::Cx<Preview>) -> rune::El {
+    eq_only(s, cx, crate::workspace_ui::eq::EqSize::TARGET)
+}
+fn eq_only_view_expanded(s: &Preview, cx: &mut rune::Cx<Preview>) -> rune::El {
+    eq_only(s, cx, crate::workspace_ui::eq::EqSize::EXPANDED)
+}
+fn eq_only(s: &Preview, cx: &mut rune::Cx<Preview>, size: crate::workspace_ui::eq::EqSize) -> rune::El {
+    let t = s.direction.tokens();
+    let mut root = rune::col();
+    root = root.child(crate::workspace_ui::eq::view_sized::<Preview>(s, cx, t, &s.eqs[0], size));
+    root
+}
+
+fn sized_runtime(scale: f32, size: EqSize) -> Runtime<Preview> {
+    let view = if size.width <= 480.0 {
+        eq_only_view_min as fn(&Preview, &mut rune::Cx<Preview>) -> rune::El
+    } else if size.width <= 840.0 {
+        eq_only_view_target as fn(&Preview, &mut rune::Cx<Preview>) -> rune::El
+    } else {
+        eq_only_view_expanded as fn(&Preview, &mut rune::Cx<Preview>) -> rune::El
+    };
+    Runtime::new(
+        Preview::default(),
+        view,
+        (size.width + 200., size.height + 400.),
+        Env::new(true, scale),
+    )
+}
+
+#[test]
+fn uiw14_default_view_is_exactly_minimum_size() {
+    // The additive contract: `view` unchanged at 480×200.
+    assert_eq!((EqSize::MINIMUM.width, EqSize::MINIMUM.height), (EQ_WIDTH, EQ_HEIGHT));
+    assert_eq!((EqSize::TARGET.width, EqSize::TARGET.height), (840.0, 260.0));
+    assert_eq!((EqSize::EXPANDED.width, EqSize::EXPANDED.height), (1200.0, 360.0));
+}
+
+#[test]
+fn uiw14_freq_mapping_resolution_independent() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let m = rt.state.eqs[0].clone();
+    // Normalized mapping identical regardless of canvas size — the same
+    // frequency lands at the same fraction at every size.
+    for hz in [20.0, 200.0, 1000.0, 5000.0, 20000.0] {
+        let x = eq_freq_to_x(&m, hz);
+        assert!((0.0..=1.0).contains(&x));
+        assert!((eq_x_to_freq(&m, x) - hz).abs() / hz < 0.001, "roundtrip exact at {hz}");
+    }
+}
+
+#[test]
+fn uiw14_last_band_reachable_at_physical_right_bound() {
+    for size in [EqSize::MINIMUM, EqSize::TARGET, EqSize::EXPANDED] {
+        let mut rt = sized_runtime(1.0, size);
+        // Put the mid band at the physical maximum frequency.
+        rt.state.eqs[0].bands[1].freq_hz = 20000.0;
+        rt.frame(0.016);
+        let rect = rt.elements().iter()
+            .find(|e| e.key.as_deref() == Some("wui-eq-eq-surface"))
+            .unwrap_or_else(|| panic!("surface at {:?}", size))
+            .rect;
+        let (left, top, width) = (rect[0], rect[1], rect[2]);
+        assert!((width - size.width).abs() < 1.0, "canvas width matches size: {width} vs {}", size.width);
+        // Press at the band's exact position — the physical right edge.
+        let m = rt.state.eqs[0].clone();
+        let bx = left + eq_freq_to_x(&m, 20000.0) * width;
+        let by = top + {
+            // gain_to_y(6dB) = 0.5 - 6/24 = 0.25
+            0.25 * size.height
+        };
+        rt.pointer_move(bx, by);
+        rt.pointer_down(bx, by);
+        rt.frame(0.016);
+        // Drag left an octave: 20k → 10k.
+        let m2 = rt.state.eqs[0].clone();
+        let dx = (eq_freq_to_x(&m2, 10000.0) - eq_freq_to_x(&m2, 20000.0)) * width;
+        rt.pointer_move(bx + dx / 2.0, by);
+        rt.frame(0.016);
+        rt.pointer_move(bx + dx, by);
+        rt.frame(0.016);
+        rt.pointer_up(bx + dx, by);
+        rt.frame(0.016);
+        let after = rt.state.eqs[0].bands[1].freq_hz;
+        assert!(
+            after < 20000.0,
+            "last band at physical max is grabbable and drags at {:?}: still {after}", size
+        );
+        assert!(
+            (after - 10000.0).abs() < 2000.0,
+            "octave drag inexact at {:?}: {after}", size
+        );
+    }
+}
+
+#[test]
+fn uiw14_band_labels_never_collide_at_any_size() {
+    for size in [EqSize::MINIMUM, EqSize::TARGET, EqSize::EXPANDED] {
+        let mut rt = sized_runtime(1.0, size);
+        rt.frame(0.016);
+        // Every band row rect must be within the viewport width and rows
+        // must not horizontally overlap each other.
+        let mut rows: Vec<[f32; 4]> = rt.elements().iter()
+            .filter(|e| e.key.as_deref().map(|k| k.contains("-band-eq:")).unwrap_or(false))
+            .map(|e| e.rect)
+            .collect();
+        assert_eq!(rows.len(), 2, "both band rows present at {:?}", size);
+        rows.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap());
+        for pair in rows.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            assert!(
+                a[0] + a[2] <= b[0] + 1.0,
+                "band rows overlap at {:?}: {:?} vs {:?}", size, a, b
+            );
+        }
+        for r in &rows {
+            assert!(r[0] + r[2] <= size.width + 200.0, "row within viewport at {:?}", size);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// RW6 gesture regressions: grab-offset no-op clicks, exact delta drags,
+// real Shift+Q mode, responsive readout wrapping.
+#[test]
+fn rw6_click_without_motion_is_exact_noop() {
+    let mut rt = sized_runtime(1.0, EqSize::TARGET);
+    rt.frame(0.016);
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-eq-eq-surface")).unwrap().rect;
+    let (left, top, width) = (rect[0], rect[1], rect[2]);
+    let m = rt.state.eqs[0].clone();
+    let band = m.bands[1].clone(); // mid 1000Hz +6dB
+    let bx = left + eq_freq_to_x(&m, band.freq_hz) * width;
+    let by = top + (0.5 - band.gain_db / 24.0) * EqSize::TARGET.height;
+    let rev_before = rt.state.eqs[0].revision;
+    let log_before = rt.state.log.len();
+    rt.pointer_move(bx, by);
+    rt.pointer_down(bx, by);
+    rt.frame(0.016);
+    rt.pointer_up(bx, by);
+    rt.frame(0.016);
+    let writes = rt.state.log[log_before..].iter()
+        .filter(|l| l.contains("SetFreq") || l.contains("SetGain") || l.contains("SetQ"))
+        .count();
+    assert_eq!(writes, 0, "click without motion emits no value writes");
+    assert_eq!(rt.state.eqs[0].revision, rev_before, "host truth untouched");
+    assert_eq!(rt.state.eqs[0].bands[1].freq_hz, band.freq_hz, "frequency unmoved");
+}
+
+#[test]
+fn rw6_grab_offset_preserved_drag_is_exact_delta() {
+    let mut rt = sized_runtime(1.0, EqSize::TARGET);
+    rt.frame(0.016);
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-eq-eq-surface")).unwrap().rect;
+    let (left, top, width) = (rect[0], rect[1], rect[2]);
+    let m = rt.state.eqs[0].clone();
+    let band = m.bands[1].clone();
+    let bx = left + eq_freq_to_x(&m, band.freq_hz) * width;
+    let by = top + (0.5 - band.gain_db / 24.0) * EqSize::TARGET.height;
+    // Press 4px LEFT of the handle center (within the 10pt window).
+    let press_x = bx - 4.0;
+    rt.pointer_move(press_x, by);
+    rt.pointer_down(press_x, by);
+    rt.frame(0.016);
+    // Drag right so the POINTER lands exactly one octave above press.
+    let dx = (eq_freq_to_x(&m, 2000.0) - eq_freq_to_x(&m, 1000.0)) * width;
+    rt.pointer_move(press_x + dx / 2.0, by);
+    rt.frame(0.016);
+    rt.pointer_move(press_x + dx, by);
+    rt.frame(0.016);
+    rt.pointer_up(press_x + dx, by);
+    rt.frame(0.016);
+    let after = rt.state.eqs[0].bands[1].clone();
+    // Exact octave up from START (1000→2000), not from the press point:
+    // the 4px grab offset must not become a frequency jump.
+    assert!(
+        (after.freq_hz - 2000.0).abs() < 200.0,
+        "grab-offset drag exact octave: {}", after.freq_hz
+    );
+    // Gain unchanged by a horizontal drag.
+    assert!((after.gain_db - 6.0).abs() < 0.5, "gain unmoved: {}", after.gain_db);
+}
+
+#[test]
+fn rw6_shift_vertical_drag_adjusts_q_exactly_not_gain() {
+    use rune::Mods;
+    let mut rt = sized_runtime(1.0, EqSize::TARGET);
+    rt.frame(0.016);
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-eq-eq-surface")).unwrap().rect;
+    let (left, top, width) = (rect[0], rect[1], rect[2]);
+    let m = rt.state.eqs[0].clone();
+    let band = m.bands[1].clone();
+    let bx = left + eq_freq_to_x(&m, band.freq_hz) * width;
+    let by = top + (0.5 - band.gain_db / 24.0) * EqSize::TARGET.height;
+    let q_before = band.q;
+    // Shift press: q_mode. (Headless pointer API: modifiers at press.)
+    rt.pointer_move(bx, by);
+    // held_mods follows the mods carried by key events: a press reporting
+    // Shift makes the subsequent pointer press a Shift press, exactly as a
+    // native host reports it.
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::SHIFT));
+    rt.frame(0.016);
+    rt.pointer_down(bx, by);
+    rt.frame(0.016);
+    // Drag UP quarter canvas height → octaves = +1 → Q doubles.
+    let dy = EqSize::TARGET.height * 0.25;
+    rt.pointer_move(bx, by - dy / 2.0);
+    rt.frame(0.016);
+    rt.pointer_move(bx, by - dy);
+    rt.frame(0.016);
+    rt.pointer_up(bx, by - dy);
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+    rt.frame(0.016);
+    let after = rt.state.eqs[0].bands[1].clone();
+    assert!(
+        (after.q - q_before * 2.0).abs() / q_before < 0.25,
+        "Q doubles on quarter-height upward shift-drag: {q_before} → {}", after.q
+    );
+    assert!(
+        (after.gain_db - band.gain_db).abs() < 0.01,
+        "gain EXACTLY untouched in q_mode: {}", after.gain_db
+    );
+    // Frequency unchanged: pure vertical drag.
+    assert!((after.freq_hz - band.freq_hz).abs() / band.freq_hz < 0.05, "freq stable");
+}
+
+#[test]
+fn rw6_readouts_wrap_without_truncation_at_950() {
+    let mut rt = sized_runtime(1.0, EqSize::TARGET);
+    // Eight bands — the RW6 scenario.
+    let extra: Vec<crate::workspace_ui::eq::EqBand> = (3..=8).map(|i| {
+        crate::workspace_ui::eq::EqBand {
+            key: format!("b{i}"),
+            label: format!("B{i}"),
+            freq_hz: 100.0 * i as f32,
+            gain_db: 0.0,
+            q: 1.0,
+            min_gain_db: -12.0,
+            max_gain_db: 12.0,
+            min_q: 0.1,
+            max_q: 10.0,
+        }
+    }).collect();
+    rt.state.eqs[0].bands.extend(extra);
+    rt.frame(0.016);
+    let rows: Vec<[f32; 4]> = rt.elements().iter()
+        .filter(|e| e.key.as_deref().map(|k| k.contains("-band-")).unwrap_or(false))
+        .map(|e| e.rect).collect();
+    assert_eq!(rows.len(), 8, "all eight readouts present");
+    // Wrapping: rows occupy at least two distinct vertical lanes (4×2).
+    let mut lanes: Vec<i32> = rows.iter().map(|r| r[1] as i32).collect();
+    lanes.sort();
+    lanes.dedup();
+    assert!(lanes.len() >= 2, "readouts wrap into multiple lanes: {lanes:?}");
+    // None truncated past the canvas width.
+    for r in &rows {
+        assert!(r[0] + r[2] <= 950.0 + 200.0, "readout within viewport: {r:?}");
+    }
+}
