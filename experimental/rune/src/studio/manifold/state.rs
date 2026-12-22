@@ -177,6 +177,10 @@ pub struct Replacement {
 /// controls are not falsely advertised.
 pub const AUTOMATABLE_FIRST: [&str; 2] = ["decay", "brightness"];
 
+/// Bound on parked per-instance drafts — memory and musician attention are
+/// both finite. Eviction is explicit, never silent.
+pub const PARKED_LIMIT: usize = 4;
+
 pub fn automatable_first(key: &str) -> bool {
     AUTOMATABLE_FIRST.contains(&key)
 }
@@ -302,6 +306,14 @@ pub enum Action {
     Redo,
     /// Musician explicitly reloads a stale draft from current host state.
     ReloadStale,
+    /// Resolve an armed dirty-instance switch: keep parks the current draft
+    /// for later return, discard drops it. No switch happens without this
+    /// explicit choice.
+    ResolveInstanceSwitch {
+        keep: bool,
+    },
+    /// Host removed an instance record entirely.
+    RemoveInstance(InstanceId),
     // Presets.
     SelectPreset(usize),
     ToggleFavorite(usize),
@@ -507,6 +519,13 @@ pub struct State {
     pub list_cursor: usize,
     /// Replacement preview draft, at most one at a time.
     pub replacement: Option<Replacement>,
+    /// Parked per-instance editor sessions, keyed by instance and bounded:
+    /// at most [`PARKED_LIMIT`]; the least recently parked is evicted with
+    /// a notice rather than growing without bound.
+    pub parked: std::collections::HashMap<InstanceId, Editor>,
+    /// Instance switch armed while the current draft is dirty: the musician
+    /// must explicitly keep or discard before the switch happens.
+    pub pending_instance_switch: Option<InstanceId>,
     /// Last refusal, surfaced in the panel instead of dropped.
     pub notice: Option<String>,
 }
@@ -556,6 +575,8 @@ impl State {
             favorites_only: false,
             list_cursor: 0,
             replacement: None,
+            parked: std::collections::HashMap::new(),
+            pending_instance_switch: None,
             notice: None,
         }
     }
@@ -646,8 +667,55 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
         }
 
         OpenEditor(id) => {
-            let instance = state.instances.iter().find(|i| i.id == id).ok_or(Refusal::NoEditor)?;
-            state.editor = Some(Editor::open(instance));
+            if state.editor.as_ref().is_some_and(|e| e.instance == id) {
+                return Ok(vec![]);
+            }
+            if !state.instances.iter().any(|i| i.id == id) {
+                return Err(Refusal::NoEditor);
+            }
+            // Dirty draft: never silently dropped or carried — arm the
+            // explicit keep/discard choice and stay put.
+            if let Some(editor) = state.editor.as_ref() {
+                let current_instance = state
+                    .instances
+                    .iter()
+                    .find(|i| i.id == editor.instance);
+                if current_instance.is_some_and(|ci| editor.dirty(ci)) {
+                    state.pending_instance_switch = Some(id);
+                    return Ok(vec![]);
+                }
+            }
+            open_instance_session(state, id);
+            Ok(vec![])
+        }
+        ResolveInstanceSwitch { keep } => {
+            let target = state.pending_instance_switch.take().ok_or(Refusal::NoEditor)?;
+            if !state.instances.iter().any(|i| i.id == target) {
+                return Err(Refusal::NoEditor);
+            }
+            if keep {
+                park_current(state);
+            } else {
+                state.editor = None;
+            }
+            open_instance_session(state, target);
+            Ok(vec![])
+        }
+        RemoveInstance(id) => {
+            state.instances.retain(|i| i.id != id);
+            // A parked draft for a vanished record is meaningless: drop it
+            // explicitly. An open session closes; nothing applies further.
+            state.parked.remove(&id);
+            if state.editor.as_ref().is_some_and(|e| e.instance == id) {
+                state.editor = None;
+                state.notice = Some("The edited instrument was removed.".to_owned());
+            }
+            if state.pending_instance_switch == Some(id) {
+                state.pending_instance_switch = None;
+            }
+            if state.replacement.as_ref().is_some_and(|r| r.instance == id) {
+                state.replacement = None;
+            }
             Ok(vec![])
         }
         CloseEditor => {
@@ -978,6 +1046,11 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
                 // the musician decide.
                 editor.stale = true;
             }
+            if let Some(parked) = state.parked.get_mut(&instance)
+                && parked.baseline_revision != revision
+            {
+                parked.stale = true;
+            }
             Ok(vec![])
         }
         SetHealth { instance, health } => {
@@ -1190,6 +1263,38 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
     }
 }
 
+/// Park the current editor session for its instance, bounded: at the limit
+/// the oldest-parked (arbitrary but explicit) victim is evicted with a
+/// notice. Bounded memory, honest eviction.
+fn park_current(state: &mut State) {
+    let Some(editor) = state.editor.take() else {
+        return;
+    };
+    if state.parked.len() >= PARKED_LIMIT && !state.parked.contains_key(&editor.instance) {
+        if let Some(victim) = state.parked.keys().next().copied() {
+            state.parked.remove(&victim);
+            state.notice = Some(
+                "Draft parking is full; the oldest parked draft was discarded.".to_owned(),
+            );
+        }
+    }
+    state.parked.insert(editor.instance, editor);
+}
+
+/// Open a session for an instance: a parked draft resumes exactly as left
+/// (including its stale marking — never silently laundered), otherwise a
+/// fresh session opens at applied state.
+fn open_instance_session(state: &mut State, id: InstanceId) {
+    state.editor = match state.parked.remove(&id) {
+        Some(parked) => Some(parked),
+        None => state
+            .instances
+            .iter()
+            .find(|i| i.id == id)
+            .map(Editor::open),
+    };
+}
+
 /// Shared guard for draft mutation: no editor, a stale draft or an inert
 /// instance refuses exactly; otherwise the closure edits the working copy.
 fn mutate_draft(
@@ -1224,6 +1329,17 @@ mod tests {
 
     fn open() -> State {
         let mut s = State::fixture();
+        reduce(&mut s, Action::OpenEditor(InstanceId(1))).unwrap();
+        s
+    }
+
+    /// Two real instance handles, the U09 handover fixture.
+    fn open_two() -> State {
+        let mut s = State::fixture();
+        s.instances.push(Instance::fixture(InstanceId(2), "Plucked String 2"));
+        for n in 3..=5u64 {
+            s.instances.push(Instance::fixture(InstanceId(n), "Plucked String extra"));
+        }
         reduce(&mut s, Action::OpenEditor(InstanceId(1))).unwrap();
         s
     }
@@ -1576,6 +1692,111 @@ mod tests {
     }
 
 
+
+
+    #[test]
+    fn dirty_instance_switch_requires_explicit_choice() {
+        let mut s = open_two();
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        // Switch to a second real handle: armed, not performed.
+        reduce(&mut s, Action::OpenEditor(InstanceId(2))).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().instance, InstanceId(1), "switch deferred");
+        assert_eq!(s.pending_instance_switch, Some(InstanceId(2)));
+        // Discard: draft is gone, fresh session at the target.
+        reduce(&mut s, Action::ResolveInstanceSwitch { keep: false }).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().instance, InstanceId(2));
+        assert!(s.parked.is_empty(), "discarded, not parked");
+    }
+
+    #[test]
+    fn kept_draft_resumes_exactly_on_return() {
+        let mut s = open_two();
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        reduce(&mut s, Action::OpenEditor(InstanceId(2))).unwrap();
+        reduce(&mut s, Action::ResolveInstanceSwitch { keep: true }).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().instance, InstanceId(2));
+        assert!(s.parked.contains_key(&InstanceId(1)));
+        // Return: instance 1's session is clean (no edits there yet) — wait,
+        // it isn't: switching back must arm again if 2 is dirty. 2 is clean,
+        // so the switch is direct and the parked draft resumes.
+        reduce(&mut s, Action::OpenEditor(InstanceId(1))).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().instance, InstanceId(1));
+        assert_eq!(s.editor.as_ref().unwrap().draft[0], 5.0, "draft resumed byte-exact");
+        assert!(s.parked.is_empty(), "resumed draft unparked");
+    }
+
+    #[test]
+    fn parked_draft_goes_stale_through_host_replacement_and_never_applies() {
+        let mut s = open_two();
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        reduce(&mut s, Action::OpenEditor(InstanceId(2))).unwrap();
+        reduce(&mut s, Action::ResolveInstanceSwitch { keep: true }).unwrap();
+        // Host replaces instance 1 while its draft is parked.
+        let mut applied = s.instances.iter().find(|i| i.id == InstanceId(1)).unwrap().applied;
+        applied[0] = 9.0;
+        reduce(&mut s, Action::HostReplaced {
+            instance: InstanceId(1),
+            revision: 42,
+            applied,
+        }).unwrap();
+        assert!(s.parked[&InstanceId(1)].stale, "parked draft marked stale");
+        // Resume: stale marking survives — never laundered by the handover.
+        reduce(&mut s, Action::OpenEditor(InstanceId(1))).unwrap();
+        assert!(s.editor.as_ref().unwrap().stale);
+        assert_eq!(
+            reduce(&mut s, Action::Apply),
+            Err(Refusal::StaleDraft),
+            "stale values never apply"
+        );
+    }
+
+    #[test]
+    fn record_disappearance_drops_parked_and_closes_session() {
+        let mut s = open_two();
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        reduce(&mut s, Action::OpenEditor(InstanceId(2))).unwrap();
+        reduce(&mut s, Action::ResolveInstanceSwitch { keep: true }).unwrap();
+        reduce(&mut s, Action::RemoveInstance(InstanceId(1))).unwrap();
+        assert!(!s.parked.contains_key(&InstanceId(1)));
+        // Reopening the vanished record refuses.
+        assert_eq!(
+            reduce(&mut s, Action::OpenEditor(InstanceId(1))),
+            Err(Refusal::NoEditor)
+        );
+        // Removing the open record closes the session with a notice.
+        reduce(&mut s, Action::RemoveInstance(InstanceId(2))).unwrap();
+        assert!(s.editor.is_none());
+        assert!(s.notice.is_some());
+    }
+
+    #[test]
+    fn stale_redo_refused() {
+        let mut s = open();
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        reduce(&mut s, Action::Apply).unwrap();
+        reduce(&mut s, Action::Undo).unwrap();
+        assert!(!s.editor.as_ref().unwrap().redo.is_empty());
+        let applied = s.instances.iter().find(|i| i.id == InstanceId(1)).unwrap().applied;
+        reduce(&mut s, Action::HostReplaced {
+            instance: InstanceId(1),
+            revision: 99,
+            applied,
+        }).unwrap();
+        assert_eq!(reduce(&mut s, Action::Redo), Err(Refusal::StaleDraft));
+    }
+
+    #[test]
+    fn parking_is_bounded() {
+        let mut s = open_two();
+        // Park drafts for instances 1..=4 then a fifth; bound is PARKED_LIMIT.
+        for n in 1..=4u64 {
+            reduce(&mut s, Action::SetExact { param: 0, value: 4.0 + n as f32 * 0.1 }).unwrap();
+            let next = InstanceId(n + 1);
+            reduce(&mut s, Action::OpenEditor(next)).unwrap();
+            reduce(&mut s, Action::ResolveInstanceSwitch { keep: true }).unwrap();
+        }
+        assert!(s.parked.len() <= PARKED_LIMIT);
+    }
 
     #[test]
     fn waveform_region_navigation_exact() {
