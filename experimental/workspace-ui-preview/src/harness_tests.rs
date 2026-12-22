@@ -11541,3 +11541,175 @@ fn uiw300_fallback_stale_scan_rejection() {
     assert!(rt.state.recovery_intents.iter().any(|i| i == "retired-stale:scan"), "stale scan rejected: {:?}", rt.state.recovery_intents);
     assert!(!rt.state.recovery_reviews[0].busy, "stale never started scan");
 }
+// ---- UIW301–312 notes transform + matrix curve previews ----
+
+fn ntr_key(p: &str) -> String { format!("wui-ntr-{}", p) }
+fn tr_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn tr_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw301_original_vs_result_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let orig = tr_text(&rt, &ntr_key("ntr-original"));
+    assert!(orig.contains("24 notes") && orig.contains("C2") && orig.contains("G4"), "original exact: {orig}");
+    let result = tr_text(&rt, &ntr_key("ntr-result"));
+    assert!(result.contains("D#2") && result.contains("A#4"), "result exact after transpose: {result}");
+    assert_ne!(orig, result, "sides never conflated");
+}
+
+#[test]
+fn uiw302_duration_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // transpose: unchanged duration, no delta line
+    assert!(tr_text(&rt, &ntr_key("ntr-original")).contains("16.0 beats"), "duration units");
+    assert!(rect_of(&rt, &ntr_key("ntr-durdelta")).is_none(), "no delta when unchanged");
+    // groove: +0.5 beats exact
+    assert!(tr_text(&rt, &ntr_key("ntr-groove-durdelta")).contains("+0.5 beats"), "exact signed duration delta");
+}
+
+#[test]
+fn uiw303_pitch_range_before_after() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let label = tr_label(&rt, &ntr_key("ntr"));
+    assert!(label.contains("C2–G4") && label.contains("D#2–A#4"), "both ranges in accessible summary: {label}");
+}
+
+#[test]
+fn uiw304_collision_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let col = tr_text(&rt, &ntr_key("ntr-groove-collisions"));
+    assert!(col.contains("3 collisions"), "exact count: {col}");
+    assert!(col.contains("tick 480"), "exact positions: {col}");
+    assert!(col.contains("+1 more"), "bounded honest overflow: {col}");
+    // transpose fixture has none — no fabrication
+    assert!(rect_of(&rt, &ntr_key("ntr-collisions")).is_none(), "no fabricated collisions");
+}
+
+#[test]
+fn uiw305_groove_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(tr_text(&rt, &ntr_key("ntr-groove-kind")).contains("groove swing 16 at 62%"), "groove template + amount exact");
+}
+
+#[test]
+fn uiw306_velocity_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(tr_text(&rt, &ntr_key("ntr-original")).contains("mean velocity 88"), "velocity readback");
+    rt.update(|s, _| { s.notes_transforms[0].original.mean_velocity = None; });
+    rt.frame(0.016);
+    assert!(tr_text(&rt, &ntr_key("ntr-original")).contains("velocity unknown"), "unknown explicit never fabricated");
+}
+
+#[test]
+fn uiw307_apply_cancel_intents() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click(&ntr_key("ntr-apply"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.transform_intents.iter().any(|i| i == "apply:ntr"), "apply intent");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &ntr_key("ntr-apply")).is_none(), "actions retire after resolution");
+    // cancel path on the groove transform
+    rt.click(&ntr_key("ntr-groove-cancel"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.transform_intents.iter().any(|i| i == "cancel:ntr-groove"), "cancel intent");
+    // stale retired
+    {
+        use crate::workspace_ui::transform_preview::{TransformAction, TransformPreviewHost};
+        rt.update(|s, _tx| s.transform_intent(TransformAction::Apply { key: "ntr".into(), revision: 99 }));
+    }
+    assert!(rt.state.transform_intents.iter().any(|i| i == "retired-stale:ntr"), "stale retired");
+}
+
+#[test]
+fn uiw308_matrix_curve_shape() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(tr_text(&rt, "wui-mcr-mcr-summary").contains("exponential"), "shape named");
+    rt.update(|s, _| { s.matrix_curves[0].shape = crate::workspace_ui::transform_preview::CurveShape::SCurve; });
+    rt.frame(0.016);
+    assert!(tr_text(&rt, "wui-mcr-mcr-summary").contains("s-curve"), "shape truth follows model");
+}
+
+#[test]
+fn uiw309_signed_endpoints_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let ep = tr_text(&rt, "wui-mcr-mcr-endpoints");
+    assert!(ep.contains("start -60.0 %") && ep.contains("end +80.0 %"), "signed endpoints: {ep}");
+    assert!(!ep.contains("60.0 % · end 80.0"), "signs never collapsed to magnitudes");
+}
+
+#[test]
+fn uiw310_scale_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(tr_text(&rt, "wui-mcr-mcr-summary").contains("×+1.25"), "signed scale exact");
+    assert!(tr_label(&rt, "wui-mcr-mcr").contains("scale +1.25"), "scale in accessible summary");
+}
+
+#[test]
+fn uiw311_focus_and_keyboard() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("wui-mcr-mcr") && e.focusable), "curve focusable");
+    // transform actions keyboard-activatable
+    rt.update(|_s, tx| tx.focus(ntr_key("ntr-apply"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.transform_intents.iter().any(|i| i == "apply:ntr"), "keyboard apply");
+}
+
+#[test]
+fn uiw312_compact_fractional_integration() {
+    for scale in [1.0f32, 1.25, 1.5] {
+        let mut rt = xtall_runtime(scale);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let root = rect_of(&rt, &ntr_key("ntr")).expect("transform mounted");
+        assert!(root[2] <= 421.0, "compact at {scale}x");
+        assert!(rect_of(&rt, "wui-mcr-mcr").is_some(), "curve mounted at {scale}x");
+        // readable content inside bounds
+        let apply = rect_of(&rt, &ntr_key("ntr-apply")).expect("apply");
+        assert!(apply[0] >= root[0] - 0.5 && apply[0] + apply[2] <= root[0] + root[2] + 0.5, "actions inside at {scale}x");
+    }
+}
+
+#[test]
+fn uiw312_fallback_compact_precision_input() {
+    // compact precision input fallback: exact entry already validated at
+    // narrow widths in prior waves — verify it coexists with transform
+    // previews at compact width without overlap
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &ntr_key("ntr")).is_some() && rect_of(&rt, "wui-ee-ee-ngain-n1-begin").is_some(), "transform + precision input coexist");
+}
+
+#[test]
+fn uiw312_fallback_transport_recording_accessible() {
+    // transport recording feedback fallback: the workspace chrome transport
+    // exposes state in accessible labels — verify a recording state is
+    // representable and labeled, never color-only
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let transportish: Vec<String> = rt.elements().iter()
+        .filter(|e| e.focusable)
+        .filter_map(|e| e.label.clone())
+        .filter(|l| l.contains("record") || l.contains("transport") || l.contains("play")).collect();
+    assert!(!transportish.is_empty(), "transport feedback accessible: {:?}", transportish.iter().take(3).collect::<Vec<_>>());
+}

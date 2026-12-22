@@ -63,6 +63,9 @@ pub struct Preview {
     pub export_report_intents: Vec<String>,
     pub export_report_selection: Option<String>,
     pub export_report: workspace_ui::export_issues::ExportReportModel,
+    pub notes_transforms: Vec<workspace_ui::transform_preview::NotesTransformModel>,
+    pub matrix_curves: Vec<workspace_ui::transform_preview::MatrixCurveModel>,
+    pub transform_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -444,6 +447,40 @@ impl Default for Preview {
                 draft_delta_db: Some(4.0),
                 revision: 1,
             }],
+            transform_intents: Vec::new(),
+            notes_transforms: vec![
+                workspace_ui::transform_preview::NotesTransformModel {
+                    key: "ntr".into(), label: "Pad clip".into(),
+                    kind: workspace_ui::transform_preview::TransformKind::Transpose { semitones: 3 },
+                    original: workspace_ui::transform_preview::NoteSetFacts {
+                        count: 24, lowest: "C2".into(), highest: "G4".into(), duration_beats: 16.0, mean_velocity: Some(88.0),
+                    },
+                    result: workspace_ui::transform_preview::NoteSetFacts {
+                        count: 24, lowest: "D#2".into(), highest: "A#4".into(), duration_beats: 16.0, mean_velocity: Some(88.0),
+                    },
+                    collisions: 0, collision_ticks: vec![],
+                    enabled: true, revision: 1,
+                },
+                workspace_ui::transform_preview::NotesTransformModel {
+                    key: "ntr-groove".into(), label: "Drum clip".into(),
+                    kind: workspace_ui::transform_preview::TransformKind::Groove { template: "swing 16".into(), amount_percent: 62 },
+                    original: workspace_ui::transform_preview::NoteSetFacts {
+                        count: 64, lowest: "C1".into(), highest: "F#2".into(), duration_beats: 8.0, mean_velocity: Some(100.0),
+                    },
+                    result: workspace_ui::transform_preview::NoteSetFacts {
+                        count: 64, lowest: "C1".into(), highest: "F#2".into(), duration_beats: 8.5, mean_velocity: Some(100.0),
+                    },
+                    collisions: 3, collision_ticks: vec![480, 960, 1440, 1920, 2400],
+                    enabled: true, revision: 1,
+                },
+            ],
+            matrix_curves: vec![
+                workspace_ui::transform_preview::MatrixCurveModel {
+                    key: "mcr".into(), label: "LFO1 → cutoff".into(),
+                    shape: workspace_ui::transform_preview::CurveShape::Exponential,
+                    start: -60.0, end: 80.0, scale: 1.25, unit: "%".into(), revision: 1,
+                },
+            ],
             export_report: {
                 use workspace_ui::export_issues as ex;
                 let stem = |key: &str, label: &str, meas: ex::StemMeasurement, ctx: ex::StemContext, clip: bool, inv: Option<u64>, idx: usize, ret: bool| ex::StemResult {
@@ -1077,6 +1114,12 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
         root = root.child(workspace_ui::strip_meter::precision_view::<Preview>(s, _cx, t, m, 420.0));
     }
     root = root.child(workspace_ui::export_issues::report_view::<Preview>(s, _cx, t, &s.export_report, 480.0));
+    for m in s.notes_transforms.iter() {
+        root = root.child(workspace_ui::transform_preview::notes_view::<Preview>(s, _cx, t, m, 420.0));
+    }
+    for m in s.matrix_curves.iter() {
+        root = root.child(workspace_ui::transform_preview::curve_view::<Preview>(s, _cx, t, m, 420.0));
+    }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
         for (i, m) in s.strip_meters.iter().enumerate() {
@@ -2097,6 +2140,25 @@ impl workspace_ui::export_issues::ExportReportHost for Preview {
                 let _ = report;
                 self.export_report.revision += 1;
             }
+        }
+    }
+}
+
+impl workspace_ui::transform_preview::TransformPreviewHost for Preview {
+    fn transform_intent(&mut self, action: workspace_ui::transform_preview::TransformAction) {
+        use workspace_ui::transform_preview::TransformAction as A;
+        let (tag, key, revision) = match &action {
+            A::Apply { key, revision } => ("apply", key, revision),
+            A::Cancel { key, revision } => ("cancel", key, revision),
+        };
+        if let Some(m) = self.notes_transforms.iter_mut().find(|m| m.key == *key) {
+            if m.revision != *revision {
+                self.transform_intents.push(format!("retired-stale:{key}"));
+                return;
+            }
+            self.transform_intents.push(format!("{tag}:{key}"));
+            m.enabled = false;
+            m.revision += 1;
         }
     }
 }
