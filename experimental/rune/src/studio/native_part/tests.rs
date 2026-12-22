@@ -88,17 +88,28 @@ fn unrelated_midi_on_strings_offers_explicit_separation_not_restore() -> anyhow:
         clip
     );
     let repaired = rt.state.song.doc().clone();
-    rt.state.run(|ctl| ctl.undo().map(drop));
+    // History commands must invalidate the retained view as a real menu or
+    // keyboard handler does. A direct state mutation leaves the previous tree.
+    rt.update(|s, tx| {
+        s.run(|ctl| ctl.undo().map(drop));
+        tx.instant();
+    });
     rt.frame(0.016);
     assert!(std::sync::Arc::ptr_eq(&mixed, rt.state.song.doc()));
+    assert_eq!(selected(&rt.state), Some((id, part.clone())));
+    assert!(rt.find("part-restore").is_none());
     assert!(rt.find("part-separate-midi").is_some());
     // Dispatch the old press after undo restored its exact source Arc.
     separate_midi(&mut rt.state, &mixed, revision, id, part.instance());
     assert!(rt.state.song.ctl.undo_stack().can_redo());
-    rt.state.run(|ctl| ctl.redo().map(drop));
-    assert!(std::sync::Arc::ptr_eq(&repaired, rt.state.song.doc()));
-    rt.state.select_track(lane);
+    rt.update(|s, tx| {
+        s.run(|ctl| ctl.redo().map(drop));
+        s.select_track(lane);
+        tx.instant();
+    });
     rt.frame(0.016);
+    assert!(std::sync::Arc::ptr_eq(&repaired, rt.state.song.doc()));
+    assert!(rt.find("part-separate-midi").is_none());
     rt.click("part-0-0");
     rt.frame(0.016);
     assert_eq!(selected(&rt.state).unwrap().1.notes().len(), 1);
