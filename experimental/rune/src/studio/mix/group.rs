@@ -2,6 +2,10 @@
 //! descendant or on the ordinary per-strip controls.
 use super::*;
 
+#[cfg(test)]
+#[path = "group_tests.rs"]
+mod tests;
+
 const GAIN: &str = "mix-group-db";
 const PAN: &str = "mix-group-pan";
 
@@ -13,13 +17,22 @@ pub(super) struct State {
     drafts: [TextEdit; 2],
     absolute: [bool; 2],
     switches: [Option<bool>; 2],
-    outputs: Vec<(Option<MixerStrip>, String)>,
+    outputs: Vec<OutputChoice>,
     output: usize,
     stats: Stats,
     retired: TextEdit,
     error: Option<String>,
     #[cfg(feature = "workspace-experimental")]
     summary: rune::RetainedRegion,
+    #[cfg(feature = "workspace-experimental")]
+    matrix: rune::RetainedRegion,
+}
+
+struct OutputChoice {
+    target: Option<MixerStrip>,
+    label: String,
+    // A dangling route on Keep is advisory; an incompatible new bus blocks Apply.
+    reason: Option<String>,
 }
 
 // Captured once when opening the editor, from the guarded selection only.
@@ -91,6 +104,7 @@ struct Selection {
     revision: u64,
     folded: HashSet<TrackId>,
     tracks: HashSet<TrackId>,
+    anchor: Option<TrackId>,
 }
 
 impl Selection {
@@ -119,13 +133,15 @@ fn marked(s: &Studio, id: TrackId) -> bool {
 }
 
 pub(super) fn select_label(s: &Studio, track: &Track) -> String {
-    let status = if marked(s, track.id()) {
+    let status = if selection(s).is_some_and(|group| group.anchor == Some(track.id())) {
+        "marked, range anchor"
+    } else if marked(s, track.id()) {
         "marked"
     } else {
         "unmarked"
     };
     format!(
-        "Select {}, {status} for group mix. X toggles mark",
+        "Select {}, {status} for group mix. X toggles mark, Shift+X adds the range from the last mark",
         track.name()
     )
 }
@@ -176,15 +192,17 @@ pub(super) fn busy(s: &Studio) -> bool {
             .any(Control::active)
 }
 
-fn toggle(s: &mut Studio, id: TrackId, tx: &mut Tx) {
-    if s.mix.group.editing
-        || busy(s)
-        || !bank::Projection::for_view(s)
-            .order
-            .contains(&MixerStrip::Track(id))
-    {
+fn toggle(s: &mut Studio, id: TrackId, extend: bool, tx: &mut Tx) {
+    if s.mix.group.editing || busy(s) || (extend && discard_stale(s, tx)) {
         return;
     }
+    let bank = bank::Projection::for_view(s);
+    let position = |id| {
+        bank.order
+            .iter()
+            .position(|strip| *strip == MixerStrip::Track(id))
+    };
+    let Some(end) = position(id) else { return };
     if selection(s).is_none() {
         s.mix.group.selection = Some(Selection {
             session: s.session_id,
@@ -192,12 +210,26 @@ fn toggle(s: &mut Studio, id: TrackId, tx: &mut Tx) {
             revision: s.song.ctl.document_revision(),
             folded: s.mix.folded_groups.clone(),
             tracks: HashSet::new(),
+            anchor: None,
         });
     }
     let state = &mut s.mix.group;
     let group = state.selection.as_mut().unwrap();
-    if !group.tracks.insert(id) {
+    if extend && let Some(start) = group.anchor.and_then(position) {
+        // Bank order already excludes folded children. Add to the existing
+        // marks without moving the anchor or erasing noncontiguous members.
+        for strip in &bank.order[start.min(end)..=start.max(end)] {
+            if let MixerStrip::Track(track) = strip {
+                group.tracks.insert(*track);
+            }
+        }
+    } else if group.tracks.insert(id) || extend {
+        group.anchor = Some(id);
+    } else {
         group.tracks.remove(&id);
+        if group.anchor == Some(id) {
+            group.anchor = None;
+        }
         if group.tracks.is_empty() {
             state.selection = None;
         }
@@ -225,7 +257,7 @@ pub(super) fn mark(s: &Studio, track: &Track, index: usize, t: Tokens) -> El {
             format!("{}{:02}", if checked { "✓" } else { "+" }, index + 1),
             checked,
             [32., 20.],
-            "X marks or unmarks this strip · G adjusts marked strips together · Esc clears".into(),
+            "X toggles · Shift+X adds the range from the last mark · G edits · Esc clears".into(),
             t,
         )
         .focusable(false)
@@ -239,7 +271,7 @@ pub(super) fn mark(s: &Studio, track: &Track, index: usize, t: Tokens) -> El {
                 s.mix.control_row = MixerControlRow::Select;
                 s.mix.control_column = 0;
                 move_mixer_cursor(s, MixerStrip::Track(id), tx);
-                toggle(s, id, tx);
+                toggle(s, id, tx.mods().shift, tx);
             }
         }),
     )
@@ -257,17 +289,37 @@ fn open(s: &mut Studio, tx: &mut Tx) {
     // Keep and Master are distinct. Capture only real group buses by ID;
     // numbering also distinguishes two groups with the same display name.
     let mut outputs = vec![
-        (None, "Keep".into()),
-        (Some(MixerStrip::Master), "Master".into()),
+        OutputChoice {
+            target: None,
+            label: "Keep".into(),
+            reason: None,
+        },
+        OutputChoice {
+            target: Some(MixerStrip::Master),
+            label: "Master".into(),
+            reason: None,
+        },
     ];
     for (i, track) in group.snapshot.tracks().iter().enumerate() {
-        if !group.tracks.contains(&track.id())
-            && v2::Patch::read(track).is_ok_and(|p| p.role == v2::Role::Group)
-        {
-            outputs.push((
-                Some(MixerStrip::Track(track.id())),
-                format!("{:02} {}", i + 1, track.name()),
-            ));
+        let Ok(patch) = v2::Patch::read(track) else {
+            continue;
+        };
+        if group.tracks.contains(&track.id()) {
+            if patch
+                .output
+                .is_some_and(|id| group.snapshot.track(id).is_none())
+            {
+                outputs[0].reason = Some(format!(
+                    "Strip {:02} bus missing · choose Master or a group",
+                    i + 1
+                ));
+            }
+        } else if patch.role == v2::Role::Group {
+            outputs.push(OutputChoice {
+                target: Some(MixerStrip::Track(track.id())),
+                label: format!("{:02} {}", i + 1, track.name()),
+                reason: None,
+            });
         }
     }
     let state = &mut s.mix.group;
@@ -283,13 +335,59 @@ fn open(s: &mut Studio, tx: &mut Tx) {
     tx.instant();
 }
 
+// Check only the newly highlighted bus, never on meter refresh. The engine's
+// graph validator includes device keys and duck dependencies. The controller
+// still validates the complete submitted edit before publication.
+fn check_bus(s: &Studio, group: &Selection, bus: TrackId) -> Result<(), String> {
+    if s.song.ctl.track_locked(bus).map_err(|e| e.to_string())? {
+        return Err("Unlock this bus or choose another output".into());
+    }
+    let mut tracks = group.snapshot.tracks().to_vec();
+    for (i, track) in tracks.iter_mut().enumerate() {
+        if !group.tracks.contains(&track.id()) {
+            continue;
+        }
+        let mut patch = v2::Patch::read(track)?;
+        if let Some(send) = patch.sends.iter().position(|send| send.target == bus) {
+            return Err(format!(
+                "Remove send {} on strip {:02} or change output",
+                send + 1,
+                i + 1
+            ));
+        }
+        if patch.output != Some(bus) {
+            patch.output = Some(bus);
+            *track = Arc::new(patch.apply(track)?);
+        }
+    }
+    rizz_engine::mix::validate_graph(&group.snapshot.as_ref().clone().with_tracks(tracks))
+}
+
+fn cycle_output(s: &mut Studio, backwards: bool) {
+    let state = &s.mix.group;
+    let len = state.outputs.len();
+    let next = (state.output + if backwards { len - 1 } else { 1 }) % len;
+    let blocked = match (selection(s), state.outputs[next].target) {
+        (Some(group), Some(MixerStrip::Track(bus))) => check_bus(s, group, bus).err(),
+        _ => None,
+    };
+    let state = &mut s.mix.group;
+    state.output = next;
+    if state.outputs[next].target.is_some() {
+        state.outputs[next].reason = blocked;
+    }
+    if state.error.take().as_deref() == Some(s.notice.as_str()) {
+        s.notice.clear();
+    }
+}
+
 pub(super) fn shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Text(k) if k.eq_ignore_ascii_case("x") => {
             if let Some(MixerStrip::Track(id)) =
                 resolve_mixer_cursor(s, &bank::Projection::for_view(s).order)
             {
-                toggle(s, id, tx);
+                toggle(s, id, event.mods.shift, tx);
             }
         }
         Key::Text(k) if k.eq_ignore_ascii_case("g") => open(s, tx),
@@ -311,7 +409,7 @@ pub(super) fn trigger(s: &Studio, count: usize, t: Tokens) -> El {
                 format!("Group {count} · G"),
                 true,
                 [82., 24.],
-                "Gain, pan, mute, solo and common output · X marks · Escape clears".into(),
+                "X marks · Shift+X adds a range · G edits mix and output · Escape clears".into(),
                 t,
             )
             .focusable(false)
@@ -395,7 +493,16 @@ fn submit(s: &mut Studio, generation: u64, tx: &mut Tx) {
             let revision = group.revision;
             let ids: Vec<_> = group.tracks.iter().copied().collect();
             let state = &s.mix.group;
-            let output = state.outputs[state.output].0;
+            let choice = &state.outputs[state.output];
+            let output = choice.target;
+            if output.is_some()
+                && let Some(reason) = &choice.reason
+            {
+                s.mix.group.error = Some(reason.clone());
+                tx.focus("mix-group-output", false);
+                tx.instant();
+                return;
+            }
             s.run(|ctl| match output {
                 None => ctl.edit_group_mix(&snapshot, revision, &ids, edit.db, edit.pan, &edit.set),
                 Some(strip) => {
@@ -481,6 +588,78 @@ fn summary(s: &Studio, t: Tokens, width: f32) -> El {
         .size(width, 36.)
 }
 
+// Passive projection: group edits have no automation region to acknowledge.
+#[cfg(feature = "workspace-experimental")]
+impl crate::workspace_ui::matrix_ext::MatrixExtHost for Studio {}
+
+#[cfg(feature = "workspace-experimental")]
+fn matrix(s: &Studio, t: Tokens, width: f32) -> El {
+    use crate::workspace_ui::matrix_ext::{
+        self, AdjustmentTarget, GroupOutput, MatrixExtModel, ProcessState,
+    };
+    s.mix
+        .group
+        .matrix
+        .view("mix-group-matrix", move |s: &Studio, cx| {
+            let Some(group) = selection(s) else {
+                return el();
+            };
+            let state = &s.mix.group;
+            let target = if group.tracks.len() == 1 {
+                let Some(track) = group
+                    .tracks
+                    .iter()
+                    .next()
+                    .and_then(|id| group.snapshot.track(*id))
+                else {
+                    return el();
+                };
+                AdjustmentTarget::SingleChannel {
+                    label: track.name().into(),
+                }
+            } else {
+                AdjustmentTarget::SelectedMembers {
+                    group: "mixer bank".into(),
+                    count: group.tracks.len() as u32,
+                }
+            };
+            let choice = &state.outputs[state.output];
+            let output = match (choice.target, &choice.reason) {
+                (None, Some(reason)) => GroupOutput::Missing {
+                    reason: reason.clone(),
+                },
+                (None, None) => GroupOutput::Keep,
+                (Some(MixerStrip::Master), _) => GroupOutput::Master,
+                (Some(MixerStrip::Track(_)), Some(reason)) => GroupOutput::Incompatible {
+                    reason: reason.clone(),
+                },
+                (Some(MixerStrip::Track(_)), None) => GroupOutput::NamedBus(choice.label.clone()),
+            };
+            let process = if s.lost || s.frame.as_ref().is_some_and(|f| f.device_lost) {
+                ProcessState::Offline {
+                    reason: "Reconnect audio in Settings to monitor".into(),
+                }
+            } else if s.null {
+                ProcessState::Offline {
+                    reason: "Choose an output device in Settings to monitor".into(),
+                }
+            } else {
+                ProcessState::Active
+            };
+            let model = MatrixExtModel {
+                key: "mix-group".into(),
+                target,
+                output,
+                feedback: None,
+                process,
+                session: state.generation,
+                revision: group.revision,
+            };
+            matrix_ext::view(s, cx, t, &model, width).focusable(false)
+        })
+        .size(width, 60.)
+}
+
 pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
     let state = &s.mix.group;
     if !state.editing {
@@ -497,9 +676,14 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
     } else {
         0.
     };
-    let height = 136. + header + extra;
-    let top = 4. + header + extra;
-    let title = format!("{n} marked · Base mix · Blank keeps · Automation unchanged");
+    let matrix_h = if extra > 0. && h >= 270. { 64. } else { 0. };
+    let height = 136. + header + extra + matrix_h;
+    let top = 4. + header + extra + matrix_h;
+    let title = if state.outputs.len() == 2 {
+        format!("{n} marked · No other group bus · Add one with + Return")
+    } else {
+        format!("{n} marked · Base mix · Blank keeps · Automation unchanged")
+    };
     let mut dialog = el()
         .key(format!("mix-group-dialog-{session}-{generation}"))
         .role("dialog")
@@ -527,8 +711,12 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
     #[cfg(feature = "workspace-experimental")]
     if extra > 0. {
         dialog = dialog.child(summary(s, t, inner).absolute(10., 26.));
+        if matrix_h > 0. {
+            dialog = dialog.child(matrix(s, t, inner).absolute(10., 26. + extra));
+        }
     }
     let field_w = (inner - 10.).max(2.) / 2.;
+    let ranges = state.stats.ranges(state.absolute);
     let axes = ["Gain dB", "Pan %"];
     let labels = [0, 1].map(|i| {
         format!(
@@ -546,7 +734,7 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
         let x = 10. + i as f32 * (field_w + 10.);
         let field = rune::text_input(&state.drafts[i], NUMBER)
             .key(key)
-            .label(labels[i].clone())
+            .label(format!("{} · {ranges}", labels[i]))
             .single_line()
             .size(field_w, 26.)
             .padding(3.)
@@ -580,6 +768,7 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
         let field = if i == 0 { field.autofocus() } else { field };
         dialog = dialog.child(field.absolute(x, top + 28.));
     }
+    let choice = &state.outputs[state.output];
     let switch_w = ((inner - 12.) / 3.).max(1.);
     for (index, key) in ["gain-mode", "pan-mode", "mute", "solo", "output"]
         .into_iter()
@@ -596,9 +785,13 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
             )
         } else if output {
             (
-                format!("Out · {}", state.outputs[state.output].1),
+                format!("Out · {}", choice.label),
                 state.output != 0,
-                "Cycle main output: Keep, Master, then group buses. Apply changes all marked strips together.",
+                if state.outputs.len() == 2 {
+                    "Keep or Master only · add a Group via + Return or unmark a group bus"
+                } else {
+                    "Left/Right cycles Keep, Master and group buses. Apply changes all marked strips together."
+                },
             )
         } else {
             let name = ["Mute", "Solo"][i];
@@ -619,13 +812,22 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
         if visible.chars().count() > limit {
             visible = visible.chars().take(limit - 1).chain(['…']).collect();
         }
+        let accessible = if output {
+            format!("{label} · {}", choice.reason.as_deref().unwrap_or(help))
+        } else {
+            label.clone()
+        };
         let button = route_text_button(
             format!("mix-group-{key}"),
-            label.clone(),
+            accessible.clone(),
             visible,
             checked,
             [width, 24.],
-            format!("{label} · {help}"),
+            if output {
+                accessible
+            } else {
+                format!("{label} · {help}")
+            },
             t,
         )
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
@@ -635,11 +837,14 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
             {
                 return;
             }
+            if output {
+                cycle_output(s, tx.mods().shift);
+                tx.instant();
+                return;
+            }
             let state = &mut s.mix.group;
             if mode {
                 state.absolute[i] = !state.absolute[i];
-            } else if output {
-                state.output = (state.output + 1) % state.outputs.len();
             } else {
                 state.switches[i] = match state.switches[i] {
                     None => Some(true),
@@ -652,17 +857,37 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
             }
             tx.instant();
         });
+        let button = if output {
+            button.on_key_preview(move |s: &mut Studio, event, tx| {
+                if !matches!(event.key, Key::Left | Key::Right)
+                    || s.session_id != session
+                    || s.mix.group.generation != generation
+                    || discard_stale(s, tx)
+                {
+                    return false;
+                }
+                cycle_output(s, event.key == Key::Left);
+                tx.instant();
+                true
+            })
+        } else {
+            button
+        };
         let x = 10. + i as f32 * (width + gap);
         dialog = dialog.child(button.absolute(x, if mode { top } else { top + 58. }));
     }
-    let hint = if let Some(error) = &state.error {
+    let hint = if let Some(error) = state.error.as_ref().or(choice.reason.as_ref()) {
+        let advisory = state.error.is_none() && choice.target.is_none();
         text(error.clone())
-            .key("mix-group-error")
-            .role("alert")
-            .color(t.danger)
+            .key(if advisory {
+                "mix-group-warning"
+            } else {
+                "mix-group-error"
+            })
+            .role(if advisory { "status" } else { "alert" })
+            .color(if advisory { t.warning } else { t.danger })
             .help(error.clone())
     } else {
-        let ranges = state.stats.ranges(state.absolute);
         text(ranges.clone())
             .key("mix-group-limits")
             .help(ranges)
