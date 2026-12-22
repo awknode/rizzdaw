@@ -703,3 +703,159 @@ fn cloud_three_sizes_render_and_compact_hides_handle_row() {
     assert_eq!(CloudSize::Standard.dimensions(), (480.0, 200.0));
     assert_eq!(CloudSize::Expanded.dimensions(), (720.0, 380.0));
 }
+
+// ---------------------------------------------------------------------
+// UIW07b: within-crop position binding — x=(startFrame+position*(len-1))/N.
+use crate::workspace_ui::cloud::{crop_frames, position_inverse, position_x, spray_half_width};
+
+fn binding_model(crop_start: f32, crop_end: f32, position: f32, frames: u64) -> crate::workspace_ui::cloud::CloudModel {
+    crate::workspace_ui::cloud::CloudModel {
+        key: "b".into(),
+        peaks: vec![(0.0, 0.0)],
+        crop_start,
+        crop_end,
+        position,
+        spray: 0.0,
+        voices: vec![],
+        frame_count: frames,
+        data_revision: 1,
+    }
+}
+
+#[test]
+fn uiw07b_position_binds_within_crop_not_full_buffer() {
+    // N=48000, crop 0.1..0.7 → startFrame=4800, len = 33600-4800 = 28800.
+    let m = binding_model(0.1, 0.7, 0.5, 48000);
+    let (start, len) = crop_frames(&m).expect("crop interior");
+    assert_eq!(start, 4800.0);
+    assert_eq!(len, 28800.0);
+    let x = position_x(&m).expect("marker");
+    let expected = (4800.0 + 0.5 * 28799.0) / 48000.0;
+    assert!((x as f64 - expected).abs() < 1e-6, "x within crop: {x} vs {expected}");
+    // Position 0 → crop start exactly; position 1 → one frame inside crop end.
+    let m0 = binding_model(0.1, 0.7, 0.0, 48000);
+    assert!((position_x(&m0).unwrap() - 0.1).abs() < 1e-4, "pos 0 at crop start");
+    let m1 = binding_model(0.1, 0.7, 1.0, 48000);
+    let x1 = position_x(&m1).unwrap();
+    assert!(x1 < 0.7, "pos 1 inside half-open crop end: {x1}");
+    assert!((x1 - (4800.0 + 28799.0) / 48000.0).abs() < 1e-6);
+    // Inverse is exact round-trip.
+    let inv = position_inverse(&m, x).expect("inverse");
+    assert!((inv - 0.5).abs() < 1e-5, "round trip: {inv}");
+    // Full crop: binding degenerates to identity.
+    let mf = binding_model(0.0, 1.0, 0.25, 48000);
+    let xf = position_x(&mf).unwrap();
+    assert!((xf - (0.25 * 47999.0 / 48000.0)).abs() < 1e-5, "full crop near-identity: {xf}");
+}
+
+#[test]
+fn uiw07b_edge_cases_one_frame_zero_frames_reversed_empty() {
+    // One-frame crop: marker renders at that exact frame; inverse is None
+    // so the parameter is never written.
+    let mut m = binding_model(0.5, 0.5001, 0.7, 48000);
+    // force len exactly 1: start frame 24000, end ceil 24001
+    m.crop_start = 24000.0 / 48000.0;
+    m.crop_end = 24001.0 / 48000.0;
+    let (start, len) = crop_frames(&m).expect("one frame");
+    assert_eq!(len, 1.0);
+    let x = position_x(&m).unwrap();
+    assert!((x - (start / 48000.0) as f32).abs() < 1e-6, "marker at exact frame");
+    assert!(position_inverse(&m, x).is_none(), "one-frame crop never writes position");
+    // Zero frames: no crop geometry at all.
+    let mz = binding_model(0.1, 0.7, 0.5, 0);
+    assert!(crop_frames(&mz).is_none());
+    assert!(position_x(&mz).is_none());
+    // Reversed crop: no interior.
+    let mr = binding_model(0.7, 0.1, 0.5, 48000);
+    assert!(crop_frames(&mr).is_none());
+    // Empty data cannot dispatch — reducer refuses Begin and Nudge.
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    rt.state.clouds[0].peaks.clear();
+    let rev = rt.state.clouds[0].data_revision;
+    let intents = cloud_reduce(
+        &mut rt.state,
+        CloudAction::Begin {
+            cloud: "grain".into(),
+            target: CloudTarget::Position,
+            revision: rev,
+            start_value: 0.3,
+        },
+    );
+    assert!(intents.is_empty(), "empty data: no begin");
+    assert!(rt.state.cloud_ui.drag.is_none(), "empty data: no gesture state");
+    let intents = cloud_reduce(
+        &mut rt.state,
+        CloudAction::Nudge {
+            cloud: "grain".into(),
+            target: CloudTarget::Position,
+            delta: 1.0 / 256.0,
+            revision: rev,
+        },
+    );
+    assert!(intents.is_empty(), "empty data: no nudge dispatch");
+}
+
+#[test]
+fn uiw07b_spray_half_width_scales_with_crop_and_clips() {
+    let mut m = binding_model(0.1, 0.7, 0.5, 48000);
+    m.spray = 1.0;
+    let x = position_x(&m).unwrap();
+    let half = spray_half_width(&m, x);
+    // 0.2 * 1.0 * 28799/48000 ≈ 0.12 — but clipped to crop edges.
+    let uncapped = 0.2 * 28799.0 / 48000.0;
+    assert!(half <= uncapped as f32 + 1e-6, "never wider than formula: {half}");
+    // Marker at crop edge: spray clips to zero on the boundary side.
+    let mut me = binding_model(0.1, 0.7, 0.0, 48000);
+    me.spray = 1.0;
+    let xe = position_x(&me).unwrap();
+    let he = spray_half_width(&me, xe);
+    assert!(he < half, "edge marker spray clipped: {he} vs {half}");
+    assert!(he >= 0.0);
+    // Zero spray → zero width.
+    let mut mz = binding_model(0.1, 0.7, 0.5, 48000);
+    mz.spray = 0.0;
+    assert_eq!(spray_half_width(&mz, position_x(&mz).unwrap()), 0.0);
+}
+
+#[test]
+fn uiw07b_pointer_position_drag_commits_within_crop_units() {
+    // Full pointer path: dragging the position marker commits in
+    // within-crop parameter units, not full-buffer x.
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let rect = rt
+        .elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some("wui-cloud-grain-surface"))
+        .expect("surface element")
+        .rect;
+    let (left, top, width) = (rect[0], rect[1], rect[2]);
+    let before = cloud_model(&rt);
+    // Position starts 0.3 within crop 0.1..0.7 → marker x is mid-crop-ish,
+    // NOT 0.3 of the width. Drag the marker: press at its true x.
+    let xn = position_x(&before).unwrap();
+    let x = left + xn * width;
+    let y = top + 50.0;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    // Drag to full-buffer x 0.55 — inside crop (0.1..0.7). Expected param:
+    // inverse((0.55)) = (0.55*48000 - 4800)/28799.
+    let target_x = left + 0.55 * width;
+    for step in 1..=4 {
+        let nx = x + (target_x - x) * step as f32 / 4.0;
+        rt.pointer_move(nx, y);
+        rt.frame(0.016);
+    }
+    rt.pointer_up(target_x, y);
+    rt.frame(0.016);
+    let after = cloud_model(&rt);
+    let expected = (0.55_f64 * 48000.0 - 4800.0) / 28799.0;
+    assert!(
+        (after.position as f64 - expected).abs() < 0.03,
+        "committed within-crop param: {} vs {expected}",
+        after.position
+    );
+    assert_ne!(after.position, 0.55, "NOT naive full-buffer x");
+}

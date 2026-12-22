@@ -37,7 +37,78 @@ pub struct CloudModel {
     pub position: f32,
     pub spray: f32,
     pub voices: Vec<GrainVoice>,
+    /// Total frames in the source buffer, host-supplied. Required for the
+    /// within-crop position binding: the engine's position parameter is
+    /// normalized *within* the crop (granulator.rs:765-806), so the marker
+    /// x is (startFrame + position x (len-1))/N in full-buffer coordinates.
+    pub frame_count: u64,
     pub data_revision: u64,
+}
+
+/// Crop geometry in frames. `None` when the supply cannot carry a marker:
+/// zero frames, empty crop, or non-finite crop. Reversed crops are invalid
+/// supply and never reach here (the view refuses them wholesale).
+pub fn crop_frames(model: &CloudModel) -> Option<(f64, f64)> {
+    if model.frame_count == 0 {
+        return None;
+    }
+    let n = model.frame_count as f64;
+    // Round-to-nearest at both ends: floor/ceil amplify the f32
+    // representation error of a boundary-exact normalized crop into a
+    // phantom extra frame; round is the round-trip-consistent inverse of
+    // frame/N.
+    let start = (model.crop_start as f64 * n).round().max(0.0);
+    let end = (model.crop_end as f64 * n).round().min(n);
+    let len = end - start;
+    if len < 1.0 {
+        return None;
+    }
+    Some((start, len))
+}
+
+/// Full-buffer normalized x of the position marker, per the engine binding
+/// x = (startFrame + position x (len-1))/N. `None` when no crop interior
+/// exists (one frame or empty) — the marker honestly hides rather than
+/// drawing at an invented position. A single-frame crop still renders the
+/// marker at that exact frame: position is degenerate but the frame is real.
+pub fn position_x(model: &CloudModel) -> Option<f32> {
+    let (start, len) = crop_frames(model)?;
+    let n = model.frame_count as f64;
+    let x = if len <= 1.0 {
+        start / n
+    } else {
+        (start + model.position as f64 * (len - 1.0)) / n
+    };
+    Some(x as f32)
+}
+
+/// Inverse pointer transform: a full-buffer normalized x back into the
+/// within-crop position parameter. Exact inverse of `position_x`; `None`
+/// when the crop cannot carry a position (len <= 1 means every position
+/// reads the same frame — the parameter is meaningless and never written).
+pub fn position_inverse(model: &CloudModel, x: f32) -> Option<f32> {
+    let (start, len) = crop_frames(model)?;
+    if len <= 1.0 {
+        return None;
+    }
+    let n = model.frame_count as f64;
+    let pos = (x as f64 * n - start) / (len - 1.0);
+    Some(pos.clamp(0.0, 1.0) as f32)
+}
+
+/// Spray half-width in full-buffer normalized units: 0.2 x spray x (len-1)/N,
+/// never extending outside the crop.
+pub fn spray_half_width(model: &CloudModel, x_norm: f32) -> f32 {
+    let Some((start, len)) = crop_frames(model) else {
+        return 0.0;
+    };
+    let n = model.frame_count as f64;
+    let half = 0.2 * model.spray as f64 * (len - 1.0).max(0.0) / n;
+    // Clip to the crop: the band never draws outside it.
+    let crop_lo = start / n;
+    let crop_hi = (start + len) / n;
+    let x = x_norm as f64;
+    half.min(x - crop_lo).min(crop_hi - x).max(0.0) as f32
 }
 
 /// The three honest sizes — compact prioritizes the waveform and position,
@@ -175,6 +246,11 @@ pub fn reduce<S: CloudHost>(s: &mut S, action: CloudAction) -> Vec<CloudIntent> 
             if current_revision != Some(revision) {
                 return vec![];
             }
+            // Empty data cannot dispatch: no peaks or zero frames means
+            // there is nothing the gesture could mean.
+            if s.cloud_model(&cloud).is_some_and(|m| m.peaks.is_empty() || m.frame_count == 0) {
+                return vec![];
+            }
             let ui = s.cloud_ui_mut();
             ui.gesture_seq += 1;
             let gesture_id = ui.gesture_seq;
@@ -273,6 +349,9 @@ pub fn reduce<S: CloudHost>(s: &mut S, action: CloudAction) -> Vec<CloudIntent> 
             };
             if model.data_revision != revision {
                 return vec![]; // stale keyboard echo
+            }
+            if model.peaks.is_empty() || model.frame_count == 0 {
+                return vec![]; // empty data cannot dispatch
             }
             let ui = s.cloud_ui_mut();
             ui.gesture_seq += 1;
@@ -380,11 +459,19 @@ fn waveform_shape(model: &CloudModel, gesture: Option<&CloudDrag>, t: Tokens, wi
         };
         shape = shape.rect([vx - 1.5, baseline - 1.5, 3.0, 3.0], color);
     }
-    // Position marker with spray band, half-width in normalized units.
-    let px = x_of(position, width);
-    let sw = clamp01(spray) * width;
-    shape = shape.rect([(px - sw).max(0.0), height * 0.7, sw * 2.0, height * 0.3], t.accent.alpha(0.15));
-    shape = shape.rect([(px - 0.75).max(0.0), 0.0, 1.5, height], t.accent);
+    // Position marker + spray band bound per the engine: position is
+    // normalized WITHIN the crop, x = (startFrame + position x (len-1))/N.
+    // With no crop interior the marker honestly hides. Spray half width
+    // 0.2 x spray x (len-1)/N clipped to the crop.
+    let mut marker_model = model.clone();
+    marker_model.position = position;
+    marker_model.spray = spray;
+    if let Some(xn) = position_x(&marker_model) {
+        let px = xn * width;
+        let sw = spray_half_width(&marker_model, xn) * width;
+        shape = shape.rect([(px - sw).max(0.0), height * 0.7, sw * 2.0, height * 0.3], t.accent.alpha(0.15));
+        shape = shape.rect([(px - 0.75).max(0.0), 0.0, 1.5, height], t.accent);
+    }
     shape
 }
 
@@ -443,6 +530,7 @@ pub fn view<S: CloudHost + 'static>(
     let shape = waveform_shape(model, gesture, t, width, height);
     let key2 = key.clone();
     let key3 = key.clone();
+    let model_drag = model.clone();
     let revision = model.data_revision;
     let crop_start = model.crop_start;
     let crop_end = model.crop_end;
@@ -519,6 +607,7 @@ pub fn view<S: CloudHost + 'static>(
                     let csx = x_of(crop_start, width);
                     let cex = x_of(crop_end, width);
                     let x = d.x;
+                    // Crop edges win within 8pt; everything else positions.
                     let (target, start_value) = if (x - csx).abs() <= 8.0 {
                         (CloudTarget::CropStart, crop_start)
                     } else if (x - cex).abs() <= 8.0 {
@@ -536,24 +625,39 @@ pub fn view<S: CloudHost + 'static>(
                         },
                     );
                     let value = match target {
-                        CloudTarget::Position => fx,
+                        CloudTarget::Position => {
+                            // Exact inverse of the engine binding; `None`
+                            // when the crop cannot carry a position (len<=1)
+                            // — the parameter is meaningless and never moves.
+                            match position_inverse(&model_drag, fx) {
+                                Some(v) => v,
+                                None => position,
+                            }
+                        }
                         CloudTarget::CropStart | CloudTarget::CropEnd => fx,
                         CloudTarget::Spray => spray,
                     };
                     dispatch_cloud(s, CloudAction::Update { cloud: key2.clone(), value });
                 }
                 Phase::Move => {
-                    // Spray rides vertical travel when the drag began on
-                    // the position marker with S held is overkill — spray
-                    // is keyboard/PageUp-Down and handle-row driven. The
-                    // horizontal gesture targets whatever Down picked.
-                    dispatch_cloud(
-                        s,
-                        CloudAction::Update {
-                            cloud: key2.clone(),
-                            value: hit_fraction(d.x, width),
-                        },
-                    );
+                    // Whatever target Down picked: crop handles map full-
+                    // buffer x directly; position goes through the exact
+                    // inverse of the within-crop engine binding.
+                    let fx = hit_fraction(d.x, width);
+                    let is_position = s
+                        .cloud_ui()
+                        .drag
+                        .as_ref()
+                        .is_some_and(|d| d.target == CloudTarget::Position);
+                    let value = if is_position {
+                        match position_inverse(&model_drag, fx) {
+                            Some(v) => v,
+                            None => return,
+                        }
+                    } else {
+                        fx
+                    };
+                    dispatch_cloud(s, CloudAction::Update { cloud: key2.clone(), value });
                 }
                 Phase::Up => {
                     dispatch_cloud(s, CloudAction::End { cloud: key2.clone() });
