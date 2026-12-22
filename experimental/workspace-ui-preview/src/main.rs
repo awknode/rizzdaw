@@ -28,6 +28,7 @@ use workspace_ui::multiband::{MultibandHost, MultibandIntent, MultibandModel, Mu
 use workspace_ui::envelope::{EnvelopeHost, EnvelopeIntent, EnvelopeModel, EnvelopeStage, EnvelopeUi};
 use workspace_ui::oscillator::{OscillatorHost, OscillatorIntent, OscillatorModel, OscillatorUi};
 use workspace_ui::drop_overlay::{DropOverlayHost, DropOverlayIntent, DropOverlayModel, DropOverlayUi, DropTarget};
+use workspace_ui::rack_gaps::{RackGapsHost, RackIntent, RackModel, RackSlot, RackUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -50,6 +51,8 @@ pub struct Preview {
     oscillators: Vec<OscillatorModel>,
     drop_overlay_ui: DropOverlayUi,
     drop_overlays: Vec<DropOverlayModel>,
+    rack_ui: RackUi,
+    racks: Vec<RackModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -266,6 +269,17 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            rack_ui: RackUi::default(),
+            racks: vec![RackModel {
+                key: "rack".to_owned(),
+                slots: vec![
+                    RackSlot { slot_id: "slot-eq".into(), label: "EQ".into(), bypassed: false, locked: false },
+                    RackSlot { slot_id: "slot-comp".into(), label: "Comp".into(), bypassed: true, locked: false },
+                    RackSlot { slot_id: "slot-input".into(), label: "Input".into(), bypassed: false, locked: true },
+                ],
+                width: 480.0,
+                revision: 1,
+            }],
             drop_overlay_ui: DropOverlayUi::default(),
             drop_overlays: vec![DropOverlayModel {
                 key: "drop".to_owned(),
@@ -450,6 +464,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::envelope::view::<Preview>(s, _cx, t, &s.envelopes[0]));
     root = root.child(workspace_ui::oscillator::view::<Preview>(s, _cx, t, &s.oscillators[0]));
     root = root.child(workspace_ui::drop_overlay::view::<Preview>(s, _cx, t, &s.drop_overlays[0]));
+    root = root.child(workspace_ui::rack_gaps::view::<Preview>(s, _cx, t, &s.racks[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -779,5 +794,31 @@ impl DropOverlayHost for Preview {
         // Host truth: a delivered drop or cancel ends the gesture.
         self.drop_overlays[0].active = false;
         self.drop_overlays[0].revision += 1;
+    }
+}
+
+impl RackGapsHost for Preview {
+    fn rack_ui(&self) -> &RackUi {
+        &self.rack_ui
+    }
+    fn rack_ui_mut(&mut self) -> &mut RackUi {
+        &mut self.rack_ui
+    }
+    fn rack_model(&self, key: &str) -> Option<&RackModel> {
+        self.racks.iter().find(|m| m.key == key)
+    }
+    fn emit_rack(&mut self, intent: RackIntent) {
+        self.log.push(format!("{intent:?}"));
+        // Host truth: apply same-chain reorders; autoscroll/insert are
+        // external concerns the fixture does not perform.
+        if let RackIntent::ReorderRequested { slot, gap, .. } = intent {
+            let slots = &mut self.racks[0].slots;
+            if let Some(from) = slots.iter().position(|sl| sl.slot_id == slot) {
+                let item = slots.remove(from);
+                let to = gap.min(slots.len());
+                slots.insert(to, item);
+            }
+            self.racks[0].revision += 1;
+        }
     }
 }
