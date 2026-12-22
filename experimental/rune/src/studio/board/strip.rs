@@ -10,7 +10,7 @@ use rizzdaw_rune::design::{LABEL, Tokens};
 use rune::{El, TextStyle, el, text};
 
 use super::super::fx::{button, pedal_colors};
-use super::{Metrics, Strip, Studio, destination, insert, toggle_enabled, wire_node};
+use super::{Metrics, Strip, Studio, destination, insert, rail, toggle_enabled, wire_node};
 
 const SMALL: TextStyle = TextStyle::new(11., 550.).lh(14.);
 const INDEX: TextStyle = TextStyle::new(11., 650.).mono().lh(14.);
@@ -208,15 +208,23 @@ fn empty(strip: &Strip, t: Tokens, target: DeviceTarget, locked: bool, hovering:
     zone
 }
 
-fn caption(s: &Studio, slots: &[Arc<DeviceSlot>], selected: usize, locked: bool) -> String {
+fn caption(
+    s: &Studio,
+    slots: &[Arc<DeviceSlot>],
+    selected: usize,
+    locked: bool,
+    chosen: Option<usize>,
+) -> String {
     if locked {
         return "Frozen · read only".into();
     }
-    if let Some(gap) = s.fx.insertion.filter(|gap| *gap <= slots.len()) {
-        if let Some(i) = slots
-            .iter()
-            .position(|slot| Some(slot.id()) == s.fx.dragging)
-        {
+    if let Some(gap) = s.fx.insertion.or(chosen).filter(|gap| *gap <= slots.len()) {
+        let moving = if chosen.is_some() {
+            s.fx.device
+        } else {
+            s.fx.dragging
+        };
+        if let Some(i) = slots.iter().position(|slot| Some(slot.id()) == moving) {
             let pos = destination(i, gap);
             return if pos == i {
                 format!("Keep {:02}", i + 1)
@@ -262,6 +270,7 @@ pub fn view(
         .size(strip.content_w, strip.strip_h);
     let y = strip.node_y;
     let hovering = !locked && s.fx.insertion.is_some();
+    let chosen = rail::chosen_gap(s, target, locked);
     if len == 0 {
         content = content.child(empty(&strip, t, target, locked, hovering));
     } else {
@@ -276,15 +285,16 @@ pub fn view(
             );
         }
         for gap in 0..=len {
-            if s.fx.insertion != Some(gap) {
-                content = content.child(
-                    el().size(m.gap, 16.)
-                        .absolute(m.gap_x(gap) - m.gap * 0.5, mid - 8.)
-                        .center()
-                        .a11y_hidden()
-                        .child(text("→").font(LABEL).color(t.secondary)),
-                );
+            let mut stop = el()
+                .key(format!("wui-rack-board-gap-{gap}"))
+                .size(m.gap, 16.)
+                .absolute(m.gap_x(gap) - m.gap * 0.5, mid - 8.)
+                .center()
+                .a11y_hidden();
+            if s.fx.insertion.or(chosen) != Some(gap) {
+                stop = stop.child(text("→").font(LABEL).color(t.secondary));
             }
+            content = content.child(stop);
         }
     }
     for (i, slot) in slots.iter().enumerate() {
@@ -326,7 +336,10 @@ pub fn view(
             .role("button")
             .label(label.clone())
             .help(if editable {
-                format!("{label}. Drag to reorder, right-click for options.")
+                format!(
+                    "{label}. Drag to reorder, right-click for options. {}",
+                    rail::HELP
+                )
             } else {
                 format!("{label}. Read only.")
             })
@@ -377,6 +390,9 @@ pub fn view(
                     .a11y_hidden(),
             );
         }
+        if editable && len > 1 {
+            face = rail::keys(face, s, target, id, false);
+        }
         content = content.child(wire_node(
             face,
             s,
@@ -412,6 +428,7 @@ pub fn view(
                     .a11y_hidden(),
             );
         if editable {
+            let binding = rail::Binding::new(s, target);
             badge = badge
                 .focusable(true)
                 .focus_ring(2., 1., t.text)
@@ -419,6 +436,9 @@ pub fn view(
                 .border(1., tone.alpha(0.5))
                 .help(format!("{action} {name}"))
                 .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                    if !binding.current(s, target, locked) {
+                        return;
+                    }
                     toggle_enabled(s, target, id);
                     tx.instant();
                 });
@@ -439,7 +459,7 @@ pub fn view(
         }
     }
 
-    let panel = header(s, t, &strip, slots, selected, locked, hovering);
+    let panel = header(s, t, &strip, slots, selected, locked, target);
     panel.child(strip.mount(content, s, t, target, slots, locked))
 }
 
@@ -450,10 +470,12 @@ fn header(
     slots: &[Arc<DeviceSlot>],
     selected: usize,
     locked: bool,
-    hovering: bool,
+    target: DeviceTarget,
 ) -> El {
     let w = strip.w;
-    let status = caption(s, slots, selected, locked);
+    let chosen = rail::chosen_gap(s, target, locked);
+    let hovering = !locked && s.fx.insertion.or(chosen).is_some();
+    let status = caption(s, slots, selected, locked, chosen);
     let title = if w < 280. { "CHAIN" } else { "SIGNAL CHAIN" };
     let mut panel = el()
         .key("fx-board")
@@ -461,21 +483,55 @@ fn header(
         .label("Signal chain")
         .size(w, strip.caption_h + strip.strip_h)
         .fill(t.panel)
-        .radius(t.panel_radius)
-        .child(
+        .radius(t.panel_radius);
+    let nav = slots.len() > 1 && strip.content_w > w - 2. && strip.caption_h >= 26. && w >= 216.;
+    let status_w = if w < 280. { 96. } else { 108. };
+    let status_x = w - status_w - if nav { 60. } else { 4. };
+    let movable =
+        !locked && slots.len() > 1 && matches!(slots[selected].kind(), DeviceKind::Builtin(_));
+    let show_title = !movable || status_x >= 196.;
+    if show_title {
+        panel = panel.child(
             text(title)
                 .font(SMALL)
                 .color(t.secondary)
                 .absolute(10., (strip.caption_h - 14.) * 0.5),
         );
-    let nav = slots.len() > 1 && strip.content_w > w - 2. && strip.caption_h >= 26. && w >= 216.;
-    let status_w = if w < 280. { 96. } else { 108. };
+    }
+    if movable {
+        let x = if show_title { 104. } else { 5. };
+        let label = chosen.map_or_else(|| "Move ↔".to_owned(), |gap| format!("Gap {:02}", gap + 1));
+        let control = el()
+            .key(rail::CHOOSER)
+            .role("button")
+            .focusable(true)
+            .label(format!("Move insert {}. {}", selected + 1, rail::HELP))
+            .a11y_value(format!("{label}, {status}"))
+            .help(rail::HELP)
+            .focus_ring(2., 1., t.text)
+            .absolute(x, 2.)
+            .size((status_x - x - 4.).clamp(1., 82.), strip.caption_h - 4.)
+            .center()
+            .radius(4.)
+            .hover_border(t.accent)
+            .fill(t.raised)
+            .child(text(label).font(SMALL).color(t.accent).truncate());
+        panel = panel.child(rail::keys(control, s, target, slots[selected].id(), true));
+        if status_x >= 466. {
+            panel = panel.child(
+                text("← →  Gap     Enter  Move     Esc  Cancel")
+                    .font(SMALL)
+                    .color(t.secondary)
+                    .absolute(202., (strip.caption_h - 14.) * 0.5),
+            );
+        }
+    }
     panel = panel.child(
         el().key("board-position")
             .label(status.clone())
             .size(status_w, strip.caption_h)
             .center()
-            .absolute(w - status_w - if nav { 60. } else { 4. }, 0.)
+            .absolute(status_x, 0.)
             .child(
                 text(status)
                     .font(SMALL)

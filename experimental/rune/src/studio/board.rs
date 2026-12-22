@@ -14,8 +14,13 @@
 //! miniatures. Both presentations share the scroll, drop and node handlers.
 
 #[cfg(feature = "workspace-experimental")]
+#[path = "board/rail.rs"]
+mod rail;
+#[cfg(feature = "workspace-experimental")]
 #[path = "board/strip.rs"]
 mod strip;
+#[cfg(feature = "workspace-experimental")]
+pub(crate) use rail::escape;
 #[cfg(feature = "workspace-experimental")]
 pub use strip::view;
 
@@ -37,6 +42,8 @@ use super::fx::{PedalColors, dark, light, pedal_colors};
 /// In-app payload carried by a board node drag: reorder this device.
 pub struct DeviceDrag {
     pub device: DeviceId,
+    #[cfg(feature = "workspace-experimental")]
+    source: rail::Binding,
 }
 
 /// In-app payload carried by a library entry drag: insert a new device.
@@ -44,11 +51,28 @@ pub struct LibraryDrag {
     pub kind: BuiltinKind,
 }
 
+/// The chain-local interaction slot is cleared by FX on a chain switch. A
+/// popup, keyboard gap chooser and library drop preview are mutually exclusive.
+pub(super) enum NodeMenu {
+    Popup(Popup),
+    #[cfg(feature = "workspace-experimental")]
+    Gaps(rail::Choice),
+    #[cfg(feature = "workspace-experimental")]
+    Library(rail::Binding),
+}
+
+fn popup(s: &Studio) -> Option<Popup> {
+    match &s.fx.board_menu {
+        Some(NodeMenu::Popup(menu)) => Some(*menu),
+        _ => None,
+    }
+}
+
 /// Open pedal-node context menu. `anchor` is in board-local points, not window
 /// points: `fx::view` adds the board's rack position when it mounts the menu
 /// layer above the inspector and library.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct NodeMenu {
+pub(super) struct Popup {
     pub device: DeviceId,
     pub target: DeviceTarget,
     pub anchor: [f32; 2],
@@ -231,7 +255,7 @@ enum MenuEntry {
     Separator,
 }
 
-fn menu_entries(s: &Studio, menu: NodeMenu, locked: bool) -> Vec<MenuEntry> {
+fn menu_entries(s: &Studio, menu: Popup, locked: bool) -> Vec<MenuEntry> {
     let Some(slots) = chain(s, menu.target) else {
         return Vec::new();
     };
@@ -242,7 +266,7 @@ fn menu_entries(s: &Studio, menu: NodeMenu, locked: bool) -> Vec<MenuEntry> {
     else {
         return Vec::new();
     };
-    let editable = !locked;
+    let editable = !locked && matches!(slot.kind(), DeviceKind::Builtin(_));
     vec![
         MenuEntry::Item(MenuItem {
             key: "board-menu-bypass",
@@ -300,7 +324,7 @@ fn enabled_menu_items(entries: &[MenuEntry]) -> Vec<usize> {
 }
 
 fn focus_menu_item(s: &mut Studio, tx: &mut rune::Tx, item_index: usize) {
-    let Some(menu) = s.fx.board_menu else {
+    let Some(menu) = popup(s) else {
         return;
     };
     let entries = menu_entries(s, menu, false);
@@ -308,7 +332,7 @@ fn focus_menu_item(s: &mut Studio, tx: &mut rune::Tx, item_index: usize) {
         return;
     };
     let key = item.key;
-    if let Some(menu) = s.fx.board_menu.as_mut() {
+    if let Some(NodeMenu::Popup(menu)) = s.fx.board_menu.as_mut() {
         menu.hot = item_index;
     }
     tx.focus(key, true);
@@ -316,7 +340,7 @@ fn focus_menu_item(s: &mut Studio, tx: &mut rune::Tx, item_index: usize) {
 }
 
 fn step_menu_focus(s: &mut Studio, tx: &mut rune::Tx, delta: isize, locked: bool) {
-    let Some(menu) = s.fx.board_menu else {
+    let Some(menu) = popup(s) else {
         return;
     };
     let entries = menu_entries(s, menu, locked);
@@ -340,7 +364,8 @@ fn focus_node_if_present(s: &Studio, tx: &mut rune::Tx, target: DeviceTarget, de
 }
 
 fn dismiss_board_menu(s: &mut Studio, tx: &mut rune::Tx) {
-    if let Some(menu) = s.fx.board_menu.take() {
+    if let Some(menu) = popup(s) {
+        s.fx.board_menu = None;
         focus_node_if_present(s, tx, menu.target, menu.device);
         tx.instant();
     }
@@ -356,9 +381,10 @@ fn toggle_enabled(s: &mut Studio, target: DeviceTarget, device: DeviceId) {
 }
 
 fn execute_menu_action(s: &mut Studio, tx: &mut rune::Tx, action: MenuAction) {
-    let Some(menu) = s.fx.board_menu.take() else {
+    let Some(menu) = popup(s) else {
         return;
     };
+    s.fx.board_menu = None;
     match action {
         MenuAction::ToggleEnabled => {
             toggle_enabled(s, menu.target, menu.device);
@@ -368,14 +394,12 @@ fn execute_menu_action(s: &mut Studio, tx: &mut rune::Tx, action: MenuAction) {
             let index = chain(s, menu.target)
                 .and_then(|slots| slots.iter().position(|slot| slot.id() == menu.device));
             if let Some(index) = index {
-                let next = if action == MenuAction::MoveLeft {
+                let gap = if action == MenuAction::MoveLeft {
                     index.saturating_sub(1)
                 } else {
-                    index + 1
+                    index + 2
                 };
-                if next != index {
-                    s.run(|c| c.move_builtin(menu.target, menu.device, next));
-                }
+                reorder(s, menu.target, menu.device, gap);
             }
             focus_node_if_present(s, tx, menu.target, menu.device);
         }
@@ -409,7 +433,7 @@ fn execute_menu_action(s: &mut Studio, tx: &mut rune::Tx, action: MenuAction) {
 }
 
 fn activate_menu_item(s: &mut Studio, tx: &mut rune::Tx, locked: bool) {
-    let Some(menu) = s.fx.board_menu else {
+    let Some(menu) = popup(s) else {
         return;
     };
     let entries = menu_entries(s, menu, locked);
@@ -479,7 +503,7 @@ pub(super) fn menu_overlay(
     h: f32,
     locked: bool,
 ) -> El {
-    let Some(menu) = s.fx.board_menu else {
+    let Some(menu) = popup(s) else {
         return el();
     };
     let entries = menu_entries(s, menu, locked);
@@ -538,7 +562,7 @@ pub(super) fn menu_overlay(
                     true
                 }
                 Key::Home => {
-                    let Some(menu) = s.fx.board_menu else {
+                    let Some(menu) = popup(s) else {
                         return true;
                     };
                     let entries = menu_entries(s, menu, false);
@@ -548,7 +572,7 @@ pub(super) fn menu_overlay(
                     true
                 }
                 Key::End => {
-                    let Some(menu) = s.fx.board_menu else {
+                    let Some(menu) = popup(s) else {
                         return true;
                     };
                     let entries = menu_entries(s, menu, false);
@@ -861,6 +885,32 @@ fn destination(index: usize, gap: usize) -> usize {
     if gap > index { gap - 1 } else { gap }
 }
 
+/// All board moves use the same pre-removal gap and one controller edit.
+/// Check ownership here: move_builtin also supports cross-chain moves.
+fn reorder(s: &mut Studio, target: DeviceTarget, device: DeviceId, gap: usize) {
+    let Some(slots) = chain(s, target) else {
+        return;
+    };
+    let Some(index) = slots
+        .iter()
+        .position(|slot| slot.id() == device && matches!(slot.kind(), DeviceKind::Builtin(_)))
+    else {
+        return;
+    };
+    let to = destination(index, gap);
+    if gap > slots.len() || to == index {
+        return;
+    }
+    s.run(|c| c.move_builtin(target, device, to));
+    #[cfg(feature = "workspace-experimental")]
+    if chain(s, target)
+        .and_then(|slots| slots.get(to))
+        .is_some_and(|slot| slot.id() == device)
+    {
+        s.fx.select(Some(device));
+    }
+}
+
 struct Strip {
     w: f32,
     caption_h: f32,
@@ -899,9 +949,11 @@ impl Strip {
             );
         }
         // The workspace's empty state highlights the whole drop surface instead.
-        if let Some(j) =
-            s.fx.insertion
-                .filter(|j| *j <= len && (len > 0 || !cfg!(feature = "workspace-experimental")))
+        let insertion = s.fx.insertion;
+        #[cfg(feature = "workspace-experimental")]
+        let insertion = insertion.or_else(|| rail::chosen_gap(s, target, locked));
+        if let Some(j) = insertion
+            .filter(|j| *j <= len && (len > 0 || !cfg!(feature = "workspace-experimental")))
         {
             let bx = m.gap_x(j);
             content = content.child(
@@ -918,16 +970,24 @@ impl Strip {
         }
 
         let scroll = s.fx.board_scroll.clone();
-        el().key("fx-board-strip")
+        let viewport = el()
+            .key("fx-board-strip")
             .size(w - 2.0, strip_h)
             .absolute(1.0, caption_h)
             .scroll_x()
-            .on_scroll_offset(move |pos| scroll.set(pos.offset[0]))
+            .on_scroll_offset(move |pos| scroll.set(pos.offset[0]));
+        #[cfg(feature = "workspace-experimental")]
+        let viewport = rail::scroll(viewport, locked);
+        viewport
             .accepts_payload(move |_s: &Studio, payload| {
                 !locked && (payload.is::<DeviceDrag>() || payload.is::<LibraryDrag>())
             })
             .on_payload_hover(move |s: &mut Studio, hover, tx: &mut rune::Tx| {
                 if hover.left() {
+                    #[cfg(feature = "workspace-experimental")]
+                    if matches!(s.fx.board_menu, Some(NodeMenu::Library(_))) {
+                        s.fx.board_menu = None;
+                    }
                     if s.fx.insertion.take().is_some() {
                         tx.instant();
                     }
@@ -936,6 +996,11 @@ impl Strip {
                 let Some(point) = hover.point() else {
                     return;
                 };
+                #[cfg(feature = "workspace-experimental")]
+                if !rail::hover(s, target, hover, locked) {
+                    s.fx.insertion = None;
+                    return;
+                }
                 let len = chain(s, target).map_or(0, <[_]>::len);
                 let j = m.insertion_at(point.x + s.fx.board_scroll.get(), len);
                 if s.fx.insertion != Some(j) {
@@ -949,25 +1014,11 @@ impl Strip {
                       point: rune::PointerEvent,
                       tx: &mut rune::Tx| {
                     s.fx.insertion = None;
-                    let Some(slots) = chain(s, target) else {
-                        return;
-                    };
-                    let len = slots.len();
-                    let j = m.insertion_at(point.x + s.fx.board_scroll.get(), len);
-                    let Some(i) = slots.iter().position(|d| d.id() == drag.device) else {
-                        return;
-                    };
-                    let final_index = destination(i, j);
-                    if final_index != i {
-                        s.run(|c| c.move_builtin(target, drag.device, final_index));
-                        #[cfg(feature = "workspace-experimental")]
-                        if chain(s, target)
-                            .and_then(|slots| slots.get(final_index))
-                            .is_some_and(|slot| slot.id() == drag.device)
-                        {
-                            s.fx.select(Some(drag.device));
-                        }
-                    }
+                    let x = point.x + s.fx.board_scroll.get();
+                    #[cfg(feature = "workspace-experimental")]
+                    rail::release(s, target, drag, m, x, locked);
+                    #[cfg(not(feature = "workspace-experimental"))]
+                    reorder(s, target, drag.device, m.insertion_at(x, len));
                     tx.instant();
                 },
             )
@@ -977,6 +1028,10 @@ impl Strip {
                       point: rune::PointerEvent,
                       tx: &mut rune::Tx| {
                     s.fx.insertion = None;
+                    #[cfg(feature = "workspace-experimental")]
+                    if !matches!(s.fx.board_menu.take(), Some(NodeMenu::Library(binding)) if binding.current(s, target, locked)) {
+                        return;
+                    }
                     let len = chain(s, target).map_or(0, <[_]>::len);
                     let j = m.insertion_at(point.x + s.fx.board_scroll.get(), len);
                     insert(s, target, j, drag.kind);
@@ -1196,12 +1251,12 @@ fn wire_node(
                 1.0 + x + point.x - s.fx.board_scroll.get(),
                 strip_y + y + point.y,
             ];
-            s.fx.board_menu = Some(NodeMenu {
+            s.fx.board_menu = Some(NodeMenu::Popup(Popup {
                 device: id,
                 target,
                 anchor,
                 hot: 0,
-            });
+            }));
             tx.focus("board-menu-bypass", true);
             tx.instant();
         });
@@ -1227,8 +1282,13 @@ fn wire_node(
     }
     if !locked && !external {
         face = face
-            .drag_payload(DeviceDrag { device: id })
+            .drag_payload(DeviceDrag {
+                device: id,
+                #[cfg(feature = "workspace-experimental")]
+                source: rail::Binding::new(s, target),
+            })
             .on_payload_drag_start(move |s: &mut Studio, _, tx: &mut rune::Tx| {
+                s.fx.board_menu = None;
                 s.fx.dragging = Some(id);
                 tx.instant();
             })
@@ -1724,6 +1784,156 @@ mod tests {
         rt.key(ev.clone());
         rt.key_up(ev);
         rt.frame(1.0 / 60.0);
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn compact_gap_keys_reveal_cancel_and_reorder_bypassed_slot_once() -> anyhow::Result<()> {
+        let mut rt = compact_runtime()?;
+        rt.click("fx-next-track");
+        for key in ["fx-add-filter", "fx-add-delay", "fx-add-reverb"] {
+            rt.click(key);
+        }
+        rt.settle_all();
+        let original = ids(&rt);
+        let last = original[2];
+        let node = format!("board-node-{last}");
+        rt.click(&format!("board-toggle-{last}"));
+        rt.settle_all();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let [x, y, w, h] = rt.presented(rail::CHOOSER).unwrap().0;
+        let [left, top, width, _] = rt.presented("fx-board-strip").unwrap().0;
+        assert!(x >= left && x + w <= rt.presented("board-position").unwrap().0[0]);
+        assert!(y + h <= top && w >= 48.);
+        rt.update(|_, tx| tx.focus(node.clone(), true));
+        rt.frame(0.016);
+        key_tap(&mut rt, Key::Home);
+        rt.settle_all();
+        assert_eq!(rt.presented_focus_key(), Some(rail::CHOOSER));
+        let [marker, _, _, _] = rt.presented("board-insert").unwrap().0;
+        assert!(marker >= left && marker + 4. <= left + width);
+        assert_eq!(
+            menu_label(&rt, "board-position").as_deref(),
+            Some("Move 03 → 01")
+        );
+        key_tap(&mut rt, Key::Escape);
+        rt.settle_all();
+        assert!(rt.find("board-insert").is_none());
+        assert_eq!(rt.presented_focus_key(), Some(node.as_str()));
+        assert_eq!(ids(&rt), original);
+        key_tap(&mut rt, Key::Home);
+        key_tap(&mut rt, Key::Right);
+        assert_eq!(
+            menu_label(&rt, "board-position").as_deref(),
+            Some("Move 03 → 02")
+        );
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        key_tap(&mut rt, Key::Enter);
+        rt.settle_all();
+        assert_eq!(ids(&rt), [original[0], last, original[1]]);
+        assert_eq!(rt.state.fx.device, Some(last));
+        assert!(!rt.state.song.doc().tracks()[1].devices()[1].enabled());
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(ids(&rt), original);
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn gap_confirmation_and_drop_reject_intervening_document_edits() -> anyhow::Result<()> {
+        let mut rt = page_runtime()?;
+        rt.click("fx-next-track");
+        for key in ["fx-add-filter", "fx-add-delay", "fx-add-reverb"] {
+            rt.click(key);
+        }
+        let original = ids(&rt);
+        let target = DeviceTarget::Track(rt.state.song.doc().tracks()[1].id());
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click(rail::CHOOSER);
+        key_tap(&mut rt, Key::Home);
+        assert_eq!(rail::chosen_gap(&rt.state, target, false), Some(0));
+        rt.state
+            .song
+            .ctl
+            .set_builtin_enabled(target, original[1], false)?;
+        rt.invalidate();
+        rt.frame(0.016);
+        key_tap(&mut rt, Key::Enter);
+        assert_eq!(ids(&rt), original);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        for (key, enabled) in [
+            (format!("board-node-{}", original[0]), true),
+            ("fx-add-chorus".into(), false),
+        ] {
+            let (x, y) = rt.find(&key).unwrap();
+            let (end, mid) = rt.find("wui-rack-board-gap-3").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + 24., y);
+            rt.frame(0.016);
+            rt.pointer_move(end, mid);
+            rt.frame(0.016);
+            assert_eq!(rt.state.fx.insertion, Some(3));
+            rt.state
+                .song
+                .ctl
+                .set_builtin_enabled(target, original[1], enabled)?;
+            rt.invalidate();
+            rt.frame(0.016);
+            rt.pointer_up(end, mid);
+            rt.frame(0.016);
+            assert_eq!(ids(&rt), original);
+            assert_eq!(rt.state.fx.insertion, None);
+        }
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 3);
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn compact_stationary_edge_scroll_retargets_drop_and_locked_release_refuses()
+    -> anyhow::Result<()> {
+        let mut rt = compact_runtime()?;
+        rt.click("fx-next-track");
+        for key in [
+            "fx-add-filter",
+            "fx-add-delay",
+            "fx-add-reverb",
+            "fx-add-chorus",
+        ] {
+            rt.click(key);
+        }
+        rt.settle_all();
+        let original = ids(&rt);
+        let target = DeviceTarget::Track(rt.state.song.doc().tracks()[1].id());
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let [left, _, _, _] = rt.presented("fx-board-strip").unwrap().0;
+        let (x, y) = rt.find(&format!("board-node-{}", original[3])).unwrap();
+        assert!(rt.state.fx.board_scroll.get() > 0.);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x - 30., y);
+        rt.frame(0.016);
+        rt.pointer_move(left + 2., y);
+        for _ in 0..80 {
+            rt.frame(0.016);
+        }
+        assert!(rt.state.fx.board_scroll.get() < 1.);
+        assert_eq!(rt.state.fx.insertion, Some(0));
+        let drag = DeviceDrag {
+            device: original[3],
+            source: rail::Binding::new(&rt.state, target),
+        };
+        rail::release(&mut rt.state, target, &drag, Metrics::standard(), 0., true);
+        assert_eq!(ids(&rt), original);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        rt.pointer_up(left + 2., y);
+        rt.frame(0.016);
+        assert_eq!(
+            ids(&rt),
+            [original[3], original[0], original[1], original[2]]
+        );
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        Ok(())
     }
 
     #[test]
