@@ -416,6 +416,70 @@ fn lane_note_appears_only_when_host_supplies() {
     assert_eq!(rt.state.manifold.editor.as_ref().unwrap().draft[0], 5.0);
 }
 
+
+#[test]
+fn replacement_dialog_confirms_and_cancels() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    assert!(rt.find("manifold-replace-Cancel").is_none(), "closed at start");
+    rt.update(|s, _| {
+        manifold::dispatch(
+            s,
+            Action::BeginReplace {
+                instance: InstanceId(1),
+                candidate_key: "manifold.pluckedString",
+                candidate_name: "Plucked String (bowed)",
+            },
+        );
+        manifold::dispatch(
+            s,
+            Action::SupplyPreservation {
+                instance: InstanceId(1),
+                preservation: crate::manifold::state::Preservation {
+                    clip_identity: Some(true),
+                    midi_notes: Some(128),
+                },
+            },
+        );
+    });
+    rt.frame(0.016);
+    assert!(rt.find("manifold-replace-preservation").is_some(), "preservation stated");
+    // Cancel: no intent, dialog gone.
+    rt.click("manifold-replace-Cancel");
+    rt.frame(0.016);
+    assert!(rt.state.manifold.replacement.is_none());
+    assert!(rt.state.batches.is_empty() && rt.state.log.is_empty(), "cancel emits nothing");
+    assert!(rt.find("manifold-replace-Cancel").is_none(), "dialog closed");
+    // Confirm path emits exactly one typed ReplaceInstance preserving supplied facts.
+    rt.update(|s, _| {
+        manifold::dispatch(
+            s,
+            Action::BeginReplace {
+                instance: InstanceId(1),
+                candidate_key: "manifold.pluckedString",
+                candidate_name: "Plucked String (bowed)",
+            },
+        );
+        manifold::dispatch(
+            s,
+            Action::SupplyPreservation {
+                instance: InstanceId(1),
+                preservation: crate::manifold::state::Preservation {
+                    clip_identity: Some(true),
+                    midi_notes: Some(128),
+                },
+            },
+        );
+    });
+    rt.frame(0.016);
+    rt.click("manifold-replace-Confirm replacement");
+    assert!(
+        rt.state.log.iter().any(|l| l.contains("ReplaceInstance")),
+        "typed replacement intent emitted: {:?}",
+        rt.state.log
+    );
+}
+
 #[test]
 fn apply_with_all_seven_changed_arrives_as_one_batch() {
     let mut rt = runtime();

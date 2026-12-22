@@ -109,6 +109,30 @@ pub struct Lane {
     pub stamp: u64,
 }
 
+/// Host-supplied facts about what a replacement would preserve. Absent
+/// fields mean the host has not said — displayed as unknown, never
+/// fabricated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preservation {
+    /// The clip/region identity survives the replacement.
+    pub clip_identity: Option<bool>,
+    /// MIDI note content survives; count supplied for honest display.
+    pub midi_notes: Option<u64>,
+}
+
+/// A replacement preview draft: the musician is considering swapping one
+/// instance's instrument for another. Nothing mutates until confirmed;
+/// cancelling leaves every byte untouched.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Replacement {
+    pub instance: InstanceId,
+    /// Candidate instrument stable key + display name.
+    pub candidate_key: &'static str,
+    pub candidate_name: &'static str,
+    /// Host-supplied preservation facts; None until supplied.
+    pub preservation: Option<Preservation>,
+}
+
 /// The initial automation surface per the issue #15 contract: decay and
 /// brightness. Discovery exposes exactly these as automatable-first; other
 /// controls are not falsely advertised.
@@ -258,6 +282,18 @@ pub enum Action {
         key: &'static str,
         lane: Lane,
     },
+    // Replacement preview.
+    BeginReplace {
+        instance: InstanceId,
+        candidate_key: &'static str,
+        candidate_name: &'static str,
+    },
+    SupplyPreservation {
+        instance: InstanceId,
+        preservation: Preservation,
+    },
+    ConfirmReplace,
+    CancelReplace,
 }
 
 /// Typed intent emitted outward, keyed by instance + stable parameter key.
@@ -272,6 +308,16 @@ pub enum Intent {
     },
     /// The musician confirmed adding an instrument of this type.
     AddInstrument { type_id: &'static str },
+    /// The musician confirmed replacing an instance's instrument. Clip
+    /// identity and MIDI content are contractually preserved — that is part
+    /// of the intent, not a host option: a host that cannot preserve them
+    /// must refuse rather than silently drop musician content.
+    ReplaceInstance {
+        instance: InstanceId,
+        instrument_key: &'static str,
+        preserve_clip_identity: bool,
+        preserve_midi: bool,
+    },
 }
 
 /// Exact refusal reasons — never silent drops.
@@ -372,6 +418,8 @@ pub struct State {
     pub favorites_only: bool,
     /// Keyboard cursor over the *visible* (filtered) preset list.
     pub list_cursor: usize,
+    /// Replacement preview draft, at most one at a time.
+    pub replacement: Option<Replacement>,
     /// Last refusal, surfaced in the panel instead of dropped.
     pub notice: Option<String>,
 }
@@ -420,6 +468,7 @@ impl State {
             preset_search: TextEdit::default(),
             favorites_only: false,
             list_cursor: 0,
+            replacement: None,
             notice: None,
         }
     }
@@ -857,6 +906,56 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             }
             Ok(vec![])
         }
+        BeginReplace {
+            instance,
+            candidate_key,
+            candidate_name,
+        } => {
+            if !state.instances.iter().any(|i| i.id == instance) {
+                return Err(Refusal::Inert);
+            }
+            state.replacement = Some(Replacement {
+                instance,
+                candidate_key,
+                candidate_name,
+                preservation: None,
+            });
+            Ok(vec![])
+        }
+        SupplyPreservation {
+            instance,
+            preservation,
+        } => {
+            if let Some(replacement) = state.replacement.as_mut()
+                && replacement.instance == instance
+            {
+                replacement.preservation = Some(preservation);
+            }
+            Ok(vec![])
+        }
+        ConfirmReplace => {
+            let replacement = state.replacement.take().ok_or(Refusal::NoEditor)?;
+            if !state.instances.iter().any(|i| i.id == replacement.instance) {
+                return Err(Refusal::Inert);
+            }
+            let preservation = replacement.preservation;
+            // Unknown is not yes: the intent claims only what the host
+            // explicitly confirmed it can preserve.
+            let clip = preservation.and_then(|p| p.clip_identity).unwrap_or(false);
+            let midi = preservation.and_then(|p| p.midi_notes).is_some();
+            Ok(vec![Intent::ReplaceInstance {
+                instance: replacement.instance,
+                instrument_key: replacement.candidate_key,
+                preserve_clip_identity: clip,
+                preserve_midi: midi,
+            }])
+        }
+        CancelReplace => {
+            // A cancelled draft is nothing: no intent, no mutation beyond
+            // discarding the draft itself.
+            state.replacement = None;
+            Ok(vec![])
+        }
         SupplyLane {
             instance,
             key,
@@ -1183,6 +1282,83 @@ mod tests {
         assert_eq!(s.editor.as_ref().unwrap().pending_switch, Some(1));
     }
 
+
+
+    #[test]
+    fn cancelled_replacement_emits_nothing_and_preserves_state() {
+        let mut s = open();
+        let before = s.clone();
+        reduce(&mut s, Action::BeginReplace {
+            instance: InstanceId(1),
+            candidate_key: "manifold.pluckedString",
+            candidate_name: "Plucked String",
+        }).unwrap();
+        assert!(s.replacement.is_some());
+        let intents = reduce(&mut s, Action::CancelReplace).unwrap();
+        assert!(intents.is_empty(), "cancel emits nothing");
+        assert!(s.replacement.is_none());
+        // Instances, editor draft, presets: every byte unchanged.
+        assert_eq!(s.instances.len(), before.instances.len());
+        for (a, b) in s.instances.iter().zip(before.instances.iter()) {
+            assert_eq!(a.applied, b.applied);
+        }
+        let (ea, eb) = (s.editor.as_ref().unwrap(), before.editor.as_ref().unwrap());
+        assert_eq!(ea.draft, eb.draft);
+        assert_eq!(ea.undo.len(), eb.undo.len());
+    }
+
+    #[test]
+    fn confirmed_replacement_claims_only_supplied_preservation() {
+        let mut s = open();
+        reduce(&mut s, Action::BeginReplace {
+            instance: InstanceId(1),
+            candidate_key: "manifold.pluckedString",
+            candidate_name: "Plucked String",
+        }).unwrap();
+        // Nothing supplied: the intent must not claim preservation.
+        let intents = reduce(&mut s, Action::ConfirmReplace).unwrap();
+        assert_eq!(intents, vec![Intent::ReplaceInstance {
+            instance: InstanceId(1),
+            instrument_key: "manifold.pluckedString",
+            preserve_clip_identity: false,
+            preserve_midi: false,
+        }], "unknown is not yes");
+    }
+
+    #[test]
+    fn confirmed_replacement_with_supplied_preservation() {
+        let mut s = open();
+        reduce(&mut s, Action::BeginReplace {
+            instance: InstanceId(1),
+            candidate_key: "manifold.pluckedString",
+            candidate_name: "Plucked String",
+        }).unwrap();
+        reduce(&mut s, Action::SupplyPreservation {
+            instance: InstanceId(1),
+            preservation: Preservation { clip_identity: Some(true), midi_notes: Some(128) },
+        }).unwrap();
+        let intents = reduce(&mut s, Action::ConfirmReplace).unwrap();
+        assert_eq!(intents, vec![Intent::ReplaceInstance {
+            instance: InstanceId(1),
+            instrument_key: "manifold.pluckedString",
+            preserve_clip_identity: true,
+            preserve_midi: true,
+        }]);
+    }
+
+    #[test]
+    fn replace_of_missing_instance_refused() {
+        let mut s = open();
+        assert_eq!(
+            reduce(&mut s, Action::BeginReplace {
+                instance: InstanceId(99),
+                candidate_key: "x",
+                candidate_name: "x",
+            }),
+            Err(Refusal::Inert)
+        );
+        assert!(s.replacement.is_none());
+    }
 
     #[test]
     fn automation_discovery_covers_exactly_decay_and_brightness() {
