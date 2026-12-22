@@ -1412,3 +1412,21 @@ silently drifting. The stdout example
 fitting, real route mutation, active/inactive classification and missing
 user-preset provenance. It does not mutate drafts after projection, inspect
 live audio, create fixtures, edit Rune/Studio or claim audition.
+
+## FW53–62 fallback cancellation/preflight evidence
+
+The fallback example `fw53_62_fallbacks` deliberately reuses canonical
+implementations instead of duplicating them. `Draft::cancel` restores the
+current draft from the applied reference; after cancellation, canonical
+`DraftCompare` reports zero scalar/route/rate-pattern/preset differences and
+cannot re-enter compare, while FW57 selection remains latent by parameter ID.
+Canonical `Draft::set_plain` validates nonfinite/out-of-range input before
+mutation: patch bytes and edit revision remain unchanged. FW55 readout rejects
+nonfinite presentation input and FW59 exposes out-of-range activity as unknown
+rather than false certainty. One canonical wording limitation is preserved for
+Astra: after cancellation the detailed status can say
+`representation-only local change` even though accessibility correctly says
+`No local Forge patch changes to compare`; the visual lane does not edit Studio
+or canonical compare text. Direct Rune join remains
+`experimental/rune/src/studio/forge/editor.rs` `compare_surface`. No host undo,
+audio/audition claim, fixture bundle or Rune mutation.
