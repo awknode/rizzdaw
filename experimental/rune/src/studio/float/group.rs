@@ -15,6 +15,9 @@ pub(crate) struct GroupState {
     revision: u64,
     pending_ratio: Option<u16>,
     pending_arrangement: (bool, bool),
+    // WindowHandle::close is queued. A project open in the same turn must
+    // honour the redock instead of recreating that host.
+    closing: std::collections::HashSet<&'static str>,
 }
 
 impl GroupState {
@@ -38,6 +41,34 @@ impl GroupState {
 
     pub(super) fn joined(&self) -> bool {
         self.split.is_some()
+    }
+
+    pub(super) fn request_close(&mut self, panel: Panel) {
+        self.closing.insert(panel.key());
+    }
+}
+
+/// After a successful Studio replacement, carry only the committed layout
+/// across the session boundary. A Rune host retains pointer captures, text
+/// focus and input closures (including old DeviceIds and drag baselines).
+/// Reopening even the same project must start with a fresh input tree.
+pub(crate) fn project_replaced(s: &mut Studio, tx: &mut Tx) {
+    if let Some(split) = &mut s.float_group.split {
+        split.cancel();
+    }
+    s.float_group.revision += 1;
+    for panel in [Panel::Mixer, Panel::Devices] {
+        let Some(old) = s.float_handles.get(panel.key()) else {
+            continue;
+        };
+        if old.is_closed() || s.float_group.closing.contains(panel.key()) {
+            retire(s, panel);
+            continue;
+        }
+        // The old key becomes stale in this same turn, before Rune drains
+        // either request. Its late close cannot cancel the new Mixer.
+        old.close();
+        super::open_host(s, panel, tx, true);
     }
 }
 
@@ -102,10 +133,17 @@ pub(super) fn configure(
     if panel == Panel::Mixer {
         spec = spec.min_size((720., 300.));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(panel, Panel::Mixer | Panel::Devices) {
+        // A queued close can race one last native pointer-up. Stop it before
+        // Rune dispatches the retired tree's retained drag or text handler.
+        spec = spec
+            .on_window_event(|s, event, tx| event.is_consumable() && !current(s, tx.window_key()));
+    }
     spec.on_key(|s, event, tx| current(s, tx.window_key()) && crate::studio_key(s, event, tx))
         .on_key_capture(|s, event, tx| {
             if !current(s, tx.window_key()) {
-                return false;
+                return true;
             }
             if event.key == rune::Key::Escape
                 && Panel::from_window_key(tx.window_key()) == Some(Panel::Mixer)
@@ -119,9 +157,9 @@ pub(super) fn configure(
             crate::studio_key_capture(s, event, tx)
         })
         .on_key_up_capture(|s, event, tx| {
-            current(s, tx.window_key())
-                && (crate::forge::keybed::physical_up(s, event, tx)
-                    || crate::typing::up(s, event, tx))
+            !current(s, tx.window_key())
+                || crate::forge::keybed::physical_up(s, event, tx)
+                || crate::typing::up(s, event, tx)
         })
         .on_focus(|s, focused, tx| {
             if current(s, tx.window_key()) {
@@ -152,6 +190,7 @@ pub(super) fn redock_devices(s: &mut Studio) {
 
 fn retire(s: &mut Studio, panel: Panel) {
     s.float_handles.remove(panel.key());
+    s.float_group.closing.remove(panel.key());
     match panel {
         Panel::Mixer => {
             mix::cancel_gestures(s);
@@ -484,10 +523,13 @@ mod tests {
     use crate::float::float;
     use rune::{Env, Key, KeyEvent, Runtime};
 
+    fn fixture() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json")
+    }
+
     fn studio() -> anyhow::Result<Runtime<Studio>> {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/afterglow/Afterglow.rizz.json");
-        let state = Studio::new(crate::Score::load(&path, true)?);
+        let state = Studio::new(crate::Score::load(&fixture(), true)?);
         let size = (1280., 720.);
         let mut rt = rune::AppSpec::without_init("Studio", size, crate::view)
             .with_state(state)
@@ -500,6 +542,142 @@ mod tests {
         rt.update(|s, tx| float(s, panel, tx));
         rt.frame(0.016);
         rt.state.float_handles[panel.key()].key().to_owned()
+    }
+
+    // Reopen the very same song: stable track/device IDs alone would not
+    // distinguish a retained input callback from one in the new session.
+    fn reopen(rt: &mut Runtime<Studio>) {
+        let previous = rt.state.session_id;
+        rt.update(|s, tx| s.request(crate::Transition::Open(fixture()), tx));
+        rt.frame(0.016);
+        assert_ne!(rt.state.session_id, previous);
+    }
+
+    #[test]
+    fn project_replacement_discards_live_split_drag_and_late_close_cannot_cancel_new_edit()
+    -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        let old = detach(&mut rt, Panel::Mixer);
+        rt.with_window(&old, |w| {
+            w.window_focus(true);
+            w.frame(0.);
+            w.click("float-add-below");
+            w.frame(0.016);
+            w.click("float-more");
+            w.frame(0.016);
+            let (x, y) = w.find("float-divider").unwrap();
+            w.pointer_down(x, y);
+            w.pointer_move(x, y - 54.);
+            w.frame(0.016);
+            assert!(w.state.float_group.split.as_ref().unwrap().previewing());
+        })
+        .unwrap();
+        reopen(&mut rt);
+        let new = rt.state.float_handles[Panel::Mixer.key()].key().to_owned();
+        assert_ne!(new, old);
+        assert_eq!(rt.shared_window_keys(), [new.as_str()]);
+        assert_eq!(rt.state.float_group.saved_ratio(), Some(5500));
+        assert_eq!(
+            rt.state.float_group.saved_arrangement(),
+            Some((true, false))
+        );
+        assert!(!rt.state.float_group.split.as_ref().unwrap().previewing());
+        let before = rt.state.song.doc().master().volume_db().get();
+        rt.with_window(&new, |w| {
+            w.window_focus(true);
+            w.frame(0.);
+            let (x, y) = w.find("mix-volume-master").unwrap();
+            w.pointer_down(x, y);
+            w.pointer_move(x, y + 24.);
+            w.frame(0.016);
+            w.update(|s, _| close_key(s, Some(&old)));
+            w.pointer_up(x, y + 40.);
+            w.frame(0.016);
+        })
+        .unwrap();
+        assert!(rt.state.song.doc().master().volume_db().get() < before);
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(rt.state.song.doc().master().volume_db().get(), before);
+        assert!(rt.state.float_group.joined());
+        Ok(())
+    }
+
+    #[test]
+    fn releasing_an_old_master_fader_cannot_write_the_reopened_song() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        let old = detach(&mut rt, Panel::Mixer);
+        let (x, y) = rt
+            .with_window(&old, |w| {
+                w.window_focus(true);
+                w.frame(0.);
+                w.click("float-add-below");
+                w.frame(0.016);
+                let (x, y) = w.find("mix-volume-master").unwrap();
+                w.pointer_down(x, y);
+                w.pointer_move(x, y + 24.);
+                w.frame(0.016);
+                assert!(w.pressing());
+                (x, y)
+            })
+            .unwrap();
+        reopen(&mut rt);
+        let new = rt.state.float_handles[Panel::Mixer.key()].key().to_owned();
+        let doc = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        assert!(rt.with_window(&old, |_| ()).is_none());
+        rt.with_window(&new, |w| {
+            w.frame(0.);
+            assert!(!w.pressing());
+            w.pointer_up(x, y + 40.);
+            w.frame(0.016);
+        })
+        .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        Ok(())
+    }
+
+    #[test]
+    fn replacement_drops_devices_press_and_honours_a_queued_mixer_redock() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        let mixer = detach(&mut rt, Panel::Mixer);
+        let devices = detach(&mut rt, Panel::Devices);
+        let (x, y) = rt
+            .with_window(&devices, |w| {
+                w.window_focus(true);
+                w.frame(0.);
+                let (x, y) = w.find("fx-next-track").unwrap();
+                w.pointer_down(x, y);
+                (x, y)
+            })
+            .unwrap();
+        let previous = rt.state.session_id;
+        rt.update(|s, tx| {
+            crate::float::toggle_float(s, Panel::Mixer, tx);
+            s.request(crate::Transition::Open(fixture()), tx);
+        });
+        rt.frame(0.016);
+        assert_ne!(rt.state.session_id, previous);
+        assert!(!rt.state.layout.float_mixer);
+        let new = rt.state.float_handles[Panel::Devices.key()]
+            .key()
+            .to_owned();
+        assert_ne!(new, devices);
+        assert_eq!(rt.shared_window_keys(), [new.as_str()]);
+        let selected = rt.state.track;
+        rt.with_window(&new, |w| {
+            w.frame(0.);
+            w.pointer_up(x, y);
+            w.update(|s, _| {
+                close_key(s, Some(&mixer));
+                close_key(s, Some(&devices));
+            });
+            w.frame(0.016);
+        })
+        .unwrap();
+        assert_eq!(rt.state.track, selected);
+        assert!(rt.state.layout.float_devices);
+        Ok(())
     }
 
     #[test]

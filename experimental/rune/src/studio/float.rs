@@ -18,7 +18,7 @@ use rune::{Cx, El, SharedWindowSpec, Tx};
 #[path = "float/group.rs"]
 mod group;
 #[cfg(feature = "workspace-experimental")]
-pub(crate) use group::{GroupState, detached_page};
+pub(crate) use group::{GroupState, detached_page, project_replaced};
 
 // Studio overrides Rune's default "main" key with App::window_key in bin/studio.rs.
 const PRIMARY_KEY: &str = "studio-main";
@@ -381,6 +381,10 @@ pub fn float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
     }
     panel.set_floated(s, true);
     s.layout.mark();
+    open_host(s, panel, tx, false);
+}
+
+fn open_host(s: &mut Studio, panel: Panel, tx: &mut Tx, inactive: bool) {
     #[cfg(feature = "workspace-experimental")]
     let key = group::open_key(s, panel);
     #[cfg(not(feature = "workspace-experimental"))]
@@ -406,6 +410,9 @@ pub fn float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
     if let Some(saved) = panel.placement(s) {
         spec = spec.window_placement(decode_placement(saved));
     }
+    if inactive {
+        spec = spec.open_inactive();
+    }
     let handle = tx.open_shared_window(spec);
     s.float_handles.insert(panel.key(), handle);
 }
@@ -421,6 +428,10 @@ pub fn toggle_float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
     }
     if panel.floated(s) {
         if let Some(handle) = s.float_handles.get(panel.key()) {
+            #[cfg(feature = "workspace-experimental")]
+            if matches!(panel, Panel::Mixer | Panel::Devices) {
+                s.float_group.request_close(panel);
+            }
             handle.close();
         } else {
             tx.focus_window(panel.key());
