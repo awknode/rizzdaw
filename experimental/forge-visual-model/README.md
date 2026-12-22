@@ -1575,3 +1575,19 @@ to validate deterministic data and Draft acceptance. Setting
 `WRITE_EXPRESSIVE_PATCHES=1` regenerates the same text files from the canonical
 construction example. These are text preset data only: no assets, DSP changes,
 factory mutation, publication or listening claims.
+
+## FW75–76 importable user patch identity and editor round-trip
+
+The three `expressive-patches/*.patch.json` files are native self-contained
+Forge v1 patch JSON data. The minimal supported consumer path proven here is:
+parse patch JSON, validate/capture it with canonical
+`custom_preset_from_draft`, have the host insert the resulting patch into an
+enabled `NativeInstrumentSlot.patch_json`, then open the existing
+`rizz_vm::forge::editor::SlotEditor` binding used by the independent Forge
+editor harness. No new import contract or factory-bank mutation is added.
+
+`cargo run --locked --release --example fw75_76_importable_editor_round_trip`
+shows all three names round-trip with exact semantic and compact-byte patch
+identity, clean Apply state, duplicate-library conflict detection, no factory
+conflict, and stable track/slot/revision editor identity. Host insertion,
+persistence and undo remain consumer-owned.

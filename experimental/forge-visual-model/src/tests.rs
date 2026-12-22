@@ -6337,3 +6337,69 @@ fn expressive_patch_data_is_original_valid_and_distinct() {
             .any(|r| r["source"] == "lfo2" && r["dest"] == "osc1.pos")
     );
 }
+
+#[test]
+fn expressive_patch_data_round_trips_into_existing_slot_editor() {
+    use rizz_core::{DeviceId, NativeInstrumentSlot, Rgb, Track, TrackId};
+    use rizz_vm::forge::browser::{custom_preset_from_draft, custom_preset_name_conflict};
+    use rizz_vm::forge::editor::SlotEditor;
+
+    let files = [
+        (
+            include_str!("../expressive-patches/velvet-anchor-bass.patch.json"),
+            "Velvet Anchor Bass",
+        ),
+        (
+            include_str!("../expressive-patches/glass-velocity-keys.patch.json"),
+            "Glass Velocity Keys",
+        ),
+        (
+            include_str!("../expressive-patches/slow-horizon-pad.patch.json"),
+            "Slow Horizon Pad",
+        ),
+    ];
+    for (index, (text, name)) in files.iter().enumerate() {
+        let input: serde_json::Value = serde_json::from_str(text).unwrap();
+        let source_target = rizz_vm::forge::Target {
+            track: TrackId::from_u128(7500 + index as u128),
+            slot: DeviceId::from_u128(7600 + index as u128),
+            revision: 1,
+        };
+        let source_draft = rizz_vm::forge::Draft::new(source_target, input.clone()).unwrap();
+        let preset = custom_preset_from_draft(name, &source_draft, &[], &[]).unwrap();
+        assert_eq!(preset.name, *name);
+        let library = vec![preset.clone()];
+        assert!(matches!(
+            custom_preset_name_conflict(name, &library),
+            Some(rizz_vm::forge::browser::PresetNameConflict::Library { index: 0 })
+        ));
+
+        let track_id = TrackId::from_u128(7700 + index as u128);
+        let slot_id = DeviceId::from_u128(7800 + index as u128);
+        let revision = 90 + index as u64;
+        let patch_json = serde_json::to_string(&preset.patch).unwrap();
+        let track = Track::new(track_id, "FW75 import", Rgb::new(30, 180, 200))
+            .with_native_instrument(Some(NativeInstrumentSlot {
+                id: slot_id,
+                enabled: true,
+                patch_json: patch_json.clone(),
+            }));
+        let editor = SlotEditor::open(&track, revision).unwrap();
+        assert_eq!(editor.draft().patch(), &input);
+        assert_eq!(
+            serde_json::to_string(editor.draft().patch()).unwrap(),
+            patch_json
+        );
+        assert_eq!(editor.draft().name(), *name);
+        assert_eq!(editor.draft().target().track, track_id);
+        assert_eq!(editor.draft().target().slot, slot_id);
+        assert_eq!(editor.draft().target().revision, revision);
+        editor.validate(&track, revision).unwrap();
+        assert!(editor.apply_request(&track, revision).unwrap().is_none());
+        assert!(
+            !rizz_dsp::forge::presets::ALL
+                .iter()
+                .any(|factory| factory.name == *name)
+        );
+    }
+}
