@@ -177,7 +177,7 @@ pub fn visible_window(count: usize, focus: usize) -> (usize, usize) {
 pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
     let state = s.workspace_ui();
     let count = state.tabs.len();
-    let focus = state.focus.min(count.saturating_sub(1).max(0));
+    let focus = state.focus.min(count.saturating_sub(1));
     let (win_start, win_end) = visible_window(count, focus);
     let overflowed = count > MAX_VISIBLE_TABS;
 
