@@ -9,7 +9,7 @@ use rune::tok::space::{S1, S2, S3, S6};
 use rune::{Color, Cx, El, Key, Phase, col, el, row, spacer, text, text_input};
 use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, SECTION, Tokens};
 
-use super::descriptor::PARAMS;
+use super::descriptor::{self, ControlDescriptor, PARAMS, RowKind};
 use super::state::{Action, Health, State};
 use super::{Host, dispatch};
 
@@ -20,7 +20,7 @@ pub fn view<S: Host + 'static>(s: &S, cx: &mut Cx<S>, t: Tokens, compact: bool) 
     let _ = cx;
     let state = s.manifold();
     let mut root = col().key("manifold-panel").gap(S3).padding(S6);
-    root = root.child(header(state, t));
+    root = root.child(header::<S>(s, state, t));
     if let Some(notice) = &state.notice {
         root = root.child(
             text(notice.clone())
@@ -75,17 +75,19 @@ pub fn view<S: Host + 'static>(s: &S, cx: &mut Cx<S>, t: Tokens, compact: bool) 
     root
 }
 
-fn header(state: &State, t: Tokens) -> El {
+fn header<S: Host + 'static>(s: &S, state: &State, t: Tokens) -> El {
     let dirty = state
         .editor
         .as_ref()
         .and_then(|e| state.instance(e.instance).map(|i| e.dirty(i)))
         .unwrap_or(false);
-    row()
+    let fixture = s.development_fixture();
+    let mut head = row()
         .center_y()
         .gap(S2)
-        .child(text("Plucked String").font(SECTION).color(t.text))
-        .child(
+        .child(text("Plucked String").font(SECTION).color(t.text));
+    if fixture {
+        head = head.child(
             text("DEVELOPMENT FIXTURE")
                 .font(CAPTION)
                 .color(t.background)
@@ -93,13 +95,13 @@ fn header(state: &State, t: Tokens) -> El {
                 .fill(t.warning)
                 .radius(4.0)
                 .key("manifold-fixture-badge"),
-        )
-        .child(spacer())
-        .child(if dirty {
-            text("Edited — not applied").font(CAPTION).color(t.warning)
-        } else {
-            text("No unsaved changes").font(CAPTION).color(t.secondary)
-        })
+        );
+    }
+    head.child(spacer()).child(if dirty {
+        text("Edited — not applied").font(CAPTION).color(t.warning)
+    } else {
+        text("No unsaved changes").font(CAPTION).color(t.secondary)
+    })
 }
 
 fn empty_state(t: Tokens) -> El {
@@ -213,6 +215,13 @@ fn switch_guard<S: Host + 'static>(state: &State, t: Tokens) -> El {
 
 fn controls_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool) -> El {
     let editor = state.editor.as_ref().expect("controls need a session");
+    // The reusable descriptor contract: presentation derives from the runtime
+    // descriptor set, never from panel position. The plucked-string fixture's
+    // certified set is fully known; should a host ever supply one that is
+    // not, rows degrade exactly per the lab fallback rules instead of
+    // fabricating mutation paths.
+    let set = descriptor::plucked_string_set();
+    let set_valid = descriptor::validate_set(&set).is_ok();
     let mut list = col()
         .key("manifold-controls")
         .role("group")
@@ -220,11 +229,16 @@ fn controls_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool) 
         .gap(if compact { S1 } else { S2 })
         .focus_group();
     for slot in 0..PARAMS.len() {
+        let control = &set[slot];
         let entering = editor.entry.is_some() && editor.cursor == slot;
-        if entering {
+        if !set_valid || descriptor::row_kind(control) == RowKind::InertText {
+            // Invalid or unknown-metadata controls are inspection-only text
+            // in key order — no mutation path exists for them.
+            list = list.child(control_row_static(t, slot, editor.draft[slot], true));
+        } else if entering {
             list = list.child(entry_row::<S>(state, t, slot));
         } else {
-            list = list.child(control_row::<S>(state, t, slot));
+            list = list.child(control_row::<S>(state, t, slot, control));
         }
     }
     list
@@ -234,12 +248,12 @@ fn controls_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool) 
 /// shift-arrows fine-step, drag positions, double-click or Delete resets,
 /// Enter or a printable character opens exact entry. The row's accessible
 /// value is the exact physical readout.
-fn control_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize) -> El {
+fn control_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize, control: &ControlDescriptor) -> El {
     let editor = state.editor.as_ref().expect("row needs a session");
     let p = &PARAMS[slot];
     let value = editor.draft[slot];
-    let readout = p.readout(value);
-    let fraction = p.fraction(value);
+    let readout = control.readout(value);
+    let fraction = control.fraction(value);
     let selected = editor.cursor == slot;
     let key = format!("manifold-param-{}", p.key);
     let face = col()

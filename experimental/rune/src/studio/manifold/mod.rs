@@ -46,6 +46,22 @@ pub trait Host {
     fn emit(&mut self, intent: Intent) {
         let _ = intent;
     }
+    /// Route one committed batch — every intent produced by a single
+    /// musician gesture (one history step). The default forwards each intent
+    /// to [`Host::emit`], preserving the original single-intent contract;
+    /// connected hosts override this to apply one atomic batch instead.
+    fn emit_batch(&mut self, intents: Vec<Intent>) {
+        for intent in intents {
+            self.emit(intent);
+        }
+    }
+    /// Whether the panel renders the hardcoded DEVELOPMENT FIXTURE labeling.
+    /// Default true: everything is visibly fixture content until a connected
+    /// host opts out. A connected production host overrides this to false
+    /// once real instruments back the panel.
+    fn development_fixture(&self) -> bool {
+        true
+    }
 }
 
 /// Reduce one action through the module state machine and route any emitted
@@ -54,7 +70,9 @@ pub trait Host {
 /// input paths.
 pub fn dispatch<S: Host>(s: &mut S, action: Action) {
     let intents = reduce(s.manifold_mut(), action).unwrap_or_default();
-    for intent in intents {
-        s.emit(intent);
+    if !intents.is_empty() {
+        // One gesture, one batch: everything a single action committed
+        // travels together so hosts can apply it as one history step.
+        s.emit_batch(intents);
     }
 }

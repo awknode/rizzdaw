@@ -24,6 +24,8 @@ pub struct Preview {
     /// Every emitted intent, newest last — visible proof of the typed
     /// instance+key contract.
     log: Vec<String>,
+    /// Emitted batches as received — one entry per musician gesture.
+    batches: Vec<Vec<Intent>>,
     direction: Direction,
 }
 
@@ -36,6 +38,7 @@ impl Default for Preview {
         Self {
             manifold,
             log: Vec::new(),
+            batches: Vec::new(),
             direction: Direction::Instrument,
         }
     }
@@ -50,6 +53,12 @@ impl Host for Preview {
     }
     fn emit(&mut self, intent: Intent) {
         self.log.push(format!("{intent:?}"));
+    }
+    fn emit_batch(&mut self, intents: Vec<Intent>) {
+        self.batches.push(intents.clone());
+        for intent in intents {
+            self.emit(intent);
+        }
     }
 }
 

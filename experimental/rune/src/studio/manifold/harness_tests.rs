@@ -355,3 +355,45 @@ fn favorites_toggle_filters_list() {
     assert!(rt.find("manifold-preset-0").is_some(), "favorite stays");
     assert!(rt.find("manifold-preset-1").is_none(), "non-favorite hidden");
 }
+
+#[test]
+fn apply_with_all_seven_changed_arrives_as_one_batch() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    // Change all seven parameters in the draft, then Apply once.
+    for slot in 0..7 {
+        rt.update(|s, _| {
+            crate::manifold::reduce(
+                &mut s.manifold,
+                Action::SetExact {
+                    param: slot,
+                    value: crate::manifold::descriptor::PARAMS[slot].max,
+                },
+            )
+            .unwrap();
+        });
+    }
+    rt.update(|s, _| {
+        crate::manifold::dispatch(s, Action::Apply);
+    });
+    assert_eq!(
+        rt.state.batches.len(),
+        1,
+        "one gesture is one batch: {:?}",
+        rt.state.batches
+    );
+    let batch = &rt.state.batches[0];
+    assert_eq!(batch.len(), 7, "all seven keys in the batch");
+    let mut keys: Vec<_> = batch
+        .iter()
+        .map(|i| match i {
+            crate::manifold::Intent::SetParam { key, .. } => *key,
+            _ => panic!("only SetParam intents"),
+        })
+        .collect();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), 7, "each key exactly once");
+    // And the single-intent log still saw the same seven (emit preserved).
+    assert_eq!(rt.state.log.len(), 7);
+}
