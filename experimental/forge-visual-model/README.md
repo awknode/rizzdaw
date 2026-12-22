@@ -1519,3 +1519,25 @@ Stdout example `fw69_70_per_control_restore` uses a real Gold Finch Draft:
 with residue disclosed, `osc1.pos` remains edited, inactive `glide.trigger`
 refuses without mutation, and unknown controls reject. No fixture bundle,
 Studio mutation, undo/document publication or audio claim.
+
+## FW71–72 shared scalar identity and integration example
+
+`HOSTED_SCALAR_IDENTITIES` is a verification mirror for the seven stable
+append-only VST3 scalar IDs documented by plugin PR #6 at `58928671`; it is not
+a descriptor or conversion table. `hosted_scalar_identity(key)` checks the
+matching canonical `ROTARY_HOST_BACKED_KEYS` index and descriptor presence, so
+shared-key drift fails visibly. `hosted_scalar_value_identity(draft,key)` then
+reads normalized/physical values and readout through canonical
+`ScalarControl`/`Draft`. Studio identity is exact `forge-deep-{key}`; shared
+engine/ParamBlock-compatible identity is `forge.{key}`.
+
+Stdout example `fw71_72_parameter_identity_integration` performs the required
+integration sequence with real canonical APIs: actual Gold Finch
+`Draft::select`, three audible active-path edits (`filter1.cutoff`, `osc1.pos`,
+`osc1.level`), ordered comparison, reveal into `forge-deep-osc1.pos`,
+per-control draft restore, then full canonical cancel. After cancel all three
+physical values match original, the draft is clean and compare does not
+re-enter. Plugin numeric IDs verified are `0x46470001`, `0x46470003` and
+`0x46470005`; matrix depth correctly has no hosted scalar identity. Evidence is
+control-thread identity/conversion only: no live host automation, audio-render,
+fixture bundle, Studio mutation or DSP claim.

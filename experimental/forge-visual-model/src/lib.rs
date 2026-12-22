@@ -5396,3 +5396,125 @@ pub fn restore_original_control(
         accessible_text: accessible,
     })
 }
+
+/// Verification mirror for the seven append-only scalar VST3 IDs documented
+/// for Forge plugin PR #6. Canonical control conversion/order still comes from
+/// `rizz-vm`; this table only mirrors stable host IDs so Studio/Plugin drift is
+/// visible in tests instead of being silently re-derived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostedScalarIdentity {
+    pub key: &'static str,
+    pub rotary_host_index: usize,
+    pub vst3_param_id: u32,
+    pub studio_control_key: &'static str,
+    pub param_block_key: &'static str,
+}
+
+pub const HOSTED_SCALAR_IDENTITIES: [HostedScalarIdentity; 7] = [
+    HostedScalarIdentity {
+        key: "filter1.cutoff",
+        rotary_host_index: 0,
+        vst3_param_id: 0x4647_0001,
+        studio_control_key: "forge-deep-filter1.cutoff",
+        param_block_key: "forge.filter1.cutoff",
+    },
+    HostedScalarIdentity {
+        key: "filter2.cutoff",
+        rotary_host_index: 1,
+        vst3_param_id: 0x4647_0002,
+        studio_control_key: "forge-deep-filter2.cutoff",
+        param_block_key: "forge.filter2.cutoff",
+    },
+    HostedScalarIdentity {
+        key: "osc1.pos",
+        rotary_host_index: 2,
+        vst3_param_id: 0x4647_0003,
+        studio_control_key: "forge-deep-osc1.pos",
+        param_block_key: "forge.osc1.pos",
+    },
+    HostedScalarIdentity {
+        key: "osc2.pos",
+        rotary_host_index: 3,
+        vst3_param_id: 0x4647_0004,
+        studio_control_key: "forge-deep-osc2.pos",
+        param_block_key: "forge.osc2.pos",
+    },
+    HostedScalarIdentity {
+        key: "osc1.level",
+        rotary_host_index: 4,
+        vst3_param_id: 0x4647_0005,
+        studio_control_key: "forge-deep-osc1.level",
+        param_block_key: "forge.osc1.level",
+    },
+    HostedScalarIdentity {
+        key: "osc2.level",
+        rotary_host_index: 5,
+        vst3_param_id: 0x4647_0006,
+        studio_control_key: "forge-deep-osc2.level",
+        param_block_key: "forge.osc2.level",
+    },
+    HostedScalarIdentity {
+        key: "glide.time",
+        rotary_host_index: 6,
+        vst3_param_id: 0x4647_0007,
+        studio_control_key: "forge-deep-glide.time",
+        param_block_key: "forge.glide.time",
+    },
+];
+
+/// Resolve one shared scalar identity and verify it is still present at the
+/// same index in canonical `ROTARY_HOST_BACKED_KEYS`. This catches drift in
+/// the shared key set without duplicating descriptors or conversion law.
+pub fn hosted_scalar_identity(key: &str) -> Result<HostedScalarIdentity, String> {
+    let identity = HOSTED_SCALAR_IDENTITIES
+        .iter()
+        .copied()
+        .find(|row| row.key == key)
+        .ok_or_else(|| format!("No host-backed Forge scalar identity: {key}"))?;
+    let canonical = rizz_vm::forge::control::ROTARY_HOST_BACKED_KEYS
+        .get(identity.rotary_host_index)
+        .copied()
+        .ok_or("Canonical host-backed rotary key set is truncated")?;
+    if canonical != key {
+        return Err(format!(
+            "Host-backed scalar identity drift: {key} expects canonical index {}, found {canonical}",
+            identity.rotary_host_index
+        ));
+    }
+    if rizz_dsp::forge::params::V1::get(key).is_none() {
+        return Err(format!(
+            "Host-backed scalar identity lacks canonical descriptor: {key}"
+        ));
+    }
+    Ok(identity)
+}
+
+/// Runtime value identity for one edited host-backed scalar. Normalized and
+/// physical values are both read through canonical `ScalarControl`/`Draft`;
+/// the host ID and Studio key are stable identities, not conversion inputs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HostedScalarValueIdentity {
+    pub identity: HostedScalarIdentity,
+    pub normalized: f64,
+    pub physical: f64,
+    pub readout: String,
+    pub accessibility_label: String,
+}
+
+pub fn hosted_scalar_value_identity(
+    draft: &rizz_vm::forge::Draft,
+    key: &str,
+) -> Result<HostedScalarValueIdentity, String> {
+    let identity = hosted_scalar_identity(key)?;
+    let control = rizz_vm::forge::control::ScalarControl::bind(draft, key)
+        .ok_or_else(|| format!("Cannot bind canonical scalar control: {key}"))?;
+    Ok(HostedScalarValueIdentity {
+        identity,
+        normalized: control.normalized(),
+        physical: control
+            .plain()
+            .ok_or_else(|| format!("Host-backed scalar has no physical conversion: {key}"))?,
+        readout: control.readout(),
+        accessibility_label: control.accessibility_fallback_label(),
+    })
+}

@@ -6164,3 +6164,44 @@ fn inactive_voice_lane_restore_fails_without_mutation_and_explains_rune_contract
             .contains("does not mutate latent patch state")
     );
 }
+
+#[test]
+fn hosted_scalar_identity_matches_canonical_rotary_keys_and_values() {
+    let cutoff = hosted_scalar_identity("filter1.cutoff").unwrap();
+    assert_eq!(cutoff.vst3_param_id, 0x4647_0001);
+    assert_eq!(cutoff.studio_control_key, "forge-deep-filter1.cutoff");
+    assert_eq!(cutoff.param_block_key, "forge.filter1.cutoff");
+    let osc1 = hosted_scalar_identity("osc1.pos").unwrap();
+    assert_eq!(osc1.rotary_host_index, 2);
+    assert_eq!(osc1.vst3_param_id, 0x4647_0003);
+    let level = hosted_scalar_identity("osc1.level").unwrap();
+    assert_eq!(level.rotary_host_index, 4);
+    assert_eq!(level.vst3_param_id, 0x4647_0005);
+    assert_eq!(
+        rizz_vm::forge::control::ROTARY_HOST_BACKED_KEYS[cutoff.rotary_host_index],
+        "filter1.cutoff"
+    );
+    assert!(hosted_scalar_identity("matrix.1.depth").is_err());
+
+    let target = rizz_vm::forge::Target {
+        track: rizz_core::TrackId::from_u128(71),
+        slot: rizz_core::DeviceId::from_u128(710),
+        revision: 1,
+    };
+    let factory =
+        rizz_vm::forge::Preset::from_factory(rizz_dsp::forge::presets::find("Gold Finch").unwrap())
+            .unwrap();
+    let mut draft = rizz_vm::forge::Draft::new(target, factory.patch).unwrap();
+    draft.set_plain("filter1.cutoff", 8000.).unwrap();
+    draft.set_plain("osc1.pos", 0.72).unwrap();
+    draft.set_plain("osc1.level", 0.80).unwrap();
+    let cutoff_value = hosted_scalar_value_identity(&draft, "filter1.cutoff").unwrap();
+    assert!((cutoff_value.physical - 8000.).abs() < 0.01);
+    assert!(cutoff_value.readout.contains("kHz"));
+    let pos_value = hosted_scalar_value_identity(&draft, "osc1.pos").unwrap();
+    assert!((pos_value.normalized - 0.72).abs() < 1e-9);
+    assert!((pos_value.physical - 0.72).abs() < 1e-9);
+    let level_value = hosted_scalar_value_identity(&draft, "osc1.level").unwrap();
+    assert!((level_value.normalized - 0.8).abs() < 1e-9);
+    assert!((level_value.physical - 0.8).abs() < 1e-9);
+}
