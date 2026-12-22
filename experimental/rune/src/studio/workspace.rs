@@ -238,9 +238,12 @@ pub fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
     if mounted(s, Panel::Oscillator) {
         changed |= forge::oscillator::sync(s, tx);
     }
-    if mounted(s, Panel::Grains) && !s.workspace.grains_loaded {
-        load_grains(s);
-        changed = true;
+    if mounted(s, Panel::Grains) {
+        if !s.workspace.grains_loaded {
+            load_grains(s);
+            changed = true;
+        }
+        changed |= crate::grain_panel::sync(s, tx);
     }
     #[cfg(feature = "manifold-experimental")]
     {
@@ -387,7 +390,7 @@ pub fn interrupt(s: &mut Studio) {
     forge::precision::interrupt(s);
     forge::oscillator::interrupt(s);
     crate::eq_panel::interrupt(s);
-    ui::cloud::CloudHost::cloud_ui_mut(s).drag = None;
+    crate::grain_panel::interrupt(s);
     s.workspace.chrome.open_menu = None;
     s.workspace.docking = false;
     s.workspace.lower.cancel();
