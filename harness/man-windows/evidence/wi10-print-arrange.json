@@ -1,0 +1,115 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-int\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "bc91a596fcae7d73097c179aaf1eae17208960eb7094c7ff266ed9864c4b72e2",
+    "studio_bytes": 67155456,
+    "pipe": "manwi10-68464",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\wi10",
+    "declared_backend": "Realtek endpoint, Stereo Mix capture",
+    "timestamp": "2026-12-22T03:59:20-0500"
+  },
+  "card": "WI10",
+  "steps": [
+    {
+      "step": "project-open",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "route-realtek",
+      "ok": true,
+      "detail": "realtek endpoint applied"
+    },
+    {
+      "step": "plucked-string-track",
+      "ok": true,
+      "detail": "['02    Plucked String']"
+    },
+    {
+      "step": "factory-patch-ready",
+      "ok": true,
+      "detail": "factory default pluck patch in use"
+    },
+    {
+      "step": "grid-notes-added",
+      "ok": true,
+      "detail": "notes 0 -> 5 (5 clicks)"
+    },
+    {
+      "step": "automation-lanes-cycled",
+      "ok": true,
+      "detail": "lane values at step 1: [('part-13-0', 'Brightness, step 1, 0.12'), ('part-14-0', 'Decay \u00b7 s, step 1, 0.25')]"
+    },
+    {
+      "step": "print-completes",
+      "ok": true,
+      "detail": "statuses seen: []"
+    },
+    {
+      "step": "print-file-has-content",
+      "ok": true,
+      "detail": "print wav peak 0.15031, 12 sounding windows, dur 2.12s"
+    },
+    {
+      "step": "transport-advances",
+      "ok": true,
+      "detail": "positions: ['001.3    /    \u2013 dB', '002.1    /    \u2013 dB', '002.3    /    \u2013 dB']"
+    },
+    {
+      "step": "playback-print-audible",
+      "ok": true,
+      "detail": "peak 0.00255 vs floor 0.00002 (no FX)"
+    },
+    {
+      "step": "fx-filter-added",
+      "ok": true,
+      "detail": "fx-add-filter present: True"
+    },
+    {
+      "step": "fx-changes-playback",
+      "ok": true,
+      "detail": "peak 0.00255 nofx vs 0.00207 fx (change 0.19)"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": [
+    "fx keys on devices page: ['fx-add-auto_filter', 'fx-add-chorus', 'fx-add-compressor', 'fx-add-crush', 'fx-add-de_esser', 'fx-add-delay', 'fx-add-distortion', 'fx-add-equalizer', 'fx-add-filter', 'fx-add-flanger']",
+    "board nodes after add: ['board-node-39586846-0229-4302-8d58-c83d8e84110d']",
+    "loopback capture is the objective record; no owner listening performed"
+  ],
+  "print_file": {
+    "name": "String e8228c46-467c-4818-b405-519c0d73704b.wav",
+    "rate": 48000,
+    "dur": 2.12,
+    "peak": 0.150308,
+    "sounding_windows": [
+      0.0,
+      0.05,
+      0.1,
+      0.5,
+      0.55,
+      0.6,
+      1.0,
+      1.05,
+      1.1,
+      1.5,
+      1.55,
+      1.6
+    ]
+  },
+  "positions_a": [
+    "001.3    /    \u2013 dB",
+    "002.1    /    \u2013 dB",
+    "002.3    /    \u2013 dB",
+    "003.1    /    \u2013 dB",
+    "003.3    /    \u2013 dB"
+  ],
+  "playback_nofx": {
+    "floor": 2.2e-05,
+    "peak": 0.002551
+  },
+  "playback_fx": {
+    "floor": 4.3e-05,
+    "peak": 0.002066
+  }
+}
