@@ -28,6 +28,24 @@ pub(in crate::agent) struct Asset {
 }
 
 impl Asset {
+    /// Only silent, newly staged MIDI backings may follow an explicit move.
+    /// Their frame count depends on rounding both absolute project edges.
+    pub(in crate::agent) fn relocate_live(
+        &mut self,
+        owner: TrackId,
+        id: ClipId,
+        start: Ticks,
+    ) -> Result<bool, String> {
+        if self.owner != owner || self.clip.id() != id {
+            return Ok(false);
+        }
+        if !matches!(self.source, Source::LiveMidi(_)) {
+            return Err("clip: cannot move a staged audio print".into());
+        }
+        self.clip = Arc::new((*self.clip).clone().with_start(start).map_err(message)?);
+        Ok(true)
+    }
+
     pub(super) fn live(owner: TrackId, clip: Arc<Clip>, rate: u32) -> Self {
         Self {
             owner,

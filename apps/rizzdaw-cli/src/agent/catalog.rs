@@ -137,9 +137,10 @@ fn definitions() -> Vec<Value> {
         ),
         {
             let mut spec = action(
-                "Add a MIDI section to an enabled live Forge track at a one-based project bar. Use bars for an empty pattern OR replace bars with copy_from for an independent copy of an existing clip on this track. Gaps and adjacent clips are allowed; overlaps are rejected. Choose a unique non-UUID name for later notes or compose edits. Apply generates a fresh silent WAV within the recipe audio budget.",
+                "Add a MIDI section to an enabled live Forge track at a one-based project bar or zero-based project tick. Use bars for an empty pattern OR replace bars with copy_from for an independent copy of an existing clip on this track. Gaps and adjacent clips are allowed; overlaps are rejected. Choose a unique non-UUID name for later notes or compose edits. Apply generates a fresh silent WAV within the recipe audio budget.",
                 &["track", "name", "at_bar", "bars"],
                 json!({"track":track,"name":name,"copy_from":clip,
+                    "at_tick":tick,
                     "at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/rizz_core::time::TICKS_PER_BAR},
                     "bars":{"type":"integer","minimum":1,"maximum":rizz_engine::music::MAX_PATTERN_BARS}}),
                 json!({"op":"midi_clip","track":"Bass","name":"Chorus","at_bar":9,"bars":8}),
@@ -148,6 +149,14 @@ fn definitions() -> Vec<Value> {
             spec["copy_form"] = json!({
                 "required":["track","name","at_bar","copy_from"],"forbidden":["bars"],
                 "example":{"op":"midi_clip","track":"Bass","name":"Reprise","at_bar":9,"copy_from":"Bass"}
+            });
+            spec["tick_form"] = json!({
+                "required":["track","name","at_tick","bars"],"forbidden":["at_bar","copy_from"],
+                "example":{"op":"midi_clip","track":"Bass","name":"Pickup","at_tick":8160,"bars":1}
+            });
+            spec["tick_copy_form"] = json!({
+                "required":["track","name","at_tick","copy_from"],"forbidden":["at_bar","bars"],
+                "example":{"op":"midi_clip","track":"Bass","name":"Echo","at_tick":12480,"copy_from":"Pickup"}
             });
             spec
         },
@@ -269,7 +278,7 @@ fn definitions() -> Vec<Value> {
             json!({"op":"audio","file":"beat.wav","name":"Beat","start_ticks":0,"repeat":4}),
         ),
         action(
-            "Move, resize, rename or adjust a clip. Moves preserve source offset. Moves and resizes must end by tick 1000000000. Fades together must fit the new length. Overlaps allowed.",
+            "Move, resize, rename or adjust a clip. Moves preserve source offset. Moves and resizes must end by tick 1000000000. Fades together must fit the new length. Audio overlaps allowed. Live Forge MIDI accepts only name (unique), color and start_ticks (no overlaps). Automation stays at project ticks.",
             &["track", "clip"],
             json!({"track":track,"clip":clip,"name":name,"start_ticks":tick,"length_ticks":length,
                 "source_offset_frames":{"type":"integer","minimum":0,"description":"Exact first frame at the media's native rate; must be inside the source."},
@@ -412,11 +421,21 @@ pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
             }
         }
     }
-    let form = if op == "midi_clip" && fields.contains_key("copy_from") {
-        if fields.contains_key("bars") {
+    let form = if op == "midi_clip" {
+        let copy = fields.contains_key("copy_from");
+        let tick = fields.contains_key("at_tick");
+        if copy && fields.contains_key("bars") {
             return Err("midi_clip: omit bars when using copy_from".into());
         }
-        &spec["copy_form"]
+        if tick && fields.contains_key("at_bar") {
+            return Err("midi_clip: use at_bar or at_tick, not both".into());
+        }
+        match (tick, copy) {
+            (true, true) => &spec["tick_copy_form"],
+            (true, false) => &spec["tick_form"],
+            (false, true) => &spec["copy_form"],
+            (false, false) => spec,
+        }
     } else {
         spec
     };

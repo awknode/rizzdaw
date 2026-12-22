@@ -101,7 +101,7 @@ fn mix(doc: &Document, mut t: Track, a: &Value) -> Result<Track, String> {
     Ok(t)
 }
 
-fn clip(doc: &Arc<Document>, a: &Value) -> Result<Arc<Document>, String> {
+pub(super) fn clip(doc: &Arc<Document>, a: &Value) -> Result<Arc<Document>, String> {
     let i = track_index(doc, text(a, "track")?)?;
     let track = &doc.tracks()[i];
     let fields = a.as_object().ok_or("expected a clip action")?.len();

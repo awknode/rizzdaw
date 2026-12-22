@@ -490,6 +490,75 @@ impl<'a> Drafts<'a> {
         Ok(())
     }
 
+    /// Reuse the ordinary clip editor, but only for metadata and whole-pattern
+    /// moves. The score, its media identity and any pending patch stay bound.
+    pub(super) fn arrange_direct(
+        &mut self,
+        doc: &Arc<Document>,
+        index: usize,
+        action: &Value,
+    ) -> std::result::Result<Option<Arc<Document>>, String> {
+        let i = edit::track_index(doc, text(action, "track")?)?;
+        let track = &doc.tracks()[i];
+        if !live_midi(track) {
+            return Ok(None);
+        }
+        if action
+            .as_object()
+            .ok_or("expected clip action")?
+            .keys()
+            .any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "op" | "track" | "clip" | "start_ticks" | "name" | "color"
+                )
+            })
+        {
+            return Err("clip: direct Forge MIDI supports name, color and start_ticks; use note_edit for performance changes".into());
+        }
+        let owner = track.id();
+        let draft = self
+            .select(owner, index)?
+            .ok_or("clip: missing direct Forge instrument")?;
+        if !matches!(&draft.source, Source::Direct(old) if old.enabled && track.native_instrument() == Some(old))
+        {
+            return Err("clip: expected an enabled direct Forge MIDI track".into());
+        }
+        draft.index = index;
+        let id = track.clips()[edit::clip_index(track, text(action, "clip")?)?].id();
+        let mut next = edit::clip(doc, action)?;
+        let clips = next.tracks()[i].clips();
+        let changed = clips
+            .iter()
+            .find(|c| c.id() == id)
+            .ok_or("clip: missing moved MIDI clip")?;
+        for other in clips.iter().filter(|c| c.id() != id) {
+            if action.get("name").is_some() && other.name() == changed.name() {
+                return Err("name: choose a unique direct Forge MIDI clip name".into());
+            }
+            if action.get("start_ticks").is_some()
+                && other.start() < changed.end()
+                && changed.start() < other.end()
+            {
+                return Err(format!(
+                    "clip: direct Forge MIDI overlaps {:?} ({})",
+                    other.name(),
+                    other.id()
+                ));
+            }
+        }
+        if action.get("start_ticks").is_some() {
+            let start = changed.start();
+            for (_, asset) in &mut self.sources {
+                if asset.relocate_live(owner, id, start)? {
+                    next = Arc::new(asset.stage(Arc::unwrap_or_clone(next))?);
+                    break;
+                }
+            }
+        }
+        Ok(Some(next))
+    }
+
     /// The wrapper and the whole M2 graph belong to the print. An insert-only
     /// graph would fail local resolution on reopen, even without a Forge edit.
     pub(super) fn protect_backing(

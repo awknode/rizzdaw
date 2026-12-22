@@ -288,6 +288,60 @@ fn catalog_example_adds_to_a_saved_live_slot_only() {
 }
 
 #[test]
+fn off_grid_midi_reordering_preserves_source_and_reopens_at_exact_sample() {
+    let folder = blank();
+    let dir = folder.path();
+    let actions = json!({"version":1,"actions":[
+        {"op":"live_forge","name":"Lead","bars":1,"preset":"Gold Finch"},
+        {"op":"notes","track":"Lead","notes":[{"start":0,"duration":480,"key":64,"velocity":100}]},
+        {"op":"clip","track":"Lead","clip":"Lead","name":"Opening","start_ticks":4201},
+        {"op":"midi_clip","track":"Lead","name":"Echo","at_tick":8041,"copy_from":"Opening"},
+        {"op":"midi_clip","track":"Lead","name":"Rest","at_tick":361,"bars":1},
+        {"op":"tempo","bpm":120}
+    ]})
+    .to_string();
+    run(dir, &["plan", "Blank.rizz", "-"], &actions, 0);
+    run(
+        dir,
+        &["apply", "Blank.rizz", "-", "Placed.rizz"],
+        &actions,
+        0,
+    );
+    let before = run(dir, &["inspect", "Placed.rizz"], "", 0);
+    let clips = &before["tracks"][0]["clips"];
+    assert_eq!(clips[0]["name"], "Rest");
+    assert_eq!(clips[1]["name"], "Opening");
+    assert_eq!(clips[1]["midi"], clips[2]["midi"]);
+    let moved = json!({"version":1,"actions":[{"op":"clip","track":"Lead","clip":clips[1]["id"],"name":"Answer","start_ticks":11881}]}).to_string();
+    run(dir, &["apply", "Placed.rizz", "-", "Moved.rizz"], &moved, 0);
+    let after = run(dir, &["inspect", "Moved.rizz"], "", 0);
+    let result = &after["tracks"][0]["clips"];
+    assert_eq!(before["media"], after["media"]);
+    assert_eq!(result[0], clips[0]);
+    assert_eq!(result[1], clips[2]);
+    assert_eq!(result[2]["id"], clips[1]["id"]);
+    assert_eq!(result[2]["name"], "Answer");
+    assert_eq!(result[2]["start_ticks"], 11881);
+    let export = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+        .current_dir(dir)
+        .args([
+            "render",
+            "--rate",
+            "48000",
+            "--range",
+            "4",
+            "Moved.rizz",
+            "Moved.wav",
+        ])
+        .output()
+        .unwrap();
+    assert!(export.status.success(), "{export:?}");
+    let mut wav = hound::WavReader::open(dir.join("Moved.wav")).unwrap();
+    let onset = wav.samples::<f32>().position(|s| s.unwrap() != 0.).unwrap() / 2;
+    assert_eq!(onset, 8041 * 25 + 1);
+}
+
+#[test]
 fn overlap_selector_and_budget_errors_refuse_the_whole_recipe() {
     let folder = blank();
     let dir = folder.path();
@@ -306,6 +360,30 @@ fn overlap_selector_and_budget_errors_refuse_the_whole_recipe() {
         ),
         (section("  ", 2, 1), "name"),
         (section("Verse", 0, 1), "at_bar"),
+        (
+            json!({"op":"midi_clip","track":"Bass","name":"Verse","at_tick":4000,"at_bar":2,"bars":1}),
+            "at_tick",
+        ),
+        (
+            json!({"op":"midi_clip","track":"Bass","name":"Verse","at_tick":-1,"bars":1}),
+            "at_tick",
+        ),
+        (
+            json!({"op":"midi_clip","track":"Bass","name":"Verse","at_tick":3839,"copy_from":"Bass"}),
+            "overlap",
+        ),
+        (
+            json!({"op":"clip","track":"Bass","clip":"Chorus","name":"Bass"}),
+            "unique",
+        ),
+        (
+            json!({"op":"clip","track":"Bass","clip":"Chorus","start_ticks":3840,"source_offset_frames":1}),
+            "direct Forge",
+        ),
+        (
+            json!({"op":"clip","track":"Bass","clip":"Chorus","name":"Alt","length_ticks":100}),
+            "direct Forge",
+        ),
         (section("Verse", 6, 65), "bars"),
         (section("Verse", 260416, 2), "timeline"),
         (

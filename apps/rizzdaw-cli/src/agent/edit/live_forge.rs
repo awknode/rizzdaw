@@ -53,8 +53,10 @@ pub(in crate::agent) fn add_clip(
     if label.parse::<ClipId>().is_ok() || track.clips().iter().any(|c| c.name() == label) {
         return Err("name: choose a unique clip name on this track distinct from a UUID".into());
     }
-    let first = a["at_bar"].as_i64().ok_or("Missing at_bar")?;
-    let start = Ticks((first - 1) * TICKS_PER_BAR);
+    let start = Ticks(match a["at_tick"].as_i64() {
+        Some(tick) => tick,
+        None => (a["at_bar"].as_i64().ok_or("Missing at_bar or at_tick")? - 1) * TICKS_PER_BAR,
+    });
     let (clip, rate) = if a.get("copy_from").is_some() {
         let index =
             clip_index(track, text(a, "copy_from")?).map_err(|e| format!("copy_from: {e}"))?;

@@ -284,6 +284,21 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
                 .map_err(|message| invalid_action(index, message))?;
             continue;
         }
+        if action.value["op"] == "clip" {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            if let Some(next) = super::catalog::check("clip", &action.value)
+                .and_then(|()| forge.arrange_direct(&doc, index, &action.value))
+                .map_err(|why| invalid_action(index, why))?
+            {
+                doc = checked(next).map_err(|why| invalid_action(index, why))?;
+                if action.value.get("start_ticks").is_some() {
+                    timing_change = Some(index);
+                }
+                continue;
+            }
+        }
         match action.value["op"].as_str() {
             Some("tempo") => tempo_change = Some(index),
             Some("clip" | "trim" | "crossfade" | "uncrossfade" | "modulate") if !forge_motion => {
