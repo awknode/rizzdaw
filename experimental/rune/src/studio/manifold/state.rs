@@ -189,6 +189,10 @@ pub fn automatable_first(key: &str) -> bool {
 /// host-owned; this list is visibly development content.
 #[derive(Clone, Debug)]
 pub struct Preset {
+    /// Stable identity: favorites, searches-in-progress and armed switches
+    /// key on this — never on list position, so a host catalog refresh can
+    /// reorder or repopulate freely.
+    pub key: String,
     pub name: String,
     pub values: [f32; 7],
     pub favorite: bool,
@@ -327,6 +331,13 @@ pub enum Action {
     /// Inert-panel affordances: navigation/save-copy requests.
     RequestMidiNavigation,
     RequestStateCopy,
+    /// Host catalog refresh: replaces the preset library wholesale.
+    /// Favorites survive keyed by stable identity; the search text and
+    /// favorites-only filter are musician state and never reset. List
+    /// positions may shift arbitrarily — nothing binds to them.
+    RefreshCatalog {
+        presets: Vec<Preset>,
+    },
     // Presets.
     SelectPreset(usize),
     ToggleFavorite(usize),
@@ -548,6 +559,9 @@ pub struct State {
     pub preset_search: TextEdit,
     /// When true the list shows favorites only; composes with search.
     pub favorites_only: bool,
+    /// Favorites keyed by stable preset identity. This set is the favorite
+    /// truth — it survives catalog refresh exactly, independent of order.
+    pub favorite_keys: std::collections::HashSet<String>,
     /// Keyboard cursor over the *visible* (filtered) preset list.
     pub list_cursor: usize,
     /// Replacement preview draft, at most one at a time.
@@ -580,16 +594,19 @@ impl State {
             add_flow: AddFlow::default(),
             presets: vec![
                 Preset {
+                    key: "factory-default".to_owned(),
                     name: "Factory default".to_owned(),
                     values: base,
                     favorite: true,
                 },
                 Preset {
+                    key: "long-ring".to_owned(),
                     name: "Long ring".to_owned(),
                     values: with("decay", 12.0),
                     favorite: false,
                 },
                 Preset {
+                    key: "dull-snap".to_owned(),
                     name: "Dull snap".to_owned(),
                     values: {
                         let mut v = with("brightness", 0.18);
@@ -599,6 +616,7 @@ impl State {
                     favorite: false,
                 },
                 Preset {
+                    key: "bowed-edge".to_owned(),
                     name: "Bowed edge".to_owned(),
                     values: with("bowPressure", 0.65),
                     favorite: false,
@@ -606,6 +624,11 @@ impl State {
             ],
             preset_search: TextEdit::default(),
             favorites_only: false,
+            favorite_keys: {
+                let mut keys = std::collections::HashSet::new();
+                keys.insert("factory-default".to_owned());
+                keys
+            },
             list_cursor: 0,
             replacement: None,
             parked: std::collections::HashMap::new(),
@@ -732,6 +755,35 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
                 state.editor = None;
             }
             open_instance_session(state, target);
+            Ok(vec![])
+        }
+        RefreshCatalog { presets } => {
+            // Deterministic handover: favorites re-derive from the
+            // identity-keyed set; presets whose keys are gone simply lose
+            // their mirror. Vanished favorites stay in the set harmlessly —
+            // if the key returns in a later refresh it is a favorite again.
+            let mut presets = presets;
+            for preset in presets.iter_mut() {
+                preset.favorite = state.favorite_keys.contains(&preset.key);
+            }
+            state.presets = presets;
+            let visible = state.visible_presets().len();
+            if visible == 0 {
+                state.list_cursor = 0;
+            } else {
+                state.list_cursor = state.list_cursor.min(visible - 1);
+            }
+            // An armed switch points at a position; positions are void
+            // across refresh — disarm it explicitly rather than
+            // misdirecting the confirmation onto a different preset.
+            if let Some(editor) = state.editor.as_mut()
+                && editor.pending_switch.is_some()
+            {
+                editor.pending_switch = None;
+                state.notice = Some(
+                    "The preset library changed; the armed preset switch was cancelled.".to_owned(),
+                );
+            }
             Ok(vec![])
         }
         RequestMidiNavigation => {
@@ -1040,6 +1092,13 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
         ToggleFavorite(index) => {
             if let Some(preset) = state.presets.get_mut(index) {
                 preset.favorite = !preset.favorite;
+                // The identity-keyed set is the durable truth; the bool
+                // mirrors it for rendering within this catalog generation.
+                if preset.favorite {
+                    state.favorite_keys.insert(preset.key.clone());
+                } else {
+                    state.favorite_keys.remove(&preset.key);
+                }
             }
             Ok(vec![])
         }
@@ -1934,6 +1993,86 @@ mod tests {
         );
         let after = s.instances.iter().find(|i| i.id == InstanceId(1)).unwrap().applied;
         assert_eq!(before, after);
+    }
+
+
+    #[test]
+    fn catalog_refresh_preserves_favorites_by_identity_across_reorder() {
+        let mut s = open();
+        // Favorite "Long ring" (index 1).
+        reduce(&mut s, Action::ToggleFavorite(1)).unwrap();
+        assert!(s.favorite_keys.contains("long-ring"));
+        // Refresh with adversarial order: long-ring now at index 0.
+        let base = s.presets[0].values;
+        let refreshed = vec![
+            Preset {
+                key: "long-ring".to_owned(),
+                name: "Long ring".to_owned(),
+                values: base,
+                favorite: false,
+            },
+            Preset {
+                key: "factory-default".to_owned(),
+                name: "Factory default".to_owned(),
+                values: base,
+                favorite: false,
+            },
+        ];
+        reduce(&mut s, Action::RefreshCatalog { presets: refreshed }).unwrap();
+        assert!(s.presets[0].favorite, "long-ring favorite survives at new position");
+        assert!(s.presets[1].favorite, "factory-default favorite survives too");
+        assert!(s.favorite_keys.contains("long-ring"));
+    }
+
+    #[test]
+    fn catalog_refresh_vanished_presets_lose_mirror_but_key_set_endures() {
+        let mut s = open();
+        reduce(&mut s, Action::ToggleFavorite(1)).unwrap();
+        // Refresh without long-ring at all.
+        let base = s.presets[0].values;
+        let refreshed = vec![Preset {
+            key: "factory-default".to_owned(),
+            name: "Factory default".to_owned(),
+            values: base,
+            favorite: false,
+        }];
+        reduce(&mut s, Action::RefreshCatalog { presets: refreshed }).unwrap();
+        assert_eq!(s.presets.len(), 1);
+        assert!(s.favorite_keys.contains("long-ring"),
+            "identity endures — a later refresh reinstating the key restores the favorite");
+        // Reintroduce: favorite returns.
+        let mut restored = s.presets.clone();
+        restored.push(Preset {
+            key: "long-ring".to_owned(),
+            name: "Long ring".to_owned(),
+            values: base,
+            favorite: false,
+        });
+        reduce(&mut s, Action::RefreshCatalog { presets: restored }).unwrap();
+        assert!(s.presets[1].favorite, "favorite restored when key returns");
+    }
+
+    #[test]
+    fn catalog_refresh_disarms_position_based_switch() {
+        let mut s = open();
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        reduce(&mut s, Action::SelectPreset(1)).unwrap();
+        assert!(s.editor.as_ref().unwrap().pending_switch.is_some());
+        let refreshed = s.presets.clone();
+        reduce(&mut s, Action::RefreshCatalog { presets: refreshed }).unwrap();
+        assert!(s.editor.as_ref().unwrap().pending_switch.is_none(),
+            "armed switch disarmed explicitly — never redirected to a different preset");
+        assert!(s.notice.is_some());
+    }
+
+    #[test]
+    fn catalog_refresh_preserves_search_and_cursor_bounded() {
+        let mut s = open();
+        s.preset_search.replace_text("ring");
+        let snapshot = s.presets.clone();
+        reduce(&mut s, Action::RefreshCatalog { presets: snapshot }).unwrap();
+        assert_eq!(s.preset_search.text, "ring", "search is musician state, never reset");
+        assert!(s.list_cursor < s.visible_presets().len().max(1));
     }
 
     #[test]
