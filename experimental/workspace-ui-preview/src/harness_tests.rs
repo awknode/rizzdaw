@@ -9160,7 +9160,7 @@ fn uiw172_legibility_inf_overload_low() {
     });
     rt.frame(0.016); rt.frame(0.016);
     let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
-    assert!(texts.iter().any(|t| t.contains("-inf dBFS") && t.contains("grain cue")), "-inf legible with units");
+    assert!(texts.iter().any(|t| t.contains("-inf") && t.contains("dBFS")), "-inf legible with units");
     // Overload: exact positive dBFS, clamped bar, no NaN.
     rt.update(|s, _tx| {
         s.cue_meters[0].levels = crate::workspace_ui::cue_meter::CueLevels::Live([1.4, 0.002]);
@@ -9475,4 +9475,180 @@ fn fb_master_clip_side_by_side() {
     // Same row band, non-overlapping x extents.
     assert!((count[1] - clip[1]).abs() < 20.0, "side-by-side same row: {:?} vs {:?}", count, clip);
     assert!(count[0] + count[2] <= clip[0] + 1.0, "no overlap: count right {} clip left {}", count[0] + count[2], clip[0]);
+}
+
+fn cuec_children_inside(rt: &Runtime<Preview>, w: f32) {
+    let root = rect_of(rt, "wui-cuec-cue").expect("compact root");
+    let els = rt.elements();
+    for e in els.iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-cuec-cue-")).unwrap_or(false)) {
+        assert!(e.rect[0] >= root[0] - 0.5 && e.rect[0] + e.rect[2] <= root[0] + root[2] + 0.5,
+            "child {:?} inside root x at width {w}: child {:?} root {:?}", e.key, e.rect, root);
+    }
+}
+
+#[test]
+fn uiw185_state_label_reserved_inside() {
+    use crate::workspace_ui::cue_meter::CueLevels;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    for (levels, w) in [
+        (CueLevels::Stale([0.5, 0.5]), 300.0),
+        (CueLevels::Unavailable, 300.0),
+        (CueLevels::MeasuredSilence, 300.0),
+        (CueLevels::Stale([0.5, 0.5]), 220.0),
+    ] {
+        rt.update(|s, _tx| {
+            s.cue_meters[0].levels = levels.clone();
+            s.cue_meters[0].revision += 1;
+            s.cue_compact_width = w;
+        });
+        rt.frame(0.016); rt.frame(0.016);
+        cuec_children_inside(&rt, w);
+    }
+}
+
+#[test]
+fn uiw186_live_children_inside_all_widths() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    for w in [220.0, 240.0, 300.0, 420.0] {
+        rt.update(|s, _tx| { s.cue_compact_width = w; });
+        rt.frame(0.016); rt.frame(0.016);
+        cuec_children_inside(&rt, w);
+    }
+}
+
+#[test]
+fn uiw187_compact_single_unit_signed_dbfs() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| { s.cue_compact_width = 240.0; });
+    rt.frame(0.016); rt.frame(0.016);
+    let line = {
+        let els = rt.elements();
+        els.iter().find(|e| e.key.as_deref() == Some("wui-cuec-cue-line")).and_then(|e| e.text.clone()).unwrap_or_default()
+    };
+    // Single unit: dBFS appears at most once; signed values per channel.
+    assert_eq!(line.matches("dBFS").count(), 1, "single unit at 240px: {line}");
+    assert!(line.contains("-1.9") && line.contains("-9.1"), "signed values: {line}");
+}
+
+#[test]
+fn uiw188_hover_full_explanation() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let help = {
+        let els = rt.elements();
+        els.iter().find(|e| e.key.as_deref() == Some("wui-cuec-cue-line")).and_then(|e| e.help.clone()).unwrap_or_default()
+    };
+    assert!(help.contains("left -1.9 dBFS") && help.contains("right -9.1 dBFS"), "full L/R explanation on hover: {help}");
+}
+
+#[test]
+fn uiw189_both_channels_preserved_at_scale() {
+    for scale in [1.25, 1.5] {
+        let mut rt = Runtime::new(Preview::default(), view, (1920., 4500.), Env::new(true, scale));
+        rt.frame(0.016);
+        // Both channel fill elements always exist in live states.
+        assert!(rect_of(&rt, "wui-cuec-cue-bar-l-fill").is_some(), "L fill at {scale}x");
+        assert!(rect_of(&rt, "wui-cuec-cue-bar-r-fill").is_some(), "R fill at {scale}x");
+        let lw = rect_of(&rt, "wui-cuec-cue-bar-l-fill").unwrap()[2];
+        let rw = rect_of(&rt, "wui-cuec-cue-bar-r-fill").unwrap()[2];
+        let ratio = lw / rw;
+        assert!((ratio - 0.8 / 0.35).abs() < 0.05, "proportional at {scale}x: {ratio}");
+    }
+}
+
+#[test]
+fn uiw190_real_zero_partial_fill_at_scale() {
+    use crate::workspace_ui::cue_meter::CueLevels;
+    for scale in [1.25, 1.5] {
+        let mut rt = Runtime::new(Preview::default(), view, (1920., 4500.), Env::new(true, scale));
+        rt.update(|s, _tx| {
+            s.cue_meters[0].levels = CueLevels::Live([0.0, 0.4]);
+            s.cue_meters[0].revision += 1;
+        });
+        rt.frame(0.016); rt.frame(0.016);
+        let lw = rect_of(&rt, "wui-cuec-cue-bar-l-fill").expect("L fill exists")[2];
+        let rw = rect_of(&rt, "wui-cuec-cue-bar-r-fill").expect("R fill exists")[2];
+        let lane = rect_of(&rt, "wui-cuec-cue-bars").expect("lane")[2];
+        assert!(lw.abs() < 0.01, "real zero is zero-width at {scale}x: {lw}");
+        assert!((rw - 0.4 * lane).abs() < lane * 0.03, "partial fill exact at {scale}x: {rw} vs {}", 0.4 * lane);
+    }
+}
+
+#[test]
+fn uiw191_long_localized_labels_fit() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        s.cue_meters[0].label = "ーーーーーーーー — granular stem track very long".into();
+    });
+    for w in [220.0, 240.0, 320.0] {
+        rt.update(|s, _tx| {
+            s.cue_compact_width = w;
+            s.cue_meters[0].revision += 1;
+        });
+        rt.frame(0.016); rt.frame(0.016);
+        cuec_children_inside(&rt, w);
+        // Row height never grows — fixed 24px contract holds with long labels.
+        let root = rect_of(&rt, "wui-cuec-cue").expect("root");
+        assert!((root[3] - 24.0).abs() < 0.5, "height stable with long label at {w}");
+    }
+}
+
+#[test]
+fn uiw192_no_moving_keyboard_row() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let y_before = rect_of(&rt, "wui-cuec-cue").expect("root")[1];
+    // Changing label lengths and widths never moves the mounted row.
+    for (label, w) in [("x".to_owned(), 220.0), ("a much longer localized cue track label".to_owned(), 320.0)] {
+        rt.update(|s, _tx| {
+            s.cue_meters[0].label = label.clone();
+            s.cue_compact_width = w;
+            s.cue_meters[0].revision += 1;
+        });
+        rt.frame(0.016); rt.frame(0.016);
+        let root = rect_of(&rt, "wui-cuec-cue").expect("root");
+        assert!((root[1] - y_before).abs() < 0.5, "row y stable: {} vs {y_before}", root[1]);
+        assert!((root[3] - 24.0).abs() < 0.5, "row height stable");
+    }
+}
+
+#[test]
+fn fb_export_overflow_help() {
+    use crate::workspace_ui::export_issues::ExportIssueState as S;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let names: Vec<String> = (0..16).map(|i| format!("stem {i}.wav")).collect();
+    rt.update(|s, _tx| {
+        s.export_issues[0].state = S::Silent(names);
+        s.export_issues[0].expanded = true;
+        s.export_issues[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    let help = {
+        let els = rt.elements();
+        els.iter().find(|e| e.key.as_deref() == Some("wui-exi-ex-overflow")).and_then(|e| e.help.clone()).unwrap_or_default()
+    };
+    assert!(help.contains("stem 8.wav"), "overflow help names hidden files: {help}");
+    assert!(help.contains("more"), "overflow help bounded with count: {help}");
+    // Bounded: never the full hidden list.
+    assert!(!help.contains("stem 15.wav"), "overflow help bounded: {help}");
+}
+
+#[test]
+fn fb_master_clip_at_320() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.export_issues[0].master_clipped = true;
+        s.export_issues_width = 320.0;
+        s.export_issues[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    let count = rect_of(&rt, "wui-exi-ex-count").expect("count");
+    let clip = rect_of(&rt, "wui-exi-ex-master-clip").expect("clip");
+    let root = rect_of(&rt, "wui-exi-ex").expect("root");
+    assert!(root[2] <= 320.5, "root within 320: {:?}", root);
+    assert!(count[0] + count[2] <= clip[0] + 1.0, "no overlap at 320: count right {} clip left {}", count[0] + count[2], clip[0]);
 }

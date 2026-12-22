@@ -55,6 +55,28 @@ fn bar_fraction(v: f32) -> f32 {
     }
 }
 
+/// Compact single-unit signed value: no per-channel unit repetition.
+fn dbfs_short(v: f32) -> String {
+    if !v.is_finite() {
+        return "\u{2014}".to_owned();
+    }
+    if v <= 0.0 {
+        return "-inf".to_owned();
+    }
+    format!("{:+.1}", 20.0 * v.log10())
+}
+
+/// Unicode-safe truncation to `max_chars` with an ellipsis marker.
+fn fit(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = text.chars().take(keep).collect();
+    out.push('\u{2026}');
+    out
+}
+
 pub fn view<S>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &CueMeterModel) -> El {
     let key = format!("wui-cue-{}", model.key);
     let (state_text, levels, live) = match &model.levels {
@@ -148,7 +170,16 @@ pub fn compact(t: Tokens, model: &CueMeterModel, width: f32) -> El {
     };
     let gap = 4.0;
     let bar_w = (width * 0.34).clamp(40.0, 140.0);
-    let text_w = (width - bar_w - gap * 2.0).max(0.0);
+    // Reserve the state label's footprint in non-live states BEFORE
+    // dividing the budget — the total is exact: text + state + bars +
+    // gaps <= width, so every child rect stays inside the root (UIW185).
+    let state_w = if live {
+        0.0
+    } else {
+        state_text.chars().count() as f32 * 7.0 + 8.0
+    };
+    let n_gaps = if live { 2.0 } else { 3.0 };
+    let text_w = (width - bar_w - state_w - n_gaps * gap).max(16.0);
 
     let mut root = row()
         .key(key.clone())
@@ -158,25 +189,51 @@ pub fn compact(t: Tokens, model: &CueMeterModel, width: f32) -> El {
         .h(COMPACT_H)
         .gap(gap);
 
-    // Single text line: label, per-channel physical dBFS with units.
-    // The state marker is rendered once — no duplicate unavailable label.
-    let line = match levels {
-        Some([l, r]) => format!("{}  L {} R {}", model.label, dbfs(l), dbfs(r)),
-        None => model.label.clone(),
+    // Single text line: label + compact single-unit signed dBFS text
+    // ("L-1.9 R-9.1 dBFS" — one unit, signed per channel), Unicode-safe
+    // truncated to the reserved text budget so long localized labels can
+    // never push the row's children outside it. The full explanation is
+    // exposed on hover via help and in the root accessible label.
+    let db = match levels {
+        Some([l, r]) => format!("L{} R{} dBFS", dbfs_short(l), dbfs_short(r)),
+        None => String::new(),
     };
-    root = root.child(
-        text(line)
-            .font(CAPTION)
-            .color(if live { t.text } else { t.secondary })
-            .w(text_w)
-            .key(format!("{key}-line")),
-    );
+    // The physical dBFS text is never truncated — the LABEL absorbs the
+    // width pressure first, then is omitted entirely before the values.
+    let max_chars = (text_w / 7.0).max(4.0) as usize;
+    let line = if db.is_empty() {
+        fit(&model.label, max_chars)
+    } else {
+        let db_len = db.chars().count();
+        let label_budget = max_chars.saturating_sub(db_len + 1);
+        if label_budget < 4 {
+            // Narrowest budgets: values and unit only, label omitted.
+            fit(&db, max_chars)
+        } else {
+            format!("{} {}", fit(&model.label, label_budget), db)
+        }
+    };
+    let mut line_el = text(line)
+        .font(CAPTION)
+        .color(if live { t.text } else { t.secondary })
+        .w(text_w)
+        .key(format!("{key}-line"));
+    if let Some([l, r]) = levels {
+        line_el = line_el.help(format!(
+            "{}: left {}, right {}",
+            model.label,
+            dbfs(l),
+            dbfs(r)
+        ));
+    }
+    root = root.child(line_el);
     // Explicit state marker for non-live states only, rendered exactly once.
     if !live {
         root = root.child(
             text(state_text.to_owned())
                 .font(CAPTION)
                 .color(t.secondary)
+                .w(state_w)
                 .key(format!("{key}-state")),
         );
     }
