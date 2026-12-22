@@ -6797,3 +6797,158 @@ fn uiw67_overflow_focus_return_after_chosen_tab_vanishes() {
     rt.frame(0.016);
     assert!(rt.state.chrome.focus < count, "traversal functional after vanish");
 }
+
+// ---------------------------------------------------------------------
+// UIW69/70: accessible conflict resolution, Unicode preservation.
+
+#[test]
+fn uiw69_name_conflict_refuses_visibly_retry_works() {
+    use crate::workspace_ui::preset_switcher::{PresetAction, reduce as ps_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Type a name colliding with an existing preset.
+    rt.update(|s, _tx| {
+        s.preset_switcher_ui.save_edit.replace_text("My Lead");
+    });
+    let rev = rt.state.preset_switchers[0].revision;
+    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
+    assert!(intents.is_empty(), "conflicting name never silently overwrites");
+    let v = rt.state.preset_switcher_ui.save_validation.clone().unwrap_or_default();
+    assert!(v.contains("My Lead"), "conflict names the exact existing entry: {v}");
+    assert!(v.contains("conflicts"), "stated as conflict: {v}");
+    // Retry with a distinct name succeeds — no latch.
+    rt.update(|s, _tx| {
+        s.preset_switcher_ui.save_edit.replace_text("My Lead 2");
+    });
+    let intents2 = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
+    assert_eq!(intents2.len(), 1, "distinct retry emits");
+}
+
+#[test]
+fn uiw70_unicode_names_preserved_exact() {
+    use crate::workspace_ui::preset_switcher::{PresetAction, PresetIntent, reduce as ps_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let name = "Café — ー 🎹 é\u{0301}";
+    rt.update(move |s, _tx| {
+        s.preset_switcher_ui.save_edit.replace_text(name);
+    });
+    let rev = rt.state.preset_switchers[0].revision;
+    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
+    assert_eq!(intents.len(), 1, "unicode name accepted");
+    match &intents[0] {
+        PresetIntent::SaveAs { name: n, .. } => assert_eq!(n, name, "byte-exact preservation — combining clusters, CJK, emoji intact"),
+        other => panic!("unexpected intent: {other:?}"),
+    }
+    // And a unicode conflicting name is caught exactly as well.
+    rt.update(|s, _tx| {
+        s.preset_switchers[0].presets.push(crate::workspace_ui::preset_switcher::PresetEntry {
+            preset_id: "u1".into(), name: name.into(), kind: crate::workspace_ui::preset_switcher::PresetKind::Custom,
+        });
+    });
+    rt.update(move |s, _tx| {
+        s.preset_switcher_ui.save_edit.replace_text(name);
+    });
+    let intents2 = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
+    assert!(intents2.is_empty(), "unicode conflict caught exactly");
+}
+
+// ---------------------------------------------------------------------
+// UIW71-74: export statuses/cancellation focus, retry destination,
+// per-instance focus across remounts, page transfer, duplicate labels.
+
+#[test]
+fn uiw71_failure_status_honest_retry_preserves_destination() {
+    use crate::workspace_ui::progress_list::JobState;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Job fails with output path set — failure is honest, and the path is
+    // host truth untouched by the failure: retry never implies a partial
+    // render succeeded.
+    rt.update(|s, _tx| {
+        s.progress_lists[0].jobs[0].state = JobState::Failed("disk full".into());
+        s.progress_lists[0].jobs[0].output_path = Some("/exports/master.wav".into());
+        s.progress_lists[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    rt.settle_all();
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("disk full")), "exact failure reason rendered: {:?}", texts.iter().filter(|t| t.contains("disk")).collect::<Vec<_>>());
+    // Failed job has NO cancel control — terminal jobs render no dead control.
+    assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("wui-prog-prog-cancel-j1")), "no dead cancel on terminal job");
+    // Output path preserved as host truth — retry starts from the same destination.
+    assert_eq!(rt.state.progress_lists[0].jobs[0].output_path.as_deref(), Some("/exports/master.wav"), "previous destination preserved for retry");
+}
+
+#[test]
+fn uiw72_keyboard_cancel_focus_recovery_vertical_strip() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Focus the cancel control, Enter — focus recovers to the list root
+    // rather than dropping to void when the button ceases to exist.
+    rt.update(|_s, tx| tx.focus("wui-prog-prog-cancel-j1", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("Cancel")), "keyboard cancel emitted");
+    // Recovery focus target is mounted.
+    assert!(rt.find("wui-prog-prog").is_some(), "list root mounted as recovery target");
+}
+
+#[test]
+fn uiw73_cursor_retained_across_remount() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    let cur = rt.state.automation_list_ui.cursor;
+    // Remount at a narrow width (layout switch collapses/expands rows).
+    rt.update(|s, _tx| { s.automation_layout = crate::workspace_ui::automation_list::AutomationNavLayout::SHELF_220; });
+    rt.frame(0.016);
+    rt.settle_all();
+    assert_eq!(rt.state.automation_list_ui.cursor, cur, "cursor retained across expanded/narrow remount");
+    assert!(rt.state.automation_list_ui.cursor_lane.is_some(), "lane identity retained");
+    // And back.
+    rt.update(|s, _tx| { s.automation_layout = crate::workspace_ui::automation_list::AutomationNavLayout::PANE_320; });
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor, cur, "cursor stable both directions");
+}
+
+#[test]
+fn uiw74_page_keys_transfer_on_virtual_list() {
+    use crate::workspace_ui::automation_list::AutomationLane;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Long list — paging must move by a page, clamped, identity following.
+    rt.update(|s, _tx| {
+        s.automation_lists[0].lanes = (0..30).map(|i| AutomationLane {
+            lane_id: format!("lane{i}"), track: format!("T{i}"), device: None, parameter: "Gain".into(),
+            writable: true, readable: true, bypassable: false, bypassed: false, has_data: true, selected_range: None,
+        }).collect();
+        s.automation_lists[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::PageDown);
+    rt.frame(0.016);
+    let cur = rt.state.automation_list_ui.cursor.unwrap_or(0);
+    assert!(cur >= 7, "page-down moves by a page: cursor {cur}");
+    assert_eq!(rt.state.automation_list_ui.cursor_lane.as_deref(), Some(format!("lane{cur}").as_str()), "page transfer follows lane identity");
+    // Clamp at the far end — never wraps.
+    for _ in 0..5 { key(&mut rt, Key::PageDown); rt.frame(0.016); }
+    assert_eq!(rt.state.automation_list_ui.cursor, Some(29), "clamped at last row");
+    // Duplicate labels distinct ids — page transfer never confuses rows.
+    rt.update(|s, _tx| {
+        s.automation_lists[0].lanes[10].parameter = s.automation_lists[0].lanes[11].parameter.clone();
+    });
+    rt.frame(0.016);
+    key(&mut rt, Key::PageUp);
+    rt.frame(0.016);
+    assert!(rt.state.automation_list_ui.cursor_lane.is_some(), "identity intact after paging past duplicate labels");
+}

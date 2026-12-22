@@ -235,6 +235,18 @@ pub fn reduce<S: PresetSwitcherHost>(s: &mut S, action: PresetAction) -> Vec<Pre
                 s.preset_switcher_ui_mut().save_validation = Some(format!("name too long — {} of {MAX_NAME_CHARS} characters", name.chars().count()));
                 return vec![];
             }
+            // UIW69: accessible conflict resolution — a name collision
+            // never silently overwrites. The refusal names the exact
+            // existing entry; retry with a distinct name works. Unicode
+            // names compare exactly (no case folding, no normalization
+            // guessing — the host owns canonicalization truth).
+            if let Some(existing) = model.presets.iter().find(|p| p.name == name) {
+                s.preset_switcher_ui_mut().save_validation = Some(format!(
+                    "name conflicts with existing preset \"{}\" — choose a distinct name",
+                    existing.name
+                ));
+                return vec![];
+            }
             s.preset_switcher_ui_mut().save_validation = None;
             let id = bump(s);
             vec![PresetIntent::SaveAs { switcher, name, gesture_id: id }]
