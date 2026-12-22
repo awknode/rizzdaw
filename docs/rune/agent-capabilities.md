@@ -1,6 +1,6 @@
 # Studio and agent workflow coverage
 
-Source baseline: combined `3ddab5a3ffd53573d807b646488da4560880effa`. The v1 CLI edits saved projects. A future Hermes caller should negotiate with the **executable it will run**. This inventory describes action families, not permission to send keystrokes to a running Studio window.
+Source baseline: combined `ef4dba9e3577dda915bb415b8817feb27c5fe017`. The v1 CLI edits saved projects. A future Hermes caller should negotiate with the **executable it will run**. This inventory describes action families, not permission to send keystrokes to a running Studio window.
 
 ## Caller protocol
 
@@ -33,6 +33,8 @@ Per batch limits: 128 expanded actions, 1 MiB recipe, 32 MiB project, 16 MiB per
 | Workspace and accessibility | No document recipe | Dock, float, redock, layout recall, keyboard focus, assistive navigation, DPI and display recovery require executable verification. |
 
 ## Example: leave the original melody intact
+
+`note_edit` also accepts `invert_key` (MIDI pivot, applied before transposing) and `retrograde: true` (mirror whole notes before quantization or shifting). A selected attack whose release lies beyond the mirror interval rejects the edit. Velocity ramps follow the original attack order.
 
 ```json
 {"version":1,"actions":[

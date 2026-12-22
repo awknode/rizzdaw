@@ -30,10 +30,8 @@ fn stepped(ctl: &mut DocumentController) -> Result<FakeBackend> {
     Ok(backend)
 }
 
-#[test]
-fn linked_mix_changes_both_signals_in_one_undoable_plan() -> Result<()> {
-    let dir = Staging::new(&std::env::temp_dir())?;
-    let (mut ctl, [a, b]) = session(&dir)?;
+fn routed_pair(dir: &Staging) -> Result<(DocumentController, [TrackId; 2], TrackId)> {
+    let (mut ctl, [a, b]) = session(dir)?;
     // Independent signed channels expose a missing member or swapped values.
     for (track, name, pair) in [(a, "A.wav", [8192i16, 0]), (b, "B.wav", [0, -4096])] {
         let file = dir.path().join(name);
@@ -55,14 +53,22 @@ fn linked_mix_changes_both_signals_in_one_undoable_plan() -> Result<()> {
     }
     let bus = ctl.add_mix_bus(Role::Group)?;
     ctl.set_mix_output(a, Some(bus))?;
+    Ok((ctl, [a, b], bus))
+}
+
+fn settled(backend: &FakeBackend) -> [f32; 2] {
+    // Read after the 20 ms gain and pan ramps, still inside both clips.
+    let out = backend.render(4096).unwrap();
+    [out[out.len() - 2], out[out.len() - 1]]
+}
+
+#[test]
+fn linked_mix_changes_both_signals_in_one_undoable_plan() -> Result<()> {
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let (mut ctl, [a, b], bus) = routed_pair(&dir)?;
     let backend = stepped(&mut ctl)?;
-    let settled = || {
-        // Read after the 20 ms gain and pan ramps, still inside both clips.
-        let out = backend.render(4096).unwrap();
-        [out[out.len() - 2], out[out.len() - 1]]
-    };
     ctl.play()?;
-    let original = settled();
+    let original = settled(&backend);
     assert!(original[0] > 0.01 && original[1] < -0.01);
     let before = ctl.project().clone();
     let revision = ctl.document_revision();
@@ -91,7 +97,7 @@ fn linked_mix_changes_both_signals_in_one_undoable_plan() -> Result<()> {
         ctl.audio.handle.installed_generation(),
         Some(old_plan.generation())
     );
-    let adjusted = settled();
+    let adjusted = settled(&backend);
     assert_eq!(
         ctl.audio.handle.installed_generation(),
         Some(ctl.audio.plan.generation())
@@ -106,10 +112,135 @@ fn linked_mix_changes_both_signals_in_one_undoable_plan() -> Result<()> {
     }
     assert!(ctl.undo()?);
     assert!(Arc::ptr_eq(ctl.project(), &before));
-    assert_eq!(settled(), original);
+    assert_eq!(settled(&backend), original);
     assert!(ctl.redo()?);
     assert!(Arc::ptr_eq(ctl.project(), &after));
-    assert_eq!(settled(), adjusted);
+    assert_eq!(settled(&backend), adjusted);
+    Ok(())
+}
+
+#[test]
+fn saved_group_survives_pending_swap_reopen_and_fast_edits_after_undo() -> Result<()> {
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let (mut ctl, ids @ [a, b], bus) = routed_pair(&dir)?;
+    let backend = stepped(&mut ctl)?;
+    ctl.play()?;
+    let original = settled(&backend);
+    let before = ctl.project().clone();
+    ctl.adjust_group_mix(&before, ctl.document_revision(), &ids, 3., 0.25)?;
+    let saved = ctl.project().clone();
+    // Save before the next device block. The installed engine still has the
+    // old mix, but the accepted document is already the save authority.
+    let path = dir.path().join("Adjusted.rizz");
+    ctl.save_as(&path)?;
+    assert!(!ctl.undo_stack().is_dirty());
+    let adjusted = settled(&backend);
+    assert_ne!(adjusted, original);
+    assert!(ctl.undo()? && ctl.undo_stack().is_dirty());
+    let undone = ctl.save_copy()?;
+    assert!(ctl.redo()? && !ctl.undo_stack().is_dirty());
+    drop(ctl);
+
+    let mut old = DocumentController::open(undone, true)?;
+    let output = stepped(&mut old)?;
+    old.play()?;
+    assert_eq!(settled(&output), original);
+    drop(old);
+
+    let mut reopened = DocumentController::open(path, true)?;
+    let output = stepped(&mut reopened)?;
+    let current = reopened.project().clone();
+    assert_eq!(current.track(a), saved.track(a));
+    assert_eq!(current.track(b), saved.track(b));
+    assert_eq!(current.track(bus), saved.track(bus));
+    assert!(!reopened.undo_stack().can_undo());
+    let revision = reopened.document_revision();
+    assert!(
+        reopened
+            .adjust_group_mix(&saved, revision, &ids, 1., 0.)
+            .is_err()
+    );
+    reopened.play()?;
+    assert_eq!(settled(&output), adjusted);
+
+    reopened.adjust_group_mix(&current, revision, &ids, -3., -0.25)?;
+    assert_eq!(settled(&output), original);
+    let installed = reopened.audio.plan.clone();
+    assert!(reopened.undo()?);
+    // The restored plan is queued but not installed. Both fast writes must
+    // reach it, and the next unrelated rebuild must retain those values.
+    reopened.set_pan(a, -1.)?;
+    reopened.set_volume(b, f32::NEG_INFINITY)?;
+    assert_eq!(
+        installed.track_mix_params(a).unwrap().get(MIX_PAN_SLOT),
+        -0.5
+    );
+    assert_eq!(
+        installed.track_mix_params(b).unwrap().get(MIX_VOLUME_SLOT),
+        -6.
+    );
+    let fast = settled(&output);
+    assert!((fast[0] - 0.25 * 10f32.powf(-9. / 20.)).abs() < 1e-6);
+    assert_eq!(fast[1], 0.);
+    reopened.rename_track(a, "Left")?;
+    assert_eq!(settled(&output), fast);
+    for _ in 0..3 {
+        assert!(reopened.undo()?);
+    }
+    assert!(!reopened.undo_stack().is_dirty());
+    assert_eq!(settled(&output), adjusted);
+    Ok(())
+}
+
+#[test]
+fn locked_group_child_blocks_the_move_but_freeze_keeps_mix_live() -> Result<()> {
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let (mut ctl, ids @ [a, b]) = session(&dir)?;
+    ctl.append_midi(a)?;
+    let clip = ctl.project().track(a).unwrap().clips()[0].clone();
+    ctl.add_note(&clip, 0, 60, 120)?;
+    ctl.freeze_track(a)?;
+    // Folding a bus is presentation-only: a routed child still has to pass
+    // the lock check when an existing selection includes it by identity.
+    let bus = ctl.add_mix_bus(Role::Group)?;
+    ctl.set_mix_output(b, Some(bus))?;
+    ctl.set_track_locked(b, true)?;
+    let mut loaded = DocumentController::open(ctl.save_copy()?, true)?;
+    let locked = loaded.project().clone();
+    loaded.set_track_locked(b, false)?;
+    assert!(loaded.undo()? && loaded.track_locked(b)?);
+    let plan = loaded.audio.plan.clone();
+    let revision = loaded.document_revision();
+    assert!(
+        loaded
+            .adjust_group_mix(&locked, revision, &ids, 3., 0.25)
+            .is_err()
+    );
+    assert!(Arc::ptr_eq(&locked, loaded.project()));
+    assert!(Arc::ptr_eq(&plan, &loaded.audio.plan));
+    assert_eq!(loaded.document_revision(), revision);
+    assert!(loaded.redo()?);
+
+    let unlocked = loaded.project().clone();
+    loaded.adjust_group_mix(&unlocked, loaded.document_revision(), &ids, 3., 0.25)?;
+    let mut mixed = DocumentController::open(loaded.save_copy()?, true)?;
+    assert!(!mixed.track_locked(b)?);
+    let frozen = mixed.project().track(a).unwrap();
+    assert!(rizz_engine::freeze::is_frozen(frozen));
+    assert_eq!(frozen.clips(), locked.track(a).unwrap().clips());
+    mixed.thaw_track(a)?;
+    let live = mixed.project().track(a).unwrap();
+    assert!(!rizz_engine::freeze::is_frozen(live));
+    assert_eq!(live.clips()[0].id(), clip.id());
+    for (id, db, pan) in [(a, -9., -0.25), (b, -3., 0.5)] {
+        let t = mixed.project().track(id).unwrap();
+        assert_eq!((t.volume_db().get(), t.pan()), (db, pan));
+        let params = mixed.audio.plan.track_mix_params(id).unwrap();
+        assert_eq!(
+            (params.get(MIX_VOLUME_SLOT), params.get(MIX_PAN_SLOT)),
+            (db, pan)
+        );
+    }
     Ok(())
 }
 

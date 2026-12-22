@@ -104,11 +104,13 @@ fn unrelated_midi_on_strings_offers_explicit_separation_not_restore() -> anyhow:
     assert!(rt.state.song.ctl.undo_stack().can_redo());
     rt.update(|s, tx| {
         s.run(|ctl| ctl.redo().map(drop));
-        s.select_track(lane);
         tx.instant();
     });
     rt.frame(0.016);
     assert!(std::sync::Arc::ptr_eq(&repaired, rt.state.song.doc()));
+    assert_eq!(rt.state.track, lane);
+    assert_eq!(selected(&rt.state), Some((id, part)));
+    assert!(rt.find("part-0-0").is_some());
     assert!(rt.find("part-separate-midi").is_none());
     rt.click("part-0-0");
     rt.frame(0.016);

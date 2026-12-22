@@ -613,8 +613,25 @@ impl Studio {
                 let id = previous
                     .and_then(|t| t.clips().get(self.clip))
                     .map(|c| c.id());
-                // Follow a moved clip across tracks, including on undo/redo.
-                if let Some((lane, index)) = id.and_then(|id| {
+                // Separating an unrelated MIDI clip repairs the native part.
+                // Redo must keep its editor selected, just like the original
+                // repair. Identify the new destination by structure, not name.
+                #[cfg(not(feature = "manifold-experimental"))]
+                let separating = false;
+                #[cfg(feature = "manifold-experimental")]
+                let separating = previous.is_some_and(|source| {
+                    now.len() == was.len() + 1
+                        && source.clips().len() == 1
+                        && typing::native_candidate(source)
+                        && now.get(self.track).is_some_and(|repaired| {
+                            repaired.id() == source.id() && repaired.clips().is_empty()
+                        })
+                        && now.last().is_some_and(|added| {
+                            before.track(added.id()).is_none() && added.clips() == source.clips()
+                        })
+                });
+                // Other moves follow the clip across tracks, including undo/redo.
+                if let Some((lane, index)) = id.filter(|_| !separating).and_then(|id| {
                     now.iter().enumerate().find_map(|(lane, t)| {
                         t.clips()
                             .iter()
