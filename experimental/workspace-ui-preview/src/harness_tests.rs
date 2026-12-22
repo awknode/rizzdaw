@@ -4234,3 +4234,57 @@ fn uiw26b_no_availability_no_creation_ui() {
     rt.frame(0.016);
     assert!(rt.find("wui-mod-mod-create").is_none(), "no availability — no creation UI at all");
 }
+
+// ---------------------------------------------------------------------
+// UIW31: export/progress list real input paths (fallback A completion).
+
+#[test]
+fn uiw31_pointer_cancel_exact_job() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Cancel button exists only on the cancellable running job.
+    assert!(rt.find("wui-prog-prog-cancel-j1").is_some(), "cancellable running job has cancel");
+    assert!(rt.find("wui-prog-prog-cancel-j2").is_none(), "uncancellable job has NO dead control");
+    assert!(rt.find("wui-prog-prog-cancel-j3").is_none(), "terminal job has NO dead control");
+    rt.click("wui-prog-prog-cancel-j1");
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("Cancel") && l.contains("j1")), "pointer cancel exact job: {:?}", rt.state.log);
+}
+
+#[test]
+fn uiw31_keyboard_enter_cancels() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-prog-prog-cancel-j1", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("Cancel") && l.contains("j1")), "keyboard cancel: {:?}", rt.state.log);
+}
+
+#[test]
+fn uiw31_terminal_vanished_stale_refuse() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.progress_lists[0].revision;
+    // Terminal job refuses.
+    let intents = crate::workspace_ui::progress_list::reduce(&mut rt.state, crate::workspace_ui::progress_list::ProgressListAction::Cancel {
+        list: "prog".into(), job: "j3".into(), revision: rev,
+    });
+    assert!(intents.is_empty(), "terminal refuses");
+    // Uncancellable running refuses.
+    let intents = crate::workspace_ui::progress_list::reduce(&mut rt.state, crate::workspace_ui::progress_list::ProgressListAction::Cancel {
+        list: "prog".into(), job: "j2".into(), revision: rev,
+    });
+    assert!(intents.is_empty(), "uncancellable refuses");
+    // Vanished job refuses.
+    let intents = crate::workspace_ui::progress_list::reduce(&mut rt.state, crate::workspace_ui::progress_list::ProgressListAction::Cancel {
+        list: "prog".into(), job: "ghost".into(), revision: rev,
+    });
+    assert!(intents.is_empty(), "vanished refuses");
+    // Stale revision refuses.
+    let intents = crate::workspace_ui::progress_list::reduce(&mut rt.state, crate::workspace_ui::progress_list::ProgressListAction::Cancel {
+        list: "prog".into(), job: "j1".into(), revision: rev + 99,
+    });
+    assert!(intents.is_empty(), "stale revision refuses");
+}
