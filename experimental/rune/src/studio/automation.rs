@@ -15,6 +15,11 @@ mod grid;
 use grid::{Axis, Snap};
 #[path = "automation/mix.rs"]
 mod mix;
+#[cfg(feature = "workspace-experimental")]
+#[path = "automation/navigator.rs"]
+mod navigator;
+#[cfg(feature = "workspace-experimental")]
+pub(crate) use navigator::escape as navigator_escape;
 #[path = "automation/projection.rs"]
 pub(crate) mod projection;
 #[path = "automation/range.rs"]
@@ -22,6 +27,8 @@ pub(super) mod range;
 
 #[derive(Default)]
 pub struct State {
+    #[cfg(feature = "workspace-experimental")]
+    navigator: navigator::State,
     range: Option<range::Editor>,
     master: bool,
     pub(super) rack: bool,
@@ -38,6 +45,8 @@ pub struct State {
 
 impl State {
     pub(super) fn cancel_range(&mut self) {
+        #[cfg(feature = "workspace-experimental")]
+        self.navigator.dismiss();
         self.range = None;
         self.drag = None;
         if self.mixer.is_some() {
@@ -118,6 +127,8 @@ impl Pass {
 }
 
 pub fn cancel(s: &mut Studio) {
+    #[cfg(feature = "workspace-experimental")]
+    s.automation.navigator.dismiss();
     s.automation.drag = None;
     if let Some(pass) = s.automation.pass.take() {
         s.song.ctl.monitor_automation(&pass.written, None);
@@ -400,6 +411,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
     let doc = s.song.doc();
     let state = &s.automation;
+    #[cfg(feature = "workspace-experimental")]
+    if let Some(list) = navigator::view(s, p, w, h) {
+        return list;
+    }
     // Keep recovery reachable even when the original device is unavailable.
     if let Some(pass) = &state.pass
         && let Some(error) = &pass.failure
@@ -440,6 +455,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             "Master output",
         ),
     };
+    let name = p.label(
+        name.chars().take(24).collect::<String>(),
+        15.,
+        700.,
+        p.accent,
+    );
+    #[cfg(feature = "workspace-experimental")]
+    let name = name.w(138. * u).truncate_fade();
     let mut panel = el()
         .key("automation-panel")
         .size(w, h)
@@ -450,15 +473,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .radius(7. * u)
                 .absolute(12. * u, 12. * u),
         )
-        .child(
-            p.label(
-                name.chars().take(24).collect::<String>(),
-                15.,
-                700.,
-                p.accent,
-            )
-            .absolute(24. * u, 65. * u),
-        );
+        .child(name.absolute(24. * u, 65. * u));
+    #[cfg(feature = "workspace-experimental")]
+    {
+        panel = panel.child(navigator::trigger(s, p).absolute(168. * u, 59. * u));
+    }
     for button in surface_buttons(s, p) {
         panel = panel.child(button);
     }
@@ -1303,7 +1322,7 @@ mod tests {
     use super::*;
     use rizz_core::{BuiltinKind, ProjectId, ProjectMeta};
 
-    fn armed(mode: Mode) -> Pass {
+    pub(super) fn armed(mode: Mode) -> Pass {
         let device = DeviceId::new();
         let kind = BuiltinKind::Filter;
         let desc = rizz_core::params::find_param(rizz_dsp::builtin_params(kind), "freq_hz")
