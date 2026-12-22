@@ -3881,3 +3881,82 @@ fn fw29_fixture_preserves_gold_finch_automation_serialization() {
     );
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw30_fixture_preserves_gold_finch_display_label_roundtrip() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw30-gold-finch-display-label-roundtrip.json"
+    ))
+    .expect("valid FW30 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["stockIdentity"]["name"], "Gold Finch");
+    assert_eq!(fixture["stockIdentity"]["patchPresetLabel"], "Gold Finch");
+    assert_eq!(
+        fixture["stockIdentity"]["metadataSummary"],
+        "Lead · folk · flute"
+    );
+    assert_eq!(fixture["stockIdentity"]["scopedBankQuery"], "bank:\"Lead\"");
+    assert_eq!(fixture["stockIdentity"]["factoryLookupSameName"], true);
+
+    let saved = &fixture["savedStockRoundTrip"];
+    assert_eq!(
+        saved["initialStatus"]["compactText"],
+        "Gold Finch · Factory · Saved patch"
+    );
+    assert_eq!(
+        saved["initialStatus"]["accessibilityText"],
+        "Gold Finch · factory unmodified · saved patch"
+    );
+    assert_eq!(saved["serializeStable"], true);
+    assert_eq!(saved["serializedA"], saved["serializedB"]);
+    assert_eq!(saved["reparsedEqualsPatch"], true);
+    assert_eq!(saved["reparsedDraftName"], "Gold Finch");
+    assert_eq!(
+        saved["reparsedStatus"]["compactText"],
+        "Gold Finch · Factory · Saved patch"
+    );
+    assert_eq!(saved["labelPreservedExactly"], true);
+
+    let chooser = &fixture["chooserCreatedDisplay"];
+    assert_eq!(chooser["selectedLabel"], "Gold Finch");
+    assert_eq!(chooser["selectionDoesNotRewriteLabel"], true);
+    assert_eq!(
+        chooser["selectedStatusBeforePublish"]["compactText"],
+        "Gold Finch · Factory · Local changes"
+    );
+
+    let browser = &fixture["browserSelectionRoundTrip"];
+    assert_eq!(browser["scopedMatches"].as_array().unwrap().len(), 1);
+    assert_eq!(browser["restoredCursor"], 0);
+    assert_eq!(browser["clearQueryCursor"], 0);
+    assert_eq!(browser["clearQueryAfterClear"], "");
+
+    let edited = &fixture["editedPatchLabelRoundTrip"];
+    assert_eq!(
+        edited["editedStatus"]["compactText"],
+        "Gold Finch · Modified · Local changes"
+    );
+    assert!(edited["requestPresetLabel"].is_null());
+    assert_eq!(edited["requestReparsedEqualsBody"], true);
+    assert_eq!(edited["requestDraftName"], "Custom patch");
+    assert_eq!(
+        edited["requestDraftStatus"]["compactText"],
+        "Custom patch · Custom · Saved patch"
+    );
+    assert_eq!(edited["labelPreservedWhileModified"], false);
+
+    let variants = fixture["labelBoundaryProbes"].as_array().unwrap();
+    assert_eq!(variants.len(), 5);
+    assert_eq!(variants[0]["accepted"], true);
+    assert_eq!(variants[0]["draftName"], "Custom patch");
+    assert_eq!(variants[1]["accepted"], true);
+    assert_eq!(variants[1]["draftName"], "Not A Factory Preset");
+    assert_eq!(variants[1]["status"]["factoryModification"], "Custom");
+    assert_eq!(variants[2]["accepted"], true);
+    assert_eq!(variants[2]["draftName"], "");
+    assert_eq!(variants[3]["accepted"], false);
+    assert_eq!(variants[3]["error"], "Expected Forge v1");
+    assert_eq!(variants[4]["accepted"], false);
+    assert_eq!(variants[4]["error"], "Expected Forge v1");
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
+}

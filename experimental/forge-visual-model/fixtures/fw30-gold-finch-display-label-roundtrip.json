@@ -1,0 +1,147 @@
+{
+  "boundaries": [
+    "no rendered Studio/browser UI or font measurement was run",
+    "factory metadata search works because Gold Finch is a stock factory name; unknown labels do not gain factory metadata",
+    "status strings are canonical view-model text, not screenshots",
+    "no host document/preset-file persistence command was executed"
+  ],
+  "browserSelectionRoundTrip": {
+    "clearQueryAfterClear": "",
+    "clearQueryCursor": 0,
+    "restoredCursor": 0,
+    "scopedMatches": [
+      0
+    ],
+    "scopedQuery": "bank:\"Lead\" flute"
+  },
+  "chooserCreatedDisplay": {
+    "selectedLabel": "Gold Finch",
+    "selectedStatusBeforePublish": {
+      "accessibilityText": "Gold Finch · factory unmodified · local changes",
+      "compactText": "Gold Finch · Factory · Local changes",
+      "editState": "LocalChanges",
+      "factoryModification": "Unmodified",
+      "name": "Gold Finch"
+    },
+    "selectionDoesNotRewriteLabel": true
+  },
+  "editedPatchLabelRoundTrip": {
+    "editedStatus": {
+      "accessibilityText": "Gold Finch · modified from factory · local changes",
+      "compactText": "Gold Finch · Modified · Local changes",
+      "editState": "LocalChanges",
+      "factoryModification": "Modified",
+      "name": "Gold Finch"
+    },
+    "labelPreservedWhileModified": false,
+    "requestDraftName": "Custom patch",
+    "requestDraftStatus": {
+      "accessibilityText": "Custom patch · custom patch · saved patch",
+      "compactText": "Custom patch · Custom · Saved patch",
+      "editState": "SavedPatch",
+      "factoryModification": "Custom",
+      "name": "Custom patch"
+    },
+    "requestPresetLabel": null,
+    "requestReparsedEqualsBody": true
+  },
+  "fixture": "fw30-gold-finch-display-label-roundtrip",
+  "interpretation": {
+    "factoryModificationUsesPatchIdentity": "status modification is derived from current patch vs factory expansion, not merely label equality",
+    "missingLabelFallback": "missing preset label displays Custom patch",
+    "stockLabelIsDisplayMetadata": "preset string round-trips as display/selection metadata while the patch remains self-contained for playback",
+    "unknownLabelPreservedIfValid": "unknown non-empty string labels are preserved as custom display names when patch schema accepts them"
+  },
+  "labelBoundaryProbes": [
+    {
+      "accepted": true,
+      "draftName": "Custom patch",
+      "error": null,
+      "inputPreset": null,
+      "serializedPreset": null,
+      "status": {
+        "accessibilityText": "Custom patch · custom patch · saved patch",
+        "compactText": "Custom patch · Custom · Saved patch",
+        "editState": "SavedPatch",
+        "factoryModification": "Custom",
+        "name": "Custom patch"
+      }
+    },
+    {
+      "accepted": true,
+      "draftName": "Not A Factory Preset",
+      "error": null,
+      "inputPreset": "Not A Factory Preset",
+      "serializedPreset": "Not A Factory Preset",
+      "status": {
+        "accessibilityText": "Not A Factory Preset · custom patch · saved patch",
+        "compactText": "Not A Factory Preset · Custom · Saved patch",
+        "editState": "SavedPatch",
+        "factoryModification": "Custom",
+        "name": "Not A Factory Preset"
+      }
+    },
+    {
+      "accepted": true,
+      "draftName": "",
+      "error": null,
+      "inputPreset": "",
+      "serializedPreset": "",
+      "status": {
+        "accessibilityText": " · custom patch · saved patch",
+        "compactText": " · Custom · Saved patch",
+        "editState": "SavedPatch",
+        "factoryModification": "Custom",
+        "name": ""
+      }
+    },
+    {
+      "accepted": false,
+      "draftName": null,
+      "error": "Expected Forge v1",
+      "inputPreset": 0,
+      "serializedPreset": null,
+      "status": null
+    },
+    {
+      "accepted": false,
+      "draftName": null,
+      "error": "Expected Forge v1",
+      "inputPreset": null,
+      "serializedPreset": null,
+      "status": null
+    }
+  ],
+  "savedStockRoundTrip": {
+    "initialStatus": {
+      "accessibilityText": "Gold Finch · factory unmodified · saved patch",
+      "compactText": "Gold Finch · Factory · Saved patch",
+      "editState": "SavedPatch",
+      "factoryModification": "Unmodified",
+      "name": "Gold Finch"
+    },
+    "labelPreservedExactly": true,
+    "reparsedDraftAccepted": true,
+    "reparsedDraftName": "Gold Finch",
+    "reparsedEqualsPatch": true,
+    "reparsedStatus": {
+      "accessibilityText": "Gold Finch · factory unmodified · saved patch",
+      "compactText": "Gold Finch · Factory · Saved patch",
+      "editState": "SavedPatch",
+      "factoryModification": "Unmodified",
+      "name": "Gold Finch"
+    },
+    "serializeStable": true,
+    "serializedA": "{\"preset\":\"Gold Finch\",\"route\":[{\"depth\":0.06,\"dest\":\"filter1.cutoff\",\"slot\":1,\"source\":\"lfo1\"}],\"set\":{\"filter1.cutoff\":0.73,\"filter1.mode\":\"low\",\"filter1.resonance\":0.12,\"lfo1.bipolar\":true,\"lfo1.global\":true,\"lfo1.origin\":\"transport\",\"lfo1.shape\":\"sine\",\"lfo1.sync\":\"1/4\",\"osc1.level\":0.45,\"osc1.pos\":0.86,\"osc1.table\":\"Clay Whistle\",\"osc1.unison\":1},\"version\":1}",
+    "serializedB": "{\"preset\":\"Gold Finch\",\"route\":[{\"depth\":0.06,\"dest\":\"filter1.cutoff\",\"slot\":1,\"source\":\"lfo1\"}],\"set\":{\"filter1.cutoff\":0.73,\"filter1.mode\":\"low\",\"filter1.resonance\":0.12,\"lfo1.bipolar\":true,\"lfo1.global\":true,\"lfo1.origin\":\"transport\",\"lfo1.shape\":\"sine\",\"lfo1.sync\":\"1/4\",\"osc1.level\":0.45,\"osc1.pos\":0.86,\"osc1.table\":\"Clay Whistle\",\"osc1.unison\":1},\"version\":1}"
+  },
+  "schema": 1,
+  "source": "direct canonical factory patch, Draft, PresetBrowser and factory_session_status round-trip; no rendered host UI",
+  "stockIdentity": {
+    "factoryLookupSameName": true,
+    "metadataSummary": "Lead · folk · flute",
+    "name": "Gold Finch",
+    "patchPresetLabel": "Gold Finch",
+    "scopedBankQuery": "bank:\"Lead\""
+  }
+}
