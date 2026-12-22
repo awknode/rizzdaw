@@ -140,7 +140,6 @@ pub(super) fn take_restore(s: &mut Studio) -> Option<(u16, bool, bool)> {
     let (vertical, swapped) = std::mem::take(&mut s.float_group.pending_arrangement);
     let legacy = s.float_group.pending_ratio.take();
     if s.layout.floats_restored
-        || !s.layout.float_mixer
         || Panel::Devices.floated(s)
         || s.float_handles.contains_key(Panel::Mixer.key())
         || s.float_handles.contains_key(Panel::Devices.key())
@@ -152,9 +151,14 @@ pub(super) fn take_restore(s: &mut Studio) -> Option<(u16, bool, bool)> {
             ratio_bp,
             vertical,
             swapped,
-        })) => Some((ratio_bp, vertical, swapped)),
-        Some(SavedGroup(GroupLayout::Separate)) => None,
-        None => Some((legacy?, vertical, swapped)),
+        })) => {
+            // A committed group owns its host even if legacy window flags
+            // were cleared on teardown. A deliberate redock writes Separate.
+            s.layout.float_mixer = true;
+            Some((ratio_bp, vertical, swapped))
+        }
+        None if s.layout.float_mixer => Some((legacy?, vertical, swapped)),
+        _ => None,
     }
 }
 
@@ -311,7 +315,11 @@ fn retire(s: &mut Studio, panel: Panel) {
 }
 
 pub(super) fn close(s: &mut Studio, tx: &mut Tx) {
-    close_key(s, tx.window_key());
+    // Rune also sends on_close to every shared window during app quit.
+    // That is teardown, not a request to forget the saved group.
+    if !rune::quitting() {
+        close_key(s, tx.window_key());
+    }
 }
 
 fn close_key(s: &mut Studio, key: Option<&str>) {
@@ -329,6 +337,7 @@ pub(super) fn reconcile(s: &mut Studio) {
         if s.float_handles
             .get(panel.key())
             .is_some_and(rune::WindowHandle::is_closed)
+            && !rune::quitting()
         {
             retire(s, panel);
         }
@@ -757,6 +766,38 @@ mod tests {
         .unwrap();
         assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
         std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn quit_preserves_group_even_when_legacy_flags_are_reset() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        let mixer = detach(&mut rt, Panel::Mixer);
+        rt.with_window(&mixer, |w| {
+            w.frame(0.);
+            w.click("float-add-below");
+            w.frame(0.016);
+        })
+        .unwrap();
+        assert_eq!(
+            rt.request_quit(rune::QuitReason::User),
+            rune::QuitResponse::Quit
+        );
+        assert!(rt.state.layout.float_mixer);
+        let mut layout = serde_json::to_value(&rt.state.layout)?;
+        layout["float_mixer"] = false.into();
+        layout["float_devices"] = false.into();
+        drop(rt);
+
+        let mut rt = studio()?;
+        rt.state.layout = serde_json::from_value(layout)?;
+        restore_poll(&mut rt);
+        assert_eq!(rt.shared_window_keys().len(), 1);
+        assert!(rt.state.layout.float_mixer && !rt.state.layout.float_devices);
+        assert_eq!(
+            rt.state.float_group.saved_arrangement(),
+            Some((true, false))
+        );
         Ok(())
     }
 
