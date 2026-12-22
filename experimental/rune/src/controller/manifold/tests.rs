@@ -34,6 +34,14 @@ fn independent_instances_and_lane_base_survive_real_container() -> Result<()> {
     let a = track();
     let b = track();
     let mut first = Instrument::new(a.id());
+    first.notes = vec![score::Note {
+        occurrence: -23,
+        channel: 2,
+        key: 60,
+        velocity: 109,
+        start: 480,
+        duration: 960,
+    }];
     let second = Instrument::new(b.id());
     assert_ne!(first.instance(), second.instance());
     first.lanes.decay = vec![point(0, 1.), point(960, 7.)];

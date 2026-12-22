@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
+pub mod score;
+
 const KEY: &str = "org.rizzdaw.experimental.manifold";
 const MAX_BYTES: usize = 512 * 1024;
 pub const TYPE: &str = "manifold/plucked-string";
@@ -92,6 +94,8 @@ pub struct Instrument {
     instance: DeviceId,
     patch: Patch,
     lanes: Lanes,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<score::Note>,
 }
 
 impl Instrument {
@@ -107,6 +111,7 @@ impl Instrument {
                 values: Values::default(),
             },
             lanes: Lanes::default(),
+            notes: Vec::new(),
         }
     }
 
@@ -118,6 +123,9 @@ impl Instrument {
     }
     pub fn lanes(&self) -> &Lanes {
         &self.lanes
+    }
+    pub fn notes(&self) -> &[score::Note] {
+        &self.notes
     }
 
     /// UI readback uses the engine's existing interpolation semantics. Never write
@@ -142,6 +150,7 @@ impl Instrument {
             && self.patch.version == VERSION
             && self.patch.values.valid()
             && self.lanes.valid()
+            && score::validate(&self.notes).is_ok()
             && !super::forge::has_forge(track)
     }
 
@@ -277,6 +286,30 @@ impl DocumentController {
         base: Values,
         lanes: Lanes,
     ) -> Result<()> {
+        self.change_manifold(snapshot, owner, instance, |state| {
+            state.patch.values = base;
+            state.lanes = lanes;
+        })
+    }
+
+    pub fn replace_manifold_notes(
+        &mut self,
+        snapshot: &Arc<Document>,
+        owner: TrackId,
+        instance: DeviceId,
+        notes: Vec<score::Note>,
+    ) -> Result<()> {
+        score::validate(&notes)?;
+        self.change_manifold(snapshot, owner, instance, |state| state.notes = notes)
+    }
+
+    fn change_manifold(
+        &mut self,
+        snapshot: &Arc<Document>,
+        owner: TrackId,
+        instance: DeviceId,
+        edit: impl FnOnce(&mut Instrument),
+    ) -> Result<()> {
         ensure!(
             Arc::ptr_eq(snapshot, self.project()),
             "Stale instrument draft"
@@ -296,11 +329,11 @@ impl DocumentController {
             track.clips().is_empty(),
             "A compatibility print requires coordinated regeneration"
         );
-        if base == state.base() && lanes == state.lanes {
+        let previous = state.clone();
+        edit(&mut state);
+        if state == previous {
             return self.audio.ensure_ready();
         }
-        state.patch.values = base;
-        state.lanes = lanes;
         *track = Arc::new(state.store(track)?);
         let next = snapshot.as_ref().clone().with_tracks(tracks);
         self.manifold_admit(snapshot, next, owner, "Edit Manifold instrument")
