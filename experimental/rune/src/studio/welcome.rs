@@ -18,9 +18,39 @@ use crate::session::Transition;
 use rizzdaw_rune::controller::recovery::{RecentOffer, recent_offers};
 use rizzdaw_rune::design::tooltip_keys;
 use rune::{Cx, El, ScrollSpec, Tx, col, el};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
+
+type ScanWorker = JoinHandle<Vec<RecentOffer>>;
+#[cfg(test)]
+type ScanSpawn = fn(Vec<PathBuf>) -> std::io::Result<ScanWorker>;
+
+fn spawn_scan(paths: Vec<PathBuf>) -> std::io::Result<ScanWorker> {
+    std::thread::Builder::new()
+        .name("welcome-recovery-scan".into())
+        .spawn(move || recent_offers(&paths))
+}
+
+enum ScanFailure {
+    Start(std::io::Error),
+    Interrupted,
+}
+
+impl ScanFailure {
+    // Keep the next step ahead of any unbounded, localized OS diagnostic.
+    fn message(&self) -> &'static str {
+        match self {
+            Self::Start(_) => {
+                "Recovery: scan failed to start. Open the original to check snapshots."
+            }
+            Self::Interrupted => {
+                "Recovery: scan stopped unexpectedly. Open the original to check snapshots."
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct State {
@@ -33,8 +63,12 @@ pub struct State {
     /// Session-scoped dismissal: hides the offers until the next launch, never
     /// touches the checkpoints or projects on disk.
     pub recovery_dismissed: bool,
-    scan: Option<JoinHandle<Vec<RecentOffer>>>,
-    scan_error: Option<String>,
+    scan: Option<ScanWorker>,
+    // A session notice can change again before Welcome even paints this frame.
+    // Retain the one-shot outcome until Welcome closes.
+    scan_error: Option<ScanFailure>,
+    #[cfg(test)]
+    spawn: Option<ScanSpawn>,
     scan_started: bool,
 }
 
@@ -77,17 +111,15 @@ impl State {
         if recents.is_empty() {
             return;
         }
-        let paths = recents.to_vec();
-        match std::thread::Builder::new()
-            .name("welcome-recovery-scan".into())
-            .spawn(move || recent_offers(&paths))
-        {
+        #[cfg(test)]
+        let spawn_scan = self.spawn.unwrap_or(spawn_scan);
+        match spawn_scan(recents.to_vec()) {
             Ok(worker) => self.scan = Some(worker),
-            Err(error) => self.scan_error = Some(format!("could not start scan: {error}")),
+            Err(error) => self.scan_error = Some(ScanFailure::Start(error)),
         }
     }
 
-    /// Join the scan worker when it finishes. True means offers changed and
+    /// Join the scan worker when it finishes. True means the outcome changed and
     /// the memoized welcome subtree must repaint. A panicking worker is not
     /// fatal: recovery is a safety net, never a startup blocker.
     pub fn collect_scan(&mut self) -> bool {
@@ -98,7 +130,7 @@ impl State {
         if let Some(worker) = self.scan.take() {
             match worker.join() {
                 Ok(offers) => self.recovery = offers,
-                Err(_) => self.scan_error = Some("checkpoint scan stopped unexpectedly".into()),
+                Err(_) => self.scan_error = Some(ScanFailure::Interrupted),
             }
         }
         true
@@ -518,7 +550,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     // of this — the ordinary Welcome layout below never moves for it. The
     // notice band owns its slot under the header and the columns keep their
     // fixed position whether or not offers exist.
-    let notice_active = !s.notice.is_empty();
+    let failure = s.welcome.as_ref().and_then(|w| w.scan_error.as_ref());
+    let notice = match failure.map(ScanFailure::message) {
+        Some(message) if s.notice.is_empty() || s.notice == message => Cow::Borrowed(message),
+        Some(message) => Cow::Owned(format!("{message} · {}", s.notice)),
+        None => Cow::Borrowed(s.notice.as_str()),
+    };
+    let notice_active = !notice.is_empty();
 
     let mut root = el()
         .key("welcome-screen")
@@ -745,10 +783,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     // project homes and the longer audio warnings run long — keeping the
     // reason and the retry guidance readable rather than clipping mid-glyph
     // off the window edge.
-    if !s.notice.is_empty() {
+    if notice_active {
         let band_w = w - margin * 2.;
         let budget = ((band_w - 16. * u) / (12. * 0.62 * u)).max(12.) as usize;
-        let (line1, line2) = wrap_notice(&s.notice, budget);
+        let (line1, line2) = wrap_notice(&notice, budget);
         let band = el()
             .key("welcome-notice")
             .size(band_w, 31. * u)
@@ -756,15 +794,22 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
             .fill(p.panel)
             .child(
                 p.label(line1, 12., 600., p.accent)
+                    .key("welcome-notice-first")
                     .absolute(10. * u, 2.5 * u),
             );
         let band = if let Some(second) = line2 {
             band.child(
                 p.label(second, 12., 600., p.accent)
+                    .key("welcome-notice-second")
                     .absolute(10. * u, 15.5 * u),
             )
         } else {
             band
+        };
+        let band = match failure {
+            Some(ScanFailure::Start(error)) => band.help(format!("{notice}\n{error}")),
+            Some(ScanFailure::Interrupted) => band.help(notice.to_string()),
+            None => band,
         };
         root = root.child(band.absolute(margin, notice_band_top(u)));
     }
@@ -928,7 +973,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         // accessible while the modal is up instead of being hidden by it.
         if notice_active {
             let budget = ((body_w - 8. * u) / (12. * 0.62 * u)).max(12.) as usize;
-            let (first, second) = wrap_notice(&s.notice, budget);
+            let (first, second) = wrap_notice(&notice, budget);
             body = body.child(p.label(first, 12., 550., p.dim).absolute(0., body_y));
             if let Some(rest) = second {
                 body = body.child(
@@ -1070,6 +1115,7 @@ pub fn poll(s: &mut Studio) -> bool {
         return false;
     };
     let mut dirty = welcome.tick();
+    let had_error = welcome.scan_error.is_some();
     if !welcome.scan_started {
         let paths: Vec<PathBuf> = s
             .layout
@@ -1078,30 +1124,19 @@ pub fn poll(s: &mut Studio) -> bool {
             .iter()
             .map(|e| e.path.clone())
             .collect();
-        let welcome = s.welcome.as_mut().expect("checked above");
         welcome.start_scan(&paths);
     }
-    if let Some(welcome) = &mut s.welcome
-        && welcome.collect_scan()
-    {
-        dirty = true;
-    }
-    if let Some(error) = s.welcome.as_mut().and_then(|w| w.scan_error.take()) {
-        s.notice = format!("Recovery: {error}. Open the original project to check its snapshots.");
+    dirty |= welcome.collect_scan();
+    if !had_error && let Some(error) = &welcome.scan_error {
+        if s.notice.is_empty() {
+            s.notice = error.message().into();
+        }
         dirty = true;
     }
     if dirty {
         // Queue any recents not yet peeked.
-        let paths: Vec<PathBuf> = s
-            .layout
-            .recents
-            .entries
-            .iter()
-            .map(|e| e.path.clone())
-            .collect();
-        let welcome = s.welcome.as_mut().expect("checked above");
-        for path in paths {
-            welcome.queue(path);
+        for entry in &s.layout.recents.entries {
+            welcome.queue(entry.path.clone());
         }
     }
     dirty
@@ -1240,6 +1275,148 @@ mod tests {
         for i in 0..n {
             rt.frame(0.016 * (i as f64 + 1.));
         }
+    }
+
+    #[test]
+    fn recovery_scan_spawn_failure_is_visible() -> anyhow::Result<()> {
+        scan_failure(
+            "recovery_scan_spawn_failure_is_visible",
+            |_| Err(std::io::Error::other("long diagnostic ".repeat(80))),
+            "scan failed to start",
+            "",
+        )
+    }
+
+    #[test]
+    fn recovery_scan_panicked_worker_is_visible() -> anyhow::Result<()> {
+        scan_failure(
+            "recovery_scan_panicked_worker_is_visible",
+            |_| std::thread::Builder::new().spawn(|| panic!("injected scan panic")),
+            "scan stopped unexpectedly",
+            "Audio unavailable",
+        )
+    }
+
+    fn scan_failure(
+        test: &str,
+        spawn: super::ScanSpawn,
+        reason: &str,
+        prior: &str,
+    ) -> anyhow::Result<()> {
+        use std::time::{Duration, Instant};
+        use std::{env, fs, process::Command};
+
+        // Studio::new starts the browser before paths can be redirected. Isolate
+        // the whole mounted test, without changing the test runner's environment.
+        const CHILD: &str = "RIZZ_TEST_WELCOME_SCAN_FAILURE";
+        if env::var_os(CHILD).is_none() {
+            let dir = env::temp_dir().join(format!("welcome-scan-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&dir)?;
+            let root = rizz_persist::paths::canonical_path(&dir)?;
+            let tmp = root.join("tmp");
+            fs::create_dir(&tmp)?;
+            let result = Command::new(env::current_exe()?)
+                .current_dir(&root)
+                .arg("--exact")
+                .arg(format!("welcome::tests::{test}"))
+                .env(CHILD, &root)
+                .envs(["TMPDIR", "TMP", "TEMP"].map(|k| (k, &tmp)))
+                .envs(
+                    [
+                        "HOME",
+                        "USERPROFILE",
+                        "LOCALAPPDATA",
+                        "APPDATA",
+                        "XDG_DATA_HOME",
+                        "XDG_CONFIG_HOME",
+                    ]
+                    .map(|k| (k, &root)),
+                )
+                .status();
+            let ran = root.join("passed").is_file();
+            let _ = fs::remove_dir_all(dir);
+            anyhow::ensure!(result?.success() && ran, "{test} did not pass in isolation");
+            return Ok(());
+        }
+        let root = env::current_dir()?;
+        anyhow::ensure!(env::var_os(CHILD).as_deref() == Some(root.as_os_str()));
+        anyhow::ensure!(crate::link::AppPaths::local().local == root.join("RizzDAW-Rune"));
+        anyhow::ensure!(env::temp_dir() == root.join("tmp"));
+
+        let project = Controller::create(&root.join("Song.rizz"))?;
+        let original = fs::read(&project)?;
+        let backdrop = Controller::create(&root.join("Backdrop.rizz"))?;
+        let mut studio = Studio::new(Score::load(&backdrop, true)?);
+        studio.ui_zoom = 1.;
+        studio.layout.recents.record(&project);
+        studio.notice = prior.into();
+        studio.welcome = Some(super::State {
+            spawn: Some(spawn),
+            ..Default::default()
+        });
+        let mut rt = Runtime::new(studio, view, (640., 400.), Env::new(true, 1.));
+        rt.frame(0.);
+        assert_eq!(presented_notice(&rt), prior);
+        rt.poll = Some(crate::poll);
+        let expected = format!("Recovery: {reason}. Open the original to check snapshots.");
+        let limit = Instant::now() + Duration::from_secs(10);
+        loop {
+            rt.frame(0.16);
+            let welcome = rt.state.welcome.as_ref().unwrap();
+            if welcome.scan_error.is_some() {
+                // The scan result itself must repaint, not a later metadata tick.
+                let text = presented_notice(&rt);
+                assert!(
+                    text.starts_with(&expected) && text.contains(prior),
+                    "{text}"
+                );
+            }
+            if welcome.scan_started && welcome.idle() {
+                break;
+            }
+            anyhow::ensure!(Instant::now() < limit, "scan never settled");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            rt.state.notice,
+            if prior.is_empty() { &expected } else { prior }
+        );
+        assert!(rt.state.welcome.as_ref().unwrap().scan_error.is_some());
+        assert!(rt.find("welcome-notice").is_some());
+        assert!(rt.find("welcome-recovery").is_none());
+        assert!(rt.state.welcome.as_ref().unwrap().offers().is_empty());
+
+        // A later session update cannot erase the warning or be overwritten by
+        // a repeated scan failure. Welcome stays usable and the source untouched.
+        rt.update(|s, _| s.notice = "Output changed".into());
+        rt.frame(0.16);
+        assert_eq!(rt.state.notice, "Output changed");
+        assert_eq!(
+            presented_notice(&rt),
+            format!("{expected} · Output changed")
+        );
+        assert!(!super::poll(&mut rt.state));
+        rt.click("welcome-enter");
+        rt.frame(0.16);
+        assert!(rt.find("welcome-screen").is_none());
+        assert_eq!(fs::read(project)?, original);
+        fs::write(root.join("passed"), [])?;
+        Ok(())
+    }
+
+    fn presented_notice(rt: &Runtime<Studio>) -> String {
+        let elements = rt.elements();
+        ["welcome-notice-first", "welcome-notice-second"]
+            .iter()
+            .filter_map(|key| {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(*key))?
+                    .text
+                    .as_deref()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     #[test]
