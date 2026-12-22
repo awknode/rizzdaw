@@ -1930,3 +1930,48 @@ clears the send; recovered audio is bit-identical to dry. Project bytes do not
 return because the empty Verb return remains as representation residue and the
 current recipe schema cannot delete it. Exact hashes, exits and the full
 musician recovery guide are in `song-sketch/fw121-130-evidence.json`.
+
+## FW131–140 blank/live Forge executable verification
+
+`cargo run --locked --release --example fw131_140_live_forge_blank_verification`
+reads the direct verification evidence for combined commit
+`85350a055f6bb21b67cb763c560c58f6fd3ee273`. The exact detached build command
+was `cargo build --locked --release -p rizzdaw-cli` (exit0); the resulting
+`rizzdaw-cli 0.9.2` binary has SHA-256
+`7d9492d4bcec07f6f7981ecb407ac2d9c1cc344cc797a61f4a023f82468f4855`. This lane
+only consumed the executable; it did not edit production implementation.
+
+FW131–132: `rizzdaw-cli blank Blank.rizz` created a valid genuinely empty
+project with zero tracks, clips, devices, media and notes. Inspect reopened the
+same state without warnings. A one-bar render produced 96000 frames of exact
+digital silence (`35ffb9885af89eb8aea65213ce9f14a42256dd7317e398c83907cff424169032`).
+
+FW133–134: `song-sketch/fw133-live-forge-blank-patch-recipe.json` preserves the
+19-action FW111 song but starts Bass/Chords/Lead with
+`patch:{version:1,set:{},route:[]}` and exactly one embedded FW117 Verb return.
+Plan/apply/validate/inspect/render all exited0. The reopened song has 81 notes,
+three direct live Forge clips, three silent 768000-frame backing WAVs, one Verb
+return and no warnings. Rendering nine bars produced exactly the owner-referenced
+864000 frames and peak0.08157751709222794; file SHA-256 is
+`97c63da2e957e389591f9624166cee6bc488c7fab62d9d11e0b1fb639323c57d`.
+
+FW135–136: repeated inspect output is byte-identical. Track, device, clip and
+media IDs plus patches remain stable across velocity edits and reopening. An
+independent replay from the same blank allocates fresh IDs but preserves exact
+patch/MIDI state and renders bit-identical audio.
+
+FW137–138: the real FW123 mute/unmute recipes work unchanged on the blank-derived
+song. Muting Lead measurably changes the render; unmuting restores project bytes
+and rendered audio bit-exactly. `fw137-lead-velocity-half-recipe.json` and
+`fw137-lead-velocity-hot-recipe.json` preserve Lead timing/keys/durations while
+changing velocities to ranges38–53 and91–127. Overall peaks order as
+half0.07225782424211502 < original0.08157751709222794 < hot0.08747539669275284,
+with distinct render hashes.
+
+FW139–140: rendering the same saved project in a fresh CLI invocation and
+rendering an independently replayed recipe both reproduce the original WAV
+bit-exactly (`cmp` exit0). The first18 seconds of the prior corrected FW111
+fallback render are also bit-exact sample data (`1d22422c48bd9d1b9ad8e4512cfc35bc03806452a68731faf098f332554704b6`),
+although the prior file is longer and therefore has a different whole-file hash.
+Exact commands, exits, hashes, numeric ranges and limitations are in
+`song-sketch/fw131-140-evidence.json`.

@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Lead",
+      "clip": "Lead",
+      "notes": [
+        {
+          "start": 960,
+          "duration": 307,
+          "key": 69,
+          "velocity": 46
+        },
+        {
+          "start": 1440,
+          "duration": 307,
+          "key": 72,
+          "velocity": 38
+        },
+        {
+          "start": 2400,
+          "duration": 307,
+          "key": 76,
+          "velocity": 52
+        },
+        {
+          "start": 2880,
+          "duration": 576,
+          "key": 74,
+          "velocity": 42
+        },
+        {
+          "start": 4800,
+          "duration": 307,
+          "key": 67,
+          "velocity": 45
+        },
+        {
+          "start": 5280,
+          "duration": 307,
+          "key": 71,
+          "velocity": 38
+        },
+        {
+          "start": 6240,
+          "duration": 307,
+          "key": 74,
+          "velocity": 52
+        },
+        {
+          "start": 6720,
+          "duration": 576,
+          "key": 72,
+          "velocity": 42
+        },
+        {
+          "start": 8640,
+          "duration": 307,
+          "key": 69,
+          "velocity": 46
+        },
+        {
+          "start": 9120,
+          "duration": 307,
+          "key": 72,
+          "velocity": 39
+        },
+        {
+          "start": 10080,
+          "duration": 307,
+          "key": 77,
+          "velocity": 52
+        },
+        {
+          "start": 10560,
+          "duration": 576,
+          "key": 76,
+          "velocity": 42
+        },
+        {
+          "start": 12480,
+          "duration": 307,
+          "key": 67,
+          "velocity": 47
+        },
+        {
+          "start": 12960,
+          "duration": 307,
+          "key": 71,
+          "velocity": 40
+        },
+        {
+          "start": 13920,
+          "duration": 307,
+          "key": 74,
+          "velocity": 53
+        },
+        {
+          "start": 14400,
+          "duration": 720,
+          "key": 72,
+          "velocity": 43
+        },
+        {
+          "start": 24000,
+          "duration": 307,
+          "key": 71,
+          "velocity": 48
+        },
+        {
+          "start": 24480,
+          "duration": 307,
+          "key": 74,
+          "velocity": 42
+        },
+        {
+          "start": 25440,
+          "duration": 307,
+          "key": 79,
+          "velocity": 51
+        },
+        {
+          "start": 25920,
+          "duration": 576,
+          "key": 78,
+          "velocity": 45
+        }
+      ]
+    }
+  ]
+}

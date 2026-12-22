@@ -1,0 +1,469 @@
+{
+  "schema": 1,
+  "evidence": "fw131-140-blank-live-forge-verification",
+  "baseCommit": "97b3e4abc2f5df99781be210f8b09a4807e48ac1",
+  "combinedImplementation": {
+    "commit": "85350a055f6bb21b67cb763c560c58f6fd3ee273",
+    "tree": "a806604bbe43d1134570bf27a6207ae93dd1156f",
+    "branch": "origin/task/astra093-combined",
+    "detachedWorktree": "/tmp/rizzdaw-combined-85350a05",
+    "buildCommand": "cargo build --locked --release -p rizzdaw-cli",
+    "buildExit": 0,
+    "binary": "/tmp/rizzdaw-combined-85350a05/target/release/rizzdaw-cli",
+    "binarySha256": "7d9492d4bcec07f6f7981ecb407ac2d9c1cc344cc797a61f4a023f82468f4855",
+    "version": "rizzdaw-cli 0.9.2",
+    "actionsExit": 0,
+    "actionsCatalogSha256": "5a3ab0f6afacaed0e9294f7a1ec8229dc8a796c0b13a795d18b8224cd331659a",
+    "actionsDiscovered": 27,
+    "liveForgeActionPresent": true,
+    "blankIsCliCommandNotRecipeAction": true
+  },
+  "recipes": {
+    "fw133-live-forge-blank-patch-recipe.json": {
+      "path": "song-sketch/fw133-live-forge-blank-patch-recipe.json",
+      "sha256": "dd2cc26138da184359435ed450d1d8f486993d656adda8ab8215257472505148"
+    },
+    "fw137-lead-velocity-half-recipe.json": {
+      "path": "song-sketch/fw137-lead-velocity-half-recipe.json",
+      "sha256": "0e5aa93749b1167e35d211cf285190bf94de20a874c1e0e1ac8cbb0469d6bc0d"
+    },
+    "fw137-lead-velocity-hot-recipe.json": {
+      "path": "song-sketch/fw137-lead-velocity-hot-recipe.json",
+      "sha256": "1d9b48d01e34da5e7cb57c1e1e7539a62235de309216294bfc512ac694c64ac9"
+    },
+    "fw123-mute-lead-recipe.json": {
+      "path": "song-sketch/fw123-mute-lead-recipe.json",
+      "sha256": "36b15a730072749aeacc27f6dc439e225de08f83cf117b708f151cad148c030f"
+    },
+    "fw123-unmute-lead-recipe.json": {
+      "path": "song-sketch/fw123-unmute-lead-recipe.json",
+      "sha256": "2a888824dcc2def712b17a4c4bd74beb970b9e237ac2bd656876abfb88f80c91"
+    }
+  },
+  "blankVerification": {
+    "commandsExit": {
+      "blank": 0,
+      "inspect": 0,
+      "validate": 0,
+      "renderOneBar": 0
+    },
+    "projectSha256": "2f49c896573f2e563c93d4eebb5a7c339eb443d149068327e7584ef2942ab897",
+    "projectBytes": 321,
+    "revision": "6620aa83788c2880d28831ae6bd7dd9f01e021b9501ab7a9ce2d60aafa614538",
+    "trackCount": 0,
+    "clipCount": 0,
+    "deviceCount": 0,
+    "mediaCount": 0,
+    "noteCount": 0,
+    "tracks": [],
+    "media": [],
+    "warnings": [],
+    "render": {
+      "sha256": "35ffb9885af89eb8aea65213ce9f14a42256dd7317e398c83907cff424169032",
+      "frames": 96000,
+      "seconds": 2.0,
+      "overall": {
+        "rms": 0.0,
+        "peak": 0.0
+      },
+      "bars5to7": {
+        "rms": 0.0,
+        "peak": 0.0
+      },
+      "bar8": {
+        "rms": 0.0,
+        "peak": 0.0
+      },
+      "bar9": {
+        "rms": 0.0,
+        "peak": 0.0
+      },
+      "final500msPeak": 0.0,
+      "nonzeroSamples": 0,
+      "nonfiniteSamples": 0
+    },
+    "conclusion": "blank creates a valid empty project: zero tracks/clips/devices/media/notes; one-bar render is exact digital silence"
+  },
+  "liveForgeExecution": {
+    "recipeActions": 19,
+    "firstThreePatches": [
+      {
+        "op": "live_forge",
+        "name": "Bass",
+        "patch": {
+          "version": 1,
+          "set": {},
+          "route": []
+        }
+      },
+      {
+        "op": "live_forge",
+        "name": "Chords",
+        "patch": {
+          "version": 1,
+          "set": {},
+          "route": []
+        }
+      },
+      {
+        "op": "live_forge",
+        "name": "Lead",
+        "patch": {
+          "version": 1,
+          "set": {},
+          "route": []
+        }
+      }
+    ],
+    "noSecondVerbAdded": true,
+    "commandsExit": {
+      "plan": 0,
+      "apply": 0,
+      "validate": 0,
+      "inspect": 0,
+      "render9Bars": 0
+    },
+    "projectSha256": "67070a03f3120aa0412caee46ed6591a901ead0162cfada69eb8b730fb2b9860",
+    "revision": "c8acd90fc7308051b7b3a97b13223f741f9d3295c39c3dbbb2e36ad0ac568bae",
+    "trackCount": 4,
+    "clipCount": 3,
+    "deviceCount": 1,
+    "mediaCount": 3,
+    "noteCount": 81,
+    "warnings": [],
+    "ids": {
+      "Bass": {
+        "trackId": "6bbbf1bf-da7e-403d-baa8-c5c187663dd2",
+        "deviceId": "f687d413-583a-458d-afce-a9ac4417de82",
+        "clipId": "944a4ce5-51a4-48ab-8179-e572785fc7bb",
+        "mediaId": "a3526144-51bd-4efe-adcc-4b4cea948878"
+      },
+      "Chords": {
+        "trackId": "92aef5c0-657b-4460-99c8-0cc5a759e450",
+        "deviceId": "35bb293f-6e70-4d45-af52-ed8cded72f3f",
+        "clipId": "7401b12e-45a3-42e0-b92a-4720bec0ea84",
+        "mediaId": "de2e9f9e-c6d0-4984-8d12-6042ebb2522c"
+      },
+      "Lead": {
+        "trackId": "004a6cdf-c640-4e0f-9577-0380a6a42c4b",
+        "deviceId": "e35d74a9-2287-4399-89e8-9922273e2cf1",
+        "clipId": "b0bce194-bd6e-4b21-9bb5-71080be4739a",
+        "mediaId": "e996438c-f35c-4db6-8e1b-0c920e88bf4f"
+      },
+      "Verb": {
+        "trackId": "b2aa8641-334f-40ec-84b5-ce75b5577c5d",
+        "deviceId": null,
+        "clipId": null,
+        "mediaId": null
+      }
+    },
+    "patchSetCounts": {
+      "Bass": 30,
+      "Chords": 40,
+      "Lead": 26
+    },
+    "patchRouteCounts": {
+      "Bass": 3,
+      "Chords": 4,
+      "Lead": 4
+    },
+    "patchPresetLabels": {
+      "Bass": null,
+      "Chords": null,
+      "Lead": null
+    },
+    "backingMedia": [
+      {
+        "file": "midi-a3526144-51bd-4efe-adcc-4b4cea948878.wav",
+        "sha256": "54731457b7ed469bab4225b613558be18c65812252c1fc1d4caa5e563261eedf",
+        "frames": 768000,
+        "nonzeroSamples": 0,
+        "peak": 0.0
+      },
+      {
+        "file": "midi-de2e9f9e-c6d0-4984-8d12-6042ebb2522c.wav",
+        "sha256": "54731457b7ed469bab4225b613558be18c65812252c1fc1d4caa5e563261eedf",
+        "frames": 768000,
+        "nonzeroSamples": 0,
+        "peak": 0.0
+      },
+      {
+        "file": "midi-e996438c-f35c-4db6-8e1b-0c920e88bf4f.wav",
+        "sha256": "54731457b7ed469bab4225b613558be18c65812252c1fc1d4caa5e563261eedf",
+        "frames": 768000,
+        "nonzeroSamples": 0,
+        "peak": 0.0
+      }
+    ],
+    "render": {
+      "sha256": "97c63da2e957e389591f9624166cee6bc488c7fab62d9d11e0b1fb639323c57d",
+      "frames": 864000,
+      "seconds": 18.0,
+      "overall": {
+        "rms": 0.01923432256425031,
+        "peak": 0.08157751709222794
+      },
+      "bars5to7": {
+        "rms": 0.015699866578488205,
+        "peak": 0.0628051683306694
+      },
+      "bar8": {
+        "rms": 0.004648664039173401,
+        "peak": 0.022854022681713104
+      },
+      "bar9": {
+        "rms": 0.0008646764092040874,
+        "peak": 0.005205819848924875
+      },
+      "final500msPeak": 9.452872291149106e-06,
+      "nonzeroSamples": 1728000,
+      "nonfiniteSamples": 0
+    },
+    "ownerReferenceMatch": {
+      "notes": 81,
+      "frames": 864000,
+      "peak": 0.08157751709222794,
+      "exact": true
+    }
+  },
+  "identityAndReopen": {
+    "inspectRepeatExit": 0,
+    "inspectRepeatCmpExit": 0,
+    "validateRepeatExit": 0,
+    "renderRepeatExit": 0,
+    "renderRepeatCmpExit": 0,
+    "idsStableAcrossVelocityEdits": true,
+    "mediaStableAcrossVelocityEdits": true,
+    "patchesStableAcrossVelocityEdits": true,
+    "halfLead": {
+      "count": 20,
+      "velocityRange": [
+        38,
+        53
+      ],
+      "keyRange": [
+        67,
+        79
+      ],
+      "durationRangeTicks": [
+        307,
+        720
+      ]
+    },
+    "hotLead": {
+      "count": 20,
+      "velocityRange": [
+        91,
+        127
+      ],
+      "keyRange": [
+        67,
+        79
+      ],
+      "durationRangeTicks": [
+        307,
+        720
+      ]
+    },
+    "revisions": {
+      "song": "c8acd90fc7308051b7b3a97b13223f741f9d3295c39c3dbbb2e36ad0ac568bae",
+      "half": "b854b4b4a893414c5868228802e899764d31ec5fff8c364b252ac929416321d8",
+      "hot": "b226cf49cdb26aac5fa528708a0621ef56ef7ebe0b4f2a7f53ba47f996b8de62"
+    },
+    "replayFromSameBlank": {
+      "projectSha256": "904baa5a4fcff79c62a634752405f361e961c4635ec1ce13673f5e10af7de51c",
+      "revision": "d90ed722126f57d3fadccf20cd6dc0a1a307eabc56d06fdceb206fbf27d0168a",
+      "idsDiffer": true,
+      "deviceIdsDiffer": true,
+      "patchesEqual": true,
+      "midiEqual": true,
+      "renderSha256": "97c63da2e957e389591f9624166cee6bc488c7fab62d9d11e0b1fb639323c57d",
+      "renderCmpExit": 0
+    }
+  },
+  "muteRecoveryFromBlank": {
+    "recipeNote": "uses real FW121 fw123 mute/unmute recipes unchanged against the blank-derived FW133 song",
+    "commandsExit": {
+      "muteApply": 0,
+      "muteValidate": 0,
+      "muteRender": 0,
+      "unmuteApply": 0,
+      "unmuteValidate": 0,
+      "unmuteRender": 0
+    },
+    "mutedProjectSha256": "85f28307e15d190d402ff5b7773be9b760cf3c74fdde4a1a8391852722690879",
+    "mutedRender": {
+      "sha256": "90079a3d0c72992e5e242d779bacbd4186f361aa20b13f9e021b48afbd457766",
+      "frames": 864000,
+      "seconds": 18.0,
+      "overall": {
+        "rms": 0.018825515370404222,
+        "peak": 0.07025416195392609
+      },
+      "bars5to7": {
+        "rms": 0.01538586375414752,
+        "peak": 0.06280511617660522
+      },
+      "bar8": {
+        "rms": 0.004637585647632466,
+        "peak": 0.022849075496196747
+      },
+      "bar9": {
+        "rms": 0.0008646764110490456,
+        "peak": 0.005205815192312002
+      },
+      "final500msPeak": 9.452877748117317e-06,
+      "nonzeroSamples": 1728000,
+      "nonfiniteSamples": 0,
+      "vsSong": {
+        "sampleDifferences": 1527429,
+        "maxAbsDiff": 0.03273613075725734
+      }
+    },
+    "unmutedProjectSha256": "67070a03f3120aa0412caee46ed6591a901ead0162cfada69eb8b730fb2b9860",
+    "unmutedRenderSha256": "97c63da2e957e389591f9624166cee6bc488c7fab62d9d11e0b1fb639323c57d",
+    "projectCmpExit": 0,
+    "renderCmpExit": 0,
+    "mutedVsSongMaxAbsDiff": 0.03273613075725734,
+    "conclusion": "muting Lead measurably removes its direct contribution; unmuting restores both project bytes and rendered audio bit-exactly"
+  },
+  "velocityVariationFromBlank": {
+    "commandsExit": {
+      "halfApply": 0,
+      "halfValidate": 0,
+      "halfInspect": 0,
+      "halfRender": 0,
+      "hotApply": 0,
+      "hotValidate": 0,
+      "hotInspect": 0,
+      "hotRender": 0
+    },
+    "half": {
+      "projectSha256": "8950b6b116730aa61ba145944343370008a9946537ab910c6a3478438ca2e350",
+      "render": {
+        "sha256": "43efcbd433c25d2fc2d553dfa213c6aa1215b2986290a3a5764a1116d378bee5",
+        "frames": 864000,
+        "seconds": 18.0,
+        "overall": {
+          "rms": 0.018915136605984702,
+          "peak": 0.07225782424211502
+        },
+        "bars5to7": {
+          "rms": 0.015456170202613211,
+          "peak": 0.06280506402254105
+        },
+        "bar8": {
+          "rms": 0.004640168217169818,
+          "peak": 0.02285059355199337
+        },
+        "bar9": {
+          "rms": 0.0008646764098937122,
+          "peak": 0.005205817520618439
+        },
+        "final500msPeak": 9.452875019633211e-06,
+        "nonzeroSamples": 1728000,
+        "nonfiniteSamples": 0,
+        "vsSong": {
+          "sampleDifferences": 1507959,
+          "maxAbsDiff": 0.01781569793820381
+        }
+      },
+      "lead": {
+        "count": 20,
+        "velocityRange": [
+          38,
+          53
+        ],
+        "keyRange": [
+          67,
+          79
+        ],
+        "durationRangeTicks": [
+          307,
+          720
+        ]
+      }
+    },
+    "hot": {
+      "projectSha256": "58a30b8463102d0ae8ddcf1c1b655702631b2ed97d763fc4426c754e2e72aec0",
+      "render": {
+        "sha256": "aac0e3516763d5219453033826cab57562a435db77e4326eb323c8996870af5d",
+        "frames": 864000,
+        "seconds": 18.0,
+        "overall": {
+          "rms": 0.019449927531356815,
+          "peak": 0.08747539669275284
+        },
+        "bars5to7": {
+          "rms": 0.015861966241450528,
+          "peak": 0.06827749311923981
+        },
+        "bar8": {
+          "rms": 0.004654196830817466,
+          "peak": 0.022855952382087708
+        },
+        "bar9": {
+          "rms": 0.0008646764084314572,
+          "peak": 0.00520582078024745
+        },
+        "final500msPeak": 9.452872291149106e-06,
+        "nonzeroSamples": 1728000,
+        "nonfiniteSamples": 0,
+        "vsSong": {
+          "sampleDifferences": 1473228,
+          "maxAbsDiff": 0.008222640492022038
+        }
+      },
+      "lead": {
+        "count": 20,
+        "velocityRange": [
+          91,
+          127
+        ],
+        "keyRange": [
+          67,
+          79
+        ],
+        "durationRangeTicks": [
+          307,
+          720
+        ]
+      }
+    },
+    "comparison": {
+      "originalPeak": 0.08157751709222794,
+      "halfPeak": 0.07225782424211502,
+      "hotPeak": 0.08747539669275284,
+      "originalRms": 0.01923432256425031,
+      "halfRms": 0.018915136605984702,
+      "hotRms": 0.019449927531356815,
+      "halfMaxAbsDiff": 0.01781569793820381,
+      "hotMaxAbsDiff": 0.008222640492022038
+    },
+    "conclusion": "same timing/key/duration Lead notes with lower and higher velocity produce distinct bounded renders; peak order is half0.07225782424211502 < original0.08157751709222794 < hot0.08747539669275284"
+  },
+  "savedRestoredAudioComparison": {
+    "sameSavedProjectReopen": {
+      "renderSha256": "97c63da2e957e389591f9624166cee6bc488c7fab62d9d11e0b1fb639323c57d",
+      "cmpExit": 0
+    },
+    "independentReplay": {
+      "renderSha256": "97c63da2e957e389591f9624166cee6bc488c7fab62d9d11e0b1fb639323c57d",
+      "cmpExit": 0
+    },
+    "priorFallbackOriginal": {
+      "priorRender12Sha256": "2e3dd1435c2e042e3bfe0f68134edbdaab6682d9504a831fd134d57e70f8265d",
+      "priorFirst18SecondsDataEqualsNew": true,
+      "first18SecondsDataSha256": "1d22422c48bd9d1b9ad8e4512cfc35bc03806452a68731faf098f332554704b6",
+      "newFileSha256": "97c63da2e957e389591f9624166cee6bc488c7fab62d9d11e0b1fb639323c57d"
+    },
+    "conclusion": "the saved/reopened project and an independently replayed blank recipe render bit-identically; the first 18 seconds of the prior corrected fallback render are bit-exact sample data despite different total file length"
+  },
+  "limitations": [
+    "offline numeric evidence only; no acoustic/listening quality claim",
+    "blank project bytes contain timestamped metadata and are not expected to be reproducible byte-for-byte across invocations",
+    "temporary WAVs/projects remain uncommitted local artifacts",
+    "no renderer, engine, CLI, Studio/Rune, DSP, host, package or production mutation",
+    "the comparison to the prior FW111 fallback uses a 12-bar file prefix because the new direct evidence uses the owner-referenced 9-bar/864000-frame render"
+  ]
+}

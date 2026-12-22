@@ -7374,3 +7374,74 @@ fn fw123_130_mute_solo_timing_and_fx_recoveries_are_exact() {
             .any(|row| row.as_str().unwrap().contains("Muted track"))
     );
 }
+
+#[test]
+fn fw131_blank_and_fw133_live_forge_verification_are_exact() {
+    let recipe: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw133-live-forge-blank-patch-recipe.json"
+    ))
+    .unwrap();
+    let actions = recipe["actions"].as_array().unwrap();
+    assert_eq!(actions.len(), 19);
+    for (index, name) in ["Bass", "Chords", "Lead"].iter().enumerate() {
+        assert_eq!(
+            actions[index],
+            serde_json::json!({"op":"live_forge","name":name,"patch":{"version":1,"set":{},"route":[]}})
+        );
+    }
+    assert_eq!(
+        actions
+            .iter()
+            .filter(|action| action["op"] == "add_return")
+            .count(),
+        1
+    );
+    let evidence: serde_json::Value =
+        serde_json::from_str(include_str!("../song-sketch/fw131-140-evidence.json")).unwrap();
+    assert_eq!(
+        evidence["combinedImplementation"]["commit"],
+        "85350a055f6bb21b67cb763c560c58f6fd3ee273"
+    );
+    assert_eq!(evidence["blankVerification"]["trackCount"], 0);
+    assert_eq!(evidence["blankVerification"]["mediaCount"], 0);
+    assert_eq!(
+        evidence["blankVerification"]["render"]["overall"]["peak"],
+        0.0
+    );
+    assert_eq!(evidence["liveForgeExecution"]["noteCount"], 81);
+    assert_eq!(evidence["liveForgeExecution"]["render"]["frames"], 864000);
+    assert_eq!(
+        evidence["liveForgeExecution"]["render"]["overall"]["peak"],
+        0.08157751709222794
+    );
+}
+
+#[test]
+fn fw135_140_identity_velocity_and_restore_evidence_are_exact() {
+    let evidence: serde_json::Value =
+        serde_json::from_str(include_str!("../song-sketch/fw131-140-evidence.json")).unwrap();
+    assert_eq!(evidence["identityAndReopen"]["inspectRepeatCmpExit"], 0);
+    assert_eq!(evidence["identityAndReopen"]["renderRepeatCmpExit"], 0);
+    assert_eq!(
+        evidence["identityAndReopen"]["replayFromSameBlank"]["patchesEqual"],
+        true
+    );
+    assert_eq!(
+        evidence["identityAndReopen"]["replayFromSameBlank"]["midiEqual"],
+        true
+    );
+    assert_eq!(evidence["muteRecoveryFromBlank"]["projectCmpExit"], 0);
+    assert_eq!(evidence["muteRecoveryFromBlank"]["renderCmpExit"], 0);
+    assert_eq!(
+        evidence["velocityVariationFromBlank"]["comparison"]["halfPeak"],
+        0.07225782424211502
+    );
+    assert_eq!(
+        evidence["velocityVariationFromBlank"]["comparison"]["hotPeak"],
+        0.08747539669275284
+    );
+    assert_eq!(
+        evidence["savedRestoredAudioComparison"]["priorFallbackOriginal"]["priorFirst18SecondsDataEqualsNew"],
+        true
+    );
+}
