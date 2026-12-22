@@ -49,6 +49,11 @@ pub struct CreateTrackUi {
     /// unavailable stays focusable for discoverability).
     pub cursor: usize,
     pub gesture_seq: u64,
+    /// Invocation generation — incremented on every Open. Choices carry
+    /// the generation they were rendered with; a queued choice from a
+    /// dismissed invocation can never land in a reopened session even
+    /// though the model key is reused.
+    pub invocation: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,9 +62,9 @@ pub enum CreateTrackAction {
     Close { strip: String },
     CursorKey { strip: String, dir: i32, revision: u64 },
     /// Confirm the kind under the cursor.
-    Confirm { strip: String, revision: u64 },
+    Confirm { strip: String, revision: u64, invocation: u64 },
     /// Pointer selection of an exact kind.
-    Choose { strip: String, kind: String, revision: u64 },
+    Choose { strip: String, kind: String, revision: u64, invocation: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -91,6 +96,7 @@ pub fn reduce<S: CreateTrackHost>(s: &mut S, action: CreateTrackAction) -> Vec<C
             let ui = s.create_track_ui_mut();
             ui.open = true;
             ui.cursor = first_available;
+            ui.invocation += 1;
             vec![]
         }
         CreateTrackAction::Close { strip } => {
@@ -110,13 +116,16 @@ pub fn reduce<S: CreateTrackHost>(s: &mut S, action: CreateTrackAction) -> Vec<C
             ui.cursor = (ui.cursor as i32 + dir).rem_euclid(n) as usize;
             vec![]
         }
-        CreateTrackAction::Confirm { strip, revision } => {
+        CreateTrackAction::Confirm { strip, revision, invocation } => {
             let Some(model) = s.create_track_model(&strip) else { return vec![] };
             if model.revision != revision {
                 return vec![];
             }
             if !s.create_track_ui().open {
                 return vec![]; // late choice after close — ignored
+            }
+            if s.create_track_ui().invocation != invocation {
+                return vec![]; // UIW55: queued choice from a dismissed invocation
             }
             let cursor = s.create_track_ui().cursor;
             let Some(kind) = model.kinds.get(cursor) else { return vec![] };
@@ -130,13 +139,16 @@ pub fn reduce<S: CreateTrackHost>(s: &mut S, action: CreateTrackAction) -> Vec<C
             ui.open = false; // choosing closes — focus return is the view's job
             vec![CreateTrackIntent::CreateRequested { strip, kind: key, gesture_id: id }]
         }
-        CreateTrackAction::Choose { strip, kind, revision } => {
+        CreateTrackAction::Choose { strip, kind, revision, invocation } => {
             let Some(model) = s.create_track_model(&strip) else { return vec![] };
             if model.revision != revision {
                 return vec![];
             }
             if !s.create_track_ui().open {
                 return vec![]; // late choice after close — ignored
+            }
+            if s.create_track_ui().invocation != invocation {
+                return vec![]; // UIW55: queued choice from a dismissed invocation
             }
             let Some(k) = model.kinds.iter().find(|k| k.kind == kind) else { return vec![] };
             if k.unavailable_reason.is_some() {
@@ -164,6 +176,7 @@ pub fn dispatch_create_track<S: CreateTrackHost>(s: &mut S, action: CreateTrackA
 pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &CreateTrackModel, invoker_key: &str) -> El {
     let key = format!("wui-ct-{}", model.key);
     let ui = _s.create_track_ui();
+    let inv = ui.invocation; // generation this render belongs to (UIW55)
     let ckey = model.key.clone();
     let ckey2 = model.key.clone();
 
@@ -236,7 +249,7 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
                         true
                     }
                     Key::Enter => {
-                        dispatch_create_track(s, CreateTrackAction::Confirm { strip: ckey3.clone(), revision: live });
+                        dispatch_create_track(s, CreateTrackAction::Confirm { strip: ckey3.clone(), revision: live, invocation: inv });
                         tx.focus(&invoker2, true);
                         true
                     }
@@ -313,6 +326,7 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
                         dispatch_create_track(s, CreateTrackAction::Choose {
                             strip: ckey_row.clone(),
                             kind: kind_key.clone(),
+                            invocation: inv,
                             revision: live,
                         });
                         tx.focus(&invoker3, true);
