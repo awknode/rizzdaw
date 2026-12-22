@@ -27,6 +27,7 @@ struct State {
     master: OnceLock<(rizz_engine::MasterLevels, StereoLevels)>,
     stems: OnceLock<Vec<StemLevels>>,
     silent_stems: OnceLock<Vec<String>>,
+    delivery_hashes: OnceLock<Vec<(Option<rizz_core::TrackId>, blake3::Hash)>>,
     stage: AtomicU8,
     percent: AtomicU8,
 }
@@ -46,6 +47,7 @@ impl Default for ExportProgress {
             master: OnceLock::new(),
             stems: OnceLock::new(),
             silent_stems: OnceLock::new(),
+            delivery_hashes: OnceLock::new(),
             stage: AtomicU8::new(PREPARING),
             percent: AtomicU8::new(0),
         }))
@@ -53,6 +55,19 @@ impl Default for ExportProgress {
 }
 
 impl ExportProgress {
+    /// Complete encoded WAV bytes (including header) in Float32 delivery
+    /// order. The final, trackless entry is the master. Never read from disk.
+    pub fn completed_delivery_hashes(
+        &self,
+    ) -> Option<&[(Option<rizz_core::TrackId>, blake3::Hash)]> {
+        self.0.finished.get()?;
+        self.0.delivery_hashes.get().map(Vec::as_slice)
+    }
+
+    pub(super) fn delivery_hashes(&self, hashes: Vec<(Option<rizz_core::TrackId>, blake3::Hash)>) {
+        let _ = self.0.delivery_hashes.set(hashes);
+    }
+
     /// Names of delivered stems whose entire post-fader signal was zero
     /// before encoding/dither. No report for unfinished jobs or master-only mixes.
     pub fn completed_silent_stems(&self) -> Option<&[String]> {

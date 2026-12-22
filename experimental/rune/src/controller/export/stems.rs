@@ -15,6 +15,35 @@ use std::thread::{self, JoinHandle};
 const MAX_TRACKS: usize = 64;
 const MAX_PASS_FRAMES: usize = 512_000_000;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Product {
+    Stems,
+    Delivery,
+    TrackedDelivery,
+}
+
+/// Source identity and exact relative filename from the project, independently
+/// of any files a worker reports or a directory happens to contain.
+pub fn delivery_sources(doc: &rizz_core::Document) -> Result<Vec<(rizz_core::TrackId, String)>> {
+    ensure!(
+        doc.tracks().len() <= MAX_TRACKS,
+        "Bounce stems supports up to {MAX_TRACKS} tracks including buses"
+    );
+    let mut sources = Vec::new();
+    for (index, track) in doc.tracks().iter().enumerate() {
+        if !track.clips().is_empty()
+            && Patch::read(track).map_err(anyhow::Error::msg)?.role == Role::Track
+        {
+            sources.push((track.id(), file_name(index + 1, track.name())));
+        }
+    }
+    ensure!(
+        !sources.is_empty(),
+        "Add clips to a source track before bouncing stems"
+    );
+    Ok(sources)
+}
+
 impl DocumentController {
     /// Bounce aligned stereo source WAVs into a fresh subfolder of `parent`.
     /// Post-inserts, duck, pan and fader (including mute/solo routing), before
@@ -35,7 +64,7 @@ impl DocumentController {
         depth: WavDepth,
         progress: ExportProgress,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
-        self.export_set(parent, range, depth, false, progress)
+        self.export_set(parent, range, depth, Product::Stems, progress)
     }
 
     /// Publish the stereo master and aligned sources together, from one
@@ -46,7 +75,13 @@ impl DocumentController {
         range: WavRange,
         depth: WavDepth,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
-        self.export_delivery_tracked_to(parent, range, depth, ExportProgress::default())
+        self.export_set(
+            parent,
+            range,
+            depth,
+            Product::Delivery,
+            ExportProgress::default(),
+        )
     }
 
     pub fn export_delivery_tracked_to(
@@ -56,7 +91,7 @@ impl DocumentController {
         depth: WavDepth,
         progress: ExportProgress,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
-        self.export_set(parent, range, depth, true, progress)
+        self.export_set(parent, range, depth, Product::TrackedDelivery, progress)
     }
 
     fn export_set(
@@ -64,7 +99,7 @@ impl DocumentController {
         parent: &Path,
         range: WavRange,
         depth: WavDepth,
-        master: bool,
+        product: Product,
         progress: ExportProgress,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
         #[cfg(feature = "manifold-experimental")]
@@ -73,25 +108,13 @@ impl DocumentController {
             !self.plugins_active() && self.offline_inserts() == 0,
             "Bounce stems requires native devices only · remove external slots first"
         );
-        ensure!(
-            self.project().tracks().len() <= MAX_TRACKS,
-            "Bounce stems supports up to {MAX_TRACKS} tracks including buses"
-        );
         let snapshot = self.wav_snapshot();
         let frames = snapshot.frames(range, depth)?;
-        let mut tracks = Vec::new();
-        for (index, track) in snapshot.doc.tracks().iter().enumerate() {
-            if !track.clips().is_empty()
-                && Patch::read(track).map_err(anyhow::Error::msg)?.role == Role::Track
-            {
-                tracks.push((Some(track.id()), file_name(index + 1, track.name())));
-            }
-        }
-        ensure!(
-            !tracks.is_empty(),
-            "Add clips to a source track before bouncing stems"
-        );
-        if master {
+        let mut tracks: Vec<_> = delivery_sources(&snapshot.doc)?
+            .into_iter()
+            .map(|(id, name)| (Some(id), name))
+            .collect();
+        if product != Product::Stems {
             tracks.push((None, "Master.wav".into()));
         }
         ensure!(
@@ -104,7 +127,7 @@ impl DocumentController {
             .spawn(move || {
                 progress.check()?;
                 let result = publish_set(&parent, &progress, |stage| {
-                    snapshot.write_set(stage, frames, depth, tracks, &progress)
+                    snapshot.write_set(stage, frames, depth, tracks, &progress, product)
                 })?;
                 progress.complete();
                 Ok(result)
@@ -113,10 +136,30 @@ impl DocumentController {
     }
 }
 
+// Below BufWriter: hash only accepted bytes, in batches, including PDC padding.
+struct EncodedFile {
+    file: File,
+    hash: Option<Box<blake3::Hasher>>,
+}
+
+impl Write for EncodedFile {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let n = self.file.write(bytes)?;
+        if let Some(hash) = &mut self.hash {
+            hash.update(&bytes[..n]);
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
 struct Sink {
     source: Option<(rizz_core::TrackId, String)>,
     meter: Meter,
-    out: BufWriter<File>,
+    out: BufWriter<EncodedFile>,
     dither: Dither,
     tap: Option<usize>,
     delay: usize,
@@ -130,16 +173,20 @@ impl Snapshot {
         depth: WavDepth,
         tracks: Vec<(Option<rizz_core::TrackId>, String)>,
         progress: &ExportProgress,
+        product: Product,
     ) -> Result<()> {
         let plan = self.plan(None)?;
         let mut renderer = OfflineRenderer::new(plan.clone(), BLOCK)?;
         let mut buffers = Vec::with_capacity(tracks.len());
         let mut sinks = Vec::with_capacity(tracks.len());
+        let verify = depth == WavDepth::Float32 && product == Product::TrackedDelivery;
         for (id, name) in tracks {
             progress.check()?;
-            let mut out = BufWriter::new(
-                File::create_new(stage.join(&name)).with_context(|| format!("creating {name}"))?,
-            );
+            let mut out = BufWriter::new(EncodedFile {
+                file: File::create_new(stage.join(&name))
+                    .with_context(|| format!("creating {name}"))?,
+                hash: verify.then(|| Box::new(blake3::Hasher::new())),
+            });
             depth.header(&mut out, self.rate, frames.len() as u32)?;
             let mut dither = Dither(0x5DEE_CE66_2B58_1D01);
             let (tap, delay) = if let Some(id) = id {
@@ -213,10 +260,15 @@ impl Snapshot {
         self.check_devices(&plan)?;
         progress.flush()?;
         let mut stems = Vec::with_capacity(buffers.len());
+        let mut hashes = Vec::new();
         for mut sink in sinks {
             progress.check()?;
             sink.out.flush()?;
-            sink.out.get_ref().sync_all()?;
+            let encoded = sink.out.get_ref();
+            encoded.file.sync_all()?;
+            if let Some(hash) = &encoded.hash {
+                hashes.push((sink.source.as_ref().map(|(id, _)| *id), hash.finalize()));
+            }
             let delivered = sink.meter.finish(frames.len())?;
             if let Some((track, name)) = sink.source {
                 stems.push(StemLevels {
@@ -227,6 +279,9 @@ impl Snapshot {
             } else {
                 progress.master(levels, delivered);
             }
+        }
+        if verify {
+            progress.delivery_hashes(hashes);
         }
         progress.stems(stems);
         Ok(())
@@ -381,6 +436,7 @@ mod tests {
             .expect("PCM16 delivery worker")?;
         assert_eq!(progress.completed_silent_stems().unwrap(), &[STEM]);
         let measured = progress.completed_stems().unwrap()[0].levels;
+        assert!(progress.completed_delivery_hashes().is_none());
         assert_eq!(measured.frames, 6_000);
         assert_eq!(measured.peak, [0.; 2]);
         assert_eq!(measured.rms, [0.; 2]);
@@ -436,12 +492,14 @@ mod tests {
                     depth,
                     vec![(Some(id), STEM.into()), (None, "Master.wav".into())],
                     &progress,
+                    Product::TrackedDelivery,
                 )?;
                 assert!(stage.join(STEM).is_file() && stage.join("Master.wav").is_file());
                 assert!(observer.completed_silent_stems().is_none());
                 assert!(observer.completed_master().is_none());
                 assert!(observer.completed_stems().is_none());
                 assert!(observer.completed_master_stereo().is_none());
+                assert!(observer.completed_delivery_hashes().is_none());
                 if cancel {
                     assert!(observer.cancel());
                 } else {
@@ -458,6 +516,7 @@ mod tests {
             assert!(observer.completed_master().is_none());
             assert!(observer.completed_stems().is_none());
             assert!(observer.completed_master_stereo().is_none());
+            assert!(observer.completed_delivery_hashes().is_none());
             assert!(observer.completed_phases().is_none());
             assert_eq!(fs::read_dir(&parent)?.count(), 0);
         }
