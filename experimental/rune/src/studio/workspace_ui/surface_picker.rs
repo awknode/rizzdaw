@@ -56,6 +56,16 @@ pub struct SurfaceEntry {
     pub status: SurfaceStatus,
     /// Destinations the host genuinely supports for this surface.
     pub destinations: Vec<Destination>,
+    /// Host-supplied command aliases (UIW37): alternative names the host
+    /// genuinely answers to — "Strings", "Plucked", "Compose". Search
+    /// matches them exactly like the title; they are never invented.
+    pub aliases: Vec<String>,
+    /// Host-supplied category for grouping/annotation — display truth.
+    pub category: Option<String>,
+    /// Host hint: activating focuses an already-open window rather than
+    /// creating a new one. Display truth only — the status facts above
+    /// remain authoritative.
+    pub focuses_existing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -107,7 +117,10 @@ pub trait SurfacePickerHost {
 pub fn matches<'a>(model: &'a SurfacePickerModel, query: &str) -> Vec<&'a SurfaceEntry> {
     let q = query.trim().to_lowercase();
     model.surfaces.iter().filter(|s| {
-        q.is_empty() || s.title.to_lowercase().contains(&q)
+        q.is_empty()
+            || s.title.to_lowercase().contains(&q)
+            || s.aliases.iter().any(|a| a.to_lowercase().contains(&q))
+            || s.category.as_deref().is_some_and(|c| c.to_lowercase().contains(&q))
     }).collect()
 }
 
@@ -288,6 +301,14 @@ pub fn view<S: SurfacePickerHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, m
         let mut label = format!("{} — {status}", entry.title);
         if let SurfaceStatus::Disabled(reason) = &entry.status {
             label = format!("{label}: {reason}");
+        }
+        // Catalogue truth (UIW37): category annotation and the honest
+        // focus-existing hint — "focuses open window" vs creating new.
+        if let Some(cat) = &entry.category {
+            label = format!("{label} · {cat}");
+        }
+        if entry.focuses_existing {
+            label = format!("{label} · focuses open window");
         }
         if cursor == Some(i) {
             label = format!("› {label}");
