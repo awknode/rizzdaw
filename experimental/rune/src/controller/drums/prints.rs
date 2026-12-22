@@ -3,18 +3,19 @@
 //! UUID in a reopened project grants permission to publish a file.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use anyhow::{Context, Result, bail, ensure};
 use rizz_core::document::Blake3Hex;
-use rizz_core::{Document, MediaId, MediaRef, Track};
+use rizz_core::{Document, MediaId, MediaRef, ProjectId, Track};
 use rizz_media::{DecodedBuffer, MediaCache};
 use rizz_persist::paths::{MediaLocation, resolve_verified_media};
 
 use super::DocumentController;
+use crate::controller::generated::{Destination, regular};
 
 #[cfg(test)]
 mod tests;
@@ -129,22 +130,20 @@ pub(super) fn reference(
     // The short key only locates a candidate; publication checks all bytes.
     let key = format!("{}:{}", ctl.project().meta().id, hash.as_str());
     let digest = blake3::hash(key.as_bytes()).to_hex();
-    let mut name = format!("Rune Drums {}.wav", &digest[..32]);
-    if existing_wave(&ctl.source().with_file_name(&name), &hash, pcm.len() as u64).is_err() {
+    let owner = ctl.project().meta().id;
+    let mut dest = Destination::new(
+        ctl.source(),
+        owner,
+        &format!("Rune Drums {}.wav", &digest[..32]),
+    )?;
+    if existing_wave(dest.io_path(), &hash, pcm.len() as u64).is_err() {
         // A damaged or unrelated occupant must not strand future saves.
-        name = format!("Rune Drums {fresh}.wav");
+        dest = Destination::new(ctl.source(), owner, &format!("Rune Drums {fresh}.wav"))?;
+        existing_wave(dest.io_path(), &hash, pcm.len() as u64)?;
     }
-    let path = ctl.source().with_file_name(&name);
     Ok(Arc::new(
-        MediaRef::new(
-            fresh,
-            path.to_str().context("Invalid drum path")?,
-            hash,
-            2,
-            rate,
-            pcm.len() as u64,
-        )?
-        .with_path_relative(Some(name)),
+        MediaRef::new(fresh, dest.absolute()?, hash, 2, rate, pcm.len() as u64)?
+            .with_path_relative(Some(dest.relative())),
     ))
 }
 
@@ -177,7 +176,10 @@ pub(in crate::controller) fn check_sources(
     Ok(())
 }
 
-pub(in crate::controller) struct Pending(Vec<(Arc<MediaRef>, Arc<DecodedBuffer>)>);
+pub(in crate::controller) struct Pending {
+    owner: ProjectId,
+    pins: Vec<(Arc<MediaRef>, Arc<DecodedBuffer>)>,
+}
 
 pub(in crate::controller) fn pending(doc: &Document) -> Result<Pending> {
     let prints = index();
@@ -196,13 +198,16 @@ pub(in crate::controller) fn pending(doc: &Document) -> Result<Pending> {
             ));
         }
     }
-    Ok(Pending(pins))
+    Ok(Pending {
+        owner: doc.meta().id,
+        pins,
+    })
 }
 
 impl Pending {
     pub(in crate::controller) fn publish(self) -> Result<()> {
-        for (media, native) in self.0 {
-            publish(&media, &native)?;
+        for (media, native) in self.pins {
+            publish(self.owner, &media, &native)?;
             if let Some(print) = index().get_mut(&media.id())
                 && print.owns(&media)
             {
@@ -221,7 +226,7 @@ fn existing_wave(path: &Path, hash: &Blake3Hex, frames: u64) -> Result<bool> {
         result => result?,
     };
     ensure!(
-        metadata.is_file()
+        regular(&metadata)
             && metadata.len() == frames * 8 + 44
             && rizz_media::to_hex(&rizz_media::hash_file(path)?) == *hash,
         "Drum destination occupied: {}",
@@ -230,39 +235,39 @@ fn existing_wave(path: &Path, hash: &Blake3Hex, frames: u64) -> Result<bool> {
     Ok(true)
 }
 
-fn publish(media: &MediaRef, native: &DecodedBuffer) -> Result<()> {
-    let path = Path::new(media.path_absolute());
+fn publish(owner: ProjectId, media: &MediaRef, native: &DecodedBuffer) -> Result<()> {
+    let dest = Destination::resume(owner, media)?;
+    let path = dest.io_path();
     let already_published = || existing_wave(path, media.content_hash(), media.length_frames());
     if already_published()? {
-        return Ok(());
+        return dest.check();
     }
-    let stage = path.with_file_name(format!(".rune-drums-{}.tmp", MediaId::new()));
-    let file = File::create_new(&stage).context("Staging drum audio beside project")?;
-    let result = (|| -> Result<()> {
-        let samples = native
-            .channel(0)
-            .iter()
-            .zip(native.channel(1))
-            .map(|(&l, &r)| [l, r]);
-        wave(&file, native.frames(), native.sample_rate(), samples)?;
-        file.sync_all()?;
-        drop(file);
-        ensure!(
-            rizz_media::to_hex(&rizz_media::hash_file(&stage)?) == *media.content_hash(),
-            "Drum print verification failed"
-        );
-        // Recovery and Save can race. A second publisher can only succeed if
-        // it sees the same complete, verified, regular file. Never replace it.
-        if let Err(err) = fs::hard_link(&stage, path) {
-            if err.kind() != std::io::ErrorKind::AlreadyExists {
-                return Err(err.into());
-            }
-            ensure!(already_published()?, "Drum destination disappeared");
+    let (stage, file) = dest.scratch()?;
+    let samples = native
+        .channel(0)
+        .iter()
+        .zip(native.channel(1))
+        .map(|(&l, &r)| [l, r]);
+    wave(&file, native.frames(), native.sample_rate(), samples)?;
+    file.sync_all()?;
+    drop(file);
+    stage.verify()?;
+    ensure!(
+        rizz_media::to_hex(&rizz_media::hash_file(&stage.path)?) == *media.content_hash(),
+        "Drum print verification failed"
+    );
+    // Recovery and Save can race. A second publisher can only succeed if
+    // it sees the same complete, verified, regular file. Never replace it.
+    dest.check()?;
+    if let Err(err) = fs::hard_link(&stage.path, path) {
+        if err.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(err.into());
         }
-        Ok(())
-    })();
-    let _ = fs::remove_file(stage);
-    result
+        ensure!(already_published()?, "Drum destination disappeared");
+    } else {
+        stage.verify_at(path)?;
+    }
+    dest.check()
 }
 
 fn wave(

@@ -21,9 +21,10 @@ use rizz_engine::{
 };
 use rizz_media::{ImportOptions, import::VerifiedSnapshot};
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::fs;
 use std::{
     collections::{HashMap, HashSet},
-    fs,
     io::Write,
     sync::Arc,
 };
@@ -1609,10 +1610,15 @@ impl DocumentController {
             "Insufficient resident audio budget"
         );
         let mid = MediaId::new();
-        let name = format!("Pattern-{mid}.wav");
-        let path = self.source.with_file_name(&name);
-        let mut file = fs::File::create_new(&path)?;
-        let result = (|| -> Result<ClipId> {
+        let dest = super::generated::Destination::new(
+            self.source(),
+            staged.meta().id,
+            &format!("Pattern-{mid}.wav"),
+        )?;
+        let name = dest.relative();
+        let path = dest.absolute()?.to_owned();
+        let (pending, mut file) = dest.stage(mid, self.audio.cache.clone())?;
+        {
             let bytes = frames * 2;
             file.write_all(b"RIFF")?;
             file.write_all(&(36 + bytes).to_le_bytes())?;
@@ -1628,8 +1634,9 @@ impl DocumentController {
                 media_id: Some(mid),
                 ..Default::default()
             };
-            let media = rizz_media::import_blocking(&path, &options)?
+            let media = rizz_media::import_blocking(pending.path(), &options)?
                 .media_ref()?
+                .with_path_absolute(path)
                 .with_path_relative(Some(name));
             let cid = ClipId::new();
             let mut data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
@@ -1652,21 +1659,16 @@ impl DocumentController {
                     .with_media(Arc::new(media.clone())),
                 id,
             )?);
-            let limit = project::admission(&next, rate, self.source())?;
-            VerifiedSnapshot::capture(&path, &media, limit)?.import(ImportOptions {
+            let limit = pending.admission(&next, rate, self.source())?;
+            VerifiedSnapshot::capture(pending.path(), &media, limit)?.import(ImportOptions {
                 engine_rate: Some(rate),
                 cache: Some(self.audio.cache.clone()),
                 ..options
             })?;
-            self.publish_midi(next, label)?;
+            pending.publish(&media, || self.publish_midi(next, label))?;
             self.import_remaining -= cost;
             Ok(cid)
-        })();
-        if result.is_err() {
-            self.audio.cache.evict(mid);
-            let _ = fs::remove_file(path);
         }
-        result
     }
 }
 

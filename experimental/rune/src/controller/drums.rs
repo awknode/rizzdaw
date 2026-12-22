@@ -448,7 +448,14 @@ mod tests {
     fn wave_count(song: &Song) -> Result<usize> {
         let mut count = 0;
         for entry in fs::read_dir(&song.0)? {
-            if entry?.path().extension().is_some_and(|e| e == "wav") {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                for item in fs::read_dir(entry.path())? {
+                    if item?.path().extension().is_some_and(|e| e == "wav") {
+                        count += 1;
+                    }
+                }
+            } else if entry.path().extension().is_some_and(|e| e == "wav") {
                 count += 1;
             }
         }
@@ -667,8 +674,9 @@ mod tests {
         let occupied = pending(&(**ctl.project()).clone().with_media(other.clone()))?;
         fs::write(other.path_absolute(), b"unrelated audio")?;
         drop((ctl, native, other_native));
-        checkpoint.publish()?;
+        let worker = std::thread::spawn(move || checkpoint.publish());
         save.publish()?;
+        worker.join().unwrap()?;
         assert_eq!(
             rizz_media::to_hex(&rizz_media::hash_file(std::path::Path::new(
                 media.path_absolute()
@@ -677,7 +685,8 @@ mod tests {
         );
         assert!(occupied.publish().is_err());
         assert_eq!(fs::read(other.path_absolute())?, b"unrelated audio");
-        assert_eq!(fs::read_dir(&song.0)?.count(), 3);
+        assert_eq!(fs::read_dir(&song.0)?.count(), 2); // project and owned folder
+        assert_eq!(wave_count(&song)?, 2);
         Ok(())
     }
 

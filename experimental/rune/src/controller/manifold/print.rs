@@ -4,7 +4,7 @@ use super::{
     DocumentController, Instrument, Source, Values, inspect,
     score::{Edge, Schedule},
 };
-use crate::controller::bounce::PendingPrint;
+use crate::controller::generated::{Destination, Pending};
 use anyhow::{Context, Result, ensure};
 use rizz_core::{
     Clip, ClipId, ConstantTempoMap, DeviceId, Document, MediaId, MediaRef, Ticks, TimeMap, TrackId,
@@ -51,7 +51,7 @@ pub struct Request {
 
 pub struct Prepared {
     request: Request,
-    pending: PendingPrint,
+    pending: Pending,
     next: Arc<Document>,
     clip: ClipId,
 }
@@ -123,9 +123,14 @@ impl Request {
             );
         }
         let media = MediaId::new();
-        let name = format!("String {media}.wav");
-        let target = self.source.with_file_name(&name);
-        let (pending, file) = PendingPrint::create(&target, media, self.cache.clone())?;
+        let dest = Destination::new(
+            &self.source,
+            self.original.meta().id,
+            &format!("String {media}.wav"),
+        )?;
+        let name = dest.relative();
+        let target = dest.absolute()?.to_owned();
+        let (pending, file) = dest.stage(media, self.cache.clone())?;
         let spec = hound::WavSpec {
             channels: 2,
             sample_rate: self.rate,
@@ -174,11 +179,11 @@ impl Request {
             end_tick: self.end_tick,
             rate: self.rate,
             tempo_bits: self.original.tempo().get().to_bits(),
-            digest: rizz_media::to_hex(&rizz_media::hash_file(&pending.stage)?),
+            digest: rizz_media::to_hex(&rizz_media::hash_file(pending.path())?),
         };
         let reference = MediaRef::new(
             media,
-            target.to_str().context("Non-UTF-8 project path")?,
+            target,
             backing.digest.clone(),
             2,
             self.rate,
@@ -211,7 +216,7 @@ impl Request {
             );
         }
         VerifiedSnapshot::capture(
-            &pending.stage,
+            pending.path(),
             &reference,
             limit.min(u64::from(self.frames) * 8 + 128),
         )?
@@ -363,7 +368,16 @@ impl DocumentController {
             cost * 2 + 128 <= self.import_remaining,
             "Print budget changed"
         );
-        pending.publish(|| self.audio.rebuild(&next))?;
+        let backing = request
+            .state
+            .backing
+            .as_ref()
+            .context("Missing String backing")?;
+        let media = next
+            .media()
+            .get(&backing.media)
+            .context("Missing String media")?;
+        pending.publish(media, || self.audio.rebuild(&next))?;
         self.import_remaining -= cost;
         self.history.push("Print Manifold instrument", next);
         Ok(clip)
@@ -435,5 +449,90 @@ impl DocumentController {
             owner,
             "Restore Manifold notes",
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controller::manifold::score::Note;
+    use std::fs;
+
+    #[test]
+    fn competing_string_jobs_preserve_an_occupied_destination_and_publish_only_the_winner()
+    -> Result<()> {
+        let root = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let path = DocumentController::create(&root.path().join("Strings.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let before = ctl.project().clone();
+        let owner = ctl.add_manifold_track(&before)?;
+        let snapshot = ctl.project().clone();
+        let Source::Native(part) = inspect(&snapshot, owner, true)? else {
+            anyhow::bail!("Missing native part")
+        };
+        ctl.replace_manifold_notes(
+            &snapshot,
+            owner,
+            part.instance(),
+            vec![Note {
+                occurrence: 1,
+                channel: 0,
+                key: 60,
+                velocity: 110,
+                start: 0,
+                duration: 480,
+            }],
+        )?;
+        let before = ctl.project().clone();
+        let prepare = |ctl: &mut DocumentController| {
+            ctl.prepare_manifold_print(owner, part.instance(), 960)?
+                .render(|block| {
+                    block.left.fill(0.25);
+                    block.right.fill(-0.25);
+                    Ok(())
+                })
+        };
+        let occupied = prepare(&mut ctl)?;
+        let target = PathBuf::from(
+            occupied
+                .next
+                .media()
+                .values()
+                .next()
+                .unwrap()
+                .path_absolute(),
+        );
+        fs::write(&target, b"user audio")?;
+        assert!(ctl.commit_manifold_print(occupied).is_err());
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        let winner = prepare(&mut ctl)?;
+        let stale = prepare(&mut ctl)?;
+        ctl.commit_manifold_print(winner)?;
+        assert!(ctl.commit_manifold_print(stale).is_err());
+        let folder = target.parent().unwrap();
+        assert_eq!(folder.parent(), ctl.source().parent());
+        assert_eq!(fs::read(&target)?, b"user audio");
+        assert_eq!(
+            fs::read_dir(folder)?.count(),
+            3,
+            "marker, occupant and committed print only"
+        );
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        let media = reopened.project().media().values().next().unwrap();
+        assert_eq!(
+            folder.join(
+                std::path::Path::new(media.path_absolute())
+                    .file_name()
+                    .unwrap()
+            ),
+            ctl.source()
+                .parent()
+                .unwrap()
+                .join(media.path_relative().unwrap())
+        );
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(std::path::Path::new(media.path_absolute()).is_file());
+        Ok(())
     }
 }

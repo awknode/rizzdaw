@@ -68,7 +68,14 @@ fn reprint_after_second_save_and_reopen_reuses_backup_audio_with_a_new_id() -> R
             backup = Some(path);
         }
     }
-    assert_eq!(waves, 2);
+    assert_eq!(waves, 0, "generated WAVs leaked into project root");
+    let generated = wav.parent().unwrap();
+    assert_eq!(generated.parent(), Some(folder.0.as_path()));
+    assert_eq!(
+        fs::read_dir(generated)?.count(),
+        3,
+        "two prints and their owner marker"
+    );
     assert_eq!(fs::read(&wav)?, bytes);
     for (path, step) in [
         (backup.context("Missing backup")?, 121),
@@ -93,7 +100,8 @@ fn same_length_collision_falls_back_and_publication_rechecks_the_candidate() -> 
     let native = DecodedBuffer::new(vec![vec![0.25], vec![-0.5]], 48_000).unwrap();
     let print = || reference(&ctl, &pcm, 48_000, MediaId::new());
     let original = print()?;
-    publish(&original, &native)?;
+    let owner = ctl.project().meta().id;
+    publish(owner, &original, &native)?;
     let candidate = print()?;
     assert_eq!(candidate.path_absolute(), original.path_absolute());
     let other = folder.blank("Other.rizz")?;
@@ -103,10 +111,10 @@ fn same_length_collision_falls_back_and_publication_rechecks_the_candidate() -> 
     let mut changed = fs::read(original.path_absolute())?;
     changed[44] ^= 1;
     fs::write(original.path_absolute(), &changed)?;
-    assert!(publish(&candidate, &native).is_err());
+    assert!(publish(owner, &candidate, &native).is_err());
     let fallback = print()?;
     assert_ne!(fallback.path_absolute(), original.path_absolute());
-    publish(&fallback, &native)?;
+    publish(owner, &fallback, &native)?;
     assert_eq!(fs::read(original.path_absolute())?, changed);
     Ok(())
 }
@@ -120,7 +128,7 @@ fn matching_audio_behind_a_symlink_is_not_a_print_destination() -> Result<()> {
     let print = || reference(&ctl, &pcm, 48_000, MediaId::new());
     let candidate = print()?;
     let external = folder.0.join("sample.wav");
-    wave(File::create_new(&external)?, 1, 48_000, pcm.into_iter())?;
+    wave(fs::File::create_new(&external)?, 1, 48_000, pcm.into_iter())?;
     std::os::unix::fs::symlink(external, candidate.path_absolute())?;
     assert_ne!(print()?.path_absolute(), candidate.path_absolute());
     Ok(())
