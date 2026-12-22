@@ -1,0 +1,233 @@
+use super::*;
+
+fn near(actual: f64, expected: f64) {
+    assert!((actual - expected).abs() < 1e-7, "{actual} != {expected}");
+}
+
+#[test]
+fn descriptors_match_stable_envelope_catalog_rows() {
+    for envelope in EnvelopeId::ALL {
+        let rows = envelope.control_descriptors();
+        assert_eq!(rows[0].key, format!("{}.attack", envelope.stem()));
+        assert_eq!(rows[0].unit, "s");
+        assert_eq!(
+            (rows[0].minimum, rows[0].maximum, rows[0].default),
+            (0.0, 10.0, 0.005)
+        );
+        assert_eq!(rows[1].key, format!("{}.decay", envelope.stem()));
+        assert_eq!(
+            (rows[1].minimum, rows[1].maximum, rows[1].default),
+            (0.001, 20.0, 0.2)
+        );
+        assert_eq!(rows[2].key, format!("{}.sustain", envelope.stem()));
+        assert_eq!(
+            (rows[2].minimum, rows[2].maximum, rows[2].default),
+            (0.0, 1.0, 0.8)
+        );
+        assert_eq!(rows[3].key, format!("{}.release", envelope.stem()));
+        assert_eq!(
+            (rows[3].minimum, rows[3].maximum, rows[3].default),
+            (0.001, 20.0, 0.2)
+        );
+        for row in &rows[4..7] {
+            assert_eq!(row.unit, "%");
+            assert_eq!(
+                (row.minimum, row.maximum, row.default),
+                (-100.0, 100.0, 0.0)
+            );
+        }
+        assert_eq!(rows[7].key, format!("{}.retrigger", envelope.stem()));
+    }
+    assert_eq!(
+        EnvelopeId::Env2.control_key(ControlField::AttackCurve),
+        "env2.attack_curve"
+    );
+}
+
+#[test]
+fn shape_matches_exact_rational_boundary_vectors() {
+    near(shape(0.5, 0.0), 0.5);
+    near(shape(0.5, 100.0), 0.2);
+    near(shape(0.5, -100.0), 0.8);
+    near(shape(0.25, 100.0), 1.0 / 13.0);
+    near(shape(0.25, -100.0), 4.0 / 7.0);
+    assert_eq!(shape(0.0, -100.0), 0.0);
+    assert_eq!(shape(1.0, 100.0), 1.0);
+}
+
+#[test]
+fn shape_inverse_round_trips_interior_points() {
+    for curve in [-100.0, -50.0, 0.0, 50.0, 100.0] {
+        for progress in [0.0, 0.1, 0.5, 0.9, 1.0] {
+            near(shape_inverse(shape(progress, curve), curve), progress);
+        }
+    }
+}
+
+#[test]
+fn frame_counts_round_and_clamp_like_forge() {
+    assert_eq!(
+        segment_frame_count(EnvelopeStage::Attack, 0.005, 48_000),
+        240
+    );
+    assert_eq!(segment_frame_count(EnvelopeStage::Attack, 0.0, 48_000), 0);
+    assert_eq!(
+        segment_frame_count(EnvelopeStage::Decay, 0.0004, 48_000),
+        48
+    );
+    assert_eq!(
+        segment_frame_count(EnvelopeStage::Release, 30.0, 48_000),
+        960_000
+    );
+    assert_eq!(
+        segment_frame_count(EnvelopeStage::Release, f32::NAN, 48_000),
+        48
+    );
+}
+
+#[test]
+fn shaped_points_use_rounded_frame_time_and_exact_endpoint_laws() {
+    let values = AdsrControlValues {
+        attack_s: 0.5,
+        decay_s: 0.25,
+        sustain: 0.4,
+        release_s: 0.5,
+        ..AdsrControlValues::default()
+    };
+    let attack = shaped_level_point(EnvelopeStage::Attack, values, 0.2, 0.5, 48_000).unwrap();
+    near(attack.time_s, 0.25);
+    near(f64::from(attack.level), 0.6);
+    let decay = shaped_level_point(EnvelopeStage::Decay, values, 1.0, 0.5, 48_000).unwrap();
+    near(f64::from(decay.level), 0.7);
+    let release = shaped_level_point(EnvelopeStage::Release, values, 0.8, 0.5, 48_000).unwrap();
+    near(f64::from(release.level), 0.4);
+    assert!(shaped_level_point(EnvelopeStage::Attack, values, 0.0, 0.5, 0).is_none());
+    assert!(shaped_level_point(EnvelopeStage::Attack, values, 0.0, 1.1, 48_000).is_none());
+}
+
+#[test]
+fn geometry_separates_note_on_and_gate_off_timelines() {
+    let values = AdsrControlValues {
+        attack_s: 0.5,
+        decay_s: 0.25,
+        sustain: 0.4,
+        release_s: 0.5,
+        ..AdsrControlValues::default()
+    };
+    let geometry = envelope_geometry(values, 48_000, 0.7).unwrap();
+    near(geometry.attack_end.time_s, 0.5);
+    assert_eq!(geometry.attack_end.level, 1.0);
+    near(geometry.decay_end.time_s, 0.75);
+    assert_eq!(geometry.decay_end.level, 0.4);
+    assert_eq!(geometry.release_start.time_s, 0.0);
+    assert_eq!(geometry.release_start.level, 0.7);
+    near(geometry.release_end.time_s, 0.5);
+    assert_eq!(geometry.release_end.level, 0.0);
+}
+
+#[test]
+fn inverse_time_gesture_is_strict_and_reports_rounded_frames() {
+    let gesture = inverse_time_gesture(EnvelopeStage::Attack, 0.5, 1.0, 48_000).unwrap();
+    near(gesture.requested_s, 0.5);
+    assert_eq!(gesture.frames, 24_000);
+    near(gesture.effective_time_s, 0.5);
+    assert!(inverse_time_gesture(EnvelopeStage::Attack, 1.1, 1.0, 48_000).is_none());
+    assert!(inverse_time_gesture(EnvelopeStage::Decay, 0.1, 0.005, 48_000).is_none());
+    assert!(inverse_time_gesture(EnvelopeStage::Decay, 1.0, 21.0, 48_000).is_none());
+    assert!(inverse_time_gesture(EnvelopeStage::Attack, f64::NAN, 1.0, 48_000).is_none());
+}
+
+#[test]
+fn inverse_unit_level_is_strictly_normalized() {
+    assert_eq!(inverse_unit_level(0.25), Some(0.25));
+    assert_eq!(inverse_unit_level(-0.001), None);
+    assert_eq!(inverse_unit_level(1.001), None);
+    assert_eq!(inverse_unit_level(f64::INFINITY), None);
+}
+
+#[test]
+fn inverse_stage_progress_round_trips_all_three_segment_laws() {
+    let values = AdsrControlValues {
+        sustain: 0.4,
+        attack_curve_percent: 50.0,
+        decay_curve_percent: -50.0,
+        release_curve_percent: 100.0,
+        ..AdsrControlValues::default()
+    };
+    for progress in [0.1, 0.5, 0.9] {
+        let attack_level = segment_level(EnvelopeStage::Attack, values, 0.2, progress);
+        near(
+            inverse_stage_progress(EnvelopeStage::Attack, values, 0.2, attack_level).unwrap(),
+            progress,
+        );
+        let decay_level = segment_level(EnvelopeStage::Decay, values, 1.0, progress);
+        near(
+            inverse_stage_progress(EnvelopeStage::Decay, values, 1.0, decay_level).unwrap(),
+            progress,
+        );
+        let release_level = segment_level(EnvelopeStage::Release, values, 0.8, progress);
+        near(
+            inverse_stage_progress(EnvelopeStage::Release, values, 0.8, release_level).unwrap(),
+            progress,
+        );
+    }
+}
+
+#[test]
+fn inverse_stage_progress_is_unavailable_for_flat_or_outside_requests() {
+    let values = AdsrControlValues {
+        sustain: 1.0,
+        ..AdsrControlValues::default()
+    };
+    assert_eq!(
+        inverse_stage_progress(EnvelopeStage::Attack, values, 1.0, 1.0),
+        None
+    );
+    assert_eq!(
+        inverse_stage_progress(EnvelopeStage::Decay, values, 1.0, 1.0),
+        None
+    );
+    assert_eq!(
+        inverse_stage_progress(EnvelopeStage::Release, values, 0.0, 0.0),
+        None
+    );
+    assert_eq!(
+        inverse_stage_progress(EnvelopeStage::Attack, values, 0.2, 1.1),
+        None
+    );
+    assert_eq!(
+        inverse_stage_progress(EnvelopeStage::Release, values, 0.8, 0.9),
+        None
+    );
+}
+
+#[test]
+fn inverse_curve_percent_recovers_exact_curve_at_fixed_interior_progress() {
+    for curve in [-100.0, -75.0, -25.0, 0.0, 25.0, 75.0, 100.0] {
+        for progress in [0.2, 0.5, 0.8] {
+            let output = shape(progress, curve);
+            let recovered = inverse_curve_percent(progress, output).unwrap();
+            assert!(
+                (recovered - curve).abs() < 0.00001,
+                "{recovered} != {curve}"
+            );
+        }
+    }
+    assert_eq!(inverse_curve_percent(0.0, 0.0), None);
+    assert_eq!(inverse_curve_percent(1.0, 1.0), None);
+    assert_eq!(inverse_curve_percent(0.5, -0.1), None);
+    assert_eq!(inverse_curve_percent(0.5, 1.1), None);
+}
+
+#[test]
+fn retrigger_model_matches_gate_start_and_legato_inverse_law() {
+    let restart = retrigger_visual_state(RetriggerMode::Restart, 0.6, 0.5, 0.0, 48_000);
+    assert_eq!(restart.start_level, 0.6);
+    assert_eq!(restart.legato_initial_frame, None);
+    let reset = retrigger_visual_state(RetriggerMode::ResetToZero, 0.6, 0.5, 0.0, 48_000);
+    assert_eq!(reset.start_level, 0.0);
+    let legato = retrigger_visual_state(RetriggerMode::Legato, 0.5, 0.5, 100.0, 48_000);
+    assert_eq!(legato.start_level, 0.0);
+    let expected = (shape_inverse(0.5, 100.0) * 24_000.0).round() as u64;
+    assert_eq!(legato.legato_initial_frame, Some(expected));
+}

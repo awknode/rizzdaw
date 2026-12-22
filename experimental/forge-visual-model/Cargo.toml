@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "rizz-forge-visual-model"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Pure graphical Forge envelope geometry and inverse gesture model"
+
+[lints.rust]
+unsafe_code = "forbid"
