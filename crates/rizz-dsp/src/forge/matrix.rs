@@ -1,6 +1,6 @@
 use super::params::{ParamId, Taper};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Lfo(u8),
     Env(u8),

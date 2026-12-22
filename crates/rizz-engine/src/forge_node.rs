@@ -576,6 +576,7 @@ pub struct ForgeNode {
     dependencies: Dependencies,
     patch: Patch,
     automation: Vec<lanes::Curve>,
+    depth_curves: Vec<lanes::DepthCurve>,
     map: ConstantTempoMap,
     targets: [Destination; CONTROLS],
     lanes: [Vec<CompiledNote>; SLOTS],
@@ -634,8 +635,8 @@ impl ForgeNode {
         {
             return Err(Error::InvalidPatch);
         }
-        let automation = std::mem::take(&mut patch.automation)
-            .compile(map, patch.rack.take())
+        let (automation, depth_curves) = std::mem::take(&mut patch.automation)
+            .compile(map, patch.rack.take(), &patch.routes)
             .ok_or(Error::InvalidPatch)?;
         let mut lanes: [Vec<CompiledNote>; SLOTS] = array::from_fn(|_| Vec::new());
         let mut edges = Vec::with_capacity(notes.len() * 2);
@@ -709,6 +710,7 @@ impl ForgeNode {
             dependencies: Dependencies::compile(&patch),
             patch,
             automation,
+            depth_curves,
             map,
             targets,
             lanes,
@@ -1225,6 +1227,13 @@ impl ForgeNode {
         {
             self.edge(edge, hooks);
             self.state.cursor += 1;
+        }
+        // Resolve once for the entire frame, including seek/loop chase. This
+        // node owns its compiled routes; the saved manual patch is untouched.
+        // Both global and voice-local sums then use ordinary destination
+        // smoothing (5 ms), without a second ramp on the depth itself.
+        for curve in &self.depth_curves {
+            curve.apply(automation_at, &mut self.patch.routes);
         }
         let frame = self.controls_at(at, automation_at, hooks);
         // ±2 semitones is the adapter-independent live pitch-bend range. A
