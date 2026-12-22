@@ -1,6 +1,8 @@
 //! Tick and repeat entry adapted from WI-LENGTH-58 and WI-REPEAT-60. A draft targets one immutable
 //! placement and selection, never whichever note is current on submit.
 use super::*;
+#[cfg(feature = "workspace-experimental")]
+use crate::workspace_ui::transform_preview::{NoteSetFacts, NotesTransformModel, TransformKind};
 use rune::{TextEdit, TextStyle};
 
 struct Target {
@@ -652,6 +654,77 @@ pub(super) fn velocity_preview(s: &Studio, notes: &[MidiNote]) -> Option<Vec<u8>
         values[index] = velocity;
     }
     Some(values)
+}
+
+/// Project just the pinned selection, including offscreen voices, from the
+/// exact levels already drawn by the piano roll. Scaling velocity cannot
+/// move attacks, change releases or introduce collisions.
+#[cfg(feature = "workspace-experimental")]
+pub(super) fn scale_preview(
+    s: &Studio,
+    notes: &[MidiNote],
+    levels: &[u8],
+) -> Option<NotesTransformModel> {
+    let entry = &s.notes.length;
+    let target = entry.target.as_ref()?;
+    let Command::Velocity(expression::Mode::Scale) = target.command else {
+        return None;
+    };
+    target.resolve(s)?;
+    let percent = expression::scale_percent(&entry.edit.text)?;
+    let count = target.group.len();
+    let first = notes.get(*target.group.first()?)?;
+    let (mut low, mut high) = (first.key, first.key);
+    let (mut start, mut end) = (first.start, first.start + first.duration);
+    let (mut before, mut after) = (0u64, 0u64);
+    for &i in &target.group {
+        let note = notes.get(i)?;
+        low = low.min(note.key);
+        high = high.max(note.key);
+        start = start.min(note.start);
+        end = end.max(note.start + note.duration);
+        before += u64::from(note.velocity);
+        after += u64::from(*levels.get(i)?);
+    }
+    let facts = |sum: u64| NoteSetFacts {
+        count,
+        lowest: pitch(low),
+        highest: pitch(high),
+        duration_beats: (end - start) as f64 / rizz_core::PPQ as f64,
+        mean_velocity: Some(sum as f32 / count as f32),
+    };
+    Some(NotesTransformModel {
+        key: "notes-scale-velocity".into(),
+        label: "Scale velocity".into(),
+        kind: TransformKind::VelocityScale { percent },
+        original: facts(before),
+        result: facts(after),
+        collisions: 0,
+        collision_ticks: Vec::new(),
+        // Use the pinned text field's Enter / Escape transaction exclusively.
+        enabled: false,
+        revision: target.revision,
+    })
+}
+
+// Notes has one line alongside the live editor, not the shared panel's
+// multi-row layout. Keep the full comparison on the focused field too.
+#[cfg(feature = "workspace-experimental")]
+pub(super) fn scale_caption(model: &NotesTransformModel) -> Option<(String, String)> {
+    let TransformKind::VelocityScale { percent } = &model.kind else {
+        return None;
+    };
+    let original = &model.original;
+    let result = &model.result;
+    let from = original.mean_velocity?;
+    let to = result.mean_velocity?;
+    Some((
+        format!("Avg {from:.1} → {to:.1}"),
+        format!(
+            "{} {percent}% · {} selected · mean velocity {from:.1} → {to:.1} · {}–{} · written span {:.3} beats unchanged · Enter applies, Escape cancels",
+            model.label, original.count, original.lowest, original.highest, original.duration_beats
+        ),
+    ))
 }
 
 pub(super) fn velocity_hint(s: &Studio, preview: Option<&[u8]>) -> Option<String> {

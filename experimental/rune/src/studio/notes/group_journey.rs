@@ -284,6 +284,19 @@ fn compact_velocity_shapes_preview_cancel_commit_and_undo() -> anyhow::Result<()
     rt.frame(0.016);
     let draft = super::length::velocity_preview(&rt.state, &grid.notes).unwrap();
     assert_eq!(&draft[..3], &[44, 48, 107]);
+    let model = super::length::scale_preview(&rt.state, &grid.notes, &draft).unwrap();
+    assert_eq!(model.original.count, 2);
+    assert_eq!(model.original.lowest, "E4");
+    assert_eq!(model.original.highest, "F#4");
+    assert_eq!(model.original.duration_beats, 674. / 960.);
+    assert_eq!(model.result.duration_beats, model.original.duration_beats);
+    assert_eq!(model.original.mean_velocity, Some(91.5));
+    // Mean of the actual rounded note values, not 50% of the original mean.
+    assert_eq!(model.result.mean_velocity, Some(46.));
+    assert_eq!(model.collisions, 0);
+    assert!(rt.elements().iter().any(|e| !e.exiting
+        && e.key.as_deref() == Some("roll-shape-hint")
+        && e.text.as_deref() == Some("Avg 91.5 → 46.0")));
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     key(&mut rt, rune::Key::Escape);
     assert!(rt.find("notes-shape-entry").is_none());
@@ -314,6 +327,31 @@ fn compact_velocity_shapes_preview_cancel_commit_and_undo() -> anyhow::Result<()
     assert!(rt.state.song.ctl.undo()?);
     assert!(Arc::ptr_eq(&scaled, rt.state.song.doc()));
     assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn velocity_scale_comparison_uses_clamped_results_and_retires_with_selection() -> anyhow::Result<()>
+{
+    let mut rt = selected_pair()?;
+    let before = rt.state.song.doc().clone();
+    let grid = Controller::midi_grid(current(&rt.state).unwrap())?;
+    rt.click("notes-scale-velocity");
+    rt.frame(0.016);
+    rt.paste("400%");
+    rt.frame(0.016);
+    let levels = super::length::velocity_preview(&rt.state, &grid.notes).unwrap();
+    let model = super::length::scale_preview(&rt.state, &grid.notes, &levels).unwrap();
+    assert_eq!(model.result.mean_velocity, Some(127.));
+    assert_eq!(model.revision, rt.state.song.ctl.document_revision());
+    assert!(rt.elements().iter().any(|e| !e.exiting
+        && e.key.as_deref() == Some("roll-shape-hint")
+        && e.text.as_deref() == Some("Avg 91.5 → 127.0")));
+    rt.state.notes.batch.clear();
+    assert!(super::length::scale_preview(&rt.state, &grid.notes, &levels).is_none());
+    key(&mut rt, rune::Key::Enter);
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     Ok(())
 }

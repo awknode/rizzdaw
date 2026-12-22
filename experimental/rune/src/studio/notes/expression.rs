@@ -9,6 +9,15 @@ pub(super) enum Mode {
     Ramp,
 }
 
+pub(super) fn scale_percent(text: &str) -> Option<u32> {
+    let text = text.trim();
+    text.strip_suffix('%')
+        .unwrap_or(text)
+        .parse()
+        .ok()
+        .filter(|v| (1..=400).contains(v))
+}
+
 impl Mode {
     pub(super) fn hint(self) -> &'static str {
         match self {
@@ -37,8 +46,7 @@ impl Mode {
         let mut changes = Vec::with_capacity(group.len());
         match self {
             Self::Scale => {
-                let text = text.trim();
-                let percent = number(text.strip_suffix('%').unwrap_or(text), 400)?;
+                let percent = i64::from(scale_percent(text).context(self.hint())?);
                 for &i in group {
                     let scaled = (i64::from(note(i)?.velocity) * percent + 50) / 100;
                     changes.push((i, scaled.clamp(1, 127) as u8));

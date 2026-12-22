@@ -2348,6 +2348,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // put. In slim mode Snap sits directly beside the right-anchored append.
     let slim = w < 850. * u;
     let snap_x = w - if slim { 456. } else { 678. } * u;
+    let shaped = roll
+        .as_ref()
+        .and_then(|(_, recipe)| length::velocity_preview(s, &recipe.as_ref().ok()?.notes));
+    #[cfg(feature = "workspace-experimental")]
+    let comparison = shaped.as_deref().and_then(|levels| {
+        let grid = roll.as_ref()?.1.as_ref().ok()?;
+        let model = length::scale_preview(s, &grid.notes, levels)?;
+        length::scale_caption(&model)
+    });
+    #[cfg(not(feature = "workspace-experimental"))]
+    let comparison: Option<(String, String)> = None;
     let repeat_field = length::field(s, p, true);
     let repeating = repeat_field.is_some();
     // When editing a group, give the two shape actions first claim on the
@@ -2410,6 +2421,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // widths. Use the passive title there; paste and typed previews win.
     let use_title = (cramped || summary_w < 160. * u) && shape && preview.is_none();
     let title_start = if clip_nav { 88. } else { 16. } * u;
+    let hint_width = title_end - title_start - 92. * u;
     let headline = if let Some(text) = preview {
         p.label(text.clone(), 12., 650., p.accent)
             .key("notes-paste-preview")
@@ -2434,6 +2446,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         p.label(title, 14., 650., p.accent)
     };
     if let Some(field) = repeat_field {
+        let field = if let Some((_, detail)) = &comparison {
+            field.label(detail.clone()).help(detail.clone())
+        } else {
+            field
+        };
         panel = panel.child(field.absolute(title_start, 14. * u));
     } else if !shape || title_end - title_start - shape_span >= 40. * u {
         panel = panel.child(
@@ -2684,6 +2701,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     p.accent,
                 )
                 .absolute(summary_x, 10. * u),
+            );
+        } else if hint_width < 90. * u
+            && let Some((short, full)) = &comparison
+        {
+            panel = panel.child(
+                p.label(short, 12., 600., p.accent)
+                    .key("roll-shape-hint")
+                    .label(full.clone())
+                    .help(full.clone())
+                    .size(available, 18. * u)
+                    .truncate()
+                    .absolute(summary_x, 17. * u),
             );
         } else if (w < 1400. * u || tiers.cramped)
             && let Some((short, full)) = preview_caption.take()
@@ -3069,14 +3098,23 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .notes
         .batch
         .insertion(clip, s.song.ctl.document_revision());
-    let shaped = length::velocity_preview(s, &grid.notes);
-    let hint_width = title_end - title_start - 92. * u;
     if hint_width >= 90. * u
         && let Some(hint) = length::velocity_hint(s, shaped.as_deref())
     {
-        panel = panel.child(
+        let hint = if let Some((short, full)) = comparison {
+            let caption = if hint_width >= 290. * u {
+                format!("{short} · {hint}")
+            } else {
+                short
+            };
+            p.label(caption, 12., 600., p.accent)
+                .label(full.clone())
+                .help(full)
+        } else {
             p.label(hint, 12., 600., p.accent)
-                .key("roll-shape-hint")
+        };
+        panel = panel.child(
+            hint.key("roll-shape-hint")
                 .size(hint_width, 18. * u)
                 .truncate()
                 .absolute(title_start + 86. * u, 16. * u),
@@ -4438,7 +4476,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         if tiers.staccato {
             let key = "notes-staccato";
             let source = clip.clone();
-            let expected = group.clone();
+            // The harmony projection only collects multi-note workspace
+            // groups. Staccato also accepts a single note and classic Notes.
+            let expected = batch::indices(s, clip);
             let revision = s.song.ctl.document_revision();
             let help = "Staccato · shorten selected notes by gate percentage. Grid: period (.) previews 50%.";
             let button = p
