@@ -242,7 +242,7 @@ impl RangeGrid {
 
 use rune::tok::space::{S1, S2};
 use rune::{Cx, El, Key, Shape, canvas, col, row, text};
-use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
+use rizzdaw_rune::design::{CAPTION, NUMBER, Tokens};
 
 /// Host-side carrier for grid models plus a sink for emitted batches.
 /// Production wiring is Astra's; the preview implements this for evidence.
