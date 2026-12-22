@@ -1,0 +1,186 @@
+{
+  "format": "rizz-workspace-multiwindow-restore-vectors",
+  "version": 1,
+  "policy": {
+    "title_height": 24.0,
+    "minimum_title_width": 48.0,
+    "minimum_title_height": 8.0
+  },
+  "cases": [
+    {
+      "name": "joined-tabs-dpi-change",
+      "topology": "joined-tabs",
+      "old_monitor": {
+        "key": "primary",
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1920.0,
+        "height": 1080.0,
+        "scale_percent": 100.0
+      },
+      "new_monitors": [
+        {
+          "key": "primary",
+          "x": 0.0,
+          "y": 0.0,
+          "width": 1920.0,
+          "height": 1080.0,
+          "scale_percent": 200.0
+        }
+      ],
+      "windows": [
+        {
+          "window": 7,
+          "members": [11, 12],
+          "active": 11,
+          "rect": { "x": 192.0, "y": 108.0, "width": 960.0, "height": 540.0 },
+          "expect": {
+            "reference_monitor_index": 0,
+            "reference_monitor_key": "primary",
+            "proportional": { "x": 96.0, "y": 54.0, "width": 480.0, "height": 270.0 },
+            "recovered": { "x": 96.0, "y": 54.0, "width": 480.0, "height": 270.0 },
+            "monitor_index": 0,
+            "monitor_key": "primary",
+            "preferred_key_matched": true,
+            "preferred_monitor_disconnected": false,
+            "desired_was_reachable": true,
+            "moved": false,
+            "resized": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "stacked-unplugged-monitor",
+      "topology": "stacked",
+      "old_monitor": {
+        "key": "missing-display",
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1000.0,
+        "height": 800.0,
+        "scale_percent": 100.0
+      },
+      "new_monitors": [
+        {
+          "key": "remaining-display",
+          "x": 0.0,
+          "y": 0.0,
+          "width": 500.0,
+          "height": 400.0,
+          "scale_percent": 100.0
+        }
+      ],
+      "windows": [
+        {
+          "window": 7,
+          "members": [11, 12],
+          "active": 12,
+          "rect": { "x": 100.0, "y": 80.0, "width": 500.0, "height": 400.0 },
+          "expect": {
+            "reference_monitor_index": 0,
+            "reference_monitor_key": "remaining-display",
+            "proportional": { "x": 50.0, "y": 40.0, "width": 250.0, "height": 200.0 },
+            "recovered": { "x": 50.0, "y": 40.0, "width": 250.0, "height": 200.0 },
+            "monitor_index": 0,
+            "monitor_key": "remaining-display",
+            "preferred_key_matched": false,
+            "preferred_monitor_disconnected": true,
+            "desired_was_reachable": true,
+            "moved": false,
+            "resized": false
+          }
+        },
+        {
+          "window": 8,
+          "members": [13, 14],
+          "active": 13,
+          "rect": { "x": 400.0, "y": 80.0, "width": 500.0, "height": 400.0 },
+          "expect": {
+            "reference_monitor_index": 0,
+            "reference_monitor_key": "remaining-display",
+            "proportional": { "x": 200.0, "y": 40.0, "width": 250.0, "height": 200.0 },
+            "recovered": { "x": 200.0, "y": 40.0, "width": 250.0, "height": 200.0 },
+            "monitor_index": 0,
+            "monitor_key": "remaining-display",
+            "preferred_key_matched": false,
+            "preferred_monitor_disconnected": true,
+            "desired_was_reachable": true,
+            "moved": false,
+            "resized": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "swapped-negative-origin-monitors",
+      "topology": "swapped",
+      "old_monitor": {
+        "key": "left",
+        "x": -1000.0,
+        "y": 0.0,
+        "width": 1000.0,
+        "height": 800.0,
+        "scale_percent": 100.0
+      },
+      "new_monitors": [
+        {
+          "key": "right",
+          "x": 0.0,
+          "y": 0.0,
+          "width": 500.0,
+          "height": 400.0,
+          "scale_percent": 100.0
+        },
+        {
+          "key": "left",
+          "x": -500.0,
+          "y": 0.0,
+          "width": 500.0,
+          "height": 400.0,
+          "scale_percent": 100.0
+        }
+      ],
+      "windows": [
+        {
+          "window": 7,
+          "members": [11, 12],
+          "active": 11,
+          "rect": { "x": -900.0, "y": 80.0, "width": 500.0, "height": 400.0 },
+          "expect": {
+            "reference_monitor_index": 1,
+            "reference_monitor_key": "left",
+            "proportional": { "x": -450.0, "y": 40.0, "width": 250.0, "height": 200.0 },
+            "recovered": { "x": -450.0, "y": 40.0, "width": 250.0, "height": 200.0 },
+            "monitor_index": 1,
+            "monitor_key": "left",
+            "preferred_key_matched": true,
+            "preferred_monitor_disconnected": false,
+            "desired_was_reachable": true,
+            "moved": false,
+            "resized": false
+          }
+        },
+        {
+          "window": 8,
+          "members": [13, 14],
+          "active": 14,
+          "rect": { "x": -500.0, "y": 80.0, "width": 500.0, "height": 400.0 },
+          "expect": {
+            "reference_monitor_index": 1,
+            "reference_monitor_key": "left",
+            "proportional": { "x": -250.0, "y": 40.0, "width": 250.0, "height": 200.0 },
+            "recovered": { "x": -250.0, "y": 40.0, "width": 250.0, "height": 200.0 },
+            "monitor_index": 1,
+            "monitor_key": "left",
+            "preferred_key_matched": true,
+            "preferred_monitor_disconnected": false,
+            "desired_was_reachable": true,
+            "moved": false,
+            "resized": false
+          }
+        }
+      ]
+    }
+  ]
+}
