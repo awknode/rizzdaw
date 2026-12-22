@@ -1574,3 +1574,219 @@ fn fw11_fixture_preserves_compare_slot_targeting_and_cancellation() {
     );
     assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw12_reduction_functions_preserve_extrema_and_boundaries() {
+    use crate::{
+        finite_min_max, reduce_extrema_pairs, reduce_uniform_samples, uniform_sample_indexes,
+    };
+    let samples = [0.0f32, 0.5, -1.0, 0.25, 1.0, -0.25, 0.75, 0.0];
+    assert_eq!(finite_min_max(&samples), Some((-1.0, 1.0)));
+    assert_eq!(
+        reduce_extrema_pairs(&samples, 4),
+        Some(vec![(0.0, 0.5), (-1.0, 0.25), (-0.25, 1.0), (0.0, 0.75)])
+    );
+    assert_eq!(
+        reduce_uniform_samples(&samples, 4),
+        Some(vec![0.0, -1.0, 1.0, 0.0])
+    );
+    assert_eq!(uniform_sample_indexes(8, 4), Some(vec![0, 2, 4, 7]));
+    assert_eq!(reduce_uniform_samples(&samples, 1), Some(vec![0.0]));
+    assert_eq!(reduce_extrema_pairs(&samples, 0), None);
+    assert_eq!(reduce_uniform_samples(&samples, 0), None);
+    assert_eq!(uniform_sample_indexes(8, 0), None);
+    assert_eq!(reduce_extrema_pairs(&samples, 9), None);
+    assert_eq!(reduce_uniform_samples(&samples, 9), None);
+    assert_eq!(finite_min_max(&[]), None);
+    assert_eq!(finite_min_max(&[0.0, f32::NAN]), None);
+}
+
+#[test]
+fn fw12_fixture_preserves_reduction_peaks_and_cache_invalidation() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw12-geometry-reduction-experiments.json"
+    ))
+    .expect("valid FW12 fixture");
+    assert_eq!(fixture["schema"], 1);
+    let close = |value: &serde_json::Value, expected: f64| {
+        (value.as_f64().unwrap() - expected).abs() <= 1e-6
+    };
+    let rows = fixture["canonicalWaveforms"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    let row = |name: &str| rows.iter().find(|row| row["recipe"] == name).unwrap();
+
+    let basic = row("Basic");
+    assert_eq!(basic["positionBits"], 1_056_964_608);
+    assert_eq!(basic["sourceSampleCount"], 2048);
+    assert_eq!(basic["sourceMin"], -1.0);
+    assert_eq!(basic["sourceMax"], 1.0);
+    assert_eq!(basic["firstSample"], 0.0);
+    assert_eq!(basic["centerSample"], 0.0);
+    assert!(close(&basic["lastSample"], -0.3142562806606293));
+    let widths = basic["widths"].as_array().unwrap();
+    assert_eq!(widths.len(), 4);
+    assert!(
+        widths
+            .iter()
+            .all(|width| width["extrema"]["exactSourceMin"] == true)
+    );
+    assert!(
+        widths
+            .iter()
+            .all(|width| width["extrema"]["exactSourceMax"] == true)
+    );
+    assert!(
+        widths
+            .iter()
+            .all(|width| width["extrema"]["peakAbsShortfall"] == 0.0)
+    );
+    assert!(
+        widths
+            .iter()
+            .all(|width| width["extrema"]["contiguousNonOverlappingCoverage"] == true)
+    );
+    assert!(
+        widths
+            .iter()
+            .all(|width| width["extrema"]["everyBinNonEmpty"] == true)
+    );
+    assert_eq!(widths[0]["sourceRanges"][0], serde_json::json!([0, 128]));
+    assert_eq!(
+        widths[0]["sourceRanges"][15],
+        serde_json::json!([1920, 2048])
+    );
+    assert_eq!(
+        widths[0]["extrema"]["pairs"][0],
+        serde_json::json!([0.0, 1.0])
+    );
+    assert!(close(
+        &widths[0]["extrema"]["pairs"][1][0],
+        0.638038694858551
+    ));
+    assert!(close(
+        &widths[0]["extrema"]["pairs"][1][1],
+        0.75043785572052
+    ));
+    assert_eq!(
+        widths[0]["uniform"]["indexes"].as_array().unwrap()[0..8],
+        serde_json::json!([0, 136, 272, 409, 545, 682, 818, 955])
+            .as_array()
+            .unwrap()[..]
+    );
+    assert!(close(
+        &widths[0]["uniform"]["samples"][1],
+        0.7396323084831238
+    ));
+    assert!(close(
+        &widths[0]["uniform"]["peakAbsShortfall"],
+        0.2603676915168762
+    ));
+    assert!(close(
+        &widths[1]["uniform"]["peakAbsShortfall"],
+        0.19197887182235718
+    ));
+    assert!(close(
+        &widths[2]["uniform"]["peakAbsShortfall"],
+        0.1841878890991211
+    ));
+    assert!(close(
+        &widths[3]["uniform"]["peakAbsShortfall"],
+        0.10236591100692749
+    ));
+    assert!(
+        widths
+            .iter()
+            .all(|width| width["uniform"]["uniqueIndexCount"] == width["columns"])
+    );
+    assert!(
+        widths
+            .iter()
+            .all(|width| width["uniform"]["binsMissingOneOrBothExtrema"] == width["columns"])
+    );
+    assert_eq!(widths[0]["uniform"]["binsMissingPositiveExtrema"], 14);
+    assert_eq!(widths[0]["uniform"]["binsMissingNegativeExtrema"], 15);
+    assert_eq!(widths[0]["uniform"]["binsMissingBothExtrema"], 13);
+    assert_eq!(widths[3]["uniform"]["binsMissingPositiveExtrema"], 118);
+    assert_eq!(widths[3]["uniform"]["binsMissingNegativeExtrema"], 125);
+    assert_eq!(widths[3]["uniform"]["binsMissingBothExtrema"], 115);
+
+    let quiet = row("Quiet Nave");
+    assert_eq!(quiet["positionBits"], 1_060_110_336);
+    assert!(close(
+        &quiet["widths"][0]["uniform"]["peakAbsShortfall"],
+        0.029150784015655518
+    ));
+    assert!(close(
+        &quiet["widths"][1]["uniform"]["peakAbsShortfall"],
+        0.014907002449035645
+    ));
+    assert!(close(
+        &quiet["widths"][2]["uniform"]["peakAbsShortfall"],
+        0.005720376968383789
+    ));
+    assert_eq!(quiet["widths"][3]["uniform"]["peakAbsShortfall"], 0.0);
+    assert_eq!(quiet["widths"][3]["uniform"]["exactSourceMax"], false);
+    assert_eq!(
+        quiet["widths"][2]["uniform"]["binsMissingPositiveExtrema"],
+        63
+    );
+    assert_eq!(
+        quiet["widths"][2]["uniform"]["binsMissingNegativeExtrema"],
+        60
+    );
+    assert_eq!(quiet["widths"][2]["uniform"]["binsMissingBothExtrema"], 59);
+
+    let steam = row("Steam Tunnel");
+    assert!(close(&steam["sourceMin"], -0.9991425275802612));
+    assert!(close(&steam["sourceMax"], 0.9421087503433228));
+    assert!(close(
+        &steam["widths"][0]["uniform"]["peakAbsShortfall"],
+        0.0824127197265625
+    ));
+    assert!(close(
+        &steam["widths"][1]["uniform"]["peakAbsShortfall"],
+        0.3174040913581848
+    ));
+    assert!(close(
+        &steam["widths"][2]["uniform"]["peakAbsShortfall"],
+        0.2887270450592041
+    ));
+    assert!(close(
+        &steam["widths"][3]["uniform"]["peakAbsShortfall"],
+        0.1521310806274414
+    ));
+    assert!(steam["widths"].as_array().unwrap().iter().all(|width| {
+        width["extrema"]["exactSourceMin"] == true && width["extrema"]["exactSourceMax"] == true
+    }));
+    assert_eq!(
+        steam["widths"][1]["uniform"]["binsMissingPositiveExtrema"],
+        32
+    );
+    assert_eq!(
+        steam["widths"][1]["uniform"]["binsMissingNegativeExtrema"],
+        31
+    );
+    assert_eq!(steam["widths"][1]["uniform"]["binsMissingBothExtrema"], 31);
+
+    let cache = &fixture["cacheScenarios"];
+    assert_eq!(cache["widthReuseThenNarrowTabSwitch"]["requests"], 5);
+    assert_eq!(cache["widthReuseThenNarrowTabSwitch"]["builds"], 3);
+    assert_eq!(cache["widthReuseThenNarrowTabSwitch"]["hits"], 2);
+    assert_eq!(cache["explicitInvalidation"]["requests"], 3);
+    assert_eq!(cache["explicitInvalidation"]["builds"], 2);
+    assert_eq!(cache["explicitInvalidation"]["hits"], 1);
+    assert_eq!(cache["continuousMorphBitChanges"]["requests"], 8);
+    assert_eq!(cache["continuousMorphBitChanges"]["builds"], 8);
+    assert_eq!(cache["continuousMorphBitChanges"]["hits"], 0);
+    assert_eq!(cache["algorithmKeySeparation"]["builds"], 2);
+    assert_eq!(cache["algorithmKeySeparation"]["hits"], 0);
+
+    let boundary = &fixture["boundaryWitnesses"];
+    assert_eq!(boundary["zeroColumnsExtremaUnavailable"], true);
+    assert_eq!(boundary["zeroColumnsUniformUnavailable"], true);
+    assert_eq!(boundary["columnsAboveSourceUnavailable"], true);
+    assert_eq!(boundary["nonFiniteExtremaUnavailable"], true);
+    assert_eq!(boundary["nonFiniteUniformUnavailable"], true);
+    assert_eq!(boundary["singleColumnUniformUsesFirstSample"], true);
+    assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
+}

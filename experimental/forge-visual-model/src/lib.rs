@@ -1590,3 +1590,84 @@ pub fn rotary_modulation_overlay(
 
 #[cfg(test)]
 mod tests;
+
+/// Exact finite sample extrema. Returns `None` for an empty input or any
+/// non-finite sample because display geometry must not silently clamp data.
+pub fn finite_min_max(samples: &[f32]) -> Option<(f32, f32)> {
+    if samples.is_empty() || !samples.iter().all(|sample| sample.is_finite()) {
+        return None;
+    }
+    let mut minimum = samples[0];
+    let mut maximum = samples[0];
+    for &sample in &samples[1..] {
+        minimum = minimum.min(sample);
+        maximum = maximum.max(sample);
+    }
+    Some((minimum, maximum))
+}
+
+/// Extrema-preserving vertical-column reduction for dense waveform geometry.
+///
+/// The input is partitioned into contiguous non-overlapping sample ranges:
+/// column `i` covers `i*len/columns .. (i+1)*len/columns`. This exact partition
+/// covers every source sample once, so the union of output min/max pairs always
+/// preserves the global source extrema bit-for-bit. The result is display
+/// geometry only; it is not a decimated audio or analysis signal.
+pub fn reduce_extrema_pairs(samples: &[f32], columns: usize) -> Option<Vec<(f32, f32)>> {
+    finite_min_max(samples)?;
+    if columns == 0 || columns > samples.len() {
+        return None;
+    }
+    let len = samples.len();
+    let mut out = Vec::with_capacity(columns);
+    for column in 0..columns {
+        let start = column * len / columns;
+        let end = (column + 1) * len / columns;
+        let (minimum, maximum) = finite_min_max(&samples[start..end])?;
+        out.push((minimum, maximum));
+    }
+    Some(out)
+}
+
+/// Uniform endpoint-inclusive sample decimation for comparison against the
+/// extrema-preserving display reduction. Column zero is source sample zero and
+/// the final column is the final source sample; interior indexes use exact
+/// integer floor spacing. This deliberately does not preserve interior peaks.
+pub fn reduce_uniform_samples(samples: &[f32], columns: usize) -> Option<Vec<f32>> {
+    finite_min_max(samples)?;
+    if columns == 0 || columns > samples.len() {
+        return None;
+    }
+    if columns == 1 {
+        return Some(vec![samples[0]]);
+    }
+    let last = samples.len() - 1;
+    let steps = columns - 1;
+    Some(
+        (0..columns)
+            .map(|column| {
+                let index = ((column as u128 * last as u128) / steps as u128) as usize;
+                samples[index]
+            })
+            .collect(),
+    )
+}
+
+/// Uniform endpoint-inclusive source indexes used by
+/// [`reduce_uniform_samples`]. Exposing the indexes makes the comparison
+/// geometry auditable without inferring a rasterizer.
+pub fn uniform_sample_indexes(len: usize, columns: usize) -> Option<Vec<usize>> {
+    if len == 0 || columns == 0 || columns > len {
+        return None;
+    }
+    if columns == 1 {
+        return Some(vec![0]);
+    }
+    let last = len - 1;
+    let steps = columns - 1;
+    Some(
+        (0..columns)
+            .map(|column| ((column as u128 * last as u128) / steps as u128) as usize)
+            .collect(),
+    )
+}
