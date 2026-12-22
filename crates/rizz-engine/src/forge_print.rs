@@ -201,6 +201,8 @@ impl<'a> BoundSource<'a> {
     /// bank. An absent or cleared bank keeps the v1 no-automation key.
     pub fn with_automation(mut self, track: &Track) -> Result<Self> {
         let bank = Lanes::read(track).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        bank.check_instrument(self.slot)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let rack =
             RackInputs::read(track).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         self.inputs.automation = if bank.lanes.is_empty() {

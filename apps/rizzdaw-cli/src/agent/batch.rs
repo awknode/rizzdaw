@@ -266,6 +266,21 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
                 .require_owner(&doc, index, &action.value)
                 .map_err(|e| invalid_action(index, e))?;
         }
+        if forge_lane
+            && let Some(suffix) = action.value["target"]
+                .as_str()
+                .and_then(|key| key.strip_prefix("forge:"))
+                .filter(|key| key.starts_with("matrix."))
+        {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            doc = super::catalog::check("automate", &action.value)
+                .and_then(|()| forge.depth(&doc, &action.value, suffix))
+                .and_then(checked)
+                .map_err(|message| invalid_action(index, message))?;
+            continue;
+        }
         match action.value["op"].as_str() {
             Some("tempo") => tempo_change = Some(index),
             Some("clip" | "trim" | "crossfade" | "uncrossfade" | "modulate") if !forge_motion => {

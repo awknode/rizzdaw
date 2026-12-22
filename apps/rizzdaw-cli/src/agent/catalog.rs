@@ -214,7 +214,7 @@ fn definitions() -> Vec<Value> {
             "Replace a curve. Use lane + points for volume/pan offsets or cutoff in Hz. For a device or mapped rack macro use target and either points or a generator. [] clears.",
             &["track"],
             json!({"track":track,"lane":{"enum":["volume","pan","cutoff"]},
-                "target":{"type":"string","description":"device:Filter/freq_hz (local insert UUID or unique name), rack:macro.1 through rack:macro.8 (normalized 0 to 1), or after forge: forge:filter1.cutoff / filter2.cutoff in Hz, osc1.pos / osc2.pos / osc1.level / osc2.level in 0..1, glide.time in seconds"},
+                "target":{"type":"string","description":"device:Filter/freq_hz (local insert UUID or unique name), rack:macro.1 through rack:macro.8 (normalized 0 to 1), or after forge: forge:filter1.cutoff / filter2.cutoff in Hz, osc1.pos / osc2.pos / osc1.level / osc2.level in 0..1, glide.time in seconds. Occupied forge:matrix.1.depth through forge:matrix.16.depth: signed -1..1; clear with points:[] before replacing a route."},
                 "generator":motion::generator(&tick),
                 "points":{"type":"array","maxItems":1024,"items":{"type":"object","additionalProperties":false,"required":["tick","value"],
                     "properties":{"tick":tick,"value":{"type":"number","ranges":{"volume":[-60,12],"pan":[-1,1],"cutoff":[20,20000]}}}}}}),
@@ -316,7 +316,9 @@ fn forge_parameters() -> Value {
                 "plain":[d.min,d.max],"taper":if d.taper==Taper::Log {"log"} else {"linear"}}),
         };
         entry["description"] = json!(d.help);
-        if V1::destination(d.key).is_some() {
+        if V1::destination(d.key).is_some()
+            || rizz_engine::forge_node::lanes::depth_slot(&format!("forge.{}", d.key)).is_some()
+        {
             entry["target"] = json!(format!("forge:{}", d.key));
         }
         controls[d.key] = entry;

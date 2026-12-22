@@ -235,7 +235,7 @@ fn ordinal(text: &str, max: usize) -> Option<usize> {
     Some(n - 1)
 }
 
-fn source(text: &str) -> Option<Source> {
+pub(crate) fn source(text: &str) -> Option<Source> {
     let number = |prefix, max| ordinal(text.strip_prefix(prefix)?, max).map(|n| n as u8 + 1);
     Some(match text {
         "velocity" => Source::Velocity,
@@ -252,6 +252,32 @@ fn source(text: &str) -> Option<Source> {
                 .or_else(|| number("macro", 8).map(Source::Macro));
         }
     })
+}
+
+/// Read a route's identity without resolving or building oscillator tables.
+/// The signed manual depth and its optional scalar override aren't identity.
+pub(crate) fn route_at(
+    slot: &NativeInstrumentSlot,
+    number: u8,
+) -> Result<(String, Option<String>, String), String> {
+    if slot.patch_json.len() > NativeInstrumentSlot::MAX_PATCH_BYTES {
+        return Err("Oversized Forge patch".into());
+    }
+    let patch = read_patch(&slot.patch_json)?;
+    let mut matches = patch.route.into_iter().filter(|r| r.slot == number);
+    let Some(r) = matches.next() else {
+        return Err(format!(
+            "Matrix {number} is empty · assign a route before automating depth"
+        ));
+    };
+    if matches.next().is_some()
+        || source(&r.source).is_none()
+        || r.via.as_deref().is_some_and(|s| source(s).is_none())
+        || control_id(&r.dest).is_none()
+    {
+        return Err(format!("Invalid or ambiguous Matrix route {number}"));
+    }
+    Ok((r.source, r.via, r.dest))
 }
 
 fn token(text: &str) -> bool {

@@ -168,6 +168,27 @@ impl<'a> Drafts<'a> {
         }
     }
 
+    // The track's original slot remains pinned until transaction preflight.
+    // A preceding patch edit may already have changed its Matrix assignment.
+    pub(super) fn depth(
+        &self,
+        doc: &Document,
+        action: &Value,
+        suffix: &str,
+    ) -> std::result::Result<Arc<Document>, String> {
+        let i = edit::track_index(doc, text(action, "track")?)?;
+        let mut tracks = doc.tracks().to_vec();
+        let track = &tracks[i];
+        let draft = self
+            .active
+            .iter()
+            .find(|d| d.owner == track.id())
+            .ok_or("Missing Forge owner")?;
+        let updated = edit::matrix_depth(track, action, suffix, &draft.slot)?;
+        tracks[i] = Arc::new(updated);
+        Ok(Arc::new(doc.clone().with_tracks(tracks)))
+    }
+
     pub(super) fn edit(
         &mut self,
         doc: &Document,
@@ -180,7 +201,14 @@ impl<'a> Drafts<'a> {
         let previous = old.as_ref().map(|d| d.slot.patch_json.as_str());
         let patch_json = forge_edit::patch(previous, action)?;
         if let Some(draft) = old {
-            draft.slot.patch_json = patch_json;
+            let next = NativeInstrumentSlot {
+                patch_json,
+                ..draft.slot.clone()
+            };
+            // Check every edit, not just the final slot: a delete/recreate in
+            // one batch must not inherit a previously bound depth curve.
+            rizz_engine::forge_node::lanes::Lanes::read(track)?.check_instrument(&next)?;
+            draft.slot = next;
             draft.index = index;
         } else {
             if live_midi(track) {

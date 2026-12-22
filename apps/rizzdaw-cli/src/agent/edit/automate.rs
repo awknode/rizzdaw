@@ -234,6 +234,32 @@ fn curve(a: &Value, bounds: Bounds<'_>) -> Result<Vec<Point>, String> {
     }
 }
 
+pub(in crate::agent) fn matrix_depth(
+    t: &Track,
+    a: &Value,
+    suffix: &str,
+    slot: &rizz_core::NativeInstrumentSlot,
+) -> Result<Track, String> {
+    use rizz_engine::forge_node::lanes::{Lanes, bounds};
+    let target = format!("forge.{suffix}");
+    let (min, max) = bounds(&target)
+        .ok_or("target: expected forge:matrix.1.depth through forge:matrix.16.depth")?;
+    let points = curve(
+        a,
+        Bounds {
+            key: &target,
+            min,
+            max,
+        },
+    )?;
+    let mut bank = Lanes::read(t)?;
+    if points.is_empty() && !bank.lanes.iter().any(|l| l.target == target) {
+        return Ok(t.clone());
+    }
+    bank.set_depth(slot, &target, points)?;
+    Ok(t.clone().with_passthrough(bank.apply(t)?))
+}
+
 pub(super) fn forge(t: &Track, a: &Value, suffix: &str) -> Result<Track, String> {
     use rizz_engine::forge_node::lanes::{Lane, Lanes, bounds};
     let target = format!("forge.{suffix}");

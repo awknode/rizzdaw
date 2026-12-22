@@ -242,6 +242,13 @@ impl StudioInstrument {
         let tempo = TempoBpm::new(bpm).map_err(|_| ForgeLiveError::InvalidPatch)?;
         let rack = track_rack(track, true).map_err(|_| ForgeLiveError::InvalidPatch)?;
         let lanes = Lanes::read(track).map_err(|_| ForgeLiveError::InvalidPatch)?;
+        lanes
+            .check_instrument(
+                track
+                    .native_instrument()
+                    .ok_or(ForgeLiveError::InvalidPatch)?,
+            )
+            .map_err(|_| ForgeLiveError::InvalidPatch)?;
         Self::prepare_with_bases(patch, rack, lanes, sample_rate, max_frames, tempo)
     }
 

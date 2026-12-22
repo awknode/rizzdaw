@@ -23,6 +23,7 @@ mod wobble;
 
 pub(super) use arrangement::inspect_crossfade;
 pub(super) use audio::AudioInputs;
+pub(super) use automate::matrix_depth;
 pub(super) use modulate::append as style_motion;
 pub(super) use wobble::wobble;
 
