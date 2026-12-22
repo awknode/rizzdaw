@@ -146,6 +146,12 @@ impl DocumentController {
         if !patch.device_keys.iter().any(|key| key.device == device) {
             return self.edit(command);
         }
+        let slot = owner
+            .devices()
+            .iter()
+            .find(|slot| slot.id() == device)
+            .context("Key device removed")?;
+        self.guard_device_key(owner.id(), slot)?;
         patch.device_keys.retain(|key| key.device != device);
         let unbound = patch.apply(owner).map_err(anyhow::Error::msg)?;
         let mut tracks = doc.tracks().to_vec();

@@ -325,6 +325,31 @@ impl DocumentController {
         self.change_route(id, output, |p| p.output = output)
     }
 
+    // A key can also disappear as part of a device removal or move. Require
+    // the same writable snapshot in either case, including imported locks.
+    pub(super) fn guard_device_key(&self, owner: TrackId, slot: &DeviceSlot) -> Result<()> {
+        ensure!(
+            self.extensions().newer_schema.is_none(),
+            "Newer project is read-only"
+        );
+        ensure!(
+            !self.history.in_gesture() && !self.plugin_changes_pending(),
+            "Finish the current edit before changing the key"
+        );
+        ensure!(!self.track_locked(owner)?, "Channel is locked");
+        let fields: serde_json::Map<String, Value> =
+            serde_json::from_str(slot.passthrough().as_json().unwrap_or("{}"))?;
+        for map in std::iter::once(&fields).chain(self.extensions().devices.get(&slot.id())) {
+            for key in ["locked", "org.rizzdaw.locked"] {
+                ensure!(
+                    map.get(key).is_none_or(|v| v.as_bool() == Some(false)),
+                    "Key routing is locked"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// The existing v2 device edge carries the source and the tap through
     /// undo, project saves, graph validation, delay compensation and bounce.
     /// A stale picker must never replace a newer route, even after undo.
@@ -341,18 +366,21 @@ impl DocumentController {
             revision == self.document_revision(),
             "Routing changed · select the insert again"
         );
-        ensure!(
-            !self.plugin_changes_pending() && !self.history.in_gesture(),
-            "Finish the current edit before changing the key"
-        );
         let chain = self.editable_chain(rizz_core::edit::DeviceTarget::Track(owner))?;
-        ensure!(chain.iter().any(|slot| slot.id() == device && matches!(slot.kind(), DeviceKind::Clap { instance: live, plugin_id, .. } if *live == instance && plugin_id.starts_with("vst3:"))), "Select the same VST3 effect on this track");
+        let slot = chain
+            .iter()
+            .find(|slot| slot.id() == device)
+            .context("Insert no longer on this track")?;
+        ensure!(
+            matches!(slot.kind(), DeviceKind::Clap { instance: live, plugin_id, .. } if *live == instance && plugin_id.starts_with("vst3:")),
+            "Select the same VST3 effect on this track"
+        );
+        self.guard_device_key(owner, slot)?;
         if let Some(id) = source {
             ensure!(id != owner, "A track cannot key its own insert");
-            ensure!(
-                self.effect_key_width(instance).is_some(),
-                "Activate an effect with one mono or stereo auxiliary input"
-            );
+            // Adding or replacing a source requires the exact approved live
+            // processor. Disconnect remains possible offline or during retirement.
+            self.verify_key_target(slot, instance)?;
         }
         self.change_route(owner, source, |patch| {
             if let Some(source) = source {

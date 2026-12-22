@@ -82,6 +82,9 @@ pub(super) struct Rack {
     // The user authorizes a particular instance from a particular scan,
     // never an arbitrary binary path embedded in a project.
     grants: HashMap<Id, Grant>,
+    // Explicit activation must report restore errors to the caller. Automatic
+    // restores after history changes can instead leave an effect offline.
+    activating: Option<Id>,
     loaded: HashMap<Id, DeviceKind>,
     retiring: HashSet<Id>,
     restart: HashSet<Id>,
@@ -92,6 +95,7 @@ impl Default for Rack {
         Self {
             host: PluginHostService::new_with_clap(ScanCache::new()),
             grants: HashMap::new(),
+            activating: None,
             loaded: HashMap::new(),
             retiring: HashSet::new(),
             restart: HashSet::new(),
@@ -244,16 +248,32 @@ impl Rack {
             if self.loaded.contains_key(instance) {
                 continue;
             }
-            self.verify(*instance, plugin_id)?;
-            let outcome = self.host.restore_instance(
-                plugin_id,
-                plugin_name,
-                *instance,
-                state.as_ref().map(Blob::as_bytes),
-            );
-            if outcome != RestoreOutcome::Restored {
-                self.host.remove_instance(*instance);
-                anyhow::bail!("Could not restore {plugin_name}: {outcome:?}");
+            let retained_effect = self.activating != Some(*instance)
+                && !grant.instrument
+                && grant.plugin.starts_with("vst3:");
+            let restore = self.verify(*instance, plugin_id).and_then(|_| {
+                let outcome = self.host.restore_instance(
+                    plugin_id,
+                    plugin_name,
+                    *instance,
+                    state.as_ref().map(Blob::as_bytes),
+                );
+                if outcome != RestoreOutcome::Restored {
+                    self.host.remove_instance(*instance);
+                    anyhow::bail!("Could not restore {plugin_name}: {outcome:?}");
+                }
+                Ok(())
+            });
+            if let Err(error) = restore {
+                if !retained_effect {
+                    return Err(error);
+                }
+                // A rescan/module replacement can race retirement or Undo.
+                // Revoke only this prior grant. Compile the saved slot offline
+                // with its key, blob and lanes intact. A later scan alone must
+                // not authorize a replacement binary or retry a failed restore.
+                self.grants.remove(instance);
+                continue;
             }
             self.loaded.insert(*instance, slot.kind().clone());
         }
@@ -311,6 +331,21 @@ impl DocumentController {
             return None;
         }
         rack.host.key_input_width(instance)
+    }
+    pub(super) fn verify_key_target(&self, slot: &DeviceSlot, instance: Id) -> Result<()> {
+        let rack = &self.audio.plugins;
+        let DeviceKind::Clap { plugin_id, .. } = slot.kind() else {
+            anyhow::bail!("Select a VST3 effect")
+        };
+        ensure!(
+            rack.loaded.get(&instance) == Some(slot.kind())
+                && !rack.retiring.contains(&instance)
+                && self.audio.plan.device_available(slot.id()) == Some(true)
+                && matches!(self.effect_key_width(instance), Some(1 | 2))
+                && !rack.verify(instance, plugin_id)?,
+            "Activate an effect with one mono or stereo auxiliary input"
+        );
+        Ok(())
     }
     pub fn offline_inserts(&self) -> usize {
         slots(self.project()).filter(|s|matches!(s.kind(),DeviceKind::Clap{instance,..} if !self.plugin_live(*instance))).count()
@@ -371,6 +406,8 @@ impl DocumentController {
             return Some(
                 if self.offline_inserts() == 0 {
                     "External plugins ready"
+                } else if self.audio.plugins.retiring.is_empty() {
+                    "External plugin offline · scan and activate again"
                 } else {
                     "Waiting for external plugins"
                 }
@@ -580,7 +617,10 @@ impl DocumentController {
             self.check_instrument_track(DeviceTarget::Track(track.id()))?;
         }
         self.audio.plugins.approve(instance, grant)?;
-        if let Err(err) = self.audio.rebuild(self.history.current()) {
+        self.audio.plugins.activating = Some(instance);
+        let result = self.audio.rebuild(self.history.current());
+        self.audio.plugins.activating = None;
+        if let Err(err) = result {
             self.audio.plugins.grants.remove(&instance);
             return Err(err);
         }
@@ -841,6 +881,10 @@ impl DocumentController {
         Ok(host)
     }
 }
+
+#[cfg(test)]
+#[path = "plugins/key_transitions.rs"]
+mod key_transitions;
 
 #[cfg(test)]
 mod tests {
