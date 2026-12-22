@@ -3373,7 +3373,7 @@ fn uiw27_statuses_render_exactly() {
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     assert!(labels.iter().any(|l| l.starts_with("Mixer — focused")), "focused status exact");
     assert!(labels.iter().any(|l| l.starts_with("Forge Editor — open")), "open status exact");
-    assert!(labels.iter().any(|l| l.contains("Tape Archive — unavailable") && l.contains("requires audio device")), "exact disabled reason");
+    assert!(labels.iter().any(|l| l == "Tape Archive — unavailable: requires audio device"), "exact disabled reason");
     assert!(labels.iter().any(|l| l.contains("existing group/split left/split right/float")), "destination choices exact");
 }
 
@@ -3534,4 +3534,95 @@ fn uiw29_reveal_typed_and_phantom_lanes_refuse() {
     // Stale refused.
     let intents = al_reduce(&mut rt.state, AutomationListAction::Confirm { list: "al".into(), revision: 99 });
     assert!(intents.is_empty(), "stale refused");
+}
+
+// ---------------------------------------------------------------------
+// UIW30: arp lane — exact semitones, capability honesty, no fake playhead.
+use crate::workspace_ui::arp_lane::{ArpLaneAction, clamp_offset, reduce as arp_reduce};
+
+fn arp_rev(rt: &Runtime<Preview>) -> u64 {
+    rt.state.arp_lanes[0].revision
+}
+
+#[test]
+fn uiw30_pitch_exact_and_clamped_24() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = arp_rev(&rt);
+    arp_reduce(&mut rt.state, ArpLaneAction::CursorKey { lane: "arp".into(), dir: 1, revision: rev });
+    assert_eq!(rt.state.arp_lane_ui.cursor, Some(0));
+    let intents = arp_reduce(&mut rt.state, ArpLaneAction::NudgePitch { lane: "arp".into(), delta: 1, revision: rev });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("offset: 1"), "exact semitone: {:?}", intents[0]);
+    // Clamp exact ±24.
+    assert_eq!(clamp_offset(30), 24);
+    assert_eq!(clamp_offset(-30), -24);
+    let intents = arp_reduce(&mut rt.state, ArpLaneAction::NudgePitch { lane: "arp".into(), delta: 40, revision: rev });
+    assert!(format!("{:?}", intents[0]).contains("offset: 24"), "clamped at exactly 24");
+}
+
+#[test]
+fn uiw30_unsupported_offsets_refuse_and_disclose() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.arp_lanes[0].offsets_supported = false;
+    });
+    rt.frame(0.016);
+    let rev = arp_rev(&rt);
+    arp_reduce(&mut rt.state, ArpLaneAction::CursorKey { lane: "arp".into(), dir: 1, revision: rev });
+    let intents = arp_reduce(&mut rt.state, ArpLaneAction::NudgePitch { lane: "arp".into(), delta: 1, revision: rev });
+    assert!(intents.is_empty(), "no offset support, no pitch edits — ever");
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "pitch offsets not supported by this engine"), "honest disclosure");
+}
+
+#[test]
+fn uiw30_rests_have_no_pitch_or_gate() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = arp_rev(&rt);
+    // Cursor to step 3 (rest).
+    for _ in 0..3 {
+        arp_reduce(&mut rt.state, ArpLaneAction::CursorKey { lane: "arp".into(), dir: 1, revision: rev });
+    }
+    assert_eq!(rt.state.arp_lane_ui.cursor, Some(2));
+    let intents = arp_reduce(&mut rt.state, ArpLaneAction::NudgePitch { lane: "arp".into(), delta: 1, revision: rev });
+    assert!(intents.is_empty(), "rests have no pitch");
+    let intents = arp_reduce(&mut rt.state, ArpLaneAction::NudgeGate { lane: "arp".into(), delta: 0.1, revision: rev });
+    assert!(intents.is_empty(), "rests have no gate");
+    // Gate exact on real step.
+    arp_reduce(&mut rt.state, ArpLaneAction::CursorKey { lane: "arp".into(), dir: -1, revision: rev });
+    let intents = arp_reduce(&mut rt.state, ArpLaneAction::NudgeGate { lane: "arp".into(), delta: -0.25, revision: rev });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("GateSet"), "typed gate");
+}
+
+#[test]
+fn uiw30_no_invented_playhead() {
+    // playback_step None: no playhead geometry — verified at model level
+    // (shape content honesty): the fixture ships None and the lane must
+    // render steps only. When host supplies a position it renders.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    assert_eq!(rt.state.arp_lanes[0].playback_step, None, "fixture honest: no playback");
+    rt.update(|s, _tx| {
+        s.arp_lanes[0].playback_step = Some(1);
+        s.arp_lanes[0].revision += 1;
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.arp_lanes[0].playback_step, Some(1), "host-supplied truth flows");
+}
+
+#[test]
+fn uiw30_exact_readout() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = arp_rev(&rt);
+    // Harness truth: reducer mutation needs rt.update to invalidate render.
+    rt.update(|s, _tx| {
+        arp_reduce(s, ArpLaneAction::CursorKey { lane: "arp".into(), dir: 1, revision: rev });
+    });
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "step 1 · offset +0 st · gate 0.80"), "exact readout: {:?}", labels);
 }

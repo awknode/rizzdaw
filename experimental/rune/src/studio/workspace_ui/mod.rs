@@ -21,6 +21,7 @@ pub mod drop_overlay;
 pub mod console_nav;
 pub mod meter_detail;
 pub mod mod_routes;
+pub mod arp_lane;
 pub mod automation_list;
 pub mod preset_switcher;
 pub mod surface_picker;
