@@ -23,6 +23,9 @@ use std::{
 
 #[path = "mix/bank.rs"]
 mod bank;
+#[cfg(feature = "workspace-experimental")]
+#[path = "mix/chooser.rs"]
+mod chooser;
 #[path = "mix/console.rs"]
 mod console;
 #[cfg(feature = "workspace-experimental")]
@@ -137,6 +140,8 @@ pub struct State {
     expanded_sends: HashSet<TrackId>,
     folded_groups: HashSet<TrackId>,
     sends: sends::State,
+    #[cfg(feature = "workspace-experimental")]
+    chooser: chooser::State,
     #[cfg(feature = "workspace-experimental")]
     send_entry: send_entry::State,
     duck_trigger_drafts: HashMap<TrackId, bool>,
@@ -2241,6 +2246,8 @@ fn open_routing_popup(s: &mut Studio, popup: RoutingPopup, tx: &mut Tx) {
 fn close_routing_popup(s: &mut Studio, tx: &mut Tx, restore_focus: bool) {
     s.mix.popup.take();
     s.mix.sends.picker = None;
+    #[cfg(feature = "workspace-experimental")]
+    s.mix.chooser.dismiss();
     if restore_focus {
         tx.focus("mix-bank", false);
     }
@@ -2732,7 +2739,13 @@ fn popup_frame(width: f32, height: f32, anchor: String, label: String, t: Tokens
         .focusable(true)
         .focus_ring(2.0, 1.0, t.text)
         .on_press(|_: &mut Studio, _: &mut Tx| {})
-        .on_escape(|s: &mut Studio, tx| close_routing_popup(s, tx, true))
+        .on_escape(|s: &mut Studio, tx| {
+            #[cfg(feature = "workspace-experimental")]
+            if matches!(s.mix.popup, Some(RoutingPopup::Send { .. })) && chooser::escape(s, tx) {
+                return;
+            }
+            close_routing_popup(s, tx, true);
+        })
         .size(width, height)
         .fill(t.panel)
         .radius(7.0)
@@ -2762,22 +2775,22 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
     let address = sends::Address::new(strip, index);
     let old = strip.sends.get(index).copied();
     let selected_pre = old.map_or(s.mix.sends.draft_pre, |slot| slot.pre);
-    let width = 272.0;
+    let width = if WORKSPACE { 308.0 } else { 272.0 };
     let inner = width - 20.0;
+    #[cfg(not(feature = "workspace-experimental"))]
     let choices: Vec<_> = strip
         .destinations
         .iter()
         .filter(|(target, _)| strip.permits_send(index, *target))
         .map(|(target, name)| (*target, name.clone()))
         .collect();
-    let row_h = 24.0;
-    let row_step = row_h + 1.0;
-    let list_content_h = if choices.is_empty() {
-        row_h
-    } else {
-        choices.len() as f32 * row_step - 1.0
+    #[cfg(not(feature = "workspace-experimental"))]
+    let (row_h, row_step, list_content_h, list_h) = {
+        let height = choices.len().max(1) as f32 * 25.0 - 1.0;
+        (24., 25., height, height.min(104.))
     };
-    let list_h = list_content_h.min(104.0);
+    #[cfg(feature = "workspace-experimental")]
+    let list_h = chooser::HEIGHT - 16.;
     let disconnect_h = if old.is_some() { 32.0 } else { 0.0 };
     let list_y = if old.is_some() { 111.0 } else { 80.0 };
     let height = list_y + list_h + disconnect_h + 9.0;
@@ -2805,14 +2818,17 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
             .color(t.text)
             .absolute(10.0, 9.0)
             .a11y_hidden(),
-    )
-    .child(
-        text("DESTINATION")
-            .font(MICRO)
-            .color(t.secondary)
-            .absolute(10.0, list_y - 16.0)
-            .a11y_hidden(),
     );
+    #[cfg(not(feature = "workspace-experimental"))]
+    {
+        popup = popup.child(
+            text("DESTINATION")
+                .font(MICRO)
+                .color(t.secondary)
+                .absolute(10.0, list_y - 16.0)
+                .a11y_hidden(),
+        );
+    }
 
     let tap_w = (inner - 4.0) / 2.0;
     for (pre, label, x) in [
@@ -2847,6 +2863,11 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
     if let Some(slot) = old {
         popup = popup.child(sends::gain_row(strip, address, slot, inner, t).absolute(10., 60.));
     }
+    #[cfg(feature = "workspace-experimental")]
+    {
+        popup = popup.child(chooser::view(s, strip, index, inner, t).absolute(10., list_y - 16.));
+    }
+    #[cfg(not(feature = "workspace-experimental"))]
     if choices.is_empty() {
         popup = popup.child(
             text("No available buses · add a return")
@@ -5820,6 +5841,134 @@ mod tests {
             rt.state.song.ctl.undo_stack().undo_len() > before,
             "send-level page edits must commit to history"
         );
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn send_chooser_bounds_rows_and_routes_a_keyboard_search_beyond_page_one() -> anyhow::Result<()>
+    {
+        use crate::workspace_ui::route_chooser::MAX_MOUNTED_ROWS;
+        let (mut rt, source, _) = routing_runtime(0)?;
+        for _ in 0..MAX_MOUNTED_ROWS {
+            rt.state.song.ctl.add_return(ReturnKind::Empty)?;
+        }
+        let last = rt.state.song.ctl.add_return(ReturnKind::Empty)?;
+        let query = rt
+            .state
+            .song
+            .doc()
+            .track(last)
+            .unwrap()
+            .name()
+            .to_uppercase();
+        let original = rt.state.song.doc().clone();
+        let row = format!("mix-send-choice-{source}-0-{last}");
+        let mounted = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .iter()
+                .filter(|e| {
+                    !e.exiting
+                        && e.key.as_deref().is_some_and(|key| {
+                            key.starts_with(&format!("mix-send-choice-{source}-0-"))
+                        })
+                })
+                .count()
+        };
+        rt.frame(0.);
+        rt.click(&send_target_key(source, 0));
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-send-search"));
+        assert_eq!(mounted(&rt), MAX_MOUNTED_ROWS);
+        assert!(rt.find(&row).is_none());
+        key(&mut rt, Key::PageDown);
+        assert!(rt.find(&row).is_some());
+        key(&mut rt, Key::PageUp);
+        rt.paste(&query);
+        rt.frame(0.016);
+        assert_eq!(mounted(&rt), 1);
+        assert!(rt.find(&row).is_some());
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+        key(&mut rt, Key::Enter);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(
+            routing_strip(&rt.state, source).unwrap().sends[0].target,
+            last
+        );
+        assert_eq!(rt.state.mix.chooser.ui.gesture_seq, 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(routing_strip(&rt.state, source).unwrap().sends.is_empty());
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn send_search_escape_layers_and_reopen_retire_an_old_selection() -> anyhow::Result<()> {
+        let (mut rt, source, returns) = routing_runtime(1)?;
+        let original = rt.state.song.doc().clone();
+        let address = sends::Address::new(&routing_strip(&rt.state, source).unwrap(), 0);
+        let picker = send_target_key(source, 0);
+        rt.frame(0.);
+        rt.click(&picker);
+        rt.frame(0.016);
+        let generation = rt.state.mix.chooser.generation;
+        rt.paste("no such destination");
+        rt.frame(0.016);
+        assert!(rt.find("mix-send-no-matches").is_some());
+        key(&mut rt, Key::Enter);
+        key(&mut rt, Key::Escape);
+        assert!(rt.state.mix.chooser.ui.pending_source.is_none());
+        assert_eq!(rt.state.mix.chooser.ui.search.text, "no such destination");
+        key(&mut rt, Key::Escape);
+        assert!(rt.state.mix.chooser.ui.search.text.is_empty());
+        assert!(rt.state.mix.popup.is_some());
+        key(&mut rt, Key::Escape);
+        assert!(rt.state.mix.popup.is_none());
+        rt.click(&picker);
+        rt.frame(0.016);
+        let target = returns[1];
+        rt.update(move |s, tx| chooser::choose(s, address, generation, target, tx));
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+        assert!(rt.state.mix.chooser.ui.pending_source.is_some());
+        assert_eq!(rt.state.mix.chooser.ui.gesture_seq, 0);
+        let (x, y) = rt
+            .find(&format!("mix-send-choice-{source}-0-{target}"))
+            .unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert_eq!(
+            routing_strip(&rt.state, source).unwrap().sends[0].target,
+            target
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn send_chooser_shows_device_loss_and_blocks_feedback_before_an_intent() -> anyhow::Result<()> {
+        let (mut rt, source, returns) = routing_runtime(0)?;
+        let bus = returns[0];
+        rt.state.song.ctl.set_mix_duck(source, Some(bus), 6.)?;
+        let original = rt.state.song.doc().clone();
+        rt.frame(0.);
+        rt.click(&send_target_key(source, 0));
+        rt.frame(0.016);
+        assert_eq!(detail_text(&rt, "mix-send-connection"), "Disconnected");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Feedback cycle"))
+        );
+        rt.click(&format!("mix-send-choice-{source}-0-{bus}"));
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+        assert_eq!(rt.state.mix.chooser.ui.gesture_seq, 0);
+        rt.update(|s, _| s.lost = true);
+        rt.frame(0.016);
+        assert_eq!(detail_text(&rt, "mix-send-connection"), "Audio offline");
         Ok(())
     }
 
