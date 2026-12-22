@@ -548,6 +548,13 @@ fn commit(s: &mut Studio) {
             return;
         }
     };
+    // A controller gesture or pending plugin edit can begin after Preview
+    // without advancing the document revision. record_midi would refuse it
+    // after consuming the take, even if the gesture ends with no changes.
+    if let Err(reason) = s.song.ctl.ensure_midi_batch_ready() {
+        s.pattern_panel.status = reason.to_string();
+        return;
+    }
     let Some(take) = s.pattern_panel.preview.take() else {
         return;
     };
