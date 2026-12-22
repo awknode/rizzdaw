@@ -1,5 +1,22 @@
 # WSP2 integration and acceptance ledger
 
+## Completion freeze — HOLD
+
+`task/astra093-rw26-integration` corrective preflight `f2c6dad6647fdaced47970be45059e020ad37bc6`, tree `91d3c5c52a3a0973159ace0635239ec1ac9875b9`, parent `7fdf4e9f51a46b12c4ecf536c55b29c3a1356137`. Rust 1.100.1; locked nested `experimental/rune/Cargo.toml`, features `workspace-experimental,manifold-experimental`; Rune `be411453add75cc6c9fae62d627a54d7a4e9a8a3`, Manifold `cc42fb663b94811eea403b369a63cc8c53659d03`. Use `--release --bin studio` for a genuine executable. See [source index](wsp2-deliveries.md) and [finite queue](wsp2-queues.md).
+
+| Revision and owner | Evidence | Remaining gate |
+|---|---|---|
+| Astra `f2c6dad66` | Clean pre/post. `cargo check --offline --locked -j1 -q --manifest-path experimental/rune/Cargo.toml --features workspace-experimental,manifold-experimental --tests --bins` exit 0 with warnings after restoring sparse Manifold, Forge interchange corpus and tests/fixtures inputs. | Type checking only. RE1 owns linked executables and test runs. |
+| RE1 [RW26](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959205734) `db0b9ff0f` | Wide and compact Matrix focus passed. Save 33/33; Welcome 33/34 and Recovery 27/28 share the same temporary Recents fixture. Record 10/11 failed at the pre-Stop clock assertion. | Recheck `1f5e5b833` with full filters and actual child discovery; `2e4112324` adds MIDI finalization. |
+| RE1 [supplement](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959254393) `db0b9ff0f` | Two Forge keyboard cases: 25 shell stops, one Forge root. Notes model included passive ruler keys. Files retry clipped the WAV; import batch 10/12. | Footer composite `7034c5ec3`, toolbar/ruler `c1d14f19d`, virtualized Files `7fdf4e9f5`. Discover lib group tests and actual grain gate names separately; empty filters earn no credit. |
+| RE1 [interactive](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959361971) `db0b9ff0f` | Genuine Studio SHA-256 `f9af646327d66fd03cfc3993125cd92f48f491c438f3fd593922a4cf16978adc`: blank → Gold Finch → C4 → save → quit → reopen, persisted note, two clean exits. | Repeat on consolidated executable, including manual changes to generated music. |
+| RE1 [Tidemarks correction](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959488259) | RW26 revised gain, five nonzero sources plus Master, 6,720,000 frames each at 48 kHz. Checker from `f2c6dad66` used the actual two published subdirectories: repeat passed, CLI vs native peak and RMS residual 0, no differing frame. Master SHA-256 `83de48ac4f6103b10da69f4d1fdbd6e10639b4aac0b668b07943a18f4571f5ee`. | Supersedes the outer WAV glob. Replay against tracked delivery `d98260863` and later corrections; listening outstanding. |
+| Astra `1a949df17` | Locked offline `rizz-engine` targets routing_keys, routing_v2 and vst3_key_routes: 22/22. CLAP device/class/instance binding, offline roundtrip and retirement. | Authorized installed effect, auxiliary width, automation, replacement and reopen on real hosts. |
+| RE2 `fe15b6001` callback investigation | [Measurement plan](rw26-callback.md); prior isolated 256-frame spikes inconclusive. | Ordinary and scheduler-instrumented runs, grain timing, paired Northbound first difference, real journey. |
+| Windows | Historical WW11 binary attribution disputed; see [platform evidence](wsp2-deliveries-platform.tsv). | Operator availability, exact non-test binary, physical output, UIA, focus, DPI, monitors, installed plugins, lifecycle and private handoff checks. |
+
+Final qualification requires a common source SHA and clean guards, positive discovery, genuine UI interactions and independent receipts. No current consolidated Windows or musician acceptance.
+
 Historical common Linux qualification pin: **RW21** `4b891f2e9e89a5a0b10ff9f81be07a5620edecc8`, tree
 `ffcc67021a38eb2ac6f0520b2562f77bd6085288`. See the
 [contributor reconciliation](wsp2-deliveries.md) for subsequent source changes.

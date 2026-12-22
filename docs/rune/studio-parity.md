@@ -125,7 +125,7 @@ or Export MIDI for Standard MIDI File interchange. Try **Ctrl+K → Help**,
 - [Recovery](recovery.md) writes verified sibling checkpoints while dirty.
   A Recover button offers a newer generation on subsequent opens. These
   files are independent of the desktop recovery system and are retained.
-- The default driver is silent. `RIZZ_AUDIO=1` requests the default device.
+- Studio requests the default device. `RIZZ_AUDIO=0` requests the silent driver; tests use silent audio.
   Check the footer for the actual driver. Load, import, some edits, freeze
   and normal save can block the UI. The unoptimized development build can
   feel slow. See [performance evidence](performance.md).

@@ -34,7 +34,7 @@ Per batch limits: 128 expanded actions, 1 MiB recipe, 32 MiB project, 16 MiB per
 
 ## Example: leave the original melody intact
 
-`note_edit` also accepts `invert_key` (MIDI pivot, applied before transposing) and `retrograde: true` (mirror whole notes before quantization or shifting). A selected attack whose release lies beyond the mirror interval rejects the edit. Velocity ramps follow the original attack order.
+`note_edit` selects original attacks in `[from_tick,to_tick)`. Pitch order is `chord_inversion` (whole, closed, same-onset chord), `invert_key` (MIDI pivot), `diatonic` scale steps, then semitone transpose. Timing order is whole-note `retrograde`, `rhythm_ratio`, `quantize` (boolean or grid with swing 0–60% and strength 1–100%), shift, duration or `length_ratio`, then seeded `humanize`. A release beyond the mirror interval, invalid pitches, collapsed notes or new unisons reject the edit. Velocity ramps follow original attack order. See `apps/rizzdaw-cli/src/studio/phrase.rs` for the exact action schema.
 
 ```json
 {"version":1,"actions":[

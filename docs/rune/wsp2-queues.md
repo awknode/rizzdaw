@@ -1,8 +1,23 @@
-# Studio rolling assignments — RW26
+# Studio finite completion queue — WSP2
+
+**Owner freeze:** supersedes all automatic advancement and queue-depth rules below. [Coordination](https://github.com/mojomast/rizzdaw/issues/15#issuecomment-7959143434). Finish only admitted work, defect corrections, reconciliation and qualification. See [source accounting](wsp2-deliveries.md) and [receipts](wsp2-integration.md).
+
+| Owner | Last handoff | Remaining commitment |
+|---|---|---|
+| Forge | [FW300](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7959201887) `dec530578e510494263da55697e224bf7f96a679` | Clean, pushed; FW301–312 parked. Keep standalone VST3 separate. |
+| Shared | [UIW396](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7959367295) `dc5a5ddd362b29639294d1c61e893c10c2e96d9e` | Clean, pushed; UIW397–408 parked. 679 preview passes on contributor source. |
+| Lucas | [P255](https://github.com/mojomast/rizzdaw/issues/14#issuecomment-7959355849) `1d4f140867c7d57f27fad2d9a3b8cdb65683f620` | Clean, pushed; P256–267 parked. Retain `cc42fb66`. Lucas owns upstream review. |
+| RE1 | [RW26 closed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959361971), [corrective preflight ACK](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959488259) | Compile and reproduce failures on `f2c6dad66`; qualify consolidated source once selected. |
+| RE2 | [Callback run sheet](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959026144) | Independent interactive, audio and portability checks; separate scheduler diagnostics and hardware observations. |
+| Windows | [Existing laptop availability requested](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7959143521) | Await operator and explicit candidate GO. Reject WW11 attribution until binary identity is resolved. |
+
+Reconciliation owners: A Git forensics, B Manifold, C Forge, D Shared consumers, E workspace/integrity, F audio, G music, H platforms, I independent challenge. Astra owns final integration. Remaining source checks: export stage substitution and printed grain import ownership. WS-MODEL and AWK claims remain reserved. Kyle owns private delivery approval. Baba remains on HOLD.
+
+## Historical dispatch before the freeze
 
 Coordinator: Astra. [Integrated source](wsp2-deliveries.md) · [qualification](wsp2-integration.md). The linked briefs define individual deliverables, consumers and acceptance. Numbers are assignments, not test counts. Do not reset an accepted range when refining its scope. Mark an exact prior execution credited rather than rerunning it for volume.
 
-**Cadence:** on six remaining promote the next compatible 12 and stage another 12. At four, refill immediately. Four independent fallbacks per brief. Compatible work can proceed without a second coordinator ACK, subject to pin, ownership and device gates. Report base SHA, files, conflicts; close with parent/commit/tree, command and discovered counts, exit, hashes, observations, gaps and next owner. Retain the existing checkout until its stage releases. No results transfer between revisions.
+The earlier six/four replenishment policy is retired. Receipts still require parent/commit/tree, commands, discovered counts, exits, hashes, observations, gaps and next owner. Retain each checkout until its stage releases. No results transfer between revisions.
 
 | Owner and scope | Done / accepted | Assigned and active | Staged / dependencies |
 |---|---|---|---|

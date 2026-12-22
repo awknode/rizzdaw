@@ -1,5 +1,27 @@
 # Studio 0.9.3 contributor reconciliation
 
+## Completion freeze — corrective preflight `f2c6dad66`
+
+The tables below extend this ledger. The first field is the disposition at reconciliation; historical columns retain the original review at `5fafdbfdd` unless dated otherwise. **1** integrated and independently verified on the *named* revision, **2** integrated with verification pending, **3** equivalent behavior through an existing implementation, **4** missing and scheduled, **5** isolated research, comparison or evidence, **6** superseded, **7** explicitly deferred, **8** blocked. Counts describe overlapping review units, not a progress percentage. In particular a shared module can contribute a reducer without contributing its view. Per-path changes and evidence take precedence over summary counts.
+
+| Owner / review unit | Rows | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| [Astra integration, non-doc-only commits since RW24](wsp2-deliveries-source.tsv) | 65 | 0 | 65 | 0 | 0 | 0 | 0 | 0 | 0 |
+| [Lucas / Manifold and downstream gates](wsp2-deliveries-manifold.tsv) | 182 | 0 | 11 | 0 | 0 | 142 | 0 | 21 | 8 |
+| [Forge, standalone and visual model](wsp2-deliveries-forge.tsv) | 76 | 0 | 13 | 20 | 0 | 27 | 0 | 16 | 0 |
+| [Shared Interface / UIW01–396 modules](wsp2-deliveries-ui.tsv) | 49 | 0 | 40 | 5 | 0 | 0 | 0 | 4 | 0 |
+| [WS-MODEL and Studio integrity](wsp2-deliveries-integrity.tsv) | 29 | 0 | 22 | 1 | 0 | 0 | 1 | 2 | 3 |
+| [Astra, Forge and Lucas composition packets](wsp2-deliveries-music.tsv) | 45 | 2 | 14 | 0 | 0 | 25 | 0 | 4 | 0 |
+| [Windows, Mac and verification owners](wsp2-deliveries-platform.tsv) | 20 | 2 | 3 | 3 | 0 | 4 | 1 | 2 | 5 |
+
+Git audit at `5fafdbfdd`: of 714 distinct Astra commits since stable main, 508 were direct ancestors, two had matching historical trees, 190 more matched stable patch IDs, twelve were traced to combined/adapted changes. Of the two exceptions, `99cf9a9c2` (6) is replaced by v2 DeviceKey, with cross-route feedback coverage still incomplete; `244a89770` (5) is an offline deadline analyzer distinct from the callback harness. Reproduce with `git rev-list`, `git log --no-merges --no-renames -p | git patch-id --stable`, then inspect unmatched paths, symbols and tests. The model's 47 affected paths match the WS tip; unrestricted native window placement is still absent. Do not infer Studio coverage from model parity.
+
+Forge's 300 delivered IDs group into 87 adaptations, 76 equivalents, 62 evidence-only items, 15 partial items and 60 unconsumed musical-material IDs. The six Ensemble drafts (`00450e0db`), Low Lantern runner (`ee76bbf79`) and Northbound recipes (`3ddab5a3`) are actual consumers. The separate 12-patch performance bank, full productions and duet collection remain examples pending content review. The [20-bar entry guide](rw26-native-entry.md) is a manual mapping. Shared Notes, Mixer and Relink now consume the selection toolbar, routing feedback and bounded path presentation. Keep copy-only Collect, existing native Matrix guards and Rune focus ownership. Preview-only models do not warrant duplicate controls.
+
+**Dependency decision.** [Lucas's final handoff](https://github.com/mojomast/rizzdaw/issues/14#issuecomment-7959355849) recommends the current `cc42fb663b94811eea403b369a63cc8c53659d03`. The proposed later comparison target is `9f76f4a5f989639274f100dc7aff9bdc5d674f39`; 107 successors to P255 are evidence/fixtures. Before any change, A/B identical patches, notes, automation and transport across rates and block sizes, including pluck tails, Bow mute, crop boundaries, bypass, seeded timing, pattern orientation, print, reopen and offline delivery. Lucas owns upstream review and CI. G1–G8 remain incomplete. Retain the reference engine and existing plugin IDs.
+
+## Historical records
+
 Source accounting for `task/studio-workspace-093` after `73565ca67a94007d6df25a9edbf772a811ab8284`. Integrated means present in source. Equivalent means an existing product path implements the behavior; it does not imply all contributor tests ran. Paths below `studio/` refer to `experimental/rune/src/studio/`. Full receipts and remaining independent gates are in [acceptance](wsp2-integration.md). Individual author/parent/tree identities are recoverable from each git object. Related work is grouped at the last reviewed delivery, not automatically advanced to moving tips.
 
 ## RW25 integration
