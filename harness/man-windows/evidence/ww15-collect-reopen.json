@@ -1,12 +1,12 @@
 {
   "header": {
-    "studio_path": "C:\\Users\\kyle\\scratch\\man-ws\\experimental\\rune\\target\\release\\studio.exe",
-    "studio_sha256": "ab6e301430ad6522e99ffa5630107d000c49426476494fc055bf4021dfdc9c66",
-    "studio_bytes": 70766080,
-    "pipe": "manww15-78888",
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-ws2\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "54eb125082673dc27e1601214419a0b1222b987936753a1c549cc54dd59c3cdb",
+    "studio_bytes": 73586688,
+    "pipe": "manww15-57856",
     "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww15",
     "declared_backend": "Realtek endpoint, Stereo Mix capture",
-    "timestamp": "2026-12-22T09:43:00-0500"
+    "timestamp": "2026-12-22T15:22:26-0500"
   },
   "card": "WW15",
   "steps": [
@@ -23,12 +23,12 @@
     {
       "step": "project-saved",
       "ok": true,
-      "detail": "bytes=689"
+      "detail": "bytes=691"
     },
     {
       "step": "save-as",
       "ok": true,
-      "detail": "answered=True fresh=True bytes=689"
+      "detail": "answered=True fresh=True bytes=691"
     },
     {
       "step": "output-page",
@@ -38,12 +38,12 @@
     {
       "step": "export-master-A",
       "ok": true,
-      "detail": "reveal-export present exists=True"
+      "detail": "complete-status exists=True"
     },
     {
       "step": "export-stems-A",
       "ok": true,
-      "detail": "reveal-export present files=['Rune Stems e77f3344-5617-4a93-8b92-71dbd3799f9f']"
+      "detail": "reveal-export present files=['Rune Stems c38748e2-92ee-4a5d-a169-637aa576c503']"
     },
     {
       "step": "collect-completes",
@@ -53,7 +53,7 @@
     {
       "step": "collect-includes-media",
       "ok": true,
-      "detail": "media entries=['WW15saved Collected\\\\WW15saved Media\\\\7019848c-a58a-4fce-a9c4-91ef961d84fb.wav']"
+      "detail": "media entries=['WW15saved Collected\\\\WW15saved Media\\\\93bd26be-45d4-432d-82e7-8b0270f765f5.wav']"
     },
     {
       "step": "relaunch-reopen",
@@ -63,12 +63,12 @@
     {
       "step": "export-master-B",
       "ok": true,
-      "detail": "reveal-export present exists=True"
+      "detail": "complete-status exists=True"
     },
     {
       "step": "export-stems-B",
       "ok": true,
-      "detail": "reveal-export present files=['Rune Stems c5c8fe17-4101-479e-b429-f4cba3c7e12d']"
+      "detail": "reveal-export present files=['Rune Stems 79745f1f-ab1e-4c07-a3ce-ea7a3479343a']"
     },
     {
       "step": "master-digest-stable",
@@ -88,7 +88,7 @@
   ],
   "verdict": "PASS",
   "notes": [
-    "collected tree: ['WW15saved Collected\\\\WW15saved.rizz', 'WW15saved Collected\\\\WW15saved Media\\\\7019848c-a58a-4fce-a9c4-91ef961d84fb.wav']",
+    "collected tree: ['WW15saved Collected\\\\WW15saved.rizz', 'WW15saved Collected\\\\WW15saved Media\\\\93bd26be-45d4-432d-82e7-8b0270f765f5.wav']",
     "loopback capture not needed for this card; file evidence is objective"
   ],
   "export_A": {
