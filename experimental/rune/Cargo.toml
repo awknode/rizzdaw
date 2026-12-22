@@ -64,6 +64,9 @@ parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "be411453
 
 
 [target."cfg(windows)".dependencies]
+# Default features are disabled above. Enable the Windows UI Automation
+# bridge explicitly so native assistive clients can reach the Rune tree.
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3", default-features = false, features = ["accessibility"] }
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.dev]
