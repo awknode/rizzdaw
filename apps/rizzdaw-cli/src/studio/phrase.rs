@@ -5,18 +5,45 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+const MAX_RATIO_TERM: u8 = 16;
+const MAX_TIMING: u8 = 120;
+const MAX_VELOCITY: u8 = 32;
+
 pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
+    let ratio = |description: &str| {
+        json!({
+            "type":"array","minItems":2,"maxItems":2,"description":description,
+            "items":{"type":"integer","minimum":1,"maximum":MAX_RATIO_TERM}
+        })
+    };
+    let humanize = json!({
+        "type":"object","additionalProperties":false,"required":["seed"],
+        "description":"Last, offset each note by up to +/- timing_ticks and +/- velocity. Supply at least one positive limit. Independent offsets repeat by seed and original note index; no clamping.",
+        "properties":{
+            "seed":{"type":"integer","minimum":0,"maximum":u32::MAX},
+            "timing_ticks":{"type":"integer","minimum":0,"maximum":MAX_TIMING,"default":0},
+            "velocity":{"type":"integer","minimum":0,"maximum":MAX_VELOCITY,"default":0}
+        },
+        "anyOf":[
+            {"required":["timing_ticks"],"properties":{"timing_ticks":{"minimum":1}}},
+            {"required":["velocity"],"properties":{"velocity":{"minimum":1}}}
+        ]
+    });
     json!({
         "op":"note_edit",
-        "description":"Select original attacks in [from_tick,to_tick) and the inclusive key range, 960 ticks/beat. Velocity ramps follow original attacks. Invert pitch before transposing. Mirror full original notes before snapping onsets to the stored grid, shifting and overriding duration. Copy appends in source order. Empty selections, new unisons and out-of-range results reject the whole edit.",
+        "description":"Select original attacks in [from_tick,to_tick) and the inclusive key range, 960 ticks/beat. Velocity ramps follow original attacks. Invert pitch before transposing. Mirror full notes, scale rhythm, snap onsets to the stored grid, shift, resize, then humanize. Copy appends in source order. Empty selections, collapsed notes, new unisons and out-of-range results reject the whole edit.",
         "required":["track","edit"],
         "fields":{"track":track,"clip":clip,"edit":{
             "type":"object","additionalProperties":false,"required":["from_tick","to_tick"],
+            "not":{"required":["length_ratio","duration_ticks"]},
             "properties":{
                 "from_tick":{"type":"integer","minimum":0},"to_tick":{"type":"integer","minimum":1},
                 "low_key":{"type":"integer","minimum":0,"maximum":127},"high_key":{"type":"integer","minimum":0,"maximum":127},
                 "invert_key":{"type":"integer","minimum":0,"maximum":127,"description":"Reflect each MIDI pitch about this key: 2 * invert_key - key. The reflection must itself be in 0..127."},
                 "retrograde":{"type":"boolean","description":"Mirror each selected note within [from_tick,to_tick). A note ending at to_tick starts at from_tick; a note ending later rejects the edit."},
+                "rhythm_ratio":ratio("[numerator,denominator] scales both attack and release about from_tick, nearest tick (ties forward). [2,1] doubles time, [1,2] halves it. Results may extend past to_tick within the pattern."),
+                "length_ratio":ratio("[numerator,denominator] scales duration after rhythm scaling, nearest tick (ties up), without moving attacks. Exclusive with duration_ticks."),
+                "humanize":humanize,
                 "transpose":{"type":"integer","minimum":-127,"maximum":127},
                 "shift_ticks":{"type":"integer"},"duration_ticks":{"type":"integer","minimum":1},
                 "velocity_delta":{"type":"integer","minimum":-126,"maximum":126},
@@ -24,8 +51,42 @@ pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
                 "quantize":{"type":"boolean"},"copy":{"type":"boolean"}
             }
         }},
-        "example":{"op":"note_edit","track":"Lead","edit":{"from_tick":0,"to_tick":960,"transpose":7,"velocity_delta":-8,"copy":true}}
+        "example":{"op":"note_edit","track":"Lead","edit":{"from_tick":0,"to_tick":960,"rhythm_ratio":[3,2],"length_ratio":[3,4],"transpose":7,"velocity_delta":-8,"copy":true}}
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Humanize {
+    seed: u32,
+    #[serde(default)]
+    timing_ticks: u8,
+    #[serde(default)]
+    velocity: u8,
+}
+
+impl Humanize {
+    fn offsets(&self, index: usize) -> (i32, i8) {
+        // SplitMix64 keyed by the source row, not the selection or traversal
+        // order. Separate halves keep the axes stable when one is disabled.
+        let mut x = (u64::from(self.seed) << 32) | index as u64;
+        x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+        let jitter =
+            |bits: u32, limit: u8| (bits % (2 * u32::from(limit) + 1)) as i32 - i32::from(limit);
+        (
+            jitter(x as u32, self.timing_ticks),
+            jitter((x >> 32) as u32, self.velocity) as i8,
+        )
+    }
+}
+
+// At most 64 bars * 3840 ticks * 16 (rhythm) * 16 (length) fits u32.
+fn scaled(ticks: u32, [num, den]: [u8; 2]) -> u32 {
+    let den = u32::from(den);
+    (ticks * u32::from(num) + den / 2) / den
 }
 
 #[derive(Deserialize)]
@@ -39,6 +100,9 @@ struct Edit {
     invert_key: Option<u8>,
     #[serde(default)]
     retrograde: bool,
+    rhythm_ratio: Option<[u8; 2]>,
+    length_ratio: Option<[u8; 2]>,
+    humanize: Option<Humanize>,
     #[serde(default)]
     transpose: i8,
     #[serde(default)]
@@ -53,8 +117,8 @@ struct Edit {
 }
 
 impl Edit {
-    fn change(&self, note: Note, step: u32, first: u32, last: u32) -> Option<Note> {
-        let velocity = if let Some([a, b]) = self.velocity_ramp {
+    fn change(&self, index: usize, note: Note, step: u32, first: u32, last: u32) -> Option<Note> {
+        let mut velocity = if let Some([a, b]) = self.velocity_ramp {
             if first == last {
                 a
             } else {
@@ -78,26 +142,94 @@ impl Edit {
             // The gap after the original release becomes the leading gap.
             start = self.from_tick + (self.to_tick - note.start - note.duration);
         }
+        let mut duration = note.duration;
+        if let Some(ratio) = self.rhythm_ratio {
+            // Round shared boundaries identically, even for adjoining notes
+            // whose individual durations would round in opposite directions.
+            let offset = start - self.from_tick;
+            let attack = scaled(offset, ratio);
+            duration = scaled(offset + duration, ratio) - attack;
+            if duration == 0 {
+                return None;
+            }
+            start = self.from_tick + attack;
+        }
         if self.quantize {
             start = nearest(start, step);
+        }
+        start = start.checked_add_signed(self.shift_ticks)?;
+        if let Some(ratio) = self.length_ratio {
+            duration = scaled(duration, ratio);
+        }
+        if let Some(humanize) = &self.humanize {
+            if !(1..=127).contains(&velocity) {
+                return None;
+            }
+            let (timing, dynamics) = humanize.offsets(index);
+            start = start.checked_add_signed(timing)?;
+            velocity = velocity.checked_add_signed(dynamics)?;
         }
         Some(Note {
             key: key.checked_add_signed(self.transpose)?,
             velocity,
-            start: start.checked_add_signed(self.shift_ticks)?,
-            duration: self.duration_ticks.unwrap_or(note.duration),
+            start,
+            duration: self.duration_ticks.unwrap_or(duration),
         })
+    }
+
+    fn parse(raw: &Value) -> Result<Self, String> {
+        let object = raw.as_object().ok_or("edit: expected an object")?;
+        if object.values().any(Value::is_null) {
+            return Err("edit: omit unused fields".into());
+        }
+        for field in ["velocity_ramp", "rhythm_ratio", "length_ratio"] {
+            if object.get(field).is_some_and(|v| !v.is_array()) {
+                return Err(format!("edit.{field}: expected a pair of integers"));
+            }
+        }
+        if object.get("humanize").is_some_and(|v| !v.is_object()) {
+            return Err("edit.humanize: expected an object".into());
+        }
+        let e = Self::deserialize(raw).map_err(|err| format!("edit: {err}"))?;
+        for (field, ratio) in [
+            ("rhythm_ratio", e.rhythm_ratio),
+            ("length_ratio", e.length_ratio),
+        ] {
+            if ratio.is_some_and(|pair| pair.iter().any(|v| !(1..=MAX_RATIO_TERM).contains(v))) {
+                return Err(format!(
+                    "edit.{field}: expected two integers in 1..{MAX_RATIO_TERM}"
+                ));
+            }
+        }
+        if e.length_ratio.is_some() && e.duration_ticks.is_some() {
+            return Err("edit: choose length_ratio or duration_ticks".into());
+        }
+        if let Some(h) = &e.humanize
+            && (h.timing_ticks > MAX_TIMING
+                || h.velocity > MAX_VELOCITY
+                || (h.timing_ticks == 0 && h.velocity == 0))
+        {
+            return Err(format!(
+                "edit.humanize: supply timing_ticks in 0..{MAX_TIMING} and/or velocity in 0..{MAX_VELOCITY}, at least one positive"
+            ));
+        }
+        if e.invert_key.is_some_and(|key| key > 127) {
+            return Err("edit.invert_key: expected a MIDI key in 0..127".into());
+        }
+        if e.velocity_ramp.is_some() && e.velocity_delta.is_some() {
+            return Err("edit: choose velocity_ramp or velocity_delta".into());
+        }
+        if e.velocity_ramp
+            .is_some_and(|v| v.iter().any(|x| !(1..=127).contains(x)))
+        {
+            return Err("edit.velocity_ramp: expected two velocities in 1..127".into());
+        }
+        Ok(e)
     }
 }
 
 pub(super) fn apply(midi: &mut Value, raw: &Value) -> Result<(), String> {
-    let object = raw.as_object().ok_or("edit: expected an object")?;
-    if object.values().any(Value::is_null)
-        || object.get("velocity_ramp").is_some_and(|v| !v.is_array())
-    {
-        return Err("edit: omit unused fields and supply velocity_ramp as [first,last]".into());
-    }
-    let e = Edit::deserialize(raw).map_err(|err| format!("edit: {err}"))?;
+    let e = Edit::parse(raw)?;
     let mut pattern = Pattern::decode(midi)?;
     let end = pattern.bars * rizz_core::time::TICKS_PER_BAR as u32;
     let high = e.high_key.unwrap_or(127);
@@ -105,17 +237,6 @@ pub(super) fn apply(midi: &mut Value, raw: &Value) -> Result<(), String> {
         return Err(format!(
             "edit: select a nonempty range within 0..{end} ticks and keys 0..127"
         ));
-    }
-    if e.invert_key.is_some_and(|key| key > 127) {
-        return Err("edit.invert_key: expected a MIDI key in 0..127".into());
-    }
-    if e.velocity_ramp.is_some() && e.velocity_delta.is_some() {
-        return Err("edit: choose velocity_ramp or velocity_delta".into());
-    }
-    if e.velocity_ramp
-        .is_some_and(|v| v.iter().any(|x| !(1..=127).contains(x)))
-    {
-        return Err("edit.velocity_ramp: expected two velocities in 1..127".into());
     }
     let selected: Vec<_> = pattern
         .notes
@@ -150,7 +271,7 @@ pub(super) fn apply(midi: &mut Value, raw: &Value) -> Result<(), String> {
             ));
         }
         let next = e
-            .change(note, pattern.step, first, last)
+            .change(index, note, pattern.step, first, last)
             .filter(|n| {
                 n.key <= 127
                     && (1..=127).contains(&n.velocity)
@@ -159,7 +280,7 @@ pub(super) fn apply(midi: &mut Value, raw: &Value) -> Result<(), String> {
                     && n.duration <= end - n.start
             })
             .ok_or_else(|| {
-                format!("edit: notes[{index}] would exceed pattern, pitch or velocity bounds")
+                format!("edit: notes[{index}] would collapse or exceed pattern, pitch or velocity bounds")
             })?;
         if e.copy {
             pattern.notes.push(next);

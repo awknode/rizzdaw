@@ -161,6 +161,200 @@ fn phrase_reflections_reject_bad_types_bounds_and_new_unisons_atomically() {
     assert_eq!(extra(&doc), source);
 }
 
+#[test]
+fn phrase_exact_ratios_round_trip_sparse_unsorted_scores_about_the_selection_start() {
+    let mut source = pattern();
+    source[KEY]["midi"]["tone"] = json!({"preset":"Nova","patch":{"cutoff":58}});
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":420,"duration":120,"key":64,"velocity":70},
+        {"start":700,"duration":60,"key":62,"velocity":80},
+        {"start":140,"duration":80,"key":60,"velocity":90},
+        {"start":210,"duration":90,"key":40,"velocity":80},
+        {"start":90,"duration":30,"key":61,"velocity":75}]);
+    let doc = project(&source);
+    let mut action = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":100,"to_tick":500,"low_key":60,"rhythm_ratio":[3,2]}});
+    let stretched = edit(&doc, &action).unwrap();
+    // Row 0 originally releases beyond the selection and stretches past
+    // it entirely. Only original attacks determine membership.
+    let mut expected = source.clone();
+    let notes = &mut expected[KEY]["midi"]["notes"];
+    notes[0]["start"] = json!(580);
+    notes[0]["duration"] = json!(180);
+    notes[2]["start"] = json!(160);
+    notes[2]["duration"] = json!(120);
+    assert_eq!(extra(&stretched), expected);
+    action["edit"]["to_tick"] = json!(700);
+    action["edit"]["rhythm_ratio"] = json!([2, 3]);
+    assert_eq!(edit(&stretched, &action).unwrap(), doc);
+
+    action["edit"] = json!({"from_tick":100,"to_tick":500,"low_key":60,"length_ratio":[3,4]});
+    let shorter = edit(&doc, &action).unwrap();
+    let mut expected = source.clone();
+    expected[KEY]["midi"]["notes"][0]["duration"] = json!(90);
+    expected[KEY]["midi"]["notes"][2]["duration"] = json!(60);
+    assert_eq!(extra(&shorter), expected);
+    action["edit"]["length_ratio"] = json!([4, 3]);
+    assert_eq!(edit(&shorter, &action).unwrap(), doc);
+    assert_eq!(extra(&doc), source);
+}
+
+#[test]
+fn phrase_diminution_rounds_shared_boundaries_once_with_ties_forward() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":101,"duration":3,"key":60,"velocity":80},
+        {"start":104,"duration":5,"key":60,"velocity":90}]);
+    let action = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":100,"to_tick":110,"rhythm_ratio":[1,2]}});
+    let next = edit(&project(&source), &action).unwrap();
+    // Rounding the first duration separately would yield two ticks and an overlap.
+    assert_eq!(
+        extra(&next)[KEY]["midi"]["notes"],
+        json!([
+            {"start":101,"duration":1,"key":60,"velocity":80},
+            {"start":102,"duration":3,"key":60,"velocity":90}])
+    );
+}
+
+#[test]
+fn phrase_copy_scales_mirrored_spans_before_snap_and_resizes_the_scaled_duration() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":510,"duration":130,"key":65,"velocity":70},
+        {"start":110,"duration":70,"key":60,"velocity":90}]);
+    let action = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":100,"to_tick":1000,"retrograde":true,"rhythm_ratio":[3,2],
+        "quantize":true,"shift_ticks":1000,"length_ratio":[1,2],"copy":true}});
+    let next = edit(&project(&source), &action).unwrap();
+    source[KEY]["midi"]["notes"]
+        .as_array_mut()
+        .unwrap()
+        .extend([
+            json!({"start":1600,"duration":98,"key":65,"velocity":70}),
+            json!({"start":2320,"duration":53,"key":60,"velocity":90}),
+        ]);
+    assert_eq!(extra(&next), source);
+}
+
+#[test]
+fn phrase_humanize_replays_after_grid_and_ramp_by_source_index_and_axis() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":350,"duration":70,"key":65,"velocity":80},
+        {"start":120,"duration":60,"key":40,"velocity":90},
+        {"start":235,"duration":55,"key":60,"velocity":70}]);
+    let doc = project(&source);
+    let mut action = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":0,"to_tick":480,"low_key":60,"quantize":true,"velocity_ramp":[60,90],
+        "humanize":{"seed":42,"timing_ticks":12,"velocity":7}}});
+    let next = edit(&doc, &action).unwrap();
+    let mut expected = source.clone();
+    let notes = &mut expected[KEY]["midi"]["notes"];
+    notes[0]["start"] = json!(369);
+    notes[0]["velocity"] = json!(92);
+    notes[2]["start"] = json!(230);
+    notes[2]["velocity"] = json!(65);
+    assert_eq!(extra(&next), expected);
+    assert_eq!(edit(&doc, &action).unwrap(), next);
+    action["edit"]["humanize"]["seed"] = json!(43);
+    assert_ne!(edit(&doc, &action).unwrap(), next);
+
+    // Selecting only row 2 or disabling one axis doesn't reroll the other.
+    action["edit"] =
+        json!({"from_tick":200,"to_tick":300,"humanize":{"seed":42,"timing_ticks":12}});
+    let mut expected = source.clone();
+    expected[KEY]["midi"]["notes"][2]["start"] = json!(225);
+    assert_eq!(extra(&edit(&doc, &action).unwrap()), expected);
+    action["edit"]["humanize"] = json!({"seed":42,"velocity":7});
+    let mut expected = source.clone();
+    expected[KEY]["midi"]["notes"][2]["velocity"] = json!(75);
+    assert_eq!(extra(&edit(&doc, &action).unwrap()), expected);
+    assert_eq!(extra(&doc), source);
+}
+
+#[test]
+fn phrase_ratio_and_humanize_failures_leave_the_midi_snapshot_untouched() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":120,"duration":80,"key":60,"velocity":127},
+        {"start":121,"duration":1,"key":60,"velocity":70},
+        {"start":129,"duration":240,"key":60,"velocity":80},
+        {"start":240,"duration":100,"key":60,"velocity":70}]);
+    let reject = |mut fields: Value| {
+        fields["from_tick"] = json!(0);
+        fields["to_tick"] = json!(129);
+        let mut draft = source[KEY]["midi"].clone();
+        let err = phrase::apply(&mut draft, &fields).unwrap_err();
+        assert_eq!(draft, source[KEY]["midi"], "{fields}");
+        err
+    };
+    for fields in [
+        json!({"rhythm_ratio":[1,3]}), // distinct attacks round to tick 40
+        json!({"rhythm_ratio":[2,1]}), // unselected tick 240
+        json!({"humanize":{"seed":42,"timing_ticks":12}}), // unselected tick 129
+    ] {
+        assert!(reject(fields).contains("collision"));
+    }
+    for fields in [
+        json!({"rhythm_ratio":[1,2],"duration_ticks":100}), // row 1 collapses
+        json!({"length_ratio":[1,3]}),
+        json!({"rhythm_ratio":[16,1],"shift_ticks":641}),
+        json!({"length_ratio":[16,1],"shift_ticks":2441}),
+        json!({"humanize":{"seed":42,"velocity":7}}),
+        json!({"humanize":{"seed":42,"timing_ticks":12},"shift_ticks":-120}),
+    ] {
+        assert!(reject(fields).contains("bounds"));
+    }
+    // A valid transpose would change the score if malformed fields were ignored.
+    for mut fields in [
+        json!({"rhythm_ratio":[0,1]}),
+        json!({"length_ratio":[1,0]}),
+        json!({"length_ratio":[17,1]}),
+        json!({"rhythm_ratio":[1,17]}),
+        json!({"rhythm_ratio":[1,1.5]}),
+        json!({"length_ratio":[1]}),
+        json!({"length_ratio":[1,2,3]}),
+        json!({"rhythm_ratio":null}),
+        json!({"length_ratio":[2,1],"duration_ticks":50}),
+        json!({"humanize":[42,12,7]}),
+        json!({"humanize":{"velocity":2}}),
+        json!({"humanize":{"seed":4294967296_u64,"velocity":2}}),
+        json!({"humanize":{"seed":0,"timing_ticks":0,"velocity":0}}),
+        json!({"humanize":{"seed":0,"timing_ticks":121}}),
+        json!({"humanize":{"seed":0,"velocity":33}}),
+        json!({"humanize":{"seed":0,"velocity":3,"unused":true}}),
+    ] {
+        fields["transpose"] = json!(1);
+        reject(fields);
+    }
+}
+
+#[test]
+fn phrase_catalog_exposes_bounded_pairs_and_seeded_humanization() {
+    let entry = catalog()
+        .into_iter()
+        .find(|op| op["op"] == "note_edit")
+        .unwrap();
+    let fields = &entry["fields"]["edit"]["properties"];
+    for key in ["rhythm_ratio", "length_ratio"] {
+        assert_eq!(fields[key]["type"], "array");
+        assert_eq!(fields[key]["minItems"], 2);
+        assert_eq!(fields[key]["maxItems"], 2);
+        assert_eq!(
+            fields[key]["items"],
+            json!({"type":"integer","minimum":1,"maximum":16})
+        );
+    }
+    let humanize = &fields["humanize"];
+    assert_eq!(humanize["type"], "object");
+    assert_eq!(humanize["required"], json!(["seed"]));
+    assert_eq!(humanize["additionalProperties"], false);
+    assert_eq!(humanize["properties"]["seed"]["maximum"], u32::MAX);
+    assert_eq!(humanize["properties"]["timing_ticks"]["maximum"], 120);
+    assert_eq!(humanize["properties"]["velocity"]["maximum"], 32);
+}
+
 fn project(extra: &Value) -> Document {
     let media = MediaId::new();
     let backing = MediaRef::new(
