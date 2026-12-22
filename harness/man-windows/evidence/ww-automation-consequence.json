@@ -1,0 +1,17 @@
+{
+ "card": "residual-automation-render-consequence",
+ "pin": "0c8c38715fc7984f355f88d05300876d849eb2f5",
+ "verdict": "PASS",
+ "method": "8s stereo tone imported on one track; baseline offline render captured first; then automation page opened (Ctrl+K 'automation'), auto-volume lane selected, three taps on automation-graph; project saved; second offline render captured; sample-level comparison",
+ "evidence": {
+  "baseline_render_bytes": 3072068,
+  "automated_render_bytes": 3072068,
+  "render_delta": {
+   "max_abs": 0.2359,
+   "mean_abs": 0.150168,
+   "samples_differing_pct": 99.8
+  },
+  "interpretation": "graph taps created automation points whose gain values differ from unity across the timeline; the automated render deviates from the unity-gain baseline on essentially every sample \u2014 automation state has full offline-render consequence, not merely surface presence"
+ },
+ "scope_note": "exact per-point envelope shape not asserted (taps land at graph center); evidence is consequence-level: document automation state observably drives offline render output"
+}
