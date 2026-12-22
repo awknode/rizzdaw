@@ -13,6 +13,8 @@ const SOUND: GroupId = GroupId(3);
 
 #[path = "compose/presets.rs"]
 pub mod presets;
+#[path = "compose/traversal.rs"]
+mod traversal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
@@ -322,14 +324,16 @@ impl Compose {
             .find(|p| p.id() == id)
     }
 
-    pub fn group_of(&self, panel: Panel) -> Option<GroupId> {
-        fn find(node: &LayoutNode, panel: PanelId) -> Option<GroupId> {
-            match node {
-                LayoutNode::Tabs(t) => t.members.contains(&panel).then_some(t.id),
-                LayoutNode::Split(g) => find(&g.first, panel).or_else(|| find(&g.second, panel)),
-            }
+    fn tabs_containing(node: &LayoutNode, panel: PanelId) -> Option<&TabGroup> {
+        match node {
+            LayoutNode::Tabs(t) => t.members.contains(&panel).then_some(t),
+            LayoutNode::Split(g) => Self::tabs_containing(&g.first, panel)
+                .or_else(|| Self::tabs_containing(&g.second, panel)),
         }
-        find(self.model.main(), panel.id())
+    }
+
+    pub fn group_of(&self, panel: Panel) -> Option<GroupId> {
+        Self::tabs_containing(self.model.main(), panel.id()).map(|tabs| tabs.id)
     }
 
     pub fn can_dock(&self, target: DropTarget) -> bool {
@@ -347,10 +351,7 @@ impl Compose {
                 .any(|&p| p != self.selected && self.group_of(p) == Some(target.group))
     }
 
-    fn stage_drop(&self, target: DropTarget) -> Option<WorkspaceTransaction> {
-        if !self.can_dock(target) {
-            return None;
-        }
+    fn drop_ids(&self) -> DropCommandIds {
         fn collect(node: &LayoutNode, ids: &mut Vec<GroupId>) {
             ids.push(node.group_id());
             if let LayoutNode::Split(g) = node {
@@ -361,26 +362,53 @@ impl Compose {
         let mut used = Vec::new();
         collect(self.model.main(), &mut used);
         let mut free = (4..).map(GroupId).filter(|id| !used.contains(id));
-        let ids = DropCommandIds {
+        DropCommandIds {
             new_split_group: free.next().unwrap(),
             new_tab_group: free.next().unwrap(),
-        };
-        let plan =
-            plan_panel_move_to_drop(&self.model, self.selected.id(), target, ids, true).ok()?;
+        }
+    }
+
+    fn stage_drop(&self, target: DropTarget) -> Option<WorkspaceTransaction> {
+        if !self.can_dock(target) {
+            return None;
+        }
+        let plan = plan_panel_move_to_drop(
+            &self.model,
+            self.selected.id(),
+            target,
+            self.drop_ids(),
+            true,
+        )
+        .ok()?;
         let mut tx = self.model.begin_transaction();
         plan.execute(&mut tx, &self.catalog).ok()?;
         Some(tx)
+    }
+
+    // Overflow uses the explicit Move chooser, which can scroll. Pointer and
+    // directional drops must fit the actual surface both before and after.
+    fn drop_surface(&self, [w, h]: [f32; 2]) -> Option<(Rect, LayoutSolution)> {
+        let bounds = Rect::new(0., 0., w.into(), h.into()).ok()?;
+        let SolveOutcome::Solved(solution) = self.model.solve(&self.catalog, bounds).ok()? else {
+            return None;
+        };
+        Some((bounds, solution))
+    }
+
+    fn staged_drop_rect(&self, tx: &WorkspaceTransaction, bounds: Rect) -> Option<Rect> {
+        let SolveOutcome::Solved(next) = tx.staged_workspace().solve(&self.catalog, bounds).ok()?
+        else {
+            return None;
+        };
+        let pane = next.panel_rect(self.selected.id())?;
+        pane.active.then_some(pane.rect)
     }
 
     /// A drag preview uses the actual staged topology. A collapsed source
     /// group can change the destination bounds before the split is solved.
     pub fn preview_drop(&self, size: [f32; 2], point: [f32; 2]) -> Option<(DropTarget, Rect)> {
         use rizz_workspace_model::hit_test_drop_zone;
-        let [w, h] = size;
-        let bounds = Rect::new(0., 0., w.into(), h.into()).ok()?;
-        let SolveOutcome::Solved(solution) = self.model.solve(&self.catalog, bounds).ok()? else {
-            return None;
-        };
+        let (bounds, solution) = self.drop_surface(size)?;
         let target = hit_test_drop_zone(
             &solution,
             point[0].into(),
@@ -389,13 +417,7 @@ impl Compose {
         )?
         .target;
         let tx = self.stage_drop(target)?;
-        // Overflow uses the explicit Move chooser, which can scroll. Do not
-        // advertise a pointer target whose origin would move off screen.
-        let SolveOutcome::Solved(next) = tx.staged_workspace().solve(&self.catalog, bounds).ok()?
-        else {
-            return None;
-        };
-        Some((target, next.panel_rect(self.selected.id())?.rect))
+        Some((target, self.staged_drop_rect(&tx, bounds)?))
     }
 
     pub fn dock(&mut self, target: DropTarget) -> bool {
@@ -408,51 +430,69 @@ impl Compose {
         String::from_utf8(encode_workspace(&self.model, &self.catalog).ok()?).ok()
     }
 
+    // RW7 v2 predates Mix Map and later registrations. These keys have no
+    // serialized binding at all: supply their canonical registry defaults as
+    // addition facts only after strict decoding of every binding on disk.
+    fn restore_additions(&self, tx: &mut WorkspaceTransaction) -> bool {
+        use rizz_workspace_model::{
+            PanelAvailability, PanelDecodeFact, PanelMoveTarget, ProviderRestorationDestination,
+            ProviderRestorationRequest,
+        };
+        let root = tx.staged_workspace().main();
+        let Some(notes) = Self::tabs_containing(root, Panel::Notes.id()) else {
+            return false;
+        };
+        let mut request = ProviderRestorationRequest {
+            diagnostics: Vec::new(),
+            destinations: Vec::new(),
+        };
+        // Catalog order is panel ID order, the model's insertion order.
+        for (&panel, spec) in self.catalog.iter() {
+            if panel.0 <= 8 || Self::tabs_containing(root, panel).is_some() {
+                continue;
+            }
+            request.diagnostics.push(PanelDecodeFact {
+                panel,
+                serialized_kind: spec.kind.clone(),
+                catalog_kind: None,
+                availability: PanelAvailability::MissingSpec,
+            });
+            request.destinations.push(ProviderRestorationDestination {
+                panel,
+                target: PanelMoveTarget::Tabs {
+                    group: notes.id,
+                    index: notes.members.len() + request.destinations.len(),
+                    activate: false,
+                },
+            });
+        }
+        request.diagnostics.is_empty()
+            || tx
+                .restore_provider_additions(&self.catalog, &request)
+                .is_ok_and(|report| report.deferred_panels.is_empty())
+    }
+
     pub fn restore(&mut self, encoded: &str, selected: Panel) -> bool {
         let Ok(decoded) = decode_workspace(encoded.as_bytes(), &self.catalog, &strict_panel_policy)
         else {
             return false;
         };
-        let mut model = decoded.workspace;
-        if !model.floats().is_empty()
+        let model = decoded.workspace;
+        if selected == Panel::Forge
+            || !model.floats().is_empty()
             || !model.closed_items().is_empty()
             || !model.collapsed_groups().is_empty()
             || !model.maximized_groups().is_empty()
         {
             return false;
         }
-        // RW7 v2 predates the Mix Map tab. Install later registrations only
-        // beside Notes, retaining the active member, all IDs and split ratios.
-        // The original fixed registry must still be present and valid.
-        fn append(node: &mut LayoutNode, id: PanelId) -> bool {
-            match node {
-                LayoutNode::Tabs(t) if t.members.contains(&Panel::Notes.id()) => {
-                    t.members.push(id);
-                    true
-                }
-                LayoutNode::Tabs(_) => false,
-                LayoutNode::Split(g) => append(&mut g.first, id) || append(&mut g.second, id),
-            }
+        let mut tx = self.model.begin_transaction();
+        if tx.replace_workspace(&self.catalog, model).is_err() || !self.restore_additions(&mut tx) {
+            return false;
         }
-        if let Ok(SolveOutcome::Solved(old)) =
-            model.solve(&self.catalog, Rect::new(0., 0., 8192., 4096.).unwrap())
-        {
-            let mut root = model.main().clone();
-            let mut changed = false;
-            for panel in Panel::EDITORS.iter().copied().filter(|p| p.id().0 > 8) {
-                if old.panel_rect(panel.id()).is_none() {
-                    if !append(&mut root, panel.id()) {
-                        return false;
-                    }
-                    changed = true;
-                }
-            }
-            if changed {
-                model = Workspace::new(root, vec![]);
-            }
-        }
-        let Ok(SolveOutcome::Solved(solution)) =
-            model.solve(&self.catalog, Rect::new(0., 0., 8192., 4096.).unwrap())
+        let Ok(SolveOutcome::Solved(solution)) = tx
+            .staged_workspace()
+            .solve(&self.catalog, Rect::new(0., 0., 8192., 4096.).unwrap())
         else {
             return false;
         };
@@ -465,13 +505,10 @@ impl Compose {
         {
             return false;
         }
-        self.cancel();
-        let mut tx = self.model.begin_transaction();
-        if tx.replace_workspace(&self.catalog, model).is_err()
-            || tx.commit(&mut self.model, &self.catalog).is_err()
-        {
+        if tx.commit(&mut self.model, &self.catalog).is_err() {
             return false;
         }
+        self.cancel();
         self.selected = selected;
         true
     }
@@ -526,17 +563,40 @@ mod tests {
         let LayoutNode::Tabs(t) = g.first.as_mut() else {
             unreachable!()
         };
-        t.members.retain(|id| *id != Panel::Routing.id());
+        t.members.retain(|id| id.0 <= 8);
         old.model = Workspace::new(root, vec![]);
         assert!(old.activate(Panel::Precision));
         old.resize(0.625, true);
         let mut fresh = Compose::default();
         assert!(fresh.restore(&old.encode().unwrap(), Panel::Precision));
+        assert_eq!(fresh.model.revision(), 1);
+        let tabs = Compose::tabs_containing(fresh.model.main(), Panel::Notes.id()).unwrap();
+        assert!(tabs.members.ends_with(&[
+            Panel::Routing.id(),
+            Panel::Oscillator.id(),
+            Panel::Audio.id(),
+            Panel::Sounds.id(),
+            Panel::Drums.id(),
+        ]));
         assert!(fresh.mounted(Panel::Precision));
         assert!(!fresh.mounted(Panel::Routing));
         assert_eq!(fresh.ratio_bp(), 6250);
         assert!(fresh.activate(Panel::Routing));
         assert!(fresh.mounted(Panel::Routing));
+    }
+
+    #[test]
+    fn registry_upgrade_never_accepts_forge_selection_or_reopens_closed_panels() {
+        let mut host = Compose::default();
+        let before = host.model.clone();
+        let mut saved = Compose::default();
+        assert!(!host.restore(&saved.encode().unwrap(), Panel::Forge));
+        let mut tx = saved.model.begin_transaction();
+        tx.close_panel(&saved.catalog, Panel::Routing.id()).unwrap();
+        tx.commit(&mut saved.model, &saved.catalog).unwrap();
+        assert!(!host.restore(&saved.encode().unwrap(), Panel::Notes));
+        assert_eq!(host.model, before);
+        assert_eq!(host.left(), Panel::Notes);
     }
 
     #[test]
