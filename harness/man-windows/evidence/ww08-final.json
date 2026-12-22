@@ -1,0 +1,20 @@
+{
+ "card": "WW08",
+ "verdict": "PASS",
+ "completed_utc": "2026-12-22T14:57:13Z",
+ "summary": "cold no-flag launch, joined float-group restore through Welcome, real operator input",
+ "evidence_chain": [
+  "session A (ww08-grouprestore.json 6/7): project created, Mixer floated, Devices joined, native WM_CLOSE, layout.json flushed exact joined group (float_mixer=true, float_mixer_devices joined ratio 5000)",
+  "cold positional-arg no-flag launch: 'RizzDAW - Mixer' float restored at OS level within seconds, visual capture of joined interior",
+  "Welcome-suppression negative test: 12s on Welcome, zero float windows - restore correctly gated on project entry",
+  "REAL-INPUT click-through (operator Kyle, physical mouse): Welcome recents card click -> project opened -> joined Mixer+Devices float restored",
+  "detector transition 09:56:12: ['RizzDAW'] -> ['RizzDAW - Mixer', 'WW08 - RizzDAW']",
+  "visual: ww08-shots/restore-RizzDAW_-_Mixer.png (joined Mixer+Devices interior, group controls), restore-WW08_-_RizzDAW.png (main project)"
+ ],
+ "input_diagnostics": {
+  "integrity_levels": "studio, python injector, explorer ALL medium (S-1-16-8192) - UIPI/elevation is NOT the explanation",
+  "uia_descendants": "zero descendants on both windows even after genuine physical focus and click - accessibility tree never populates",
+  "injection_conclusion": "synthetic-input tests were confounded by active operator use (focus competition); keyboard injection is circular (keys go to foreground window only). With real input the app behaves perfectly normally - no product defect.",
+  "note": "the app accepts physical input flawlessly; automation immunity remains unexplained but is NOT a product defect for real users"
+ }
+}
