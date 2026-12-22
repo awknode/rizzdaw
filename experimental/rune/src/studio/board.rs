@@ -1904,6 +1904,8 @@ mod tests {
             rt.click(key);
         }
         rt.settle_all();
+        // Land the final insert's reveal before measuring the drag source.
+        rt.frame(0.016);
         let original = ids(&rt);
         let target = DeviceTarget::Track(rt.state.song.doc().tracks()[1].id());
         let depth = rt.state.song.ctl.undo_stack().undo_len();
@@ -1913,11 +1915,21 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_move(x - 30., y);
         rt.frame(0.016);
+        assert_eq!(
+            rt.state.fx.dragging,
+            Some(original[3]),
+            "compact drag did not start at {x},{y}"
+        );
         rt.pointer_move(left + 2., y);
         for _ in 0..80 {
             rt.frame(0.016);
         }
-        assert!(rt.state.fx.board_scroll.get() < 1.);
+        assert!(
+            rt.state.fx.board_scroll.get() < 1.,
+            "edge x={left} scroll={} insertion={:?}",
+            rt.state.fx.board_scroll.get(),
+            rt.state.fx.insertion
+        );
         assert_eq!(rt.state.fx.insertion, Some(0));
         let drag = DeviceDrag {
             device: original[3],

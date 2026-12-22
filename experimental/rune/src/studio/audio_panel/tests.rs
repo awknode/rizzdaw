@@ -260,7 +260,9 @@ fn runtime_drag_is_local_and_missing_peaks_retire_the_waveform() -> anyhow::Resu
     assert_eq!(source.selection.head, previous - 1);
     let full = source.visible;
     // 900 pt panel with a 38 pt left gutter and an 18 pt right gutter.
-    rt.wheel(x - 211., y, 100.);
+    // Dispatch to the waveform's on_wheel handler. Runtime::wheel drives
+    // scroll viewports directly, bypassing custom wheel handlers.
+    rt.wheel_event(rune::WheelEvent::new(0., 100.).at(x - 211., y));
     rt.frame(0.016);
     let source = rt.state.audio_panel.source.as_ref().unwrap();
     assert!(source.visible.len() < full.len());

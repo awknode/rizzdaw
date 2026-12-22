@@ -210,6 +210,7 @@ fn delayed_success_keeps_newer_notice_and_extensionless_retry_cannot_replace_wav
     assert!(original.starts_with(b"RIFF"));
     rt.update(|s, _| s.switch(Page::Output));
     rt.settle_all();
+    rt.frame(0.016);
     assert!(rt.elements().iter().any(|el| {
         !el.exiting
             && el.key.as_deref() == Some("export-status")

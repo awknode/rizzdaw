@@ -1229,6 +1229,7 @@ mod tests {
         rt.update(|s, tx| assert!(crate::workspace::escape(s, tx)));
         rt.pointer_up(ax, ay + 110.);
         rt.settle_all();
+        rt.frame(0.016);
         assert!(rt.find("compose-snap").is_none());
         assert!(rt.find("notes-editor").is_none());
         // A new stack reveals the previously hidden Piano Roll. Tab drops
