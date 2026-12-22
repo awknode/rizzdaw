@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import wave
+import struct
 
 
 # Each row is two bars: (local eighth, MIDI key, length in eighths, velocity).
@@ -102,15 +102,42 @@ def verify(song):
 
 
 def check_render(path):
-    with wave.open(str(path), "rb") as wav:
-        check(wav.getparams()[:4] == (2, 3, 48000, 768000), "Expected 16 s of stereo PCM24")
+    # Python <3.12's wave module rejects WAVE_FORMAT_EXTENSIBLE. Verify
+    # the CLI's PCM subtype, frame layout and declared length directly.
+    with path.open("rb") as wav:
+        header = wav.read(12)
+        check(header[:4] == b"RIFF" and header[8:] == b"WAVE", "Expected RIFF/WAVE")
+        fmt = None
+        while True:
+            chunk = wav.read(8)
+            check(len(chunk) == 8, "Missing audio data")
+            tag, size = struct.unpack("<4sI", chunk)
+            if tag == b"data":
+                break
+            if tag == b"fmt ":
+                check(16 <= size <= 64, "Invalid format size")
+                fmt = wav.read(size)
+                check(len(fmt) == size, "Truncated format")
+            else:
+                wav.seek(size, 1)
+            wav.seek(size % 2, 1)
+        check(fmt is not None, "Missing format")
+        code, channels, rate, _, stride, bits = struct.unpack_from("<HHIIHH", fmt)
+        if code == 0xFFFE:
+            check(len(fmt) >= 40 and struct.unpack_from("<HH", fmt, 16) == (22, 24)
+                  and fmt[24:40] == bytes.fromhex("0100000000001000800000aa00389b71"),
+                  "Expected extensible PCM24")
+            code = 1
+        check((code, channels, rate, stride, bits, size) == (1, 2, 48000, 6, 24, 768000 * 6),
+              "Expected 16 s of stereo PCM24")
         for section in ("Opening", "Flare", "Embers"):
-            data = wav.readframes(192000)
+            data = wav.read(192000 * 6)
+            check(len(data) == 192000 * 6, f"Truncated {section}")
             peak = max(abs(int.from_bytes(data[i:i + 3], "little", signed=True))
                        for i in range(0, len(data), 3)) / 8388608
             check(0.0001 < peak < 0.99999, f"Check {section} peak: {peak}")
             print(f"{section}: mix peak {peak:.5f}")
-        check(len(wav.readframes(192000)) == 192000 * 6, "Truncated tail")
+        check(len(wav.read(192000 * 6)) == 192000 * 6, "Truncated tail")
 
 
 def main():
