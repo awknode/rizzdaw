@@ -418,6 +418,47 @@ fn lane_note_appears_only_when_host_supplies() {
 
 
 
+
+#[test]
+fn waveform_renders_supplied_data_and_keyboard_navigates() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    assert!(
+        rt.find("manifold-waveform-canvas").is_some(),
+        "generated fixture data renders"
+    );
+    assert!(rt.find("manifold-waveform-empty").is_none());
+    // Focus the waveform group and nudge the region end with `]`.
+    rt.update(|s, tx| {
+        let _ = s;
+        tx.focus("manifold-waveform", true);
+    });
+    rt.frame(0.016);
+    let before = rt.state.manifold.editor.as_ref().unwrap().waveform.as_ref().unwrap().region;
+    key(&mut rt, Key::Text("]".to_string()));
+    let after = rt.state.manifold.editor.as_ref().unwrap().waveform.as_ref().unwrap().region;
+    assert!(after.1 < before.1 || after.1 > before.1, "region end moved");
+    assert!(
+        rt.state.log.iter().any(|l| l.contains("SetRegion")),
+        "typed region intent emitted: {:?}",
+        rt.state.log
+    );
+}
+
+#[test]
+fn waveform_empty_state_without_data() {
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        s.manifold.editor.as_mut().unwrap().waveform = None;
+    });
+    rt.frame(0.016);
+    assert!(
+        rt.find("manifold-waveform-empty").is_some(),
+        "honest empty state"
+    );
+    assert!(rt.find("manifold-waveform-canvas").is_none());
+}
+
 #[test]
 fn modulation_display_tracks_host_liveness() {
     let mut rt = runtime();

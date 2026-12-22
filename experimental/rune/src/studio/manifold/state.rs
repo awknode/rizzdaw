@@ -119,6 +119,35 @@ pub struct Modulation {
     pub stamp: u64,
 }
 
+/// Supplied waveform data: peak bins plus the region the musician is
+/// navigating, all in sample units. Data-only — the panel renders exactly
+/// what was supplied and nothing else; absence of data is an honest empty
+/// state, never a fabricated waveform.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Waveform {
+    pub sample_count: u64,
+    /// (min, max) peak pairs per bin over the whole sample.
+    pub peaks: Vec<(f32, f32)>,
+    /// Selected region in samples, start < end, both within sample_count.
+    pub region: (u64, u64),
+    /// Visible window in samples.
+    pub view: (u64, u64),
+}
+
+/// Deterministic generated fixture peaks — visibly development content,
+/// generated locally rather than read from any audio. One cycle of a
+/// decaying sinusoid, quantized into bins.
+pub fn generated_fixture_peaks(bins: usize, sample_count: u64) -> Vec<(f32, f32)> {
+    (0..bins)
+        .map(|i| {
+            let x = i as f32 / bins as f32;
+            let env = (1.0 - x * 0.8).max(0.1);
+            let amp = (x * std::f32::consts::TAU * 6.0).sin() * env;
+            (-amp.abs(), amp.abs())
+        })
+        .collect()
+}
+
 /// Host-supplied facts about what a replacement would preserve. Absent
 /// fields mean the host has not said — displayed as unknown, never
 /// fabricated.
@@ -193,6 +222,8 @@ pub struct Editor {
     /// Host-signalled modulation feed liveness. When false the panel shows
     /// the disconnected state instead of frozen values.
     pub modulation_connected: bool,
+    /// Supplied waveform data for region navigation; None until supplied.
+    pub waveform: Option<Waveform>,
     /// Host replacement landed after baseline: further edits are refused
     /// until the musician explicitly reloads or discards the draft.
     pub stale: bool,
@@ -215,6 +246,7 @@ impl Editor {
             lanes: std::collections::HashMap::new(),
             modulation: std::collections::HashMap::new(),
             modulation_connected: false,
+            waveform: None,
             stale: false,
             pending_switch: None,
         }
@@ -309,6 +341,25 @@ pub enum Action {
         instance: InstanceId,
         connected: bool,
     },
+    SupplyWaveform {
+        instance: InstanceId,
+        sample_count: u64,
+        peaks: Vec<(f32, f32)>,
+    },
+    /// Move one region edge by signed samples.
+    NudgeRegion {
+        edge_start: bool,
+        delta: i64,
+    },
+    /// Set the region exactly, in samples.
+    SetRegion {
+        start: u64,
+        end: u64,
+    },
+    /// Scroll the visible window by a signed fraction of its width.
+    ScrollView(f32),
+    /// Zoom the visible window by a factor around its center (< 1 zooms in).
+    ZoomView(f32),
     // Replacement preview.
     BeginReplace {
         instance: InstanceId,
@@ -345,6 +396,12 @@ pub enum Intent {
         preserve_clip_identity: bool,
         preserve_midi: bool,
     },
+    /// The musician moved the region; sample-exact, data-only.
+    SetRegion {
+        instance: InstanceId,
+        start: u64,
+        end: u64,
+    },
 }
 
 /// Exact refusal reasons — never silent drops.
@@ -367,6 +424,8 @@ pub enum Refusal {
     EmptyHistory,
     /// No editor session is open for this action.
     NoEditor,
+    /// Region or view request is outside the supplied sample data.
+    BadRegion,
 }
 
 impl Refusal {
@@ -388,6 +447,7 @@ impl Refusal {
             }
             Refusal::EmptyHistory => "Nothing to undo.".to_owned(),
             Refusal::NoEditor => "No editor session.".to_owned(),
+            Refusal::BadRegion => "Outside the supplied sample data.".to_owned(),
         }
     }
 }
@@ -962,6 +1022,105 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             }
             Ok(vec![])
         }
+        SupplyWaveform {
+            instance,
+            sample_count,
+            peaks,
+        } => {
+            if let Some(editor) = state.editor.as_mut()
+                && editor.instance == instance
+                && sample_count > 0
+                && peaks.iter().all(|(a, b)| a.is_finite() && b.is_finite())
+            {
+                editor.waveform = Some(Waveform {
+                    sample_count,
+                    peaks,
+                    region: (0, sample_count),
+                    view: (0, sample_count),
+                });
+            }
+            Ok(vec![])
+        }
+        NudgeRegion { edge_start, delta } => {
+            let Some(editor) = state.editor.as_mut() else {
+                return Err(Refusal::NoEditor);
+            };
+            let Some(wave) = editor.waveform.as_mut() else {
+                return Err(Refusal::BadRegion);
+            };
+            let (start, end) = wave.region;
+            let (start, end) = if edge_start {
+                let new_start = start as i64 + delta;
+                if new_start < 0 || new_start as u64 >= end {
+                    return Err(Refusal::BadRegion);
+                }
+                (new_start as u64, end)
+            } else {
+                let new_end = end as i64 + delta;
+                if new_end <= start as i64 || new_end as u64 > wave.sample_count {
+                    return Err(Refusal::BadRegion);
+                }
+                (start, new_end as u64)
+            };
+            wave.region = (start, end);
+            Ok(vec![Intent::SetRegion {
+                instance: editor.instance,
+                start,
+                end,
+            }])
+        }
+        SetRegion { start, end } => {
+            let Some(editor) = state.editor.as_mut() else {
+                return Err(Refusal::NoEditor);
+            };
+            let Some(wave) = editor.waveform.as_mut() else {
+                return Err(Refusal::BadRegion);
+            };
+            if start >= end || end > wave.sample_count {
+                return Err(Refusal::BadRegion);
+            }
+            wave.region = (start, end);
+            Ok(vec![Intent::SetRegion {
+                instance: editor.instance,
+                start,
+                end,
+            }])
+        }
+        ScrollView(fraction) => {
+            let Some(editor) = state.editor.as_mut() else {
+                return Err(Refusal::NoEditor);
+            };
+            let Some(wave) = editor.waveform.as_mut() else {
+                return Err(Refusal::BadRegion);
+            };
+            let width = wave.view.1 - wave.view.0;
+            let shift = (width as f32 * fraction) as i64;
+            let new_start = wave.view.0 as i64 + shift;
+            let max_start = wave.sample_count.saturating_sub(width) as i64;
+            let clamped = new_start.clamp(0, max_start.max(0)) as u64;
+            wave.view = (clamped, (clamped + width).min(wave.sample_count));
+            Ok(vec![])
+        }
+        ZoomView(factor) => {
+            let Some(editor) = state.editor.as_mut() else {
+                return Err(Refusal::NoEditor);
+            };
+            let Some(wave) = editor.waveform.as_mut() else {
+                return Err(Refusal::BadRegion);
+            };
+            if !(factor.is_finite() && factor > 0.0) {
+                return Err(Refusal::BadRegion);
+            }
+            let (vs, ve) = wave.view;
+            let width = (ve - vs) as f32 * factor;
+            let width = (width as u64).clamp(2, wave.sample_count);
+            let center = vs + (ve - vs) / 2;
+            let half = width / 2;
+            let new_start = center.saturating_sub(half);
+            let new_start = new_start.min(wave.sample_count.saturating_sub(width));
+            wave.view = (new_start, (new_start + width).min(wave.sample_count));
+            Ok(vec![])
+        }
         BeginReplace {
             instance,
             candidate_key,
@@ -1416,6 +1575,63 @@ mod tests {
         assert!(s.replacement.is_none());
     }
 
+
+
+    #[test]
+    fn waveform_region_navigation_exact() {
+        let mut s = open();
+        // No data: navigation refuses honestly.
+        assert_eq!(
+            reduce(&mut s, Action::SetRegion { start: 0, end: 10 }),
+            Err(Refusal::BadRegion)
+        );
+        let peaks = generated_fixture_peaks(64, 48000);
+        reduce(&mut s, Action::SupplyWaveform {
+            instance: InstanceId(1),
+            sample_count: 48000,
+            peaks,
+        }).unwrap();
+        // Exact set inside data emits the typed intent.
+        let intents = reduce(&mut s, Action::SetRegion { start: 1000, end: 2000 }).unwrap();
+        assert_eq!(intents, vec![Intent::SetRegion {
+            instance: InstanceId(1),
+            start: 1000,
+            end: 2000,
+        }]);
+        // Outside data refuses without mutating.
+        assert_eq!(
+            reduce(&mut s, Action::SetRegion { start: 1000, end: 99999 }),
+            Err(Refusal::BadRegion)
+        );
+        assert_eq!(s.editor.as_ref().unwrap().waveform.as_ref().unwrap().region, (1000, 2000));
+        // Nudges clamp at boundaries.
+        assert!(reduce(&mut s, Action::NudgeRegion { edge_start: true, delta: -5000 }).is_err());
+        let intents = reduce(&mut s, Action::NudgeRegion { edge_start: false, delta: 500 }).unwrap();
+        assert_eq!(intents.len(), 1);
+        assert_eq!(s.editor.as_ref().unwrap().waveform.as_ref().unwrap().region, (1000, 2500));
+    }
+
+    #[test]
+    fn waveform_view_scroll_and_zoom_clamped() {
+        let mut s = open();
+        reduce(&mut s, Action::SupplyWaveform {
+            instance: InstanceId(1),
+            sample_count: 48000,
+            peaks: generated_fixture_peaks(64, 48000),
+        }).unwrap();
+        reduce(&mut s, Action::ZoomView(0.25)).unwrap();
+        let view = s.editor.as_ref().unwrap().waveform.as_ref().unwrap().view;
+        assert_eq!(view.1 - view.0, 12000, "quarter width");
+        reduce(&mut s, Action::ScrollView(10.0)).unwrap();
+        let view = s.editor.as_ref().unwrap().waveform.as_ref().unwrap().view;
+        assert_eq!(view.1, 48000, "clamped at end");
+        reduce(&mut s, Action::ScrollView(-10.0)).unwrap();
+        let view = s.editor.as_ref().unwrap().waveform.as_ref().unwrap().view;
+        assert_eq!(view.0, 0, "clamped at start");
+        reduce(&mut s, Action::ZoomView(100.0)).unwrap();
+        let view = s.editor.as_ref().unwrap().waveform.as_ref().unwrap().view;
+        assert_eq!(view, (0, 48000), "zoom out saturates at full data");
+    }
 
     #[test]
     fn modulation_only_supplied_finite_known_keys() {

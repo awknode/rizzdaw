@@ -6,7 +6,7 @@
 //! presentation of module state.
 
 use rune::tok::space::{S1, S2, S3, S6};
-use rune::{Color, Cx, El, Key, Phase, col, el, row, spacer, text, text_input};
+use rune::{Color, Cx, El, Key, Phase, Shape, canvas, col, el, row, spacer, text, text_input};
 use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, SECTION, Tokens};
 
 use super::descriptor::{self, ControlDescriptor, PARAMS, RowKind};
@@ -54,6 +54,7 @@ pub fn view<S: Host + 'static>(s: &S, cx: &mut Cx<S>, t: Tokens, compact: bool) 
                             );
                         }
                         root = root.child(commit_row::<S>(state, t));
+                        root = root.child(waveform_section::<S>(state, t));
                         root = root.child(feedback_strip(state, t));
                     } else {
                         root = root.child(inert_panel(state, t, instance.health.clone()));
@@ -845,4 +846,111 @@ fn button<S: Host + 'static>(t: Tokens, label: &'static str, enabled: bool) -> E
 #[allow(dead_code)]
 fn reading_color(t: Tokens, supplied: bool) -> Color {
     if supplied { t.accent } else { t.secondary }
+}
+
+
+/// Data-only waveform/region navigation: renders exactly the supplied peak
+/// data within the visible window, the region as an overlay, and keyboard
+/// navigation — `[`/`]` nudge region edges sample-exactly, arrows scroll,
+/// `+`/`-` zoom. With no supplied data the honest empty state renders;
+/// nothing is ever fabricated. All values are display-only development
+/// fixture content in this harness.
+fn waveform_section<S: Host + 'static>(state: &State, t: Tokens) -> El {
+    let editor = state.editor.as_ref().expect("waveform needs a session");
+    let Some(wave) = editor.waveform.as_ref() else {
+        return col()
+            .key("manifold-waveform-empty")
+            .role("note")
+            .label("No waveform data supplied")
+            .child(
+                text("No waveform data supplied — region navigation is unavailable.")
+                    .font(CAPTION)
+                    .color(t.secondary),
+            );
+    };
+
+    let width = 720.0_f32;
+    let height = 96.0_f32;
+    let (vs, ve) = wave.view;
+    let span = (ve - vs).max(1) as f32;
+    let bins = wave.peaks.len();
+    let mut shape = Shape::new();
+    // Peak bars: each bin covers a sample range; only bins intersecting the
+    // visible window draw, positioned by their true sample coordinates.
+    for (bin, &(min, max)) in wave.peaks.iter().enumerate() {
+        let bin_start = bin as u64 * wave.sample_count / bins as u64;
+        let bin_end = (bin + 1) as u64 * wave.sample_count / bins as u64;
+        if bin_end <= vs || bin_start >= ve {
+            continue;
+        }
+        let x = (bin_start.saturating_sub(vs)) as f32 / span * width;
+        let bw = ((bin_end - bin_start) as f32 / span * width).max(1.0) * 0.8;
+        let mid = height / 2.0;
+        let half = (max - min) / 2.0 * mid;
+        let center = mid - (max + min) / 2.0 * mid;
+        shape = shape.rect([x, center - half, bw, half * 2.0], t.secondary);
+    }
+    // Region overlay, positioned by true sample coordinates.
+    let rx = wave.region.0.saturating_sub(vs) as f32 / span * width;
+    let rw = (wave.region.1 - wave.region.0) as f32 / span * width;
+    shape = shape.rect(
+        [rx.max(0.0), 0.0, rw.min(width), height],
+        t.accent.alpha(0.18),
+    );
+
+    let readout = format!(
+        "region {}..={} of {} samples · view {}..={}",
+        wave.region.0, wave.region.1, wave.sample_count, wave.view.0, wave.view.1,
+    );
+    let nudge = span as i64 / 100;
+    let nudge = nudge.max(1);
+
+    col()
+        .key("manifold-waveform")
+        .role("group")
+        .label("Waveform region navigation — development fixture data")
+        .gap(S1)
+        .child(
+            text("GENERATED FIXTURE — data-only, no audio").font(CAPTION).color(t.warning),
+        )
+        .child(
+            canvas(shape.view_box(width, height))
+                .size(width, height)
+                .key("manifold-waveform-canvas"),
+        )
+        .child(
+            text(readout)
+                .font(NUMBER)
+                .color(t.accent)
+                .key("manifold-waveform-readout")
+                .role("note"),
+        )
+        .child(
+            text("[ / ] trim region edges · { / } extend · arrows scroll · +/- zoom")
+                .font(CAPTION)
+                .color(t.secondary),
+        )
+        .focusable(true)
+        .on_key_preview(move |s: &mut S, ev, _tx| {
+            use super::Action::*;
+            let action = match ev.key {
+                // Trim semantics: [ trims the start inward, ] trims the end
+                // inward; shifted { } extend the edge outward.
+                Key::Text(ref t) if t == "[" => Some(NudgeRegion { edge_start: true, delta: nudge }),
+                Key::Text(ref t) if t == "{" => Some(NudgeRegion { edge_start: true, delta: -nudge }),
+                Key::Text(ref t) if t == "]" => Some(NudgeRegion { edge_start: false, delta: -nudge }),
+                Key::Text(ref t) if t == "}" => Some(NudgeRegion { edge_start: false, delta: nudge }),
+                Key::Left => Some(ScrollView(-0.1)),
+                Key::Right => Some(ScrollView(0.1)),
+                Key::Text(ref t) if t == "+" || t == "=" => Some(ZoomView(0.8)),
+                Key::Text(ref t) if t == "-" => Some(ZoomView(1.25)),
+                _ => None,
+            };
+            if let Some(action) = action {
+                dispatch(s, action);
+                true
+            } else {
+                false
+            }
+        })
 }
