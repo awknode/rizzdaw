@@ -1,11 +1,25 @@
 # WSP2 integration and acceptance ledger
 
-Current independent combined build: `9e5692019697189d9aee5763f0bcd7c8fb2f6314`, tree
-`0c9ac9798eeb4cb44a44938c844385e71a63f840` (RW19; three mixer failures). See the
+Current common Linux qualification pin: **RW21** `4b891f2e9e89a5a0b10ff9f81be07a5620edecc8`, tree
+`ffcc67021a38eb2ac6f0520b2562f77bd6085288`. See the
 [contributor reconciliation](wsp2-deliveries.md) for subsequent source changes.
 Record follow-ups against the revision actually run. A preview
 harness, a successful build, and a musician completing a task answer different
 questions. No score is assigned until Baba independently assesses a playable build.
+
+## Consolidated qualification matrix — HOLD
+
+| Gate | RE1 primary Linux | RE2 separate Linux VM | Native Windows | Disposition |
+|---|---|---|---|---|
+| Build identity and suite discovery | [RW20b](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953259663) in progress; [RW21](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953586335) queued after checkout release | [Separate VM admitted](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954597948), [L2-01–12](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954528005) [GO](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954624626), own target and isolated Pulse monitor | [WW17–28](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7953954907) staged, await candidate GO | Need genuine release executable, hash and pin per environment |
+| Forge / Strings / Grains | [RW20b partial](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954386288): instrument_signal 3/3, grain_memory 1/1, exit 0; rerun on RW21 | L2-02–07 independent signals and GUI master/stems, include negative controls | WW18–21, WW27 physical playback, record and export | Require per-channel results, cold reopen and native non-destructive repair |
+| Projects and media | RW21 save, restore, collection and recovery regressions | L2-08–10 source retirement, abrupt stop, stale publication | WW22 plus recovery fallback | Preserve originals and contested files; reproduce critical failures on both VMs |
+| Workspace and mixer | RW21 three RW19 failures, compact roll, waveform and reports | L2-11 narrow sends, floating session restart, redock | WW25–26 mixed DPI and display removal | Inspect populated executable and keyboard workflow |
+| Effects and performance | Explicit synthetic detector, key transitions, monitored callbacks | L2-12 repeated transport and memory; run mixed callback on follow-up pin only | WW23–24 trusted installed module and native device | Synthetic results do not qualify installed effects; wall time alone cannot establish device xruns |
+
+Separate receipts on [PR #9](https://github.com/mojomast/rizzdaw/pull/9): RE1 `RW…`, RE2 `[RE2] L2-…`; Windows `WW…` on [PR #8](https://github.com/mojomast/rizzdaw/pull/8). Record the stage cwd, full SHA/parents/tree and clean tracked status before and after each stage, independent target and executable SHA-256, features, commands, discovered counts, results, exits, measurements, gaps and next owner. Reject checkout drift. Rebuild and repeat affected gates after corrections. Reconcile a critical failure against the same input and pin on the other VM; record disagreements explicitly. No approval by averaging passes across revisions.
+
+RW20b is `3ff5ed0c93765a3025949111afe85f26d8baa647`, tree `f1aa25ee92a8d8027ed2857886bf6e22baee065b`. [Confirmed checkout overlap](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953367483) invalidates the RW19b non-test attribution. [RW19 interactive](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954257555) showed find-recovery, redock, grain print and automation undo; cue visibility and restart while still joined require new observations. [Solo and stem results](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953807574) followed unmuting Gold Finch and manually recreating the Strings clip. These are diagnostic only.
 
 ## Audio integrity gate — Round 10 held
 
