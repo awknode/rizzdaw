@@ -1,0 +1,342 @@
+//! Portal-independent project paths. A draft is a one-shot continuation of
+//! the same request as the native chooser, including a pending dirty prompt.
+use super::{
+    Palette, Path, PathBuf, Studio, Transition, Tx, chosen_project_path, open_chosen, publish_as,
+};
+use rizz_core::ProjectId;
+use rune::{El, Key, KeyEvent, TextEdit, TextStyle, el, text_input};
+
+#[derive(Default)]
+pub(crate) struct PathState {
+    chooser: Option<ProjectId>,
+    draft: Option<Draft>,
+}
+
+impl PathState {
+    pub(crate) fn active(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.chooser = None;
+    }
+}
+
+pub(super) struct Ticket {
+    id: ProjectId,
+    pub(super) session: ProjectId,
+    pending: Option<Transition>,
+    revision: u64,
+    source: PathBuf,
+}
+
+impl Ticket {
+    pub(super) fn begin(s: &mut Studio) -> Self {
+        let id = ProjectId::new();
+        s.project_path.chooser = Some(id);
+        Self {
+            id,
+            session: s.session_id,
+            pending: s.prompt.clone(),
+            revision: s.song.ctl.document_revision(),
+            source: s.song.ctl.source().to_owned(),
+        }
+    }
+
+    pub(super) fn accept(&self, s: &mut Studio) -> bool {
+        if s.project_path.chooser != Some(self.id) || s.session_id != self.session {
+            return false;
+        }
+        s.project_path.invalidate();
+        s.prompt == self.pending
+    }
+
+    pub(super) fn current(&self, s: &mut Studio, save: bool) -> bool {
+        if self.revision != s.song.ctl.document_revision() || self.source != s.song.ctl.source() {
+            s.notice = if save {
+                "Project changed while choosing a destination · retry Save"
+            } else {
+                "Project changed while choosing a file · retry Open"
+            }
+            .into();
+            return false;
+        }
+        true
+    }
+}
+
+pub(super) enum Action {
+    Open(Option<PathBuf>),
+    Save,
+}
+
+struct Draft {
+    ticket: Ticket,
+    action: Action,
+    edit: TextEdit,
+    message: String,
+}
+
+const FIELD: &str = "project-path";
+
+pub(super) fn fallback(s: &mut Studio, tx: &mut Tx, ticket: Ticket, action: Action, error: String) {
+    if !ticket.current(s, matches!(action, Action::Save)) {
+        return;
+    }
+    let suggested = match &action {
+        Action::Open(missing) => missing.clone(),
+        Action::Save => ticket.source.parent().map(|dir| {
+            // Don't propagate a reserved recovery/backup name to the new
+            // project: it would never acquire an in-place Save target.
+            let name = super::suggested_name(&ticket.source);
+            let stem = name
+                .as_deref()
+                .map(Path::new)
+                .and_then(Path::file_stem)
+                .and_then(|stem| stem.to_str())
+                .filter(|_| !crate::recents::is_internal_path(&ticket.source))
+                .unwrap_or("Project");
+            dir.join(format!("{stem} - Copy.rizz"))
+        }),
+    };
+    // Never propose a lossy spelling of a native path.
+    let text = suggested
+        .as_deref()
+        .and_then(Path::to_str)
+        .filter(|s| !s.contains(['\n', '\r']))
+        .unwrap_or_default();
+    let mut edit = TextEdit::new(text);
+    edit.set_selection(0, text.len());
+    let message = if error.is_empty() {
+        error
+    } else {
+        format!("File chooser unavailable. Enter the path below. {error}")
+    };
+    s.project_path.draft = Some(Draft {
+        ticket,
+        action,
+        edit,
+        message,
+    });
+    tx.focus(FIELD, false);
+    tx.instant();
+}
+
+fn begin_manual(s: &mut Studio, tx: &mut Tx, save: bool, continuing: bool) {
+    if s.project_path.active() || s.prompt.is_some() != continuing {
+        return;
+    }
+    crate::link::before_chooser(s);
+    let ticket = Ticket::begin(s);
+    s.project_path.invalidate();
+    let action = if save {
+        Action::Save
+    } else {
+        Action::Open(None)
+    };
+    fallback(s, tx, ticket, action, String::new());
+}
+
+fn cancel(s: &mut Studio, tx: &mut Tx, id: ProjectId) {
+    if s.project_path
+        .draft
+        .take_if(|d| d.ticket.id == id)
+        .is_some()
+    {
+        if s.prompt.is_some() {
+            tx.focus("save-and-continue", true);
+        } else if s.welcome.is_some() {
+            tx.focus("welcome-open", true);
+        }
+        tx.instant();
+    }
+}
+
+fn checked_path(text: &str, save: bool) -> Result<PathBuf, &'static str> {
+    let path = PathBuf::from(text);
+    if !path.is_absolute() || text.contains(['\0', '\n', '\r']) {
+        return Err("Enter a full local path, including the drive or leading /.");
+    }
+    if !save {
+        if !path.is_file() {
+            return Err("File not found or inaccessible. Check the full path.");
+        }
+        return Ok(path);
+    }
+    if path.is_dir() {
+        return Err("Enter a new filename inside the folder.");
+    }
+    let path = chosen_project_path(path).ok_or("Enter a project name before .rizz.")?;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("rizz"))
+    {
+        return Err("Use a new .rizz filename.");
+    }
+    Ok(path)
+}
+
+fn submit(s: &mut Studio, tx: &mut Tx, id: ProjectId) {
+    let Some(mut draft) = s.project_path.draft.take_if(|d| d.ticket.id == id) else {
+        return;
+    };
+    tx.instant();
+    let ticket = &draft.ticket;
+    if ticket.session != s.session_id || ticket.pending != s.prompt {
+        return;
+    }
+    let save = matches!(draft.action, Action::Save);
+    if !ticket.current(s, save) {
+        return;
+    }
+    match checked_path(&draft.edit.text, save) {
+        Err(reason) => draft.message = reason.into(),
+        Ok(path) => {
+            match &draft.action {
+                Action::Save => {
+                    if publish_as(s, tx, &path, ticket.pending.is_some()) {
+                        return;
+                    }
+                }
+                Action::Open(missing) => {
+                    let page = s.page;
+                    open_chosen(s, tx, path, missing.clone());
+                    if ticket.session != s.session_id || s.prompt.is_some() || page != s.page {
+                        return;
+                    }
+                }
+            }
+            draft.message.clone_from(&s.notice);
+        }
+    }
+    s.project_path.draft = Some(draft);
+    tx.focus(FIELD, false);
+}
+
+/// 106 × 22 logical points. Mount both actions on Studio, Open on Welcome.
+pub(crate) fn path_button(p: &Palette, save: bool) -> El {
+    let (key, label) = if save {
+        ("project-save-path", "Save as path…")
+    } else {
+        ("project-open-path", "Open path…")
+    };
+    p.control(key, label, 106., false, |_| {})
+        .size(106. * p.scale, 22. * p.scale)
+        .on_press(move |s: &mut Studio, tx: &mut Tx| begin_manual(s, tx, save, false))
+}
+
+pub(super) fn continue_button(p: &Palette) -> El {
+    p.control("save-path-continue", "Save as path…", 116., false, |_| {})
+        .on_press(|s: &mut Studio, tx: &mut Tx| begin_manual(s, tx, true, true))
+}
+
+/// Mount last on both Welcome and Studio. Only one modal owns focus at a
+/// time; its Escape must not also dismiss Welcome or the pending prompt.
+pub(crate) fn project_overlay(s: &Studio, p: &Palette, w: f32, h: f32, tree: El) -> El {
+    let Some(draft) = s.project_path.draft.as_ref() else {
+        return if s.prompt.is_some() {
+            tree.on_key_preview(|s: &mut Studio, event, _| {
+                event.key == Key::Escape && s.prompt.take().is_some()
+            })
+            .child(super::confirmation(p, w, h))
+        } else {
+            tree
+        };
+    };
+    let id = draft.ticket.id;
+    let u = p.scale;
+    let (title, hint, action) = match &draft.action {
+        Action::Open(missing) => (
+            if missing.is_some() {
+                "Locate project"
+            } else {
+                "Open project"
+            },
+            "Full path to an existing .rizz or .rizz.json file.",
+            "Open",
+        ),
+        Action::Save => (
+            "Save project as",
+            "New .rizz file beside this project. Existing files are never replaced.",
+            if draft.ticket.pending.is_some() {
+                "Save & continue"
+            } else {
+                "Save as"
+            },
+        ),
+    };
+    let width = (w - 24. * u).min(680. * u);
+    let inner = width - 40. * u;
+    let dialog = el()
+        .key("project-path-dialog")
+        .role("dialog")
+        .label(title)
+        .modal_tx(false, move |s: &mut Studio, tx| cancel(s, tx, id))
+        .size(width, 232. * u)
+        .fill(p.panel)
+        .radius(8. * u)
+        .border(1., p.dim)
+        .child(
+            p.label(title, 19., 700., p.accent)
+                .absolute(20. * u, 16. * u),
+        )
+        .child(
+            p.label(hint, 13., 500., p.ink)
+                .w(inner)
+                .max_lines(2)
+                .absolute(20. * u, 46. * u),
+        )
+        .child(
+            text_input(&draft.edit, TextStyle::new(14. * u, 500.))
+                .key(FIELD)
+                .label(hint)
+                .single_line()
+                .size(inner, 34. * u)
+                .padding(6. * u)
+                .fill(p.bg)
+                .color(p.ink)
+                .border(1., p.accent)
+                .autofocus()
+                .on_edit_opt(move |s: &mut Studio| {
+                    s.project_path
+                        .draft
+                        .as_mut()
+                        .filter(|d| d.ticket.id == id)
+                        .map(|d| &mut d.edit)
+                })
+                .on_submit(move |s: &mut Studio, tx| submit(s, tx, id))
+                .absolute(20. * u, 84. * u),
+        )
+        .child(
+            p.label(&draft.message, 13., 550., p.accent)
+                .key("project-path-message")
+                .w(inner)
+                .max_lines(3)
+                .help(draft.message.clone())
+                .absolute(20. * u, 126. * u),
+        )
+        .child(
+            p.control("project-path-confirm", action, 138., true, |_| {})
+                .on_press(move |s: &mut Studio, tx: &mut Tx| submit(s, tx, id))
+                .absolute(width - 262. * u, 186. * u),
+        )
+        .child(
+            p.control("project-path-cancel", "Cancel · Esc", 96., false, |_| {})
+                .on_press(move |s: &mut Studio, tx: &mut Tx| cancel(s, tx, id))
+                .absolute(width - 116. * u, 186. * u),
+        );
+    tree.on_drop_files(|_: &mut Studio, _, _| {})
+        .on_key_preview(move |s: &mut Studio, event: &KeyEvent, tx| {
+            if event.key != Key::Escape {
+                return false;
+            }
+            cancel(s, tx, id);
+            true
+        })
+        .child(
+            el().absolute(0., 0.)
+                .size(w, h)
+                .fill(p.bg.alpha(0.72))
+                .child(dialog.absolute((w - width) * 0.5, ((h - 232. * u) * 0.5).max(0.))),
+        )
+}

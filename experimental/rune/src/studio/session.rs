@@ -3,6 +3,10 @@ use rizzdaw_rune::design::{Accent, Direction, tooltip, tooltip_keys};
 use rune::{CloseResponse, El, FileDialogOptions, QuitResponse, Tx, el};
 use std::path::{Path, PathBuf};
 
+#[path = "session/path_entry.rs"]
+mod path_entry;
+pub(crate) use path_entry::{PathState, path_button, project_overlay};
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Arrange,
@@ -81,6 +85,10 @@ impl Studio {
     }
 
     pub fn save_current(&mut self, tx: &mut Tx) {
+        if self.project_path.active() || self.prompt.is_some() {
+            return;
+        }
+        self.project_path.invalidate();
         if self.target.is_none() {
             save_dialog(self, tx, false);
         } else {
@@ -171,6 +179,10 @@ impl Studio {
         self.song.ctl.undo_stack().is_dirty() || self.song.ctl.plugin_changes_pending()
     }
     pub fn request(&mut self, action: Transition, tx: &mut Tx) {
+        if self.project_path.active() {
+            return;
+        }
+        self.project_path.invalidate();
         crate::typing::cancel(self);
         if self.take_pending() {
             return;
@@ -347,6 +359,10 @@ impl Studio {
 }
 
 pub fn close_request(s: &mut Studio, _: &mut Tx) -> CloseResponse {
+    if s.project_path.active() {
+        return CloseResponse::Defer;
+    }
+    s.project_path.invalidate();
     crate::typing::cancel(s);
     if s.take_pending() || s.output.busy() {
         return CloseResponse::Defer;
@@ -363,6 +379,10 @@ pub fn close_request(s: &mut Studio, _: &mut Tx) -> CloseResponse {
     }
 }
 pub fn quit_request(s: &mut Studio, _: &mut Tx) -> QuitResponse {
+    if s.project_path.active() {
+        return QuitResponse::Defer;
+    }
+    s.project_path.invalidate();
     crate::typing::cancel(s);
     if s.take_pending() || s.output.busy() {
         return QuitResponse::Defer;
@@ -385,28 +405,40 @@ pub fn locate(s: &mut Studio, tx: &mut Tx, missing: PathBuf) {
 }
 
 fn choose_open(s: &mut Studio, tx: &mut Tx, missing: Option<PathBuf>) {
+    if s.prompt.is_some() || s.project_path.active() {
+        return;
+    }
     super::link::before_chooser(s);
-    let session_id = s.session_id;
+    let ticket = path_entry::Ticket::begin(s);
     let opts = FileDialogOptions {
         title: "Open project".into(),
         ..Default::default()
     }
     .filter("RizzDAW project", &["rizz", "json"]);
     tx.open_file(opts, move |s: &mut Studio, answer, tx| match answer {
-        _ if session_id != s.session_id || s.prompt.is_some() => {}
+        _ if !ticket.accept(s) => {}
         Ok(Some(chosen)) => {
-            let action = match &missing {
-                Some(path) => Transition::Relocate {
-                    missing: path.clone(),
-                    chosen,
-                },
-                None => Transition::Open(chosen),
-            };
-            s.request(action, tx);
+            if ticket.current(s, false) {
+                open_chosen(s, tx, chosen, missing);
+            }
         }
         Ok(None) => {}
-        Err(e) => s.notice = format!("Open: {e}"),
+        Err(e) => path_entry::fallback(
+            s,
+            tx,
+            ticket,
+            path_entry::Action::Open(missing),
+            e.to_string(),
+        ),
     });
+}
+
+fn open_chosen(s: &mut Studio, tx: &mut Tx, chosen: PathBuf, missing: Option<PathBuf>) {
+    let action = match missing {
+        Some(missing) => Transition::Relocate { missing, chosen },
+        None => Transition::Open(chosen),
+    };
+    s.request(action, tx);
 }
 pub fn import_dialog(s: &mut Studio, tx: &mut Tx) {
     // A missing Linux portal may look just like an explicit Cancel. Never
@@ -527,6 +559,9 @@ pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
 }
 
 fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
+    if s.project_path.active() || s.prompt.is_some() != (intent == SaveIntent::SaveAndContinue) {
+        return;
+    }
     // A template belongs to this one New request. A failed chooser, cancelled
     // dirty prompt or blocked transition must never apply it to a later Open.
     let template = if intent == SaveIntent::New {
@@ -543,15 +578,12 @@ fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
         s.notice = msg;
         return;
     }
-    let session_id = s.session_id;
+    let ticket = path_entry::Ticket::begin(s);
     let continuing = intent == SaveIntent::SaveAndContinue;
-    let pending = s.prompt.clone();
-    let revision = s.song.ctl.document_revision();
-    let source = s.song.ctl.source().to_owned();
     tx.save_file(options, move |s: &mut Studio, answer, tx| {
         // A newer Close/Open/Quit request can replace the decision even when
         // the document hasn't changed. Never consume the newer request.
-        if session_id != s.session_id || pending.is_some() != continuing || s.prompt != pending {
+        if !ticket.accept(s) {
             return;
         }
         let path = match answer {
@@ -575,9 +607,13 @@ fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
                     rizz_core::ProjectId::new()
                 ));
                 s.request(Transition::New(unique.clone(), template), tx);
-                if s.session_id != session_id && s.notice.is_empty() {
+                if s.session_id != ticket.session && s.notice.is_empty() {
                     s.notice = format!("File chooser unavailable · created {}", unique.display());
                 }
+                return;
+            }
+            Err(e) if intent != SaveIntent::New => {
+                path_entry::fallback(s, tx, ticket, path_entry::Action::Save, e.to_string());
                 return;
             }
             Err(e) => {
@@ -596,34 +632,41 @@ fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
         // A chooser can outlive edits in another window. Undo can restore
         // the same snapshot; a successful Save As can change just the source.
         // Neither lets an old reply retarget this project or approve closing it.
-        if revision != s.song.ctl.document_revision() || source != s.song.ctl.source() {
-            s.notice = "Project changed while choosing a destination · retry Save".into();
-            return;
-        }
-        match s.song.ctl.save_as_verified(&path) {
-            Ok(target) => {
-                // The menu reads candidate() directly, before the next poll
-                // binds recovery to the new source. Retire only the old offer
-                // and scan; its checkpoint remains recoverable on disk.
-                s.recovery.dismiss();
-                s.target = target;
-                s.layout.recents.record(&path);
-                s.layout.mark();
-                s.notice = format!("Saved {}", path.display());
-                // Cancel, failure or outstanding changes leave the decision open.
-                if continuing
-                    && !s.dirty()
-                    && let Some(action) = s.prompt.take()
-                {
-                    s.proceed(action, tx);
-                }
-            }
-            Err(e) if continuing => {
-                s.notice = format!("Save failed: {e:#} — your work is still here");
-            }
-            Err(e) => s.notice = format!("Save: {e:#}"),
+        if ticket.current(s, true) {
+            publish_as(s, tx, &path, continuing);
         }
     });
+}
+
+fn publish_as(s: &mut Studio, tx: &mut Tx, path: &Path, continuing: bool) -> bool {
+    match s.song.ctl.save_as_verified(path) {
+        Ok(target) => {
+            // The menu reads candidate() directly, before the next poll
+            // binds recovery to the new source. Retire only the old offer
+            // and scan; its checkpoint remains recoverable on disk.
+            s.recovery.dismiss();
+            s.target = target;
+            s.layout.recents.record(path);
+            s.layout.mark();
+            s.notice = format!("Saved {}", path.display());
+            // Cancel, failure or outstanding changes leave the decision open.
+            if continuing
+                && !s.dirty()
+                && let Some(action) = s.prompt.take()
+            {
+                s.proceed(action, tx);
+            }
+            true
+        }
+        Err(e) => {
+            s.notice = if continuing {
+                format!("Save failed: {e:#} — your work is still here")
+            } else {
+                format!("Save: {e:#}")
+            };
+            false
+        }
+    }
 }
 
 pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
@@ -659,7 +702,7 @@ pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 /// without a save target yet — never-saved or interchange format — need the
 /// save-then-continue dialog, whose callback expects this pending prompt.
 pub(crate) fn save_and_continue(s: &mut Studio, tx: &mut Tx) {
-    if s.prompt.is_none() {
+    if s.prompt.is_none() || s.project_path.active() {
         return;
     }
     if s.target.is_none() {
@@ -681,7 +724,7 @@ pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
         .role("dialog")
         .label("Unsaved changes")
         .modal(true, |s: &mut Studio| s.prompt = None)
-        .size(425. * u, 145. * u)
+        .size(460. * u, 145. * u)
         .fill(p.panel)
         .radius(8. * u)
         .border(1., p.dim)
@@ -705,8 +748,9 @@ pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
                 "Save the project and continue",
             )
             .autofocus()
-            .absolute(86. * u, 96. * u),
+            .absolute(16. * u, 96. * u),
         )
+        .child(path_entry::continue_button(p).absolute(120. * u, 96. * u))
         .child(
             tooltip(
                 p.control("discard", "Don't save", 96., false, |_| {})
@@ -717,7 +761,7 @@ pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
                     }),
                 "Close without saving — changes will be lost",
             )
-            .absolute(194. * u, 96. * u),
+            .absolute(244. * u, 96. * u),
         )
         .child(
             tooltip_keys(
@@ -725,7 +769,7 @@ pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
                 "Keep editing this project",
                 ["Esc"],
             )
-            .absolute(302. * u, 96. * u),
+            .absolute(348. * u, 96. * u),
         );
     el().absolute(0., 0.)
         .size(w, h)

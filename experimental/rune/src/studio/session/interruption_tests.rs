@@ -6,6 +6,9 @@ use std::{
     sync::Arc,
 };
 
+#[path = "path_tests.rs"]
+mod path_tests;
+
 struct Scratch(PathBuf);
 
 impl Scratch {
