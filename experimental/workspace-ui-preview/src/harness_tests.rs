@@ -27,7 +27,7 @@ fn tall_runtime(scale: f32) -> Runtime<Preview> {
 fn xtall_runtime(scale: f32) -> Runtime<Preview> {
     // Strip meters mount at the end of the preview stack (~5100pt deep);
     // pointer tests on them need the extended viewport.
-    Runtime::new(Preview::default(), view, (1920., 7000.), Env::new(true, scale))
+    Runtime::new(Preview::default(), view, (1920., 8600.), Env::new(true, scale))
 }
 
 fn key_mod<T>(rt: &mut Runtime<T>, k: Key, ctrl: bool, shift: bool) {
@@ -11712,4 +11712,179 @@ fn uiw312_fallback_transport_recording_accessible() {
         .filter_map(|e| e.label.clone())
         .filter(|l| l.contains("record") || l.contains("transport") || l.contains("play")).collect();
     assert!(!transportish.is_empty(), "transport feedback accessible: {:?}", transportish.iter().take(3).collect::<Vec<_>>());
+}
+// ---- UIW313–324 transport + record header ----
+
+fn tsp_key(p: &str) -> String { format!("wui-tsp-{}", p) }
+fn tsp_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn tsp_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw313_queued_vs_running_distinct() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let running = tsp_text(&rt, &tsp_key("tsp-clock"));
+    assert!(running.contains("playing 34.25 beats"), "running clock exact: {running}");
+    let queued = tsp_text(&rt, &tsp_key("tsp-q-clock"));
+    assert!(queued.contains("queued") && queued.contains("clock not rolling"), "queued distinct: {queued}");
+    assert!(!queued.contains("playing"), "queued never a running clock");
+}
+
+#[test]
+fn uiw314_stopped_paused() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _| { s.transports[0].clock = crate::workspace_ui::transport_header::ClockState::Paused { beats: 12.5 }; });
+    rt.frame(0.016);
+    assert!(tsp_text(&rt, &tsp_key("tsp-clock")).contains("paused at 12.50 beats"), "paused exact");
+    rt.update(|s, _| { s.transports[0].clock = crate::workspace_ui::transport_header::ClockState::Stopped; });
+    rt.frame(0.016);
+    assert!(tsp_text(&rt, &tsp_key("tsp-clock")).contains("stopped"), "stopped distinct");
+}
+
+#[test]
+fn uiw315_armed_vs_capturing() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(tsp_text(&rt, &tsp_key("tsp-q-record")).contains("armed — not capturing"), "armed explicit");
+    rt.update(|s, _| { s.transports[1].record = crate::workspace_ui::transport_header::RecordState::Capturing; });
+    rt.frame(0.016);
+    assert!(tsp_text(&rt, &tsp_key("tsp-q-record")).contains("capturing"), "capturing distinct");
+    assert!(!tsp_text(&rt, &tsp_key("tsp-q-record")).contains("armed"), "never both");
+}
+
+#[test]
+fn uiw316_punch_countin_supplied() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(tsp_text(&rt, &tsp_key("tsp-punch")).contains("punch 17.0–33.0 beats"), "punch interval exact");
+    assert!(tsp_text(&rt, &tsp_key("tsp-countin")).contains("count-in 1 bars"), "count-in exact");
+}
+
+#[test]
+fn uiw317_input_identity() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(tsp_text(&rt, &tsp_key("tsp-input")).contains("mic in 1"), "input identity");
+    assert!(tsp_text(&rt, &tsp_key("tsp-q-input")).contains("line in 2"), "distinct inputs not conflated");
+}
+
+#[test]
+fn uiw318_no_measurement_vs_silence() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(tsp_text(&rt, &tsp_key("tsp-q-input")).contains("measured silence"), "silence exact");
+    rt.update(|s, _| { s.transports[1].input_signal = crate::workspace_ui::transport_header::InputSignal::NoMeasurement; });
+    rt.frame(0.016);
+    let t = tsp_text(&rt, &tsp_key("tsp-q-input"));
+    assert!(t.contains("no measured input"), "missing distinct: {t}");
+    assert!(!t.contains("silence"), "missing never implied silent");
+    // live exact
+    assert!(tsp_text(&rt, &tsp_key("tsp-input")).contains("input peak -8.3 dBFS"), "live units");
+}
+
+#[test]
+fn uiw319_driver_disconnection_actionable() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let d = tsp_text(&rt, &tsp_key("tsp-q-driver"));
+    assert!(d.contains("device unplugged"), "reason exact: {d}");
+    assert!(d.contains("reconnect or choose another output"), "next action: {d}");
+    assert!(rect_of(&rt, &tsp_key("tsp-driver")).is_none(), "no warning when connected");
+}
+
+#[test]
+fn uiw320_take_waiting_commit() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(tsp_text(&rt, &tsp_key("tsp-record")).contains("take 3 waiting for commit"), "pending exact");
+    rt.click(&tsp_key("tsp-commit"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.transport_intents.iter().any(|i| i == "commit:tsp"), "commit intent");
+    assert!(matches!(rt.state.transports[0].record, crate::workspace_ui::transport_header::RecordState::Unarmed), "host resolved");
+}
+
+#[test]
+fn uiw321_muted_monitor_vs_unarmed() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let r = tsp_text(&rt, &tsp_key("tsp-record"));
+    assert!(r.contains("monitor muted"), "monitor distinct: {r}");
+    assert!(!r.contains("unarmed") || r.contains("waiting"), "monitor never conflated with arm state");
+    rt.update(|s, _| { s.transports[1].monitor_muted = true; });
+    rt.frame(0.016);
+    let r2 = tsp_text(&rt, &tsp_key("tsp-q-record"));
+    assert!(r2.contains("armed") && r2.contains("monitor muted"), "both truths coexist distinctly");
+}
+
+#[test]
+fn uiw322_keyboard_focus_safe_stop() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus(tsp_key("tsp-stop"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.transport_intents.iter().any(|i| i == "stop:tsp"), "keyboard stop");
+    assert!(matches!(rt.state.transports[0].clock, crate::workspace_ui::transport_header::ClockState::Stopped), "clock stopped");
+    // stop present in every state — safe
+    assert!(rect_of(&rt, &tsp_key("tsp-q-stop")).is_some(), "stop always available");
+}
+
+#[test]
+fn uiw323_accessible_time_units() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let label = tsp_label(&rt, &tsp_key("tsp"));
+    assert!(label.contains("71.2 seconds"), "seconds in accessible summary: {label}");
+    assert!(tsp_text(&rt, &tsp_key("tsp-clock")).contains("71.2 s"), "unit-bearing time text");
+    assert!(label.contains("beats"), "beats units in summary");
+}
+
+#[test]
+fn uiw324_unsupported_states_suppressed() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // tsp-q: supports_punch=false — punch never renders even if supplied
+    assert!(rect_of(&rt, &tsp_key("tsp-q-punch")).is_none(), "unsupported punch suppressed");
+    rt.update(|s, _| { s.transports[1].punch = Some((1.0, 2.0)); });
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &tsp_key("tsp-q-punch")).is_none(), "suppressed even when data supplied");
+    // count-in supported — renders when supplied
+    assert!(rect_of(&rt, &tsp_key("tsp-q-countin")).is_some(), "supported count-in renders");
+}
+
+#[test]
+fn uiw324_fallback_stalled_clock() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _| { s.transports[0].clock = crate::workspace_ui::transport_header::ClockState::Stalled { beats: 40.0 }; });
+    rt.frame(0.016);
+    let c = tsp_text(&rt, &tsp_key("tsp-clock"));
+    assert!(c.contains("stalled") && c.contains("clock not advancing"), "stalled actionable distinct: {c}");
+    assert!(!c.contains("paused"), "stalled never conflated with paused");
+}
+
+#[test]
+fn uiw324_fallback_stale_session_refusal() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    {
+        use crate::workspace_ui::transport_header::{TransportAction, TransportHeaderHost};
+        // wrong session
+        rt.update(|s, _tx| s.transport_intent(TransportAction::Stop { key: "tsp".into(), session: 99, revision: 1 }));
+    }
+    assert!(rt.state.transport_intents.iter().any(|i| i == "retired-stale:tsp"), "stale session refused: {:?}", rt.state.transport_intents);
+    assert!(!matches!(rt.state.transports[0].clock, crate::workspace_ui::transport_header::ClockState::Stopped), "stale never stopped the clock");
+    // right session wrong revision also refused
+    {
+        use crate::workspace_ui::transport_header::{TransportAction, TransportHeaderHost};
+        rt.update(|s, _tx| s.transport_intent(TransportAction::Stop { key: "tsp".into(), session: 4, revision: 99 }));
+    }
+    assert!(!matches!(rt.state.transports[0].clock, crate::workspace_ui::transport_header::ClockState::Stopped), "stale revision refused");
 }

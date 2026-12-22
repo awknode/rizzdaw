@@ -66,6 +66,8 @@ pub struct Preview {
     pub notes_transforms: Vec<workspace_ui::transform_preview::NotesTransformModel>,
     pub matrix_curves: Vec<workspace_ui::transform_preview::MatrixCurveModel>,
     pub transform_intents: Vec<String>,
+    pub transports: Vec<workspace_ui::transport_header::TransportModel>,
+    pub transport_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -448,6 +450,35 @@ impl Default for Preview {
                 revision: 1,
             }],
             transform_intents: Vec::new(),
+            transport_intents: Vec::new(),
+            transports: vec![
+                workspace_ui::transport_header::TransportModel {
+                    key: "tsp".into(),
+                    clock: workspace_ui::transport_header::ClockState::Running { beats: 34.25 },
+                    record: workspace_ui::transport_header::RecordState::TakePending { take_label: "take 3".into() },
+                    punch: Some((17.0, 33.0)), count_in_bars: Some(1),
+                    input_label: Some("mic in 1".into()),
+                    input_signal: workspace_ui::transport_header::InputSignal::Live { peak_dbfs: -8.3 },
+                    monitor_muted: true,
+                    driver: workspace_ui::transport_header::DriverState::Connected,
+                    seconds: 71.2,
+                    supports_punch: true, supports_count_in: true,
+                    session: 4, revision: 1,
+                },
+                workspace_ui::transport_header::TransportModel {
+                    key: "tsp-q".into(),
+                    clock: workspace_ui::transport_header::ClockState::Queued { count_in_remaining: Some(1) },
+                    record: workspace_ui::transport_header::RecordState::Armed,
+                    punch: None, count_in_bars: Some(1),
+                    input_label: Some("line in 2".into()),
+                    input_signal: workspace_ui::transport_header::InputSignal::MeasuredSilence,
+                    monitor_muted: false,
+                    driver: workspace_ui::transport_header::DriverState::Disconnected { reason: "device unplugged".into() },
+                    seconds: 0.0,
+                    supports_punch: false, supports_count_in: true,
+                    session: 4, revision: 1,
+                },
+            ],
             notes_transforms: vec![
                 workspace_ui::transform_preview::NotesTransformModel {
                     key: "ntr".into(), label: "Pad clip".into(),
@@ -1119,6 +1150,9 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     for m in s.matrix_curves.iter() {
         root = root.child(workspace_ui::transform_preview::curve_view::<Preview>(s, _cx, t, m, 420.0));
+    }
+    for m in s.transports.iter() {
+        root = root.child(workspace_ui::transport_header::view::<Preview>(s, _cx, t, m, 420.0));
     }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
@@ -2158,6 +2192,31 @@ impl workspace_ui::transform_preview::TransformPreviewHost for Preview {
             }
             self.transform_intents.push(format!("{tag}:{key}"));
             m.enabled = false;
+            m.revision += 1;
+        }
+    }
+}
+
+impl workspace_ui::transport_header::TransportHeaderHost for Preview {
+    fn transport_intent(&mut self, action: workspace_ui::transport_header::TransportAction) {
+        use workspace_ui::transport_header::TransportAction as A;
+        let (tag, key, session, revision) = match &action {
+            A::Stop { key, session, revision } => ("stop", key, *session, *revision),
+            A::CommitTake { key, session, revision } => ("commit", key, *session, *revision),
+            A::DiscardTake { key, session, revision } => ("discard", key, *session, *revision),
+        };
+        if let Some(m) = self.transports.iter_mut().find(|m| m.key == *key) {
+            // stale change-of-session refusal — session mismatch retires.
+            if m.session != session || m.revision != revision {
+                self.transport_intents.push(format!("retired-stale:{key}"));
+                return;
+            }
+            self.transport_intents.push(format!("{tag}:{key}"));
+            match tag {
+                "stop" => { m.clock = workspace_ui::transport_header::ClockState::Stopped; }
+                "commit" | "discard" => { m.record = workspace_ui::transport_header::RecordState::Unarmed; }
+                _ => {}
+            }
             m.revision += 1;
         }
     }
