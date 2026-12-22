@@ -687,6 +687,95 @@ fn step_octave_exact_limits_keep_focus_and_do_not_edit_the_pickup() -> anyhow::R
 }
 
 #[test]
+fn dominant_stamp_third_inversion_previews_and_commits_four_voices_atomically() -> anyhow::Result<()>
+{
+    let mut rt = step_runtime()?;
+    rt.state.notes.step_key = Some(108);
+    rt.state.notes.stamp = Stamp::Dominant;
+    rt.frame(0.);
+    let before = rt.state.song.doc().clone();
+    let depth = history(&rt.state);
+    let count = step_grid(&rt.state).notes.len();
+    rt.click("notes-inversion");
+    rt.frame(0.016);
+    assert_eq!(step_tones(&rt.state), [112, 115, 118, 120]);
+    rt.update(|_, tx| tx.focus("notes-toolbar", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(step_tones(&rt.state), [115, 118, 120, 124]);
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(step_tones(&rt.state), [118, 120, 124, 127]);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("notes-inversion")
+                && e.label.as_deref()
+                    == Some(
+                        "Third voicing: A#8 C9 E9 G9. Cycle root, first, second and third inversion"
+                    ))
+    );
+    for ghost in [
+        "notes-step-ghost",
+        "notes-step-ghost-120",
+        "notes-step-ghost-124",
+        "notes-step-ghost-127",
+    ] {
+        assert!(rt.find(ghost).is_some(), "{ghost}");
+    }
+    rt.update(|s, _| shift_semitone(s, true));
+    rt.frame(0.016);
+    assert_eq!(step_tones(&rt.state), [119, 121, 125, 128]);
+    assert!(rt.find("notes-step-ghost").is_none());
+    step_insert(&mut rt.state);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(history(&rt.state), depth);
+    rt.update(|s, _| shift_semitone(s, false));
+    rt.frame(0.016);
+    rt.click("notes-step-insert");
+    rt.frame(0.016);
+    assert_eq!(
+        &step_grid(&rt.state).notes[count..],
+        &[118, 120, 124, 127].map(|key| MidiNote {
+            key,
+            start: 0,
+            duration: 480,
+            velocity: 96,
+        })
+    );
+    assert_eq!(history(&rt.state), (depth.0 + 1, 0));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn stamp_cycle_wraps_at_voice_count_and_clamps_when_the_shape_shrinks() -> anyhow::Result<()> {
+    let mut rt = step_runtime()?;
+    let s = &mut rt.state;
+    set_stamp(s, Stamp::Dominant);
+    for _ in 0..4 {
+        cycle_inversion(s);
+    }
+    assert_eq!(step_tones(s), [60, 64, 67, 70]);
+    for _ in 0..3 {
+        cycle_inversion(s);
+    }
+    set_stamp(s, Stamp::Major);
+    assert_eq!(s.notes.inversion, 2);
+    assert_eq!(step_tones(s), [67, 72, 76]);
+    cycle_stamp(s);
+    assert_eq!(step_tones(s), [67, 72, 75]);
+    cycle_inversion(s);
+    assert_eq!(step_tones(s), [60, 63, 67]);
+    cycle_stamp(s);
+    cycle_inversion(s);
+    cycle_stamp(s);
+    assert_eq!(s.notes.inversion, 0);
+    assert_eq!(step_tones(s), [60]);
+    Ok(())
+}
+
+#[test]
 fn chord_stamp_inversion_carries_the_sounding_octave_and_rejects_overflow() -> anyhow::Result<()> {
     let mut rt = step_runtime()?;
     let clips = rt.state.song.doc().tracks()[0].clips();

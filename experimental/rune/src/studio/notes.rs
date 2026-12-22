@@ -594,11 +594,15 @@ enum Stamp {
 }
 
 impl Stamp {
+    fn clamp_inversion(self, inversion: u8) -> u8 {
+        inversion.min(self.shape().2.len() as u8 - 1)
+    }
+
     // WI-INVERT-78. Rotate the lowest voices up one octave. Preserve
     // overflow pitches here so stamp_fits rejects the entire voicing.
     fn intervals(self, inversion: u8) -> impl Iterator<Item = u8> {
         let offsets = self.shape().2;
-        let (raised, bass) = offsets.split_at(usize::from(inversion) % offsets.len());
+        let (raised, bass) = offsets.split_at(usize::from(self.clamp_inversion(inversion)));
         bass.iter().copied().chain(raised.iter().map(|&i| i + 12))
     }
 
@@ -613,14 +617,19 @@ impl Stamp {
 }
 
 fn cycle_stamp(s: &mut Studio) {
-    s.notes.inversion = 0;
-    s.notes.stamp = match s.notes.stamp {
+    let next = match s.notes.stamp {
         Stamp::Single => Stamp::Major,
         Stamp::Major => Stamp::Minor,
         Stamp::Minor => Stamp::Dominant,
         Stamp::Dominant => Stamp::Single,
     };
-    s.notice = format!("Step entry · {}", s.notes.stamp.shape().1);
+    set_stamp(s, next);
+}
+
+fn set_stamp(s: &mut Studio, stamp: Stamp) {
+    s.notes.stamp = stamp;
+    s.notes.inversion = stamp.clamp_inversion(s.notes.inversion);
+    s.notice = format!("Step entry · {}", stamp.shape().1);
     reveal_stamp(s);
 }
 
@@ -629,7 +638,7 @@ fn step_root(s: &Studio) -> i16 {
 }
 
 fn step_tones(s: &Studio) -> Vec<u8> {
-    // A second inversion can sound entirely in range even when its
+    // An inversion can sound entirely in range even when its
     // theoretical root is below zero. Never drop or clamp a single voice.
     let root = step_root(s);
     s.notes
@@ -700,8 +709,10 @@ fn reveal_stamp(s: &mut Studio) {
 }
 
 fn cycle_inversion(s: &mut Studio) {
-    if s.notes.stamp != Stamp::Single {
-        s.notes.inversion = (s.notes.inversion + 1) % 3;
+    let stamp = s.notes.stamp;
+    if stamp != Stamp::Single {
+        let voices = stamp.shape().2.len() as u8;
+        s.notes.inversion = (stamp.clamp_inversion(s.notes.inversion) + 1) % voices;
         reveal_stamp(s);
     }
 }
@@ -4208,7 +4219,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(516. * u, y - 36. * u),
         );
         let (face, name, _) = s.notes.stamp.shape();
-        let inversion = s.notes.inversion;
+        let inversion = s.notes.stamp.clamp_inversion(s.notes.inversion);
         let chord_face = if inversion == 0 {
             face.to_owned()
         } else {
@@ -4224,7 +4235,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     cycle_stamp,
                 )
                 .label(format!(
-                    "Chord: {name}, inversion {inversion}. Cycle single note, major, minor and dominant seventh in root position"
+                    "Chord: {name}, inversion {inversion}. Cycle single note, major, minor and dominant seventh. Keep the inversion when available."
                 )),
                 "notes-chord",
                 cursor_key.as_deref() == Some("notes-chord"),
@@ -4257,7 +4268,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let position = match inversion {
                 0 => "Root",
                 1 => "First",
-                _ => "Second",
+                2 => "Second",
+                _ => "Third",
+            };
+            let choices = if s.notes.stamp == Stamp::Dominant {
+                "root, first, second and third inversion"
+            } else {
+                "root, first and second inversion"
             };
             toolbar = toolbar.child(
                 toolbar_wire(
@@ -4268,9 +4285,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         inversion != 0,
                         cycle_inversion,
                     )
-                    .label(format!(
-                        "{position} voicing: {names}. Cycle root, first and second inversion"
-                    )),
+                    .label(format!("{position} voicing: {names}. Cycle {choices}")),
                     "notes-inversion",
                     cursor_key.as_deref() == Some("notes-inversion"),
                     p.accent,
@@ -5075,45 +5090,72 @@ mod tests {
                 .unwrap_or_else(|| panic!("{key} stays present by name"));
             assert!(!item.focusable, "{key} is not an independent tab stop");
         }
-        // The model covers exactly the toolbar control keys present in the tree.
-        let model: std::collections::BTreeSet<String> = toolbar_model(&rt.state)
+        // Button roles identify controls; notes-* also names passive roll
+        // targets. Look across the whole editor to catch escaped buttons.
+        let composite = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("notes-toolbar"))
+            .expect("composite present");
+        assert_eq!(composite.role, "toolbar");
+        let prefix = format!("{}/", composite.path);
+        let mut tree = Vec::new();
+        for item in elements.iter().filter(|e| !e.exiting) {
+            let inside = item.path.starts_with(&prefix);
+            assert!(
+                !inside || !item.focusable,
+                "extra toolbar stop: {}",
+                item.path
+            );
+            if item.role == "button" {
+                let key = item.key.clone().expect("every button needs a stable key");
+                assert!(inside, "{key} escaped the toolbar: {}", item.path);
+                tree.push(key);
+            }
+        }
+        // Compare sorted lists rather than sets so duplicates also fail.
+        let mut model: Vec<_> = toolbar_model(&rt.state)
             .into_iter()
             .map(|(key, _)| key)
             .collect();
-        let tree: std::collections::BTreeSet<String> = elements
-            .iter()
-            .filter_map(|e| e.key.as_deref())
-            .filter(|key| {
-                key.starts_with("notes-")
-                    && *key != "notes-toolbar"
-                    && *key != "notes-grid"
-                    && *key != "notes-editor"
-                    && *key != "notes-velocity-lane"
-                    && *key != "notes-step-cursor"
-                    && !key.starts_with("notes-step-ghost")
-                    && !key.starts_with("notes-cell-")
-            })
-            .map(str::to_owned)
-            .collect();
+        model.sort();
+        tree.sort();
         assert_eq!(model, tree, "model and tree agree on the toolbar controls");
-        // Every toolbar control is a tree descendant of the composite — the
-        // grouping assistive technology and tools/tree_check.py must see.
-        let composite = elements
+        Ok(())
+    }
+
+    #[test]
+    fn named_ruler_ticks_are_passive_bar_beat_labels_in_the_editor() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.);
+        let elements = rt.elements();
+        let editor = elements
             .iter()
-            .find(|e| e.key.as_deref() == Some("notes-toolbar"))
-            .expect("composite present");
-        let prefix = format!("{}/", composite.path);
-        for key in &model {
-            let item = elements
-                .iter()
-                .find(|e| e.key.as_deref() == Some(key.as_str()))
-                .unwrap_or_else(|| panic!("{key} present"));
-            assert!(
-                item.path.starts_with(&prefix),
-                "{key} is a descendant of the composite: {} vs {prefix}",
-                item.path
-            );
+            .find(|e| e.key.as_deref() == Some("notes-editor"))
+            .unwrap();
+        let prefix = format!("{}/", editor.path);
+        let mut ruler = Vec::new();
+        for item in elements.iter().filter(|e| !e.exiting) {
+            let Some(tick) = item
+                .key
+                .as_deref()
+                .and_then(|key| key.strip_prefix("notes-ruler-"))
+            else {
+                continue;
+            };
+            assert!(item.path.starts_with(&prefix), "{}", item.path);
+            assert!(!item.focusable);
+            assert_eq!(item.role, "text");
+            ruler.push((
+                tick.parse::<i64>()?,
+                item.text.clone().expect("beat caption"),
+            ));
         }
+        ruler.sort();
+        // The initial four-bar Night Market viewport fits every beat at 1100 px.
+        let expected: Vec<_> = (0..16)
+            .map(|beat| (beat * 960_i64, format!("{}.{}", beat / 4 + 1, beat % 4 + 1)))
+            .collect();
+        assert_eq!(ruler, expected);
         Ok(())
     }
 
