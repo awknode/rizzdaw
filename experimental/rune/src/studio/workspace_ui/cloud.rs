@@ -589,12 +589,28 @@ pub fn view<S: CloudHost + 'static>(
                     nudge(s, CloudTarget::Spray, -step);
                     true
                 }
-                Key::Text(ref ch) if ch == "[" => {
-                    nudge(s, CloudTarget::CropStart, step);
-                    true
-                }
-                Key::Text(ref ch) if ch == "]" => {
-                    nudge(s, CloudTarget::CropEnd, -step);
+                Key::Text(ref ch) if ch == "[" || ch == "]" => {
+                    // UIW17: crop keys are the integer-frame alternative —
+                    // one keypress moves the edge exactly one frame of the
+                    // supplied buffer (1/N in normalized units), because
+                    // frames are the domain truth of a crop. Without a
+                    // supplied frame count there is no honest frame step:
+                    // the key refuses rather than inventing one.
+                    // Shift selects the fine normalized step instead.
+                    let target = if ch == "[" { CloudTarget::CropStart } else { CloudTarget::CropEnd };
+                    let sign = if ch == "[" { 1.0 } else { -1.0 };
+                    let frame_step = s
+                        .cloud_model(&key5)
+                        .and_then(|m| {
+                            if m.frame_count > 0 && crop_frames(m).is_some() {
+                                Some(1.0 / m.frame_count as f32)
+                            } else {
+                                None
+                            }
+                        });
+                    if let Some(d) = if fine { Some(step) } else { frame_step } {
+                        nudge(s, target, sign * d);
+                    }
                     true
                 }
                 _ => false,
