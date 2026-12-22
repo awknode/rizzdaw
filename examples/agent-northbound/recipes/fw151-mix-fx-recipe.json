@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "add_return",
+      "name": "Verb",
+      "effect": "reverb"
+    },
+    {
+      "op": "add_return",
+      "name": "Echo",
+      "effect": "delay"
+    },
+    {
+      "op": "route",
+      "track": "Lead",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -13.0,
+          "tap": "post"
+        },
+        {
+          "to": "Echo",
+          "db": -19.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "route",
+      "track": "Pad",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -17.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "route",
+      "track": "Drums",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -24.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "mix",
+      "track": "Bass",
+      "volume_db": -2.0,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Drums",
+      "volume_db": -3.5,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Pad",
+      "volume_db": -6.0,
+      "pan": -0.18
+    },
+    {
+      "op": "mix",
+      "track": "Lead",
+      "volume_db": -4.5,
+      "pan": 0.16
+    },
+    {
+      "op": "mix",
+      "track": "Verb",
+      "volume_db": -8.0,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Echo",
+      "volume_db": -12.0,
+      "pan": 0.1
+    },
+    {
+      "op": "master",
+      "volume_db": -3.0
+    }
+  ]
+}

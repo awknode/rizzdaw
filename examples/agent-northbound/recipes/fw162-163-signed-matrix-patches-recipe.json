@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Bass",
+      "set": {
+        "env1.attack": 0.0003,
+        "env1.decay": 0.48,
+        "env1.release": 0.34,
+        "env1.sustain": 0.68,
+        "filter1.cutoff": 0.3,
+        "filter1.drive": 0.16,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.18,
+        "glide.time": 0.018,
+        "glide.trigger": "legato",
+        "glide.type": "time",
+        "lfo1.bipolar": true,
+        "lfo1.origin": "note",
+        "lfo1.shape": "triangle",
+        "lfo1.sync": "1/8",
+        "mode": "legato",
+        "osc1.detune": 0.08,
+        "osc1.level": 0.62,
+        "osc1.pos": 0.24,
+        "osc1.random": 0.08,
+        "osc1.spread": 0.24,
+        "osc1.table": "Low Voltage",
+        "osc1.unison": 2,
+        "osc2.level": 0.14,
+        "osc2.pos": 0.05,
+        "osc2.table": "Basic",
+        "polyphony": 8
+      },
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.32
+        },
+        {
+          "slot": 2,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "depth": 0.14
+        },
+        {
+          "slot": 3,
+          "source": "key",
+          "dest": "osc1.pos",
+          "depth": 0.06
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Drums",
+      "set": {
+        "env1.attack": 0.0001,
+        "env1.decay": 0.2,
+        "env1.release": 0.16,
+        "env1.sustain": 0.0,
+        "filter1.cutoff": 0.64,
+        "filter1.drive": 0.2,
+        "filter1.mode": "band",
+        "filter1.resonance": 0.28,
+        "glide.time": 0.0,
+        "glide.trigger": "always",
+        "glide.type": "time",
+        "lfo1.bipolar": false,
+        "lfo1.origin": "note",
+        "lfo1.shape": "triangle",
+        "lfo1.sync": "1/16",
+        "mode": "poly",
+        "osc1.detune": 0.04,
+        "osc1.level": 0.68,
+        "osc1.pos": 0.48,
+        "osc1.random": 0.22,
+        "osc1.spread": 0.12,
+        "osc1.table": "Sand Tray",
+        "osc1.unison": 1,
+        "osc2.level": 0.18,
+        "osc2.pos": 0.35,
+        "osc2.table": "Basic",
+        "polyphony": 12
+      },
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "osc1.level",
+          "depth": 0.24
+        },
+        {
+          "slot": 2,
+          "source": "key",
+          "dest": "filter1.cutoff",
+          "depth": 0.1
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Pad",
+      "set": {
+        "env1.attack": 0.22,
+        "env1.decay": 0.78,
+        "env1.release": 0.74,
+        "env1.sustain": 0.78,
+        "env2.attack": 0.3,
+        "env2.decay": 0.82,
+        "env2.release": 0.7,
+        "env2.sustain": 0.9,
+        "filter1.cutoff": 0.48,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.16,
+        "lfo1.bipolar": true,
+        "lfo1.global": true,
+        "lfo1.origin": "transport",
+        "lfo1.shape": "triangle",
+        "lfo1.sync": "1/1",
+        "lfo2.bipolar": true,
+        "lfo2.global": true,
+        "lfo2.origin": "transport",
+        "lfo2.shape": "sine",
+        "lfo2.sync": "1/2",
+        "mode": "poly",
+        "osc1.detune": 0.16,
+        "osc1.level": 0.42,
+        "osc1.pos": 0.2,
+        "osc1.random": 0.24,
+        "osc1.spread": 0.72,
+        "osc1.table": "Underpass Choir",
+        "osc1.unison": 4,
+        "osc2.detune": 0.1,
+        "osc2.level": 0.26,
+        "osc2.pos": 0.58,
+        "osc2.spread": 0.64,
+        "osc2.table": "Slow Braid",
+        "osc2.unison": 3,
+        "polyphony": 8
+      },
+      "route": [
+        {
+          "slot": 1,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "depth": 0.22
+        },
+        {
+          "slot": 2,
+          "source": "lfo2",
+          "dest": "osc1.pos",
+          "depth": 0.14
+        },
+        {
+          "slot": 3,
+          "source": "env2",
+          "dest": "filter1.cutoff",
+          "depth": 0.08
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Lead",
+      "set": {
+        "env1.attack": 0.0002,
+        "env1.decay": 0.58,
+        "env1.release": 0.46,
+        "env1.sustain": 0.3,
+        "env2.attack": 0.0001,
+        "env2.decay": 0.54,
+        "env2.release": 0.38,
+        "env2.sustain": 0.0,
+        "filter1.cutoff": 0.66,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.14,
+        "mode": "poly",
+        "osc1.detune": 0.06,
+        "osc1.level": 0.5,
+        "osc1.pos": 0.42,
+        "osc1.spread": 0.3,
+        "osc1.table": "Gold Keys",
+        "osc1.unison": 2,
+        "osc2.level": 0.14,
+        "osc2.pos": 0.36,
+        "osc2.table": "Wire Chime",
+        "polyphony": 12
+      },
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.36
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc2.level",
+          "depth": 0.2
+        },
+        {
+          "slot": 3,
+          "source": "key",
+          "dest": "filter1.cutoff",
+          "depth": 0.1
+        }
+      ]
+    }
+  ]
+}

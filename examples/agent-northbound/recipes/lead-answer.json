@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "midi_clip", "track": "Lead", "name": "Lead Answer",
+      "at_bar": 33, "copy_from": "Lead Chorus A"
+    },
+    {
+      "op": "note_edit", "track": "Lead", "clip": "Lead Answer",
+      "edit": {"from_tick": 0, "to_tick": 3840, "transpose": -12, "velocity_delta": -12}
+    }
+  ]
+}
