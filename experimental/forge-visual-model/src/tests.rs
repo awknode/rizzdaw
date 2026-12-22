@@ -6267,3 +6267,73 @@ fn unavailable_factory_reference_leaves_live_draft_untouched() {
     assert_eq!(draft.edit_revision(), before_revision);
     assert!((draft.plain("filter1.cutoff").unwrap() - 8000.).abs() < 0.01);
 }
+
+#[test]
+fn expressive_patch_data_is_original_valid_and_distinct() {
+    let files = [
+        include_str!("../expressive-patches/velvet-anchor-bass.patch.json"),
+        include_str!("../expressive-patches/glass-velocity-keys.patch.json"),
+        include_str!("../expressive-patches/slow-horizon-pad.patch.json"),
+    ];
+    let names = [
+        "Velvet Anchor Bass",
+        "Glass Velocity Keys",
+        "Slow Horizon Pad",
+    ];
+    let mut patches = Vec::new();
+    for (text, name) in files.iter().zip(names) {
+        let patch: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(patch["preset"], name);
+        let target = rizz_vm::forge::Target {
+            track: rizz_core::TrackId::from_u128(7300),
+            slot: rizz_core::DeviceId::from_u128(7400),
+            revision: 1,
+        };
+        let draft = rizz_vm::forge::Draft::new(target, patch.clone()).unwrap();
+        assert_eq!(draft.edit_revision(), 0);
+        assert!(
+            !rizz_dsp::forge::presets::ALL
+                .iter()
+                .any(|factory| factory.name == name)
+        );
+        assert!(patch["route"].as_array().unwrap().len() >= 3);
+        patches.push(patch);
+    }
+    assert_ne!(patches[0], patches[1]);
+    assert_ne!(patches[0], patches[2]);
+    assert_ne!(patches[1], patches[2]);
+
+    let bass_routes = patches[0]["route"].as_array().unwrap();
+    assert!(
+        bass_routes
+            .iter()
+            .any(|r| r["source"] == "velocity" && r["dest"] == "filter1.cutoff")
+    );
+    assert!(
+        bass_routes
+            .iter()
+            .any(|r| r["source"] == "lfo1" && r["dest"] == "filter1.cutoff")
+    );
+    let keys_routes = patches[1]["route"].as_array().unwrap();
+    assert!(
+        keys_routes
+            .iter()
+            .any(|r| r["source"] == "velocity" && r["dest"] == "osc2.level")
+    );
+    assert!(
+        keys_routes
+            .iter()
+            .any(|r| r["source"] == "key" && r["dest"] == "filter1.cutoff")
+    );
+    let pad_routes = patches[2]["route"].as_array().unwrap();
+    assert!(
+        pad_routes
+            .iter()
+            .any(|r| r["source"] == "lfo1" && r["dest"] == "filter1.cutoff")
+    );
+    assert!(
+        pad_routes
+            .iter()
+            .any(|r| r["source"] == "lfo2" && r["dest"] == "osc1.pos")
+    );
+}

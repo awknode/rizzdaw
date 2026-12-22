@@ -1558,3 +1558,20 @@ The unavailable-factory fallback is already fail-closed in the FW63/64 adapter:
 the edited live Draft patch bytes and edit revision are unchanged and the
 `filter1.cutoff`/`osc1.pos` edits remain available. No fixture bundle, Studio
 mutation or audio claim.
+
+## FW73–74 original expressive patch data
+
+`expressive-patches/` contains three original, self-contained Forge v1 user
+patch JSON files built through canonical Draft choice/scalar/route APIs and
+validated with `custom_preset_from_draft`; the immutable factory bank is not
+modified. `Velvet Anchor Bass` is a legato playable bass using velocity and a
+note-synced triangle into filter cutoff plus velocity into oscillator level.
+`Glass Velocity Keys` uses velocity into cutoff/chime level, key tracking and
+an env2 transient. `Slow Horizon Pad` uses wide unison tables with transport
+LFOs and a slow envelope evolving cutoff/table position.
+
+Run `cargo run --locked --release --example fw73_74_expressive_patch_designs`
+to validate deterministic data and Draft acceptance. Setting
+`WRITE_EXPRESSIVE_PATCHES=1` regenerates the same text files from the canonical
+construction example. These are text preset data only: no assets, DSP changes,
+factory mutation, publication or listening claims.

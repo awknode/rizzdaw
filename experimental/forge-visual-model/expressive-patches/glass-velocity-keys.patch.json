@@ -1,0 +1,58 @@
+{
+  "preset": "Glass Velocity Keys",
+  "route": [
+    {
+      "depth": 0.0,
+      "dest": "filter1.cutoff",
+      "slot": 1,
+      "source": "velocity"
+    },
+    {
+      "depth": 0.0,
+      "dest": "osc2.level",
+      "slot": 2,
+      "source": "velocity"
+    },
+    {
+      "depth": 0.0,
+      "dest": "filter1.cutoff",
+      "slot": 3,
+      "source": "env2"
+    },
+    {
+      "depth": 0.0,
+      "dest": "filter1.cutoff",
+      "slot": 4,
+      "source": "key"
+    }
+  ],
+  "set": {
+    "env1.attack": 0.0002,
+    "env1.decay": 0.6585652526298846,
+    "env1.release": 0.5885750415848071,
+    "env1.sustain": 0.26,
+    "env2.attack": 0.0001,
+    "env2.decay": 0.60991187808404,
+    "env2.release": 0.4834147256558686,
+    "env2.sustain": 0.0,
+    "filter1.cutoff": 0.7204560007449916,
+    "filter1.mode": "low",
+    "filter1.resonance": 0.13,
+    "matrix.1.depth": 0.72,
+    "matrix.2.depth": 0.76,
+    "matrix.3.depth": 0.61,
+    "matrix.4.depth": 0.58,
+    "mode": "poly",
+    "osc1.detune": 0.06,
+    "osc1.level": 0.46,
+    "osc1.pos": 0.42,
+    "osc1.spread": 0.34,
+    "osc1.table": "Gold Keys",
+    "osc1.unison": 2,
+    "osc2.level": 0.12,
+    "osc2.pos": 0.36,
+    "osc2.table": "Wire Chime",
+    "polyphony": 12
+  },
+  "version": 1
+}

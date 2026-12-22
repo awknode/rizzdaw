@@ -1,0 +1,56 @@
+{
+  "preset": "Velvet Anchor Bass",
+  "route": [
+    {
+      "depth": 0.0,
+      "dest": "filter1.cutoff",
+      "slot": 1,
+      "source": "velocity"
+    },
+    {
+      "depth": 0.0,
+      "dest": "osc1.level",
+      "slot": 2,
+      "source": "velocity"
+    },
+    {
+      "depth": 0.0,
+      "dest": "filter1.cutoff",
+      "slot": 3,
+      "source": "lfo1"
+    }
+  ],
+  "set": {
+    "env1.attack": 0.00030000000000000003,
+    "env1.decay": 0.5124632878220162,
+    "env1.release": 0.45436616348972114,
+    "env1.sustain": 0.72,
+    "filter1.cutoff": 0.32204724424634423,
+    "filter1.drive": 0.1527777777777778,
+    "filter1.mode": "low",
+    "filter1.resonance": 0.16,
+    "glide.time": 0.0225,
+    "glide.trigger": "legato",
+    "glide.type": "time",
+    "lfo1.bipolar": true,
+    "lfo1.origin": "note",
+    "lfo1.shape": "triangle",
+    "lfo1.sync": "1/8",
+    "matrix.1.depth": 0.65,
+    "matrix.2.depth": 0.58,
+    "matrix.3.depth": 0.535,
+    "mode": "legato",
+    "osc1.detune": 0.09,
+    "osc1.level": 0.58,
+    "osc1.pos": 0.24,
+    "osc1.random": 0.12,
+    "osc1.spread": 0.28,
+    "osc1.table": "Low Voltage",
+    "osc1.unison": 2,
+    "osc2.level": 0.16,
+    "osc2.pos": 0.05,
+    "osc2.table": "Basic",
+    "polyphony": 8
+  },
+  "version": 1
+}
