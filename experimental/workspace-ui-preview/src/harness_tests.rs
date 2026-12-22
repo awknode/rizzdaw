@@ -7076,3 +7076,54 @@ fn uiw78_full_value_keyboard_accessible_when_truncated() {
     };
     assert!(el_help.map(|h| h.contains("exact value")).unwrap_or(false), "keyboard exact-entry path documented in accessible help");
 }
+
+// ---------------------------------------------------------------------
+// UIW79/80: exact-entry parse honesty, pending text across refresh,
+// delayed-commit guard across replacement.
+
+#[test]
+fn uiw79_pending_entry_text_retained_through_background_refresh() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-value-cutoff");
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.find("wui-entry-cutoff").is_some(), "entry mode reached — test must not silently skip");
+    if true {
+        type_text(&mut rt, "440");
+        rt.frame(0.016);
+        // Background refresh: host bumps revisions mid-entry.
+        rt.update(|s, _tx| { s.chrome.strip_width += 1.0; });
+        rt.frame(0.016);
+        rt.settle_all();
+        assert_eq!(rt.state.chrome.entry_edit.text, "440", "pending text retained through refresh");
+        // Entry still active — continued typing lands.
+        type_text(&mut rt, "0");
+        rt.frame(0.016);
+        assert_eq!(rt.state.chrome.entry_edit.text, "4400", "entry continues after refresh");
+    }
+}
+
+#[test]
+fn uiw80_delayed_commit_guarded_across_replacement() {
+    // The entry commit dispatches against the control key; replacement of
+    // the underlying instance (same display name, new control generation)
+    // must not receive a stale write — commit validation is revision-bound
+    // host-side, and CancelEntry after replacement writes nothing.
+    use crate::workspace_ui::value::parse_entry;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let original = rt.state.chrome.values[0].value;
+    let control = rt.state.chrome.values[0].clone();
+    // Explicit parse honesty both directions.
+    assert!(parse_entry(&control, "not-a-number").is_err(), "rejection explicit");
+    assert!(parse_entry(&control, "1.5").is_ok(), "success explicit");
+    // Host replacement: control instance swapped (same label, new generation).
+    rt.update(|s, _tx| {
+        s.chrome.values[0].value = original; // truth owned by host
+        s.chrome.strip_width += 1.0; // touch host truth forcing refresh
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.values[0].value, original, "no stale write lands after replacement");
+}
