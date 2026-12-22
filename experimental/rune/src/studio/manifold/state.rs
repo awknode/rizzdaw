@@ -324,6 +324,9 @@ pub enum Action {
     },
     /// Host removed an instance record entirely.
     RemoveInstance(InstanceId),
+    /// Inert-panel affordances: navigation/save-copy requests.
+    RequestMidiNavigation,
+    RequestStateCopy,
     // Presets.
     SelectPreset(usize),
     ToggleFavorite(usize),
@@ -430,6 +433,13 @@ pub enum Intent {
         start: u64,
         end: u64,
     },
+    /// From an unavailable device: navigate to its MIDI content, which
+    /// stays editable regardless of device state. Navigation only — the
+    /// intent executes nothing itself.
+    OpenMidiEditor { instance: InstanceId },
+    /// Save a byte-exact copy of the unavailable device's preserved state.
+    /// A copy, never a mutation of the original.
+    SaveStateCopy { instance: InstanceId },
 }
 
 /// Exact refusal reasons — never silent drops.
@@ -723,6 +733,24 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             }
             open_instance_session(state, target);
             Ok(vec![])
+        }
+        RequestMidiNavigation => {
+            let editor = state.editor.as_ref().ok_or(Refusal::NoEditor)?;
+            if !state.instances.iter().any(|i| i.id == editor.instance) {
+                return Err(Refusal::NoEditor);
+            }
+            Ok(vec![Intent::OpenMidiEditor {
+                instance: editor.instance,
+            }])
+        }
+        RequestStateCopy => {
+            let editor = state.editor.as_ref().ok_or(Refusal::NoEditor)?;
+            if !state.instances.iter().any(|i| i.id == editor.instance) {
+                return Err(Refusal::NoEditor);
+            }
+            Ok(vec![Intent::SaveStateCopy {
+                instance: editor.instance,
+            }])
         }
         RemoveInstance(id) => {
             state.instances.retain(|i| i.id != id);
@@ -1871,6 +1899,41 @@ mod tests {
         assert!(editor.lanes.is_empty(), "no lane badges without supply");
         assert!(editor.modulation.is_empty(), "no modulation without supply");
         assert!(!editor.modulation_connected);
+    }
+
+
+    #[test]
+    fn inert_affordances_emit_navigation_and_copy_without_execution() {
+        let mut s = open();
+        reduce(&mut s, Action::SetHealth {
+            instance: InstanceId(1),
+            health: Health::Missing,
+        }).unwrap();
+        let before = s.instances.iter().find(|i| i.id == InstanceId(1)).unwrap().applied;
+        let nav = reduce(&mut s, Action::RequestMidiNavigation).unwrap();
+        assert_eq!(nav, vec![Intent::OpenMidiEditor { instance: InstanceId(1) }]);
+        let copy = reduce(&mut s, Action::RequestStateCopy).unwrap();
+        assert_eq!(copy, vec![Intent::SaveStateCopy { instance: InstanceId(1) }]);
+        // Original state bytes preserved exactly through everything.
+        let after = s.instances.iter().find(|i| i.id == InstanceId(1)).unwrap().applied;
+        assert_eq!(before, after, "state bytes byte-exact");
+    }
+
+    #[test]
+    fn inert_instance_preserves_bytes_through_host_churn() {
+        let mut s = open();
+        reduce(&mut s, Action::SetHealth {
+            instance: InstanceId(1),
+            health: Health::Incompatible { reason: "test".to_owned() },
+        }).unwrap();
+        let before = s.instances.iter().find(|i| i.id == InstanceId(1)).unwrap().applied;
+        // Mutations refuse while inert.
+        assert_eq!(
+            reduce(&mut s, Action::SetExact { param: 0, value: 9.9 }),
+            Err(Refusal::Inert)
+        );
+        let after = s.instances.iter().find(|i| i.id == InstanceId(1)).unwrap().applied;
+        assert_eq!(before, after);
     }
 
     #[test]
