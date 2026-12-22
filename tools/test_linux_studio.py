@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import struct
 import tarfile
 import tempfile
 import unittest
@@ -11,6 +12,26 @@ from studio_build_receipt import artifact
 
 
 class Archive(unittest.TestCase):
+    def test_hound_extensible_and_pcm24_controls(self):
+        def chunk(tag, data):
+            return tag + struct.pack('<I', len(data)) + data + bytes(len(data) % 2)
+
+        def wav(tag=65534, subtype=1, bits=24, mask=3, pcm=b'\0\0\x40\0\0\xc0', duplicate=False):
+            fmt = struct.pack('<HHIIHH', tag, 2, 48000, 288000, 6, 24)
+            if tag == 65534:
+                fmt += struct.pack('<HHII', 22, bits, mask, subtype) + bytes.fromhex('00001000800000aa00389b71')
+            body = b'WAVE' + chunk(b'fmt ', fmt) + chunk(b'JUNK', b'x') + chunk(b'data', pcm)*(1+duplicate)
+            return chunk(b'RIFF', body)
+
+        for valid in (wav(), wav(mask=0), wav(tag=1)):
+            self.assertEqual(p.check_pcm24(valid, 1), 1)
+        for bad in (wav(subtype=3), wav(bits=16), wav(mask=1), wav(tag=3), wav()[:-1],
+                    wav(pcm=b'\0\0\x40\0\0\0'), wav(duplicate=True), wav(pcm=bytes(5))):
+            with self.assertRaises(ValueError):
+                p.check_pcm24(bad, 1)
+        with self.assertRaisesRegex(ValueError, 'length'):
+            p.check_pcm24(wav())
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

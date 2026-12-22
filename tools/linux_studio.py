@@ -8,11 +8,11 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
-import wave
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = '0baab77ecffe394c8d6ac7697ab7958d112ef2d9'
@@ -268,6 +268,38 @@ def backend_probe(stage, base):
     return results
 
 
+def check_pcm24(data, frames=768000):
+    # Python 3.10's wave rejects WAVE_FORMAT_EXTENSIBLE. Validate the exact
+    # PCM subtype written by hound; do not accept float or rewrite the export.
+    check(data[:4] == b'RIFF' and data[8:12] == b'WAVE' and
+          int.from_bytes(data[4:8], 'little') + 8 == len(data), 'invalid WAV size')
+    pos, fmt, samples = 12, None, None
+    while pos < len(data):
+        check(pos + 8 <= len(data), 'short chunk header')
+        tag, size = struct.unpack_from('<4sI', data, pos)
+        pos += 8
+        chunk = data[pos:pos+size]
+        pos += size + (size & 1)
+        check(pos <= len(data), 'short WAV chunk')
+        if tag == b'fmt ':
+            check(fmt is None and size >= 16, 'invalid WAV format chunk')
+            fmt = struct.unpack_from('<HHIIHH', chunk)
+            check(fmt[1:] == (2, 48000, 288000, 6, 24), 'expected stereo 48 kHz PCM24')
+            if fmt[0] == 0xfffe:
+                check(size == 40 and struct.unpack_from('<HHI', chunk, 16) in ((22, 24, 3), (22, 24, 0))
+                      and chunk[24:] == bytes.fromhex('0100000000001000800000aa00389b71'),
+                      'invalid extensible PCM24 subtype, channel mask or valid bits')
+            else:
+                check(fmt[0] == 1 and chunk[16:] in (b'', b'\0\0'), 'expected integer PCM')
+        elif tag == b'data':
+            check(fmt is not None and samples is None, 'missing fmt or duplicate data')
+            samples = chunk
+    check(samples is not None and len(samples) == 6 * frames, 'unexpected 8-bar export length')
+    for offset in (2, 5):
+        check(any(x not in (0, 255) for x in samples[offset::6]), 'silent or negligible channel')
+    return len(samples) // 6
+
+
 def smoke(args):
     archive = args.output / ARCHIVE
     check(digest(archive) == args.sha256, 'archive digest mismatch')
@@ -288,14 +320,7 @@ def smoke(args):
             run(stage / 'rizzdaw-cli', 'validate', demo, cwd=home, env=env)
             wav = home / (demo.stem + '.wav')
             run(stage / 'rizzdaw-cli', 'render', demo, wav, '--range', '8', '--rate', '48000', '--pcm24', cwd=home, env=env)
-            with wave.open(str(wav)) as audio:
-                check(audio.getnchannels() == 2 and audio.getframerate() == 48000 and audio.getsampwidth() == 3
-                      and audio.getnframes() > 48000, 'unexpected WAV format')
-                samples = audio.readframes(audio.getnframes())
-                check(len(samples) == 6 * audio.getnframes(), 'truncated export')
-                for offset in (2, 5):
-                    check(any(x not in (0, 255) for x in samples[offset::6]), 'silent or negligible channel')
-                result['demos'][rel] = dict(frames=audio.getnframes(), sha256=digest(wav))
+            result['demos'][rel] = dict(frames=check_pcm24(wav.read_bytes()), sha256=digest(wav))
             if args.gui:
                 png = home / (demo.stem + '.png')
                 display = {k: os.environ[k] for k in ('DISPLAY', 'XAUTHORITY') if k in os.environ}
