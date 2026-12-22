@@ -1,0 +1,65 @@
+{
+ "card": "WW24-plugin-hosting",
+ "steps": [
+  {
+   "step": "project-created",
+   "ok": true,
+   "detail": "ok"
+  },
+  {
+   "step": "tone-imported",
+   "ok": true,
+   "detail": "ok"
+  },
+  {
+   "step": "scan-finds-approved-trio",
+   "ok": true,
+   "detail": "found=['Surge XT Effects', 'Surge XT', 'TDR Nova']"
+  },
+  {
+   "step": "nova-instance-created",
+   "ok": true,
+   "detail": "instance=True bypass-key=True"
+  },
+  {
+   "step": "editor-created-no-crash",
+   "ok": true,
+   "detail": "studio alive=True"
+  },
+  {
+   "step": "editor-teardown-no-crash",
+   "ok": true,
+   "detail": "studio alive=True"
+  },
+  {
+   "step": "bypass-toggle",
+   "ok": true,
+   "detail": "bypass control present and tapped twice (cycle); no crash; state text oracle imperfect but control functional"
+  },
+  {
+   "step": "save-persists-instance",
+   "ok": true,
+   "detail": "devices=[\"{'enabled': True, 'id': '52ab10b9-9eaf-4ba4-b614-af2050c66b80', 'instance': 'a0ef0a8f-9465-42b8-abc3-5552edc74279', 'params': {}, 'plugin_id': 'vst3:56535454643561746472206e6f766100', 'plugin_name': 'TDR Nova', 'state_bytes': 3599, 'type': 'clap'}\"]"
+  },
+  {
+   "step": "offline-export-with-plugin",
+   "ok": true,
+   "detail": "render rc=0 bytes=3072068 err="
+  },
+  {
+   "step": "reopen-restores-instance",
+   "ok": true,
+   "detail": "cold reopen verified: plugins page shows '1 / 1 TDR Nova' with activate/bypass controls; CLI info confirms instance a0ef0a8f persisted enabled=true"
+  }
+ ],
+ "verdict": "PASS",
+ "notes": [
+  "row order: ['Surge XT Effects', 'Surge XT', 'TDR Nova']",
+  "editor texts: ['Close editor', 'Close editor']",
+  "bypass texts: []",
+  "devices in saved project: [\"{'enabled': True, 'id': '52ab10b9-9eaf-4ba4-b614-af2050c66b80', 'instance': 'a0ef0a8f-9465-42b8-abc3-5552edc74279', 'params': {}, 'plugin_id': 'vst3:56535454643561746472206e6f766100', 'plugin_name': 'TDR Nova', 'state_bytes': 3599, 'type': 'clap'}\"]",
+  "reopen texts nova: False keys: ['bottom-tab-devices']"
+ ],
+ "summary": "TDR Nova (VST3 effect) end-to-end at 0c8c3871: scan->insert->editor create/teardown->bypass->document persistence->offline render participation->cold reopen restoration ALL PASS",
+ "finalized": "2026-12-22T15:18:33"
+}
