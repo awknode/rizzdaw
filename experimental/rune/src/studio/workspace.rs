@@ -27,6 +27,7 @@ impl Panel {
             #[cfg(feature = "manifold-experimental")]
             Self::Strings => (760., 340.),
             Self::Forge => (516., 244.),
+            Self::Routing => (570. * u, 318. * u),
         }
     }
 
@@ -44,6 +45,7 @@ impl Panel {
             #[cfg(feature = "manifold-experimental")]
             Self::Strings => crate::native_part::workspace_view(s, cx, width, height),
             Self::Forge => forge::view(s, width, height),
+            Self::Routing => crate::routing::view(s, p, width, height),
         };
         // Protect the grid and fixed tool rows at high UI zoom.
         let body = body.min_w(width).min_h(height);
@@ -82,6 +84,7 @@ impl Default for State {
                 ui::Tab::new(Panel::Pattern.key(), "Pattern"),
                 #[cfg(feature = "manifold-experimental")]
                 ui::Tab::new(Panel::Strings.key(), "Strings"),
+                ui::Tab::new(Panel::Routing.key(), "Mix Map"),
             ],
             active: Some(Panel::Notes.key().into()),
             menus: vec![ui::Menu {
@@ -181,6 +184,23 @@ pub fn capture(s: &mut Studio) {
 
 pub fn active(s: &Studio) -> bool {
     s.workspace.enabled && !s.layout.float_editor && s.bottom_tab_visible(BottomTab::Editor)
+}
+
+/// Navigation commands share the same activation path as the panel tabs.
+/// A closed workspace and independent editor windows retain page routing.
+pub fn route_editor(s: &mut Studio, page: crate::Page) -> bool {
+    if !active(s) {
+        return false;
+    }
+    let panel = match page {
+        crate::Page::Automation => Panel::Automation,
+        crate::Page::Routing => Panel::Routing,
+        crate::Page::Notes => Panel::Notes,
+        _ => return false,
+    };
+    show(s, panel, false);
+    s.pending = s.pending.max(1);
+    true
 }
 
 /// The main poll is the only owner of visual jobs. Leave inactive editors

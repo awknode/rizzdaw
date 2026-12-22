@@ -22,6 +22,7 @@ pub enum Panel {
     Pattern,
     #[cfg(feature = "manifold-experimental")]
     Strings,
+    Routing,
     Forge,
 }
 
@@ -36,6 +37,7 @@ impl Panel {
         Self::Pattern,
         #[cfg(feature = "manifold-experimental")]
         Self::Strings,
+        Self::Routing,
     ];
 
     pub fn from_key(key: &str) -> Option<Self> {
@@ -63,6 +65,7 @@ impl Panel {
             Self::Pattern => "pattern",
             #[cfg(feature = "manifold-experimental")]
             Self::Strings => "strings",
+            Self::Routing => "routing",
             Self::Forge => "forge",
         }
     }
@@ -79,6 +82,7 @@ impl Panel {
             Self::Pattern => 7,
             #[cfg(feature = "manifold-experimental")]
             Self::Strings => 8,
+            Self::Routing => 9,
         })
     }
 }
@@ -302,13 +306,43 @@ impl Compose {
         else {
             return false;
         };
-        let model = decoded.workspace;
+        let mut model = decoded.workspace;
         if !model.floats().is_empty()
             || !model.closed_items().is_empty()
             || !model.collapsed_groups().is_empty()
             || !model.maximized_groups().is_empty()
         {
             return false;
+        }
+        // RW7 v2 predates the Mix Map tab. Install later registrations only
+        // beside Notes, retaining the active member, all IDs and split ratios.
+        // The original fixed registry must still be present and valid.
+        fn append(node: &mut LayoutNode, id: PanelId) -> bool {
+            match node {
+                LayoutNode::Tabs(t) if t.members.contains(&Panel::Notes.id()) => {
+                    t.members.push(id);
+                    true
+                }
+                LayoutNode::Tabs(_) => false,
+                LayoutNode::Split(g) => append(&mut g.first, id) || append(&mut g.second, id),
+            }
+        }
+        if let Ok(SolveOutcome::Solved(old)) =
+            model.solve(&self.catalog, Rect::new(0., 0., 8192., 4096.).unwrap())
+        {
+            let mut root = model.main().clone();
+            let mut changed = false;
+            for panel in [Panel::Routing] {
+                if old.panel_rect(panel.id()).is_none() {
+                    if !append(&mut root, panel.id()) {
+                        return false;
+                    }
+                    changed = true;
+                }
+            }
+            if changed {
+                model = Workspace::new(root, vec![]);
+            }
         }
         let Ok(SolveOutcome::Solved(solution)) =
             model.solve(&self.catalog, Rect::new(0., 0., 8192., 4096.).unwrap())
@@ -325,7 +359,12 @@ impl Compose {
             return false;
         }
         self.cancel();
-        self.model = model;
+        let mut tx = self.model.begin_transaction();
+        if tx.replace_workspace(&self.catalog, model).is_err()
+            || tx.commit(&mut self.model, &self.catalog).is_err()
+        {
+            return false;
+        }
         self.selected = selected;
         true
     }
@@ -346,6 +385,29 @@ impl Compose {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrading_the_registry_does_not_steal_focus_or_reset_a_split() {
+        let mut old = Compose::default();
+        let mut root = old.model.main().clone();
+        let LayoutNode::Split(g) = &mut root else {
+            unreachable!()
+        };
+        let LayoutNode::Tabs(t) = g.first.as_mut() else {
+            unreachable!()
+        };
+        t.members.retain(|id| *id != Panel::Routing.id());
+        old.model = Workspace::new(root, vec![]);
+        assert!(old.activate(Panel::Precision));
+        old.resize(0.625, true);
+        let mut fresh = Compose::default();
+        assert!(fresh.restore(&old.encode().unwrap(), Panel::Precision));
+        assert!(fresh.mounted(Panel::Precision));
+        assert!(!fresh.mounted(Panel::Routing));
+        assert_eq!(fresh.ratio_bp(), 6250);
+        assert!(fresh.activate(Panel::Routing));
+        assert!(fresh.mounted(Panel::Routing));
+    }
 
     #[test]
     fn split_stack_restore_and_rejoin_preserve_every_owner() {

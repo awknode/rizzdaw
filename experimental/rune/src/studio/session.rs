@@ -130,6 +130,10 @@ impl Studio {
             self.notice = "Finish or discard the automation pass first".into();
             return;
         }
+        #[cfg(feature = "workspace-experimental")]
+        if crate::workspace::route_editor(self, page) {
+            return;
+        }
         if self.page != page {
             #[cfg(feature = "workspace-experimental")]
             crate::workspace::interrupt(self);
