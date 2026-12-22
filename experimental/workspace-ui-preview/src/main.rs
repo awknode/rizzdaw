@@ -367,10 +367,12 @@ impl Default for Preview {
             surface_pickers: vec![SurfacePickerModel {
                 key: "sp".to_owned(),
                 surfaces: vec![
-                    SurfaceEntry { surface_id: "mixer".into(), title: "Mixer".into(), status: SurfaceStatus::OpenFocused, destinations: vec![Destination::ExistingGroup, Destination::SplitRight, Destination::Float] },
-                    SurfaceEntry { surface_id: "eq".into(), title: "EQ Panel".into(), status: SurfaceStatus::Closed, destinations: vec![Destination::ExistingGroup, Destination::SplitLeft, Destination::SplitRight, Destination::Float] },
-                    SurfaceEntry { surface_id: "forge".into(), title: "Forge Editor".into(), status: SurfaceStatus::OpenUnfocused, destinations: vec![Destination::ExistingGroup, Destination::Float] },
-                    SurfaceEntry { surface_id: "tape".into(), title: "Tape Archive".into(), status: SurfaceStatus::Disabled("requires audio device".into()), destinations: vec![] },
+                    SurfaceEntry { surface_id: "mixer".into(), title: "Mixer".into(), status: SurfaceStatus::OpenFocused, destinations: vec![Destination::ExistingGroup, Destination::SplitRight, Destination::Float], aliases: vec![], category: Some("mix".into()), focuses_existing: true },
+                    SurfaceEntry { surface_id: "eq".into(), title: "EQ Panel".into(), status: SurfaceStatus::Closed, destinations: vec![Destination::ExistingGroup, Destination::SplitLeft, Destination::SplitRight, Destination::Float], aliases: vec![], category: Some("mix".into()), focuses_existing: false },
+                    SurfaceEntry { surface_id: "forge".into(), title: "Forge Editor".into(), status: SurfaceStatus::OpenUnfocused, destinations: vec![Destination::ExistingGroup, Destination::Float], aliases: vec![], category: None, focuses_existing: false },
+                    SurfaceEntry { surface_id: "strings".into(), title: "String Machine".into(), status: SurfaceStatus::Closed, destinations: vec![Destination::ExistingGroup, Destination::Float], aliases: vec!["Strings".into(), "Plucked".into(), "Plucked Strings".into()], category: Some("instrument".into()), focuses_existing: false },
+                    SurfaceEntry { surface_id: "compose".into(), title: "Compose View".into(), status: SurfaceStatus::Closed, destinations: vec![Destination::ExistingGroup], aliases: vec!["Composer".into()], category: Some("editors".into()), focuses_existing: false },
+                    SurfaceEntry { surface_id: "tape".into(), title: "Tape Archive".into(), status: SurfaceStatus::Disabled("requires audio device".into()), destinations: vec![], aliases: vec![], category: None, focuses_existing: false },
                 ],
                 revision: 1,
             }],

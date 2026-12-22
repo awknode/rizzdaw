@@ -3281,7 +3281,7 @@ fn sp_rev(rt: &Runtime<Preview>) -> u64 {
 fn uiw27_search_exact_and_cursor_invalidation() {
     let rt = tall_runtime(1.0);
     let m = &rt.state.surface_pickers[0];
-    assert_eq!(sp_matches(m, "").len(), 4, "empty query shows all");
+    assert_eq!(sp_matches(m, "").len(), 6, "empty query shows all");
     assert_eq!(sp_matches(m, "eq").len(), 1, "case-insensitive substring exact");
     assert_eq!(sp_matches(m, "EQ").len(), 1);
     assert_eq!(sp_matches(m, "zzz").len(), 0, "no match honest");
@@ -3339,12 +3339,12 @@ fn uiw27_open_unfocused_focuses_not_duplicates() {
 fn uiw27_disabled_and_focused_refuse() {
     let mut rt = tall_runtime(1.0);
     rt.frame(0.016);
-    // Disabled surfaces cannot open through any path: tape is index 3.
+    // Disabled surfaces cannot open through any path: tape is index 5.
     let rev = sp_rev(&rt);
-    for _ in 0..4 {
+    for _ in 0..6 {
         sp_reduce(&mut rt.state, SurfacePickerAction::CursorKey { picker: "sp".into(), dir: 1, revision: rev });
     }
-    assert_eq!(rt.state.surface_picker_ui.cursor, Some(3));
+    assert_eq!(rt.state.surface_picker_ui.cursor, Some(5));
     let intents = sp_reduce(&mut rt.state, SurfacePickerAction::Confirm {
         picker: "sp".into(), destination: Destination::Float, revision: rev,
     });
@@ -4753,4 +4753,65 @@ fn uiw36_keyboard_reveal_alongside_overflow() {
     rt.click("wui-of-t13");
     rt.frame(0.016);
     assert_eq!(rt.state.chrome.active.as_deref(), Some("t13"), "overflow reveal exact");
+}
+
+// ---------------------------------------------------------------------
+// UIW37: panel catalogue aliases, categories, focus hints.
+
+#[test]
+fn uiw37_alias_search_finds_exact_destination() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-sp-sp-search", true));
+    rt.frame(0.016);
+    // "Plucked" is an alias, not the title — search must match it.
+    type_text(&mut rt, "plucked");
+    rt.settle_all();
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.starts_with("String Machine") || l.starts_with("› String Machine")), "alias match visible: {:?}", labels.iter().filter(|l| l.contains("String")).collect::<Vec<_>>());
+    assert!(!labels.iter().any(|l| l.starts_with("EQ Panel")), "non-matches filtered");
+    // Exact destination preserved through filtering: row key is the stable
+    // surface id, not a positional invention.
+    assert!(rt.find("wui-sp-sp-row-strings").is_some(), "exact destination row key stable through filter");
+    // Confirm carries the exact surface identity.
+    rt.update(|_s, tx| tx.focus("wui-sp-sp-search", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("strings")), "intent carries exact surface id: {:?}", rt.state.log.iter().filter(|l| l.contains("Open")).collect::<Vec<_>>());
+}
+
+#[test]
+fn uiw37_category_and_focus_hint_rendered() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.contains("Mixer") && l.contains("mix") && l.contains("focuses open window")), "category + focus hint: {:?}", labels.iter().filter(|l| l.contains("Mixer")).collect::<Vec<_>>());
+    // Category search also matches.
+    rt.update(|_s, tx| tx.focus("wui-sp-sp-search", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "instrument");
+    rt.settle_all();
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.contains("String Machine")), "category match works");
+    assert!(!labels.iter().any(|l| l.starts_with("Mixer —") || l.starts_with("› Mixer")), "non-category filtered");
+}
+
+#[test]
+fn uiw37_alias_cursor_matches_exact_not_positional() {
+    // Reducer-level: filtering to one alias match then confirming emits
+    // the aliased surface's exact id — never a positional mismatch.
+    use crate::workspace_ui::surface_picker::{SurfacePickerAction, reduce as sp_reduce2};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| { s.surface_picker_ui.search_edit.replace_text("composer"); });
+    sp_reduce2(&mut rt.state, SurfacePickerAction::SearchChanged { picker: "sp".into() });
+    let rev = rt.state.surface_pickers[0].revision;
+    sp_reduce2(&mut rt.state, SurfacePickerAction::CursorKey { picker: "sp".into(), dir: 1, revision: rev });
+    let intents = sp_reduce2(&mut rt.state, SurfacePickerAction::ConfirmKeyed { picker: "sp".into(), revision: rev });
+    assert_eq!(intents.len(), 1, "one intent");
+    assert!(format!("{:?}", intents[0]).contains("compose"), "exact destination through alias filtering: {:?}", intents[0]);
 }
