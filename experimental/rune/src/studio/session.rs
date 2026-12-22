@@ -163,7 +163,7 @@ impl Studio {
             return;
         }
         if self.output.busy() {
-            self.notice = "Wait for WAV export to finish".into();
+            self.notice = crate::output::WAIT_NOTICE.into();
             return;
         }
         if self.dirty() {

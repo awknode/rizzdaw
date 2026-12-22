@@ -293,7 +293,7 @@ pub(super) fn keys(
     let source = Binding::new(s, target);
     let press = source.clone();
     let face = if chooser {
-        face.on_press(move |s: &mut Studio, tx| choose(s, tx, &press, device, &Key::Enter))
+        face.on_press(move |s: &mut Studio, tx: &mut Tx| choose(s, tx, &press, device, &Key::Enter))
             .on_focus_change(|s: &mut Studio, focused, _| {
                 if !focused {
                     cancel(s)
