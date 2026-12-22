@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "rizz-workspace-model"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Standalone bounded recursive workspace layout model for RizzDAW"
+
+[dependencies]
