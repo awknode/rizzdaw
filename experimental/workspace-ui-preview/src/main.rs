@@ -38,6 +38,7 @@ use workspace_ui::surface_picker::{Destination, SurfaceEntry, SurfacePickerHost,
 use workspace_ui::preset_switcher::{PresetEntry, PresetIntent, PresetKind, PresetSwitcherHost, PresetSwitcherModel, PresetSwitcherUi};
 use workspace_ui::automation_list::{AutomationLane, AutomationListHost, AutomationListIntent, AutomationListModel, AutomationListUi};
 use workspace_ui::arp_lane::{ArpLaneHost, ArpLaneIntent, ArpLaneModel, ArpLaneUi, ArpStep};
+use workspace_ui::progress_list::{JobState, ProgressJob, ProgressListHost, ProgressListIntent, ProgressListModel, ProgressListUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -80,6 +81,8 @@ pub struct Preview {
     automation_lists: Vec<AutomationListModel>,
     arp_lane_ui: ArpLaneUi,
     arp_lanes: Vec<ArpLaneModel>,
+    progress_list_ui: ProgressListUi,
+    progress_lists: Vec<ProgressListModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -296,6 +299,20 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            progress_list_ui: ProgressListUi::default(),
+            progress_lists: vec![{
+                let mut failed = ProgressJob::new_uncancellable("j3".into(), "Analyze sample".into(), None);
+                failed.state = JobState::Failed("decode error".into());
+                ProgressListModel {
+                    key: "prog".to_owned(),
+                    jobs: vec![
+                        ProgressJob::new_cancellable("j1".into(), "Export master".into(), Some(0.42)),
+                        ProgressJob::new_uncancellable("j2".into(), "Build peaks".into(), None),
+                        failed,
+                    ],
+                    revision: 1,
+                }
+            }],
             arp_lane_ui: ArpLaneUi::default(),
             arp_lanes: vec![ArpLaneModel {
                 key: "arp".to_owned(),
@@ -618,6 +635,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::preset_switcher::view::<Preview>(s, _cx, t, &s.preset_switchers[0]));
     root = root.child(workspace_ui::automation_list::view::<Preview>(s, _cx, t, &s.automation_lists[0]));
     root = root.child(workspace_ui::arp_lane::view::<Preview>(s, _cx, t, &s.arp_lanes[0]));
+    root = root.child(workspace_ui::progress_list::view::<Preview>(s, _cx, t, &s.progress_lists[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -1166,5 +1184,21 @@ impl ArpLaneHost for Preview {
                 self.arp_lanes[0].revision += 1;
             }
         }
+    }
+}
+
+impl ProgressListHost for Preview {
+    fn progress_list_ui(&self) -> &ProgressListUi {
+        &self.progress_list_ui
+    }
+    fn progress_list_ui_mut(&mut self) -> &mut ProgressListUi {
+        &mut self.progress_list_ui
+    }
+    fn progress_list_model(&self, key: &str) -> Option<&ProgressListModel> {
+        self.progress_lists.iter().find(|m| m.key == key)
+    }
+    fn emit_progress_list(&mut self, intent: ProgressListIntent) {
+        self.log.push(format!("{intent:?}"));
+        self.progress_lists[0].revision += 1;
     }
 }
