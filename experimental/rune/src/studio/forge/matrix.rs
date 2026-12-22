@@ -17,6 +17,7 @@ use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
 use rune::{El, Key, Phase, Tx, col, el, row, text};
 use serde_json::Value;
 
+#[path = "matrix/automation.rs"]
 mod automation;
 
 fn route(draft: &Draft, slot: u64) -> Option<&Value> {
