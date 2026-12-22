@@ -550,6 +550,11 @@ impl Meters {
             .map(|(&id, m)| (Some(id), m))
             .chain(f.master.iter().map(|m| (None, m)))
         {
+            // A misaddressed drain must never become a later strip’s held peak.
+            use rizz_core::engine_api::MeterTarget;
+            if m.target != id.map_or(MeterTarget::Master, MeterTarget::Track) {
+                continue;
+            }
             self.buses
                 .entry(id)
                 .or_default()
@@ -4633,6 +4638,12 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             root = root.child(
                 detail::view(s, active_strip, detail_w, t).absolute(t.inset, (top - 32.0) * 0.5),
             );
+            // Only occupy unused bank surface. The virtual strip pitch, pinned
+            // returns/master and every existing control retain their bounds.
+            let used = channel_count as f32 * strip_w;
+            if let Some(card) = detail::strip_card(s, active_strip, bank_w - used, strip_h, t) {
+                root = root.child(card.absolute(t.inset + used + 8., top + 8.));
+            }
         }
     }
     if bus_present {

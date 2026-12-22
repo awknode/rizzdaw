@@ -48,6 +48,124 @@ fn field(rt: &Runtime<Studio>, suffix: &str) -> String {
         .unwrap_or_else(|| panic!("missing {key}"))
 }
 
+fn strip_key(s: &Studio, id: TrackId) -> String {
+    format!(
+        "mix-{}-{}-{id}",
+        s.session_id,
+        s.song.ctl.document_revision()
+    )
+}
+
+#[test]
+fn shared_strip_uses_the_header_latch_and_preserves_bank_geometry() -> anyhow::Result<()> {
+    let (mut rt, id) = mixer()?;
+    let doc = rt.state.song.doc().clone();
+    let prefix = format!("wui-stm-{}", strip_key(&rt.state, id));
+    let fader = format!("mix-volume-{id}");
+    rt.state.mix.detail.open = false;
+    drain(&mut rt, id, [1.25, 1.], [0.5, 0.25]);
+    let before = rt.find(&fader).unwrap();
+    assert!(rt.find("mix-detail-strip").is_none());
+    rt.click("mix-detail-toggle");
+    drain(&mut rt, id, [0.5, 0.25], [0.25, 0.125]);
+    assert_eq!(rt.find(&fader), Some(before));
+    assert!(rt.find(&format!("{prefix}-l-clip")).is_some());
+    assert!(rt.find(&format!("{prefix}-r-clip")).is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some("L -6.0 dBFS R -12.0 dBFS"))
+    );
+    rt.click(&format!("{prefix}-clip-reset"));
+    rt.frame(0.016);
+    assert_eq!(field(&rt, "hold-L"), "Hold -6.0 dBFS");
+    assert_eq!(rt.state.mix.detail.ui.gesture_seq, 1);
+    assert!(!rt.state.mix.meters.borrow().buses[&Some(id)].clipped());
+    assert!(rt.state.mix.meters.borrow().buses[&None].clipped());
+    assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+    drain(&mut rt, id, [0., f32::NAN], [0., 0.]);
+    assert!(rt.find(&format!("{prefix}-unavail")).is_some());
+    rt.update(|s, _| s.mix.cursor = Some(MixerStrip::Master));
+    rt.frame(0.016);
+    assert!(rt.find("mix-detail-strip").is_none());
+    Ok(())
+}
+
+#[test]
+fn shared_strip_ages_the_same_drain_and_escapes_to_the_bank() -> anyhow::Result<()> {
+    let (mut rt, id) = mixer()?;
+    let prefix = format!("wui-stm-{}", strip_key(&rt.state, id));
+    drain(&mut rt, id, [0.0001, 1.2], [0., 0.3]);
+    assert!(rt.find(&format!("{prefix}-r-clip")).is_some());
+    // The existing meter's -60 dB floor cannot supply a truthful linear pair.
+    assert!(rt.find(&format!("{prefix}-l-held")).is_none());
+    assert!(rt.find(&format!("{prefix}-r-held")).is_none());
+    rt.update(|s, tx| {
+        let (_, received) = s.mix.meters.get_mut().last.as_mut().unwrap();
+        *received -= std::time::Duration::from_secs(1);
+        tx.focus(prefix.clone(), false);
+        tx.instant();
+    });
+    rt.frame(0.016);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Stale · ")))
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some(prefix.as_str()))
+    );
+    rt.key(rune::KeyEvent::from(Key::Escape));
+    rt.frame(0.016);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("mix-bank"))
+    );
+    Ok(())
+}
+
+#[test]
+fn shared_strip_commits_once_and_rejects_stale_or_busy_actions() -> anyhow::Result<()> {
+    use crate::workspace_ui::strip_meter::{StripMeterAction, StripMeterHost};
+    let (mut rt, id) = mixer()?;
+    rt.state.song.ctl.set_volume(id, -6.)?;
+    rt.state.song.ctl.set_pan(id, 0.4)?;
+    drain(&mut rt, id, [0., 0.], [0., 0.]);
+    let start = rt.state.song.doc().clone();
+    let key = strip_key(&rt.state, id);
+    rt.click(&format!("wui-stm-{key}-gain-up"));
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.song.doc().track(id).unwrap().volume_db().get(),
+        -5.9
+    );
+    let after_gain = rt.state.song.doc().clone();
+    rt.state
+        .strip_meter_intent(StripMeterAction::CenterPan { key });
+    assert!(Arc::ptr_eq(&after_gain, rt.state.song.doc()));
+    let key = strip_key(&rt.state, id);
+    rt.click(&format!("wui-stm-{key}-pan-center"));
+    rt.frame(0.016);
+    assert_eq!(rt.state.song.doc().track(id).unwrap().pan(), 0.);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&after_gain, rt.state.song.doc()));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&start, rt.state.song.doc()));
+    let key = strip_key(&rt.state, id);
+    rt.state.mix.popup = Some(RoutingPopup::AddReturn);
+    rt.state
+        .strip_meter_intent(StripMeterAction::CenterPan { key: key.clone() });
+    rt.state.mix.popup = None;
+    rt.state.lost = true;
+    rt.state
+        .strip_meter_intent(StripMeterAction::CenterPan { key });
+    assert!(Arc::ptr_eq(&start, rt.state.song.doc()));
+    Ok(())
+}
+
 #[test]
 fn muted_track_keeps_asymmetric_readings_and_full_scale_units() -> anyhow::Result<()> {
     let (mut rt, id) = mixer()?;
