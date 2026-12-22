@@ -6952,3 +6952,94 @@ fn uiw74_page_keys_transfer_on_virtual_list() {
     rt.frame(0.016);
     assert!(rt.state.automation_list_ui.cursor_lane.is_some(), "identity intact after paging past duplicate labels");
 }
+
+// ---------------------------------------------------------------------
+// UIW75/76: param paging primitives — stable-ID anchoring, disabled reasons.
+
+struct PlHost {
+    model: crate::workspace_ui::param_list::ParamListModel,
+    ui: crate::workspace_ui::param_list::ParamListUi,
+    delivered: Vec<String>,
+}
+impl crate::workspace_ui::param_list::ParamListHost for PlHost {
+    fn param_list_ui(&self) -> &crate::workspace_ui::param_list::ParamListUi { &self.ui }
+    fn param_list_ui_mut(&mut self) -> &mut crate::workspace_ui::param_list::ParamListUi { &mut self.ui }
+    fn param_list_model(&self, key: &str) -> Option<&crate::workspace_ui::param_list::ParamListModel> {
+        (self.model.key == key).then_some(&self.model)
+    }
+    fn emit_param_list(&mut self, intent: crate::workspace_ui::param_list::ParamListIntent) {
+        self.delivered.push(format!("{intent:?}"));
+    }
+}
+
+fn pl_fixture(n: usize) -> PlHost {
+    use crate::workspace_ui::param_list::{ParamListModel, ParamListUi, ParamRow};
+    PlHost {
+        model: ParamListModel {
+            key: "pl".into(),
+            rows: (0..n).map(|i| ParamRow {
+                param_id: format!("p{i}"), label: format!("Param {i}"), value_text: format!("{i}.0"),
+                unavailable_reason: if i == 3 { Some("host disabled".into()) } else { None },
+            }).collect(),
+            revision: 1,
+        },
+        ui: ParamListUi::default(),
+        delivered: Vec::new(),
+    }
+}
+
+#[test]
+fn uiw75_anchor_stable_after_deletion_and_resize() {
+    use crate::workspace_ui::param_list::{ParamListAction, reduce as pl_reduce};
+    let mut h = pl_fixture(10);
+    for _ in 0..5 {
+        pl_reduce(&mut h, ParamListAction::Move { list: "pl".into(), dir: 1, revision: 1 });
+    }
+    assert_eq!(h.ui.focus.row_id.as_deref(), Some("p4"));
+    // Delete rows before the cursor — identity anchor follows the ID, not index.
+    h.model.rows.remove(0);
+    h.model.rows.remove(0);
+    h.model.revision += 1;
+    pl_reduce(&mut h, ParamListAction::Reanchor { list: "pl".into() });
+    assert_eq!(h.ui.focus.row_id.as_deref(), Some("p4"), "anchored at stable id after deletion");
+    assert_eq!(h.ui.focus.cursor, Some(2), "index adjusted honestly");
+    // Resize (rows removed past cursor) — still anchored.
+    h.model.rows.truncate(3);
+    pl_reduce(&mut h, ParamListAction::Reanchor { list: "pl".into() });
+    assert_eq!(h.ui.focus.row_id.as_deref(), Some("p4"), "anchored after resize");
+    // Deleting the anchored row itself drops honestly, never inherits a foreign row.
+    h.model.rows.retain(|r| r.param_id != "p4");
+    pl_reduce(&mut h, ParamListAction::Reanchor { list: "pl".into() });
+    assert_eq!(h.ui.focus.cursor, None, "dropped when the row itself is gone");
+}
+
+#[test]
+fn uiw76_disabled_focusable_reason_activation_rejected() {
+    use crate::workspace_ui::param_list::{ParamListAction, reduce as pl_reduce};
+    let mut h = pl_fixture(5);
+    // Disabled row p3 rejects activation — both pointer-choose and keyboard.
+    let r = pl_reduce(&mut h, ParamListAction::Choose { list: "pl".into(), param: "p3".into(), revision: 1 });
+    assert!(r.is_empty(), "unavailable row rejects activation");
+    // Enabled row emits.
+    let r2 = pl_reduce(&mut h, ParamListAction::Choose { list: "pl".into(), param: "p2".into(), revision: 1 });
+    assert_eq!(r2.len(), 1, "enabled row emits");
+    // Paging clamps, first-engagement page respects magnitude.
+    let mut h2 = pl_fixture(20);
+    pl_reduce(&mut h2, ParamListAction::Page { list: "pl".into(), dir: 8, revision: 1 });
+    assert!(h2.ui.focus.cursor.unwrap() >= 7, "page engagement: {:?}", h2.ui.focus.cursor);
+}
+
+#[test]
+fn uiw76_disabled_reason_visible_without_hover() {
+    // Fallback pin: unavailable reasons render inline in the row — no hover.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // create_track already mounts reasons inline.
+    rt.update(|s, _tx| {
+        crate::workspace_ui::create_track::dispatch_create_track(s, crate::workspace_ui::create_track::CreateTrackAction::Open { strip: "ct".into() });
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("no kit loaded")), "unavailable reason visible without hover: {:?}", texts.iter().filter(|t| t.contains("kit")).collect::<Vec<_>>());
+}

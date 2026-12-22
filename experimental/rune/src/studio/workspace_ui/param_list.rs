@@ -1,0 +1,227 @@
+//! Compact native parameter paging primitives (UIW75/76): a passive
+//! host-provided parameter list built on the shared `row_focus` contract.
+//! Cursor anchors at the selected stable ID across deletion and resize;
+//! disabled/unavailable rows stay focusable with their accessible reason
+//! but reject activation. No invented values — every row is host truth.
+
+use super::row_focus::{RowFocus, accept_row, focus_move, focus_retain};
+use crate::design::{CAPTION, Tokens};
+use rune::tok::space::{S1, S2};
+use rune::{Cx, El, Key, col, row, text};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamRow {
+    /// Stable identity — anchoring key, never the display label.
+    pub param_id: String,
+    pub label: String,
+    /// Host-supplied value text exactly as it should read (units included).
+    pub value_text: String,
+    /// Host truth: why this parameter is unavailable, if it is. Focusable
+    /// for discoverability either way; activation rejects while Some.
+    pub unavailable_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamListModel {
+    pub key: String,
+    pub rows: Vec<ParamRow>,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParamListUi {
+    pub focus: RowFocus,
+    pub gesture_seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParamListAction {
+    Move { list: String, dir: i32, revision: u64 },
+    Page { list: String, dir: i32, revision: u64 },
+    Activate { list: String, revision: u64 },
+    /// Pointer activation by stable id.
+    Choose { list: String, param: String, revision: u64 },
+    /// Host-truth changed — re-anchor the cursor by identity.
+    Reanchor { list: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParamListIntent {
+    Adjust { list: String, param: String, gesture_id: u64 },
+}
+
+pub trait ParamListHost {
+    fn param_list_ui(&self) -> &ParamListUi;
+    fn param_list_ui_mut(&mut self) -> &mut ParamListUi;
+    fn param_list_model(&self, key: &str) -> Option<&ParamListModel>;
+    fn emit_param_list(&mut self, intent: ParamListIntent);
+}
+
+fn ids(model: &ParamListModel) -> Vec<String> {
+    model.rows.iter().map(|r| r.param_id.clone()).collect()
+}
+
+/// Rows per page — compact panes page by the visible window, not a fixed
+/// guess. 8 matches the bounded-list contract used across the chrome.
+pub const PAGE_ROWS: i32 = 8;
+
+pub fn reduce<S: ParamListHost>(s: &mut S, action: ParamListAction) -> Vec<ParamListIntent> {
+    match action {
+        ParamListAction::Move { list, dir, revision } | ParamListAction::Page { list, dir, revision } => {
+            let Some(model) = s.param_list_model(&list) else { return vec![] };
+            if model.revision != revision {
+                return vec![];
+            }
+            let ids = ids(model);
+            // Paging clamps within bounds through focus_move's clamping;
+            // pages move by magnitude but never wrap.
+            let ui = s.param_list_ui_mut();
+            if ui.focus.cursor.is_none() && dir.abs() > 1 {
+                // First engagement with a page: land a page in, not row 0.
+                let target = (dir - dir.signum()).clamp(0, ids.len() as i32 - 1);
+                ui.focus.cursor = Some(target as usize);
+                ui.focus.row_id = ids.get(target as usize).cloned();
+                ui.focus.last_dir = Some(dir.signum());
+            } else {
+                focus_move(&ids, &mut ui.focus, dir);
+            }
+            vec![]
+        }
+        ParamListAction::Reanchor { list } => {
+            let Some(model) = s.param_list_model(&list) else { return vec![] };
+            let ids = ids(model);
+            focus_retain(&ids, &mut s.param_list_ui_mut().focus);
+            vec![]
+        }
+        ParamListAction::Activate { list, revision } => {
+            let Some(model) = s.param_list_model(&list) else { return vec![] };
+            if model.revision != revision {
+                return vec![];
+            }
+            let ui = s.param_list_ui();
+            let Some(id) = ui.focus.row_id.clone() else { return vec![] };
+            // Hidden-row acceptance: a filtered-out row never activates.
+            if accept_row(&ids(model), &id).is_none() {
+                return vec![];
+            }
+            emit_if_available(s, &list, &id)
+        }
+        ParamListAction::Choose { list, param, revision } => {
+            let Some(model) = s.param_list_model(&list) else { return vec![] };
+            if model.revision != revision {
+                return vec![];
+            }
+            emit_if_available(s, &list, &param)
+        }
+    }
+}
+
+fn emit_if_available<S: ParamListHost>(s: &mut S, list: &str, param: &str) -> Vec<ParamListIntent> {
+    let available = {
+        let Some(model) = s.param_list_model(list) else { return vec![] };
+        match model.rows.iter().find(|r| r.param_id == param) {
+            Some(row) => row.unavailable_reason.is_none(),
+            None => return vec![],
+        }
+    };
+    if !available {
+        return vec![]; // focusable for discoverability, never activatable
+    }
+    let ui = s.param_list_ui_mut();
+    ui.gesture_seq += 1;
+    let id = ui.gesture_seq;
+    vec![ParamListIntent::Adjust { list: list.into(), param: param.into(), gesture_id: id }]
+}
+
+pub fn dispatch_param_list<S: ParamListHost>(s: &mut S, action: ParamListAction) {
+    for intent in reduce(s, action) {
+        s.emit_param_list(intent);
+    }
+}
+
+/// Compact rows — one line each, value text right-aligned, disabled rows
+/// dimmed with their exact reason in the accessible name (no hover needed).
+pub fn view<S: ParamListHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &ParamListModel) -> El {
+    let key = format!("wui-pl-{}", model.key);
+    let ui = _s.param_list_ui();
+    let revision = model.revision;
+    let mut panel = col()
+        .key(key.clone())
+        .role("listbox")
+        .label("parameters")
+        .gap(S1)
+        .padding(S2);
+    for rowdef in &model.rows {
+        let hot = ui.focus.row_id.as_deref() == Some(rowdef.param_id.as_str());
+        let disabled = rowdef.unavailable_reason.is_some();
+        let lkey = model.key.clone();
+        let lkey_press = model.key.clone();
+        let pid = rowdef.param_id.clone();
+        let pid2 = rowdef.param_id.clone();
+        let mut r = row()
+            .key(format!("{key}-row-{}", rowdef.param_id))
+            .focusable(true)
+            .role("option")
+            .label(match &rowdef.unavailable_reason {
+                Some(reason) => format!("{} {} — unavailable: {reason}", rowdef.label, rowdef.value_text),
+                None => format!("{} {}", rowdef.label, rowdef.value_text),
+            })
+            .center_y()
+            .gap(S1)
+            .padding(S1)
+            .radius(4.0)
+            .border(1.0, if hot { t.accent } else { t.stroke })
+            .fill(if hot { t.raised } else { t.panel });
+        if !disabled {
+            r = r
+                .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                    dispatch_param_list(s, ParamListAction::Choose { list: lkey_press.clone(), param: pid.clone(), revision });
+                })
+                .on_key_preview(move |s: &mut S, ev, _tx| {
+                    let live = match s.param_list_model(&lkey) {
+                        Some(m) => m.revision,
+                        None => return false,
+                    };
+                    match ev.key {
+                        Key::Enter => {
+                            dispatch_param_list(s, ParamListAction::Choose { list: lkey.clone(), param: pid2.clone(), revision: live });
+                            true
+                        }
+                        Key::Down => {
+                            dispatch_param_list(s, ParamListAction::Move { list: lkey.clone(), dir: 1, revision: live });
+                            true
+                        }
+                        Key::Up => {
+                            dispatch_param_list(s, ParamListAction::Move { list: lkey.clone(), dir: -1, revision: live });
+                            true
+                        }
+                        Key::PageDown => {
+                            dispatch_param_list(s, ParamListAction::Page { list: lkey.clone(), dir: PAGE_ROWS, revision: live });
+                            true
+                        }
+                        Key::PageUp => {
+                            dispatch_param_list(s, ParamListAction::Page { list: lkey.clone(), dir: -PAGE_ROWS, revision: live });
+                            true
+                        }
+                        _ => false,
+                    }
+                });
+        }
+        r = r.child(
+            text(rowdef.label.clone())
+                .font(CAPTION)
+                .color(if disabled { t.secondary } else { t.text })
+                .key(format!("{key}-label-{}", rowdef.param_id)),
+        );
+        if let Some(reason) = &rowdef.unavailable_reason {
+            r = r.child(
+                text(format!("unavailable: {reason}"))
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .key(format!("{key}-reason-{}", rowdef.param_id)),
+            );
+        }
+        panel = panel.child(r);
+    }
+    panel
+}

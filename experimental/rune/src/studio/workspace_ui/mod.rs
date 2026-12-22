@@ -34,6 +34,7 @@ pub mod rack_gaps;
 pub mod patterns;
 pub mod precision;
 pub mod strings;
+pub mod param_list;
 pub mod row_focus;
 pub mod state;
 pub mod strip;
