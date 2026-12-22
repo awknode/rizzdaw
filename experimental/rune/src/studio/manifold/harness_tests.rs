@@ -356,6 +356,66 @@ fn favorites_toggle_filters_list() {
     assert!(rt.find("manifold-preset-1").is_none(), "non-favorite hidden");
 }
 
+
+#[test]
+fn lane_note_appears_only_when_host_supplies() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    // stiffness is outside the initial automation surface: no note at all.
+    assert!(
+        rt.find("manifold-lane-stiffness").is_none(),
+        "no lane note before host supplies anything"
+    );
+    // Brightness advertises automation discovery without any supply.
+    assert!(
+        rt.find("manifold-lane-brightness").is_some(),
+        "brightness advertises automation discovery"
+    );
+    rt.update(|s, _| {
+        manifold::dispatch(
+            s,
+            Action::SupplyLane {
+                instance: InstanceId(1),
+                key: "stiffness",
+                lane: crate::manifold::state::Lane {
+                    exists: true,
+                    active: true,
+                    supplied_value: Some(3.1),
+                    stamp: 1,
+                },
+            },
+        );
+    });
+    rt.frame(0.016);
+    assert!(
+        rt.state.manifold.editor.as_ref().unwrap().lanes.contains_key("stiffness"),
+        "lane reached the editor: {:?}",
+        rt.state.manifold.editor.as_ref().unwrap().lanes
+    );
+    let keys: Vec<String> = rt
+        .elements()
+        .iter()
+        .filter(|e| e.path.contains("lane") || e.path.contains("stiffness"))
+        .map(|e| e.path.clone())
+        .collect();
+    assert!(
+        rt.find("manifold-lane-stiffness").is_some(),
+        "supplied lane renders its note; lane-ish keys present: {keys:?}"
+    );
+    // Base editing still targets the base while the lane is active.
+    rt.update(|s, _| {
+        manifold::reduce(
+            &mut s.manifold,
+            Action::SetExact {
+                param: 0,
+                value: 5.0,
+            },
+        )
+        .unwrap();
+    });
+    assert_eq!(rt.state.manifold.editor.as_ref().unwrap().draft[0], 5.0);
+}
+
 #[test]
 fn apply_with_all_seven_changed_arrives_as_one_batch() {
     let mut rt = runtime();

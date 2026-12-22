@@ -256,6 +256,26 @@ fn control_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize, control
     let fraction = control.fraction(value);
     let selected = editor.cursor == slot;
     let key = format!("manifold-param-{}", p.key);
+    // Lane/base distinction: edits always target the persisted base. Lane
+    // state shows only when the host supplied it; decay and brightness are
+    // the discovered automation surface and say so.
+    let lane_note = match editor.lanes.get(p.key) {
+        Some(lane) if lane.exists => {
+            let mut text_note = if lane.active {
+                "lane active — editing base".to_owned()
+            } else {
+                "lane present, inactive — editing base".to_owned()
+            };
+            if let Some(v) = lane.supplied_value {
+                text_note = format!("{text_note} · lane at {}", control.readout(v));
+            }
+            Some((text_note, t.accent))
+        }
+        _ if super::state::automatable_first(p.key) => {
+            Some(("automatable".to_owned(), t.secondary))
+        }
+        _ => None,
+    };
     let face = col()
         .key(key)
         .role("slider")
@@ -286,6 +306,16 @@ fn control_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize, control
                         .w(76.0),
                 ),
         );
+    let face = if let Some((note, color)) = lane_note {
+        face.child(
+            text(note)
+                .font(CAPTION)
+                .color(color)
+                .key(format!("manifold-lane-{}", p.key)),
+        )
+    } else {
+        face
+    };
     t.interactive(face)
         .focus_selected(selected)
         .instant_changes()
