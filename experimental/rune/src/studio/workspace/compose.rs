@@ -2,9 +2,9 @@
 //! arrangement remains in its existing host above this root.
 use rizz_workspace_model::{
     Axis, DropCommandIds, DropTarget, DropZoneKind, GroupId, LayoutNode, LayoutSolution,
-    PanelCatalog, PanelId, PanelSpec, Rect, Size, SolveOutcome, SplitGroup, TabGroup, WindowId,
-    Workspace, WorkspaceTransaction, decode_workspace, encode_workspace, plan_panel_move_to_drop,
-    strict_panel_policy,
+    PanelCatalog, PanelId, PanelSpec, Rect, Size, SolveOutcome, SplitGroup, SplitGroupGeometry,
+    SplitStepDirection, TabGroup, WindowId, Workspace, WorkspaceTransaction, decode_workspace,
+    encode_workspace, plan_panel_move_to_drop, strict_panel_policy,
 };
 
 const LOWER: GroupId = GroupId(1);
@@ -106,6 +106,7 @@ impl Panel {
 pub struct Compose {
     model: Workspace,
     preview: Option<WorkspaceTransaction>,
+    drag_start: Option<SplitGroupGeometry>,
     catalog: PanelCatalog,
     selected: Panel,
 }
@@ -144,6 +145,7 @@ impl Default for Compose {
                 vec![],
             ),
             preview: None,
+            drag_start: None,
             selected: Panel::Notes,
             catalog,
         }
@@ -159,7 +161,7 @@ impl Compose {
     }
 
     pub fn previewing(&self) -> bool {
-        self.preview.is_some()
+        self.preview.is_some() || self.drag_start.is_some()
     }
 
     pub fn left(&self) -> Panel {
@@ -195,6 +197,7 @@ impl Compose {
     }
 
     pub fn cancel(&mut self) {
+        self.drag_start = None;
         if let Some(tx) = self.preview.take() {
             tx.cancel();
         }
@@ -209,21 +212,67 @@ impl Compose {
         if !ratio.is_finite() {
             return;
         }
+        self.set_ratio(
+            group,
+            (ratio * 10_000.).round().clamp(1., 9999.) as u16,
+            commit,
+        );
+    }
+
+    fn set_ratio(&mut self, group: GroupId, bp: u16, commit: bool) {
         let mut tx = self.model.begin_transaction();
-        if tx
-            .set_split_ratio(
-                &self.catalog,
-                group,
-                (ratio * 10_000.).round().clamp(1., 9999.) as u16,
-            )
-            .is_err()
-        {
+        if tx.set_split_ratio(&self.catalog, group, bp).is_err() {
             return;
         }
         if commit {
             let _ = tx.commit(&mut self.model, &self.catalog);
         } else {
             self.preview = Some(tx);
+        }
+    }
+
+    pub fn step_split(&mut self, split: SplitGroupGeometry, delta: i32) {
+        if split.pinned() || self.previewing() || delta == 0 {
+            return;
+        }
+        let direction = if delta < 0 {
+            SplitStepDirection::Decrease
+        } else {
+            SplitStepDirection::Increase
+        };
+        let bp = split.stepped_ratio_bp(direction, (delta.unsigned_abs().min(50) * 200) as u16);
+        if bp != split.ratio_bp {
+            self.set_ratio(split.group, bp, true);
+        }
+    }
+
+    pub fn begin_split(&mut self, split: SplitGroupGeometry) {
+        if !split.pinned() && !self.previewing() {
+            self.drag_start = Some(split);
+        }
+    }
+
+    // Rune reports cumulative displacement even when a preview caused a
+    // redraw. Bind that displacement to the original solved center, not the
+    // newly rendered one or a preferred ratio hidden behind a child minimum.
+    pub fn drag_split(&mut self, split: SplitGroupGeometry, shift: f32, commit: bool) {
+        let Some(start) = self.drag_start else { return };
+        if start.group != split.group {
+            return;
+        }
+        self.cancel();
+        if !shift.is_finite() || start.extent != split.extent || start.axis != split.axis {
+            return;
+        }
+        let center = start.clamped_pointer_center(start.actual_center + f64::from(shift));
+        if center != start.actual_center {
+            let bp = start.clamped_pointer_ratio(center);
+            if bp != start.ratio_bp {
+                self.set_ratio(start.group, bp, commit);
+            }
+        }
+        if !commit {
+            self.drag_start = Some(start);
         }
     }
 
@@ -531,6 +580,60 @@ mod tests {
         }
         assert!(!host.activate(Panel::Forge));
         assert!(Panel::from_key("forge").is_none());
+    }
+
+    #[test]
+    fn split_drag_uses_original_center_and_retires_after_cancel_or_reflow() {
+        let mut host = Compose::default();
+        let solve = |host: &Compose, w| host.solution(w, 430.).unwrap().0.split_groups[0];
+        let start = solve(&host, 1600.);
+        let before = host.model.clone();
+        host.begin_split(start);
+        host.drag_split(start, 80., false);
+        let redraw = solve(&host, 1600.);
+        assert!((redraw.actual_center - 880.).abs() < 1e-9);
+        assert_eq!(host.current().revision(), before.revision());
+        host.drag_split(redraw, 160., false);
+        assert!((solve(&host, 1600.).actual_center - 960.).abs() < 1e-9);
+        host.drag_split(solve(&host, 1440.), 180., true);
+        assert!(!host.previewing());
+        assert_eq!(host.model, before);
+        host.begin_split(start);
+        host.drag_split(start, -96., false);
+        host.cancel();
+        host.drag_split(start, -120., true);
+        assert_eq!(host.model, before);
+        host.begin_split(start);
+        host.drag_split(start, 160., true);
+        assert_eq!(host.ratio_bp(), 6000);
+        assert_eq!(host.model.revision(), before.revision() + 1);
+    }
+
+    #[test]
+    fn pinned_and_outward_drags_keep_saved_preference_and_keyboard_uses_solved_minima() {
+        let mut host = Compose::default();
+        host.resize(0.2, true);
+        let before = host.model.clone();
+        let split = host.solution(1440., 380.).unwrap().0.split_groups[0];
+        assert_eq!(split.legal_start, split.actual_center);
+        host.begin_split(split);
+        host.drag_split(split, -200., true);
+        assert_eq!(host.model, before);
+        let pinned = host.solution(600., 380.).unwrap().0.split_groups[0];
+        assert!(pinned.pinned());
+        host.begin_split(pinned);
+        assert!(!host.previewing());
+        host.step_split(pinned, 1);
+        assert_eq!(host.model, before);
+        host.step_split(split, 1);
+        let moved = host.solution(1440., 380.).unwrap().0.split_groups[0];
+        assert!((moved.actual_center - split.actual_center - 28.8).abs() < 0.1);
+        host.step_split(moved, i32::MAX);
+        assert!(
+            (host.solution(1440., 380.).unwrap().0.split_groups[0].actual_center - split.legal_end)
+                .abs()
+                < 0.1
+        );
     }
 
     #[test]

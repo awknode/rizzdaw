@@ -2,7 +2,7 @@
 //! removing the source first; Escape needs no reverse edit or history entry.
 use super::{Palette, Studio, active, can_leave, compose::Compose, show};
 use rizz_workspace_model::{
-    Axis, DropEdge, DropTarget, DropZoneKind, LayoutNode, LayoutSolution, SplitterRect, WindowId,
+    Axis, DropEdge, DropTarget, DropZoneKind, SplitGroupGeometry, WindowId,
 };
 use rune::{Cx, El, Phase, ScrollSpec, Tx, col, el, row};
 
@@ -184,18 +184,23 @@ fn targets(
         .child(bar.fill(p.panel))
 }
 
-fn divider(p: &Palette, split: SplitterRect, root: bool, origin: f32, extent: f32) -> El {
+fn divider(p: &Palette, split: SplitGroupGeometry, root: bool, revision: u64) -> El {
     let group = split.group;
     let vertical = split.axis == Axis::Vertical;
-    let rect = split.rect;
+    let rect = split.hit_rect.expect("visible splitter");
     let (x, y, w, h) = (
         rect.x() as f32,
         rect.y() as f32,
         rect.width() as f32,
         rect.height() as f32,
     );
-    let center = if vertical { y + h * 0.5 } else { x + w * 0.5 };
-    let ratio = (center - origin) / extent;
+    let origin = if vertical {
+        split.extent.y()
+    } else {
+        split.extent.x()
+    };
+    let percent = |v: f64| (v - origin) / split.extent_length() * 100.;
+    let value = percent(split.actual_center);
     let key = if root {
         "compose-divider".into()
     } else {
@@ -207,10 +212,24 @@ fn divider(p: &Palette, split: SplitterRect, root: bool, origin: f32, extent: f3
     } else {
         (3., 52. * p.scale)
     };
-    el().key(key)
-        .role("slider")
-        .label(format!("{name} {:.0} percent", ratio * 100.))
-        .range_value(f64::from(ratio) * 100., 0., 100.)
+    let grip = el()
+        .size(handle.0, handle.1)
+        .radius(1.5)
+        .fill(p.dim)
+        .a11y_hidden();
+    let base = el().key(key).size(w, h).absolute(x, y).center().child(grip);
+    if split.pinned() {
+        return base.a11y_hidden();
+    }
+    let current = move |s: &Studio| {
+        active(s)
+            && !s.workspace.docking
+            && s.workspace.solo.is_none()
+            && s.workspace.lower.current().revision() == revision
+    };
+    base.role("slider")
+        .label(format!("{name} {value:.0} percent"))
+        .range_value(value, percent(split.legal_start), percent(split.legal_end))
         .range_step(2.)
         .cursor(if vertical {
             rune::Cursor::ResizeNs
@@ -219,89 +238,33 @@ fn divider(p: &Palette, split: SplitterRect, root: bool, origin: f32, extent: f3
         })
         .focusable(true)
         .focus_ring(2., -2., p.accent)
-        .size(w, h)
-        .absolute(x, y)
-        .center()
         .hover_fill(p.accent.alpha(0.22))
         .on_step(move |s: &mut Studio, delta, _| {
-            s.workspace
-                .lower
-                .resize_group(group, ratio + delta as f32 * 0.02, true)
+            if current(s) {
+                s.workspace.lower.step_split(split, delta as i32);
+            }
         })
         .on_double_press(move |s: &mut Studio, _: &mut Tx| {
-            s.workspace.lower.resize_group(group, 0.5, true)
+            if current(s) {
+                s.workspace.lower.resize_group(group, 0.5, true)
+            }
         })
         .on_drag(move |s: &mut Studio, d, tx| {
-            if !active(s) || s.workspace.docking {
-                return;
-            }
-            if d.phase == Phase::Down {
-                d.data = ratio;
-            } else if !s.workspace.lower.previewing() {
+            if !current(s) {
                 return;
             }
             if d.cancelled() {
                 s.workspace.lower.cancel();
+            } else if d.phase == Phase::Down {
+                s.workspace.lower.begin_split(split);
             } else {
                 let shift = if vertical { d.dy } else { d.dx };
-                s.workspace.lower.resize_group(
-                    group,
-                    d.data + shift / extent,
-                    d.phase == Phase::Up,
-                );
+                s.workspace
+                    .lower
+                    .drag_split(split, shift, d.phase == Phase::Up);
             }
             tx.instant();
         })
-        .child(
-            el().size(handle.0, handle.1)
-                .radius(1.5)
-                .fill(p.dim)
-                .a11y_hidden(),
-        )
-}
-
-// Each drag is relative to its own parent, including nested horizontal
-// splits. Derive the child spans from the solved hit rectangle so minima
-// clamping never causes a jump at pointer down.
-fn dividers(
-    mut tree: El,
-    p: &Palette,
-    layout: &LayoutSolution,
-    node: &LayoutNode,
-    bounds: [f32; 4],
-    root: bool,
-) -> El {
-    let LayoutNode::Split(g) = node else {
-        return tree;
-    };
-    let Some(split) = layout.splitter_rect(g.id) else {
-        return tree;
-    };
-    let [x, y, w, h] = bounds;
-    let r = split.rect;
-    let (start, length, first, second) = match g.axis {
-        Axis::Horizontal => {
-            let right = (r.x() + r.width()) as f32;
-            (
-                x,
-                w,
-                [x, y, r.x() as f32 - x, h],
-                [right, y, x + w - right, h],
-            )
-        }
-        Axis::Vertical => {
-            let bottom = (r.y() + r.height()) as f32;
-            (
-                y,
-                h,
-                [x, y, w, r.y() as f32 - y],
-                [x, bottom, w, y + h - bottom],
-            )
-        }
-    };
-    tree = tree.child(divider(p, split, root, start, length));
-    tree = dividers(tree, p, layout, &g.first, first, false);
-    dividers(tree, p, layout, &g.second, second, false)
 }
 
 pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32) -> El {
@@ -332,14 +295,17 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32)
         }
     }
     if !s.workspace.docking {
-        tree = dividers(
-            tree,
-            p,
-            &solution,
-            host.current().main(),
-            [0., 0., width, height],
-            true,
-        );
+        let root = host.current().main().group_id();
+        for &split in &solution.split_groups {
+            if split.window == WindowId::MAIN && split.hit_rect.is_some() {
+                tree = tree.child(divider(
+                    p,
+                    split,
+                    split.group == root,
+                    host.current().revision(),
+                ));
+            }
+        }
     }
     if let Some(drag) = s.workspace.dragging
         && drag.geometry[..2] == [w, h]
