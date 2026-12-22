@@ -84,6 +84,10 @@ pub struct PendingConfirm {
 pub struct PresetSwitcherUi {
     pub search_edit: rune::TextEdit,
     pub save_edit: rune::TextEdit,
+    /// In-flight validation truth for the save-as entry: exact reason the
+    /// last submit refused, cleared on the next edit. Never a host write —
+    /// pure interaction state.
+    pub save_validation: Option<String>,
     pub cursor: Option<usize>,
     pub pending_confirm: Option<PendingConfirm>,
     pub gesture_seq: u64,
@@ -221,9 +225,17 @@ pub fn reduce<S: PresetSwitcherHost>(s: &mut S, action: PresetAction) -> Vec<Pre
                 return vec![];
             }
             let name = s.preset_switcher_ui().save_edit.text.trim().to_owned();
-            if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
-                return vec![]; // empty or unbounded names refuse
+            if name.is_empty() {
+                // UIW49: validation refusal is exact and visible, never
+                // silent — focus stays in the entry for correction.
+                s.preset_switcher_ui_mut().save_validation = Some("name is empty".into());
+                return vec![];
             }
+            if name.chars().count() > MAX_NAME_CHARS {
+                s.preset_switcher_ui_mut().save_validation = Some(format!("name too long — {} of {MAX_NAME_CHARS} characters", name.chars().count()));
+                return vec![];
+            }
+            s.preset_switcher_ui_mut().save_validation = None;
             let id = bump(s);
             vec![PresetIntent::SaveAs { switcher, name, gesture_id: id }]
         }
@@ -393,7 +405,12 @@ pub fn view<S: PresetSwitcherHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
                     .label("save as name")
                     .single_line()
                     .h(26.0)
-                    .on_edit(|s: &mut S| &mut s.preset_switcher_ui_mut().save_edit),
+                    .on_edit(|s: &mut S| &mut s.preset_switcher_ui_mut().save_edit)
+                    .on_input_change(move |s: &mut S, _tx| {
+                        // Editing clears the last validation refusal —
+                        // the user is addressing it.
+                        s.preset_switcher_ui_mut().save_validation = None;
+                    }),
             )
             .child(
                 row()
@@ -402,12 +419,17 @@ pub fn view<S: PresetSwitcherHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
                     .role("button")
                     .label("save as")
                     .child(text("save as").font(CAPTION).color(t.accent).key(format!("{key}-saveas-label")))
-                    .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                    .on_press(move |s: &mut S, tx: &mut rune::Tx| {
                         let live = match s.preset_switcher_model(&pkey_save) {
                             Some(m) => m.revision,
                             None => return,
                         };
                         dispatch_preset(s, PresetAction::SaveAs { switcher: pkey_save.clone(), revision: live });
+                        if s.preset_switcher_ui().save_validation.is_some() {
+                            // Validation refused: focus lands in the entry
+                            // for correction — never leaves the user hunting.
+                            tx.focus(format!("wui-ps-{}-saveas", pkey_save), true);
+                        }
                     })
                     .on_key_preview(move |s: &mut S, ev, _tx| {
                         if ev.key != Key::Enter {
@@ -422,6 +444,14 @@ pub fn view<S: PresetSwitcherHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
                     }),
             ),
     );
+    if let Some(validation) = &s.preset_switcher_ui().save_validation {
+        panel = panel.child(
+            text(format!("save-as refused: {validation}"))
+                .font(CAPTION)
+                .color(t.danger)
+                .key(format!("{key}-saveas-validation")),
+        );
+    }
 
     if rows.is_empty() {
         panel = panel.child(

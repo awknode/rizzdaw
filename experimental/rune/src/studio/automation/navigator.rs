@@ -262,6 +262,7 @@ fn open(s: &mut Studio, tx: &mut Tx) {
     state.dismiss();
     state.generation = generation;
     state.ui.cursor = (!catalog.rows.is_empty()).then_some(0);
+    state.ui.cursor_lane = catalog.rows.first().map(|row| row.0.clone());
     state.catalog = Some(Box::new(catalog));
     tx.focus(SEARCH, false);
     tx.instant();
@@ -372,8 +373,13 @@ fn dispatch(s: &mut Studio, tx: &mut Tx, action: Action) {
     let state = &mut s.automation.navigator;
     if filter && let Some(c) = &mut state.catalog {
         c.filter(&state.ui.search_edit.text);
-        state.ui.cursor = (!c.rows.is_empty()).then_some(0);
-        tx.scroll_to_y("auto-nav-scroll", 0.);
+        // The reducer retains the matching lane by identity. Fall back to
+        // the first result only when the previous lane left the result set.
+        if state.ui.cursor.is_none() {
+            state.ui.cursor = (!c.rows.is_empty()).then_some(0);
+            state.ui.cursor_lane = c.rows.first().map(|row| row.0.clone());
+            tx.scroll_to_y("auto-nav-scroll", 0.);
+        }
     }
     tx.instant();
 }
@@ -625,6 +631,22 @@ mod tests {
         assert!(rt.state.automation.tick.is_none());
         assert!(Arc::ptr_eq(rt.state.song.doc(), &doc));
         assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        Ok(())
+    }
+
+    #[test]
+    fn refining_search_preserves_the_keyboard_lane() -> anyhow::Result<()> {
+        let (mut rt, track, _) = fixture()?;
+        rt.click(OPEN);
+        rt.frame(0.016);
+        rt.paste("bra");
+        key(&mut rt, Key::Down);
+        rt.paste("ss");
+        rt.frame(0.016);
+        assert_eq!(rt.state.automation.navigator.ui.cursor, Some(1));
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.song.doc().tracks()[rt.state.track].id(), track);
+        assert_eq!(rt.state.automation.mixer, Some(MixAutomationLane::Pan));
         Ok(())
     }
 

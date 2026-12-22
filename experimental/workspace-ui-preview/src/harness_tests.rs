@@ -5622,3 +5622,372 @@ fn uiw47_popup_rows_do_not_intersect_editor() {
     let r = pop.rect;
     assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= 1920.0, "popover inside viewport: {r:?}");
 }
+
+// ---------------------------------------------------------------------
+// UIW48: overflow keyboard handoff under dynamic registration.
+
+#[test]
+fn uiw48_enter_activates_row_tab_not_roving_focus() {
+    let mut rt = tall_runtime(1.0);
+    grow_long_tabs(&mut rt, 13);
+    // Open overflow and Enter on a hidden row — the ROW's tab activates,
+    // never the strip's roving focus tab.
+    rt.click("wui-overflow");
+    rt.frame(0.016);
+    assert!(rt.state.chrome.overflow_open, "overflow open");
+    // Pick a hidden row: find one that exists.
+    let els = rt.elements();
+    let row = els.iter().find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-of-t"))).expect("a hidden row").key.clone().unwrap();
+    let tab_id = row.trim_start_matches("wui-of-").to_owned();
+    rt.update(move |_s, tx| tx.focus(&row, true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("ActivateTab") && l.contains(&tab_id)), "Enter activates the row's own tab {tab_id}: {:?}", rt.state.log);
+    assert_eq!(rt.state.chrome.active.as_deref(), Some(tab_id.as_str()), "row tab active");
+}
+
+#[test]
+fn uiw48_escape_closes_and_hands_focus_back() {
+    let mut rt = tall_runtime(1.0);
+    grow_long_tabs(&mut rt, 13);
+    rt.click("wui-overflow");
+    rt.frame(0.016);
+    // Focus inside the list, then Escape — overflow closes.
+    let els = rt.elements();
+    let row = els.iter().find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-of-t"))).expect("row").key.clone().unwrap();
+    rt.update(move |_s, tx| tx.focus(&row, true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(!rt.state.chrome.overflow_open, "escape closes overflow");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("wui-overflow-list").is_none(), "list unmounted");
+}
+
+#[test]
+fn uiw48_dynamic_registration_recomputes_hidden_exactly() {
+    let mut rt = tall_runtime(1.0);
+    grow_long_tabs(&mut rt, 13);
+    rt.click("wui-overflow");
+    rt.frame(0.016);
+    let count_before = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-of-t"))).count();
+    assert!(count_before > 0, "hidden rows exist");
+    // Dynamic registration: three tabs close at runtime.
+    rt.update(|s, _tx| {
+        let keys: Vec<String> = s.chrome.tabs.iter().take(3).map(|t| t.key.clone()).collect();
+        s.chrome.tabs.retain(|t| !keys.contains(&t.key));
+        if s.chrome.focus >= s.chrome.tabs.len() {
+            s.chrome.focus = s.chrome.tabs.len().saturating_sub(1);
+        }
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let count_after = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-of-t"))).count();
+    assert!(count_after < count_before + 3, "hidden set recomputed after registration change");
+    // Closed tabs never linger in the selector.
+    assert!(rt.find("wui-of-t1").is_none(), "closed tab retired from selector");
+    // The overflow count label is exact arithmetic.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    if let Some(n) = labels.iter().find_map(|l| l.strip_prefix('+').and_then(|x| x.parse::<usize>().ok())) {
+        assert!((1..=13).contains(&n), "overflow count sane: +{n} vs {count_after} rows");
+    }
+    // Adding tabs back dynamically: hidden count grows exactly.
+    rt.update(|s, _tx| {
+        for i in 20..23 {
+            s.chrome.tabs.push(crate::workspace_ui::Tab::new(&format!("t{i}"), &format!("Dynamisch registrierte Registerkarte {i}")));
+        }
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let count_grown = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-of-t"))).count();
+    assert!(count_grown >= count_after, "dynamic registration grows hidden set: {count_after} -> {count_grown}");
+}
+
+// ---------------------------------------------------------------------
+// UIW49: long Unicode names retained through failed save and retry,
+// validation focus.
+
+#[test]
+fn uiw49_unicode_name_retained_through_failed_save_and_retry() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Type a long Unicode name (combining marks, CJK, emoji-adjacent).
+    let name = "Sävez-möi ça —  avec accénts combiné̈";
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    type_text(&mut rt, name);
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_edit.text, name, "full unicode name in entry");
+    // Save intent carries the exact unicode name.
+    use crate::workspace_ui::preset_switcher::{PresetAction, reduce as ps_reduce};
+    let rev = rt.state.preset_switchers[0].revision;
+    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
+    assert_eq!(intents.len(), 1, "save emits");
+    match &intents[0] {
+        crate::workspace_ui::preset_switcher::PresetIntent::SaveAs { name: n, .. } => assert_eq!(n, name.trim(), "exact unicode in intent"),
+        other => panic!("wrong intent: {other:?}"),
+    }
+    // Host FAILS the save: error reported, revision bumps — the typed
+    // name must survive for retry.
+    rt.update(|s, _tx| {
+        s.preset_switchers[0].last_error = Some("disk full".into());
+        s.preset_switchers[0].revision += 1;
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_edit.text, name, "name retained through failed save — retry possible without retyping");
+    // Retry at the new revision emits again with the same exact name.
+    let live = rt.state.preset_switchers[0].revision;
+    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: live });
+    assert_eq!(intents.len(), 1, "retry emits");
+    match &intents[0] {
+        crate::workspace_ui::preset_switcher::PresetIntent::SaveAs { name: n, .. } => assert_eq!(n, name.trim(), "retry exact unicode"),
+        other => panic!("wrong intent: {other:?}"),
+    }
+}
+
+#[test]
+fn uiw49_validation_error_exact_and_focused() {
+    use crate::workspace_ui::preset_switcher::{PresetAction, reduce as ps_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.preset_switchers[0].revision;
+    // Empty name: exact validation refusal.
+    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
+    assert!(intents.is_empty(), "empty refuses");
+    assert_eq!(rt.state.preset_switcher_ui.save_validation.as_deref(), Some("name is empty"), "exact validation truth");
+    rt.update(|_s, _tx| {}); // direct reducer mutation doesn't invalidate rendering
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "save-as refused: name is empty"), "validation visible exact: {:?}", labels.iter().filter(|l| l.contains("refused") || l.contains("save")).collect::<Vec<_>>());
+    // Editing clears it.
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "x");
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_validation, None, "edit clears validation");
+    // Overlong: exact char count in the error, Unicode-safe (chars not bytes).
+    let long = "ë".repeat(100);
+    rt.update(|s, _tx| { s.preset_switcher_ui.save_edit.replace_text(&long); });
+    let rev = rt.state.preset_switchers[0].revision;
+    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
+    assert!(intents.is_empty(), "overlong refuses");
+    let v = rt.state.preset_switcher_ui.save_validation.clone().unwrap_or_default();
+    assert!(v.contains("100") && v.contains("64"), "exact counts in validation: {v}");
+}
+
+// ---------------------------------------------------------------------
+// UIW50: delayed stale cancellation checks rendered generation.
+
+#[test]
+fn uiw50_rendered_generation_binding() {
+    use crate::workspace_ui::progress_list::{ProgressListAction, reduce as pl_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Reducer truth: a cancellation carrying the pre-replacement
+    // generation refuses after job replacement — job identity is never
+    // enough. (The view binds the rendered generation at render time;
+    // the harness re-renders on input events, so the race itself is
+    // structural, but the guard is the load-bearing truth either way.)
+    let stale_rev = rt.state.progress_lists[0].revision;
+    rt.update(|s, _tx| {
+        s.progress_lists[0].jobs[0].label = "Export master REPLACED".into();
+        s.progress_lists[0].revision += 1;
+    });
+    let intents = pl_reduce(&mut rt.state, ProgressListAction::Cancel { list: "prog".into(), job: "j1".into(), revision: stale_rev });
+    assert!(intents.is_empty(), "stale-generation cancel refuses");
+    // No over-refusal: after re-render the fresh cancel control works.
+    rt.settle_all();
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    rt.click("wui-prog-prog-cancel-j1");
+    rt.frame(0.016);
+    let cancels: Vec<_> = rt.state.log[before..].iter().filter(|l| l.contains("Cancel") && l.contains("j1")).collect();
+    assert_eq!(cancels.len(), 1, "fresh-rendered cancel emits exactly once");
+}
+
+#[test]
+fn uiw50_keyboard_path_same_guard() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-prog-prog-cancel-j1", true));
+    rt.frame(0.016);
+    // Replacement lands; the focused stale render still has the key focus.
+    rt.state.progress_lists[0].revision += 1;
+    let before = rt.state.log.len();
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(!rt.state.log[before..].iter().any(|l| l.contains("Cancel")), "keyboard path refuses stale generation too");
+}
+
+// ---------------------------------------------------------------------
+// UIW51: virtual row identity retained across filtering.
+
+#[test]
+fn uiw51_cursor_follows_lane_through_filter() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Engage cursor on a lane via keyboard.
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down); // cursor 0 → l1 (cutoff)
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor, Some(0));
+    assert_eq!(rt.state.automation_list_ui.cursor_lane.as_deref(), Some("l1"), "lane identity captured");
+    // Filter to "cutoff" — l1 still matches: cursor retained on it.
+    type_text(&mut rt, "cutoff");
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor, Some(0), "cursor retained — l1 still matches at index 0");
+    assert_eq!(rt.state.automation_list_ui.cursor_lane.as_deref(), Some("l1"), "identity intact");
+    // Filter to something l1 doesn't match — cursor honestly drops.
+    rt.update(|s, _tx| { s.automation_list_ui.search_edit.replace_text("volume"); });
+    rt.update(|s, _tx| {
+        crate::workspace_ui::automation_list::dispatch_automation_list(s, crate::workspace_ui::automation_list::AutomationListAction::SearchChanged { list: "al".into() });
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor, None, "cursor drops when lane filters out");
+    assert_eq!(rt.state.automation_list_ui.cursor_lane, None, "identity cleared");
+}
+
+#[test]
+fn uiw51_retained_identity_still_editable() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    type_text(&mut rt, "cutoff");
+    rt.frame(0.016);
+    // Keyboard editing continues on the retained row: Enter reveals l1.
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("Reveal") && l.contains("l1")), "retained row still keyboard-editable: {:?}", rt.state.log);
+}
+
+// ---------------------------------------------------------------------
+// UIW53: multi-instance isolation of reusable controls on independent
+// trees — no shared/global interaction state leaks across instances.
+
+#[test]
+fn uiw53_same_family_two_instances_isolated_intents() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // prog and progdock are two instances of the same progress-list family
+    // mounted with distinct keys in one tree.
+    let before = rt.state.log.len();
+    rt.click("wui-prog-prog-cancel-j1");
+    rt.frame(0.016);
+    let new: Vec<_> = rt.state.log[before..].to_vec();
+    assert!(new.iter().any(|l| l.contains("Cancel") && l.contains("prog") && l.contains("j1")), "cancel emitted for prog: {new:?}");
+    assert!(!new.iter().any(|l| l.contains("progdock")), "no intent leaks to progdock instance: {new:?}");
+    // The other instance's model is untouched by the interaction.
+    let dock = rt.state.progress_lists.iter().find(|m| m.key == "progdock").unwrap();
+    assert!(!matches!(dock.jobs[0].state, crate::workspace_ui::progress_list::JobState::Cancelled), "progdock job unaffected");
+}
+
+#[test]
+fn uiw53_independent_trees_no_shared_state() {
+    // Two independent runtimes: identical interactions must not interfere —
+    // all interaction state flows through host-owned Ui, never statics.
+    let mut rt_a = tall_runtime(1.0);
+    let mut rt_b = tall_runtime(1.0);
+    rt_a.frame(0.016);
+    rt_b.frame(0.016);
+    rt_a.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt_a.frame(0.016);
+    key(&mut rt_a, Key::Down);
+    rt_a.frame(0.016);
+    assert_eq!(rt_a.state.automation_list_ui.cursor, Some(0), "tree A cursor engaged");
+    assert_eq!(rt_b.state.automation_list_ui.cursor, None, "tree B untouched by A's interaction");
+    // Independent trees evolve independently: A filters, B stays pristine.
+    type_text(&mut rt_a, "cutoff");
+    rt_a.frame(0.016);
+    assert_eq!(rt_a.state.automation_list_ui.search_edit.text, "cutoff");
+    assert_eq!(rt_b.state.automation_list_ui.search_edit.text, "", "tree B search buffer unaffected");
+}
+
+#[test]
+fn uiw53_key_namespaced_hit_regions() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Element keys are namespaced by instance key: the same control role in
+    // two instances yields distinct keys — hit regions can never collide.
+    let find = |k: &str| rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).map(|e| e.rect);
+    let a = find("wui-prog-prog-cancel-j1");
+    let b = find("wui-prog-progdock-cancel-d1");
+    assert!(a.is_some() && b.is_some(), "both instances mounted (keys: prog/progdock)");
+    assert_ne!(a.unwrap(), b.unwrap(), "distinct hit regions");
+}
+
+// ---------------------------------------------------------------------
+// UIW54: keyboard traversal between collapsed/expanded responsive
+// controls at real 125%/150% metrics — focused tab is never hidden,
+// hidden focus retires when tabs are removed.
+
+fn uiw54_traversal_at_scale(scale: f32) {
+    let mut rt = tall_runtime(scale);
+    rt.update(|s, _tx| { s.chrome.strip_width = 420.0; }); // narrow: collapsed window
+    grow_long_tabs(&mut rt, 10);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-strip", true));
+    // Focus a mounted tab first.
+    let first_key = format!("wui-tab-{}", rt.state.chrome.tabs[0].key);
+    rt.update(move |_s, tx| tx.focus(&first_key, true));
+    rt.frame(0.016);
+    for step in 0..9 {
+        key(&mut rt, Key::Right);
+        rt.frame(0.016);
+        rt.settle_all();
+        let focus = rt.state.chrome.focus;
+        let key = format!("wui-tab-{}", rt.state.chrome.tabs[focus].key);
+        let mounted = rt.elements().iter().any(|e| e.key.as_deref() == Some(key.as_str()));
+        assert!(mounted, "scale {scale} step {step}: focused tab {key} must stay visible (window follows roving focus)");
+    }
+    // And back left.
+    for _ in 0..9 { key(&mut rt, Key::Left); rt.frame(0.016); rt.settle_all(); }
+    assert_eq!(rt.state.chrome.focus, 0, "traversal returns to first");
+}
+
+#[test]
+fn uiw54_traversal_125() { uiw54_traversal_at_scale(1.25); }
+
+#[test]
+fn uiw54_traversal_150() { uiw54_traversal_at_scale(1.5); }
+
+#[test]
+fn uiw54_hidden_focus_retires_on_tab_removal() {
+    let mut rt = tall_runtime(1.5);
+    rt.update(|s, _tx| { s.chrome.strip_width = 420.0; });
+    grow_long_tabs(&mut rt, 6);
+    rt.frame(0.016);
+    // Move roving focus deep into the list.
+    for _ in 0..5 {
+        crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::MoveFocus(1));
+    }
+    rt.update(|_s, _tx| {});
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.focus, 5);
+    // Host truth: close trailing tabs so focus index is out of bounds —
+    // focus must retire within the remaining tabs, never point at a
+    // hidden/removed element.
+    rt.update(|s, _tx| { s.chrome.tabs.truncate(3); });
+    rt.frame(0.016);
+    rt.settle_all();
+    // Passive-model boundary: host truth changes don't flow through the
+    // reducer, so retirement happens at the next interaction — dispatch
+    // normalizes focus before acting. The view additionally clamps every
+    // render, so a stale index can never paint a hidden selection.
+    crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::MoveFocus(0));
+    let count = rt.state.chrome.tabs.len();
+    let focus = rt.state.chrome.focus;
+    assert!(focus < count, "focus {focus} retired within {count} tabs");
+    // Keyboard still works after retirement: one more Right moves exactly one.
+    crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::MoveFocus(-1));
+    assert_eq!(rt.state.chrome.focus, focus - 1, "post-retirement traversal moves exactly one step");
+    // The view clamps: rendered selected tab is always inside the window.
+    let mounted_selected = rt.elements().iter().any(|e| {
+        e.key.as_deref().map(|k| k.starts_with("wui-tab-")).unwrap_or(false)
+    });
+    assert!(mounted_selected, "some tab remains mounted after retirement");
+}

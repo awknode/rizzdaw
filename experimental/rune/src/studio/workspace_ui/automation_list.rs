@@ -44,6 +44,9 @@ pub struct AutomationListUi {
     /// search edits, clears and pointer selection — honest in-flight
     /// state so compact layouts can show which way the cursor is moving.
     pub last_dir: Option<i32>,
+    /// Identity of the cursor's lane — retention across filtering
+    /// follows the lane, not the index.
+    pub cursor_lane: Option<String>,
 }
 
 /// Bounded rendering: at most this many rows mount, however long the
@@ -86,14 +89,34 @@ pub fn matches<'a>(model: &'a AutomationListModel, query: &str) -> Vec<&'a Autom
     }).collect()
 }
 
+
+fn rows_lane_id(model: &AutomationListModel, query: &str, index: usize) -> Option<String> {
+    matches(model, query).get(index).map(|l| l.lane_id.clone())
+}
+
 pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) -> Vec<AutomationListIntent> {
     match action {
         AutomationListAction::SearchChanged { list } => {
-            if s.automation_list_model(&list).is_none() {
+            let Some(model) = s.automation_list_model(&list) else {
                 return vec![];
-            }
+            };
+            // UIW51: retain virtual row identity across filtering — if the
+            // cursor's lane still matches the new query, the cursor follows
+            // it to its new index instead of dropping the user's place.
+            let query = s.automation_list_ui().search_edit.text.clone();
+            let cursor = s.automation_list_ui().cursor;
+            let lane_ids_now: Vec<String> = matches(model, &query).iter().map(|l| l.lane_id.clone()).collect();
+            let cursor_lane = s.automation_list_ui().cursor_lane.clone();
+            // Retain by lane identity: if the cursor's lane still matches,
+            // the cursor follows it to its new index; filtered out drops.
+            let retained = cursor.and_then(|_| {
+                let lane_id = cursor_lane?;
+                lane_ids_now.iter().position(|id| id == &lane_id)
+            });
+            let new_lane = retained.and_then(|r| lane_ids_now.get(r).cloned());
             let ui = s.automation_list_ui_mut();
-            ui.cursor = None;
+            ui.cursor = retained;
+            ui.cursor_lane = new_lane;
             ui.last_dir = None;
             vec![]
         }
@@ -104,6 +127,7 @@ pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) ->
             let ui = s.automation_list_ui_mut();
             ui.search_edit.replace_text("");
             ui.cursor = None;
+            ui.cursor_lane = None;
             ui.last_dir = None;
             vec![]
         }
@@ -117,12 +141,15 @@ pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) ->
             if n == 0 {
                 return vec![];
             }
-            let ui = s.automation_list_ui_mut();
-            let next = match ui.cursor {
+            let cur = s.automation_list_ui().cursor;
+            let next = match cur {
                 None => 0usize,
                 Some(c) => (c as i32 + dir).clamp(0, n as i32 - 1) as usize,
             };
+            let lane = rows_lane_id(model, &query, next);
+            let ui = s.automation_list_ui_mut();
             ui.cursor = Some(next);
+            ui.cursor_lane = lane;
             ui.last_dir = Some(dir.signum());
             vec![]
         }
@@ -164,6 +191,7 @@ pub fn reduce<S: AutomationListHost>(s: &mut S, action: AutomationListAction) ->
             {
                 let ui = s.automation_list_ui_mut();
                 ui.cursor = Some(index);
+                ui.cursor_lane = Some(lane.clone());
                 ui.last_dir = None;
                 ui.gesture_seq += 1;
             }
