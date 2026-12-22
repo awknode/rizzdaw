@@ -9,7 +9,7 @@
 
 use crate::design::{CAPTION, Tokens};
 use rune::tok::space::S1;
-use rune::{Cx, El, Key, LineCap, Shape, canvas, col, row, text};
+use rune::{Cx, El, LineCap, Shape, canvas, col, row, text};
 
 pub const TRANSFER_WIDTH: f32 = 240.0;
 pub const TRANSFER_HEIGHT: f32 = 240.0;
@@ -125,7 +125,6 @@ fn transfer_shape(model: &TransferModel, t: Tokens) -> Shape {
 
 pub fn view<S: TransferHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &TransferModel) -> El {
     let key = format!("wui-tf-{}", model.key);
-    let revision = model.revision;
     let tkey = model.key.clone();
 
     let mut panel = col()

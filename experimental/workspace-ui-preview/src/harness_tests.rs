@@ -3169,5 +3169,7 @@ fn uiw25_empty_active_dataset_honest_state() {
     rt.frame(0.016);
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     assert!(labels.iter().any(|l| l == "analytical (static) — no data supplied"), "honest empty not borrowed curve");
-    assert!(rt.find("wui-tf-tf-canvas").is_none() || true, "canvas may persist through exit");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("wui-tf-tf-canvas").is_none(), "no curve canvas without data");
 }
