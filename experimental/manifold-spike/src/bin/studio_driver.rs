@@ -172,46 +172,98 @@ fn sha256_interleaved_f32le(l: &[f32], r: &[f32]) -> String {
     sha.finalize()
 }
 
-fn run_project(name: &str, path: &Path, expected_re_sha: &str, dump_dir: Option<&Path>) {
+fn run_project(name: &str, path: &Path, expected_re_sha: &str, dump_dir: Option<&Path>) -> bool {
     let loaded = open_project(path, &NoCodec).unwrap_or_else(|e| panic!("open {name}: {e}"));
     let doc = &loaded.document;
     let cache = load_media_cache(path, doc);
     let provider = MediaCacheProvider::new(cache);
-
-    // 1. Reference rizz-engine render
     let cfg = EngineConfig::new(RATE, BLOCK);
-    let t_r0 = Instant::now();
-    let plan = Arc::new(compile(doc, &provider, &DspProcessorFactory, &NoPlugins, cfg).unwrap());
-    let mut rizz = OfflineRenderer::new(plan, BLOCK).unwrap();
-    let (rizz_l, rizz_r) = rizz.render(FRAMES);
-    let rizz_ms = t_r0.elapsed().as_secs_f64() * 1000.0;
-    let rizz_sha = sha256_interleaved_f32le(&rizz_l, &rizz_r);
 
-    // 2. Manifold Level 3.5 render (strictly zero-alloc per block!)
-    let t_m0 = Instant::now();
-    let mut backend = ManifoldDawBackend::compile(
-        doc,
-        &provider,
-        RATE,
-        BLOCK,
-        1,
-        CompileLimits::default(),
-        &SpikeOverrides::default(),
-        vec![],
-    )
-    .unwrap();
-    let mut man_l = vec![0.0f32; FRAMES];
-    let mut man_r = vec![0.0f32; FRAMES];
-    let mut done = 0;
-    while done < FRAMES {
-        let n = (FRAMES - done).min(BLOCK);
-        assert_no_alloc(|| {
-            backend.process_block(&mut man_l[done..done + n], &mut man_r[done..done + n]);
-        });
-        done += n;
+    let run_rizz = || -> (f64, f64, Vec<f32>, Vec<f32>) {
+        let t_prep = Instant::now();
+        let plan =
+            Arc::new(compile(doc, &provider, &DspProcessorFactory, &NoPlugins, cfg).unwrap());
+        let mut rizz = OfflineRenderer::new(plan, BLOCK).unwrap();
+        let prep_ms = t_prep.elapsed().as_secs_f64() * 1000.0;
+
+        let t_ren = Instant::now();
+        let (l, r) = rizz.render(FRAMES);
+        let ren_ms = t_ren.elapsed().as_secs_f64() * 1000.0;
+        (prep_ms, ren_ms, l, r)
+    };
+
+    let run_manifold = || -> (f64, f64, Vec<f32>, Vec<f32>) {
+        let t_prep = Instant::now();
+        let mut backend = ManifoldDawBackend::compile(
+            doc,
+            &provider,
+            RATE,
+            BLOCK,
+            1,
+            CompileLimits::default(),
+            &SpikeOverrides::default(),
+            vec![],
+        )
+        .unwrap();
+        let mut man_l = vec![0.0f32; FRAMES];
+        let mut man_r = vec![0.0f32; FRAMES];
+        let prep_ms = t_prep.elapsed().as_secs_f64() * 1000.0;
+
+        let t_ren = Instant::now();
+        let mut done = 0;
+        while done < FRAMES {
+            let n = (FRAMES - done).min(BLOCK);
+            assert_no_alloc(|| {
+                backend.process_block(&mut man_l[done..done + n], &mut man_r[done..done + n]);
+            });
+            done += n;
+        }
+        let ren_ms = t_ren.elapsed().as_secs_f64() * 1000.0;
+        (prep_ms, ren_ms, man_l, man_r)
+    };
+
+    // Balanced AB/BA/AB/BA timing rounds with separate prepare vs render timings.
+    let mut rizz_prep = Vec::with_capacity(4);
+    let mut rizz_ren = Vec::with_capacity(4);
+    let mut man_prep = Vec::with_capacity(4);
+    let mut man_ren = Vec::with_capacity(4);
+    let mut last_rizz = (Vec::new(), Vec::new());
+    let mut last_man = (Vec::new(), Vec::new());
+    let mut all_rizz_shas = Vec::with_capacity(4);
+    let mut all_man_shas = Vec::with_capacity(4);
+
+    for round in 0..4usize {
+        if round % 2 == 0 {
+            let (rp, rr, rl, rrr) = run_rizz();
+            let (mp, mr, ml, mrr) = run_manifold();
+            rizz_prep.push(rp);
+            rizz_ren.push(rr);
+            man_prep.push(mp);
+            man_ren.push(mr);
+            all_rizz_shas.push(sha256_interleaved_f32le(&rl, &rrr));
+            all_man_shas.push(sha256_interleaved_f32le(&ml, &mrr));
+            last_rizz = (rl, rrr);
+            last_man = (ml, mrr);
+        } else {
+            let (mp, mr, ml, mrr) = run_manifold();
+            let (rp, rr, rl, rrr) = run_rizz();
+            rizz_prep.push(rp);
+            rizz_ren.push(rr);
+            man_prep.push(mp);
+            man_ren.push(mr);
+            all_rizz_shas.push(sha256_interleaved_f32le(&rl, &rrr));
+            all_man_shas.push(sha256_interleaved_f32le(&ml, &mrr));
+            last_rizz = (rl, rrr);
+            last_man = (ml, mrr);
+        }
     }
-    let man_ms = t_m0.elapsed().as_secs_f64() * 1000.0;
-    let man_sha = sha256_interleaved_f32le(&man_l, &man_r);
+
+    let (rizz_l, rizz_r) = &last_rizz;
+    let (man_l, man_r) = &last_man;
+    let rizz_sha = &all_rizz_shas[0];
+    let man_sha = &all_man_shas[0];
+    let stable_rizz = all_rizz_shas.iter().all(|s| s == rizz_sha);
+    let stable_man = all_man_shas.iter().all(|s| s == man_sha);
 
     let mut first_diff = None;
     let mut peak = 0.0f64;
@@ -232,26 +284,42 @@ fn run_project(name: &str, path: &Path, expected_re_sha: &str, dump_dir: Option<
     let rms = (sq / (2 * FRAMES) as f64).sqrt();
 
     if let Some(dir) = dump_dir {
-        let out_path = dir.join(format!("{name}.master.f32le"));
-        let mut bytes = Vec::with_capacity(FRAMES * 8);
-        for (&sl, &sr) in man_l.iter().zip(&man_r) {
-            bytes.extend_from_slice(&sl.to_le_bytes());
-            bytes.extend_from_slice(&sr.to_le_bytes());
-        }
-        std::fs::write(&out_path, bytes).unwrap();
+        let write_pcm = |fname: &str, l: &[f32], r: &[f32]| {
+            let mut bytes = Vec::with_capacity(FRAMES * 8);
+            for (&sl, &sr) in l.iter().zip(r) {
+                bytes.extend_from_slice(&sl.to_le_bytes());
+                bytes.extend_from_slice(&sr.to_le_bytes());
+            }
+            std::fs::write(dir.join(fname), bytes).unwrap();
+        };
+        write_pcm(&format!("{name}.rizz.f32le"), rizz_l, rizz_r);
+        write_pcm(&format!("{name}.manifold.f32le"), man_l, man_r);
     }
 
-    println!("=== Studio Project: {name} ({FRAMES} frames @ {RATE} Hz, block={BLOCK}) ===");
+    let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len() as f64;
+    let r_prep_avg = mean(&rizz_prep);
+    let r_ren_avg = mean(&rizz_ren);
+    let m_prep_avg = mean(&man_prep);
+    let m_ren_avg = mean(&man_ren);
+    let rizz_matches_re = stable_rizz && rizz_sha == expected_re_sha;
+    let man_matches_re = stable_man && man_sha == expected_re_sha;
+    let exact_pair = first_diff.is_none() && rizz_sha == man_sha;
+
+    println!(
+        "=== Studio Project: {name} ({FRAMES} frames @ {RATE} Hz, block={BLOCK}, AB/BA/AB/BA) ==="
+    );
     println!("  RE pinned SHA : {expected_re_sha}");
-    println!("  rizz-engine   : {rizz_sha}  ({rizz_ms:.1} ms)");
     println!(
-        "  manifold L3.5 : {man_sha}  ({man_ms:.1} ms, ratio={:.2}x)",
-        man_ms / rizz_ms
+        "  rizz-engine   : {rizz_sha}  prep={r_prep_avg:.2}ms render={r_ren_avg:.2}ms (rounds={rizz_ren:.1?})"
     );
     println!(
-        "  parity        : peak={peak:.3e} rms={rms:.3e} first_diff={first_diff:?} re_match={}",
-        man_sha == expected_re_sha
+        "  manifold L3.5 : {man_sha}  prep={m_prep_avg:.2}ms render={m_ren_avg:.2}ms (rounds={man_ren:.1?}, render_ratio={:.3}x)",
+        m_ren_avg / r_ren_avg
     );
+    println!(
+        "  parity        : peak={peak:.3e} rms={rms:.3e} first_diff={first_diff:?} rizz_re_match={rizz_matches_re} man_re_match={man_matches_re}"
+    );
+    rizz_matches_re && man_matches_re && exact_pair
 }
 
 fn main() {
@@ -266,16 +334,20 @@ fn main() {
     if let Some(dir) = &dump_dir {
         std::fs::create_dir_all(dir).unwrap();
     }
-    run_project(
+    let ok_a = run_project(
         "afterglow",
         &repo_root.join("examples/afterglow/Afterglow-Mix.rizz.json"),
         "57df6fe728ad972cbd8d3324063dd9740f442688503d0d4f3641dbb4b5b600a7",
         dump_dir.as_deref(),
     );
-    run_project(
+    let ok_n = run_project(
         "night-market",
         &repo_root.join("examples/night-market/Night Market.rizz.json"),
         "9d4dec63c6b37afcbd57744520d82319b9dfcbd8b9a4b769e7834d0486fe9c23",
         dump_dir.as_deref(),
     );
+    if !(ok_a && ok_n) {
+        eprintln!("FAIL: studio_driver parity or RE SHA-256 mismatch");
+        std::process::exit(1);
+    }
 }

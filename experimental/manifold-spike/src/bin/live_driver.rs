@@ -600,6 +600,8 @@ struct RizzForgeNode {
     pending_point_count: usize,
     overflow_events: u64,
     overflow_release_panic: bool,
+    overflow_all_notes_off: bool,
+    overflow_sustain_up: Option<f64>,
     telemetry: ForgeBlockTelemetry,
     tempo_bpm: f64,
     anchor_frame_hi: u32,
@@ -667,6 +669,10 @@ impl CustomNode for RizzForgeNode {
                     self.pending_point_count += 1;
                 } else {
                     self.overflow_events += 1;
+                    // Never drop a pedal-up release silently on a full point queue.
+                    if value < 64 {
+                        self.overflow_sustain_up = Some(f64::from(value) / 127.0);
+                    }
                 }
             }
             EventKind::ControlChange {
@@ -719,7 +725,9 @@ impl CustomNode for RizzForgeNode {
                     self.pending_points[self.pending_point_count] = (live::ALL_NOTES_OFF, 0.0);
                     self.pending_point_count += 1;
                 } else {
+                    // Never drop an explicit AllNotesOff silently on a full point queue.
                     self.overflow_events += 1;
+                    self.overflow_all_notes_off = true;
                 }
             }
             EventKind::Panic => {
@@ -727,7 +735,9 @@ impl CustomNode for RizzForgeNode {
                     self.pending_points[self.pending_point_count] = (live::PANIC, 0.0);
                     self.pending_point_count += 1;
                 } else {
+                    // Never drop an explicit Panic silently on a full point queue.
                     self.overflow_events += 1;
+                    self.overflow_release_panic = true;
                 }
             }
             // Per-note pressure / expression are unsupported on Forge's global
@@ -805,7 +815,10 @@ impl CustomNode for RizzForgeNode {
         render.adapter_events.clear();
         render.automation.reset(values);
         let overflow_panic = self.overflow_release_panic;
+        let overflow_all_off = self.overflow_all_notes_off;
+        let overflow_sustain_up = self.overflow_sustain_up.take();
         self.overflow_release_panic = false;
+        self.overflow_all_notes_off = false;
         if overflow_panic {
             // Drop all queued gates on this frame so no queued onset can
             // survive the overflow-triggered Panic inside `merge_and_convert`.
@@ -827,6 +840,12 @@ impl CustomNode for RizzForgeNode {
             render.automation.push(index, 0, val, n);
         }
         self.pending_point_count = 0;
+        if let Some(sustain_val) = overflow_sustain_up {
+            render.automation.push(live::SUSTAIN, 0, sustain_val, n);
+        }
+        if overflow_all_off {
+            render.automation.push(live::ALL_NOTES_OFF, 0, 0.0, n);
+        }
         if overflow_panic {
             render.automation.push(live::PANIC, 0, 0.0, n);
         }
@@ -1138,6 +1157,8 @@ impl CustomNodeFactory for RizzForgeFactory {
             pending_point_count: 0,
             overflow_events: 0,
             overflow_release_panic: false,
+            overflow_all_notes_off: false,
+            overflow_sustain_up: None,
             telemetry: ForgeBlockTelemetry::default(),
             tempo_bpm: 120.0,
             anchor_frame_hi: 0,
@@ -2994,7 +3015,11 @@ fn run_nested_key(case: &Value) -> Result<Capture, String> {
         };
         let mut tracks_json = Vec::new();
         for t in doc.tracks() {
-            let main_comp = 0usize;
+            let main_comp = match t.name() {
+                "key" => outer_dep.saturating_sub(key_delay),
+                "inner" => ret_delay,
+                _ => 0,
+            };
             tracks_json.push(json!({
                 "name": t.name(),
                 "track": t.id(),
@@ -3299,6 +3324,163 @@ mod tests {
                     controls[i],
                     params[i]
                 );
+            }
+        }
+
+        // Full point queue (128 pressure points) + explicit Panic / AllNotesOff / CC64-up
+        // independently (with NO overflowing NoteOffId): require safe release + overflow evidence.
+        for kind in ["panic", "all_notes_off", "cc64_up"] {
+            let mut plan = compile_forge_plan(&factory, false).unwrap();
+            let sil = [0.0f32; 64];
+            let mut l = [0.0f32; 64];
+            let mut r = [0.0f32; 64];
+
+            // Hold voice 101, depress sustain pedal, and release voice 101 so it is
+            // pedalled; also hold voice 102 directly.
+            let setup = [
+                TimedEvent {
+                    offset: 0,
+                    node: 1,
+                    kind: EventKind::NoteOnId {
+                        channel: 0,
+                        note: 48,
+                        note_id: 101,
+                        velocity: 0.75,
+                    },
+                },
+                TimedEvent {
+                    offset: 0,
+                    node: 1,
+                    kind: EventKind::ControlChange {
+                        channel: 0,
+                        controller: 64,
+                        value: 127,
+                    },
+                },
+                TimedEvent {
+                    offset: 1,
+                    node: 1,
+                    kind: EventKind::NoteOffId {
+                        channel: 0,
+                        note: 48,
+                        note_id: 101,
+                    },
+                },
+                TimedEvent {
+                    offset: 1,
+                    node: 1,
+                    kind: EventKind::NoteOnId {
+                        channel: 0,
+                        note: 55,
+                        note_id: 102,
+                        velocity: 0.75,
+                    },
+                },
+            ];
+            plan.process_with_events([&sil, &sil], [&mut l, &mut r], &setup)
+                .unwrap();
+
+            // Fill all 128 point slots with ChannelPressure, then send the release control.
+            let mut events = Vec::with_capacity(PENDING_EVENT_CAP + 1);
+            for _ in 0..PENDING_EVENT_CAP {
+                events.push(TimedEvent {
+                    offset: 0,
+                    node: 1,
+                    kind: EventKind::ChannelPressure {
+                        channel: 0,
+                        pressure: 80,
+                    },
+                });
+            }
+            events.push(TimedEvent {
+                offset: 0,
+                node: 1,
+                kind: match kind {
+                    "panic" => EventKind::Panic,
+                    "all_notes_off" => EventKind::AllNotesOff,
+                    "cc64_up" => EventKind::ControlChange {
+                        channel: 0,
+                        controller: 64,
+                        value: 0,
+                    },
+                    _ => unreachable!(),
+                },
+            });
+            plan.apply_node_command(1, CMD_CLEAR_GATES, &[]);
+            plan.process_with_events([&sil, &sil], [&mut l, &mut r], &events)
+                .unwrap();
+
+            let mut meta = [0.0f32; 16];
+            let mut data = [0.0f32; 1024];
+            plan.export_node_resource(1, RES_FORGE_TELEMETRY, 0, 0, &mut meta, &mut data)
+                .unwrap();
+            let dropped = meta[1] as u64;
+            let sustain = meta[3] >= 0.5;
+            assert!(
+                dropped >= 1,
+                "expected overflow evidence for {kind}, got {dropped}"
+            );
+            let mut active_ids = Vec::new();
+            for &raw in data.iter().take(32) {
+                let id = raw.to_bits() as i32;
+                if id != -1 {
+                    active_ids.push(id);
+                }
+            }
+            match kind {
+                "panic" => {
+                    assert!(
+                        active_ids.is_empty(),
+                        "{kind} left stuck lanes: {active_ids:?}"
+                    );
+                }
+                "all_notes_off" => {
+                    // Under sustain pedal, MIDI AllNotesOff releases directly held voice 102
+                    // into sustain (`sustained == true` for both lanes), so lifting CC64=0 on
+                    // the next block must release both voices cleanly.
+                    for i in 0..32 {
+                        let id = data[i].to_bits() as i32;
+                        if id != -1 {
+                            assert!(
+                                data[64 + i] >= 0.5,
+                                "all_notes_off left non-sustained lane {i} (id={id}) stuck"
+                            );
+                        }
+                    }
+                    let lift = [TimedEvent {
+                        offset: 0,
+                        node: 1,
+                        kind: EventKind::ControlChange {
+                            channel: 0,
+                            controller: 64,
+                            value: 0,
+                        },
+                    }];
+                    plan.process_with_events([&sil, &sil], [&mut l, &mut r], &lift)
+                        .unwrap();
+                    plan.export_node_resource(1, RES_FORGE_TELEMETRY, 0, 0, &mut meta, &mut data)
+                        .unwrap();
+                    for &raw in data.iter().take(32) {
+                        assert_eq!(
+                            raw.to_bits() as i32,
+                            -1,
+                            "all_notes_off + pedal-up left stuck lane"
+                        );
+                    }
+                }
+                "cc64_up" => {
+                    assert!(!sustain, "cc64_up failed to clear sustain pedal");
+                    assert!(
+                        !active_ids.contains(&101),
+                        "cc64_up left pedalled voice 101 stuck: {active_ids:?}"
+                    );
+                    assert_eq!(
+                        active_ids,
+                        vec![102],
+                        "cc64_up should keep directly held voice 102"
+                    );
+                }
+                _ => unreachable!(),
             }
         }
     }

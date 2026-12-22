@@ -19,7 +19,7 @@ rizz-persist = { path = "../../crates/rizz-persist" }
 blake3 = "1"
 serde_json = "1"
 
-manifold-node = { git = "https://github.com/ShamanicArts/manifold.git", rev = "7ced6ea1cbb7203208b52cf9a35cdec3e801a468" }
-manifold-core = { git = "https://github.com/ShamanicArts/manifold.git", rev = "7ced6ea1cbb7203208b52cf9a35cdec3e801a468" }
-manifold-native = { git = "https://github.com/ShamanicArts/manifold.git", rev = "7ced6ea1cbb7203208b52cf9a35cdec3e801a468" }
-manifold-pack-fx = { git = "https://github.com/ShamanicArts/manifold.git", rev = "7ced6ea1cbb7203208b52cf9a35cdec3e801a468", default-features = false }
+manifold-node = { git = "https://github.com/ShamanicArts/manifold.git", rev = "119d16625d8c21408d167c763361ae72e1418253" }
+manifold-core = { git = "https://github.com/ShamanicArts/manifold.git", rev = "119d16625d8c21408d167c763361ae72e1418253" }
+manifold-native = { git = "https://github.com/ShamanicArts/manifold.git", rev = "119d16625d8c21408d167c763361ae72e1418253" }
+manifold-pack-fx = { git = "https://github.com/ShamanicArts/manifold.git", rev = "119d16625d8c21408d167c763361ae72e1418253", default-features = false }

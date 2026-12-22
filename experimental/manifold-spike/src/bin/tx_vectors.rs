@@ -279,7 +279,9 @@ fn run_vector(vector: &Value, default_epoch: u64, mailbox_capacity: usize) -> Va
                         let _ = ring.pop_receipt();
                         set_outcome(&mut submissions, seq, "capacity");
                     }
-                    Err(SubmitError::EmptyBatch) => {
+                    Err(SubmitError::EmptyBatch)
+                    | Err(SubmitError::InvalidSequence)
+                    | Err(SubmitError::SequenceExhausted) => {
                         set_outcome(&mut submissions, seq, "invalid");
                     }
                 }
