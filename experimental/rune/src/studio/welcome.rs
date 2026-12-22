@@ -38,6 +38,13 @@ enum ScanFailure {
     Interrupted,
 }
 
+enum Lookup {
+    Checking,
+    Empty,
+    Offered,
+    Interrupted,
+}
+
 impl ScanFailure {
     // Keep the next step ahead of any unbounded, localized OS diagnostic.
     fn message(&self) -> &'static str {
@@ -60,10 +67,12 @@ pub struct State {
     /// Verified per-project recovery offers, newest first — validated on the
     /// scan worker for identity, generation, contents and staleness.
     pub recovery: Vec<RecentOffer>,
-    /// Session-scoped dismissal: hides the offers until the next launch, never
-    /// touches the checkpoints or projects on disk.
+    /// Hide automatic offers until next launch. A deliberate lookup can
+    /// still offer the chosen project's checkpoint again.
     pub recovery_dismissed: bool,
     scan: Option<ScanWorker>,
+    // An explicit lookup reuses the worker slot, never the recent-project list.
+    lookup: Option<Lookup>,
     // A session notice can change again before Welcome even paints this frame.
     // Retain the one-shot outcome until Welcome closes.
     scan_error: Option<ScanFailure>,
@@ -119,6 +128,27 @@ impl State {
         }
     }
 
+    pub(crate) fn can_find(&self) -> bool {
+        self.scan_started && self.scan.is_none() && self.offers().is_empty()
+    }
+
+    pub(crate) fn find_original(&mut self, path: PathBuf) -> Result<(), &'static str> {
+        if !self.can_find() {
+            return Err("Finish the current recovery check first.");
+        }
+        // The history filter intentionally excludes temp directories. A user
+        // may still choose a project there. The worker checks the original,
+        // exact owner, project ID, generation and contents before offering it.
+        if !path.is_absolute() || !crate::recents::is_project_file(&path) {
+            return Err("Choose the original .rizz or .rizz.json project.");
+        }
+        let worker = spawn_scan(vec![path])
+            .map_err(|_| "Recovery check could not start. Open the original to check snapshots.")?;
+        self.scan = Some(worker);
+        self.lookup = Some(Lookup::Checking);
+        Ok(())
+    }
+
     /// Join the scan worker when it finishes. True means the outcome changed and
     /// the memoized welcome subtree must repaint. A panicking worker is not
     /// fatal: recovery is a safety net, never a startup blocker.
@@ -129,7 +159,18 @@ impl State {
         }
         if let Some(worker) = self.scan.take() {
             match worker.join() {
-                Ok(offers) => self.recovery = offers,
+                Ok(offers) => {
+                    if matches!(self.lookup, Some(Lookup::Checking)) {
+                        self.lookup = Some(if offers.is_empty() {
+                            Lookup::Empty
+                        } else {
+                            Lookup::Offered
+                        });
+                        self.recovery_dismissed = false;
+                    }
+                    self.recovery = offers;
+                }
+                Err(_) if self.lookup.is_some() => self.lookup = Some(Lookup::Interrupted),
                 Err(_) => self.scan_error = Some(ScanFailure::Interrupted),
             }
         }
@@ -556,6 +597,19 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         Some(message) => Cow::Owned(format!("{message} · {}", s.notice)),
         None => Cow::Borrowed(s.notice.as_str()),
     };
+    let lookup_notice = match s.welcome.as_ref().and_then(|w| w.lookup.as_ref()) {
+        Some(Lookup::Checking) => Some("Checking the selected project for a recovery checkpoint…"),
+        Some(Lookup::Empty) => {
+            Some("No newer verified checkpoint found. Check the path and access.")
+        }
+        Some(Lookup::Interrupted) => Some("Recovery check stopped. Try Find recovery again."),
+        _ => None,
+    };
+    let notice = match lookup_notice {
+        Some(message) if notice.is_empty() => Cow::Borrowed(message),
+        Some(message) => Cow::Owned(format!("{message} · {notice}")),
+        None => notice,
+    };
     let notice_active = !notice.is_empty();
 
     let mut root = el()
@@ -577,6 +631,22 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         p.label(BUILD_LABEL, 12., 500., p.dim)
             .key("welcome-build")
             .absolute(w - margin - 120. * u, 40. * u),
+    );
+
+    // Keep discovery above the scrolling columns even with no recent history.
+    root = root.child(
+        p.control("welcome-find-recovery", "Find recovery…", 136., false, |_| {})
+            .help("Choose the original project to check for an autosaved checkpoint, even if it isn't in Recent Projects.")
+            .disabled(!s.welcome.as_ref().is_some_and(State::can_find))
+            .on_press(crate::session::find_recovery)
+            .on_key(|s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx| {
+                if !recovery_activation_key(event, tx) {
+                    return false;
+                }
+                crate::session::find_recovery(s, tx);
+                true
+            })
+            .absolute(w - margin - 316. * u, 66. * u),
     );
 
     // Enter studio / explore-demo dismissal, top right.
@@ -890,6 +960,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         fn dismiss_recovery(s: &mut Studio, tx: &mut Tx) {
             if let Some(welcome) = &mut s.welcome {
                 welcome.recovery_dismissed = true;
+                if matches!(welcome.lookup, Some(Lookup::Offered)) {
+                    tx.focus("welcome-find-recovery", true);
+                    return;
+                }
             }
             s.recovery.dismiss();
             tx.focus("welcome-enter", true);
@@ -899,12 +973,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
             .key("welcome-recovery")
             .role("dialog")
             .label(if single {
-                format!(
-                    "Unsaved work found in {} — recovery available",
-                    rows_data[0].name
-                )
+                format!("Recovery checkpoint available for {}", rows_data[0].name)
             } else {
-                format!("Unsaved work in {count} projects — recovery available")
+                format!("Recovery checkpoints available for {count} projects")
             })
             .modal_tx(false, dismiss_recovery)
             .size(modal_w, modal_h)
@@ -921,12 +992,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         dialog = dialog.child(
             p.label(
                 if single {
-                    format!(
-                        "Unsaved work found in {} — your changes are safe",
-                        rows_data[0].name
-                    )
+                    format!("Recovery checkpoint available for {}", rows_data[0].name)
                 } else {
-                    format!("Unsaved work in {count} projects — choose what to recover")
+                    format!("Checkpoints for {count} projects — choose what to recover")
                 },
                 14.5,
                 650.,
@@ -1005,7 +1073,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
             body = body.child(
                 el().key("welcome-recover-open")
                     .role("button")
-                    .label(format!("Recover unsaved work in {}", row.name))
+                    .label(format!("Recover checkpoint for {}", row.name))
                     .focusable(true)
                     .focus_ring(2., 1., p.accent)
                     .autofocus()
@@ -1039,7 +1107,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                 let mut recover = el()
                     .key(format!("welcome-recover-open-{i}"))
                     .role("button")
-                    .label(format!("Recover unsaved work in {}", row.name))
+                    .label(format!("Recover checkpoint for {}", row.name))
                     .focusable(true)
                     .focus_ring(2., 1., p.accent)
                     .size(96. * u, 24. * u)
@@ -1125,6 +1193,8 @@ pub fn poll(s: &mut Studio) -> bool {
             .map(|e| e.path.clone())
             .collect();
         welcome.start_scan(&paths);
+        // With no recents there is no worker completion to enable Find.
+        dirty |= paths.is_empty();
     }
     dirty |= welcome.collect_scan();
     if !had_error && let Some(error) = &welcome.scan_error {
@@ -1435,6 +1505,111 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    #[test]
+    fn recovery_finds_only_the_chosen_temporary_project() -> anyhow::Result<()> {
+        isolated_scan("recovery_finds_only_the_chosen_temporary_project", |root| {
+            use std::{
+                fs,
+                time::{Duration, Instant},
+            };
+
+            fn wait(rt: &mut Runtime<Studio>) -> anyhow::Result<()> {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                loop {
+                    rt.frame(0.16);
+                    let welcome = rt
+                        .state
+                        .welcome
+                        .as_ref()
+                        .expect("lookup must not open a project");
+                    if welcome.scan_started && welcome.idle() {
+                        return Ok(());
+                    }
+                    anyhow::ensure!(Instant::now() < deadline, "lookup did not finish");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+
+            let tmp = std::env::temp_dir();
+            let song = Controller::create(&tmp.join("My song.rizz"))?;
+            let original = fs::read(&song)?;
+            let checkpoint = genuine_checkpoint(&song, 177.)?;
+            let snapshot = fs::read(&checkpoint)?;
+            let other = Controller::create(&tmp.join("Neighbor.rizz"))?;
+            let _other_checkpoint = genuine_checkpoint(&other, 149.)?;
+            let clean = Controller::create(&tmp.join("Clean.rizz"))?;
+            let backdrop = Controller::create(&root.join("Backdrop.rizz"))?;
+            let mut studio = Studio::new(Score::load(&backdrop, true)?);
+            studio.layout.recents.record(&song);
+            assert!(studio.layout.recents.entries.is_empty());
+            studio.welcome = Some(super::State::default());
+            let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+            rt.poll = Some(crate::poll);
+            wait(&mut rt)?;
+            assert!(rt.find("welcome-recovery").is_none());
+
+            // Choosing a clean neighbor must not discover either checkpoint.
+            rt.click("welcome-find-recovery");
+            rt.click("recovery-browse");
+            rt.resolve_file_dialog(Some(clean)).unwrap();
+            wait(&mut rt)?;
+            assert!(rt.find("welcome-recovery").is_none());
+            assert!(presented_notice(&rt).contains("No newer verified checkpoint"));
+            assert_eq!(rt.state.song.ctl.source(), backdrop);
+
+            // A missing portal can report Cancel. The manual path still works.
+            rt.click("welcome-find-recovery");
+            rt.click("recovery-browse");
+            rt.resolve_file_dialog(None).unwrap();
+            rt.frame(0.016);
+            assert_eq!(rt.presented_focus_key(), Some("project-path"));
+            rt.paste(song.to_str().unwrap());
+            rt.frame(0.016);
+            rt.click("project-path-confirm");
+            wait(&mut rt)?;
+            let offers = rt.state.welcome.as_ref().unwrap().offers();
+            assert_eq!(offers.len(), 1);
+            assert_eq!(offers[0].source, song);
+            assert_eq!(offers[0].checkpoint, checkpoint);
+            assert_eq!(rt.presented_focus_key(), Some("welcome-recover-open"));
+            assert_eq!(rt.state.song.ctl.source(), backdrop);
+            assert!(rt.state.layout.recents.entries.is_empty());
+            rt.click("welcome-recovery-dismiss");
+            rt.frame(0.016);
+            assert_eq!(rt.presented_focus_key(), Some("welcome-find-recovery"));
+
+            // A new explicit request can re-offer a dismissed checkpoint. The
+            // existing dirty decision belongs to Recover, never to discovery.
+            rt.update(|s, _| s.run(|ctl| ctl.set_tempo(137.)));
+            rt.click("welcome-find-recovery");
+            rt.click("recovery-browse");
+            rt.resolve_file_dialog(Some(song.clone())).unwrap();
+            wait(&mut rt)?;
+            assert!(rt.state.prompt.is_none());
+            rt.click("welcome-recover-open");
+            rt.click("cancel-discard");
+            assert_eq!(rt.state.song.ctl.source(), backdrop);
+            assert_eq!(rt.state.song.doc().tempo().get(), 137.);
+            rt.click("welcome-recover-open");
+            rt.click("discard");
+            rt.frame(0.016);
+            assert!(rt.state.welcome.is_none());
+            assert_eq!(rt.state.song.ctl.source(), checkpoint);
+            assert_eq!(rt.state.song.doc().tempo().get(), 177.);
+            assert!(rt.state.target.is_none());
+            assert!(rt.state.layout.recents.entries.is_empty());
+            assert!(
+                crate::layout::Layout::load(&rt.state.paths.local)
+                    .recents
+                    .entries
+                    .is_empty()
+            );
+            assert_eq!(fs::read(&song)?, original);
+            assert_eq!(fs::read(&checkpoint)?, snapshot);
+            Ok(())
+        })
     }
 
     #[test]

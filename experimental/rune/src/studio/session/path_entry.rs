@@ -59,6 +59,7 @@ impl Ticket {
         if self.revision != s.song.ctl.document_revision() || self.source != s.song.ctl.source() {
             s.notice = match action {
                 Action::Open(_) => "Project changed while choosing a file · retry Open",
+                Action::Recovery => "Project changed · retry Find recovery",
                 Action::Save => "Project changed while choosing a destination · retry Save",
                 Action::Collect => "Project changed while choosing a folder · retry Collect",
             }
@@ -71,6 +72,7 @@ impl Ticket {
 
 pub(super) enum Action {
     Open(Option<PathBuf>),
+    Recovery,
     Save,
     Collect,
 }
@@ -96,6 +98,7 @@ pub(super) fn fallback(s: &mut Studio, tx: &mut Tx, ticket: Ticket, action: Acti
     }
     let suggested = match &action {
         Action::Open(missing) => missing.clone(),
+        Action::Recovery => None,
         Action::Collect => ticket.source.parent().map(Path::to_owned),
         Action::Save => ticket.source.parent().map(|dir| {
             // Don't propagate a reserved recovery/backup name to the new
@@ -144,6 +147,48 @@ fn begin_manual(s: &mut Studio, tx: &mut Tx, action: Action, continuing: bool) {
     fallback(s, tx, ticket, action, String::new());
 }
 
+pub(crate) fn find_recovery(s: &mut Studio, tx: &mut Tx) {
+    if s.welcome.as_ref().is_some_and(|w| w.can_find()) {
+        begin_manual(s, tx, Action::Recovery, false);
+    }
+}
+
+// The path field stays available even if a missing portal reports Cancel.
+// A late reply must own both the chooser slot and this particular draft.
+fn browse_original(s: &mut Studio, tx: &mut Tx, id: ProjectId) {
+    if !s
+        .project_path
+        .draft
+        .as_ref()
+        .is_some_and(|d| d.ticket.id == id && matches!(d.action, Action::Recovery))
+    {
+        return;
+    }
+    let ticket = Ticket::begin(s);
+    let options = FileDialogOptions {
+        title: "Find recovery — choose the original project".into(),
+        ..Default::default()
+    }
+    .filter("RizzDAW project", &["rizz", "json"]);
+    tx.open_file(options, move |s: &mut Studio, answer, tx| {
+        if !ticket.accept(s) {
+            return;
+        }
+        let Some(draft) = s.project_path.draft.as_mut().filter(|d| d.ticket.id == id) else {
+            return;
+        };
+        match answer {
+            Ok(Some(path)) => submit_path(s, tx, id, Some(path)),
+            Ok(None) => tx.focus(FIELD, false),
+            Err(error) => {
+                draft.message =
+                    format!("Chooser unavailable. Enter the original project path. {error}");
+                tx.focus(FIELD, false);
+            }
+        }
+    });
+}
+
 impl Studio {
     /// Share the Open/Save chooser slot: any newer project request retires
     /// a delayed folder reply, even if the same document is still mounted.
@@ -175,13 +220,12 @@ impl Studio {
 }
 
 fn cancel(s: &mut Studio, tx: &mut Tx, id: ProjectId) {
-    if s.project_path
-        .draft
-        .take_if(|d| d.ticket.id == id)
-        .is_some()
-    {
+    if let Some(draft) = s.project_path.draft.take_if(|d| d.ticket.id == id) {
+        s.project_path.invalidate();
         if s.prompt.is_some() {
             tx.focus("save-and-continue", true);
+        } else if matches!(draft.action, Action::Recovery) {
+            tx.focus("welcome-find-recovery", true);
         } else if s.welcome.is_some() {
             tx.focus("welcome-open", true);
         }
@@ -201,6 +245,8 @@ fn checked_path(text: &str, action: &Action) -> Result<PathBuf, &'static str> {
             }
             return Ok(path);
         }
+        // Recovery's worker checks the original and matching checkpoints.
+        Action::Recovery => return Ok(path),
         Action::Open(_) => {
             if !path.is_file() {
                 return Err("File not found or inaccessible. Check the full path.");
@@ -223,9 +269,14 @@ fn checked_path(text: &str, action: &Action) -> Result<PathBuf, &'static str> {
 }
 
 fn submit(s: &mut Studio, tx: &mut Tx, id: ProjectId) {
+    submit_path(s, tx, id, None);
+}
+
+fn submit_path(s: &mut Studio, tx: &mut Tx, id: ProjectId, chosen: Option<PathBuf>) {
     let Some(mut draft) = s.project_path.draft.take_if(|d| d.ticket.id == id) else {
         return;
     };
+    s.project_path.invalidate();
     tx.instant();
     let ticket = &draft.ticket;
     if ticket.session != s.session_id || ticket.pending != s.prompt {
@@ -234,10 +285,32 @@ fn submit(s: &mut Studio, tx: &mut Tx, id: ProjectId) {
     if !ticket.current_for(s, &draft.action) {
         return;
     }
-    match checked_path(&draft.edit.text, &draft.action) {
+    let path = match (&draft.action, chosen) {
+        (Action::Recovery, Some(path)) => Ok(path),
+        _ => checked_path(&draft.edit.text, &draft.action),
+    };
+    match path {
         Err(reason) => draft.message = reason.into(),
         Ok(path) => {
             match &draft.action {
+                Action::Recovery => {
+                    let Some(welcome) = s.welcome.as_mut() else {
+                        return;
+                    };
+                    match welcome.find_original(path) {
+                        Ok(()) => {
+                            tx.invalidate_memos_by_prefix("welcome-screen");
+                            tx.focus("welcome-find-recovery", true);
+                            return;
+                        }
+                        Err(reason) => {
+                            draft.message = reason.into();
+                            s.project_path.draft = Some(draft);
+                            tx.focus(FIELD, false);
+                            return;
+                        }
+                    }
+                }
                 Action::Collect => {
                     if crate::collect::collect_into(s, &path) {
                         return;
@@ -298,6 +371,11 @@ pub(crate) fn project_overlay(s: &Studio, p: &Palette, w: f32, h: f32, tree: El)
     let id = draft.ticket.id;
     let u = p.scale;
     let (title, hint, action) = match &draft.action {
+        Action::Recovery => (
+            "Find recovery",
+            "Browse for the original .rizz or .rizz.json project or enter its full path. You can review the checkpoint before opening it.",
+            "Find recovery",
+        ),
         Action::Collect => (
             "Collect project and media",
             "Full path to an existing parent folder. A new subfolder will hold the copy, including unsaved edits.",
@@ -382,6 +460,16 @@ pub(crate) fn project_overlay(s: &Studio, p: &Palette, w: f32, h: f32, tree: El)
                 .on_press(move |s: &mut Studio, tx: &mut Tx| cancel(s, tx, id))
                 .absolute(width - 116. * u, 186. * u),
         );
+    let dialog = if matches!(draft.action, Action::Recovery) {
+        dialog.child(
+            p.control("recovery-browse", "Browse…", 96., false, |_| {})
+                .press_on_return()
+                .on_press(move |s: &mut Studio, tx: &mut Tx| browse_original(s, tx, id))
+                .absolute(width - 116. * u, 12. * u),
+        )
+    } else {
+        dialog
+    };
     tree.on_drop_files(|_: &mut Studio, _, _| {})
         .on_key_preview(move |s: &mut Studio, event: &KeyEvent, tx| {
             if event.key != Key::Escape {

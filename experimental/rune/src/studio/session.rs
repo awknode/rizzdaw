@@ -8,7 +8,7 @@ mod path_entry;
 #[cfg(test)]
 #[path = "session/recovery_flow.rs"]
 mod recovery_flow;
-pub(crate) use path_entry::{PathState, path_button, project_overlay};
+pub(crate) use path_entry::{PathState, find_recovery, path_button, project_overlay};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
