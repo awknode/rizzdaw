@@ -67,9 +67,17 @@ impl DestructiveAction {
 /// preset id AND the model revision at arm time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingConfirm {
+    /// Switcher identity the arm belongs to — cross-instance confusion
+    /// is impossible by construction.
+    pub switcher: String,
     pub action: DestructiveAction,
     pub preset: String,
     pub revision: u64,
+    /// Unique arm token: monotonic per switcher. Confirm handlers capture
+    /// the rendered token; a re-arm produces a new token, so a delayed
+    /// click on a stale dialog cannot confirm a newer arm — exact match
+    /// required before consume.
+    pub token: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -93,7 +101,9 @@ pub enum PresetAction {
     Rename { switcher: String, preset: String, new_name: String, revision: u64 },
     RequestDelete { switcher: String, preset: String, revision: u64 },
     RequestReset { switcher: String, preset: String, revision: u64 },
-    ConfirmDestructive { switcher: String, revision: u64 },
+    /// Carries the arm token + target the handler was rendered with:
+    /// exact match required before consume.
+    ConfirmDestructive { switcher: String, revision: u64, token: u64, preset: String },
     AbortDestructive { switcher: String },
 }
 
@@ -105,6 +115,9 @@ pub enum PresetIntent {
     Delete { switcher: String, preset: String, gesture_id: u64 },
     Reset { switcher: String, preset: String, gesture_id: u64 },
 }
+
+/// Bounded names: no preset name exceeds this length through any path.
+pub const MAX_NAME_CHARS: usize = 64;
 
 pub trait PresetSwitcherHost {
     fn preset_switcher_ui(&self) -> &PresetSwitcherUi;
@@ -187,8 +200,8 @@ pub fn reduce<S: PresetSwitcherHost>(s: &mut S, action: PresetAction) -> Vec<Pre
                 return vec![];
             }
             let name = s.preset_switcher_ui().save_edit.text.trim().to_owned();
-            if name.is_empty() {
-                return vec![]; // empty names refuse
+            if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+                return vec![]; // empty or unbounded names refuse
             }
             let id = bump(s);
             vec![PresetIntent::SaveAs { switcher, name, gesture_id: id }]
@@ -200,7 +213,9 @@ pub fn reduce<S: PresetSwitcherHost>(s: &mut S, action: PresetAction) -> Vec<Pre
             }
             let entry = model.presets.iter().find(|p| p.preset_id == preset);
             let Some(entry) = entry else { return vec![] };
-            if entry.kind == PresetKind::Factory || new_name.trim().is_empty() {
+            if entry.kind == PresetKind::Factory || new_name.trim().is_empty()
+                || new_name.chars().count() > MAX_NAME_CHARS
+            {
                 return vec![];
             }
             let id = bump(s);
@@ -212,10 +227,16 @@ pub fn reduce<S: PresetSwitcherHost>(s: &mut S, action: PresetAction) -> Vec<Pre
         PresetAction::RequestReset { switcher, preset, revision } => {
             request_destructive(s, switcher, preset, revision, DestructiveAction::Reset)
         }
-        PresetAction::ConfirmDestructive { switcher, revision } => {
+        PresetAction::ConfirmDestructive { switcher, revision, token, preset } => {
             let Some(model) = s.preset_switcher_model(&switcher) else { return vec![] };
             let pending = s.preset_switcher_ui().pending_confirm.clone();
             let Some(p) = pending else { return vec![] };
+            // Exact binding: switcher, token, target AND revision must all
+            // match the arm — a delayed handler captured at render time
+            // can never consume a different (re-armed) confirmation.
+            if p.switcher != switcher || p.token != token || p.preset != preset {
+                return vec![];
+            }
             // Revision binding: the model must not have changed since the
             // arm — including replacement with a reused id. A stale arm is
             // dropped, never confirmed.
@@ -264,7 +285,9 @@ fn request_destructive<S: PresetSwitcherHost>(
         return vec![]; // factory immutable
     }
     let ui = s.preset_switcher_ui_mut();
-    ui.pending_confirm = Some(PendingConfirm { action, preset, revision });
+    ui.gesture_seq += 1;
+    let token = ui.gesture_seq;
+    ui.pending_confirm = Some(PendingConfirm { switcher, action, preset, revision, token });
     vec![]
 }
 
@@ -445,8 +468,53 @@ pub fn view<S: PresetSwitcherHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
                         true
                     }),
             );
-        // Per-row delete button: custom only, honest absence for factory.
+        // Per-row rename + delete: custom only, honest absence for factory.
         if is_custom {
+            let pkey_ren = model.key.clone();
+            let pkey_ren2 = model.key.clone();
+            let preset_ren = entry.preset_id.clone();
+            let preset_ren2 = entry.preset_id.clone();
+            rowel = rowel.child(
+                row()
+                    .key(format!("{key}-ren-{}", entry.preset_id))
+                    .focusable(true)
+                    .role("button")
+                    .label(format!("rename {}", entry.name))
+                    .child(text("rename").font(CAPTION).color(t.text).key(format!("{key}-ren-label-{i}")))
+                    .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                        let live = match s.preset_switcher_model(&pkey_ren) {
+                            Some(m) => m.revision,
+                            None => return,
+                        };
+                        let new_name = s.preset_switcher_ui().save_edit.text.trim().to_owned();
+                        dispatch_preset(s, PresetAction::Rename {
+                            switcher: pkey_ren.clone(),
+                            preset: preset_ren.clone(),
+                            new_name,
+                            revision: live,
+                        });
+                    })
+                    .on_key_preview(move |s: &mut S, ev, _tx| {
+                        if ev.key != Key::Enter {
+                            return false;
+                        }
+                        let live = match s.preset_switcher_model(&pkey_ren2) {
+                            Some(m) => m.revision,
+                            None => return false,
+                        };
+                        let new_name = s.preset_switcher_ui().save_edit.text.trim().to_owned();
+                        dispatch_preset(s, PresetAction::Rename {
+                            switcher: pkey_ren2.clone(),
+                            preset: preset_ren2.clone(),
+                            new_name,
+                            revision: live,
+                        });
+                        true
+                    }),
+            );
+            // keyboard delete access: the button is focusable, Enter arms.
+            let pkey_delk = model.key.clone();
+            let preset_delk = entry.preset_id.clone();
             rowel = rowel.child(
                 row()
                     .key(format!("{key}-del-{}", preset_id3))
@@ -464,30 +532,50 @@ pub fn view<S: PresetSwitcherHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
                             preset: preset_id3.clone(),
                             revision: live,
                         });
+                    })
+                    .on_key_preview(move |s: &mut S, ev, _tx| {
+                        if ev.key != Key::Enter {
+                            return false;
+                        }
+                        let live = match s.preset_switcher_model(&pkey_delk) {
+                            Some(m) => m.revision,
+                            None => return false,
+                        };
+                        dispatch_preset(s, PresetAction::RequestDelete {
+                            switcher: pkey_delk.clone(),
+                            preset: preset_delk.clone(),
+                            revision: live,
+                        });
+                        true
                     }),
             );
         }
         panel = panel.child(rowel);
     }
 
-    // Confirmation dialog: Enter/Escape ACTUALLY wired, clickable buttons,
-    // focus return to the search field after close.
+    // Confirmation dialog: each button activates ITSELF — Enter on the
+    // focused cancel button cancels, never deletes. Handlers capture the
+    // rendered arm token + target; the reducer requires exact match.
     if let Some(p) = &pending {
         let action = p.action;
         let action_label = action.label();
+        let arm_token = p.token;
+        let arm_preset = p.preset.clone();
+        let arm_preset2 = p.preset.clone();
         let pkey_c = model.key.clone();
         let pkey_c2 = model.key.clone();
         let pkey_c3 = model.key.clone();
+        let pkey_c4 = model.key.clone();
+        let pkey_c5 = model.key.clone();
         let search_key = format!("{key}-search");
         let search_key2 = format!("{key}-search");
         let search_key3 = format!("{key}-search");
         let search_key4 = format!("{key}-search");
+        let search_key5 = format!("{key}-search");
         let dialog = col()
             .key(format!("{key}-confirm"))
             .role("alertdialog")
             .label(format!("confirm {action_label}"))
-            .focusable(true)
-            .autofocus()
             .gap(S1)
             .child(
                 text(format!("Really {action_label} {}?", p.preset))
@@ -510,9 +598,27 @@ pub fn view<S: PresetSwitcherHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
                         dispatch_preset(s, PresetAction::ConfirmDestructive {
                             switcher: pkey_c.clone(),
                             revision: live,
+                            token: arm_token,
+                            preset: arm_preset.clone(),
                         });
-                        // Focus return after close.
                         tx.focus(&search_key, true);
+                    })
+                    .on_key_preview(move |s: &mut S, ev, tx| {
+                        if ev.key != Key::Enter {
+                            return false;
+                        }
+                        let live = match s.preset_switcher_model(&pkey_c4) {
+                            Some(m) => m.revision,
+                            None => return false,
+                        };
+                        dispatch_preset(s, PresetAction::ConfirmDestructive {
+                            switcher: pkey_c4.clone(),
+                            revision: live,
+                            token: arm_token,
+                            preset: arm_preset2.clone(),
+                        });
+                        tx.focus(&search_key3, true);
+                        true
                     }),
             )
             .child(
@@ -527,33 +633,31 @@ pub fn view<S: PresetSwitcherHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, 
                             switcher: pkey_c2.clone(),
                         });
                         tx.focus(&search_key2, true);
-                    }),
-            )
-            .on_key_preview(move |s: &mut S, ev, tx| {
-                match ev.key {
-                    Key::Enter => {
-                        let live = match s.preset_switcher_model(&pkey_c3) {
-                            Some(m) => m.revision,
-                            None => return false,
-                        };
-                        dispatch_preset(s, PresetAction::ConfirmDestructive {
-                            switcher: pkey_c3.clone(),
-                            revision: live,
-                        });
-                        tx.focus(&search_key3, true);
-                        true
-                    }
-                    Key::Escape => {
+                    })
+                    .on_key_preview(move |s: &mut S, ev, tx| {
+                        // Enter on the focused CANCEL button cancels — never deletes.
+                        if ev.key != Key::Enter {
+                            return false;
+                        }
                         dispatch_preset(s, PresetAction::AbortDestructive {
-                            switcher: pkey_c3.clone(),
+                            switcher: pkey_c5.clone(),
                         });
                         tx.focus(&search_key4, true);
                         true
-                    }
-                    _ => false,
+                    }),
+            )
+            .on_key_preview(move |s: &mut S, ev, tx| {
+                // Dialog-level keys: Escape aborts. NO dialog-level Enter —
+                // activation belongs to whichever button is focused.
+                if ev.key != Key::Escape {
+                    return false;
                 }
+                dispatch_preset(s, PresetAction::AbortDestructive {
+                    switcher: pkey_c3.clone(),
+                });
+                tx.focus(&search_key5, true);
+                true
             });
-        let _ = dialog;
         panel = panel.child(dialog);
     }
     let _ = revision;
