@@ -17,9 +17,13 @@ use rune::{
 
 use super::{Studio, art::Style, board};
 
+#[path = "fx/forge_button.rs"]
+mod forge_button;
+
 #[derive(Default)]
 pub struct State {
     master: bool,
+    forge_source: forge_button::SourceCache,
     pub(super) device: Option<DeviceId>,
     band: usize,
     drag_start: Option<Arc<Document>>,
@@ -460,10 +464,7 @@ struct Rack<'a> {
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
     // A bound editor uses the whole Devices surface, even if its track was
     // removed, so the draft can always be inspected and cancelled.
-    #[cfg(feature = "workspace-experimental")]
-    let separate_forge = crate::workspace::mounted(s, crate::workspace::Panel::Forge);
-    #[cfg(not(feature = "workspace-experimental"))]
-    let separate_forge = false;
+    let separate_forge = forge_button::in_compose(s);
     if !separate_forge && super::forge::editing(s) {
         return super::forge::view(s, w, h);
     }
@@ -487,10 +488,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .iter()
         .position(|d| Some(d.id()) == s.fx.device)
         .unwrap_or(0);
-    let forge = !separate_forge
-        && !s.fx.master
-        && s.forge.open
-        && track.is_some_and(|track| rizzdaw_rune::controller::forge::has_forge(track));
+    let master = target == DeviceTarget::Master;
+    let forge = forge_button::status(s, track.filter(|_| !master), separate_forge);
     let rack = Rack {
         t,
         target,
@@ -498,12 +497,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         index,
         locked,
         compact: h < 480.0,
-        forge,
+        forge: s.forge.open && forge.available(),
     };
-    let master = target == DeviceTarget::Master;
-    let forge_available = !separate_forge
-        && !master
-        && track.is_some_and(|track| rizzdaw_rune::controller::forge::has_forge(track));
     let instrument = track
         .filter(|_| !master)
         .and_then(|tr| rizzdaw_rune::controller::forge::instrument_name(tr));
@@ -535,20 +530,20 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let control_h = if tight { 24.0 } else { 30.0 };
     let content_y = if tight { 40.0 } else { 54.0 };
     let bottom_pad = if tight { 6.0 } else { 12.0 };
-    // Chrome row width budget. The buttons end at x = 442, where the title
-    // starts; the hint right-anchors inside a 520 pt reserve. The hint only
+    // Leave room for the disabled Forge reason even without hover. The
+    // hint right-anchors inside a 520 pt reserve. The hint only
     // mounts when the title keeps at least a readable minimum beside it —
     // below that the overlap the old `.max(382.)` clamp produced is avoided
     // by dropping the hint, which is advisory text repeated in the board's
     // own empty state.
-    const TITLE_X: f32 = 442.;
+    let title_x = 370. + forge.width() + 10.;
     const HINT_W: f32 = 520.;
     let hint_x = w - HINT_W;
-    let show_hint = !tight && (locked || instrument.is_none()) && hint_x - TITLE_X - 12.0 >= 120.0;
+    let show_hint = !tight && (locked || instrument.is_none()) && hint_x - title_x - 12.0 >= 120.0;
     let title_w = (if show_hint {
-        hint_x - TITLE_X - 12.0
+        hint_x - title_x - 12.0
     } else {
-        w - 14.0 - TITLE_X
+        w - 14.0 - title_x
     })
     .max(40.0);
     let mut panel = el()
@@ -569,30 +564,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             .h(control_h)
             .absolute(100., chrome_y),
         )
-        .child(
-            button(
-                t,
-                "fx-forge",
-                if forge_available { "Forge" } else { "No Forge" },
-                62.,
-                s.forge.open && forge_available,
-                forge_available,
-                |s| {
-                    s.forge.open = !s.forge.open;
-                },
-            )
-            .help(if forge_available {
-                "Show or hide the track’s Forge controls"
-            } else if separate_forge {
-                "Forge is open in the workspace editor"
-            } else if master {
-                "Choose a Forge instrument track, not Master"
-            } else {
-                "This track has no Forge instrument. Create a Forge track to edit a patch."
-            })
-            .h(control_h)
-            .absolute(370., chrome_y),
-        )
+        .child(forge.view(s, t).h(control_h).absolute(370., chrome_y))
         .child(
             text(title.clone())
                 .key("fx-title")
@@ -606,7 +578,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 .max_w(title_w)
                 .truncate()
                 .help_when_truncated(title)
-                .absolute(442., chrome_y + 5.0),
+                .absolute(title_x, chrome_y + 5.0),
         );
     for (key, name, x, dest) in [
         ("fx-prev-track", "‹ Track", 196., s.track.checked_sub(1)),
@@ -4340,6 +4312,112 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn forge_fixture() -> anyhow::Result<(Fixture, Studio)> {
+        let dir =
+            Fixture(std::env::temp_dir().join(format!("fx-forge-{}", rizz_core::ProjectId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = crate::Controller::create(&dir.0.join("Song.rizz"))?;
+        let mut s = Studio::new(crate::Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        s.song.ctl.append_midi(track)?;
+        let clip = s.song.doc().tracks()[0].clips()[0].clone();
+        s.song.ctl.add_note(&clip, 0, 36, 96)?;
+        s.song.reindex();
+        s.select_track(0);
+        Ok((dir, s))
+    }
+
+    fn disabled_forge(rt: &mut Runtime<Studio>, label: &str, step: &str) {
+        rt.invalidate();
+        rt.frame(0.016);
+        let face = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("fx-forge"))
+            .unwrap();
+        assert!(face.disabled);
+        assert_eq!(face.label.as_deref(), Some(label));
+        assert!(face.help.as_deref().unwrap().contains(step));
+        let before = rt.state.song.doc().clone();
+        let open = rt.state.forge.open;
+        let (x, y) = rt.find("fx-forge").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert_eq!(rt.state.forge.open, open);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert!(!rt.state.song.ctl.forge_edit_active());
+    }
+
+    #[test]
+    fn forge_guidance_follows_real_synth_lock_undo_and_browser_assignment() -> anyhow::Result<()> {
+        let (_dir, s) = forge_fixture()?;
+        let mut rt = Runtime::new(s, large_test_view, (1100., 760.), Env::new(true, 1.));
+        let before = rt.state.song.doc().clone();
+        let track = &before.tracks()[0];
+        let clip = &track.clips()[0];
+        assert_eq!(crate::Controller::midi_grid(clip)?.notes[0].key, 36);
+        disabled_forge(&mut rt, "No Forge · Browser → Forge", "Apply to track");
+        rt.state.song.ctl.set_track_locked(track.id(), true)?;
+        disabled_forge(&mut rt, "No Forge · add via Tracks", "+ Forge instrument");
+        assert!(rt.state.song.ctl.undo()?);
+        disabled_forge(&mut rt, "No Forge · Browser → Forge", "Apply to track");
+        crate::browser_forge::apply(&mut rt.state, "Ballast", 0);
+        rt.invalidate();
+        rt.frame(0.016);
+        let assigned = rt.state.song.doc().clone();
+        assert!(Arc::ptr_eq(clip, &assigned.tracks()[0].clips()[0]));
+        assert_eq!(before.media(), assigned.media());
+        assert!(rt.find("forge-edit").is_some());
+        let late_press = forge_button::toggle_for(&rt.state);
+        rt.click("fx-forge");
+        rt.frame(0.016);
+        assert!(rt.find("forge-edit").is_none());
+        assert!(Arc::ptr_eq(&assigned, rt.state.song.doc()));
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        late_press(&mut rt.state);
+        assert!(
+            !rt.state.forge.open,
+            "old button survived a document change"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn forge_audio_and_master_never_suggest_midi_assignment() -> anyhow::Result<()> {
+        let mut rt = test_runtime()?;
+        disabled_forge(&mut rt, "No Forge · add via Tracks", "+ Forge instrument");
+        rt.click("fx-master");
+        disabled_forge(&mut rt, "Forge needs a track", "instead of Master");
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn forge_in_compose_does_not_claim_the_instrument_is_missing() -> anyhow::Result<()> {
+        let (_dir, mut s) = forge_fixture()?;
+        let id = s.song.doc().tracks()[0].id();
+        s.song.ctl.assign_live_preset(id, "Ballast")?;
+        s.page = crate::Page::Arrange;
+        s.layout.bottom_open = true;
+        s.layout.bottom_tab = crate::layout::BottomTab::Editor;
+        s.layout.float_editor = false;
+        crate::workspace::open(&mut s);
+        assert!(crate::workspace::mounted(
+            &s,
+            crate::workspace::Panel::Forge
+        ));
+        let mut rt = Runtime::new(s, compact_test_view, (1440., 240.), Env::new(true, 1.));
+        disabled_forge(&mut rt, "Forge in Compose", "separate Forge panel");
+        assert!(rt.find("forge-edit").is_none());
+        rt.state.layout.bottom_open = false;
+        rt.invalidate();
+        rt.frame(0.016);
+        assert!(rt.find("forge-edit").is_some());
+        Ok(())
     }
 
     fn copy_afterglow(dir: &std::path::Path) -> anyhow::Result<PathBuf> {

@@ -491,6 +491,17 @@ fn wrap_notice(notice: &str, budget: usize) -> (String, Option<String>) {
     (first, Some(crate::art::short(rest, budget)))
 }
 
+// Either experiment can be built independently. The unfeatured shipping
+// Studio keeps the package identity, including for journey captures.
+const BUILD_LABEL: &str = if cfg!(any(
+    feature = "workspace-experimental",
+    feature = "manifold-experimental"
+)) {
+    "0.9.3 dev · Rune"
+} else {
+    concat!(env!("CARGO_PKG_VERSION"), " · Rune")
+};
+
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El {
     let u = p.scale;
     let margin = 56. * u;
@@ -518,17 +529,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
             .absolute(margin + 4. * u, 78. * u),
     );
     root = root.child(
-        p.label(
-            if cfg!(feature = "workspace-experimental") {
-                "0.9.3 dev · Rune"
-            } else {
-                "0.9.2 · Rune"
-            },
-            12.,
-            500.,
-            p.dim,
-        )
-        .absolute(w - margin - 120. * u, 40. * u),
+        p.label(BUILD_LABEL, 12., 500., p.dim)
+            .key("welcome-build")
+            .absolute(w - margin - 120. * u, 40. * u),
     );
 
     // Enter studio / explore-demo dismissal, top right.
@@ -1120,6 +1123,32 @@ mod tests {
             .join(format!("welcome-test-{name}-{}", std::process::id()))
     }
 
+    fn assert_build_label(rt: &Runtime<Studio>) {
+        let elements = rt.elements();
+        let build = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("welcome-build"))
+            .expect("Welcome build identity");
+        let expected = if cfg!(feature = "workspace-experimental")
+            || cfg!(feature = "manifold-experimental")
+        {
+            "0.9.3 dev · Rune"
+        } else {
+            concat!(env!("CARGO_PKG_VERSION"), " · Rune")
+        };
+        assert_eq!(build.text.as_deref(), Some(expected));
+        assert_eq!(
+            elements
+                .iter()
+                .filter(|e| e
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.ends_with(" · Rune")))
+                .count(),
+            1
+        );
+    }
+
     #[test]
     fn welcome_renders_and_enter_dismisses() -> anyhow::Result<()> {
         let mut studio = demo_studio();
@@ -1127,6 +1156,7 @@ mod tests {
         let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
         rt.frame(0.);
         assert!(rt.find("welcome-screen").is_some(), "welcome must render");
+        assert_build_label(&rt);
         assert!(rt.find("welcome-enter").is_some());
         rt.click("welcome-enter");
         rt.frame(0.016);
@@ -1887,6 +1917,7 @@ mod tests {
         )?;
         let (_mw, modal_h) = recovery_layout(4, true, 682.6667, 426.6667, 1.0);
         rt.find("welcome-recovery").expect("modal present");
+        assert_build_label(&rt);
         assert!(
             !rt.state.notice.is_empty(),
             "the notice is active for the simultaneous worst case"

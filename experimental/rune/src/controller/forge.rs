@@ -544,6 +544,24 @@ fn render_forge(work: Work) -> Result<PreparedForge, String> {
 }
 
 impl DocumentController {
+    /// Read-only source check for directing the user to Browser's first
+    /// assignment. Not permission to edit: the chosen preset still goes
+    /// through `assign_live_preset` and full document/codec verification.
+    pub fn check_forge_assignment(&self, track: TrackId) -> Result<()> {
+        let owner = self.project().track(track).context("Select a MIDI track")?;
+        ensure!(
+            self.extensions.newer_schema.is_none(),
+            "Newer project is read-only"
+        );
+        ensure!(
+            !has_forge(owner) && !live::checked_marker(owner)?,
+            "Existing Forge data"
+        );
+        ensure!(!self.track_locked(track)?, "Unlock the track first");
+        rizz_engine::freeze::ensure_editable(owner).map_err(anyhow::Error::msg)?;
+        retained::check_assignment(owner)
+    }
+
     fn ensure_forge_editable(&mut self, track: TrackId) -> Result<()> {
         ensure!(
             self.forge_job.is_none(),
