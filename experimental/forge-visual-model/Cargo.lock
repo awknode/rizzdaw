@@ -496,12 +496,14 @@ dependencies = [
 name = "rizz-forge-visual-model"
 version = "0.0.0"
 dependencies = [
+ "hound",
  "manifold-node",
  "manifold-pack-fx",
  "manifold-pack-spectral",
  "rizz-core",
  "rizz-dsp",
  "rizz-engine",
+ "rizz-media",
  "rizz-persist",
  "rizz-vm",
  "serde_json",

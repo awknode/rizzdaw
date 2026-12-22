@@ -1732,3 +1732,53 @@ Horizon Pad` key57/velocity104 note whose note-off interrupts the held sound at
 This is offline numeric fallback evidence only: the mono fold is a downmix
 check, not a patch-mode rewrite, and the interrupted note-off is not a host
 panic/all-notes-off lifecycle claim.
+
+## FW93–102 real CLI song-sketch qualification
+
+`song-sketch/` contains only text recipes and text evidence; no WAVs, rendered
+audio, project binaries or other binaries are committed. The portable chain is
+`fw93-blank-sketch-recipe.json` → `fw95-variation-silence-recipe.json` →
+`fw97-automation-recipe.json`. Committed recipes intentionally omit the optional
+revision guard so they apply to a regenerated blank project with the same track
+names; the exact guarded run's revisions and output hashes are recorded in
+`song-sketch/fw93-102-evidence.json`.
+
+`cargo run --locked --release --example fw93_seed_blank_live_project -- <new-folder>`
+is the isolated native fallback seeder used because the existing CLI recipe
+schema can edit existing direct Forge MIDI but cannot create the initial
+`org.rizzdaw.live-midi:1` marker/instrument slots from a blank document. It uses
+`save_atomic`/`open_project`, enabled `NativeInstrumentSlot.patch_json` records,
+editable `org.rizzdaw.pattern` clips and generated local silent backing WAVs.
+Those backing WAVs stay local generated media and are not evidence artifacts.
+
+The real release CLI chain then remained inside the existing recipe schema:
+blank 8-bar project → three original editable Forge MIDI tracks (130 notes:
+Bass62/Chords36/Lead32) using the three expressive patch bodies with no unknown
+factory lookup; section variation + deliberate empty bar8 (106 notes:
+Bass52/Chords26/Lead28); and one supported automation curve,
+`forge:filter1.cutoff` in Hz at ticks0/15360/26880. Final CLI inspect reported
+8 bars, end30720, note_count106, no warnings and exact persisted automation.
+
+`cargo run --locked --release --example fw97_98_perform_exact_values` compares
+the exact Studio Perform consumer pin `042a23e8f5a65ef9366a52cfec3a309083b0011c`
+read-only and prints canonical physical→wire values for all three sounds and
+three voicings. The real CLI round-trips three provenance cases: embedded
+example labels are preserved as self-contained patch metadata when edits omit
+`preset`; unlabeled patches remain unlabeled; an exact known factory selection
+(`Wobble 1/8T`) is the only factory lookup case. Perform-style apply bodies do
+not retain unknown example labels as factory references.
+
+The final native export command rendered 9 bars at 48 kHz (864000 frames, 18s)
+through the existing CLI renderer. Numeric inspection reported peak
+0.07654594630002975, non-identical A/B section boundaries, deliberate bar8
+release-tail activity, post-roll activity until 17.1488125s at threshold1e-6,
+and exact zero through the final500ms. This is offline numeric evidence only,
+not an acoustic/listening claim.
+
+FW101–102 evidence records zero Studio source edits required for replay. The
+minimum project-side edits are the initial direct live-MIDI track marker/slot
+seed, self-contained patch bodies without unknown `preset` lookup, and exact
+canonical physical→wire variation values. Two reproducible minimal rejected
+recipes are included: unknown example preset lookup and unsupported
+`forge:matrix.1.depth` automation. Both `plan` and `apply` exited64 before
+writing output, and the good take SHA-256 remained unchanged.

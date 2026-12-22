@@ -6860,3 +6860,190 @@ fn interrupted_note_off_release_tail_becomes_silent() {
             .all(|x| *x == 0.0)
     );
 }
+
+#[test]
+fn fw93_real_cli_recipe_is_three_track_editable_original_and_bounded() {
+    let recipe: serde_json::Value =
+        serde_json::from_str(include_str!("../song-sketch/fw93-blank-sketch-recipe.json")).unwrap();
+    assert_eq!(recipe["version"], 1);
+    assert!(recipe.get("revision").is_none());
+    assert_eq!(recipe["actions"].as_array().unwrap().len(), 11);
+    let mut counts = std::collections::BTreeMap::new();
+    for action in recipe["actions"].as_array().unwrap() {
+        if action["op"] == "notes" {
+            let notes = action["notes"].as_array().unwrap();
+            assert!(!notes.is_empty());
+            assert!(notes.len() <= 4096);
+            for note in notes {
+                assert_eq!(note.as_object().unwrap().len(), 4);
+                let end = note["start"].as_u64().unwrap() + note["duration"].as_u64().unwrap();
+                assert!(end <= 30_720);
+                assert!(note["key"].as_u64().unwrap() <= 127);
+                assert!((1..=127).contains(&note["velocity"].as_u64().unwrap()));
+            }
+            counts.insert(action["track"].as_str().unwrap().to_owned(), notes.len());
+        }
+    }
+    assert_eq!(
+        counts,
+        std::collections::BTreeMap::from([
+            ("Bass".to_owned(), 62),
+            ("Chords".to_owned(), 36),
+            ("Lead".to_owned(), 32),
+        ])
+    );
+    assert_eq!(counts.values().sum::<usize>(), 130);
+    let patch_files = std::collections::BTreeMap::from([
+        (
+            "Bass",
+            include_str!("../expressive-patches/velvet-anchor-bass.patch.json"),
+        ),
+        (
+            "Chords",
+            include_str!("../expressive-patches/slow-horizon-pad.patch.json"),
+        ),
+        (
+            "Lead",
+            include_str!("../expressive-patches/glass-velocity-keys.patch.json"),
+        ),
+    ]);
+    for action in recipe["actions"].as_array().unwrap() {
+        if action["op"] == "forge" {
+            assert!(action.get("preset").is_none());
+            let track = action["track"].as_str().unwrap();
+            let patch: serde_json::Value = serde_json::from_str(patch_files[track]).unwrap();
+            assert_eq!(action["set"], patch["set"]);
+            assert_eq!(action["route"], patch["route"]);
+        }
+    }
+}
+
+#[test]
+fn fw95_recipe_varies_sections_and_leaves_bar_eight_empty() {
+    let recipe: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw95-variation-silence-recipe.json"
+    ))
+    .unwrap();
+    assert!(recipe.get("revision").is_none());
+    assert_eq!(recipe["actions"].as_array().unwrap().len(), 3);
+    let mut total = 0;
+    for action in recipe["actions"].as_array().unwrap() {
+        assert_eq!(action["op"], "notes");
+        let track = action["track"].as_str().unwrap();
+        let (count, last_end) = match track {
+            "Bass" => (52, 26_352),
+            "Chords" => (26, 26_784),
+            "Lead" => (28, 26_496),
+            other => panic!("unexpected track {other}"),
+        };
+        let notes = action["notes"].as_array().unwrap();
+        assert_eq!(notes.len(), count);
+        total += notes.len();
+        assert!(notes.iter().all(|n| n["start"].as_u64().unwrap() < 26_880));
+        assert_eq!(
+            notes
+                .iter()
+                .map(|n| n["start"].as_u64().unwrap() + n["duration"].as_u64().unwrap())
+                .max(),
+            Some(last_end)
+        );
+        let a: Vec<_> = notes
+            .iter()
+            .filter(|n| n["start"].as_u64().unwrap() < 15_360)
+            .collect();
+        let b: Vec<_> = notes
+            .iter()
+            .filter(|n| (15_360..26_880).contains(&n["start"].as_u64().unwrap()))
+            .collect();
+        assert!(!a.is_empty() && !b.is_empty() && a != b);
+    }
+    assert_eq!(total, 106);
+}
+
+#[test]
+fn fw97_102_automation_provenance_export_and_refusal_evidence_is_exact() {
+    let automation: serde_json::Value =
+        serde_json::from_str(include_str!("../song-sketch/fw97-automation-recipe.json")).unwrap();
+    assert_eq!(automation["actions"][0]["target"], "forge:filter1.cutoff");
+    assert_eq!(
+        automation["actions"][0]["points"],
+        serde_json::json!([
+            {"tick":0,"value":650.0},
+            {"tick":15360,"value":1400.0},
+            {"tick":26880,"value":900.0}
+        ])
+    );
+    let dark: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw97-embedded-dark-recipe.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        dark["actions"][0]["set"],
+        serde_json::json!({
+            "filter1.cutoff":0.28169934667141894,
+            "env1.release":0.428989807114955,
+            "matrix.3.depth":0.515
+        })
+    );
+    let bright: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw97-unlabeled-bright-recipe.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        bright["actions"][0]["set"],
+        serde_json::json!({
+            "filter1.cutoff":0.3713144507689456,
+            "env1.release":0.4834147256558686,
+            "glide.time":0.0125
+        })
+    );
+    let factory: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw97-factory-preset-recipe.json"
+    ))
+    .unwrap();
+    assert_eq!(factory["actions"][0]["preset"], "Wobble 1/8T");
+    let unknown: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw101-rejected-unknown-preset-recipe.json"
+    ))
+    .unwrap();
+    assert_eq!(unknown["actions"][0]["preset"], "Velvet Anchor Bass");
+    let unsupported: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw101-rejected-unsupported-automation-recipe.json"
+    ))
+    .unwrap();
+    assert_eq!(unsupported["actions"][0]["target"], "forge:matrix.1.depth");
+
+    let evidence: serde_json::Value =
+        serde_json::from_str(include_str!("../song-sketch/fw93-102-evidence.json")).unwrap();
+    assert_eq!(
+        evidence["studioPerformPin"],
+        "042a23e8f5a65ef9366a52cfec3a309083b0011c"
+    );
+    assert_eq!(evidence["noteBudget"]["v1Total"], 130);
+    assert_eq!(evidence["noteBudget"]["v3Total"], 106);
+    assert_eq!(evidence["tracksAtV3"]["Bass"]["bar8StartCount"], 0);
+    assert_eq!(evidence["tracksAtV3"]["Chords"]["bar8StartCount"], 0);
+    assert_eq!(evidence["tracksAtV3"]["Lead"]["bar8StartCount"], 0);
+    assert_eq!(evidence["export"]["durationSeconds"], 18.0);
+    assert_eq!(evidence["export"]["frames"], 864_000);
+    assert_eq!(evidence["export"]["peak"], 0.07654594630002975);
+    assert_eq!(
+        evidence["export"]["sectionBoundaries"]["bar1VsBar5"]["bitIdentical"],
+        false
+    );
+    assert_eq!(evidence["export"]["tail"]["last500msPeak"], 0.0);
+    assert_eq!(
+        evidence["export"]["tail"]["lastAboveThresholdSeconds"]["1e-6"],
+        17.1488125
+    );
+    assert_eq!(evidence["refusals"]["unknownPreset"]["planExit"], 64);
+    assert_eq!(
+        evidence["refusals"]["unsupportedAutomation"]["applyExit"],
+        64
+    );
+    assert_eq!(
+        evidence["refusals"]["goodTakeSha256Before"],
+        evidence["refusals"]["goodTakeSha256After"]
+    );
+    assert_eq!(evidence["studioReplay"]["studioSourceEditsRequired"], 0);
+}

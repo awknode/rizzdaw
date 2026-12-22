@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "automate",
+      "track": "Chords",
+      "target": "forge:filter1.cutoff",
+      "points": [
+        {
+          "tick": 0,
+          "value": 650.0
+        },
+        {
+          "tick": 15360,
+          "value": 1400.0
+        },
+        {
+          "tick": 26880,
+          "value": 900.0
+        }
+      ]
+    }
+  ]
+}

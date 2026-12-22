@@ -1,0 +1,395 @@
+{
+  "schema": 1,
+  "evidence": "fw93-102-real-cli-song-sketch",
+  "basePin": "41a2d34c208dfd206ae2b8bd2e9c0070bc833fc5",
+  "studioPerformPin": "042a23e8f5a65ef9366a52cfec3a309083b0011c",
+  "studioComparedReadOnly": true,
+  "recipeSha256": {
+    "fw101-rejected-unknown-preset-recipe.json": "c6383fe5dfdecac223e294fdb3e2ffa18cc86fd11bf1ed829fe48520c95a65a4",
+    "fw101-rejected-unsupported-automation-recipe.json": "46c07e028f89ac017c8d0bd52aa81deddc2aa951e601272389d3b629c8d5cb91",
+    "fw93-blank-sketch-recipe.json": "481dfcf919b602468de1fbab62f07a41e227ed7a14dbfce68eb383a7f0775dcc",
+    "fw95-variation-silence-recipe.json": "4999e3fbfcaf79bcfb2e774a6089882e9c29583625ddb6b5cbb258bf9c3e34fd",
+    "fw97-automation-recipe.json": "76d3482045e88367f5511a020421731c653b82b303331445a53dc061a3674036",
+    "fw97-embedded-dark-recipe.json": "2789cf4225c7f329405e9e7c9b13b21086c3d443d2e25b64b566952e2c5615d8",
+    "fw97-factory-preset-recipe.json": "e18fb2e161332fee7e69a442b2e77fb8b8b42b46fc37112e4ca686432155ece6",
+    "fw97-unlabeled-bright-recipe.json": "c9eee97b03bd9e063cbf0afa79d4cbfba1510734aa23518a18916ab04f3b3cb7"
+  },
+  "commands": [
+    {
+      "command": "cargo build --release -p rizzdaw-cli",
+      "exit": 0
+    },
+    {
+      "command": "cargo run --manifest-path experimental/forge-visual-model/Cargo.toml --example fw93_seed_blank_live_project -- /tmp/forge-fw93-blank",
+      "exit": 0,
+      "revision": "88398bdd06b3401343fa7d57d3ff2cdecab08680bbe5f61c614c6502fecfd96c"
+    },
+    {
+      "command": "rizzdaw-cli inspect /tmp/forge-fw93-blank/Blank.rizz",
+      "exit": 0,
+      "observation": "3 direct Forge live-MIDI tracks, 0 notes, no warnings"
+    },
+    {
+      "command": "rizzdaw-cli plan/apply Blank.rizz fw93-blank-sketch-recipe.json Portable-v1.rizz",
+      "exit": 0,
+      "revision": "05bac2b0edde47f938cb4f50bf5968fc0ef3eb0870d0012d203dbd8ef04cfc5e",
+      "observation": "11 actions, 130 editable notes"
+    },
+    {
+      "command": "rizzdaw-cli plan/apply Portable-v1.rizz fw95-variation-silence-recipe.json Portable-v2.rizz",
+      "exit": 0,
+      "revision": "55567f0397c18a750bcf96f02ca9306101fe8214cbef104031e5bcaf3a1fce4f",
+      "observation": "3 actions, section variation, 106 editable notes, empty bar 8"
+    },
+    {
+      "command": "rizzdaw-cli plan/apply Portable-v2.rizz fw97-automation-recipe.json Portable-v3.rizz",
+      "exit": 0,
+      "revision": "3eec1bb3759ec6dc6eb41b81dd252a2c3f6a3ad08ed1e06391d3d4070cfb40e7",
+      "observation": "forge:filter1.cutoff curve persisted"
+    },
+    {
+      "command": "rizzdaw-cli validate Blank/Sketch-v1/Sketch-v2/Sketch-v3/Embedded",
+      "exit": 0,
+      "observation": "valid for each"
+    }
+  ],
+  "portability": {
+    "committedRecipesOmitRevisionGuard": true,
+    "portableChainOutputsBitIdenticalToGuardedRun": {
+      "v1": "8cc21432793542778a06a6f83ae21e6750b8d6fa4d55dac8e4a02529ff477c1e",
+      "v2": "8f03f8135c2a706c8ed8e39848f9c9930940ae5b353d3a8758ecffc52258da5b",
+      "v3": "058fe8278da512405d746022e85112e55a9278b2e5d738b1de1c21665cfd6303"
+    },
+    "backingMedia": "generated silent WAVs are required local project media for the existing engine fallback contract but are intentionally uncommitted"
+  },
+  "projects": {
+    "blank": {
+      "revision": "88398bdd06b3401343fa7d57d3ff2cdecab08680bbe5f61c614c6502fecfd96c",
+      "noteCount": 0,
+      "validateExit": 0
+    },
+    "v1": {
+      "revision": "05bac2b0edde47f938cb4f50bf5968fc0ef3eb0870d0012d203dbd8ef04cfc5e",
+      "noteCount": 130,
+      "sha256": "8cc21432793542778a06a6f83ae21e6750b8d6fa4d55dac8e4a02529ff477c1e",
+      "validateExit": 0
+    },
+    "v2": {
+      "revision": "55567f0397c18a750bcf96f02ca9306101fe8214cbef104031e5bcaf3a1fce4f",
+      "noteCount": 106,
+      "sha256": "8f03f8135c2a706c8ed8e39848f9c9930940ae5b353d3a8758ecffc52258da5b",
+      "validateExit": 0
+    },
+    "v3": {
+      "revision": "3eec1bb3759ec6dc6eb41b81dd252a2c3f6a3ad08ed1e06391d3d4070cfb40e7",
+      "noteCount": 106,
+      "sha256": "058fe8278da512405d746022e85112e55a9278b2e5d738b1de1c21665cfd6303",
+      "validateExit": 0
+    }
+  },
+  "tracksAtV3": {
+    "Bass": {
+      "count": 52,
+      "lastEndTicks": 26352,
+      "bar8StartCount": 0,
+      "variationStartCount": 21
+    },
+    "Chords": {
+      "count": 26,
+      "lastEndTicks": 26784,
+      "bar8StartCount": 0,
+      "variationStartCount": 8
+    },
+    "Lead": {
+      "count": 28,
+      "lastEndTicks": 26496,
+      "bar8StartCount": 0,
+      "variationStartCount": 12
+    }
+  },
+  "noteBudget": {
+    "schemaMaximumPerClip": 4096,
+    "v1Total": 130,
+    "v3Total": 106,
+    "bounded": true
+  },
+  "automation": {
+    "track": "Chords",
+    "target": "forge.filter1.cutoff",
+    "unit": "Hz",
+    "points": [
+      {
+        "tick": 0,
+        "value": 650.0
+      },
+      {
+        "tick": 15360,
+        "value": 1400.0
+      },
+      {
+        "tick": 26880,
+        "value": 900.0
+      }
+    ]
+  },
+  "provenance": {
+    "embedded-dark": {
+      "revision": "5d8bac3ca67a8088b4b1e016a70660ab5bfa62d8da4f1e29dd40dfc1b3cb5136",
+      "inspectSha256": "f3b55c7115ecdf217b2cf28f929712677ab9adf7aacc614743580cffd26dedf4",
+      "tracks": {
+        "Bass": {
+          "preset": "Velvet Anchor Bass",
+          "setSubset": {
+            "filter1.cutoff": 0.28169934667141894,
+            "env1.release": 0.428989807114955,
+            "matrix.3.depth": 0.515,
+            "glide.time": 0.0225,
+            "osc1.pos": 0.24
+          }
+        },
+        "Chords": {
+          "preset": "Slow Horizon Pad",
+          "setSubset": {
+            "filter1.cutoff": 0.5542526105605248,
+            "env1.release": 0.8149559473048325,
+            "matrix.3.depth": 0.62,
+            "osc1.pos": 0.18
+          }
+        },
+        "Lead": {
+          "preset": "Glass Velocity Keys",
+          "setSubset": {
+            "filter1.cutoff": 0.7204560007449916,
+            "env1.release": 0.5885750415848071,
+            "matrix.3.depth": 0.61,
+            "osc1.pos": 0.42
+          }
+        }
+      }
+    },
+    "unlabeled-bright": {
+      "revision": "62e329866eff7b153b64fb02bd9e8a4360a7fd32d1da81647aec4c31a776e5aa",
+      "inspectSha256": "5693ca4fc40b9e6c68dbc9bf0c6b56b037fb923686bc7a2f534a247c46231a4a",
+      "tracks": {
+        "Bass": {
+          "preset": null,
+          "setSubset": {
+            "filter1.cutoff": 0.3713144507689456,
+            "env1.release": 0.4834147256558686,
+            "matrix.3.depth": 0.535,
+            "glide.time": 0.0125,
+            "osc1.pos": 0.24
+          }
+        },
+        "Chords": {
+          "preset": null,
+          "setSubset": {
+            "filter1.cutoff": 0.5542526105605248,
+            "env1.release": 0.8149559473048325,
+            "matrix.3.depth": 0.62,
+            "osc1.pos": 0.18
+          }
+        },
+        "Lead": {
+          "preset": null,
+          "setSubset": {
+            "filter1.cutoff": 0.7204560007449916,
+            "env1.release": 0.5885750415848071,
+            "matrix.3.depth": 0.61,
+            "osc1.pos": 0.42
+          }
+        }
+      }
+    },
+    "factory-preset": {
+      "revision": "e0a7e7d6289a8e93c0a00cb0288f1d33674d4cd30ef5d5ea5b6f4e56fd566f34",
+      "inspectSha256": "089918d49a8bd56e4abb62a7bdf640fc0b5e828fc729141cada4ac96ae38cf27",
+      "tracks": {
+        "Bass": {
+          "preset": null,
+          "setSubset": {
+            "filter1.cutoff": 0.32204724424634423,
+            "env1.release": 0.45436616348972114,
+            "matrix.3.depth": 0.535,
+            "glide.time": 0.0225,
+            "osc1.pos": 0.24
+          }
+        },
+        "Chords": {
+          "preset": null,
+          "setSubset": {
+            "filter1.cutoff": 0.5542526105605248,
+            "env1.release": 0.8149559473048325,
+            "matrix.3.depth": 0.62,
+            "osc1.pos": 0.18
+          }
+        },
+        "Lead": {
+          "preset": "Wobble 1/8T",
+          "setSubset": {
+            "filter1.cutoff": 0.534,
+            "osc1.pos": 0.25
+          }
+        }
+      }
+    },
+    "embeddedSeed": {
+      "revision": "c7924ddb708f660a5a5ebdd3bac64cd534bd04efa948edbeb7c6ec475d92fc8d",
+      "labels": {
+        "Bass": "Velvet Anchor Bass",
+        "Chords": "Slow Horizon Pad",
+        "Lead": "Glass Velocity Keys"
+      },
+      "nativeOnlyReason": "CLI forge edits preserve embedded labels, but the recipe schema intentionally offers no action that writes an arbitrary unknown preset/provenance label"
+    }
+  },
+  "export": {
+    "command": "./target/release/rizzdaw-cli render /tmp/forge-fw93-blank/Sketch-v3.rizz /tmp/forge-fw93-blank/Sketch-v3-export.wav --range 9 --block 512",
+    "exit": 0,
+    "stdout": "rendered 864000 frames at 48000 Hz to /tmp/forge-fw93-blank/Sketch-v3-export.wav",
+    "wavSha256": "db696ed5b35d99dceed90d4bf357b1ba3c184944950ded16b1e0dfa17efeeb3a",
+    "wavBytes": 6912068,
+    "frames": 864000,
+    "sampleRate": 48000,
+    "durationSeconds": 18.0,
+    "peak": 0.07654594630002975,
+    "rms": 0.020913281097962134,
+    "bars": [
+      {
+        "bar": 1,
+        "peak": 0.06870892271399498,
+        "rms": 0.023634897700225515,
+        "activeFractionAbove1e-5": 0.9998645833333333
+      },
+      {
+        "bar": 2,
+        "peak": 0.07254892215132713,
+        "rms": 0.024497793805564032,
+        "activeFractionAbove1e-5": 0.9998229166666667
+      },
+      {
+        "bar": 3,
+        "peak": 0.07183778658509254,
+        "rms": 0.024248109238716155,
+        "activeFractionAbove1e-5": 0.9996770833333333
+      },
+      {
+        "bar": 4,
+        "peak": 0.07618435844779015,
+        "rms": 0.024110253460581692,
+        "activeFractionAbove1e-5": 0.9997395833333333
+      },
+      {
+        "bar": 5,
+        "peak": 0.07531100884079933,
+        "rms": 0.023231962482230643,
+        "activeFractionAbove1e-5": 0.9995729166666667
+      },
+      {
+        "bar": 6,
+        "peak": 0.07654594630002975,
+        "rms": 0.022957595690786915,
+        "activeFractionAbove1e-5": 0.999625
+      },
+      {
+        "bar": 7,
+        "peak": 0.06967351585626602,
+        "rms": 0.022801273651780293,
+        "activeFractionAbove1e-5": 0.99959375
+      },
+      {
+        "bar": 8,
+        "peak": 0.022016539238393307,
+        "rms": 0.004571143681568847,
+        "activeFractionAbove1e-5": 0.99809375
+      },
+      {
+        "bar": 9,
+        "peak": 0.004848141456022859,
+        "rms": 0.0008329507407507333,
+        "activeFractionAbove1e-5": 0.5639166666666666
+      }
+    ],
+    "sectionBoundaries": {
+      "bar1VsBar5": {
+        "correlation": -0.016293893522309356,
+        "bitIdentical": false
+      },
+      "bar2VsBar6": {
+        "correlation": -0.017748668598078277,
+        "bitIdentical": false
+      },
+      "bar3VsBar7": {
+        "correlation": -0.02176895712614331,
+        "bitIdentical": false
+      }
+    },
+    "tail": {
+      "lastNoteEndSeconds": 13.95,
+      "deliberateBar8": {
+        "peak": 0.022016539238393307,
+        "rms": 0.004571143681568847
+      },
+      "postRollBar9": {
+        "peak": 0.004848141456022859,
+        "rms": 0.0008329507407507333,
+        "firstSample": 7.46134901419282e-06,
+        "lastSample": 0.0
+      },
+      "lastAboveThresholdSeconds": {
+        "1e-3": 16.994020833333334,
+        "1e-4": 17.129583333333333,
+        "1e-5": 17.1478125,
+        "1e-6": 17.1488125
+      },
+      "last500msPeak": 0.0,
+      "observation": "bar 8 contains the intended note-release tail; post-roll remains active until 17.1488125 s and is exactly zero through the final 500 ms"
+    }
+  },
+  "refusals": {
+    "unknownPreset": {
+      "recipe": "fw101-rejected-unknown-preset-recipe.json",
+      "planExit": 64,
+      "applyExit": 64,
+      "error": "preset: unknown Forge preset \"Velvet Anchor Bass\". Choose an exact factory name from `rizzdaw-cli actions` (forge_presets), or omit preset for set/route edits. Import patch or portable session JSON via Studio Browser > User presets.",
+      "outputCreated": false
+    },
+    "unsupportedAutomation": {
+      "recipe": "fw101-rejected-unsupported-automation-recipe.json",
+      "planExit": 64,
+      "applyExit": 64,
+      "error": "target: expected continuous Forge control",
+      "outputCreated": false
+    },
+    "goodTakeSha256Before": "058fe8278da512405d746022e85112e55a9278b2e5d738b1de1c21665cfd6303",
+    "goodTakeSha256After": "058fe8278da512405d746022e85112e55a9278b2e5d738b1de1c21665cfd6303",
+    "recoverable": "both plan and apply failed atomically before writing; the good Sketch-v3.rizz bytes were unchanged"
+  },
+  "studioReplay": {
+    "minimumActualProjectEdits": [
+      "create or retain three direct live-MIDI tracks with org.rizzdaw.live-midi:1, enabled NativeInstrumentSlot records, editable org.rizzdaw.pattern clips, and valid backing MediaRef rows; the CLI recipe schema cannot create that initial direct-track marker from a blank document",
+      "keep patch bodies self-contained and omit unknown example names from preset lookup; Studio Perform Apply likewise removes the example preset label",
+      "use exact physical-to-wire conversion for Perform variation values when writing CLI set fields"
+    ],
+    "studioSourceEditsRequired": 0,
+    "readOnlyComparison": "Studio Perform exact pin stages the same three sounds/variations through full self-contained patch replacement and strips preset on apply",
+    "notVerified": "no interactive Studio UI session was launched in this lane"
+  },
+  "examples": {
+    "fw93_seed_blank_live_project": {
+      "command": "cargo run --locked --release --manifest-path experimental/forge-visual-model/Cargo.toml --example fw93_seed_blank_live_project -- /tmp/fw93-example-validation",
+      "exit": 0,
+      "stdoutSha256": "0f7d726a2d28c0ea3affb3c4430f7d3d7916a8ad749dd2d221e8afc4b8104fda"
+    },
+    "fw97_98_perform_exact_values": {
+      "command": "cargo run --locked --release --manifest-path experimental/forge-visual-model/Cargo.toml --example fw97_98_perform_exact_values",
+      "exit": 0,
+      "stdoutSha256": "ab3faa8a036e80062945c3a06685356462d39c9479a69725af236da83ac18be8"
+    },
+    "fw97_seed_embedded_provenance": {
+      "command": "cargo run --locked --release --manifest-path experimental/forge-visual-model/Cargo.toml --example fw97_seed_embedded_provenance -- /tmp/forge-fw93-blank/Sketch-v3.rizz /tmp/forge-fw93-blank/Embedded-validation.rizz",
+      "exit": 0,
+      "stdoutSha256": "34ae6cf0fc8347847de59e508f9fd902efffa7cb0e6a8db35130f6983c0f8b56"
+    }
+  }
+}

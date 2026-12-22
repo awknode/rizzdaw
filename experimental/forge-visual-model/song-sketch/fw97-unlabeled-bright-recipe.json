@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Bass",
+      "set": {
+        "filter1.cutoff": 0.3713144507689456,
+        "env1.release": 0.4834147256558686,
+        "glide.time": 0.0125
+      }
+    }
+  ]
+}

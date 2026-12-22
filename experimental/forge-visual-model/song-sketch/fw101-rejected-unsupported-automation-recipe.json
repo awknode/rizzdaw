@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "automate",
+      "track": "Chords",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.5
+        }
+      ]
+    }
+  ]
+}

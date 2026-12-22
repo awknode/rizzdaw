@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Lead",
+      "preset": "Wobble 1/8T",
+      "set": {
+        "osc1.pos": 0.25
+      }
+    }
+  ]
+}

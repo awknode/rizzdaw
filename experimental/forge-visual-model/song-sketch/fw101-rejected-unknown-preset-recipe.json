@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Bass",
+      "preset": "Velvet Anchor Bass"
+    }
+  ]
+}
