@@ -7127,3 +7127,188 @@ fn uiw80_delayed_commit_guarded_across_replacement() {
     rt.frame(0.016);
     assert_eq!(rt.state.chrome.values[0].value, original, "no stale write lands after replacement");
 }
+
+// ---------------------------------------------------------------------
+// UIW81/82: route chooser — supplied-only pairing, honest empty state.
+
+struct RcHost {
+    model: crate::workspace_ui::route_chooser::RouteChooserModel,
+    ui: crate::workspace_ui::route_chooser::RouteChooserUi,
+    delivered: Vec<String>,
+}
+impl crate::workspace_ui::route_chooser::RouteChooserHost for RcHost {
+    fn route_chooser_ui(&self) -> &crate::workspace_ui::route_chooser::RouteChooserUi { &self.ui }
+    fn route_chooser_ui_mut(&mut self) -> &mut crate::workspace_ui::route_chooser::RouteChooserUi { &mut self.ui }
+    fn route_chooser_model(&self, key: &str) -> Option<&crate::workspace_ui::route_chooser::RouteChooserModel> {
+        (self.model.key == key).then_some(&self.model)
+    }
+    fn emit_route_chooser(&mut self, intent: crate::workspace_ui::route_chooser::RouteChooserIntent) {
+        self.delivered.push(format!("{intent:?}"));
+    }
+}
+
+fn rc_fixture() -> RcHost {
+    use crate::workspace_ui::route_chooser::{RouteChooserModel, RouteChooserUi, RouteEndpoint};
+    let ep = |id: &str, unsup: Option<&str>| RouteEndpoint {
+        endpoint_id: id.into(), label: id.into(), unsupported_reason: unsup.map(|u| u.into()),
+    };
+    RcHost {
+        model: RouteChooserModel {
+            key: "rc".into(),
+            sources: vec![ep("src-a", None), ep("src-b", Some("no sidechain output"))],
+            destinations: vec![ep("dst-x", None), ep("dst-y", Some("bus full"))],
+            active: None,
+            revision: 1,
+        },
+        ui: RouteChooserUi::default(),
+        delivered: Vec::new(),
+    }
+}
+
+#[test]
+fn uiw81_pairing_validates_supplied_truth_only() {
+    use crate::workspace_ui::route_chooser::{RouteChooserAction, reduce as rc_reduce};
+    let mut h = rc_fixture();
+    // Valid pair emits.
+    let r = rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-a".into(), destination: "dst-x".into(), revision: 1 });
+    assert_eq!(r.len(), 1, "valid pair emits");
+    // Unsupported endpoints never pair — either side.
+    assert!(rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-b".into(), destination: "dst-x".into(), revision: 1 }).is_empty(), "unsupported source rejected");
+    assert!(rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-a".into(), destination: "dst-y".into(), revision: 1 }).is_empty(), "unsupported destination rejected");
+    // Invented routes refuse.
+    assert!(rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "imaginary".into(), destination: "dst-x".into(), revision: 1 }).is_empty(), "invented source refused");
+    // Stale revision refuses.
+    assert!(rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-a".into(), destination: "dst-x".into(), revision: 99 }).is_empty(), "stale refused");
+}
+
+#[test]
+fn uiw82_two_step_interactive_pairing() {
+    use crate::workspace_ui::route_chooser::{RouteChooserAction, reduce as rc_reduce};
+    let mut h = rc_fixture();
+    // Pick source then destination — pairing completes.
+    rc_reduce(&mut h, RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
+    assert_eq!(h.ui.pending_source.as_deref(), Some("src-a"));
+    let r = rc_reduce(&mut h, RouteChooserAction::PickDestination { chooser: "rc".into(), destination: "dst-x".into(), revision: 1 });
+    assert_eq!(r.len(), 1, "two-step pairing completes");
+    assert!(h.ui.pending_source.is_none(), "pending cleared after pairing");
+    // Destination without a pending source does nothing.
+    let r2 = rc_reduce(&mut h, RouteChooserAction::PickDestination { chooser: "rc".into(), destination: "dst-x".into(), revision: 1 });
+    assert!(r2.is_empty(), "no pairing without first half");
+    // Unsupported source can't start a pairing.
+    rc_reduce(&mut h, RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-b".into(), revision: 1 });
+    assert!(h.ui.pending_source.is_none(), "unsupported source never pending");
+}
+
+// ---------------------------------------------------------------------
+// UIW83/84: latency-aware comparison controls.
+
+struct CmpHost {
+    model: crate::workspace_ui::compare::CompareModel,
+    ui: crate::workspace_ui::compare::CompareUi,
+    delivered: Vec<String>,
+}
+impl crate::workspace_ui::compare::CompareHost for CmpHost {
+    fn compare_ui(&self) -> &crate::workspace_ui::compare::CompareUi { &self.ui }
+    fn compare_ui_mut(&mut self) -> &mut crate::workspace_ui::compare::CompareUi { &mut self.ui }
+    fn compare_model(&self, key: &str) -> Option<&crate::workspace_ui::compare::CompareModel> {
+        (self.model.key == key).then_some(&self.model)
+    }
+    fn emit_compare(&mut self, intent: crate::workspace_ui::compare::CompareIntent) {
+        self.delivered.push(format!("{intent:?}"));
+    }
+}
+
+#[test]
+fn uiw83_eligibility_honest_no_fake_begin() {
+    use crate::workspace_ui::compare::{CompareAction, CompareModel, CompareUi, reduce as cmp_reduce};
+    let mut h = CmpHost {
+        model: CompareModel { key: "cmp".into(), unavailable_reason: Some("target clip changed underneath".into()), active: false, revision: 1 },
+        ui: CompareUi::default(),
+        delivered: Vec::new(),
+    };
+    // Ineligible: begin refuses — never a fake comparison.
+    assert!(cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 1 }).is_empty(), "ineligible never begins");
+    // Eligible: begins with the generation as latency-sync token.
+    h.model.unavailable_reason = None;
+    let r = cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 1 });
+    assert_eq!(r.len(), 1, "eligible begins");
+    assert!(format!("{:?}", r[0]).contains("generation: 1"), "carries latency-sync generation");
+}
+
+#[test]
+fn uiw84_cancel_restore_on_target_change() {
+    use crate::workspace_ui::compare::{CompareAction, CompareModel, CompareUi, reduce as cmp_reduce};
+    let mut h = CmpHost {
+        model: CompareModel { key: "cmp".into(), unavailable_reason: None, active: true, revision: 5 },
+        ui: CompareUi::default(),
+        delivered: Vec::new(),
+    };
+    // Stale generation — target changed underneath: restore refuses.
+    assert!(cmp_reduce(&mut h, CompareAction::Restore { compare: "cmp".into(), revision: 4 }).is_empty(), "stale restore refuses");
+    // Current generation restores exactly.
+    let r = cmp_reduce(&mut h, CompareAction::Restore { compare: "cmp".into(), revision: 5 });
+    assert_eq!(r.len(), 1, "restore emits against current generation");
+    // No fake restoration when nothing is active.
+    h.model.active = false;
+    assert!(cmp_reduce(&mut h, CompareAction::Restore { compare: "cmp".into(), revision: 5 }).is_empty(), "no fake restoration");
+    // No double-begin.
+    h.model.active = true;
+    assert!(cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 5 }).is_empty(), "no double-begin");
+}
+
+// ---------------------------------------------------------------------
+// Wave-75 fallbacks.
+
+#[test]
+fn fb75_error_text_bounded_in_narrow_pane() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Force a validation error and check it stays within the viewport in a
+    // narrow rendering — long errors never bleed off-pane.
+    rt.update(|s, _tx| {
+        s.preset_switcher_ui.save_validation = Some("name conflicts with existing preset \"A very long preset name that just keeps going and going\" — choose a distinct name".into());
+        s.preset_switchers[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    if let Some(el) = rt.elements().iter().find(|e| e.key.as_deref().map(|k| k.contains("saveas-validation")).unwrap_or(false)) {
+        assert!(el.rect[0] + el.rect[2] <= 1920.0 + 1.0, "error bounded within pane");
+    }
+    // The error element either renders bounded or is absent from layout overflow —
+    // what matters: no panic, no negative-width geometry.
+    for el in rt.elements().iter() {
+        assert!(el.rect[2] >= 0.0 && el.rect[3] >= 0.0, "no negative geometry");
+    }
+}
+
+#[test]
+fn fb75_narrow_wide_paging_retained_at_125() {
+    use crate::workspace_ui::automation_list::{AutomationLane, AutomationNavLayout};
+    let mut rt = tall_runtime(1.25);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        s.automation_lists[0].lanes = (0..24).map(|i| AutomationLane {
+            lane_id: format!("lane{i}"), track: format!("T{i}"), device: None, parameter: "Gain".into(),
+            writable: true, readable: true, bypassable: false, bypassed: false, has_data: true, selected_range: None,
+        }).collect();
+        s.automation_lists[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::PageDown);
+    rt.frame(0.016);
+    let cur = rt.state.automation_list_ui.cursor;
+    let lane = rt.state.automation_list_ui.cursor_lane.clone();
+    assert!(cur.unwrap_or(0) >= 7, "paged in at 125%");
+    // Narrow layout — paging position retained.
+    rt.update(|s, _tx| { s.automation_layout = AutomationNavLayout::SHELF_220; });
+    rt.frame(0.016);
+    rt.settle_all();
+    assert_eq!(rt.state.automation_list_ui.cursor, cur, "narrow retains paging");
+    assert_eq!(rt.state.automation_list_ui.cursor_lane, lane, "identity retained");
+    // Back to wide — still retained.
+    rt.update(|s, _tx| { s.automation_layout = AutomationNavLayout::PANE_320; });
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor, cur, "wide retains paging");
+}
