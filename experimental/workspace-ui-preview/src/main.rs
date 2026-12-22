@@ -32,6 +32,7 @@ use workspace_ui::rack_gaps::{RackGapsHost, RackIntent, RackModel, RackSlot, Rac
 use workspace_ui::panel_drop::{DropScope, DropZone, PanelDropHost, PanelDropIntent, PanelDropModel, PanelDropTarget, PanelDropUi};
 use workspace_ui::console_nav::{ConsoleNavHost, ConsoleNavIntent, ConsoleNavModel, ConsoleNavUi, NavChannel, NavKind};
 use workspace_ui::meter_detail::{MeterDetailHost, MeterDetailIntent, MeterDetailModel, MeterDetailUi, MeterStatus};
+use workspace_ui::transfer::{TransferHost, TransferIntent, TransferMode, TransferModel, TransferUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -62,6 +63,8 @@ pub struct Preview {
     console_navs: Vec<ConsoleNavModel>,
     meter_detail_ui: MeterDetailUi,
     meters: Vec<MeterDetailModel>,
+    transfer_ui: TransferUi,
+    transfers: Vec<TransferModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -278,6 +281,25 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            transfer_ui: TransferUi::default(),
+            transfers: vec![{
+                // Analytical: exact sine-fold curve. Measured: slightly
+                // different — a real experiment never matches exactly.
+                let analytical: Vec<(f32, f32)> = (0..64).map(|i| {
+                    let x = -1.0 + 2.0 * i as f32 / 63.0;
+                    (x, (x * std::f32::consts::FRAC_PI_2).sin())
+                }).collect();
+                let measured: Vec<(f32, f32)> = analytical.iter().map(|(x, y)| {
+                    (*x, y * 0.94 + 0.01)
+                }).collect();
+                TransferModel {
+                    key: "tf".to_owned(),
+                    mode: TransferMode::Analytical,
+                    analytical,
+                    measured,
+                    revision: 1,
+                }
+            }],
             meter_detail_ui: MeterDetailUi::default(),
             meters: vec![MeterDetailModel {
                 key: "meter".to_owned(),
@@ -520,6 +542,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::panel_drop::view::<Preview>(s, _cx, t, &s.panel_drops[0]));
     root = root.child(workspace_ui::console_nav::view::<Preview>(s, _cx, t, &s.console_navs[0]));
     root = root.child(workspace_ui::meter_detail::view::<Preview>(s, _cx, t, &s.meters[0]));
+    root = root.child(workspace_ui::transfer::view::<Preview>(s, _cx, t, &s.transfers[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -947,5 +970,23 @@ impl MeterDetailHost for Preview {
         self.meters[0].peak_db = None;
         self.meters[0].hold_db = None;
         self.meters[0].revision += 1;
+    }
+}
+
+impl TransferHost for Preview {
+    fn transfer_ui(&self) -> &TransferUi {
+        &self.transfer_ui
+    }
+    fn transfer_ui_mut(&mut self) -> &mut TransferUi {
+        &mut self.transfer_ui
+    }
+    fn transfer_model(&self, key: &str) -> Option<&TransferModel> {
+        self.transfers.iter().find(|m| m.key == key)
+    }
+    fn emit_transfer(&mut self, intent: TransferIntent) {
+        self.log.push(format!("{intent:?}"));
+        let TransferIntent::ModeSelect { mode, .. } = intent;
+        self.transfers[0].mode = mode;
+        self.transfers[0].revision += 1;
     }
 }
