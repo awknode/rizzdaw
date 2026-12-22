@@ -154,9 +154,12 @@ pub fn restore_startup(s: &mut Studio) {
         Ok(saved) => {
             let group = saved.mixer_devices_ratio;
             let arrangement = saved.mixer_devices_arrangement.unwrap_or_default();
+            // Import legacy Compose groups only until a committed split or
+            // redock is available alongside the actual host flags.
             if !saved.apply(s) {
                 s.notice = "Saved Compose layout unavailable · keeping local layout".into();
-            } else if !s.layout.floats_restored
+            } else if s.layout.float_mixer_devices.is_none()
+                && !s.layout.floats_restored
                 && !s.layout.float_devices
                 && let Some(ratio) = group
             {

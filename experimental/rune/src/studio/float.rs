@@ -21,7 +21,7 @@ mod group;
 #[path = "float/transfer.rs"]
 mod transfer;
 #[cfg(feature = "workspace-experimental")]
-pub(crate) use group::{GroupState, detached_page, project_replaced};
+pub(crate) use group::{GroupState, SavedGroup, detached_page, project_replaced};
 
 // Studio overrides Rune's default "main" key with App::window_key in bin/studio.rs.
 const PRIMARY_KEY: &str = "studio-main";
@@ -160,7 +160,7 @@ pub fn record_placement(s: &mut Studio, placement: rune::WindowPlacement, tx: &m
     false
 }
 
-/// Reopen panels that were floating when the app last quit. Runs once from poll.
+/// Reopen panels once, on the first Studio poll after leaving Welcome.
 pub fn restore_floats(s: &mut Studio, tx: &mut Tx) {
     restore_floats_with(s, tx, || {
         std::env::args().skip(1).any(|a| a.starts_with("--"))
@@ -168,6 +168,11 @@ pub fn restore_floats(s: &mut Studio, tx: &mut Tx) {
 }
 
 fn restore_floats_with(s: &mut Studio, tx: &mut Tx, suppressed: fn() -> bool) {
+    // Welcome's backing song isn't the user's selection. Leave both layout
+    // and one-shot group intent intact through a recent-project replacement.
+    if s.welcome.is_some() {
+        return;
+    }
     #[cfg(feature = "workspace-experimental")]
     let group_ratio = group::take_restore(s);
     #[cfg(feature = "workspace-experimental")]
@@ -194,9 +199,9 @@ fn restore_floats_with(s: &mut Studio, tx: &mut Tx, suppressed: fn() -> bool) {
             continue;
         }
         if panel.floated(s) {
-            // float() re-reads the flag and only focuses, so clear first.
+            // Restore without stealing focus from the primary window.
             panel.set_floated(s, false);
-            float(s, panel, tx);
+            detach(s, panel, tx, true);
             #[cfg(feature = "workspace-experimental")]
             if panel == Panel::Mixer
                 && let Some(ratio) = group_ratio
@@ -397,6 +402,9 @@ fn close_for(panel: Panel) -> fn(&mut Studio, &mut Tx) {
 
 /// Detach `panel` into its own window, or focus the window when already floating.
 pub fn float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
+    if s.welcome.is_some() {
+        return;
+    }
     if panel.floated(s) {
         #[cfg(feature = "workspace-experimental")]
         let panel = group::owner(s, panel);
@@ -407,13 +415,17 @@ pub fn float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
         );
         return;
     }
+    detach(s, panel, tx, false);
+}
+
+fn detach(s: &mut Studio, panel: Panel, tx: &mut Tx, inactive: bool) {
     #[cfg(feature = "workspace-experimental")]
     if panel == Panel::Editor && crate::workspace::active(s) && !crate::workspace::can_leave(s) {
         return;
     }
     panel.set_floated(s, true);
     s.layout.mark();
-    open_host(s, panel, tx, false);
+    open_host(s, panel, tx, inactive);
 }
 
 fn open_host(s: &mut Studio, panel: Panel, tx: &mut Tx, inactive: bool) {
@@ -455,6 +467,9 @@ fn open_host(s: &mut Studio, panel: Panel, tx: &mut Tx, inactive: bool) {
 /// (which re-docks through `on_close`) when floating. When the float is already
 /// open but its handle was lost (older session restore), falls back to focusing it.
 pub fn toggle_float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
+    if s.welcome.is_some() {
+        return;
+    }
     #[cfg(feature = "workspace-experimental")]
     if panel == Panel::Devices && s.float_group.joined() {
         group::redock_devices(s);

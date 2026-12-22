@@ -3,6 +3,7 @@
 //! second window, and releasing this child must never close its sibling.
 use super::{Cx, El, Palette, Panel, SharedWindowSpec, Studio, Tx, fx, mix};
 use rune::{Phase, ScrollSpec, el, row};
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "grip.rs"]
@@ -10,6 +11,59 @@ pub(super) mod grip;
 #[path = "split.rs"]
 mod split;
 use split::{Geometry, Split};
+
+/// `None` in layout.json predates automatic group recall. An explicit
+/// Separate records a redock so an older Compose save cannot undo it.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "serde_json::Value")]
+pub(crate) struct SavedGroup(GroupLayout);
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum GroupLayout {
+    Separate,
+    Joined {
+        ratio_bp: u16,
+        vertical: bool,
+        swapped: bool,
+    },
+}
+
+impl From<serde_json::Value> for SavedGroup {
+    fn from(value: serde_json::Value) -> Self {
+        // An invalid optional split must not discard recents or audio prefs.
+        match serde_json::from_value(value) {
+            Ok(
+                group @ GroupLayout::Joined {
+                    ratio_bp: 1..=9999, ..
+                },
+            ) => Self(group),
+            _ => Self(GroupLayout::Separate),
+        }
+    }
+}
+
+/// Mirror commits synchronously for both the debounced save and immediate
+/// quit. The model excludes uncommitted drags and viewport clamping.
+fn remember(s: &mut Studio) {
+    let saved = SavedGroup(
+        match (
+            s.float_group.saved_ratio(),
+            s.float_group.saved_arrangement(),
+        ) {
+            (Some(ratio_bp), Some((vertical, swapped))) => GroupLayout::Joined {
+                ratio_bp,
+                vertical,
+                swapped,
+            },
+            _ => GroupLayout::Separate,
+        },
+    );
+    if s.layout.float_mixer_devices != Some(saved) {
+        s.layout.float_mixer_devices = Some(saved);
+        s.layout.mark();
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct GroupState {
@@ -84,12 +138,24 @@ pub(crate) fn project_replaced(s: &mut Studio, tx: &mut Tx) {
 /// host must never make a startup request eligible on a subsequent poll.
 pub(super) fn take_restore(s: &mut Studio) -> Option<(u16, bool, bool)> {
     let (vertical, swapped) = std::mem::take(&mut s.float_group.pending_arrangement);
-    let ratio = s.float_group.pending_ratio.take()?;
-    (s.layout.float_mixer
-        && !Panel::Devices.floated(s)
-        && !s.float_handles.contains_key(Panel::Mixer.key())
-        && !s.float_handles.contains_key(Panel::Devices.key()))
-    .then_some((ratio, vertical, swapped))
+    let legacy = s.float_group.pending_ratio.take();
+    if s.layout.floats_restored
+        || !s.layout.float_mixer
+        || Panel::Devices.floated(s)
+        || s.float_handles.contains_key(Panel::Mixer.key())
+        || s.float_handles.contains_key(Panel::Devices.key())
+    {
+        return None;
+    }
+    match s.layout.float_mixer_devices {
+        Some(SavedGroup(GroupLayout::Joined {
+            ratio_bp,
+            vertical,
+            swapped,
+        })) => Some((ratio_bp, vertical, swapped)),
+        Some(SavedGroup(GroupLayout::Separate)) => None,
+        None => Some((legacy?, vertical, swapped)),
+    }
 }
 
 pub(super) fn restore(s: &mut Studio, (ratio, vertical, swapped): (u16, bool, bool)) {
@@ -218,6 +284,7 @@ pub(super) fn redock_devices(s: &mut Studio) {
     if s.float_group.split.take().is_some() {
         release_devices(s);
         s.float_group.revision += 1;
+        remember(s);
     }
 }
 
@@ -237,6 +304,9 @@ fn retire(s: &mut Studio, panel: Panel) {
         Panel::Browser => {}
     }
     panel.set_floated(s, false);
+    if matches!(panel, Panel::Mixer | Panel::Devices) {
+        remember(s);
+    }
     s.layout.mark();
 }
 
@@ -305,6 +375,7 @@ fn join(s: &mut Studio, split: Split) {
     release_devices(s);
     s.float_group.split = Some(split);
     s.float_group.revision += 1;
+    remember(s);
 }
 
 pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
@@ -432,6 +503,7 @@ fn split_controls(mut bar: El, p: &Palette, g: Geometry, revision: u64) -> El {
                 {
                     // Invalidate callbacks retained by the previous orientation.
                     s.float_group.revision += 1;
+                    remember(s);
                     tx.focus_when_shown(key, true);
                     tx.instant();
                 }
@@ -462,6 +534,7 @@ fn resize(s: &mut Studio, tx: &mut Tx, revision: u64, ratio: f32) {
         && let Some(split) = &mut s.float_group.split
     {
         split.resize(ratio, true);
+        remember(s);
         tx.instant();
     }
 }
@@ -539,6 +612,9 @@ fn split_view(s: &Studio, p: &Palette, g: Geometry, revision: u64) -> El {
                 split.cancel();
             } else {
                 split.resize(g.bounded(d.data + delta / g.extent()), d.phase == Phase::Up);
+                if d.phase == Phase::Up {
+                    remember(s);
+                }
             }
             tx.instant();
         })
@@ -603,6 +679,146 @@ mod tests {
         rt.update(|s, tx| s.request(crate::Transition::Open(fixture()), tx));
         rt.frame(0.016);
         assert_ne!(rt.state.session_id, previous);
+    }
+
+    fn restore_poll(rt: &mut Runtime<Studio>) {
+        rt.update(|s, tx| super::super::restore_floats_with(s, tx, || false));
+        rt.frame(0.016);
+    }
+
+    #[test]
+    fn cold_restart_waits_for_recent_then_restores_one_committed_stack() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("float-{}", uuid::Uuid::new_v4()));
+        let mut rt = studio()?;
+        let mixer = detach(&mut rt, Panel::Mixer);
+        let devices = detach(&mut rt, Panel::Devices);
+        rt.state.layout.flush(&dir);
+        rt.with_window(&devices, |w| {
+            w.frame(0.);
+            w.click("float-join-mixer");
+            w.frame(0.016);
+        })
+        .unwrap();
+        rt.frame(0.016);
+        rt.with_window(&mixer, |w| {
+            w.window_focus(true);
+            w.frame(0.);
+            for key in ["float-axis", "float-swap", "float-more"] {
+                w.update(|s, _| s.layout.flush(&dir));
+                assert!(!w.state.layout.dirty);
+                w.click(key);
+                w.frame(0.016);
+                assert!(w.state.layout.dirty, "{key}");
+            }
+            // Quit mid-drag without explicitly saving a Compose preset.
+            let (x, y) = w.find("float-divider").unwrap();
+            w.pointer_down(x, y);
+            w.pointer_move(x, y - 40.);
+            w.frame(0.016);
+            assert!(w.state.float_group.split.as_ref().unwrap().previewing());
+        })
+        .unwrap();
+        rt.state.layout.flush(&dir);
+        drop(rt);
+
+        let mut rt = studio()?;
+        rt.update(|s, _| {
+            s.layout = crate::layout::Layout::load(&dir);
+            s.layout.recents.entries.push(crate::recents::RecentEntry {
+                path: fixture(),
+                last_used_utc: String::new(),
+                pinned: true,
+            });
+            s.welcome = Some(crate::welcome::State::default());
+        });
+        let demo = rt.state.session_id;
+        restore_poll(&mut rt);
+        restore_poll(&mut rt);
+        assert!(rt.shared_window_keys().is_empty() && rt.state.float_handles.is_empty());
+        assert!(!rt.state.layout.floats_restored && rt.state.layout.float_mixer);
+        assert!(rt.find("welcome-recent-0").is_some());
+        rt.click("welcome-recent-0");
+        rt.frame(0.016);
+        assert_ne!(rt.state.session_id, demo);
+        let doc = rt.state.song.doc().clone();
+        restore_poll(&mut rt);
+        restore_poll(&mut rt);
+        let new = rt.state.float_handles[Panel::Mixer.key()].key().to_owned();
+        assert_eq!(rt.shared_window_keys(), [new.as_str()]);
+        assert!(!rt.state.layout.float_devices && Panel::Devices.floated(&rt.state));
+        assert_eq!(rt.state.float_group.saved_ratio(), Some(5500));
+        assert_eq!(rt.state.float_group.saved_arrangement(), Some((true, true)));
+        rt.with_window(&new, |w| {
+            w.frame(0.);
+            let (_, y) = w.find("float-divider").unwrap();
+            assert!(w.find("fx-track").unwrap().1 < y);
+            assert!(w.find("mix-bank").unwrap().1 > y);
+        })
+        .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn welcome_keeps_legacy_compose_intent_but_redock_wins_on_restart() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("compose-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir)?;
+        std::fs::write(
+            dir.join("workspace-compose-v1.json"),
+            br#"{
+            "version":1,"ratio_bp":5000,"left":"notes","height":400,
+            "browser":false,"browser_width":240,"mixer_devices_ratio":6137,
+            "mixer_devices_arrangement":[true,false]
+        }"#,
+        )?;
+        let mut rt = studio()?;
+        rt.update(|s, _| {
+            s.paths.local = dir.clone();
+            crate::workspace::restore_startup(s);
+            s.welcome = Some(crate::welcome::State::default());
+        });
+        restore_poll(&mut rt);
+        assert!(rt.shared_window_keys().is_empty());
+        rt.click("welcome-enter");
+        restore_poll(&mut rt);
+        assert_eq!(rt.state.float_group.saved_ratio(), Some(6137));
+        let mixer = rt.state.float_handles[Panel::Mixer.key()].key().to_owned();
+        assert!(rt.request_close_window(&mixer));
+        rt.state.layout.flush(&dir);
+        drop(rt);
+
+        let mut rt = studio()?;
+        rt.update(|s, _| {
+            s.paths.local = dir.clone();
+            s.layout = crate::layout::Layout::load(&dir);
+            crate::workspace::restore_startup(s);
+        });
+        restore_poll(&mut rt);
+        assert!(crate::workspace::active(&rt.state));
+        assert!(rt.shared_window_keys().is_empty());
+        assert!(!Panel::Mixer.floated(&rt.state) && !Panel::Devices.floated(&rt.state));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_group_is_local_to_the_split() -> anyhow::Result<()> {
+        for broken in [
+            serde_json::json!({"joined":{"ratio_bp":10000,"vertical":true,"swapped":false}}),
+            serde_json::json!({"joined":{"ratio_bp":"invalid"}}),
+            serde_json::json!({"future":42}),
+        ] {
+            let layout: crate::layout::Layout = serde_json::from_value(serde_json::json!({
+                "audio_device_id":"retained", "float_mixer":true, "float_mixer_devices":broken,
+            }))?;
+            assert_eq!(layout.audio_device_id.as_deref(), Some("retained"));
+            assert!(
+                layout.float_mixer
+                    && layout.float_mixer_devices == Some(SavedGroup(GroupLayout::Separate))
+            );
+        }
+        Ok(())
     }
 
     #[test]
