@@ -755,10 +755,20 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     let mut y = 22. * u;
     for (i, t) in templates::TEMPLATES.iter().enumerate() {
         let spec: &'static TemplateSpec = t;
+        let contents = format!(
+            "{} BPM · Empty audio tracks: {}",
+            t.tempo,
+            t.tracks
+                .iter()
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
         let card = el()
             .key(card_key("welcome-template", i))
             .role("button")
-            .label(format!("New project: {}", t.name))
+            .label(format!("New project: {} · {contents}", t.name))
+            .help(contents)
             .size(col_w, 54. * u)
             .radius(6. * u)
             .fill(p.panel)
@@ -3141,6 +3151,16 @@ mod tests {
         let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
         rt.frame(0.);
         // Electronic production is index 1 in the template list.
+        let cards = rt.elements();
+        let choice = cards
+            .iter()
+            .find(|e| e.key.as_deref() == Some("welcome-template-1"))
+            .unwrap();
+        let name = choice.label.as_deref().unwrap();
+        assert!(name.contains("124 BPM") && name.contains("Empty audio tracks"));
+        for (track, _) in crate::templates::TEMPLATES[1].tracks {
+            assert!(name.contains(*track));
+        }
         rt.click("welcome-template-1");
         rt.frame(0.016);
         rt.resolve_file_dialog(Some(target.clone())).unwrap();

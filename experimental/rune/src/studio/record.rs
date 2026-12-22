@@ -109,9 +109,26 @@ fn arm(s: &mut Studio) {
     };
 }
 
+// Present the same concrete input blockers on the armed page and at admission.
+// The controller remains authoritative for the track, clock and take itself.
+fn input_blockers(s: &Studio) -> Option<String> {
+    let mut issues = Vec::new();
+    if s.lost {
+        issues.push("Reconnect audio in Settings");
+    } else if s.null {
+        issues.push("Choose a live output in Settings to record");
+    }
+    if s.record.scan.is_some() {
+        issues.push("Wait for the input scan");
+    } else if s.record.missing() {
+        issues.push("Select another input or rescan");
+    }
+    (!issues.is_empty()).then(|| issues.join(" · "))
+}
+
 fn start(s: &mut Studio) {
-    if s.null || s.lost || s.record.scan.is_some() || s.record.missing() {
-        s.notice = "Check audio and select an available input first".into();
+    if let Some(reason) = input_blockers(s) {
+        s.notice = reason;
         return;
     }
     s.notice = match s
@@ -274,6 +291,7 @@ fn controls(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     } else {
         format!("Start    /    tick {}", s.position)
     };
+    let blockers = input_blockers(s);
     let (status, hint) = match phase {
         Phase::Idle if offline => (
             "Input unavailable",
@@ -282,6 +300,10 @@ fn controls(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         Phase::Idle => (
             "Standby",
             "Select the destination in Arrange. Arm reserves the track without opening the microphone.",
+        ),
+        Phase::Armed if blockers.is_some() => (
+            "Armed · input unavailable",
+            blockers.as_deref().unwrap_or_default(),
         ),
         Phase::Armed => (
             "Armed",
@@ -572,9 +594,7 @@ fn controls(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     type Action = (&'static str, &'static str, fn(&mut Studio));
     let action: Option<Action> = match phase {
         Phase::Idle if !offline => Some(("rec-arm", "Arm track", arm)),
-        Phase::Armed if !offline && !s.record.missing() && s.record.scan.is_none() => {
-            Some(("rec-start", "Start recording", start))
-        }
+        Phase::Armed if blockers.is_none() => Some(("rec-start", "Start recording", start)),
         Phase::Recording if cfg.length == Length::Manual => {
             Some(("rec-stop", "Stop recording", |s| s.record.take.stop()))
         }
