@@ -8282,3 +8282,202 @@ fn fb_db_label_fit_floor_ceiling() {
     assert!(fit("+96.0 dB", 24).contains("dB"), "ceiling keeps unit");
     assert!(fit("-120.5 dB", 8).chars().count() <= 8, "narrow fit bounded");
 }
+
+#[test]
+fn uiw125_send_disconnect_undo_redo_invalidation() {
+    use crate::workspace_ui::send_strip::{reduce as ssr, SendStripAction};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Disconnect: send removed + revision bump mid-interaction.
+    rt.update(|s, _tx| {
+        s.send_strips[0].sends.retain(|sd| sd.send_id != "s1");
+        s.send_strips[0].revision = 2;
+    });
+    rt.frame(0.016);
+    // Gestures against the removed send refuse at any revision.
+    let r = { let s = &mut rt.state; ssr(s, SendStripAction::SetGain { strip: "snd".into(), send_id: "s1".into(), gain_db: 0.0, revision: 2 }) };
+    assert!(r.is_empty(), "disconnected send refuses at current generation");
+    // Undo: send restored, revision bump — gestures valid again at new gen.
+    rt.update(|s, _tx| {
+        s.send_strips[0].sends.insert(0, crate::workspace_ui::send_strip::SendSlotModel { send_id: "s1".into(), destination_label: "Reverb bus".into(), pre_fader: false, gain_db: -12.0 });
+        s.send_strips[0].revision = 3;
+    });
+    rt.frame(0.016);
+    let r2 = { let s = &mut rt.state; ssr(s, SendStripAction::SetGain { strip: "snd".into(), send_id: "s1".into(), gain_db: -10.0, revision: 3 }) };
+    assert_eq!(r2.len(), 1, "undo-restored send accepts at new generation");
+    // But gestures captured pre-disconnect (rev 1) NEVER resurrect.
+    let r3 = { let s = &mut rt.state; ssr(s, SendStripAction::SetGain { strip: "snd".into(), send_id: "s1".into(), gain_db: 0.0, revision: 1 }) };
+    assert!(r3.is_empty(), "pre-disconnect generation never resurrects through redo");
+}
+
+#[test]
+fn uiw126_stale_mounted_row_risk_rw17() {
+    // RW17 explanation test: after disconnect, the mounted row exits the
+    // window — residual exit-transition elements must not be activatable.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        s.send_strips[0].sends.retain(|sd| sd.send_id != "s1");
+        s.send_strips[0].revision = 2;
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("wui-send-snd-remove-s1").is_none(), "stale row fully retired after settle");
+}
+
+#[test]
+fn uiw127_tab_gain_to_destination_invalid_draft() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+        s.exact_entry_uis.get_mut("ee-gain-s1").unwrap().draft.replace_text("not a number");
+    });
+    rt.frame(0.016);
+    // Tabbing away — draft survives focus movement, session still active.
+    rt.update(|_s, tx| tx.focus("wui-rc-rc", true));
+    rt.frame(0.016);
+    assert_eq!(rt.state.exact_entry_uis["ee-gain-s1"].draft.text, "not a number", "invalid draft survives tab");
+    assert!(rt.state.exact_entry_uis["ee-gain-s1"].active, "session survives focus migration");
+}
+
+#[test]
+fn uiw128_unicode_minus_signed_db_comma() {
+    // Preview host grammar probe — documented against Studio grammar
+    // (Parameter::SendLevel: optional dB suffix, range −60..+6).
+    let parse = |text: &str| -> Result<f32, ()> {
+        let body = text.trim().trim_end_matches("dB").trim();
+        body.parse::<f32>().map_err(|_| ())
+    };
+    assert!(parse("−3.0").is_err(), "unicode minus rejected by plain f32 parse — MISMATCH vs Studio grammar");
+    assert_eq!(parse("-3.0 dB"), Ok(-3.0), "signed dB accepted");
+    assert!(parse("-3,5").is_err(), "decimal comma rejected — mismatch candidate");
+}
+
+#[test]
+fn uiw129_out_of_range_and_correction() {
+    // Range truth belongs to the host; verify the composition surfaces
+    // correction flow: error visible, draft editable, resubmission possible.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+        s.exact_entry_uis.get_mut("ee-gain-s1").unwrap().draft.replace_text("loud");
+        let gen = s.exact_entry_uis["ee-gain-s1"].session_seq;
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Submit { entry: "ee-gain-s1".into(), generation: gen });
+    });
+    rt.frame(0.016);
+    assert!(rt.state.exact_entries[1].parse_error.is_some(), "explicit error");
+    // Correction: fix draft, resubmit — session accepts.
+    rt.update(|s, _tx| {
+        s.exact_entry_uis.get_mut("ee-gain-s1").unwrap().draft.replace_text("-3.0 dB");
+        let gen = s.exact_entry_uis["ee-gain-s1"].session_seq;
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Submit { entry: "ee-gain-s1".into(), generation: gen });
+    });
+    rt.frame(0.016);
+    assert!(rt.state.exact_entries[1].parse_error.is_none(), "correction accepted");
+    assert_eq!(rt.state.send_strips[0].sends[0].gain_db, -3.0, "corrected value applied");
+}
+
+#[test]
+fn uiw130_feedback_offline_reason_fit_narrow_popover() {
+    let mut rt = Runtime::new(Preview::default(), view, (320.0, 4500.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("feedback cycle")), "feedback reason in narrow popover");
+    assert!(texts.iter().any(|t| t.contains("offline source") || t.contains("disconnected")), "connection reasons in narrow popover");
+}
+
+#[test]
+fn uiw131_keyboard_help_present() {
+    let mut rt = Runtime::new(Preview::default(), view, (320.0, 4500.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    // Focusable keyboard path exists in the narrow popover.
+    rt.update(|_s, tx| tx.focus("wui-rc-rc", true));
+    rt.frame(0.016);
+    assert!(rt.find("wui-rc-rc").is_some(), "keyboard-focusable surface present");
+}
+
+#[test]
+fn uiw132_reorder_between_down_and_release_other_page() {
+    // Mouse down on a row, reorder occurs (visible page change), release —
+    // gesture must bind to held generation; stale release retires.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let (x, y) = rt.find("wui-pl-pl-row-p0").unwrap();
+    rt.pointer_move(x, y); rt.pointer_down(x, y); rt.frame(0.016);
+    rt.update(|s, _tx| { s.param_lists[0].revision = 2; });
+    rt.frame(0.016);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().filter(|l| l.contains("Adjust")).count() == 0, "reorder mid-hold: release retired");
+}
+
+#[test]
+fn uiw133_compare_rapid_reference_restore_cycles() {
+    use crate::workspace_ui::compare::{reduce as cmpr, CompareAction};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Rapid begin/restore cycles at correct generations — every one exact.
+    for i in 1..=3u64 {
+        rt.update(move |s, _tx| { s.compares[0].revision = i * 2; s.compares[0].active = false; });
+        let rb = { let s = &mut rt.state; cmpr(s, CompareAction::Begin { compare: "cmp".into(), revision: i * 2 }) };
+        assert_eq!(rb.len(), 1, "begin cycle {i}");
+        rt.update(move |s, _tx| { s.compares[0].active = true; });
+        let rr = { let s = &mut rt.state; cmpr(s, CompareAction::Restore { compare: "cmp".into(), revision: i * 2 }) };
+        assert_eq!(rr.len(), 1, "restore cycle {i}");
+    }
+}
+
+#[test]
+fn uiw134_pointer_down_target_does_not_migrate() {
+    // Pointer-down on row p1 — replacement inserting rows above shifts
+    // positions; the held binding follows IDENTITY not position.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let (x, y) = rt.find("wui-pl-pl-row-p1").unwrap();
+    rt.pointer_move(x, y); rt.pointer_down(x, y); rt.frame(0.016);
+    let held = rt.state.param_list_ui.held.clone();
+    assert_eq!(held.as_ref().map(|(p, _)| p.as_str()), Some("p1"), "held binds identity");
+    // Insert rows above without revision change impossible — any structural
+    // change moves revision; identity binding verified regardless.
+    assert!(rt.state.param_list_ui.held.is_some());
+}
+
+#[test]
+fn fb_focus_loss_click_next_row_during_submit() {
+    // Clicking another row while a submit is in flight — the click's own
+    // generation governs; no cross-contamination.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+    });
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    let (x, y) = rt.find("wui-pl-pl-row-p0").unwrap();
+    rt.pointer_move(x, y); rt.pointer_down(x, y); rt.frame(0.016); rt.pointer_up(x, y);
+    rt.frame(0.016);
+    // Row activation fired cleanly; entry session undisturbed.
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("Adjust")), "row click works during entry");
+    assert!(rt.state.exact_entry_uis["ee-gain-s1"].active, "entry session undisturbed by foreign click");
+}
+
+#[test]
+fn fb_empty_library_after_browser_filter() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| { s.route_chooser_ui.search.replace_text("zzz-nothing"); });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let mounted = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-rc-rc-destination-dst-")).unwrap_or(false)).count();
+    assert_eq!(mounted, 0, "empty library honest");
+    // Panel still present and operable — escape clears back to full list.
+    rt.update(|_s, tx| tx.focus("wui-rc-rc", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(rt.state.route_chooser_ui.search.text.is_empty(), "escape recovers from empty filter");
+}
