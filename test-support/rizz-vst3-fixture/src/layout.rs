@@ -7,6 +7,7 @@ pub(super) enum Case {
     Stereo(i32, i32), // released input and output bus counts
     Mono,
     Key,
+    Detector(i32),
     Aux,
     Multi,
     Change,
@@ -63,7 +64,7 @@ impl Plugin {
             (AUDIO, OUTPUT, Case::Stereo(_, outs)) => outs,
             (AUDIO, INPUT, Case::Invalid) => -1,
             (AUDIO, INPUT, Case::Aux) => 1,
-            (AUDIO, INPUT, Case::Key | Case::Fail | Case::Mandatory) => 2,
+            (AUDIO, INPUT, Case::Key | Case::Detector(_) | Case::Fail | Case::Mandatory) => 2,
             (AUDIO, INPUT, Case::Change) if self.layout.restored.load(Relaxed) => 2,
             (AUDIO, INPUT, Case::Restart) if self.layout.switched.load(Relaxed) => 2,
             (AUDIO, OUTPUT, Case::Multi) => 3,
@@ -118,6 +119,16 @@ impl Plugin {
     }
 
     pub(super) fn arrangement(&self, dir: BusDirection, i: i32) -> SpeakerArrangement {
+        if let Case::Detector(width) = self.class.case
+            && dir == INPUT
+            && i == 1
+        {
+            return if width == 1 {
+                SpeakerArr::kMono
+            } else {
+                SpeakerArr::kStereo
+            };
+        }
         if self.class.case == Case::Mono
             || (self.class.case == Case::ActiveWidth
                 && dir == OUTPUT
@@ -152,6 +163,23 @@ impl Plugin {
                 let active = active.load(Relaxed);
                 let bus = unsafe { &mut *table.add(i as usize) };
                 let channels = unsafe { bus.__field0.channelBuffers32 };
+                if let Case::Detector(width) = self.class.case
+                    && dir == INPUT
+                    && i == 1
+                {
+                    if active {
+                        if bus.numChannels != width
+                            || channels.is_null()
+                            || (0..width)
+                                .any(|ch| unsafe { (*channels.add(ch as usize)).is_null() })
+                        {
+                            return false;
+                        }
+                    } else if bus.numChannels != 0 || !channels.is_null() {
+                        return false;
+                    }
+                    continue;
+                }
                 if released {
                     // The release host must deactivate all auxiliaries and
                     // send an empty entry at each inactive bus index.

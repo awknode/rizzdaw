@@ -128,8 +128,17 @@ static LAYOUTS: [Descriptor; 18] = [
     layout::descriptor(18, "ActiveWidth", Case::ActiveWidth, false),
 ];
 
+// Separate synthetic detector factory. Neither historical inventory is
+// changed, and an ordinary build cannot accidentally enable these classes.
+static DETECTORS: [Descriptor; 2] = [
+    layout::descriptor(19, "Key Mono", Case::Detector(1), false),
+    layout::descriptor(20, "Key Stereo", Case::Detector(2), false),
+];
+
 fn classes() -> &'static [Descriptor] {
-    if option_env!("RIZZ_VST3_LAYOUTS") == Some("1") {
+    if option_env!("RIZZ_VST3_DETECTORS") == Some("1") {
+        &DETECTORS
+    } else if option_env!("RIZZ_VST3_LAYOUTS") == Some("1") {
         &LAYOUTS
     } else {
         &CLASSES
@@ -365,6 +374,10 @@ impl IComponentTrait for Plugin {
                 ("Changed", self.arrangement(dir, index).count_ones() as i32)
             }
             (AUDIO, _) if self.class.case == Case::Mono => ("Mono", 1),
+            (AUDIO, INPUT) if aux && matches!(self.class.case, Case::Detector(_)) => (
+                "External Key",
+                self.arrangement(dir, index).count_ones() as i32,
+            ),
             (AUDIO, INPUT) if aux && self.class.case.released() => ("Aux In", 2),
             (AUDIO, OUTPUT) if aux && self.class.case.released() => ("Aux Out", 2),
             (AUDIO, _) if aux => ("Extra", if index == 2 { 2 } else { 1 }),

@@ -8,6 +8,9 @@ use rizz_plugin_clap::host_service::{PluginHostEvent, PluginHostService, Restore
 use rizz_plugin_clap::param_ui::GenericParam;
 use std::collections::{HashMap, HashSet};
 
+#[path = "plugins/lanes.rs"]
+mod lanes;
+
 fn validate_param(params: &[GenericParam], id: u32, expected: Option<&GenericParam>) -> Result<()> {
     let mut matches = params.iter().filter(|p| p.info.id == id);
     let live = matches.next().context("Parameter is unavailable")?;
