@@ -1,0 +1,91 @@
+{
+  "boundaries": [
+    "structural mirror is exact arithmetic/control-flow evidence, not rendered egui measurement",
+    "the helper is isolated experimental reference code and is not joined to Studio",
+    "automation equivalence means normalized host writes through canonical patch state, not a DAW automation lane execution",
+    " audible output is unaffected because this fixture compares input/state wire values only"
+  ],
+  "consumerPathsReadOnly": [
+    "crates/rizz-ui/src/views/forge/mod.rs",
+    "crates/rizz-ui/src/widgets/knob.rs",
+    "crates/rizz-vm/src/forge/control.rs"
+  ],
+  "env1AttackCurve": {
+    "automationEqualsHelperStep": true,
+    "automationNormalizedWriteWire": 0.51,
+    "canonicalStepWire": 0.51,
+    "helper": {
+      "canonicalPosition": 0.51,
+      "clamp": "None",
+      "displayPositionF32": 0.5099999904632568,
+      "f32WritebackAbsError": 9.536743172944284e-9,
+      "f32WritebackPosition": 0.5099999904632568
+    },
+    "helperEqualsCanonicalStep": true,
+    "helperWire": 0.51,
+    "key": "env1.attack_curve",
+    "legacyStudioF32Mirror": {
+      "absDifferenceFromCanonical": 9.536743172944284e-9,
+      "equalsCanonicalStep": false,
+      "wireAfterApply": 0.5099999904632568,
+      "wireFromChange": 0.5099999904632568
+    },
+    "normalizedStep": 0.01,
+    "publicPrecision": {
+      "directInputPreservedExactly": true,
+      "directNormalizedInput": 0.625123456789,
+      "directReadout": "25.02 %",
+      "directWire": 0.625123456789,
+      "helperDoesNotQuantizeDirectInput": true
+    },
+    "startPosition": 0.5,
+    "unit": "%"
+  },
+  "fixture": "fw35-canonical-step-conversion",
+  "helper": {
+    "function": "continuous_step_conversion",
+    "precisionRule": "step helper is modality-scoped; direct typed, drag and automation normalized input is not quantized to the step grid",
+    "repositoryPath": "experimental/forge-visual-model/src/lib.rs",
+    "writeBackRule": "write canonical_position f64 only; display_position_f32 is presentation-only and must not be written back"
+  },
+  "integrationExpectedData": {
+    "automationEquivalence": "a host automation write of the same f64 normalized position must serialize the same wire value as the keyboard step",
+    "display": "cast to f32 only for legacy knob geometry/readout placement after the canonical value is decided",
+    "keyboardStep": "compute start_position + delta_steps * normalized_step in f64, clamp once, write that exact f64 normalized position",
+    "publicPrecision": "do not round direct continuous input to 1% or 0.1% step grid"
+  },
+  "osc1Pos": {
+    "automationEqualsHelperStep": true,
+    "automationNormalizedWriteWire": 0.01,
+    "canonicalStepWire": 0.01,
+    "helper": {
+      "canonicalPosition": 0.01,
+      "clamp": "None",
+      "displayPositionF32": 0.009999999776482582,
+      "f32WritebackAbsError": 2.2351741811588166e-10,
+      "f32WritebackPosition": 0.009999999776482582
+    },
+    "helperEqualsCanonicalStep": true,
+    "helperWire": 0.01,
+    "key": "osc1.pos",
+    "legacyStudioF32Mirror": {
+      "absDifferenceFromCanonical": 2.2351741811588166e-10,
+      "equalsCanonicalStep": false,
+      "wireAfterApply": 0.009999999776482582,
+      "wireFromChange": 0.009999999776482582
+    },
+    "normalizedStep": 0.01,
+    "publicPrecision": {
+      "directInputPreservedExactly": true,
+      "directNormalizedInput": 0.625123456789,
+      "directReadout": "0.625",
+      "directWire": 0.625123456789,
+      "helperDoesNotQuantizeDirectInput": true
+    },
+    "startPosition": 0.0,
+    "unit": "r"
+  },
+  "schema": 1,
+  "source": "canonical ScalarControl execution plus exact structural mirror of current Studio continuous Knob f32 conversion; no rendered UI",
+  "studioConsumerPin": "6e060c47522d7256beadd22bcf2902cd1a1f2d08"
+}

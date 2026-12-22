@@ -1,0 +1,448 @@
+{
+  "boundaries": [
+    "structural mirror is exact arithmetic/control-flow evidence, not rendered egui measurement",
+    "no DAW automation lane was executed; automation equivalence is canonical normalized patch-state equivalence",
+    "legacy mirror includes Knob response.changed epsilon behavior at end stops",
+    "helper is isolated experimental reference code and not joined to Studio"
+  ],
+  "env1AttackCurve": {
+    "arbitraryPrecisionNoGridSnap": {
+      "finalCanonicalWire": 0.625123456789,
+      "finalLegacyWire": 0.6251234412193298,
+      "initialWire": 0.625123456789,
+      "reverseRestoredInitialExactly": true,
+      "startPosition": 0.625123456789,
+      "steps": [
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.6351234567890001,
+          "canonicalWire": 0.6351234567890001,
+          "clamp": "None",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 2.5106413392705917e-8,
+          "fine": false,
+          "index": 0,
+          "label": "coarse up",
+          "legacyAbsDifference": 2.5106413392705917e-8,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.6351234316825867
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.625123456789,
+          "canonicalWire": 0.625123456789,
+          "clamp": "None",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 1.5569670219761633e-8,
+          "fine": false,
+          "index": 1,
+          "label": "coarse down",
+          "legacyAbsDifference": 1.5569670219761633e-8,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.6251234412193298
+        }
+      ]
+    },
+    "fineReverse": {
+      "finalCanonicalWire": 0.5,
+      "finalLegacyWire": 0.5,
+      "initialWire": 0.5,
+      "reverseRestoredInitialExactly": true,
+      "startPosition": null,
+      "steps": [
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.501,
+          "canonicalWire": 0.501,
+          "clamp": "None",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 1.2874603272372553e-8,
+          "fine": true,
+          "index": 0,
+          "label": "fine up",
+          "legacyAbsDifference": 1.2874603272372553e-8,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.5009999871253967
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.5,
+          "canonicalWire": 0.5,
+          "clamp": "None",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": true,
+          "index": 1,
+          "label": "fine down",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 0.5
+        }
+      ]
+    },
+    "lowerEndStop": {
+      "finalCanonicalWire": 0.01,
+      "finalLegacyWire": 0.009999999776482582,
+      "initialWire": 0.005,
+      "reverseRestoredInitialExactly": false,
+      "startPosition": 0.005,
+      "steps": [
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.0,
+          "canonicalWire": 0.0,
+          "clamp": "Lower",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": false,
+          "index": 0,
+          "label": "cross lower",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 0.0
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.0,
+          "canonicalWire": 0.0,
+          "clamp": "Lower",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": false,
+          "index": 1,
+          "label": "repeat at lower",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 0.0
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.01,
+          "canonicalWire": 0.01,
+          "clamp": "None",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 2.2351741811588166e-10,
+          "fine": false,
+          "index": 2,
+          "label": "reverse up",
+          "legacyAbsDifference": 2.2351741811588166e-10,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.009999999776482582
+        }
+      ]
+    },
+    "reverseNeutral": {
+      "finalCanonicalWire": 0.5,
+      "finalLegacyWire": 0.5,
+      "initialWire": 0.5,
+      "reverseRestoredInitialExactly": true,
+      "startPosition": null,
+      "steps": [
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.51,
+          "canonicalWire": 0.51,
+          "clamp": "None",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 9.536743172944284e-9,
+          "fine": false,
+          "index": 0,
+          "label": "coarse up",
+          "legacyAbsDifference": 9.536743172944284e-9,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.5099999904632568
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.5,
+          "canonicalWire": 0.5,
+          "clamp": "None",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": false,
+          "index": 1,
+          "label": "coarse down",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 0.5
+        }
+      ]
+    },
+    "upperEndStop": {
+      "finalCanonicalWire": 0.99,
+      "finalLegacyWire": 0.9900000095367432,
+      "initialWire": 0.995,
+      "reverseRestoredInitialExactly": false,
+      "startPosition": 0.995,
+      "steps": [
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 1.0,
+          "canonicalWire": 1.0,
+          "clamp": "Upper",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": false,
+          "index": 0,
+          "label": "cross upper",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 1.0
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 1.0,
+          "canonicalWire": 1.0,
+          "clamp": "Upper",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": false,
+          "index": 1,
+          "label": "repeat at upper",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 1.0
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.99,
+          "canonicalWire": 0.99,
+          "clamp": "None",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 9.536743172944284e-9,
+          "fine": false,
+          "index": 2,
+          "label": "reverse down",
+          "legacyAbsDifference": 9.536743172944284e-9,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.9900000095367432
+        }
+      ]
+    }
+  },
+  "fixture": "fw36-step-conversion-edges",
+  "integrationExpectedData": {
+    "automationEquivalence": "for every row, SetPosition(helper canonical_position) equals canonical Gesture::Step wire output",
+    "endStops": "clamp once in f64; repeated input at an end stop leaves the canonical wire unchanged; reverse input leaves the end stop immediately",
+    "publicPrecision": "arbitrary direct input is not snapped to a step grid; stepping adds exact f64 normalized delta to that input",
+    "reverseSteps": "coarse and fine reverse sequences restore exact grid-aligned starting wire values"
+  },
+  "osc1Pos": {
+    "arbitraryPrecisionNoGridSnap": {
+      "finalCanonicalWire": 0.625123456789,
+      "finalLegacyWire": 0.6251234412193298,
+      "initialWire": 0.625123456789,
+      "reverseRestoredInitialExactly": true,
+      "startPosition": 0.625123456789,
+      "steps": [
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.6351234567890001,
+          "canonicalWire": 0.6351234567890001,
+          "clamp": "None",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 2.5106413392705917e-8,
+          "fine": false,
+          "index": 0,
+          "label": "coarse up",
+          "legacyAbsDifference": 2.5106413392705917e-8,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.6351234316825867
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.625123456789,
+          "canonicalWire": 0.625123456789,
+          "clamp": "None",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 1.5569670219761633e-8,
+          "fine": false,
+          "index": 1,
+          "label": "coarse down",
+          "legacyAbsDifference": 1.5569670219761633e-8,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.6251234412193298
+        }
+      ]
+    },
+    "fineReverse": {
+      "finalCanonicalWire": 0.0,
+      "finalLegacyWire": 0.0,
+      "initialWire": 0.0,
+      "reverseRestoredInitialExactly": true,
+      "startPosition": null,
+      "steps": [
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.001,
+          "canonicalWire": 0.001,
+          "clamp": "None",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 4.749745128457272e-11,
+          "fine": true,
+          "index": 0,
+          "label": "fine up",
+          "legacyAbsDifference": 4.749745128457272e-11,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.0010000000474974513
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.0,
+          "canonicalWire": 0.0,
+          "clamp": "None",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": true,
+          "index": 1,
+          "label": "fine down",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 0.0
+        }
+      ]
+    },
+    "lowerEndStop": {
+      "finalCanonicalWire": 0.01,
+      "finalLegacyWire": 0.009999999776482582,
+      "initialWire": 0.005,
+      "reverseRestoredInitialExactly": false,
+      "startPosition": 0.005,
+      "steps": [
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.0,
+          "canonicalWire": 0.0,
+          "clamp": "Lower",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": false,
+          "index": 0,
+          "label": "cross lower",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 0.0
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.0,
+          "canonicalWire": 0.0,
+          "clamp": "Lower",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": false,
+          "index": 1,
+          "label": "repeat at lower",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 0.0
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.01,
+          "canonicalWire": 0.01,
+          "clamp": "None",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 2.2351741811588166e-10,
+          "fine": false,
+          "index": 2,
+          "label": "reverse up",
+          "legacyAbsDifference": 2.2351741811588166e-10,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.009999999776482582
+        }
+      ]
+    },
+    "reverseNeutral": {
+      "finalCanonicalWire": 0.0,
+      "finalLegacyWire": 0.0,
+      "initialWire": 0.0,
+      "reverseRestoredInitialExactly": true,
+      "startPosition": null,
+      "steps": [
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.01,
+          "canonicalWire": 0.01,
+          "clamp": "None",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 2.2351741811588166e-10,
+          "fine": false,
+          "index": 0,
+          "label": "coarse up",
+          "legacyAbsDifference": 2.2351741811588166e-10,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.009999999776482582
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.0,
+          "canonicalWire": 0.0,
+          "clamp": "None",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": false,
+          "index": 1,
+          "label": "coarse down",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 0.0
+        }
+      ]
+    },
+    "upperEndStop": {
+      "finalCanonicalWire": 0.99,
+      "finalLegacyWire": 0.9900000095367432,
+      "initialWire": 0.995,
+      "reverseRestoredInitialExactly": false,
+      "startPosition": 0.995,
+      "steps": [
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 1.0,
+          "canonicalWire": 1.0,
+          "clamp": "Upper",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": false,
+          "index": 0,
+          "label": "cross upper",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 1.0
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 1.0,
+          "canonicalWire": 1.0,
+          "clamp": "Upper",
+          "delta": 1.0,
+          "displayOnlyF32WritebackAbsError": 0.0,
+          "fine": false,
+          "index": 1,
+          "label": "repeat at upper",
+          "legacyAbsDifference": 0.0,
+          "legacyEqualsCanonical": true,
+          "legacyStudioF32Wire": 1.0
+        },
+        {
+          "automationEquivalentToCanonicalStep": true,
+          "canonicalPosition": 0.99,
+          "canonicalWire": 0.99,
+          "clamp": "None",
+          "delta": -1.0,
+          "displayOnlyF32WritebackAbsError": 9.536743172944284e-9,
+          "fine": false,
+          "index": 2,
+          "label": "reverse down",
+          "legacyAbsDifference": 9.536743172944284e-9,
+          "legacyEqualsCanonical": false,
+          "legacyStudioF32Wire": 0.9900000095367432
+        }
+      ]
+    }
+  },
+  "schema": 1,
+  "source": "sequential canonical helper execution compared with exact structural mirror of current Studio f32 Knob step conversion; no rendered UI",
+  "studioConsumerPin": "6e060c47522d7256beadd22bcf2902cd1a1f2d08"
+}

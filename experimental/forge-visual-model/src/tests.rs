@@ -4239,3 +4239,124 @@ fn request_preset_token_decision_is_track_name_independent() {
         RequestPresetTokenDecision::NoPresetToken
     );
 }
+
+#[test]
+fn fw35_fixture_preserves_canonical_step_conversion() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw35-canonical-step-conversion.json"
+    ))
+    .expect("valid FW35 fixture");
+    assert_eq!(fixture["schema"], 1);
+    for key in ["env1AttackCurve", "osc1Pos"] {
+        let row = &fixture[key];
+        assert_eq!(row["helperEqualsCanonicalStep"], true);
+        assert_eq!(row["automationEqualsHelperStep"], true);
+        assert_eq!(row["publicPrecision"]["directInputPreservedExactly"], true);
+        assert_eq!(row["legacyStudioF32Mirror"]["equalsCanonicalStep"], false);
+    }
+    let env = &fixture["env1AttackCurve"];
+    assert_eq!(env["canonicalStepWire"], 0.51);
+    assert_eq!(env["helperWire"], 0.51);
+    assert_eq!(
+        env["legacyStudioF32Mirror"]["wireAfterApply"],
+        0.5099999904632568
+    );
+    assert!(
+        (env["legacyStudioF32Mirror"]["absDifferenceFromCanonical"]
+            .as_f64()
+            .unwrap()
+            - 9.536743172944284e-9)
+            .abs()
+            < 1e-15
+    );
+    let osc = &fixture["osc1Pos"];
+    assert_eq!(osc["canonicalStepWire"], 0.01);
+    assert_eq!(osc["helperWire"], 0.01);
+    assert_eq!(
+        osc["legacyStudioF32Mirror"]["wireAfterApply"],
+        0.009999999776482582
+    );
+    assert_eq!(
+        fixture["integrationExpectedData"]["publicPrecision"],
+        "do not round direct continuous input to 1% or 0.1% step grid"
+    );
+}
+
+#[test]
+fn fw36_fixture_preserves_step_conversion_edges() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw36-step-conversion-edges.json"))
+            .expect("valid FW36 fixture");
+    assert_eq!(fixture["schema"], 1);
+    for key in ["env1AttackCurve", "osc1Pos"] {
+        let cases = &fixture[key];
+        assert_eq!(
+            cases["reverseNeutral"]["reverseRestoredInitialExactly"],
+            true
+        );
+        assert_eq!(cases["fineReverse"]["reverseRestoredInitialExactly"], true);
+        assert_eq!(
+            cases["arbitraryPrecisionNoGridSnap"]["reverseRestoredInitialExactly"],
+            true
+        );
+
+        let upper = &cases["upperEndStop"]["steps"];
+        assert_eq!(upper[0]["canonicalWire"], 1.0);
+        assert_eq!(upper[0]["clamp"], "Upper");
+        assert_eq!(upper[1]["canonicalWire"], 1.0);
+        assert_eq!(upper[2]["canonicalWire"], 0.99);
+        assert_eq!(upper[2]["legacyEqualsCanonical"], false);
+
+        let lower = &cases["lowerEndStop"]["steps"];
+        assert_eq!(lower[0]["canonicalWire"], 0.0);
+        assert_eq!(lower[0]["clamp"], "Lower");
+        assert_eq!(lower[1]["canonicalWire"], 0.0);
+        assert_eq!(lower[2]["canonicalWire"], 0.01);
+        assert_eq!(lower[2]["legacyEqualsCanonical"], false);
+
+        for case in [
+            "reverseNeutral",
+            "upperEndStop",
+            "lowerEndStop",
+            "fineReverse",
+            "arbitraryPrecisionNoGridSnap",
+        ] {
+            for row in cases[case]["steps"].as_array().unwrap() {
+                assert_eq!(row["automationEquivalentToCanonicalStep"], true);
+            }
+        }
+    }
+    let osc_reverse = &fixture["osc1Pos"]["reverseNeutral"]["steps"];
+    assert_eq!(osc_reverse[0]["canonicalWire"], 0.01);
+    assert_eq!(osc_reverse[0]["legacyStudioF32Wire"], 0.009999999776482582);
+    assert_eq!(osc_reverse[1]["canonicalWire"], 0.0);
+    assert_eq!(osc_reverse[1]["legacyEqualsCanonical"], true);
+}
+
+#[test]
+fn continuous_step_conversion_validates_and_preserves_precision() {
+    use crate::{ContinuousStepClamp, continuous_step_conversion};
+    let conversion = continuous_step_conversion(0.5, 0.01, 1.0).unwrap();
+    assert_eq!(conversion.canonical_position, 0.51);
+    assert_eq!(conversion.clamp, ContinuousStepClamp::None);
+    assert!(conversion.f32_writeback_abs_error > 0.0);
+    assert_eq!(
+        continuous_step_conversion(0.995, 0.01, 1.0)
+            .unwrap()
+            .canonical_position,
+        1.0
+    );
+    assert_eq!(
+        continuous_step_conversion(0.995, 0.01, 1.0).unwrap().clamp,
+        ContinuousStepClamp::Upper
+    );
+    assert_eq!(
+        continuous_step_conversion(0.005, 0.01, -1.0)
+            .unwrap()
+            .canonical_position,
+        0.0
+    );
+    assert!(continuous_step_conversion(f64::NAN, 0.01, 1.0).is_err());
+    assert!(continuous_step_conversion(0.5, 0.0, 1.0).is_err());
+    assert!(continuous_step_conversion(0.5, 0.01, f64::INFINITY).is_err());
+}

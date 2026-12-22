@@ -1731,3 +1731,74 @@ impl RequestPresetTokenDecision {
         }
     }
 }
+
+/// Endpoint hit while converting a continuous keyboard/accessibility step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContinuousStepClamp {
+    None,
+    Lower,
+    Upper,
+}
+
+/// Exact canonical conversion for one continuous normalized step gesture.
+///
+/// `canonical_position` is the only value a consumer may write back to the
+/// patch. `display_position_f32` is presentation-only for legacy f32 knob
+/// geometry; writing it back introduces the FW32 f32 wire drift. Direct typed,
+/// drag or automation input is outside this helper and must not be quantized to
+/// the step grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContinuousStepConversion {
+    pub start_position: f64,
+    pub normalized_step: f64,
+    pub delta_steps: f64,
+    pub unclamped_position: f64,
+    pub canonical_position: f64,
+    pub display_position_f32: f32,
+    pub f32_writeback_position: f64,
+    pub f32_writeback_abs_error: f64,
+    pub clamp: ContinuousStepClamp,
+}
+
+/// Convert continuous keyboard/accessibility step input in the canonical f64
+/// normalized domain. This intentionally mirrors the semantic formula of
+/// canonical `Gesture::Step`, while keeping a reusable host-side reference for
+/// consumers whose widgets store positions as f32. The f32 copy is for display
+/// only; precision is maintained by writing `canonical_position` instead.
+pub fn continuous_step_conversion(
+    start_position: f64,
+    normalized_step: f64,
+    delta_steps: f64,
+) -> Result<ContinuousStepConversion, String> {
+    if !start_position.is_finite()
+        || !normalized_step.is_finite()
+        || !delta_steps.is_finite()
+        || !(0.0..=1.0).contains(&start_position)
+        || normalized_step <= 0.0
+        || normalized_step > 1.0
+    {
+        return Err("Unsupported continuous Forge step conversion".into());
+    }
+    let unclamped_position = start_position + delta_steps * normalized_step;
+    let canonical_position = unclamped_position.clamp(0.0, 1.0);
+    let clamp = if unclamped_position < 0.0 {
+        ContinuousStepClamp::Lower
+    } else if unclamped_position > 1.0 {
+        ContinuousStepClamp::Upper
+    } else {
+        ContinuousStepClamp::None
+    };
+    let display_position_f32 = canonical_position as f32;
+    let f32_writeback_position = f64::from(display_position_f32);
+    Ok(ContinuousStepConversion {
+        start_position,
+        normalized_step,
+        delta_steps,
+        unclamped_position,
+        canonical_position,
+        display_position_f32,
+        f32_writeback_position,
+        f32_writeback_abs_error: (f32_writeback_position - canonical_position).abs(),
+        clamp,
+    })
+}
