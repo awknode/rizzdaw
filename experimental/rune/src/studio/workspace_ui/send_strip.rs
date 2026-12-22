@@ -127,7 +127,7 @@ pub fn view<S: SendStripHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model
             .key(format!("{key}-tap-{}", slot.send_id))
             .role("button")
             .focusable(true)
-            .label(format!("tap: {tap_label}"))
+            .label(format!("{tap_label} tap for send to {}", slot.destination_label))
             .child(text(format!("tap: {tap_label}")))
             .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
                 if s.send_strip_model(&skey).is_none() { return; }
@@ -145,7 +145,7 @@ pub fn view<S: SendStripHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model
             .key(format!("{key}-gain-{}", slot.send_id))
             .role("spinbutton")
             .focusable(true)
-            .label(format!("send gain {}", fmt_db(slot.gain_db)))
+            .label(format!("send gain {} to {}", fmt_db(slot.gain_db), slot.destination_label))
             .child(text(fmt_db(slot.gain_db)))
             .on_key_preview(move |s: &mut S, ev, _tx| {
                 let cur = s.send_strip_model(&skey3).and_then(|m| m.sends.iter().find(|sd| sd.send_id == sid3)).map(|sd| sd.gain_db);
