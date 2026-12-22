@@ -10,6 +10,7 @@ publish = false
 description = "RT-safe native voice/event wrapper around the public Manifold plucked-string kernel"
 
 [dependencies]
+manifold-node = { git = "https://github.com/ShamanicArts/manifold.git", rev = "cc42fb663b94811eea403b369a63cc8c53659d03" }
 manifold-pack-synth = { git = "https://github.com/ShamanicArts/manifold.git", rev = "cc42fb663b94811eea403b369a63cc8c53659d03", default-features = false }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.157"

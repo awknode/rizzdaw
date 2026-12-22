@@ -865,3 +865,74 @@ fn over_capacity_event_batches_are_rejected_before_mutation() {
     assert_eq!(peak(&left), 0.0);
     assert_eq!(peak(&right), 0.0);
 }
+
+#[test]
+fn factory_descriptors_match_seven_adapter_keys_exactly() {
+    use manifold_node::CustomNodeFactory;
+    let factory = manifold_pack_synth::pack::plucked_string_factory();
+    let spec = factory.spec();
+    assert_eq!(spec.type_id, TYPE_ID);
+    assert_eq!(spec.version, TYPE_VERSION);
+    for entry in CONTROL_DESCRIPTORS {
+        let param = spec
+            .parameters
+            .iter()
+            .find(|param| param.id == entry.kernel_id)
+            .expect("factory parameter");
+        assert_eq!(param.name, entry.key);
+        assert_eq!(param.label, entry.key);
+        assert_eq!(param.unit, "");
+        assert_eq!(param.min, entry.minimum);
+        assert_eq!(param.max, entry.maximum);
+        assert_eq!(param.default, entry.default);
+        assert!(!param.discrete);
+    }
+    assert!(
+        spec.parameters
+            .iter()
+            .any(|param| param.id == 0 && param.name == "freqHz")
+    );
+    assert!(
+        spec.parameters
+            .iter()
+            .any(|param| param.id == 8 && param.name == "trigger")
+    );
+}
+
+#[test]
+fn stereo_width_does_not_alter_left_channel_but_alters_right_tap() {
+    fn direct(width: f32) -> (Vec<f32>, Vec<f32>) {
+        let mut kernel =
+            PluckedString::new(48_000.0, manifold_pack_synth::plucked_string::DEFAULTS);
+        assert!(kernel.set_parameter(0, 220.0));
+        assert!(kernel.set_parameter(6, width));
+        kernel.pluck(0.8);
+        let mut left = vec![0.0; 8192];
+        let mut right = vec![0.0; 8192];
+        kernel.process_planar(None, None, [&mut left, &mut right]);
+        (left, right)
+    }
+    let narrow = direct(0.0);
+    let wide = direct(1.0);
+    assert_eq!(narrow.0, wide.0);
+    assert_ne!(narrow.1, wide.1);
+}
+
+#[test]
+fn adapter_level_is_exactly_linear_for_half_gain() {
+    fn rendered(level: f32) -> (Vec<f32>, Vec<f32>) {
+        let mut instrument = instrument(48_000.0, 1024, 1);
+        instrument.set_control("level", level).expect("valid level");
+        let (left, right, _) = render(&mut instrument, &[timed(0, note_on(41, 57.0, 0.8))], 1024);
+        (left, right)
+    }
+    let full = rendered(1.0);
+    let half = rendered(0.5);
+    for channel in 0..2 {
+        let full_channel = if channel == 0 { &full.0 } else { &full.1 };
+        let half_channel = if channel == 0 { &half.0 } else { &half.1 };
+        for (full_sample, half_sample) in full_channel.iter().zip(half_channel) {
+            assert_eq!(*full_sample * 0.5, *half_sample);
+        }
+    }
+}

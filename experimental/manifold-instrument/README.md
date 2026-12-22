@@ -69,6 +69,38 @@ Wrong schema/type/version, malformed JSON and invalid control values are
 refused before mutation. State stores controls only, not live ringing voices,
 pedal position, bend position, occurrence IDs or host automation lanes.
 
+
+## Factory binding and excitation/decay crosswalk
+
+`examples/string_binding_crosswalk.rs` generates
+`fixtures/string-binding-crosswalk.json` directly from the exact upstream
+`plucked_string_factory()` descriptor, adapter descriptors and direct kernel
+render probes. At this pin all seven downstream portable keys match factory IDs
+1–7 exactly for key, range, default and blank factory unit. Factory parameter 0
+`freqHz` and parameter 8 `trigger` remain voice-driver-owned and are not saved
+controls.
+
+The fixture records exact source-level laws rather than inferred physical
+claims: analytical T60 loop-gain construction, brightness lowpass coefficient
+compensation, pick-position comb excitation, stiffness allpass/phase-delay
+compensation, stick-slip bow injection, stereo secondary tap mixing and linear
+level multiplication. It also records the adapter exceptions: bow pressure is
+scaled by bow occurrence velocity, and portable level is applied in the adapter
+mix with kernel level fixed at unity.
+
+Probe evidence includes longer-decay late RMS, fifth-harmonic/fundamental power
+at brightness extremes, distinct pick/stiffness render hashes, bow oscillation
+without pluck, left-channel bit equality across stereo width with distinct
+right output, and exact half scaling for both direct kernel level and adapter
+portable level.
+
+Regenerate and compare with:
+
+```bash
+cargo run --locked --release --example string_binding_crosswalk > /tmp/string-binding-crosswalk.json
+cmp /tmp/string-binding-crosswalk.json fixtures/string-binding-crosswalk.json
+```
+
 ## Validation commands
 
 From this directory:
@@ -81,6 +113,8 @@ cargo run --locked --release --example render_probe -- 16 2.0 tail 48000
 cargo run --locked --release --example render_probe -- 4 2.0 bow 48000
 cargo run --locked --release --example bow_headroom_probe -- 'Glass Bow' 8 2.0 48000
 cargo run --locked --release --example bow_print_parity_probe
+cargo run --locked --release --example string_binding_crosswalk > /tmp/string-binding-crosswalk.json
+cmp /tmp/string-binding-crosswalk.json fixtures/string-binding-crosswalk.json
 ```
 
 `render_probe` arguments are `[voices] [seconds] [stress|tail|bow] [sample_rate]`;

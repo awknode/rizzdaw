@@ -118,6 +118,7 @@ name = "rizz-manifold-instrument"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "manifold-node",
  "manifold-pack-synth",
  "serde",
  "serde_json",
