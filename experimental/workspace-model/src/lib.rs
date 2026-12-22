@@ -1381,6 +1381,20 @@ pub struct RedockPlacement {
     pub side: SplitSide,
 }
 
+/// Request for deterministic gather-to-main. The current target subtree becomes
+/// the first in-order tile, followed by each selected floating root in the
+/// caller-supplied window order. Every selected root is moved as a whole, so
+/// its internal group IDs, split ratios, tab order and active tabs are preserved.
+/// `new_split_groups` must contain exactly `windows.len()` fresh IDs for the
+/// arrangement that joins the target and gathered subtrees.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GatherToMainRequest {
+    pub windows: Vec<WindowId>,
+    pub target_group: GroupId,
+    pub axis: Axis,
+    pub new_split_groups: Vec<GroupId>,
+}
+
 /// Transaction or move failure. Transaction operations transform and validate
 /// a candidate clone first; when any error is returned the staged workspace is
 /// left unchanged.
@@ -1450,6 +1464,9 @@ pub enum TransactionError {
     InvalidArrangement {
         reason: &'static str,
     },
+    InvalidGather {
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for TransactionError {
@@ -1505,6 +1522,7 @@ impl fmt::Display for TransactionError {
                 needed, provided
             ),
             Self::InvalidArrangement { reason } => write!(f, "invalid equal arrangement: {reason}"),
+            Self::InvalidGather { reason } => write!(f, "invalid gather-to-main: {reason}"),
         }
     }
 }
@@ -1820,6 +1838,102 @@ impl WorkspaceTransaction {
             });
         }
         detached.maximized.remove(&window);
+        self.replace_staged(detached, panels)
+    }
+
+    /// Gather selected floating roots into the main window as whole preserved
+    /// subtrees. The target subtree remains first in deterministic in-order
+    /// arrangement order, followed by the selected floating roots in request
+    /// order. The complete candidate is validated once before staging, so depth,
+    /// duplicate-ID or other overflow failures leave the transaction unchanged.
+    pub fn gather_to_main(
+        &mut self,
+        panels: &PanelCatalog,
+        request: &GatherToMainRequest,
+    ) -> Result<(), TransactionError> {
+        if request.windows.is_empty() {
+            return Err(TransactionError::InvalidGather {
+                reason: "at least one floating window is required",
+            });
+        }
+        let mut unique_windows = BTreeSet::new();
+        for window in &request.windows {
+            if *window == WindowId::MAIN {
+                return Err(TransactionError::InvalidGather {
+                    reason: "main window cannot be gathered into itself",
+                });
+            }
+            if !unique_windows.insert(*window) {
+                return Err(TransactionError::InvalidGather {
+                    reason: "duplicate floating window selection",
+                });
+            }
+        }
+        if request.new_split_groups.len() != request.windows.len() {
+            return Err(TransactionError::ArrangementGroupCount {
+                needed: request.windows.len(),
+                provided: request.new_split_groups.len(),
+            });
+        }
+        if !node_contains_group(self.workspace.main(), request.target_group) {
+            return Err(TransactionError::TargetGroupNotFound {
+                group: request.target_group,
+            });
+        }
+        if group_is_projection_collapsed(&self.workspace, request.target_group) {
+            return Err(TransactionError::GroupCollapsed {
+                group: request.target_group,
+            });
+        }
+
+        let mut detached = detach_workspace(&self.workspace);
+        let mut tiles = Vec::with_capacity(request.windows.len() + 1);
+        let Some(target_node) = detached
+            .main
+            .as_ref()
+            .and_then(|root| find_group_node(root, request.target_group).cloned())
+        else {
+            return Err(TransactionError::TargetGroupNotFound {
+                group: request.target_group,
+            });
+        };
+        tiles.push(target_node);
+        for window in &request.windows {
+            let Some(floating) = detached
+                .floats
+                .iter()
+                .find(|floating| floating.window == *window)
+            else {
+                return Err(TransactionError::UnknownWindow { window: *window });
+            };
+            let Some(root) = floating.root.clone() else {
+                return Err(TransactionError::UnknownWindow { window: *window });
+            };
+            tiles.push(root);
+        }
+
+        let mut cursor = 0usize;
+        let arranged = build_balanced_arrangement(
+            &tiles,
+            request.axis,
+            &request.new_split_groups,
+            &mut cursor,
+        )?;
+        let Some(main) = detached.main.as_mut() else {
+            return Err(TransactionError::EmptyMainWorkspace);
+        };
+        let mut replacement = Some(arranged);
+        if !replace_group_node_in_place(main, request.target_group, &mut replacement) {
+            return Err(TransactionError::TargetGroupNotFound {
+                group: request.target_group,
+            });
+        }
+        detached
+            .floats
+            .retain(|floating| !request.windows.contains(&floating.window));
+        for window in &request.windows {
+            detached.maximized.remove(window);
+        }
         self.replace_staged(detached, panels)
     }
 
@@ -2833,6 +2947,27 @@ fn prune_projection_state_to_visible(detached: &mut DetachedWorkspace) {
     detached
         .maximized
         .retain(|_, group| visible.contains(group));
+}
+
+fn replace_group_node_in_place(
+    node: &mut LayoutNode,
+    target: GroupId,
+    replacement: &mut Option<LayoutNode>,
+) -> bool {
+    if node.group_id() == target {
+        let Some(replacement) = replacement.take() else {
+            return false;
+        };
+        *node = replacement;
+        return true;
+    }
+    match node {
+        LayoutNode::Tabs(_) => false,
+        LayoutNode::Split(group) => {
+            replace_group_node_in_place(&mut group.first, target, replacement)
+                || replace_group_node_in_place(&mut group.second, target, replacement)
+        }
+    }
 }
 
 fn equal_rectangles(area: Rect, count: usize, arrangement: EqualArrangement) -> Vec<Rect> {
@@ -4269,6 +4404,9 @@ pub enum WorkspaceCommand {
         area: Rect,
         arrangement: EqualArrangement,
     },
+    GatherToMain {
+        request: GatherToMainRequest,
+    },
     EqualizeSubtree {
         group: GroupId,
     },
@@ -4365,6 +4503,9 @@ impl WorkspaceCommandPlan {
                 }
                 WorkspaceCommand::GatherFloats { area, arrangement } => {
                     transaction.gather_floats(panels, *area, *arrangement)
+                }
+                WorkspaceCommand::GatherToMain { request } => {
+                    transaction.gather_to_main(panels, request)
                 }
                 WorkspaceCommand::EqualizeSubtree { group } => {
                     transaction.equalize_subtree(panels, *group)
