@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "live_forge",
+      "name": "Shuttered Choir Gate",
+      "bars": 8,
+      "patch": {
+        "preset": "Shuttered Choir Gate",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "lfo1"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc1.pos",
+            "slot": 2,
+            "source": "lfo2"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 3,
+            "source": "env2"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 4,
+            "source": "velocity"
+          }
+        ],
+        "set": {
+          "env1.attack": 0.004,
+          "env1.decay": 0.8323084,
+          "env1.release": 0.4,
+          "env1.sustain": 0.25,
+          "env2.attack": 0.21,
+          "env2.decay": 0.8558976,
+          "env2.release": 0.7900294,
+          "env2.sustain": 1.0,
+          "filter1.cutoff": 0.52,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.17,
+          "lfo1.bipolar": true,
+          "lfo1.global": true,
+          "lfo1.origin": "transport",
+          "lfo1.shape": "triangle",
+          "lfo1.sync": "1/1",
+          "lfo2.bipolar": true,
+          "lfo2.global": true,
+          "lfo2.origin": "transport",
+          "lfo2.shape": "sine",
+          "lfo2.sync": "1/2",
+          "matrix.1.depth": 0.62,
+          "matrix.2.depth": 0.59,
+          "matrix.3.depth": 0.61,
+          "matrix.4.depth": 0.55,
+          "mode": "poly",
+          "osc1.detune": 0.17,
+          "osc1.level": 0.37,
+          "osc1.pos": 0.24,
+          "osc1.random": 0.26,
+          "osc1.spread": 0.74,
+          "osc1.table": "Underpass Choir",
+          "osc1.unison": 3,
+          "osc2.detune": 0.13,
+          "osc2.level": 0.25,
+          "osc2.pos": 0.58,
+          "osc2.spread": 0.66,
+          "osc2.table": "Slow Braid",
+          "osc2.unison": 3,
+          "polyphony": 6
+        },
+        "version": 1
+      }
+    },
+    {
+      "op": "live_forge",
+      "name": "A7 Horizon Transition",
+      "bars": 8,
+      "patch": {
+        "preset": "A7 Horizon Transition",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "lfo1"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc1.pos",
+            "slot": 2,
+            "source": "lfo2"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 3,
+            "source": "env2"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 4,
+            "source": "velocity"
+          }
+        ],
+        "set": {
+          "env1.attack": 0.08,
+          "env1.decay": 0.8323084,
+          "env1.release": 0.86,
+          "env1.sustain": 0.78,
+          "env2.attack": 0.21,
+          "env2.decay": 0.8558976,
+          "env2.release": 0.7900294,
+          "env2.sustain": 1.0,
+          "filter1.cutoff": 0.55,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.17,
+          "lfo1.bipolar": true,
+          "lfo1.global": true,
+          "lfo1.origin": "transport",
+          "lfo1.shape": "triangle",
+          "lfo1.sync": "1/1",
+          "lfo2.bipolar": true,
+          "lfo2.global": true,
+          "lfo2.origin": "transport",
+          "lfo2.shape": "sine",
+          "lfo2.sync": "1/2",
+          "matrix.1.depth": 0.62,
+          "matrix.2.depth": 0.59,
+          "matrix.3.depth": 0.61,
+          "matrix.4.depth": 0.55,
+          "mode": "poly",
+          "osc1.detune": 0.17,
+          "osc1.level": 0.37,
+          "osc1.pos": 0.24,
+          "osc1.random": 0.26,
+          "osc1.spread": 0.82,
+          "osc1.table": "Underpass Choir",
+          "osc1.unison": 4,
+          "osc2.detune": 0.13,
+          "osc2.level": 0.32,
+          "osc2.pos": 0.58,
+          "osc2.spread": 0.66,
+          "osc2.table": "Slow Braid",
+          "osc2.unison": 3,
+          "polyphony": 6
+        },
+        "version": 1
+      }
+    },
+    {
+      "op": "tempo",
+      "bpm": 108
+    },
+    {
+      "op": "master",
+      "volume_db": -3.0
+    }
+  ]
+}

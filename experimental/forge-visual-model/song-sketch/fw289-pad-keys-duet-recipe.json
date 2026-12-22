@@ -1,0 +1,263 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Aerial Field Atmosphere",
+      "notes": [
+        {
+          "start": 7680,
+          "duration": 3000,
+          "key": 53,
+          "velocity": 38
+        },
+        {
+          "start": 7720,
+          "duration": 3000,
+          "key": 60,
+          "velocity": 38
+        },
+        {
+          "start": 7760,
+          "duration": 3000,
+          "key": 65,
+          "velocity": 38
+        },
+        {
+          "start": 15360,
+          "duration": 3000,
+          "key": 50,
+          "velocity": 40
+        },
+        {
+          "start": 15400,
+          "duration": 3000,
+          "key": 57,
+          "velocity": 40
+        },
+        {
+          "start": 15440,
+          "duration": 3000,
+          "key": 62,
+          "velocity": 40
+        },
+        {
+          "start": 23040,
+          "duration": 3000,
+          "key": 53,
+          "velocity": 42
+        },
+        {
+          "start": 23080,
+          "duration": 3000,
+          "key": 60,
+          "velocity": 42
+        },
+        {
+          "start": 23120,
+          "duration": 3000,
+          "key": 65,
+          "velocity": 42
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Copper Chorus Poly Keys",
+      "notes": [
+        {
+          "start": 4560,
+          "duration": 220,
+          "key": 58,
+          "velocity": 52
+        },
+        {
+          "start": 4560,
+          "duration": 220,
+          "key": 70,
+          "velocity": 52
+        },
+        {
+          "start": 5760,
+          "duration": 220,
+          "key": 58,
+          "velocity": 56
+        },
+        {
+          "start": 5760,
+          "duration": 220,
+          "key": 70,
+          "velocity": 56
+        },
+        {
+          "start": 6960,
+          "duration": 220,
+          "key": 58,
+          "velocity": 52
+        },
+        {
+          "start": 6960,
+          "duration": 220,
+          "key": 70,
+          "velocity": 52
+        },
+        {
+          "start": 8400,
+          "duration": 220,
+          "key": 65,
+          "velocity": 52
+        },
+        {
+          "start": 8400,
+          "duration": 220,
+          "key": 77,
+          "velocity": 52
+        },
+        {
+          "start": 9600,
+          "duration": 220,
+          "key": 65,
+          "velocity": 56
+        },
+        {
+          "start": 9600,
+          "duration": 220,
+          "key": 77,
+          "velocity": 56
+        },
+        {
+          "start": 10800,
+          "duration": 220,
+          "key": 65,
+          "velocity": 52
+        },
+        {
+          "start": 10800,
+          "duration": 220,
+          "key": 77,
+          "velocity": 52
+        },
+        {
+          "start": 16080,
+          "duration": 220,
+          "key": 62,
+          "velocity": 60
+        },
+        {
+          "start": 16080,
+          "duration": 220,
+          "key": 74,
+          "velocity": 60
+        },
+        {
+          "start": 17280,
+          "duration": 220,
+          "key": 62,
+          "velocity": 64
+        },
+        {
+          "start": 17280,
+          "duration": 220,
+          "key": 74,
+          "velocity": 64
+        },
+        {
+          "start": 18480,
+          "duration": 220,
+          "key": 62,
+          "velocity": 60
+        },
+        {
+          "start": 18480,
+          "duration": 220,
+          "key": 74,
+          "velocity": 60
+        },
+        {
+          "start": 19920,
+          "duration": 220,
+          "key": 58,
+          "velocity": 60
+        },
+        {
+          "start": 19920,
+          "duration": 220,
+          "key": 70,
+          "velocity": 60
+        },
+        {
+          "start": 21120,
+          "duration": 220,
+          "key": 58,
+          "velocity": 64
+        },
+        {
+          "start": 21120,
+          "duration": 220,
+          "key": 70,
+          "velocity": 64
+        },
+        {
+          "start": 22320,
+          "duration": 220,
+          "key": 58,
+          "velocity": 60
+        },
+        {
+          "start": 22320,
+          "duration": 220,
+          "key": 70,
+          "velocity": 60
+        },
+        {
+          "start": 23760,
+          "duration": 220,
+          "key": 65,
+          "velocity": 60
+        },
+        {
+          "start": 23760,
+          "duration": 220,
+          "key": 77,
+          "velocity": 60
+        },
+        {
+          "start": 24960,
+          "duration": 220,
+          "key": 65,
+          "velocity": 64
+        },
+        {
+          "start": 24960,
+          "duration": 220,
+          "key": 77,
+          "velocity": 64
+        },
+        {
+          "start": 26160,
+          "duration": 220,
+          "key": 65,
+          "velocity": 60
+        },
+        {
+          "start": 26160,
+          "duration": 220,
+          "key": 77,
+          "velocity": 60
+        },
+        {
+          "start": 27600,
+          "duration": 220,
+          "key": 60,
+          "velocity": 60
+        },
+        {
+          "start": 27600,
+          "duration": 220,
+          "key": 72,
+          "velocity": 60
+        }
+      ]
+    }
+  ]
+}

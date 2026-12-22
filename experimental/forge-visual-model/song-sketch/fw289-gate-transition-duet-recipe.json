@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Shuttered Choir Gate",
+      "notes": [
+        {
+          "start": 960,
+          "duration": 180,
+          "key": 55,
+          "velocity": 44
+        },
+        {
+          "start": 1920,
+          "duration": 180,
+          "key": 50,
+          "velocity": 44
+        },
+        {
+          "start": 2880,
+          "duration": 180,
+          "key": 55,
+          "velocity": 44
+        },
+        {
+          "start": 3840,
+          "duration": 180,
+          "key": 57,
+          "velocity": 46
+        },
+        {
+          "start": 4800,
+          "duration": 180,
+          "key": 62,
+          "velocity": 46
+        },
+        {
+          "start": 5760,
+          "duration": 180,
+          "key": 57,
+          "velocity": 46
+        },
+        {
+          "start": 6720,
+          "duration": 180,
+          "key": 62,
+          "velocity": 46
+        },
+        {
+          "start": 7680,
+          "duration": 180,
+          "key": 64,
+          "velocity": 48
+        },
+        {
+          "start": 8640,
+          "duration": 180,
+          "key": 69,
+          "velocity": 48
+        },
+        {
+          "start": 9600,
+          "duration": 180,
+          "key": 64,
+          "velocity": 48
+        },
+        {
+          "start": 10560,
+          "duration": 180,
+          "key": 69,
+          "velocity": 48
+        },
+        {
+          "start": 11520,
+          "duration": 180,
+          "key": 50,
+          "velocity": 50
+        },
+        {
+          "start": 12480,
+          "duration": 180,
+          "key": 55,
+          "velocity": 50
+        },
+        {
+          "start": 15360,
+          "duration": 180,
+          "key": 57,
+          "velocity": 52
+        },
+        {
+          "start": 16320,
+          "duration": 180,
+          "key": 62,
+          "velocity": 52
+        },
+        {
+          "start": 17280,
+          "duration": 180,
+          "key": 57,
+          "velocity": 52
+        },
+        {
+          "start": 18240,
+          "duration": 180,
+          "key": 62,
+          "velocity": 52
+        },
+        {
+          "start": 19200,
+          "duration": 180,
+          "key": 64,
+          "velocity": 54
+        },
+        {
+          "start": 20160,
+          "duration": 180,
+          "key": 69,
+          "velocity": 54
+        },
+        {
+          "start": 21120,
+          "duration": 180,
+          "key": 64,
+          "velocity": 54
+        },
+        {
+          "start": 22080,
+          "duration": 180,
+          "key": 69,
+          "velocity": 54
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "A7 Horizon Transition",
+      "notes": [
+        {
+          "start": 23040,
+          "duration": 460,
+          "key": 57,
+          "velocity": 52
+        },
+        {
+          "start": 24000,
+          "duration": 460,
+          "key": 64,
+          "velocity": 57
+        },
+        {
+          "start": 24960,
+          "duration": 460,
+          "key": 69,
+          "velocity": 62
+        },
+        {
+          "start": 25920,
+          "duration": 460,
+          "key": 76,
+          "velocity": 67
+        },
+        {
+          "start": 26880,
+          "duration": 460,
+          "key": 62,
+          "velocity": 52
+        },
+        {
+          "start": 27840,
+          "duration": 460,
+          "key": 69,
+          "velocity": 57
+        }
+      ]
+    }
+  ]
+}

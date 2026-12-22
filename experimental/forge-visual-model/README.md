@@ -2272,3 +2272,13 @@ saved/reopened render comparison and three real CLI blocker cases with a
 musician guide. Validator: `cargo run --locked --release --example
 fw277_288_arrangement_workflow`. Generated projects/media remain private and
 uncommitted.
+
+### FW289–300 companion duets
+
+`FW289-300-COMPANION-DUETS.md` packages six small editable duets, one for
+each FW265–276 register/response pair, with a reusable ordered recipe index,
+playable ranges, articulations, listening guidance, provisional Lucas gaps,
+four fallbacks, fresh-process saved/reopened note checks and nonzero unclipped
+pair renders with headroom. Validator: `cargo run --locked --release
+--example fw289_300_companion_duets`. Generated projects/media remain private
+and uncommitted.
