@@ -253,15 +253,18 @@ def backend_probe(stage, base):
     ]:
         home = base / case
         home.mkdir(mode=0o700)
-        conf = home / 'alsa.conf'
-        write(conf, config)
-        env = dict(PATH='/usr/bin:/bin', LANG='C.UTF-8', HOME=str(home), XDG_RUNTIME_DIR=str(home),
-                   ALSA_CONFIG_PATH=str(conf))
-        if case == 'forced-null':
-            env['RIZZ_AUDIO'] = '0'
         tree = home / 'ui.json'
         project = stage / 'examples/afterglow/Afterglow-Mix.rizz.json'
-        run(stage / 'studio', project, '--tree', tree, cwd=home, env=env, timeout=60)
+        # ALSA_CONFIG_PATH is a list split on whitespace. Keep the extraction,
+        # project, cwd and HOME in the adversarial path; isolate only the config.
+        with tempfile.TemporaryDirectory(prefix='rizz-alsa-', dir='/tmp') as private:
+            conf = Path(private) / 'alsa.conf'
+            write(conf, config)
+            env = dict(PATH='/usr/bin:/bin', LANG='C.UTF-8', HOME=str(home), XDG_RUNTIME_DIR=str(home),
+                       ALSA_CONFIG_PATH=str(conf))
+            if case == 'forced-null':
+                env['RIZZ_AUDIO'] = '0'
+            run(stage / 'studio', project, '--tree', tree, cwd=home, env=env, timeout=60)
         status = footer_status(json.loads(tree.read_bytes()))
         check(status == expect, f'{case}: expected {expect}, got {status}')
         results[case] = status

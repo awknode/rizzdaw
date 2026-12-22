@@ -6,12 +6,36 @@ import struct
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import linux_studio as p
 from studio_build_receipt import artifact
 
 
 class Archive(unittest.TestCase):
+    def test_backend_configuration_is_one_alsa_token_under_spaced_home(self):
+        base = self.root / 'Studio clean ü test'
+        base.mkdir()
+        paths = []
+
+        def probe(exe, demo, flag, tree, *, cwd, env, timeout):
+            self.assertTrue(all(path.is_relative_to(base) for path in (exe, demo, tree, cwd)))
+            self.assertEqual(env['HOME'], str(cwd))
+            path = Path(env['ALSA_CONFIG_PATH'])
+            self.assertEqual(str(path).split(), [str(path)])
+            self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+            paths.append(path)
+            config = path.read_text()
+            self.assertEqual('RIZZ_AUDIO' in env, cwd.name == 'forced-null')
+            status = 'DEVICE' if 'pcm.!default' in config else 'NULL AUDIO'
+            tree.write_text(json.dumps({'text': status + ' / 48000'}))
+
+        with patch.object(p, 'run', side_effect=probe), patch.object(tempfile, 'tempdir', str(base)):
+            self.assertEqual(p.backend_probe(base / p.NAME, base), {
+                'forced-null': 'NULL AUDIO', 'missing-output': 'NULL AUDIO', 'alsa-null-pcm': 'DEVICE'})
+        self.assertEqual(len(set(paths)), 3)
+        self.assertTrue(all(not path.exists() for path in paths))
+
     def test_hound_extensible_and_pcm24_controls(self):
         def chunk(tag, data):
             return tag + struct.pack('<I', len(data)) + data + bytes(len(data) % 2)
