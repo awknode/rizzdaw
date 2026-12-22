@@ -162,6 +162,89 @@ fn phrase_reflections_reject_bad_types_bounds_and_new_unisons_atomically() {
 }
 
 #[test]
+fn phrase_chord_inversions_rank_each_attack_without_permuting_the_score() {
+    let mut source = pattern();
+    source[KEY]["midi"]["tone"] = json!({"preset":"Nova","patch":{"cutoff":58}});
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":360,"duration":100,"key":65,"velocity":70},
+        {"start":120,"duration":90,"key":67,"velocity":80},
+        {"start":360,"duration":70,"key":69,"velocity":75},
+        {"start":120,"duration":80,"key":60,"velocity":95},
+        {"start":480,"duration":90,"key":60,"velocity":77},
+        {"start":120,"duration":60,"key":64,"velocity":85},
+        {"start":360,"duration":120,"key":62,"velocity":90}]);
+    let doc = project(&source);
+    let mut action = json!({"op":"note_edit","track":"Lead","edit":{
+        "from_tick":120,"to_tick":480,"chord_inversion":2}});
+    let raised = edit(&doc, &action).unwrap();
+    let mut expected = source.clone();
+    for (i, key) in [(0_usize, 77), (3, 72), (5, 76), (6, 74)] {
+        expected[KEY]["midi"]["notes"][i]["key"] = json!(key);
+    }
+    assert_eq!(extra(&raised), expected);
+    action["edit"]["chord_inversion"] = json!(-2);
+    assert_eq!(edit(&raised, &action).unwrap(), doc);
+
+    // Lower G to 55 before reflecting about 64; copies stay in source order.
+    action["edit"] = json!({"from_tick":120,"to_tick":360,"chord_inversion":-1,
+        "invert_key":64,"shift_ticks":960,"copy":true});
+    let copied = edit(&doc, &action).unwrap();
+    source[KEY]["midi"]["notes"]
+        .as_array_mut()
+        .unwrap()
+        .extend([
+            json!({"start":1080,"duration":90,"key":73,"velocity":80}),
+            json!({"start":1080,"duration":80,"key":68,"velocity":95}),
+            json!({"start":1080,"duration":60,"key":64,"velocity":85}),
+        ]);
+    assert_eq!(extra(&copied), source);
+}
+
+#[test]
+fn phrase_chord_inversion_rejects_ambiguous_partial_or_unsafe_groups_atomically() {
+    let reject = |keys: &[u8], mut fields: Value| {
+        let mut source = pattern();
+        let notes = source[KEY]["midi"]["notes"].as_array_mut().unwrap();
+        for (tick, chord) in [(0, &[60, 64, 67][..]), (120, keys)] {
+            for key in chord {
+                notes.push(json!({"start":tick,"duration":90,"key":key,"velocity":80}));
+            }
+        }
+        fields["from_tick"] = json!(0);
+        fields["to_tick"] = json!(240);
+        let mut draft = source[KEY]["midi"].clone();
+        let err = phrase::apply(&mut draft, &fields).unwrap_err();
+        assert_eq!(draft, source[KEY]["midi"], "{fields}");
+        err
+    };
+    for keys in [&[60][..], &[60, 60, 64], &[60, 72], &[60, 76]] {
+        assert!(reject(keys, json!({"chord_inversion":1})).contains("tick 120"));
+    }
+    assert!(reject(&[62, 65], json!({"chord_inversion":2})).contains("tick 120"));
+    assert!(reject(&[62, 65], json!({"chord_inversion":1,"high_key":65})).contains("splits"));
+    assert!(reject(&[62, 65], json!({"chord_inversion":1,"copy":true})).contains("collision"));
+    for (keys, turns) in [([116, 127], 1), ([0, 11], -1)] {
+        assert!(
+            reject(
+                &keys,
+                json!({"chord_inversion":turns,"transpose":-12*turns})
+            )
+            .contains("MIDI")
+        );
+    }
+    for bad in [
+        json!(0),
+        json!(-12),
+        json!(12),
+        json!(1.5),
+        json!("1"),
+        Value::Null,
+    ] {
+        reject(&[62, 65], json!({"chord_inversion":bad,"transpose":1}));
+    }
+}
+
+#[test]
 fn phrase_diatonic_copy_adds_thirds_in_the_stored_mode_and_reverses_in_place() {
     let mut source = pattern();
     source[KEY]["midi"]["tone"] = json!({"preset":"Nova","patch":{"cutoff":58}});

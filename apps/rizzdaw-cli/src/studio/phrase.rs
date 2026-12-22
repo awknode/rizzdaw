@@ -42,7 +42,7 @@ pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
     });
     json!({
         "op":"note_edit",
-        "description":"Select original attacks in [from_tick,to_tick) and the inclusive key range, 960 ticks/beat. Velocity ramps follow original attacks. Invert pitch, move by scale steps, then transpose by semitones. Mirror full notes, scale rhythm, snap onsets to the stored grid, shift, resize, then humanize. Copy appends in source order. Empty selections, collapsed notes, new unisons and out-of-range results reject the whole edit.",
+        "description":"Select original attacks in [from_tick,to_tick) and the inclusive key range, 960 ticks/beat. Velocity ramps follow original attacks. Voice chords, reflect pitches, move by scale steps, then transpose by semitones. Mirror full notes, scale rhythm, snap onsets to the stored grid, shift, resize, then humanize. Copy appends in source order. Empty selections, collapsed notes, new unisons and out-of-range results reject the whole edit.",
         "required":["track","edit"],
         "fields":{"track":track,"clip":clip,"edit":{
             "type":"object","additionalProperties":false,"required":["from_tick","to_tick"],
@@ -50,6 +50,7 @@ pub(super) fn catalog(track: &Value, clip: &Value) -> Value {
             "properties":{
                 "from_tick":{"type":"integer","minimum":0},"to_tick":{"type":"integer","minimum":1},
                 "low_key":{"type":"integer","minimum":0,"maximum":127},"high_key":{"type":"integer","minimum":0,"maximum":127},
+                "chord_inversion":{"type":"integer","minimum":-11,"maximum":11,"not":{"const":0},"description":"At each selected original attack, +N raises the lowest N pitches by 12 semitones; -N lowers the highest N by 12. Select the entire attack: distinct pitches spanning less than an octave, more voices than moves. Every moved pitch must fit MIDI 0..127 before invert_key. For a copied inversion, shift to a free tick."},
                 "invert_key":{"type":"integer","minimum":0,"maximum":127,"description":"Reflect each MIDI pitch about this key: 2 * invert_key - key. The reflection must itself be in 0..127."},
                 "diatonic":diatonic,
                 "retrograde":{"type":"boolean","description":"Mirror each selected note within [from_tick,to_tick). A note ending at to_tick starts at from_tick; a note ending later rejects the edit."},
@@ -141,6 +142,7 @@ struct Edit {
     #[serde(default)]
     low_key: u8,
     high_key: Option<u8>,
+    chord_inversion: Option<i8>,
     invert_key: Option<u8>,
     diatonic: Option<Diatonic>,
     #[serde(default)]
@@ -255,6 +257,11 @@ impl Edit {
             }
         }
         let e = Self::deserialize(raw).map_err(|err| format!("edit: {err}"))?;
+        if e.chord_inversion
+            .is_some_and(|n| !(1..=11).contains(&n.unsigned_abs()))
+        {
+            return Err("edit.chord_inversion: expected a nonzero integer in -11..11".into());
+        }
         if let Some(d) = &e.diatonic {
             if d.steps == 0 || d.steps == i8::MIN {
                 return Err("edit.diatonic.steps: expected a nonzero integer in -127..127".into());
@@ -300,6 +307,53 @@ impl Edit {
     }
 }
 
+// Rank references, never the rows themselves: copies and seeded offsets still
+// follow source order. A closed voicing makes the opposite rotation exact.
+fn invert_chords(
+    selected: &mut [(usize, Note)],
+    original: &[Note],
+    turns: i8,
+) -> Result<(), String> {
+    let total = selected.len();
+    let mut chords = BTreeMap::<u32, Vec<&mut Note>>::new();
+    for (_, note) in selected {
+        chords.entry(note.start).or_default().push(note);
+    }
+    if original
+        .iter()
+        .filter(|n| chords.contains_key(&n.start))
+        .count()
+        != total
+    {
+        return Err("edit.chord_inversion: key range splits a selected attack".into());
+    }
+    let count = usize::from(turns.unsigned_abs());
+    for (tick, mut voices) in chords {
+        voices.sort_unstable_by_key(|n| n.key);
+        if voices.len() <= count
+            || voices.windows(2).any(|pair| pair[0].key == pair[1].key)
+            || voices[voices.len() - 1].key - voices[0].key >= 12
+        {
+            return Err(format!(
+                "edit.chord_inversion: tick {tick} needs more than {count} voices with distinct pitches spanning less than an octave"
+            ));
+        }
+        if turns < 0 {
+            voices.reverse();
+        }
+        for note in voices.into_iter().take(count) {
+            note.key = note
+                .key
+                .checked_add_signed(12 * turns.signum())
+                .filter(|&k| k <= 127)
+                .ok_or_else(|| {
+                    format!("edit.chord_inversion: tick {tick} would exceed MIDI 0..127")
+                })?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn apply(midi: &mut Value, raw: &Value) -> Result<(), String> {
     let e = Edit::parse(raw)?;
     let mut pattern = Pattern::decode(midi)?;
@@ -310,7 +364,7 @@ pub(super) fn apply(midi: &mut Value, raw: &Value) -> Result<(), String> {
             "edit: select a nonempty range within 0..{end} ticks and keys 0..127"
         ));
     }
-    let selected: Vec<_> = pattern
+    let mut selected: Vec<_> = pattern
         .notes
         .iter()
         .enumerate()
@@ -332,6 +386,9 @@ pub(super) fn apply(midi: &mut Value, raw: &Value) -> Result<(), String> {
     }
     if e.copy && selected.len() + pattern.notes.len() > MAX_NOTES {
         return Err(format!("edit.copy: exceeds {MAX_NOTES} notes"));
+    }
+    if let Some(turns) = e.chord_inversion {
+        invert_chords(&mut selected, &pattern.notes, turns)?;
     }
     // A pre-existing double can move together. Never combine distinct attacks
     // into a new unison, including collisions with unselected notes.
