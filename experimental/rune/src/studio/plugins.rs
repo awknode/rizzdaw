@@ -551,18 +551,24 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                     .absolute(0., 8. * u),
                 )
                 .child(
-                    p.control("param-prev", "Previous", 82., false, move |s| {
-                        s.plugins.param = first.saturating_sub(count)
-                    })
+                    p.control(
+                        "param-prev",
+                        "Previous",
+                        82.,
+                        false,
+                        snapshot.page(first, -(count as i32)),
+                    )
                     .disabled(first == 0)
                     .absolute((width - 164.) * u, 0.),
                 )
                 .child(
-                    p.control("param-next", "Next", 72., false, move |s| {
-                        if first + count < len {
-                            s.plugins.param = first + count
-                        }
-                    })
+                    p.control(
+                        "param-next",
+                        "Next",
+                        72.,
+                        false,
+                        snapshot.page(first, count as i32),
+                    )
                     .disabled(first + count >= len)
                     .absolute((width - 72.) * u, 0.),
                 );

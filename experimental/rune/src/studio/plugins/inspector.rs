@@ -7,6 +7,10 @@ use rizz_engine::automation::{Lanes, Parameter, Point, Shape};
 use rizz_plugin_clap::param_ui::GenericParam;
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "workspace-experimental")]
+#[path = "paging.rs"]
+mod paging;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Target {
     session: ProjectId,
@@ -112,13 +116,36 @@ impl Inspector {
         self.next = Some(now + Duration::from_millis(200));
         let (rows, error) = match read(target.instance) {
             Ok(mut rows) => {
-                rows.retain(|p| !p.info.is_hidden);
-                (rows, None)
+                // A hidden duplicate can be just as ambiguous to the host as
+                // two visible parameters. Never offer edits for such a bank.
+                let mut ids = std::collections::HashSet::with_capacity(rows.len());
+                let duplicate = rows.iter().find(|row| !ids.insert(row.info.id));
+                if let Some(row) = duplicate {
+                    (
+                        Vec::new(),
+                        Some(format!(
+                            "Duplicate plug-in parameter ID {} · editing disabled",
+                            row.info.id
+                        )),
+                    )
+                } else {
+                    rows.retain(|p| !p.info.is_hidden);
+                    (rows, None)
+                }
             }
             Err(e) => (Vec::new(), Some(e.to_string())),
         };
         if !switched && self.rows == rows && self.error == error {
             return false;
+        }
+        if !switched
+            && !self
+                .rows
+                .iter()
+                .map(|p| &p.info)
+                .eq(rows.iter().map(|p| &p.info))
+        {
+            self.generation = self.generation.wrapping_add(1);
         }
         self.rows = rows;
         self.error = error;
@@ -128,11 +155,19 @@ impl Inspector {
 
 pub(super) fn poll(s: &mut Studio) -> bool {
     let target = selected(s);
-    if target.map(|t| t.instance) != s.plugins.inspector.target.map(|t| t.instance) {
+    let same_instance = target.map(|t| (t.session, t.instance))
+        == s.plugins.inspector.target.map(|t| (t.session, t.instance));
+    if !same_instance {
         s.plugins.param = 0;
     }
     let ctl = &s.song.ctl;
     let inspector = &mut s.plugins.inspector;
+    let old_generation = inspector.generation;
+    let anchor = inspector
+        .rows
+        .get(s.plugins.param)
+        .filter(|_| same_instance)
+        .map(|p| p.info.id);
     let mut eligible = None;
     let changed = inspector.refresh(target, Instant::now(), |instance| {
         let rows = ctl.effect_params(instance)?;
@@ -149,6 +184,20 @@ pub(super) fn poll(s: &mut Studio) -> bool {
         }
         Ok(rows)
     });
+    if old_generation != inspector.generation {
+        #[cfg(feature = "workspace-experimental")]
+        {
+            s.plugins.param = paging::reanchor(&inspector.rows, anchor);
+        }
+        #[cfg(not(feature = "workspace-experimental"))]
+        {
+            s.plugins.param = inspector
+                .rows
+                .iter()
+                .position(|row| Some(row.info.id) == anchor)
+                .unwrap_or(0);
+        }
+    }
     if let Some(ids) = eligible
         && (changed || ids != inspector.automation)
     {
@@ -196,6 +245,30 @@ pub(super) struct Gesture {
 }
 
 impl Snapshot<'_> {
+    pub fn page(&self, first: usize, delta: i32) -> impl Fn(&mut Studio) + use<> {
+        let generation = self.generation;
+        let target = self.target;
+        move |s| {
+            let inspector = &s.plugins.inspector;
+            if selected(s) != Some(target)
+                || inspector.generation != generation
+                || s.plugins.param != first
+            {
+                return;
+            }
+            #[cfg(feature = "workspace-experimental")]
+            {
+                s.plugins.param = paging::step(&inspector.rows, first, delta);
+            }
+            #[cfg(not(feature = "workspace-experimental"))]
+            {
+                s.plugins.param = first
+                    .saturating_add_signed(delta as isize)
+                    .min(inspector.rows.len().saturating_sub(1));
+            }
+        }
+    }
+
     pub fn point_controls(
         &self,
         s: &Studio,
@@ -342,7 +415,7 @@ impl Gesture {
 mod tests {
     use super::*;
 
-    fn target() -> Target {
+    pub(super) fn target() -> Target {
         Target {
             session: ProjectId::new(),
             revision: 1,
