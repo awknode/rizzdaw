@@ -19,10 +19,13 @@ Checkpointing never marks the session saved. Edits during a write remain live;
 the next interval can capture them. A queued job is not yet a backup: a crash
 or exit can lose changes since the last completed checkpoint.
 
-Welcome searches the recent-project list. If an original is missing from that
-list, open it explicitly to scan its checkpoint family. On systems without a
-native file chooser, use **Open path…** and **Save as path…**. Save a recovered
-project under a fresh sibling name and verify it before resuming work.
+Welcome automatically checks recent projects. Temporary projects are excluded
+from recents. For any unlisted project choose **Find recovery…** on Welcome and
+select the original `.rizz`, or enter its absolute path. This searches only
+that original's checkpoint family. While editing, check the File menu for
+**Recovery checkpoint available**; a foreground error can remain visible at
+the same time. On systems without a native file chooser, **Open path…** and
+**Save as path…** also work. Verify the fresh sibling before resuming work.
 
 ## Storage and limits
 

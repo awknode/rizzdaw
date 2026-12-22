@@ -1,12 +1,23 @@
 # WSP2 integration and acceptance ledger
 
-Verification target: `6e060c47522d7256beadd22bcf2902cd1a1f2d08`, tree
-`4ff71911b9b5827c3de77af3b3b0e4f3fd68930e` (RW13b). This is a development
-checkpoint. Record follow-ups against the revision actually run. A preview
+Current independent Studio baseline: `9f0897381281b1f6580d2e6ba3ff088d849bbde2`, tree
+`6378152efaaa48398e583a40cfb7fcb3f26ca5df` (RW17). See the
+[contributor reconciliation](wsp2-deliveries.md) for subsequent source changes.
+Record follow-ups against the revision actually run. A preview
 harness, a successful build, and a musician completing a task answer different
 questions. No score is assigned until Baba independently assesses a playable build.
 
-## Evidence by surface
+## Independent receipts since RW13b
+
+- [RW13b](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7950313657): 120→121 BPM, dirty title, abrupt process kill, original unchanged, cold Welcome recovery and fresh sibling matching checkpoint. Real tone → Grains → keys → `60 64 - 67` yielded 2.08 s of stereo audio on a new track.
+- [RW15](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7950693983) at `9b31016a7ff912852fe770da1f05fde25b2a50dd` closed all eight RW14b failures. [Pixel inspection](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7950877549) confirmed development branding and ENV1 controls; the audio scene instead showed MIDI.
+- [RW16](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7951018033) at `debfe99ba9591aed14dbd84bd218b80e4f99baa6`: explicit temporary recovery 1, path 3, float group 23 and placement 2 passed. [Retained CLI follow-through](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7951265321) ran the strengthened ignored 396-note test exactly once, passing with no skips.
+- RW17 [build and tests](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7951655543), [results and captures](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7951655898): 391 lib / 829 Studio discovered. Non-test release Studio 96,035,352 bytes, SHA-256 `143ed626d56f36bf6e3f456ab2654b205ae9d5a35330ab33e679dc94a7be05e6`. Compose automation **5/5**, including the prior overflow failure; Forge reveal **1/1**, Pattern **9/9**, grain presets **2/2**, instrument **12/12**, collection lib **7/7**, Studio **4/4**, recovery **10/10**. Mixer **55/56**: undo restored data but the send row was missing. The same assertion failed individually. Retain that assertion and check redo removal on the corrected harness. Capture hashes alone do not verify waveform visibility.
+- [Isolated VST3](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7951701593): native detector 1, graph journeys 5 and VST3 host 20 passed. The Rune stage reported the Studio checkout and **zero** lane tests. Discard that stage for host-UI qualification. [RW18](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7951730952) requests both sides together.
+
+- [RW18 lib](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7951859448) `7ef448bfbff7998b993bba43005094094d07c174` compiled (401 discovered); [Studio stopped](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7951859812) on an expression attribute and missing source panel argument. `08d728d788dbd7d683fad081f873232bd776c5e5` addresses both. [Actual RW17 pixels](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7951785322) showed only three MIDI tracks: the imported clip had not been saved. The grain snapshot was the identified reference fixture. A reopened project containing audio is required.
+
+## Historical surface inventory at RW13b
 
 | Surface | Working in Studio on a named build | Integrated, pending independent verification | Component or further integration needed |
 | --- | --- | --- | --- |
