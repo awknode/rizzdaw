@@ -109,6 +109,34 @@ are normalized over the entire supplied buffer (`frame / N`), not the crop;
 hosts must render only from this snapshot contract and handle UI exchange off
 the audio thread.
 
+
+## UIW07 generated cloud fixture
+
+`examples/uiw07_fixture.rs` generates the reproducible JSON fixture
+`fixtures/uiw07-granular-cloud.json` for the Rune cloud surface. It uses only
+the deterministic generated stereo source—no WAV, file input or private asset.
+The fixture contains:
+
+- exact full-source peak bins (`frameStart..frameEnd`, half-open) with per-channel
+  min/max values;
+- source frame count, sample rate and BLAKE3 of the interleaved f32LE source;
+- actual upstream `GrainSnapshot` triples (`normalizedPosition`,
+  `normalizedAge`, `envelope`) with voice occurrence, pitch, crop region and
+  zero-based last-rendered frame index;
+- nonzero strict-crop cloud, release-in-progress, post-release exact silence,
+  stale-crop shrink and reversed-crop empty/silent states.
+
+`normalizedPosition` remains `frame / N` over the entire supplied source. UI
+code must not renormalize it into the crop, infer trajectories, synthesize
+hidden voices or fabricate activity when the snapshot slice is empty.
+
+Regenerate and compare the fixture with:
+
+```bash
+cargo run --locked --release --example uiw07_fixture > /tmp/uiw07-granular-cloud.json
+cmp /tmp/uiw07-granular-cloud.json fixtures/uiw07-granular-cloud.json
+```
+
 ## Validation commands
 
 ```bash
@@ -120,6 +148,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo run --locked --release --example chromatic_probe -- 48000 8192
 cargo run --locked --release --example lifecycle_probe
 cargo run --locked --release --example region_replay_probe
+cargo run --locked --release --example uiw07_fixture > /tmp/uiw07-granular-cloud.json
+cmp /tmp/uiw07-granular-cloud.json fixtures/uiw07-granular-cloud.json
 ```
 
 `chromatic_probe` renders MIDI 36–84 as separate fresh one-voice instances and

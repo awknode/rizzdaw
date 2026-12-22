@@ -310,6 +310,36 @@ fn combined_pitch_boundaries_are_inclusive_and_outside_is_rejected() {
 }
 
 #[test]
+fn source_peak_bins_cover_full_source_without_overlap() {
+    let instrument = make_instrument();
+    let source_frames = instrument.memory_report().source_frames;
+    let mut bins = [crate::SourcePeakBin::default(); 96];
+    assert_eq!(instrument.source_peak_bins(&mut bins), 96);
+    assert_eq!(bins[0].frame_start, 0);
+    assert_eq!(bins[95].frame_end, source_frames);
+    for pair in bins.windows(2) {
+        assert_eq!(pair[0].frame_end, pair[1].frame_start);
+    }
+    for bin in bins {
+        assert!(bin.frame_start < bin.frame_end);
+        assert!(bin.left_min <= bin.left_max);
+        assert!(bin.right_min <= bin.right_max);
+        assert!(bin.left_min.is_finite() && bin.left_max.is_finite());
+        assert!(bin.right_min.is_finite() && bin.right_max.is_finite());
+    }
+
+    let fresh = make_instrument();
+    let mut fresh_bins = [crate::SourcePeakBin::default(); 96];
+    assert_eq!(fresh.source_peak_bins(&mut fresh_bins), 96);
+    assert_eq!(bins, fresh_bins);
+
+    let mut empty = [];
+    assert_eq!(instrument.source_peak_bins(&mut empty), 0);
+    let mut oversized = vec![crate::SourcePeakBin::default(); source_frames + 1];
+    assert_eq!(instrument.source_peak_bins(&mut oversized), 0);
+}
+
+#[test]
 fn independent_shared_voice_copies_controls_but_not_voice_state() {
     let mut first = make_instrument();
     assert!(first.set_control(1, 42.0));

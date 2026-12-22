@@ -207,6 +207,16 @@ impl PrepareConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SourcePeakBin {
+    pub frame_start: usize,
+    pub frame_end: usize,
+    pub left_min: f32,
+    pub left_max: f32,
+    pub right_min: f32,
+    pub right_max: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemoryReport {
     pub ring_frames: usize,
@@ -411,6 +421,56 @@ impl PreparedGranular {
 
     pub fn active_occurrence(&self) -> Option<u64> {
         self.voice.map(|voice| voice.occurrence_id)
+    }
+
+    /// Immutable interleaved stereo source (`[L0, R0, ...]`) installed in the
+    /// upstream kernel. This is read-only generated/reference PCM for worker or
+    /// UI preparation; it must never be mutated or used as a second DSP path.
+    pub fn source_interleaved(&self) -> Option<&[f32]> {
+        self.kernel
+            .shared_source()
+            .map(manifold_pack_spectral::granulator::SharedStereoSource::as_interleaved)
+    }
+
+    /// Fill caller-provided peak bins over the full supplied source. Bin `i`
+    /// covers the exact half-open frame range
+    /// `floor(i*N/bin_count)..floor((i+1)*N/bin_count)`, so bins are contiguous
+    /// and cover the source without overlap. This performs no allocation and is
+    /// intended for worker/UI preparation, not per-sample audio rendering.
+    pub fn source_peak_bins(&self, out: &mut [SourcePeakBin]) -> usize {
+        let Some(samples) = self.source_interleaved() else {
+            return 0;
+        };
+        let frames = samples.len() / 2;
+        if frames == 0 || out.is_empty() || out.len() > frames {
+            return 0;
+        }
+        let bins = out.len();
+        for (index, bin) in out.iter_mut().enumerate() {
+            let start = index * frames / bins;
+            let end = (index + 1) * frames / bins;
+            let mut left_min = f32::INFINITY;
+            let mut left_max = f32::NEG_INFINITY;
+            let mut right_min = f32::INFINITY;
+            let mut right_max = f32::NEG_INFINITY;
+            for frame in start..end {
+                let left = samples[frame * 2];
+                let right = samples[frame * 2 + 1];
+                left_min = left_min.min(left);
+                left_max = left_max.max(left);
+                right_min = right_min.min(right);
+                right_max = right_max.max(right);
+            }
+            *bin = SourcePeakBin {
+                frame_start: start,
+                frame_end: end,
+                left_min,
+                left_max,
+                right_min,
+                right_max,
+            };
+        }
+        bins
     }
 
     /// Copy active upstream grain snapshots into caller storage without
