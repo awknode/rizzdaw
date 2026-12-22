@@ -158,7 +158,7 @@ pub(super) fn discard_stale(s: &mut Studio, tx: &mut Tx) -> bool {
     true
 }
 
-fn busy(s: &Studio) -> bool {
+pub(super) fn busy(s: &Studio) -> bool {
     #[cfg(feature = "workspace-experimental")]
     if s.mix.navigator.is_open() {
         return true;

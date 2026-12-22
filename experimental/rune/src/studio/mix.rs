@@ -39,6 +39,9 @@ mod history;
 #[cfg(feature = "workspace-experimental")]
 #[path = "mix/navigator.rs"]
 mod navigator;
+#[cfg(feature = "workspace-experimental")]
+#[path = "mix/point.rs"]
+mod point;
 #[path = "mix/precision.rs"]
 mod precision;
 #[cfg(feature = "workspace-experimental")]
@@ -140,6 +143,8 @@ pub struct State {
     history: history::History,
     #[cfg(feature = "workspace-experimental")]
     navigator: navigator::State,
+    #[cfg(feature = "workspace-experimental")]
+    point: point::State,
     entry: Option<Entry>,
     routing_entry: Option<RoutingEntry>,
     expanded_sends: HashSet<TrackId>,
@@ -4159,6 +4164,11 @@ fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, strip_height: f
     if group::shortcut(s, event, tx) {
         return true;
     }
+    #[cfg(feature = "workspace-experimental")]
+    if matches!(&event.key, Key::Text(k) if k.eq_ignore_ascii_case("p")) {
+        point::open(s, tx);
+        return true;
+    }
     if let Key::Text(text) = &event.key {
         let mute = text.eq_ignore_ascii_case("m");
         let solo = text.eq_ignore_ascii_case("s");
@@ -4663,12 +4673,22 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         );
     }
     if !show_detail && precision.is_none() {
+        let mut title_space = header_space;
+        if WORKSPACE && console_w - header_space >= 300. {
+            title_space += 84.;
+            #[cfg(feature = "workspace-experimental")]
+            {
+                root = root.child(
+                    point::trigger(s, t).absolute(w - t.inset - title_space, (top - 24.) / 2.),
+                );
+            }
+        }
         let title = text(format!("Mixer   /   {} channels", tracks.len()))
             .font(SECTION)
             .color(t.text);
         let title = if show_nav || count > 0 {
             title
-                .w((w - 2.0 * t.inset - header_space).clamp(0.0, 202.0))
+                .w((w - 2.0 * t.inset - title_space).clamp(0.0, 202.0))
                 .truncate_fade()
         } else {
             title
@@ -4679,7 +4699,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 text(hint)
                     .font(CAPTION)
                     .color(t.secondary)
-                    .w((console_w - 210.0 - header_space).max(0.0))
+                    .w((console_w - 210.0 - title_space).max(0.0))
                     .truncate_fade()
                     .absolute(t.inset + 210.0, if compact { 10.0 } else { 20.0 }),
             );
@@ -4728,6 +4748,10 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     }
     root = root.child(routing_overlay(s, w, h, t, &projection.routes));
     if let Some(editor) = group::editor(s, w, h, t) {
+        root = root.child(editor);
+    }
+    #[cfg(feature = "workspace-experimental")]
+    if let Some(editor) = point::editor(s, w, h, t) {
         root = root.child(editor);
     }
     root
@@ -5859,6 +5883,113 @@ mod tests {
         assert_eq!(group::count(&rt.state), 1);
         key(&mut rt, Key::Escape);
         assert_eq!(group::count(&rt.state), 0);
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn point_keyboard_edits_gain_offset_only_and_explains_locked_channel() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let id = rt.state.song.doc().tracks()[0].id();
+        rt.state.song.ctl.set_track_locked(id, true)?;
+        rt.frame(0.);
+        rt.click("mix-point-open");
+        rt.frame(0.016);
+        assert!(rt.state.notice.contains("Unlock"));
+        assert!(rt.find("mix-point-value").is_none());
+        rt.state.song.ctl.set_track_locked(id, false)?;
+        let before = rt.state.song.doc().clone();
+        rt.frame(0.016);
+        rt.click(&format!("mix-select-{id}"));
+        rt.frame(0.016);
+        key(&mut rt, Key::Text("p".into()));
+        rt.paste("+3.25 dB");
+        key(&mut rt, Key::Enter);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        let track = rt.state.song.doc().track(id).unwrap();
+        assert_eq!(track.volume_db(), before.track(id).unwrap().volume_db());
+        assert_eq!(v2::Patch::read(track).unwrap().volume[0].value, 3.25);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn point_precision_pins_tick_scales_khz_and_preserves_group_routing() -> anyhow::Result<()> {
+        let (mut rt, tracks, bus, _) = grouped_runtime()?;
+        let id = tracks[0];
+        rt.state.mix.cursor = Some(MixerStrip::Track(id));
+        rt.state.position = 480;
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.frame(0.);
+        rt.click("mix-point-open");
+        rt.frame(0.016);
+        rt.click("mix-point-lane-2");
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-point-value"));
+        assert!(rt.find("wui-apr-mix-point-reset").is_none());
+        rt.paste("1.25 kHz");
+        rt.state.position = 960;
+        rt.frame(0.016);
+        assert!(rt.find("wui-apr-mix-point-pending").is_some());
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.click("wui-apr-mix-point-submit");
+        rt.frame(0.016);
+        let patch = v2::Patch::read(rt.state.song.doc().track(id).unwrap()).unwrap();
+        assert_eq!(patch.output, Some(bus));
+        assert_eq!(patch.cutoff.len(), 1);
+        assert_eq!((patch.cutoff[0].tick, patch.cutoff[0].value), (480, 1250.));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn point_precision_refuses_invalid_pan_resets_only_offset_and_retires_on_undo()
+    -> anyhow::Result<()> {
+        use rizzdaw_rune::controller::routing::MixAutomationLane;
+        let mut rt = studio_runtime()?;
+        let id = rt.state.song.doc().tracks()[0].id();
+        rt.state.mix.cursor = Some(MixerStrip::Track(id));
+        rt.state.mix.control_row = MixerControlRow::Pan;
+        rt.state.position = 120;
+        rt.state.song.ctl.set_pan(id, 0.25)?;
+        rt.state.song.ctl.edit_mix_automation(
+            id,
+            MixAutomationLane::Pan,
+            None,
+            Some(rizz_engine::mix::Point {
+                tick: 120,
+                value: -0.5,
+            }),
+        )?;
+        let before = rt.state.song.doc().clone();
+        rt.frame(0.);
+        rt.click("mix-point-open");
+        rt.frame(0.016);
+        rt.paste("+1.01");
+        key(&mut rt, Key::Enter);
+        assert!(rt.find("mix-point-error").is_some());
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.click("wui-apr-mix-point-reset");
+        rt.frame(0.016);
+        let track = rt.state.song.doc().track(id).unwrap();
+        assert_eq!(track.pan(), 0.25);
+        assert_eq!(v2::Patch::read(track).unwrap().pan[0].value, 0.);
+        let reset = rt.state.song.doc().clone();
+        rt.click("mix-point-open");
+        rt.frame(0.016);
+        rt.paste("-0.75");
+        rt.state.song.ctl.set_mute(id, true)?;
+        assert!(rt.state.song.ctl.undo()?);
+        key(&mut rt, Key::Enter);
+        assert!(Arc::ptr_eq(&reset, rt.state.song.doc()));
+        assert!(rt.find("mix-point-unavailable").is_some());
+        assert!(rt.state.song.ctl.redo()?);
         Ok(())
     }
 
