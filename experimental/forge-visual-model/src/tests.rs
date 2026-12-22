@@ -7292,3 +7292,85 @@ fn fw113_120_clip_contract_sections_fx_reversal_and_criteria_are_exact() {
             .any(|row| row.as_str().unwrap().contains("live_forge"))
     );
 }
+
+#[test]
+fn fw121_gold_finch_controls_and_fallback_recipes_are_exact() {
+    let c4: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw121-gold-finch-c4-note-recipe.json"
+    ))
+    .unwrap();
+    let empty: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw121-gold-finch-empty-control-recipe.json"
+    ))
+    .unwrap();
+    let edge: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw121-gold-finch-range-edge-quiet-recipe.json"
+    ))
+    .unwrap();
+    for recipe in [&c4, &empty, &edge] {
+        assert!(recipe["actions"].as_array().unwrap().iter().any(|action| {
+            action["op"] == "forge" && action["track"] == "Lead" && action["preset"] == "Gold Finch"
+        }));
+    }
+    let lead_notes = |recipe: &serde_json::Value| {
+        recipe["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|action| action["op"] == "notes" && action["track"] == "Lead")
+            .unwrap()["notes"]
+            .clone()
+    };
+    assert_eq!(
+        lead_notes(&c4),
+        serde_json::json!([{"start":0,"duration":480,"key":60,"velocity":96}])
+    );
+    assert_eq!(lead_notes(&empty), serde_json::json!([]));
+    assert_eq!(
+        lead_notes(&edge),
+        serde_json::json!([{"start":0,"duration":480,"key":48,"velocity":48}])
+    );
+    let evidence: serde_json::Value =
+        serde_json::from_str(include_str!("../song-sketch/fw121-130-evidence.json")).unwrap();
+    assert_eq!(
+        evidence["context"]["goldFinchFactoryKeyRange"],
+        serde_json::json!([48, 88])
+    );
+    assert_eq!(evidence["noteAndEmptyControl"]["emptyPeak"], 0.0);
+    assert_eq!(
+        evidence["noteAndEmptyControl"]["notePeak"],
+        0.03697612136602402
+    );
+}
+
+#[test]
+fn fw123_130_mute_solo_timing_and_fx_recoveries_are_exact() {
+    let evidence: serde_json::Value =
+        serde_json::from_str(include_str!("../song-sketch/fw121-130-evidence.json")).unwrap();
+    assert_eq!(
+        evidence["muteRecovery"]["mutedRenderMatchesEmptyControl"],
+        true
+    );
+    assert_eq!(evidence["muteRecovery"]["projectCmpExit"], 0);
+    assert_eq!(evidence["muteRecovery"]["renderCmpExit"], 0);
+    assert_eq!(evidence["soloExclusionRecovery"]["projectCmpExit"], 0);
+    assert_eq!(evidence["soloExclusionRecovery"]["renderCmpExit"], 0);
+    assert_eq!(evidence["timingAndRange"]["onsetShiftSeconds"], 1.0);
+    assert_eq!(
+        evidence["timingAndRange"]["oneBarDataMatchesFullRangePrefix"],
+        true
+    );
+    assert_eq!(
+        evidence["fxSendState"]["activeVsDry"]["firstSecondRmsRatio"],
+        1.1231077808850305
+    );
+    assert_eq!(evidence["fxSendState"]["recoveredRenderCmpExit"], 0);
+    assert_eq!(evidence["fxSendState"]["recoveredProjectCmpExit"], 1);
+    assert!(
+        evidence["musicianRecoveryGuide"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row.as_str().unwrap().contains("Muted track"))
+    );
+}

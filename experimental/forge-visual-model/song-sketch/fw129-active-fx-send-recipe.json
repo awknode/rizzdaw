@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "add_return",
+      "name": "Verb",
+      "effect": "reverb"
+    },
+    {
+      "op": "route",
+      "track": "Lead",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -12.0,
+          "tap": "post"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "mix",
+      "track": "Bass",
+      "solo": false
+    },
+    {
+      "op": "mix",
+      "track": "Chords",
+      "solo": false
+    },
+    {
+      "op": "mix",
+      "track": "Lead",
+      "solo": false
+    }
+  ]
+}

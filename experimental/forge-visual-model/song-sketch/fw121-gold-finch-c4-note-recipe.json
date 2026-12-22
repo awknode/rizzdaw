@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Lead",
+      "preset": "Gold Finch"
+    },
+    {
+      "op": "notes",
+      "track": "Bass",
+      "clip": "Bass",
+      "notes": []
+    },
+    {
+      "op": "notes",
+      "track": "Chords",
+      "clip": "Chords",
+      "notes": []
+    },
+    {
+      "op": "notes",
+      "track": "Lead",
+      "clip": "Lead",
+      "notes": [
+        {
+          "start": 0,
+          "duration": 480,
+          "key": 60,
+          "velocity": 96
+        }
+      ]
+    }
+  ]
+}

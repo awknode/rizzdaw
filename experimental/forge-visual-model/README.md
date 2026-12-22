@@ -1890,3 +1890,43 @@ listed in evidence: `blank`, `live_forge`, initial direct live-MIDI creation fro
 a truly blank document, return deletion, pattern-bar-count changes and additional
 live-MIDI clip creation. Rendered WAVs and `.rizz` files remain temporary local
 artifacts and are not committed.
+
+## FW121–130 Gold Finch musician-facing diagnostics
+
+`cargo run --locked --release --example fw121_130_gold_finch_diagnostics` reads
+the diagnostic recipes/evidence and prints a short recovery order for the
+muted-track class of “no sound” reports. It uses the existing direct seed and
+current recipe actions only; there are no renderer, engine, CLI or Studio edits.
+
+The positive control `fw121-gold-finch-c4-note-recipe.json` selects exact
+factory `Gold Finch` on Lead and writes one editable note: C4/key60, velocity96,
+tick0, length480. Gold Finch documents key range48–88. The empty control uses
+the same patch with zero notes. On the existing seed, both projects validate and
+render with exit0: the empty control is exactly silent, while the C4 control
+renders peak0.03697612136602402 with activity from 0.000020833s to
+0.449416666s at threshold1e-6. The quieter exact lower-edge fallback is
+key48/velocity48 and renders peak0.0183947142213583.
+
+Mute and solo diagnostics isolate common saved-song states. A muted Lead render
+is bit-identical to the empty control; `fw123-unmute-lead-recipe.json` restores
+both project bytes and render bytes exactly. Reusing
+`fw103-solo-lead-recipe.json` isolates Lead with unchanged sound in this sparse
+setup; `fw125-exclude-lead-recipe.json` solos empty Bass instead, producing the
+same exact silence as mute/empty even though Lead is not muted.
+`fw125-restore-solo-recipe.json` clears solos and again restores project/render
+bytes exactly.
+
+`fw127-gold-finch-later-note-recipe.json` moves the same note to tick1920. The
+onset shifts exactly one second at 120 BPM with unchanged peak/RMS. One-bar
+renders are bit-exact prefixes of the corresponding full eight-bar renders,
+so a missing later note is a window/range diagnostic rather than renderer
+failure in this evidence.
+
+`fw129-active-fx-send-recipe.json` adds `Verb`/`builtin.reverb` and a post-fader
+Lead send at−12dB. Compared with dry, first-second RMS rises by1.1231077808850305
+and the 1e-6 tail extends from0.449416666s to2.013145833s while the first two
+seconds remain0.9840558821692548 correlated. `fw129-recover-dry-routing-recipe.json`
+clears the send; recovered audio is bit-identical to dry. Project bytes do not
+return because the empty Verb return remains as representation residue and the
+current recipe schema cannot delete it. Exact hashes, exits and the full
+musician recovery guide are in `song-sketch/fw121-130-evidence.json`.

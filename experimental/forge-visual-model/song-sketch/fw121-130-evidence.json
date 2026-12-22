@@ -1,0 +1,211 @@
+{
+  "schema": 1,
+  "evidence": "fw121-130-gold-finch-diagnostics",
+  "baseCommit": "7e5fbfd3b54fae046e3400a2f6797ba07810176d",
+  "context": {
+    "goldFinchFactoryKeyRange": [
+      48,
+      88
+    ],
+    "ownerDiagnostic": "saved song case was a muted track; no renderer failure established",
+    "knownSeed": "existing FW93 direct live Forge seed fallback"
+  },
+  "recipes": {
+    "fw121-gold-finch-c4-note-recipe.json": {
+      "path": "song-sketch/fw121-gold-finch-c4-note-recipe.json",
+      "sha256": "dcd55b8e8d593ca68a07190a5af8d628ef0c4f46c91a0e2a2540ea3200b7ae11"
+    },
+    "fw121-gold-finch-empty-control-recipe.json": {
+      "path": "song-sketch/fw121-gold-finch-empty-control-recipe.json",
+      "sha256": "8299525cfc626ec4232ad7abbf8711131b06d29b28c0bf45ad3be7ef16af6c38"
+    },
+    "fw121-gold-finch-range-edge-quiet-recipe.json": {
+      "path": "song-sketch/fw121-gold-finch-range-edge-quiet-recipe.json",
+      "sha256": "df72b1b6c0f3ae55f7517430d3094b58a176f20b8bfbbecb5521769051036d5a"
+    },
+    "fw123-mute-lead-recipe.json": {
+      "path": "song-sketch/fw123-mute-lead-recipe.json",
+      "sha256": "36b15a730072749aeacc27f6dc439e225de08f83cf117b708f151cad148c030f"
+    },
+    "fw123-unmute-lead-recipe.json": {
+      "path": "song-sketch/fw123-unmute-lead-recipe.json",
+      "sha256": "2a888824dcc2def712b17a4c4bd74beb970b9e237ac2bd656876abfb88f80c91"
+    },
+    "fw125-exclude-lead-recipe.json": {
+      "path": "song-sketch/fw125-exclude-lead-recipe.json",
+      "sha256": "01182a854321d6384033c974243b3a89c80fd978f150914820cbd934ed307a47"
+    },
+    "fw125-restore-solo-recipe.json": {
+      "path": "song-sketch/fw125-restore-solo-recipe.json",
+      "sha256": "a1362131321a81d8b3e59f780a6d09b762aa3472246468c0554276ebf0d9dcf3"
+    },
+    "fw127-gold-finch-later-note-recipe.json": {
+      "path": "song-sketch/fw127-gold-finch-later-note-recipe.json",
+      "sha256": "aabc5faf2a36114f65221f4b05fff544259df23b1466a79f039c93e30843b525"
+    },
+    "fw129-active-fx-send-recipe.json": {
+      "path": "song-sketch/fw129-active-fx-send-recipe.json",
+      "sha256": "0dfebd0e55315cbdf58d8523183ef0aeaaec71d63c3787570de3fa3fc5d26f71"
+    },
+    "fw129-recover-dry-routing-recipe.json": {
+      "path": "song-sketch/fw129-recover-dry-routing-recipe.json",
+      "sha256": "86311983550faaf09af8fd6c7f94ceab59c3f3505e47c0e182521994d8b14928"
+    }
+  },
+  "noteAndEmptyControl": {
+    "note": {
+      "start": 0,
+      "duration": 480,
+      "key": 60,
+      "velocity": 96,
+      "name": "C4"
+    },
+    "commandsExit": {
+      "apply": 0,
+      "validate": 0,
+      "inspect": 0,
+      "render": 0
+    },
+    "noteProjectSha256": "5d845795b0f5f462b4d473a059c7c1a5328dc32c51f76f4107ed7c1a11a2f86e",
+    "noteRevision": "1da5e11d42e2cf25c81f393bc914ce1b33884aa83cd9c96df5f558b78ecd7943",
+    "noteRenderSha256": "bac7875ec42b728c05b2712347180e1c241772bd5d12a052f264e7d8066cc6a9",
+    "notePeak": 0.03697612136602402,
+    "noteRms": 0.0012915169522159785,
+    "firstAbove1e6Seconds": 2.08333333333333e-05,
+    "lastAbove1e6Seconds": 0.4494166666666667,
+    "emptyProjectSha256": "6a74ef57cb2e3b2b1e1bf0936bba6573af2ac32f3623c81ce282d78e8e8d437d",
+    "emptyRevision": "57d47aa78b3f681a336e4ec0463addafeb1757d5a2f276ca33355e77ac136e17",
+    "emptyRenderSha256": "54731457b7ed469bab4225b613558be18c65812252c1fc1d4caa5e563261eedf",
+    "emptyPeak": 0.0,
+    "emptyRms": 0.0,
+    "conclusion": "same Gold Finch patch is silent only because the empty control has zero notes; the C4 note renders bounded audio"
+  },
+  "muteRecovery": {
+    "muteRecipeSha256": "36b15a730072749aeacc27f6dc439e225de08f83cf117b708f151cad148c030f",
+    "unmuteRecipeSha256": "2a888824dcc2def712b17a4c4bd74beb970b9e237ac2bd656876abfb88f80c91",
+    "commandsExit": {
+      "muteApply": 0,
+      "muteRender": 0,
+      "unmuteApply": 0,
+      "unmuteRender": 0
+    },
+    "mutedProjectSha256": "85cc504fd40e34b89e04ef5ec453321bb5cea8f9da417b809daed7eafe13c9a6",
+    "mutedRenderSha256": "54731457b7ed469bab4225b613558be18c65812252c1fc1d4caa5e563261eedf",
+    "mutedRenderMatchesEmptyControl": true,
+    "unmutedProjectSha256": "5d845795b0f5f462b4d473a059c7c1a5328dc32c51f76f4107ed7c1a11a2f86e",
+    "unmutedRenderSha256": "bac7875ec42b728c05b2712347180e1c241772bd5d12a052f264e7d8066cc6a9",
+    "projectCmpExit": 0,
+    "renderCmpExit": 0,
+    "recovery": "unmute the sounding track; project bytes and render bytes returned exactly"
+  },
+  "soloExclusionRecovery": {
+    "isolationRecipe": "song-sketch/fw103-solo-lead-recipe.json",
+    "isolationRecipeSha256": "e47518475e2969976d937b9bf6c77e9b76e4f223fbe73b551e1902a49b283d68",
+    "exclusionRecipeSha256": "01182a854321d6384033c974243b3a89c80fd978f150914820cbd934ed307a47",
+    "restoreRecipeSha256": "a1362131321a81d8b3e59f780a6d09b762aa3472246468c0554276ebf0d9dcf3",
+    "commandsExit": {
+      "soloApply": 0,
+      "soloRender": 0,
+      "excludeApply": 0,
+      "excludeRender": 0,
+      "restoreApply": 0,
+      "restoreRender": 0
+    },
+    "soloLeadRenderSha256": "bac7875ec42b728c05b2712347180e1c241772bd5d12a052f264e7d8066cc6a9",
+    "excludedRenderSha256": "54731457b7ed469bab4225b613558be18c65812252c1fc1d4caa5e563261eedf",
+    "restoredRenderSha256": "bac7875ec42b728c05b2712347180e1c241772bd5d12a052f264e7d8066cc6a9",
+    "projectCmpExit": 0,
+    "renderCmpExit": 0,
+    "exclusionMeaning": "Bass solo=true excludes Lead even though Lead is not muted; because Bass has no notes the render is exactly the empty/muted silence hash",
+    "recovery": "solo the target to isolate it, then clear all solo buttons; project bytes and render bytes returned exactly"
+  },
+  "timingAndRange": {
+    "laterRecipeSha256": "aabc5faf2a36114f65221f4b05fff544259df23b1466a79f039c93e30843b525",
+    "laterNote": {
+      "start": 1920,
+      "duration": 480,
+      "key": 60,
+      "velocity": 96,
+      "startSecondsAt120Bpm": 1.0
+    },
+    "commandsExit": {
+      "apply": 0,
+      "validate": 0,
+      "inspect": 0,
+      "renderOneBar": 0,
+      "renderFull": 0
+    },
+    "laterProjectSha256": "fbdf54ff76f1085b1ab09bbb6f5620ef3a45ade625d04a9ee7469bf906612e3e",
+    "laterRevision": "eb25d353136440fedc6eee3612721b5f0248ab546fa51551b429c7c128d4465f",
+    "laterRenderSha256": "0796ba085e8fc5ffc9a83e91cf658f85c629264492014f9747eee2b3e1ea8439",
+    "earlyFirstAbove1e6Seconds": 2.08333333333333e-05,
+    "laterFirstAbove1e6Seconds": 1.0000208333333334,
+    "onsetShiftSeconds": 1.0,
+    "samePeak": 0.03697612136602402,
+    "sameOverallRms": 0.0012915169522159785,
+    "oneBarEarlySha256": "6852896022761df146f5f5be42c1867cd11db468e002485cf5a9acd4d9440741",
+    "oneBarLaterSha256": "1140de6237a2b201f77cba81cc34f3636227ecce3e6b7802a310a469d11c2bde",
+    "oneBarFrames": 96000,
+    "oneBarDataMatchesFullRangePrefix": true,
+    "recovery": "if a later note is outside the audible/rendered window, render the full range or move the playback/render start; one-bar output is a bit-exact prefix of full-range output here"
+  },
+  "fxSendState": {
+    "activeRecipeSha256": "0dfebd0e55315cbdf58d8523183ef0aeaaec71d63c3787570de3fa3fc5d26f71",
+    "recoverRecipeSha256": "86311983550faaf09af8fd6c7f94ceab59c3f3505e47c0e182521994d8b14928",
+    "commandsExit": {
+      "fxApply": 0,
+      "fxValidate": 0,
+      "fxInspect": 0,
+      "fxRender": 0,
+      "recoverApply": 0,
+      "recoverInspect": 0,
+      "recoverRender": 0
+    },
+    "activeProjectSha256": "b3a2257ffbf7267f0173c9414fa62cf4ee981ea08a852a34ccba84888f2b70d0",
+    "activeRenderSha256": "7e320eecd3c1eb119d85ec3e7ed4ceee2a06cbefc940eaf69620eff3a3bbbc7e",
+    "activeInspect": "4 tracks, device_count1, Lead send to Verb at -12dB post, Verb builtin.reverb mix100 enabled, no warnings",
+    "activeVsDry": {
+      "dryPeak": 0.03697612136602402,
+      "fxPeak": 0.0436178557574749,
+      "firstSecondRmsRatio": 1.1231077808850305,
+      "firstTwoSecondsCorrelation": 0.9840558821692548,
+      "dryLastAbove1e6Seconds": 0.4494166666666667,
+      "fxLastAbove1e6Seconds": 2.013145833333333
+    },
+    "recoveredProjectSha256": "65d5b75052f7c4324a591c770c83f0a826416a0e65b5a85ebc426274654c646d",
+    "recoveredRenderSha256": "bac7875ec42b728c05b2712347180e1c241772bd5d12a052f264e7d8066cc6a9",
+    "recoveredRenderCmpExit": 0,
+    "recoveredProjectCmpExit": 1,
+    "recovery": "clear the Lead send with route sends []; audio returned bit-exactly to dry. Project bytes do not return because the empty Verb return remains as representation residue; current recipes cannot delete that return"
+  },
+  "fallbacks": {
+    "quietRangeEdgeRecipeSha256": "df72b1b6c0f3ae55f7517430d3094b58a176f20b8bfbbecb5521769051036d5a",
+    "note": {
+      "start": 0,
+      "duration": 480,
+      "key": 48,
+      "velocity": 48,
+      "meaning": "lowest key in Gold Finch documented key range 48..88 and quieter velocity"
+    },
+    "projectSha256": "fb3b7020fdcfed94da6d2a0e35def58601bd3af58e4aed6982e6233a7226f6c8",
+    "renderSha256": "6583bdb678f1fc93058f639b350374433cb2b1a5fe59b986b5afb2d873681af6",
+    "peak": 0.0183947142213583,
+    "rms": 0.0006513877890698107,
+    "firstAbove1e6Seconds": 4.1666666666666665e-05,
+    "lastAbove1e6Seconds": 0.4499375
+  },
+  "musicianRecoveryGuide": [
+    "No notes: if the empty control is silent, add at least one in-range note; silence is expected with zero notes",
+    "Muted track: unmute the track; mute silence exactly matched the empty control here",
+    "Solo exclusion: if another track is soloed, either solo the target to isolate it or clear all solos",
+    "Timing/range: if the note starts later than the heard/rendered window, render a longer range or move the window; full-range output here contains the one-bar output bit-exactly as its prefix",
+    "FX/send: inspect whether the target has an active send; clear the send for dry sound. A remaining empty return can stay in the project without changing the recovered dry audio",
+    "Range/gain fallback: Gold Finch documents keys48..88; use key48 with velocity48 as a quieter exact lower-edge diagnostic"
+  ],
+  "limitations": [
+    "offline numeric evidence only; no acoustic/listening quality claim",
+    "single-note diagnostics use the existing seeded direct Forge project, not a new blank/live_forge implementation",
+    "the solo-lead recipe intentionally reuses fw103-solo-lead-recipe.json instead of duplicating the same file",
+    "rendered WAVs and .rizz projects are temporary local artifacts and intentionally uncommitted"
+  ]
+}
