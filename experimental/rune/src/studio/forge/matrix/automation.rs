@@ -45,6 +45,7 @@ impl Address {
             && self.row.current(s)
             && !s.playing
             && !s.record.active()
+            && !s.automation.active()
             && s.position.max(0) == self.tick
             && s.song.ctl.document_revision() == self.revision
             && s.forge
@@ -193,6 +194,8 @@ pub(super) fn view(
         .and_then(|track| Lanes::read(track).ok());
     let reason = if bank.is_none() {
         Some("Depth automation needs editable Forge MIDI")
+    } else if s.automation.active() {
+        Some("Finish the automation pass before editing depth points")
     } else if s.playing || s.record.active() {
         Some("Stop playback to edit depth points")
     } else if draft.dirty() {
