@@ -43,6 +43,8 @@ use workspace_ui::progress_list::{JobState, ProgressJob, ProgressListHost, Progr
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
+    pub compares: Vec<workspace_ui::compare::CompareModel>,
+    pub compare_ui: workspace_ui::compare::CompareUi,
     pub param_lists: Vec<workspace_ui::param_list::ParamListModel>,
     pub param_list_ui: workspace_ui::param_list::ParamListUi,
     chrome: State,
@@ -351,6 +353,10 @@ impl Default for Preview {
                 revision: 1,
             }],
             param_list_ui: workspace_ui::param_list::ParamListUi::default(),
+            compares: vec![workspace_ui::compare::CompareModel {
+                key: "cmp".into(), unavailable_reason: None, active: false, revision: 1,
+            }],
+            compare_ui: workspace_ui::compare::CompareUi::default(),
             arp_lane_ui: ArpLaneUi::default(),
             arp_lanes: vec![ArpLaneModel {
                 key: "arp".to_owned(),
@@ -692,6 +698,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
         root = root.child(workspace_ui::progress_list::view::<Preview>(s, _cx, t, &s.progress_lists[1], workspace_ui::progress_list::ProgressLayout::Dock));
     }
     // The dropdown overlay mounts last: paint and hit order above the bar.
+    root = root.child(workspace_ui::compare::view::<Preview>(s, _cx, t, &s.compares[0]));
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
 
@@ -1289,6 +1296,18 @@ impl workspace_ui::param_list::ParamListHost for Preview {
         self.param_lists.iter().find(|m| m.key == key)
     }
     fn emit_param_list(&mut self, intent: workspace_ui::param_list::ParamListIntent) {
+        self.log.push(format!("{intent:?}"));
+    }
+}
+
+
+impl workspace_ui::compare::CompareHost for Preview {
+    fn compare_ui(&self) -> &workspace_ui::compare::CompareUi { &self.compare_ui }
+    fn compare_ui_mut(&mut self) -> &mut workspace_ui::compare::CompareUi { &mut self.compare_ui }
+    fn compare_model(&self, key: &str) -> Option<&workspace_ui::compare::CompareModel> {
+        self.compares.iter().find(|m| m.key == key)
+    }
+    fn emit_compare(&mut self, intent: workspace_ui::compare::CompareIntent) {
         self.log.push(format!("{intent:?}"));
     }
 }

@@ -7,6 +7,8 @@
 //! Cancel/restore on target change: a stale activation against a replaced
 //! target refuses, and Restore returns to the pre-compare state.
 
+use crate::design::Tokens;
+use rune::{Cx, El};
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompareModel {
     pub key: String,
@@ -81,4 +83,54 @@ pub fn dispatch_compare<S: CompareHost>(s: &mut S, action: CompareAction) {
     for intent in reduce(s, action) {
         s.emit_compare(intent);
     }
+}
+
+/// Actual Compare control rendering (UIW94): the reducer gates the write;
+/// this view wires real input — unavailable reason disclosed, active state
+/// host-confirmed, pending bounded by revision.
+pub fn view<S: CompareHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &CompareModel) -> El {
+    use rune::*;
+    let revision = model.revision;
+    let keyc = model.key.clone();
+    let keyc2 = model.key.clone();
+    let gen = revision;
+    let mut face = col().key(format!("wui-cmp-{}", model.key));
+    let active = model.active;
+    if let Some(reason) = &model.unavailable_reason {
+        // Unavailable: reason disclosed, no fake control.
+        face = face.child(text(format!("Compare — unavailable: {reason}")));
+    }
+    let label = if active { "Restore original" } else { "Compare with original" };
+    let key2 = format!("wui-cmp-{}-toggle", model.key);
+    let mut btn = col()
+        .key(key2)
+        .role("button")
+        .focusable(model.unavailable_reason.is_none())
+        .label(format!("{label} — {}", if active { "on" } else { "off" }))
+        .child(text(label));
+    if model.unavailable_reason.is_none() {
+        btn = btn
+            .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                let action = if s.compare_model(&keyc).map(|m| m.active).unwrap_or(false) {
+                    CompareAction::Restore { compare: keyc.clone(), revision: gen }
+                } else {
+                    CompareAction::Begin { compare: keyc.clone(), revision: gen }
+                };
+                dispatch_compare(s, action);
+            })
+            .on_key_preview(move |s: &mut S, ev, _tx| {
+                if ev.key == Key::Enter {
+                    let action = if s.compare_model(&keyc2).map(|m| m.active).unwrap_or(false) {
+                        CompareAction::Restore { compare: keyc2.clone(), revision: gen }
+                    } else {
+                        CompareAction::Begin { compare: keyc2.clone(), revision: gen }
+                    };
+                    dispatch_compare(s, action);
+                    true
+                } else {
+                    false
+                }
+            });
+    }
+    let _ = (s, t); face.child(btn)
 }

@@ -151,6 +151,11 @@ pub fn reduce<S: ParamListHost>(s: &mut S, action: ParamListAction) -> Vec<Param
 fn emit_if_available<S: ParamListHost>(s: &mut S, list: &str, param: &str) -> Vec<ParamListIntent> {
     let available = {
         let Some(model) = s.param_list_model(list) else { return vec![] };
+        // UIW91: duplicate identities are invalid supply — activation is
+        // ambiguous and refuses outright rather than hitting the first match.
+        if model.rows.iter().filter(|r| r.param_id == param).count() > 1 {
+            return vec![];
+        }
         match model.rows.iter().find(|r| r.param_id == param) {
             Some(row) => row.unavailable_reason.is_none(),
             None => return vec![],

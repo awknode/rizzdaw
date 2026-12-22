@@ -7158,6 +7158,7 @@ fn rc_fixture() -> RcHost {
             sources: vec![ep("src-a", None), ep("src-b", Some("no sidechain output"))],
             destinations: vec![ep("dst-x", None), ep("dst-y", Some("bus full"))],
             active: None,
+            pair_blocks: vec![],
             revision: 1,
         },
         ui: RouteChooserUi::default(),
@@ -7187,7 +7188,7 @@ fn uiw82_two_step_interactive_pairing() {
     let mut h = rc_fixture();
     // Pick source then destination — pairing completes.
     rc_reduce(&mut h, RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
-    assert_eq!(h.ui.pending_source.as_deref(), Some("src-a"));
+    assert_eq!(h.ui.pending_source.as_ref().map(|(id, _)| id.as_str()), Some("src-a"));
     let r = rc_reduce(&mut h, RouteChooserAction::PickDestination { chooser: "rc".into(), destination: "dst-x".into(), revision: 1 });
     assert_eq!(r.len(), 1, "two-step pairing completes");
     assert!(h.ui.pending_source.is_none(), "pending cleared after pairing");
@@ -7399,4 +7400,204 @@ fn uiw88_rows_bounded_reveal_after_resize() {
     assert!(cur >= 7, "paged: {cur}");
     let hot_key = format!("wui-pl-pl-row-{}", rt.state.param_list_ui.focus.row_id.clone().unwrap());
     assert!(rt.find(&hot_key).is_some(), "cursor row revealed in window after paging");
+}
+
+// ---------------------------------------------------------------------
+// UIW89/90: shared exact-entry control.
+
+struct EeHost {
+    model: crate::workspace_ui::exact_entry::ExactEntryModel,
+    ui: crate::workspace_ui::exact_entry::ExactEntryUi,
+    log: Vec<String>,
+}
+fn ee_fixture() -> EeHost {
+    EeHost {
+        model: crate::workspace_ui::exact_entry::ExactEntryModel {
+            key: "ee".into(), label: "value".into(),
+            current_text: "1.500 kHz".into(), parse_error: None, revision: 1,
+        },
+        ui: crate::workspace_ui::exact_entry::ExactEntryUi::default(),
+        log: vec![],
+    }
+}
+impl crate::workspace_ui::exact_entry::ExactEntryHost for EeHost {
+    fn exact_entry_ui(&self, key: &str) -> Option<&crate::workspace_ui::exact_entry::ExactEntryUi> {
+        if key == "ee" { Some(&self.ui) } else { None }
+    }
+    fn exact_entry_ui_mut(&mut self, key: &str) -> Option<&mut crate::workspace_ui::exact_entry::ExactEntryUi> {
+        if key == "ee" { Some(&mut self.ui) } else { None }
+    }
+    fn exact_entry_model(&self, key: &str) -> Option<&crate::workspace_ui::exact_entry::ExactEntryModel> {
+        if key == "ee" { Some(&self.model) } else { None }
+    }
+    fn emit_exact_entry(&mut self, intent: crate::workspace_ui::exact_entry::ExactEntryIntent) {
+        self.log.push(format!("{intent:?}"));
+    }
+}
+
+#[test]
+fn uiw89_exact_entry_begin_submit_draft_retention() {
+    use crate::workspace_ui::exact_entry::{dispatch_exact_entry as ee_reduce, ExactEntryAction};
+    let mut h = ee_fixture();
+    // Begin seeds the draft from pre-entry truth.
+    ee_reduce(&mut h, ExactEntryAction::Begin { entry: "ee".into(), revision: 1 });
+    assert_eq!(h.ui.draft.text, "1.500 kHz", "draft seeded exact");
+    assert!(h.ui.active);
+    // User edits the draft, submits — text + generation emitted for host parsing.
+    h.ui.draft.replace_text("2.0 kHz");
+    ee_reduce(&mut h, ExactEntryAction::Submit { entry: "ee".into(), generation: 1 });
+    assert!(h.log.iter().any(|l| l.contains("SubmitText") && l.contains("2.0 kHz")), "submitted: {:?}", h.log);
+    // Session stays open for correction — draft retained through refresh.
+    assert!(h.ui.active, "session stays open after submit");
+    assert_eq!(h.ui.draft.text, "2.0 kHz", "draft retained");
+    // Host reports parse failure — error is host truth, draft survives.
+    h.model.parse_error = Some("unrecognized unit \"kHzx\"".into());
+    assert_eq!(h.ui.draft.text, "2.0 kHz", "draft survives parse rejection");
+}
+
+#[test]
+fn uiw90_generation_safe_submit_cancel_byte_exact() {
+    use crate::workspace_ui::exact_entry::{dispatch_exact_entry as ee_reduce, ExactEntryAction};
+    let mut h = ee_fixture();
+    ee_reduce(&mut h, ExactEntryAction::Begin { entry: "ee".into(), revision: 1 });
+    h.ui.draft.replace_text("999");
+    // Model replaced underneath — generation no longer matches.
+    h.model.revision = 2;
+    h.model.current_text = "3.0 kHz".into();
+    let before = h.log.len();
+    ee_reduce(&mut h, ExactEntryAction::Submit { entry: "ee".into(), generation: 1 });
+    assert_eq!(h.log.len(), before, "stale submit writes nothing");
+    ee_reduce(&mut h, ExactEntryAction::Cancel { entry: "ee".into(), generation: 1 });
+    assert_eq!(h.log.len(), before, "stale cancel refuses");
+    assert!(h.ui.active, "stale cancel cannot close newer session");
+    // Fresh session at generation 2: cancel restores byte-exact truth.
+    ee_reduce(&mut h, ExactEntryAction::Begin { entry: "ee".into(), revision: 2 });
+    h.ui.draft.replace_text("garbage");
+    ee_reduce(&mut h, ExactEntryAction::Cancel { entry: "ee".into(), generation: 2 });
+    assert_eq!(h.ui.draft.text, "3.0 kHz", "cancel restores byte-exact pre-entry truth");
+    assert!(!h.ui.active);
+}
+
+#[test]
+fn uiw91_duplicate_identity_and_stale_activation_rejected() {
+    use crate::workspace_ui::param_list::{dispatch_param_list as pl_reduce, ParamListAction};
+    let mut h = pl_fixture(4);
+    // Duplicate the id — invalid supply.
+    h.model.rows[1].param_id = "p0".into();
+    let before = h.delivered.len();
+    pl_reduce(&mut h, ParamListAction::Activate { list: "pl".into(), revision: 1 });
+    // Manually key cursor to p0 first.
+    use crate::workspace_ui::row_focus::accept_row;
+    let ids: Vec<String> = h.model.rows.iter().map(|r| r.param_id.clone()).collect();
+    h.ui.focus.cursor = accept_row(&ids, "p0");
+    h.ui.focus.row_id = Some("p0".into());
+    pl_reduce(&mut h, ParamListAction::Activate { list: "pl".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "duplicate identity refuses activation");
+    // Restore uniqueness; stale same-ID activation after replacement rejects.
+    h.model.rows[1].param_id = "p1".into();
+    h.model.revision = 2;
+    pl_reduce(&mut h, ParamListAction::Activate { list: "pl".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "stale-revision same-ID activation refuses");
+}
+
+#[test]
+fn uiw92_pending_source_generation_stale_destination() {
+    use crate::workspace_ui::route_chooser::{dispatch_route_chooser as rc_reduce, RouteChooserAction};
+    let mut h = rc_fixture();
+    rc_reduce(&mut h, RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
+    assert!(h.ui.pending_source.is_some());
+    // Chooser replaced — generation moves.
+    h.model.revision = 2;
+    let before = h.delivered.len();
+    rc_reduce(&mut h, RouteChooserAction::PickDestination { chooser: "rc".into(), destination: "dst-a".into(), revision: 2 });
+    assert_eq!(h.delivered.len(), before, "stale destination pairs nothing");
+    assert!(h.ui.pending_source.is_some(), "stale completion does NOT consume the pending selection");
+}
+
+#[test]
+fn uiw93_self_pair_and_host_block_rejected() {
+    use crate::workspace_ui::route_chooser::{dispatch_route_chooser as rc_reduce, RouteChooserAction};
+    let mut h = rc_fixture();
+    // Self-pair — structurally disallowed.
+    h.model.destinations[0].endpoint_id = "src-a".into();
+    let before = h.delivered.len();
+    rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-a".into(), destination: "src-a".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "self-pair refused");
+    // Host pair-specific block — exact reason supplied.
+    h.model.destinations[0].endpoint_id = "dst-a".into();
+    h.model.pair_blocks.push(("src-a".into(), "dst-a".into(), "would create a feedback cycle".into()));
+    rc_reduce(&mut h, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-a".into(), destination: "dst-a".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "host-blocked pair refused");
+    assert!(h.model.pair_blocks[0].2.contains("feedback cycle"), "accessible reason retained");
+}
+
+#[test]
+fn uiw94_compare_reducer_gates_through_real_paths() {
+    use crate::workspace_ui::compare::{dispatch_compare as cmp_reduce, CompareAction, CompareModel};
+    let mut h = CmpHost {
+        model: CompareModel { key: "cmp".into(), unavailable_reason: None, active: false, revision: 1 },
+        ui: Default::default(),
+        delivered: vec![],
+    };
+    // Begin emits with generation; unavailable refuses.
+    cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 1 });
+    assert!(h.delivered.iter().any(|l| l.contains("BeginCompare") && l.contains("generation: 1")), "{:?}", h.delivered);
+    // Ineligible: reason-gated refuse.
+    h.model.active = false;
+    h.model.unavailable_reason = Some("target clip changed underneath".into());
+    let before = h.delivered.len();
+    cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "unavailable never begins — reason disclosed");
+    // Stale activation across target change refuses.
+    h.model.unavailable_reason = None;
+    h.model.revision = 2;
+    cmp_reduce(&mut h, CompareAction::Begin { compare: "cmp".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "stale generation refuses");
+}
+
+#[test]
+fn fb_escape_cancels_pending_not_active_pair() {
+    use crate::workspace_ui::route_chooser::{dispatch_route_chooser as rc_reduce, RouteChooserAction};
+    let mut h = rc_fixture();
+    // Establish an active pair, then start a new pending.
+    h.model.active = Some(("src-a".into(), "dst-a".into()));
+    rc_reduce(&mut h, RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
+    assert!(h.ui.pending_source.is_some());
+    // Escape (CancelPending) drops only the pending.
+    rc_reduce(&mut h, RouteChooserAction::CancelPending { chooser: "rc".into() });
+    assert!(h.ui.pending_source.is_none(), "pending cancelled");
+    assert_eq!(h.model.active, Some(("src-a".into(), "dst-a".into())), "active pair untouched");
+}
+
+#[test]
+fn fb_held_gesture_across_list_replacement() {
+    use crate::workspace_ui::param_list::{dispatch_param_list as pl_reduce, ParamListAction};
+    let mut h = pl_fixture(4);
+    // Press engages cursor (SelectOnly), list replaced before release.
+    use crate::workspace_ui::row_focus::accept_row;
+    let ids: Vec<String> = h.model.rows.iter().map(|r| r.param_id.clone()).collect();
+    h.ui.focus.cursor = accept_row(&ids, "p0");
+    h.ui.focus.row_id = Some("p0".into());
+    h.model.revision = 2; // replacement
+    let before = h.delivered.len();
+    // Release (Activate with the press-time revision) must not fire.
+    pl_reduce(&mut h, ParamListAction::Activate { list: "pl".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "held gesture across replacement never activates stale row");
+}
+
+#[test]
+fn uiw94_compare_controls_render_and_activate_mounted() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Actual control renders with host-confirmed state.
+    assert!(rt.find("wui-cmp-cmp-toggle").is_some(), "compare control mounted");
+    // Press — Begin intent fires through the real mounted path.
+    let before = rt.state.log.len();
+    let (px, py) = rt.find("wui-cmp-cmp-toggle").unwrap();
+    rt.pointer_move(px, py);
+    rt.pointer_down(px, py);
+    rt.frame(0.016);
+    rt.pointer_up(px, py);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("BeginCompare")), "mounted press begins compare: {:?}", &rt.state.log[before..]);
 }

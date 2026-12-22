@@ -25,6 +25,10 @@ pub struct RouteChooserModel {
     pub destinations: Vec<RouteEndpoint>,
     /// Currently chosen pair, if any — host truth.
     pub active: Option<(String, String)>,
+    /// Pair-specific host eligibility blocks (UIW93): (source, destination,
+    /// exact accessible reason). Self-pairs and cycles the host forbids are
+    /// supplied here — the module never invents topology rules.
+    pub pair_blocks: Vec<(String, String, String)>,
     pub revision: u64,
 }
 
@@ -32,8 +36,9 @@ pub struct RouteChooserModel {
 pub struct RouteChooserUi {
     pub gesture_seq: u64,
     /// In-flight first half of a pairing — the source awaiting its
-    /// destination. Interaction state only, never host truth.
-    pub pending_source: Option<String>,
+    /// destination plus the generation it was picked against (UIW92: a
+    /// stale pending must neither pair nor consume a newer selection).
+    pub pending_source: Option<(String, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -44,6 +49,9 @@ pub enum RouteChooserAction {
     PickSource { chooser: String, source: String, revision: u64 },
     /// Complete an interactive pairing against the pending source.
     PickDestination { chooser: String, destination: String, revision: u64 },
+    /// Escape cancels only the in-flight pending source — the active pair
+    /// is host truth and is never touched by keyboard cancellation.
+    CancelPending { chooser: String },
     Clear { chooser: String, revision: u64 },
 }
 
@@ -67,6 +75,16 @@ pub fn reduce<S: RouteChooserHost>(s: &mut S, action: RouteChooserAction) -> Vec
             if model.revision != revision {
                 return vec![];
             }
+            // UIW93: a source can never pair into itself as destination —
+            // identity collisions are structurally disallowed regardless of
+            // which list supplied the endpoints.
+            if source == destination {
+                return vec![];
+            }
+            // Pair-specific host blocks — exact reason rendered in view.
+            if model.pair_blocks.iter().any(|(bs, bd, _)| bs == &source && bd == &destination) {
+                return vec![];
+            }
             let src = model.sources.iter().find(|e| e.endpoint_id == source);
             let dst = model.destinations.iter().find(|e| e.endpoint_id == destination);
             let (Some(src), Some(dst)) = (src, dst) else { return vec![] }; // no invented routes
@@ -87,14 +105,29 @@ pub fn reduce<S: RouteChooserHost>(s: &mut S, action: RouteChooserAction) -> Vec
             if ep.unsupported_reason.is_some() {
                 return vec![]; // unsupported can't start a pairing
             }
-            s.route_chooser_ui_mut().pending_source = Some(source);
+            s.route_chooser_ui_mut().pending_source = Some((source, revision));
             vec![]
         }
         RouteChooserAction::PickDestination { chooser, destination, revision } => {
             let pending = s.route_chooser_ui().pending_source.clone();
-            let Some(source) = pending else { return vec![] };
+            let Some((source, picked_gen)) = pending else { return vec![] };
+            // UIW92: the pending source is valid only in the generation it
+            // was picked against. A stale destination completion neither
+            // pairs NOR consumes the pending — a newer selection (made after
+            // the model moved) is the host's truth, not ours to discard.
+            let current = match s.route_chooser_model(&chooser) {
+                Some(m) => m.revision,
+                None => return vec![],
+            };
+            if picked_gen != current || revision != current {
+                return vec![];
+            }
             s.route_chooser_ui_mut().pending_source = None;
             reduce(s, RouteChooserAction::Pair { chooser, source, destination, revision })
+        }
+        RouteChooserAction::CancelPending { chooser: _ } => {
+            s.route_chooser_ui_mut().pending_source = None;
+            vec![]
         }
         RouteChooserAction::Clear { chooser, revision } => {
             let Some(model) = s.route_chooser_model(&chooser) else { return vec![] };
