@@ -162,6 +162,36 @@ fn previous_patch(raw: &str, banks: &mut RecipeBanks) -> Result<Value, String> {
     Ok(v)
 }
 
+/// Validate a self-contained original sound using the same wire contract as
+/// subsequent edits. Its label is metadata, never an instruction to expand it.
+///
+/// # Errors
+/// Reject malformed patches and labels that would impersonate factory sounds.
+/// The recipe reader must already have rejected duplicate keys.
+pub fn original_patch(value: &Value) -> Result<String, String> {
+    let raw = value.to_string();
+    let mut patch =
+        previous_patch(&raw, &mut RecipeBanks::default()).map_err(|why| format!("patch: {why}"))?;
+    if let Some(label) = patch["preset"].as_str() {
+        if label.trim() != label || label.chars().any(char::is_control) {
+            return Err("patch.preset: omit the label or use a name without surrounding spaces or control characters".into());
+        }
+        if presets::ALL
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(label))
+        {
+            return Err(
+                "patch.preset: use an original label or select the factory preset directly".into(),
+            );
+        }
+    }
+    if let Some(routes) = patch.get_mut("route").and_then(Value::as_array_mut) {
+        routes.sort_by_key(|r| r["slot"].as_u64());
+    }
+    patch.sort_all_objects();
+    Ok(patch.to_string())
+}
+
 /// Prepare a complete v1 draft on a worker. Accept either an edit body or
 /// a `forge` action; the caller resolves the track. Explicit preset selection
 /// resets the patch. Otherwise merge `set` into existing overrides. Supplying

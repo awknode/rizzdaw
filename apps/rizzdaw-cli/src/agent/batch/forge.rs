@@ -56,7 +56,9 @@ struct Draft {
 enum Source {
     Convert,
     Reprint(RecipeScore),
-    Direct,
+    // Exact slot first lifted from the input or installed by live_forge.
+    // The editable draft may diverge, but its baseline must stay in place.
+    Direct(NativeInstrumentSlot),
 }
 
 // ProjectForge can also resolve compatibility WAVs. Check the marker before
@@ -113,7 +115,7 @@ impl<'a> Drafts<'a> {
             let track = self.original.track(owner).ok_or("Missing Forge owner")?;
             let source = if live_midi(track) {
                 verify_direct(&host, self.original, track, slot)?;
-                Source::Direct
+                Source::Direct(slot.clone())
             } else {
                 Source::Reprint(
                     RecipeScore::read(&host, self.original, owner, slot)
@@ -198,6 +200,31 @@ impl<'a> Drafts<'a> {
         Ok(())
     }
 
+    pub(super) fn live_track(
+        &mut self,
+        doc: &Document,
+        index: usize,
+        action: &Value,
+    ) -> std::result::Result<Document, String> {
+        let (track, asset) = edit::live_forge::prepare(doc, action)?;
+        let owner = track.id();
+        let slot = track
+            .native_instrument()
+            .ok_or("Missing new Forge slot")?
+            .clone();
+        let next = asset.stage(doc.clone().with_track(Arc::new(track)))?;
+        // Enroll immediately so subsequent patch and MIDI actions see the same
+        // instrument. Only loaded slots belong to the saved-source retime pass.
+        self.active.push(Draft {
+            index,
+            owner,
+            source: Source::Direct(slot.clone()),
+            slot,
+        });
+        self.sources.push((index, asset));
+        Ok(next)
+    }
+
     pub(super) fn rise(
         &mut self,
         index: usize,
@@ -266,15 +293,14 @@ impl<'a> Drafts<'a> {
         Ok(next)
     }
 
-    /// Only edit the exact bounded record lifted from the original.
+    /// Only edit the exact bounded record lifted or created for this owner.
     /// Recheck the final clock, clips, lanes and patch on the modeled track.
     fn stage_direct(
-        &self,
         host: &ProjectForge<'_>,
         doc: &mut Arc<Document>,
         draft: &Draft,
+        old: &NativeInstrumentSlot,
     ) -> std::result::Result<(), String> {
-        let old = self.saved.get(&draft.owner).ok_or("Missing Forge slot")?;
         let mut tracks = doc.tracks().to_vec();
         let track = tracks
             .iter_mut()
@@ -311,8 +337,8 @@ impl<'a> Drafts<'a> {
         }
         for d in &self.active {
             let plan = match &d.source {
-                Source::Direct => {
-                    self.stage_direct(&host, doc, d)
+                Source::Direct(old) => {
+                    Self::stage_direct(&host, doc, d, old)
                         .map_err(|e| super::invalid_action(d.index, e))?;
                     continue;
                 }
@@ -415,15 +441,23 @@ impl<'a> Drafts<'a> {
         // must remain usable if a supported reader later loads the score.
         let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
             .map_err(Failure::project)?;
-        let printed = self.saved.contains_key(&id) || fields.get(SLOT).is_some();
+        let protected = self.saved.contains_key(&id)
+            || fields.get(SLOT).is_some()
+            || track.native_instrument().is_some();
         if action["op"] == "modulate" {
-            if printed || self.active.iter().any(|draft| draft.owner == id) {
+            if protected || self.active.iter().any(|draft| draft.owner == id) {
                 return Err(super::invalid_action(
                     index,
                     "targets[0].param: use a local forge: target on a Forge track; use automate for insert curves".into(),
                 ));
             }
-        } else if printed {
+        } else if protected {
+            if live_midi(track) {
+                return Err(super::invalid_action(
+                    index,
+                    "clip: use notes or compose to edit a direct Forge MIDI pattern".into(),
+                ));
+            }
             return Err(super::invalid_action(
                 index,
                 "clip: edit Forge settings instead of changing its compatibility backing".into(),
@@ -440,7 +474,7 @@ impl<'a> Drafts<'a> {
             direct: self
                 .active
                 .iter()
-                .filter(|d| matches!(d.source, Source::Direct))
+                .filter(|d| matches!(d.source, Source::Direct(_)))
                 .map(|d| (d.owner, d.slot.clone()))
                 .collect(),
             published: false,
@@ -466,7 +500,7 @@ impl<'a> Drafts<'a> {
         let host = ProjectForge::new(&project, &BuiltinParamCodec, &factory);
         for d in &self.active {
             result = match &d.source {
-                Source::Direct => continue,
+                Source::Direct(_) => continue,
                 Source::Reprint(score) => score.publish(&host, &result, &d.slot),
                 Source::Convert => host.convert(&result, d.owner, d.slot.clone(), rate(doc)),
             }

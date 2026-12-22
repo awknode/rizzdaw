@@ -125,6 +125,17 @@ fn definitions() -> Vec<Value> {
             json!({"op":"wobble","track":"Bass","pattern":["1/4","1/8","1/8T","1/16"],"step":"1/4","depth":0.7,"vowel":false,"bars":[33,48]}),
         ),
         action(
+            "Create an editable direct Forge MIDI track and one empty pattern at tick 0. Supply exactly one of preset or patch. Use notes or compose, then forge by track name. Apply generates a silent backing WAV within the recipe audio budget.",
+            &["name"],
+            json!({"name":name,
+                "bars":{"type":"integer","minimum":1,"maximum":rizz_engine::music::MAX_PATTERN_BARS,"default":8},
+                "preset":{"type":"string","description":"Exact factory name from forge_presets"},
+                "patch":{"type":"object","description":"Self-contained Forge v1 patch. Optional preset is an original label, never a factory lookup.",
+                    "required":["version","set"],"additionalProperties":false,
+                    "properties":{"version":{"const":1},"set":{"type":"object"},"route":{"type":"array","maxItems":16},"preset":{"type":"string"}}}}),
+            json!({"op":"live_forge","name":"Bass","preset":"Deep Diction"}),
+        ),
+        action(
             "Convert an editable synth track to Forge or edit a supported saved score. Direct Forge MIDI tracks keep their editable clips without a print. Plan validates the score without saving; apply writes one print per compatibility track, up to 64 MiB beside the new project.",
             &["track"],
             json!({"track":track,"preset":{"type":"string","description":"Exact name from forge_presets; replaces the patch before set and route"},

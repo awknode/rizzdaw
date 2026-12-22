@@ -11,16 +11,32 @@ use std::{fs::File, path::Path};
 const RATE: u32 = 48000;
 const BAR: i64 = 3840;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Rise,
+    Section,
+    LiveMidi,
+}
+
 pub(in crate::agent) struct Asset {
     owner: TrackId,
     clip: Arc<Clip>,
     rack: Option<Box<Rack>>,
     // Section drums can share one dry WAV. A7 builds instead round both
     // absolute edges and have a unique source for each four-bar placement.
-    section: bool,
+    source: Source,
 }
 
 impl Asset {
+    pub(in crate::agent) fn live(owner: TrackId, clip: Arc<Clip>) -> Self {
+        Self {
+            owner,
+            clip,
+            rack: None,
+            source: Source::LiveMidi,
+        }
+    }
+
     pub(in crate::agent) fn section(owner: TrackId, clip: Arc<Clip>) -> Result<Self, String> {
         let fields: Value = serde_json::from_str(
             clip.passthrough()
@@ -41,12 +57,12 @@ impl Asset {
             owner,
             clip,
             rack,
-            section: true,
+            source: Source::Section,
         })
     }
 
     fn channels(&self) -> u16 {
-        if self.section && self.rack.is_none() {
+        if self.source == Source::Section && self.rack.is_none() {
             1
         } else {
             2
@@ -55,7 +71,7 @@ impl Asset {
 
     fn frames(&self, doc: &Document) -> Result<u64, String> {
         let map = ConstantTempoMap::new(doc.tempo(), RATE).map_err(message)?;
-        if self.section {
+        if self.source == Source::Section {
             return Ok(map.ticks_to_samples(self.clip.length()).get() as u64);
         }
         // Round both project edges, not each four-bar chunk in isolation.
@@ -71,14 +87,14 @@ impl Asset {
             .and_then(|t| t.clips().iter().find(|c| c.id() == self.clip.id()))
             .ok_or("Missing staged source")?;
         if clip.media() != self.clip.media()
-            || (!self.section && clip.start() != self.clip.start())
+            || (self.source != Source::Section && clip.start() != self.clip.start())
             || clip.length() != self.clip.length()
             || clip.source_offset().get() != 0
             || (self.rack.is_some() && clip.passthrough() != self.clip.passthrough())
         {
             return Err("Staged source changed length, offset, timing or content".into());
         }
-        if self.section {
+        if self.source == Source::Section {
             let track = doc.track(self.owner).ok_or("Missing section track")?;
             if track.clips().iter().any(|c| {
                 c.media() == self.clip.media()
@@ -95,7 +111,11 @@ impl Asset {
     }
 
     fn name(&self) -> String {
-        let prefix = if self.section { "part" } else { "rise" };
+        let prefix = match self.source {
+            Source::Section => "part",
+            Source::Rise => "rise",
+            Source::LiveMidi => "midi",
+        };
         format!("{prefix}-{}.wav", self.clip.media())
     }
 
@@ -121,14 +141,26 @@ impl Asset {
         let frames = self.frames(doc)? as usize;
         let path = dir.join(self.name());
         let mut file = File::create_new(&path).map_err(message)?;
-        if let Some(rack) = &self.rack {
+        if self.source == Source::LiveMidi {
+            // The direct slot owns playback. Do not bake the pattern's synth
+            // fallback (or a snapshot of the Forge sound) into the WAV.
+            let mut wav = crate::wav::Wav::new(&mut file, RATE, false).map_err(message)?;
+            let silence = [0.; 1024];
+            for start in (0..frames).step_by(silence.len()) {
+                let block = &silence[..(frames - start).min(silence.len())];
+                wav.write(block, block).map_err(message)?;
+            }
+            wav.finish().map_err(message)?;
+            file.sync_all().map_err(message)?;
+            drop(file);
+        } else if let Some(rack) = &self.rack {
             let pcm = rack.render(doc.tempo().get(), RATE, None)?;
             let steps = if rack.version == 2 { rack.length } else { 16 };
             let expected =
                 (15. * f64::from(RATE) / doc.tempo().get() * f64::from(steps)).round() as usize;
             if pcm.len() != expected
-                || (self.section && frames > expected)
-                || (!self.section && pcm.len().abs_diff(frames) > 1)
+                || (self.source == Source::Section && frames > expected)
+                || (self.source != Source::Section && pcm.len().abs_diff(frames) > 1)
             {
                 return Err("Unexpected rack duration".into());
             }
@@ -164,7 +196,7 @@ impl Asset {
                 .with_sample_rate_hint(RATE)
                 .with_track(Arc::new(track));
             let solo = self.stage(solo)?;
-            if self.section {
+            if self.source == Source::Section {
                 crate::new_song::mono_backing(&solo, frames, file).map_err(message)?;
             } else {
                 crate::new_song::backing(&solo, frames, file).map_err(message)?;
@@ -233,7 +265,7 @@ pub(in crate::agent) fn prepare(doc: &Document, a: &Value) -> Result<Rise, Strin
     .with_name(&name)
     .with_passthrough(Passthrough::from_json(pattern.to_string()));
     let source = Asset {
-        section: false,
+        source: Source::Rise,
         owner,
         clip: Arc::new(clip),
         rack: None,
@@ -274,7 +306,7 @@ pub(in crate::agent) fn prepare(doc: &Document, a: &Value) -> Result<Rise, Strin
             .with_name(&name)
             .with_passthrough(Passthrough::from_json(recipe.to_string()));
             let asset = Asset {
-                section: false,
+                source: Source::Rise,
                 owner,
                 clip: Arc::new(clip),
                 rack: Some(Box::new(rack)),

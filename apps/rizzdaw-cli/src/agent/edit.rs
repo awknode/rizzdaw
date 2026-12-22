@@ -16,6 +16,7 @@ mod arrangement;
 mod audio;
 mod automate;
 mod forge_rack;
+pub(super) mod live_forge;
 mod modulate;
 pub(super) mod riser;
 mod wobble;
