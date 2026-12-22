@@ -1,0 +1,156 @@
+{
+  "absentRouteState": "DisabledNoRoute",
+  "boundaries": [
+    "positive/negative endpoints are full signed coefficient directions around the current base; source and via ranges determine which parts are statically reachable",
+    "values are static patch-derived ranges, not live LFO/envelope/macro playback or host automation output",
+    "endpoint physical conversion uses the destination taper once after normalized clamping, matching canonical matrix destination resolution",
+    "matrix.N.depth normalized0.5 is exactly zero depth; FW45 uses effective depth after any canonical override",
+    "discrete destinations intentionally return an error because matrix modulation is continuous"
+  ],
+  "existingImplementationAssessment": "canonical macro-strip route views already expose normalized isolated endpoints and signed normalized depth, but not destination-unit endpoint conversion; matrix depth readout is signed percent only",
+  "fixture": "fw45-modulation-depth-descriptor-units",
+  "helper": {
+    "functions": [
+      "modulation_depth_endpoints(taper, minimum, maximum, base_normalized, depth_normalized)",
+      "modulation_route_depth_state(route_present, depth_normalized)"
+    ],
+    "linearRule": "physical deltas are base-independent for linear destinations",
+    "logRule": "log destinations expose separate upward/downward physical deltas because one normalized depth step is multiplicative",
+    "repositoryPath": "experimental/forge-visual-model/src/lib.rs",
+    "semantics": "static signed coefficient endpoints in destination physical units; never live modulation playback or audio-thread data"
+  },
+  "patch": {
+    "preset": "FW45",
+    "route": [
+      {
+        "depth": 0.25,
+        "dest": "filter1.cutoff",
+        "slot": 1,
+        "source": "lfo1"
+      },
+      {
+        "depth": 0.3,
+        "dest": "filter1.cutoff",
+        "slot": 2,
+        "source": "env1",
+        "via": "wheel"
+      },
+      {
+        "depth": 0.0,
+        "dest": "osc1.pos",
+        "slot": 3,
+        "source": "constant"
+      }
+    ],
+    "set": {
+      "filter1.cutoff": 0.8,
+      "matrix.2.depth": 0.4,
+      "osc1.pos": 0.5
+    },
+    "version": 1
+  },
+  "rows": [
+    {
+      "baseDepth": 0.25,
+      "baseNormalized": 0.8,
+      "basePhysical": 5023.772863019161,
+      "depthOverridden": false,
+      "destination": "filter1.cutoff",
+      "destinationTaper": "Log",
+      "destinationUnit": "Hz",
+      "effectiveDepth": 0.25,
+      "negativeFullDepthCoefficientEndpoint": {
+        "deltaPhysical": -4130.405678717235,
+        "endpointClamped": false,
+        "normalized": 0.55,
+        "physical": 893.3671843019265,
+        "rawNormalized": 0.55
+      },
+      "positiveFullDepthCoefficientEndpoint": {
+        "deltaPhysical": 14976.227136980839,
+        "endpointClamped": true,
+        "normalized": 1.0,
+        "physical": 20000.0,
+        "rawNormalized": 1.05
+      },
+      "routeState": "ActiveDepthRoute",
+      "slot": 1,
+      "source": "lfo1",
+      "staticNotLive": true,
+      "via": null,
+      "zeroDepthIsNotDisabled": false
+    },
+    {
+      "baseDepth": 0.3,
+      "baseNormalized": 0.8,
+      "basePhysical": 5023.772863019161,
+      "depthOverridden": true,
+      "destination": "filter1.cutoff",
+      "destinationTaper": "Log",
+      "destinationUnit": "Hz",
+      "effectiveDepth": -0.19999999999999996,
+      "negativeFullDepthCoefficientEndpoint": {
+        "deltaPhysical": 14976.227136980839,
+        "endpointClamped": false,
+        "normalized": 1.0,
+        "physical": 20000.0,
+        "rawNormalized": 1.0
+      },
+      "positiveFullDepthCoefficientEndpoint": {
+        "deltaPhysical": -3761.8581740587742,
+        "endpointClamped": false,
+        "normalized": 0.6000000000000001,
+        "physical": 1261.9146889603874,
+        "rawNormalized": 0.6000000000000001
+      },
+      "routeState": "ActiveDepthRoute",
+      "slot": 2,
+      "source": "env1",
+      "staticNotLive": true,
+      "via": "wheel",
+      "zeroDepthIsNotDisabled": false
+    },
+    {
+      "baseDepth": 0.0,
+      "baseNormalized": 0.5,
+      "basePhysical": 0.5,
+      "depthOverridden": false,
+      "destination": "osc1.pos",
+      "destinationTaper": "Linear",
+      "destinationUnit": "r",
+      "effectiveDepth": 0.0,
+      "negativeFullDepthCoefficientEndpoint": {
+        "deltaPhysical": 0.0,
+        "endpointClamped": false,
+        "normalized": 0.5,
+        "physical": 0.5,
+        "rawNormalized": 0.5
+      },
+      "positiveFullDepthCoefficientEndpoint": {
+        "deltaPhysical": 0.0,
+        "endpointClamped": false,
+        "normalized": 0.5,
+        "physical": 0.5,
+        "rawNormalized": 0.5
+      },
+      "routeState": "ZeroDepthRoute",
+      "slot": 3,
+      "source": "constant",
+      "staticNotLive": true,
+      "via": null,
+      "zeroDepthIsNotDisabled": true
+    }
+  ],
+  "runeCallSite": {
+    "function": "Row::depth",
+    "integrationPoint": "augment the signed percent depth accessibility/help copy with destination-unit endpoint values for the row destination; no Rune edit made here",
+    "lineAtLocalRuneSource": 148,
+    "lineAtStudioPin875754": 242,
+    "path": "experimental/rune/src/studio/forge/matrix.rs",
+    "readoutKeyPattern": "forge-matrix-{slot}-depth"
+  },
+  "schema": 1,
+  "source": "canonical rizz-vm Draft route feedback and descriptor normalization plus isolated reusable endpoint conversion helper",
+  "studioConsumerPin": "875754ee96447c7c7c05dc4c56e8f983c33d70ea",
+  "zeroAndDisabledDistinct": true
+}

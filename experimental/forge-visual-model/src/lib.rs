@@ -2190,3 +2190,194 @@ pub fn bipolar_ratio_format(value: f64) -> Result<BipolarRatioText, String> {
         budget: BIPOLAR_RATIO_BUDGET,
     })
 }
+
+/// Whether a matrix slot is absent/disabled or occupied with zero/nonzero depth.
+/// This classification is static patch structure, never live modulation playback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModulationRouteDepthState {
+    /// No route occupies the matrix slot, so there is no modulation route to display.
+    DisabledNoRoute,
+    /// A route exists and its signed depth coefficient is exactly zero. It remains
+    /// a real route, but it cannot move the destination.
+    ZeroDepthRoute,
+    /// A route exists with a nonzero signed depth coefficient.
+    ActiveDepthRoute,
+}
+
+/// Classify route presence without conflating an absent route with a zero-depth route.
+/// `depth_normalized` is required for occupied routes and must be finite within ±1.
+pub fn modulation_route_depth_state(
+    route_present: bool,
+    depth_normalized: Option<f64>,
+) -> Result<ModulationRouteDepthState, String> {
+    if !route_present {
+        return Ok(ModulationRouteDepthState::DisabledNoRoute);
+    }
+    let depth = depth_normalized.ok_or("Occupied modulation route is missing depth")?;
+    if !depth.is_finite() || !(-1.0..=1.0).contains(&depth) {
+        return Err("Modulation depth must be finite within ±1".into());
+    }
+    Ok(if depth == 0.0 {
+        ModulationRouteDepthState::ZeroDepthRoute
+    } else {
+        ModulationRouteDepthState::ActiveDepthRoute
+    })
+}
+
+fn validate_modulation_descriptor(
+    taper: ControlTaper,
+    minimum: f64,
+    maximum: f64,
+) -> Result<(), String> {
+    if !minimum.is_finite() || !maximum.is_finite() || minimum >= maximum {
+        return Err("Modulation destination range must be finite and increasing".into());
+    }
+    match taper {
+        ControlTaper::Linear => Ok(()),
+        ControlTaper::Log if minimum > 0.0 => Ok(()),
+        ControlTaper::Log => Err("Log modulation destination range must be positive".into()),
+        ControlTaper::Choice(_) => {
+            Err("Discrete choices do not have continuous modulation depth units".into())
+        }
+    }
+}
+
+fn denormalize_continuous(taper: ControlTaper, minimum: f64, maximum: f64, normalized: f64) -> f64 {
+    match taper {
+        ControlTaper::Linear => minimum + (maximum - minimum) * normalized,
+        ControlTaper::Log => minimum * (maximum / minimum).powf(normalized),
+        ControlTaper::Choice(_) => f64::NAN,
+    }
+}
+
+/// One endpoint of the static full-depth coefficient excursion around a base value.
+/// `raw_normalized` may fall outside 0..=1; `normalized`/`physical` are clamped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModulationDepthEndpoint {
+    pub raw_normalized: f64,
+    pub normalized: f64,
+    pub physical: f64,
+    pub delta_physical: f64,
+    pub endpoint_clamped: bool,
+}
+
+/// Static signed route-depth conversion for one continuous destination. These
+/// endpoints are coefficient ranges around the current base, not live modulation,
+/// automation output, audio playback or proof that a particular source reaches ±1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModulationDepthEndpoints {
+    pub base_normalized: f64,
+    pub depth_normalized: f64,
+    pub base_physical: f64,
+    /// Endpoint for the positive full-depth coefficient direction (`base + depth`).
+    pub positive_depth_endpoint: ModulationDepthEndpoint,
+    /// Endpoint for the negative full-depth coefficient direction (`base - depth`).
+    pub negative_depth_endpoint: ModulationDepthEndpoint,
+    /// True when a nonzero route coefficient is present. A zero-depth route is
+    /// still a route and must not be rendered as a disabled/missing route.
+    pub zero_depth: bool,
+}
+
+/// Convert signed normalized matrix depth into destination physical units at a
+/// current base value. Linear destinations have a base-independent physical delta;
+/// log destinations intentionally expose separate upward/downward physical deltas.
+pub fn modulation_depth_endpoints(
+    taper: ControlTaper,
+    minimum: f64,
+    maximum: f64,
+    base_normalized: f64,
+    depth_normalized: f64,
+) -> Result<ModulationDepthEndpoints, String> {
+    validate_modulation_descriptor(taper, minimum, maximum)?;
+    if !(0.0..=1.0).contains(&base_normalized) {
+        return Err("Modulation base position must be normalized within 0..=1".into());
+    }
+    if !depth_normalized.is_finite() || !(-1.0..=1.0).contains(&depth_normalized) {
+        return Err("Modulation depth must be finite within ±1".into());
+    }
+    let base_physical = denormalize_continuous(taper, minimum, maximum, base_normalized);
+    let endpoint = |raw_normalized: f64| {
+        let normalized = raw_normalized.clamp(0.0, 1.0);
+        let physical = denormalize_continuous(taper, minimum, maximum, normalized);
+        ModulationDepthEndpoint {
+            raw_normalized,
+            normalized,
+            physical,
+            delta_physical: physical - base_physical,
+            endpoint_clamped: raw_normalized < 0.0 || raw_normalized > 1.0,
+        }
+    };
+    Ok(ModulationDepthEndpoints {
+        base_normalized,
+        depth_normalized,
+        base_physical,
+        positive_depth_endpoint: endpoint(base_normalized + depth_normalized),
+        negative_depth_endpoint: endpoint(base_normalized - depth_normalized),
+        zero_depth: depth_normalized == 0.0,
+    })
+}
+
+/// Conservative clamped static modulation span in normalized and physical units.
+/// This is the already-clamped source-range hull (for example from canonical
+/// `Draft::modulation_travel`), not live modulation playback or an audio stream.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClampedModulationSpan {
+    pub low_normalized: f64,
+    pub base_normalized: f64,
+    pub high_normalized: f64,
+    pub low_physical: f64,
+    pub base_physical: f64,
+    pub high_physical: f64,
+    pub normalized_width: f64,
+    pub physical_width: f64,
+    pub downward_physical_span: f64,
+    pub upward_physical_span: f64,
+    pub at_normalized_minimum: bool,
+    pub at_normalized_maximum: bool,
+    pub zero_width: bool,
+}
+
+/// Convert canonical normalized clamped modulation travel into destination units.
+/// Inputs must already be clamped and ordered as low <= base <= high.
+pub fn clamped_modulation_span(
+    taper: ControlTaper,
+    minimum: f64,
+    maximum: f64,
+    low_normalized: f64,
+    base_normalized: f64,
+    high_normalized: f64,
+) -> Result<ClampedModulationSpan, String> {
+    validate_modulation_descriptor(taper, minimum, maximum)?;
+    for (name, value) in [
+        ("low", low_normalized),
+        ("base", base_normalized),
+        ("high", high_normalized),
+    ] {
+        if !(0.0..=1.0).contains(&value) {
+            return Err(format!(
+                "Clamped modulation span {name} must be normalized within 0..=1"
+            ));
+        }
+    }
+    if !(low_normalized <= base_normalized && base_normalized <= high_normalized) {
+        return Err("Clamped modulation span must be ordered low <= base <= high".into());
+    }
+    let low_physical = denormalize_continuous(taper, minimum, maximum, low_normalized);
+    let base_physical = denormalize_continuous(taper, minimum, maximum, base_normalized);
+    let high_physical = denormalize_continuous(taper, minimum, maximum, high_normalized);
+    Ok(ClampedModulationSpan {
+        low_normalized,
+        base_normalized,
+        high_normalized,
+        low_physical,
+        base_physical,
+        high_physical,
+        normalized_width: high_normalized - low_normalized,
+        physical_width: high_physical - low_physical,
+        downward_physical_span: base_physical - low_physical,
+        upward_physical_span: high_physical - base_physical,
+        at_normalized_minimum: low_normalized == 0.0,
+        at_normalized_maximum: high_normalized == 1.0,
+        zero_width: high_normalized == low_normalized,
+    })
+}

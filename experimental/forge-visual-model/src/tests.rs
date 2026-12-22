@@ -4791,3 +4791,104 @@ fn fw44_fixture_preserves_frequency_and_ratio_helper_contracts() {
     );
     assert_eq!(fixture["ratioDescriptor"]["unit"], "r");
 }
+
+#[test]
+fn modulation_depth_endpoints_convert_linear_log_zero_and_clamping() {
+    use crate::{
+        ControlTaper, ModulationRouteDepthState, modulation_depth_endpoints,
+        modulation_route_depth_state,
+    };
+    let linear = modulation_depth_endpoints(ControlTaper::Linear, 0.0, 1.0, 0.5, 0.25).unwrap();
+    assert_eq!(linear.base_physical, 0.5);
+    assert_eq!(linear.positive_depth_endpoint.physical, 0.75);
+    assert_eq!(linear.positive_depth_endpoint.delta_physical, 0.25);
+    assert_eq!(linear.negative_depth_endpoint.physical, 0.25);
+    assert!(!linear.zero_depth);
+
+    let log = modulation_depth_endpoints(ControlTaper::Log, 20.0, 20_000.0, 0.8, 0.25).unwrap();
+    assert_eq!(log.positive_depth_endpoint.raw_normalized, 1.05);
+    assert!(log.positive_depth_endpoint.endpoint_clamped);
+    assert_eq!(log.positive_depth_endpoint.physical, 20_000.0);
+    assert!(log.negative_depth_endpoint.delta_physical < 0.0);
+    assert!(
+        log.positive_depth_endpoint.delta_physical > -log.negative_depth_endpoint.delta_physical
+    );
+
+    let zero = modulation_depth_endpoints(ControlTaper::Linear, 0.0, 1.0, 0.5, 0.0).unwrap();
+    assert!(zero.zero_depth);
+    assert_eq!(zero.positive_depth_endpoint.physical, zero.base_physical);
+    assert_eq!(
+        modulation_route_depth_state(true, Some(0.0)).unwrap(),
+        ModulationRouteDepthState::ZeroDepthRoute
+    );
+    assert_eq!(
+        modulation_route_depth_state(false, None).unwrap(),
+        ModulationRouteDepthState::DisabledNoRoute
+    );
+    assert!(modulation_depth_endpoints(ControlTaper::Linear, 0.0, 1.0, 0.5, 1.1).is_err());
+    assert!(modulation_depth_endpoints(ControlTaper::Log, 0.0, 1.0, 0.5, 0.1).is_err());
+    assert!(modulation_depth_endpoints(ControlTaper::Choice(&["a"]), 0.0, 1.0, 0.5, 0.1).is_err());
+}
+
+#[test]
+fn clamped_modulation_span_converts_ordered_static_hull() {
+    use crate::{ControlTaper, clamped_modulation_span};
+    let span = clamped_modulation_span(ControlTaper::Log, 20.0, 20_000.0, 0.35, 0.8, 1.0).unwrap();
+    assert_eq!(span.high_physical, 20_000.0);
+    assert!(span.low_physical > 20.0);
+    assert!(span.downward_physical_span > 0.0);
+    assert!(span.upward_physical_span > 0.0);
+    assert!(span.at_normalized_maximum);
+    assert!(!span.zero_width);
+
+    let zero = clamped_modulation_span(ControlTaper::Linear, 0.0, 1.0, 0.5, 0.5, 0.5).unwrap();
+    assert!(zero.zero_width);
+    assert_eq!(zero.physical_width, 0.0);
+    assert!(clamped_modulation_span(ControlTaper::Linear, 0.0, 1.0, 0.6, 0.5, 0.7).is_err());
+    assert!(clamped_modulation_span(ControlTaper::Linear, 0.0, 1.0, -0.1, 0.5, 0.7).is_err());
+}
+
+#[test]
+fn fw45_fixture_preserves_modulation_depth_descriptor_unit_contract() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw45-modulation-depth-descriptor-units.json"
+    ))
+    .expect("valid FW45 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["runeCallSite"]["path"],
+        "experimental/rune/src/studio/forge/matrix.rs"
+    );
+    assert_eq!(fixture["absentRouteState"], "DisabledNoRoute");
+    assert_eq!(fixture["zeroAndDisabledDistinct"], true);
+    let rows = fixture["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().any(|row| row["destinationUnit"] == "Hz"
+        && row["positiveFullDepthCoefficientEndpoint"]["endpointClamped"] == true));
+    assert!(rows.iter().any(|row| row["routeState"] == "ZeroDepthRoute"));
+    assert!(rows.iter().all(|row| row["staticNotLive"] == true));
+}
+
+#[test]
+fn fw46_fixture_preserves_clamped_span_descriptor_unit_contract() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw46-clamped-modulation-span-units.json"
+    ))
+    .expect("valid FW46 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["runeCallSite"]["path"],
+        "experimental/rune/src/studio/forge/controls.rs"
+    );
+    assert_eq!(fixture["filter1Cutoff"]["physicalSpan"]["high"], 20000.0);
+    assert_eq!(fixture["filter1Cutoff"]["atNormalizedMaximum"], true);
+    assert_eq!(fixture["osc1PosZeroDepthRoute"]["zeroWidth"], true);
+    assert_eq!(
+        fixture["osc1PosZeroDepthRoute"]["zeroWidthRouteIsNotDisabled"],
+        true
+    );
+    assert_eq!(
+        fixture["filter2CutoffNoRoutes"]["state"],
+        "disabled-no-routes"
+    );
+}

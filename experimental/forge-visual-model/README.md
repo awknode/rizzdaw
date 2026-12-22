@@ -1190,3 +1190,27 @@ unrounded ratio/percent accessibility. Direct Rune call sites:
 Canonical `readout` and Rune matrix depth already have partial compact
 formatting, but neither exposes this shared budget/exact-accessibility/fallback
 contract. The helpers do not change parsing, DSP, Studio or Rune.
+
+## FW45–46 modulation depth and clamped-span units
+
+`modulation_depth_endpoints`, `modulation_route_depth_state` and
+`clamped_modulation_span` are control/UI-thread conversion helpers for matrix
+presentation. They convert static normalized route coefficients and the
+canonical clamped modulation-travel hull into destination physical units. They
+are not live modulation playback, automation output or audio-thread streams.
+Log destinations intentionally expose asymmetric upward/downward physical spans;
+zero-depth routes remain routed and are distinct from absent/disabled routes.
+
+`fixtures/fw45-modulation-depth-descriptor-units.json` uses canonical route
+feedback for filter cutoff (log Hz) and oscillator position (linear ratio),
+including an overridden depth and a zero-depth constant route. Direct Rune call
+site: `experimental/rune/src/studio/forge/matrix.rs` `Row::depth`, the signed
+percent depth lane at `forge-matrix-{slot}-depth`.
+
+`fixtures/fw46-clamped-modulation-span-units.json` uses canonical
+`Draft::modulation_travel` for the same patch, demonstrating a cutoff span
+clamped at20kHz, a zero-width but routed oscillator-position span and a
+no-route disabled state. Direct Rune call site:
+`experimental/rune/src/studio/forge/controls.rs` `knob`, the existing
+`Modulated by …` accessibility/help copy. Canonical normalized travel remains
+owned by rizz-vm; these helpers do not change parsing, DSP, Studio or Rune.

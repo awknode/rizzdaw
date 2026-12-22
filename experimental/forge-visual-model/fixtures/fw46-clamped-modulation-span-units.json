@@ -1,0 +1,116 @@
+{
+  "boundaries": [
+    "the span is a conservative static hull across full source ranges, not live modulation playback, host automation output or audio-thread values",
+    "via multiplication and bipolar/unipolar source range semantics are inherited from canonical Draft::modulation_travel rather than reimplemented here",
+    "physical endpoints are converted after normalized clamping; log destinations therefore have asymmetric downward/upward physical spans",
+    "a zero-width routed span remains routed and must not render as disabled; no routes is the disabled/no-route state",
+    "discrete destinations intentionally return an error because canonical modulation travel applies only to continuous linear/log destinations"
+  ],
+  "existingImplementationAssessment": "Rune marks modulated controls and names sources, but does not disclose clamped destination-unit span; canonical Draft::modulation_travel already owns the static normalized hull",
+  "filter1Cutoff": {
+    "atNormalizedMaximum": true,
+    "atNormalizedMinimum": false,
+    "canonicalNormalizedTravel": {
+      "base": 0.8,
+      "high": 1.0,
+      "low": 0.3500000000000001
+    },
+    "canonicalTravelPresent": true,
+    "destination": "filter1.cutoff",
+    "destinationTaper": "Log",
+    "destinationUnit": "Hz",
+    "normalizedWidth": 0.6499999999999999,
+    "physicalSpan": {
+      "base": 5023.772863019161,
+      "downward": 4799.369172158768,
+      "high": 20000.0,
+      "low": 224.40369086039283,
+      "upward": 14976.227136980839,
+      "width": 19775.596309139608
+    },
+    "state": "routed",
+    "staticNotLive": true,
+    "zeroWidth": false,
+    "zeroWidthRouteIsNotDisabled": false
+  },
+  "filter2CutoffNoRoutes": {
+    "canonicalTravelPresent": false,
+    "destination": "filter2.cutoff",
+    "state": "disabled-no-routes",
+    "staticNotLive": true,
+    "zeroWidth": false
+  },
+  "fixture": "fw46-clamped-modulation-span-units",
+  "helper": {
+    "function": "clamped_modulation_span(taper, minimum, maximum, low_normalized, base_normalized, high_normalized)",
+    "repositoryPath": "experimental/forge-visual-model/src/lib.rs",
+    "semantics": "converts the already clamped conservative static source-range hull into destination physical units; not live modulation playback"
+  },
+  "osc1PosZeroDepthRoute": {
+    "atNormalizedMaximum": false,
+    "atNormalizedMinimum": false,
+    "canonicalNormalizedTravel": {
+      "base": 0.5,
+      "high": 0.5,
+      "low": 0.5
+    },
+    "canonicalTravelPresent": true,
+    "destination": "osc1.pos",
+    "destinationTaper": "Linear",
+    "destinationUnit": "r",
+    "normalizedWidth": 0.0,
+    "physicalSpan": {
+      "base": 0.5,
+      "downward": 0.0,
+      "high": 0.5,
+      "low": 0.5,
+      "upward": 0.0,
+      "width": 0.0
+    },
+    "state": "routed",
+    "staticNotLive": true,
+    "zeroWidth": true,
+    "zeroWidthRouteIsNotDisabled": true
+  },
+  "patch": {
+    "preset": "FW46",
+    "route": [
+      {
+        "depth": 0.25,
+        "dest": "filter1.cutoff",
+        "slot": 1,
+        "source": "lfo1"
+      },
+      {
+        "depth": 0.3,
+        "dest": "filter1.cutoff",
+        "slot": 2,
+        "source": "env1",
+        "via": "wheel"
+      },
+      {
+        "depth": 0.0,
+        "dest": "osc1.pos",
+        "slot": 3,
+        "source": "constant"
+      }
+    ],
+    "set": {
+      "filter1.cutoff": 0.8,
+      "matrix.2.depth": 0.4,
+      "osc1.pos": 0.5
+    },
+    "version": 1
+  },
+  "runeCallSite": {
+    "function": "knob",
+    "integrationPoint": "augment the existing 'Modulated by …' accessibility/help copy with clamped destination-unit span; no Rune edit made here",
+    "lineAtLocalRuneSource": 224,
+    "lineAtStudioPin875754": 224,
+    "path": "experimental/rune/src/studio/forge/controls.rs",
+    "readoutKeyPattern": "forge-deep-{key}"
+  },
+  "schema": 1,
+  "source": "canonical rizz-vm Draft::modulation_travel plus isolated reusable descriptor-unit conversion helper",
+  "studioConsumerPin": "875754ee96447c7c7c05dc4c56e8f983c33d70ea"
+}
