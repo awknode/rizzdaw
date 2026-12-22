@@ -44,6 +44,7 @@ use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
     pub cue_meters: Vec<workspace_ui::cue_meter::CueMeterModel>,
+    pub cue_compact_width: f32,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -387,6 +388,7 @@ impl Default for Preview {
                 revision: 1,
             }],
             send_strip_ui: workspace_ui::send_strip::SendStripUi::default(),
+            cue_compact_width: 300.0,
             cue_meters: vec![
                 // Asymmetric supplied blocks (UIW161): L hotter than R.
                 workspace_ui::cue_meter::CueMeterModel {
@@ -768,6 +770,12 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[1]));
     root = root.child(workspace_ui::key_routes::view::<Preview>(s, _cx, t, &s.key_routes[0]));
     root = root.child(workspace_ui::route_chooser::view::<Preview>(s, _cx, t, &s.route_choosers[0]));
+    // Compact variants (UIW165–174): the third meter is driven by the
+    // harness with changing levels/revisions to prove generation-safe
+    // re-rendering; width 300 matches the mid-width contract case.
+    for m in s.cue_meters.iter() {
+        root = root.child(workspace_ui::cue_meter::compact(t, m, s.cue_compact_width));
+    }
     root = root.child(workspace_ui::cue_meter::view::<Preview>(s, _cx, t, &s.cue_meters[0]));
     root = root.child(workspace_ui::cue_meter::view::<Preview>(s, _cx, t, &s.cue_meters[1]));
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
