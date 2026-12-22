@@ -30,6 +30,7 @@ pub mod preset_switcher;
 pub mod surface_picker;
 pub mod transfer;
 pub mod transport_header;
+pub mod portability_collect;
 pub mod panel_drop;
 pub mod rack_gaps;
 pub mod patterns;

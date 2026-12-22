@@ -68,6 +68,8 @@ pub struct Preview {
     pub transform_intents: Vec<String>,
     pub transports: Vec<workspace_ui::transport_header::TransportModel>,
     pub transport_intents: Vec<String>,
+    pub portabilities: Vec<workspace_ui::portability_collect::PortabilityModel>,
+    pub portability_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -451,6 +453,64 @@ impl Default for Preview {
             }],
             transform_intents: Vec::new(),
             transport_intents: Vec::new(),
+            portability_intents: Vec::new(),
+            portabilities: {
+                use workspace_ui::portability_collect::*;
+                vec![
+                    PortabilityModel {
+                        key: "pc".into(),
+                        items: vec![
+                            MediaItem { key: "i1".into(), basename: "verse mic.wav".into(),
+                                state: MediaState::Present, ownership: ItemOwnership::Original,
+                                source_path: ellipsize_path("/media/audio/projects/paper/verse mic.wav", 28),
+                                verified_copy: true, adopted: false, candidates: vec![] },
+                            MediaItem { key: "i2".into(), basename: "pad stem.wav".into(),
+                                state: MediaState::External { volume: "USB-MEDIA".into() },
+                                ownership: ItemOwnership::Generated { generator: "freeze".into() },
+                                source_path: ellipsize_path("/Volumes/USB-MEDIA/audio/pad stem.wav", 28),
+                                verified_copy: false, adopted: false, candidates: vec![] },
+                            MediaItem { key: "i3".into(), basename: "old take.wav".into(),
+                                state: MediaState::Missing { reason: "file not found at recorded path".into() },
+                                ownership: ItemOwnership::Original,
+                                source_path: ellipsize_path("/home/sessions/demo/very/long/path/to/the/original/recording/folder/old take.wav", 30),
+                                verified_copy: false, adopted: false,
+                                candidates: vec!["/disk1/backups/old take.wav".into(), "/disk2/2023/old take.wav".into()] },
+                            MediaItem { key: "i4".into(), basename: "pad stem.wav".into(),
+                                state: MediaState::Changed { detail: "size differs from recorded reference".into() },
+                                ownership: ItemOwnership::Generated { generator: "export".into() },
+                                source_path: "out/pad stem.wav".into(),
+                                verified_copy: true, adopted: true, candidates: vec![] },
+                        ],
+                        collect: CollectState::PendingPublication,
+                        dest_path: Some("/collect/paper-satellites".into()),
+                        existing_target: false,
+                        dirty_after_publish: false,
+                        copy_only_confirmed: false,
+                        dirty_confirm_given: false,
+                        supports_publication: true,
+                        supports_reveal: true,
+                        session: 5, revision: 1,
+                    },
+                    PortabilityModel {
+                        key: "pc-e".into(),
+                        items: vec![
+                            MediaItem { key: "e1".into(), basename: "flute.wav".into(),
+                                state: MediaState::Present, ownership: ItemOwnership::Original,
+                                source_path: "a/flute.wav".into(),
+                                verified_copy: false, adopted: false, candidates: vec![] },
+                        ],
+                        collect: CollectState::DiskError { reason: "no space left on destination".into() },
+                        dest_path: Some("/collect/full-disk".into()),
+                        existing_target: true,
+                        dirty_after_publish: false,
+                        copy_only_confirmed: false,
+                        dirty_confirm_given: false,
+                        supports_publication: false,
+                        supports_reveal: false,
+                        session: 5, revision: 1,
+                    },
+                ]
+            },
             transports: vec![
                 workspace_ui::transport_header::TransportModel {
                     key: "tsp".into(),
@@ -1153,6 +1213,9 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     for m in s.transports.iter() {
         root = root.child(workspace_ui::transport_header::view::<Preview>(s, _cx, t, m, 420.0));
+    }
+    for m in s.portabilities.iter() {
+        root = root.child(workspace_ui::portability_collect::view::<Preview>(s, _cx, t, m, 420.0));
     }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
@@ -2215,6 +2278,51 @@ impl workspace_ui::transport_header::TransportHeaderHost for Preview {
             match tag {
                 "stop" => { m.clock = workspace_ui::transport_header::ClockState::Stopped; }
                 "commit" | "discard" => { m.record = workspace_ui::transport_header::RecordState::Unarmed; }
+                _ => {}
+            }
+            m.revision += 1;
+        }
+    }
+}
+
+impl workspace_ui::portability_collect::PortabilityHost for Preview {
+    fn portability_intent(&mut self, action: workspace_ui::portability_collect::PortabilityAction) {
+        use workspace_ui::portability_collect::{PortabilityAction as A, CollectState};
+        let (tag, key, session, revision) = match &action {
+            A::ChooseDestination { key, session, revision } => ("choosedest", key, *session, *revision),
+            A::Retry { key, session, revision } => ("retry", key, *session, *revision),
+            A::Cancel { key, session, revision } => ("cancel", key, *session, *revision),
+            A::RevealOriginal { key, item, session, revision } => {
+                if let Some(m) = self.portabilities.iter_mut().find(|m| m.key == *key) {
+                    if m.session != *session || m.revision != *revision {
+                        self.portability_intents.push(format!("retired-stale:{key}"));
+                    } else {
+                        self.portability_intents.push(format!("reveal:{key}:{item}"));
+                        m.revision += 1;
+                    }
+                }
+                return;
+            }
+            A::ConfirmCopyOnly { key, session, revision } => ("copyonly", key, *session, *revision),
+            A::PublishAdopt { key, session, revision } => ("publish", key, *session, *revision),
+            A::ConfirmDirtyPublish { key, session, revision } => ("dirtyconfirm", key, *session, *revision),
+        };
+        if let Some(m) = self.portabilities.iter_mut().find(|m| m.key == *key) {
+            if m.session != session || m.revision != revision {
+                self.portability_intents.push(format!("retired-stale:{key}"));
+                return;
+            }
+            self.portability_intents.push(format!("{tag}:{key}"));
+            match tag {
+                "choosedest" => { m.dest_path = Some("/collect/new".into()); m.collect = CollectState::DestinationChosen; }
+                "retry" => { m.collect = CollectState::Copying { done: 0, total: m.items.len() as u32 }; }
+                "cancel" => { m.collect = CollectState::Cancelled; }
+                "copyonly" => { m.copy_only_confirmed = true; }
+                "publish" => {
+                    m.collect = CollectState::Published;
+                    for it in m.items.iter_mut() { if it.verified_copy { it.adopted = true; } }
+                }
+                "dirtyconfirm" => { m.dirty_confirm_given = true; }
                 _ => {}
             }
             m.revision += 1;
