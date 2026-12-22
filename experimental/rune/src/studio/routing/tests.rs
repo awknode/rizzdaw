@@ -156,13 +156,12 @@ fn fit_keeps_dependency_order_and_separates_siblings_across_sizes() {
     }
 }
 
-#[test]
-fn map_preview_selection_and_editor_roundtrip_do_not_write_the_song() -> anyhow::Result<()> {
+fn map_runtime() -> anyhow::Result<Runtime<Studio>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/afterglow/Afterglow.rizz.json");
     let mut studio = Studio::new(Score::load(&path, true)?);
     studio.switch(Page::Routing);
-    let mut rt = Runtime::new(
+    Ok(Runtime::new(
         studio,
         |s, _: &mut Cx<Studio>| {
             let p = Palette::new(s.style, 1280., 760., 1.);
@@ -170,7 +169,12 @@ fn map_preview_selection_and_editor_roundtrip_do_not_write_the_song() -> anyhow:
         },
         (1280., 760.),
         Env::new(true, 1.),
-    );
+    ))
+}
+
+#[test]
+fn map_preview_selection_and_editor_roundtrip_do_not_write_the_song() -> anyhow::Result<()> {
+    let mut rt = map_runtime()?;
     let doc = rt.state.song.doc().clone();
     let id = doc.tracks()[1].id();
     let key = format!("route-node-{id}");
@@ -194,5 +198,173 @@ fn map_preview_selection_and_editor_roundtrip_do_not_write_the_song() -> anyhow:
     rt.click("route-mixer");
     assert!(rt.state.page == Page::Mixer);
     assert!(Arc::ptr_eq(rt.state.song.doc(), &doc));
+    Ok(())
+}
+
+fn two_sends() -> anyhow::Result<(Runtime<Studio>, [TrackId; 3])> {
+    use rizzdaw_rune::mixer::{Action, ReturnKind, SendSlot};
+    let mut rt = map_runtime()?;
+    let ctl = &mut rt.state.song.ctl;
+    let owner = ctl.project().tracks()[0].id();
+    let first = ctl.add_return(ReturnKind::Reverb)?;
+    let second = ctl.add_return(ReturnKind::Delay)?;
+    for (index, target, db, pre) in [(0, first, -12., false), (1, second, 1., true)] {
+        let intent = ctl
+            .mixer_strips()
+            .into_iter()
+            .find(|s| s.track == owner)
+            .unwrap()
+            .intent(Action::Send {
+                index,
+                value: Some(SendSlot { target, db, pre }),
+            })
+            .unwrap();
+        ctl.apply_mixer_intent(intent)?;
+    }
+    rt.invalidate();
+    rt.frame(0.016);
+    Ok((rt, [owner, first, second]))
+}
+
+fn sends(rt: &Runtime<Studio>) -> Vec<Send> {
+    Patch::read(&rt.state.song.doc().tracks()[0]).unwrap().sends
+}
+
+#[test]
+fn second_send_graph_shortcut_edits_exact_level_and_tap_and_undo_restores() -> anyhow::Result<()> {
+    let (mut rt, [_, first, second]) = two_sends()?;
+    let original = sends(&rt);
+    let before = rt.state.song.ctl.undo_stack().undo_len();
+    rt.click(&format!("route-edit-send-{second}"));
+    assert!(rt.state.routing.editing);
+    assert!(
+        rt.find(&format!("route-1-{first}")).is_none(),
+        "duplicate destination blocked"
+    );
+    rt.click("level-2-3");
+    assert_eq!(
+        sends(&rt),
+        [
+            original[0],
+            Send {
+                target: second,
+                db: 2.,
+                tap: Tap::PreFader
+            }
+        ]
+    );
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before + 1);
+    rt.click("route-send-tap");
+    assert_eq!(
+        sends(&rt),
+        [
+            original[0],
+            Send {
+                target: second,
+                db: 2.,
+                tap: Tap::PostFader
+            }
+        ]
+    );
+    rt.click("clear-route-1");
+    assert_eq!(sends(&rt), [original[0]]);
+    assert!(rt.state.song.ctl.undo()?);
+    assert_eq!(sends(&rt)[1].tap, Tap::PostFader);
+    assert!(rt.state.song.ctl.undo()?);
+    assert_eq!(sends(&rt)[1].tap, Tap::PreFader);
+    assert!(rt.state.song.ctl.undo()?);
+    assert_eq!(sends(&rt), original);
+    Ok(())
+}
+
+#[test]
+fn picker_and_keyboard_require_a_specific_send_and_stale_callbacks_cannot_remove_another()
+-> anyhow::Result<()> {
+    let (mut rt, [owner, _, second]) = two_sends()?;
+    rt.click("route-edit");
+    assert!(
+        rt.find("clear-route-1").is_none(),
+        "ambiguous channel must not default to send 1"
+    );
+    rt.click("route-send-1");
+    rt.key(KeyEvent {
+        key: Key::Right,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    let editor = super::send::Editor::new(&rt.state, owner, -12.).unwrap();
+    assert_eq!(editor.target(), Some(second));
+    let source = rt.state.song.doc().tracks()[0].clone();
+    let stale = super::connect(&source, super::Edge::Send(editor.edit), None);
+    let original = sends(&rt);
+    let before = rt.state.song.ctl.undo_stack().undo_len();
+    rt.state.select_track(1);
+    stale(&mut rt.state);
+    assert_eq!(
+        sends(&rt),
+        original,
+        "source selection changed without a document edit"
+    );
+    rt.state.select_track(0);
+    rt.click("route-send-1");
+    stale(&mut rt.state);
+    assert_eq!(
+        sends(&rt),
+        original,
+        "picker changed without a document edit"
+    );
+    rt.click("route-send-2");
+    rt.state.song.ctl.set_mix_send(owner, None, -12.)?;
+    stale(&mut rt.state);
+    assert_eq!(sends(&rt), [original[1]]);
+    let moved = super::send::Editor::new(&rt.state, owner, -12.).unwrap();
+    assert_eq!(moved.target(), Some(second));
+    assert_eq!(moved.edit.unwrap().index, 0);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&source, &rt.state.song.doc().tracks()[0]));
+    stale(&mut rt.state);
+    assert_eq!(
+        sends(&rt),
+        original,
+        "undo restores the Arc but not the revision"
+    );
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before);
+    Ok(())
+}
+
+#[test]
+fn invalid_second_send_cycle_is_atomic_and_retarget_preserves_gain_and_tap() -> anyhow::Result<()> {
+    use rizzdaw_rune::mixer::ReturnKind;
+    let (mut rt, [owner, _, second]) = two_sends()?;
+    let candidate = rt.state.song.ctl.add_return(ReturnKind::Empty)?;
+    // A cue already runs candidate → owner. The proposed send closes a cycle.
+    rt.state.song.ctl.set_mix_duck(owner, Some(candidate), 3.)?;
+    let before = rt.state.song.doc().clone();
+    let history = rt.state.song.ctl.undo_stack().undo_len();
+    let original = sends(&rt);
+    rt.invalidate();
+    rt.frame(0.016);
+    rt.click(&format!("route-edit-send-{second}"));
+    let key = format!("route-1-{candidate}");
+    rt.click(&key);
+    assert!(
+        rt.state.notice.to_lowercase().contains("cycle"),
+        "{}",
+        rt.state.notice
+    );
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), history);
+    rt.click("clear-route-2");
+    rt.click(&key);
+    assert_eq!(
+        sends(&rt),
+        [
+            original[0],
+            Send {
+                target: candidate,
+                ..original[1]
+            }
+        ]
+    );
     Ok(())
 }

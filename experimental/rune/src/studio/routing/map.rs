@@ -360,7 +360,8 @@ fn card(s: &Studio, p: &Palette, graph: &Graph, layout: &Layout, i: usize, focus
         .on_key(move |s: &mut Studio, ev, tx| node_key(s, id, ev, tx))
 }
 
-fn connections(doc: &Document, p: &Palette, graph: &Graph, focus: usize, width: f32) -> El {
+fn connections(s: &Studio, p: &Palette, graph: &Graph, focus: usize, width: f32) -> El {
+    let doc = s.song.doc();
     let u = p.scale;
     let mut row = row()
         .key("route-connections")
@@ -401,6 +402,24 @@ fn connections(doc: &Document, p: &Palette, graph: &Graph, focus: usize, width: 
                 .on_press(move |s: &mut Studio, tx: &mut Tx| jump(s, id, tx));
         }
         row = row.child(pill);
+        if link.kind == Kind::Send && link.from == focus && focus == s.track {
+            let owner = doc.tracks()[focus].id();
+            let target = doc.tracks()[other].id();
+            let revision = s.song.ctl.document_revision();
+            row = row.child(
+                p.control(
+                    &format!("route-edit-send-{target}"),
+                    "Edit",
+                    48.,
+                    false,
+                    move |s| {
+                        super::send::open(s, owner, target, revision);
+                    },
+                )
+                .min_w(48. * u)
+                .label(format!("Edit {msg}")),
+            );
+        }
     }
     row
 }
@@ -547,5 +566,5 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .truncate()
                 .absolute(18. * u, h - 77. * u),
         )
-        .child(connections(doc, p, &graph, focus, w - 36. * u).absolute(18. * u, h - 48. * u))
+        .child(connections(s, p, &graph, focus, w - 36. * u).absolute(18. * u, h - 48. * u))
 }

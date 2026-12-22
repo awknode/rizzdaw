@@ -5,6 +5,9 @@ mod graph;
 #[cfg(feature = "workspace-experimental")]
 #[path = "routing/map.rs"]
 mod map;
+#[cfg(feature = "workspace-experimental")]
+#[path = "routing/send.rs"]
+mod send;
 #[cfg(all(test, feature = "workspace-experimental"))]
 #[path = "routing/tests.rs"]
 mod tests;
@@ -27,12 +30,17 @@ pub struct State {
     detail: bool,
     #[cfg(feature = "workspace-experimental")]
     hovered: Option<TrackId>,
+    #[cfg(feature = "workspace-experimental")]
+    send: Option<send::Selection>,
 }
 
 #[derive(Clone, Copy)]
 enum Edge {
     Output,
+    #[cfg(not(feature = "workspace-experimental"))]
     Send(f32),
+    #[cfg(feature = "workspace-experimental")]
+    Send(Option<send::Edit>),
     Duck(f32),
 }
 
@@ -40,19 +48,36 @@ fn connect(source: &Arc<Track>, edge: Edge, dest: Option<TrackId>) -> impl Fn(&m
     let source = source.clone();
     move |s| {
         let id = source.id();
-        s.run(|c| {
+        let check = |c: &rizzdaw_rune::controller::Controller| -> anyhow::Result<()> {
             anyhow::ensure!(
                 c.project()
                     .track(id)
                     .is_some_and(|t| Arc::ptr_eq(t, &source)),
                 "Channel changed; choose the route again"
             );
-            match edge {
-                Edge::Output => c.set_mix_output(id, dest),
-                Edge::Send(db) => c.set_mix_send(id, dest, db),
-                Edge::Duck(db) => c.set_mix_duck(id, dest, db),
+            Ok(())
+        };
+        match edge {
+            Edge::Output => s.run(|c| {
+                check(c)?;
+                c.set_mix_output(id, dest)
+            }),
+            #[cfg(not(feature = "workspace-experimental"))]
+            Edge::Send(db) => s.run(|c| {
+                check(c)?;
+                c.set_mix_send(id, dest, db)
+            }),
+            #[cfg(feature = "workspace-experimental")]
+            Edge::Send(edit) => {
+                if let Some(edit) = edit {
+                    edit.commit(s, &source, dest);
+                }
             }
-        });
+            Edge::Duck(db) => s.run(|c| {
+                check(c)?;
+                c.set_mix_duck(id, dest, db)
+            }),
+        }
     }
 }
 
@@ -86,6 +111,9 @@ fn select(s: &mut Studio, id: TrackId) -> bool {
     let Some(i) = s.song.doc().tracks().iter().position(|t| t.id() == id) else {
         return false;
     };
+    if s.track != i {
+        s.routing.send = None;
+    }
     s.select_track(i);
     s.reveal_track();
     s.routing.hovered = None;
@@ -156,17 +184,50 @@ fn editor(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let col = (w / u - 48.) / 4.;
     let x = |i: usize| (24. + i as f32 * col) * u;
     let width = col - 10.;
+    #[cfg(feature = "workspace-experimental")]
+    let Some(send_editor) = send::Editor::new(s, source.id(), routing.idle_send_db) else {
+        return panel.child(
+            p.label("Channel routing unavailable", 14., 600., p.dim)
+                .absolute(24. * u, 68. * u),
+        );
+    };
+    #[cfg(feature = "workspace-experimental")]
+    let (send_name, send_value, send, send_target, send_db, send_max) = {
+        panel = panel.child(send_editor.selector(p));
+        let edit = send_editor.edit;
+        let target = send_editor.target();
+        let title = match edit {
+            Some(e) => format!("Send {}", e.index + 1),
+            None => "Send".into(),
+        };
+        let value = if edit.is_none() {
+            "Choose a send above".into()
+        } else {
+            name(target, "Choose destination")
+        };
+        (
+            title,
+            value,
+            Edge::Send(edit),
+            target,
+            edit.map_or(0., |e| e.db),
+            6.,
+        )
+    };
+    #[cfg(not(feature = "workspace-experimental"))]
+    let (send_name, send_value, send, send_target, send_db, send_max) = (
+        String::from("Send"),
+        name(patch.send, "Off"),
+        Edge::Send(patch.send_db),
+        patch.send,
+        patch.send_db,
+        0.,
+    );
+    let send_title = format!("{}  →", send_name.to_uppercase());
     let headings = [
         ("SOURCE", channel(index, source)),
         ("OUTPUT  →", name(patch.output, "Final Mix")),
-        (
-            if cfg!(feature = "workspace-experimental") {
-                "SEND 1  →"
-            } else {
-                "SEND  →"
-            },
-            name(patch.send, "Off"),
-        ),
+        (send_title.as_str(), send_value),
         ("DUCK FROM  ←", name(patch.duck_from, "Off")),
     ];
     for (i, (title, value)) in headings.into_iter().enumerate() {
@@ -174,16 +235,24 @@ fn editor(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .child(p.label(title, 11., 650., p.dim).absolute(x(i), 60. * u))
             .child(p.label(value, 15., 650., p.accent).absolute(x(i), 80. * u));
     }
-    let send = Edge::Send(patch.send_db);
     let duck = Edge::Duck(patch.duck_db);
     for (i, (label, edge, active)) in [
         ("Final Mix", Edge::Output, patch.output.is_none()),
-        ("Send off", send, patch.send.is_none()),
+        ("Send off", send, send_target.is_none()),
         ("Ducking off", duck, patch.duck_from.is_none()),
     ]
     .into_iter()
     .enumerate()
     {
+        #[cfg(feature = "workspace-experimental")]
+        if i == 1 {
+            if let Some(edit) = send_editor.edit
+                && send_target.is_some()
+            {
+                panel = panel.child(edit.controls(p, source, x(2), width, send_target));
+            }
+            continue;
+        }
         panel = panel.child(
             p.control(
                 &format!("clear-route-{i}"),
@@ -196,7 +265,7 @@ fn editor(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         );
     }
     for (i, target, db, min, max) in [
-        (2, patch.send, patch.send_db, -60., 0.),
+        (2, send_target, send_db, -60., send_max),
         (3, patch.duck_from, patch.duck_db, 0., 24.),
     ] {
         if target.is_none() {
@@ -209,6 +278,11 @@ fn editor(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         for (j, delta) in [-1., -0.1, 0.1, 1.].into_iter().enumerate() {
             let next = (db + delta).clamp(min, max);
             let edge = if i == 2 {
+                #[cfg(feature = "workspace-experimental")]
+                {
+                    Edge::Send(send_editor.edit.map(|e| send::Edit { db: next, ..e }))
+                }
+                #[cfg(not(feature = "workspace-experimental"))]
                 Edge::Send(next)
             } else {
                 Edge::Duck(next)
@@ -223,7 +297,7 @@ fn editor(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 )
                 .label(format!(
                     "{} {delta:+} dB",
-                    if i == 2 { "Send" } else { "Duck" }
+                    if i == 2 { send_name.as_str() } else { "Duck" }
                 ))
                 .absolute(x(i) + (width - 172. + 43. * j as f32) * u, 108. * u),
             );
@@ -302,7 +376,11 @@ fn editor(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         #[cfg(not(feature = "workspace-experimental"))]
         let output_allowed = map_fields(&target).role == Role::Group && patch.send != dest;
         #[cfg(feature = "workspace-experimental")]
-        let send_label = format!("Send to {:?}", target.role);
+        let send_label = format!("{send_name} to {:?}", target.role);
+        #[cfg(feature = "workspace-experimental")]
+        let send_allowed = send_editor.permits(id);
+        #[cfg(not(feature = "workspace-experimental"))]
+        let send_allowed = target.role != v2::Role::Track && patch.output != dest;
         #[cfg(not(feature = "workspace-experimental"))]
         let send_label = format!("Send to {:?}", map_fields(&target).role);
         for (j, (allowed, label, edge, active)) in [
@@ -312,12 +390,7 @@ fn editor(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 Edge::Output,
                 patch.output == dest,
             ),
-            (
-                target.role != v2::Role::Track && patch.output != dest,
-                send_label,
-                send,
-                patch.send == dest,
-            ),
+            (send_allowed, send_label, send, send_target == dest),
             (
                 true,
                 "Use as duck source".to_owned(),
