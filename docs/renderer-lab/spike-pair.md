@@ -25,13 +25,7 @@ python3 -B tools/renderer_lab/spike_pair.py "$wt"
   rustfmt +1.100.1 --edition 2024 --check src/bin/spike_pair.rs
   CARGO_TARGET_DIR="$run/target" cargo +1.100.1 run --release --frozen --bin spike_pair > "$run/pairs.jsonl"
 ) > "$run/metadata.txt" 2> "$run/build.log"
-python3 - "$run/pairs.jsonl" <<'PY'
-import json, sys
-rows = [json.loads(line) for line in open(sys.argv[1])]
-assert len(rows) == 96
-assert all(r['order'] == ('AB', 'BA')[i % 2] for i, r in enumerate(rows))
-print('paired rows:', len(rows), 'with bit differences:', sum(r['residual']['first'] is not None for r in rows))
-PY
+python3 -B tools/renderer_lab/pair_report.py "$run/pairs.jsonl" > "$run/paired-summary.json"
 ```
 
 Retain the logs, overlay, receipts and pin for review. The same admitted Cargo
@@ -39,6 +33,11 @@ target as the original spike benchmark may be reused with identical flags.
 Include host CPU, OS, power mode, flags and overlay revision with the receipts.
 
 ## Read each pair
+
+Run `python3 -B tools/renderer_lab/pair_report.py` without arguments for just
+the f32 summation witness and pan rounding model. With a JSONL input the tool
+additionally requires exactly four pairs per workload and stable PCM hashes.
+It reports AB and BA wall ratios separately; never pool p99s as raw samples.
 
 * A times `Engine::process_block` directly (`OfflineRenderer` owns the started
   engine); B times `ManifoldDawBackend::process_block`. Both compile fresh
