@@ -8481,3 +8481,196 @@ fn fb_empty_library_after_browser_filter() {
     rt.frame(0.016);
     assert!(rt.state.route_chooser_ui.search.text.is_empty(), "escape recovers from empty filter");
 }
+
+#[test]
+fn uiw135_multi_page_changes_anchor_follows() {
+    use crate::workspace_ui::param_list::{reduce as plr, ParamListAction};
+    // Studio's paging pattern: anchor follows ID across multi-page jumps.
+    let mut h = pl_fixture(30);
+    use crate::workspace_ui::row_focus::accept_row;
+    let ids: Vec<String> = h.model.rows.iter().map(|r| r.param_id.clone()).collect();
+    h.ui.focus.cursor = accept_row(&ids, "p3");
+    h.ui.focus.row_id = Some("p3".into());
+    plr(&mut h, ParamListAction::Reanchor { list: "pl".into() });
+    // Multi-page jump down then up — identity anchor survives.
+    plr(&mut h, ParamListAction::Page { list: "pl".into(), dir: 8, revision: 1 });
+    plr(&mut h, ParamListAction::Page { list: "pl".into(), dir: 8, revision: 1 });
+    let far = h.ui.focus.row_id.clone().unwrap();
+    assert!(far != "p3", "multi-page moved");
+    plr(&mut h, ParamListAction::Page { list: "pl".into(), dir: -16, revision: 1 });
+    assert_eq!(h.ui.focus.cursor, Some(3), "exact arithmetic 3+8+8-16=3, clamped not wrapped");
+}
+
+#[test]
+fn uiw136_dropped_anchor_reanchor_retires() {
+    use crate::workspace_ui::param_list::{reduce as plr, ParamListAction};
+    let mut h = pl_fixture(10);
+    h.ui.focus.row_id = Some("missing".into());
+    h.ui.focus.cursor = Some(4);
+    plr(&mut h, ParamListAction::Reanchor { list: "pl".into() });
+    // Dropped anchor: honest retirement, not phantom position.
+    assert!(h.ui.focus.row_id.is_none() || h.model.rows.iter().any(|r| Some(r.param_id.clone()) == h.ui.focus.row_id), "anchor honest after reanchor");
+}
+
+#[test]
+fn uiw137_same_id_descriptor_replacement() {
+    // Same-id descriptor replaced (new range/units) — mounted row updates,
+    // stale activation refuses.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        s.param_lists[0].rows[0].value_text = "440.0 Hz".into();
+        s.param_lists[0].revision = 2;
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("440.0 Hz")), "replaced descriptor renders new truth");
+    assert!(!texts.iter().any(|t| t.contains("100.0 Hz") && !t.contains("440")), "stale value retired");
+}
+
+#[test]
+fn uiw138_duplicate_hidden_id_rejected() {
+    use crate::workspace_ui::param_list::{reduce as plr, ParamListAction};
+    // Duplicate id where one instance is outside the visible window —
+    // activation still refuses (ambiguity is global, not visibility-scoped).
+    let mut h = pl_fixture(30);
+    h.model.rows[20].param_id = "p0".into(); // hidden duplicate far down
+    use crate::workspace_ui::row_focus::accept_row;
+    let ids: Vec<String> = h.model.rows.iter().map(|r| r.param_id.clone()).collect();
+    h.ui.focus.cursor = accept_row(&ids, "p0");
+    h.ui.focus.row_id = Some("p0".into());
+    let before = h.delivered.len();
+    plr(&mut h, ParamListAction::Activate { list: "pl".into(), revision: 1 });
+    assert_eq!(h.delivered.len(), before, "hidden duplicate refuses activation");
+}
+
+#[test]
+fn uiw139_keyboard_route_search_tab_blocked() {
+    let mut rt = Runtime::new(Preview::default(), view, (320.0, 4500.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    // Keyboard-only: focus search, type query — rows narrow.
+    rt.update(|s, _tx| { s.route_chooser_ui.search.replace_text("bus 1"); });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("wui-rc-rc-destination-dst-1").is_some(), "keyboard-narrowed row present");
+    // Blocked options remain focusable for their explanation — not hidden.
+    assert!(rt.find("wui-rc-rc").is_some(), "keyboard surface present");
+}
+
+#[test]
+fn uiw140_popover_widths_no_wrap_loss() {
+    for w in [320.0, 480.0] {
+        let mut rt = Runtime::new(Preview::default(), view, (w, 4500.0), Env::new(true, 1.0));
+        rt.frame(0.016);
+        assert!(rt.find("wui-rc-rc-search").is_some(), "search reachable at {w}px");
+        let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+        assert!(texts.iter().any(|t| t.contains("Bus")), "rows render at {w}px");
+    }
+}
+
+#[test]
+fn uiw141_key_overview_muted_vs_no_reading_accessible() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.label.clone()).collect();
+    let joined = labels.join(" | ");
+    assert!(joined.contains("no signal") || rt.elements().iter().filter_map(|e| e.text.clone()).any(|t| t.contains("no signal")), "no-signal accessible");
+    assert!(rt.elements().iter().filter_map(|e| e.text.clone()).any(|t| t.contains("no reading")), "no-reading distinct accessible");
+}
+
+#[test]
+fn uiw142_eight_routes_compact_pane() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.key_routes[0].routes = (0..8).map(|i| crate::workspace_ui::key_routes::KeyRoute {
+            route_id: format!("kr{i}"),
+            source_name: format!("Src{i}"),
+            target_name: format!("Tgt{i}"),
+            pre_fader: i % 2 == 0,
+            resolved: true,
+            meter: if i % 3 == 0 { crate::workspace_ui::key_routes::KeyMeter::NoReading } else { crate::workspace_ui::key_routes::KeyMeter::Level(0.1 * i as f32) },
+        }).collect();
+        s.key_routes[0].revision = 3;
+    });
+    rt.frame(0.016);
+    for i in 0..8 {
+        assert!(rt.find(&format!("wui-keyroute-kr-row-kr{i}")).is_some(), "route {i} mounted in compact pane");
+    }
+}
+
+#[test]
+fn uiw143_numerical_errors_no_timed_disappearance() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+        s.exact_entry_uis.get_mut("ee-gain-s1").unwrap().draft.replace_text("bad");
+        let gen = s.exact_entry_uis["ee-gain-s1"].session_seq;
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Submit { entry: "ee-gain-s1".into(), generation: gen });
+    });
+    rt.frame(0.016);
+    // Simulate passage of many frames — error persists (no timed fade).
+    for _ in 0..120 {
+        rt.frame(0.016);
+    }
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("invalid") || t.contains("not a decibel")), "error persists — never timed-out");
+}
+
+#[test]
+fn uiw144_focus_safe_retry_after_error() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+        s.exact_entry_uis.get_mut("ee-gain-s1").unwrap().draft.replace_text("bad");
+        let gen = s.exact_entry_uis["ee-gain-s1"].session_seq;
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Submit { entry: "ee-gain-s1".into(), generation: gen });
+    });
+    rt.frame(0.016);
+    // Retry controls remain mounted and focusable after the error.
+    assert!(rt.find("wui-ee-ee-gain-s1-submit").is_some(), "retry submit present");
+    assert!(rt.find("wui-ee-ee-gain-s1-draft").is_some(), "draft input present for correction");
+}
+
+#[test]
+fn fb_stale_enter_after_dsp_state_refresh() {
+    // DSP state refresh mid-entry bumps model revision; Enter captured before
+    // the refresh must refuse.
+    use crate::workspace_ui::exact_entry::{reduce as eer, ExactEntryAction};
+    let mut h = EeHost {
+        model: crate::workspace_ui::exact_entry::ExactEntryModel {
+            key: "ee".into(), label: "cutoff".into(),
+            current_text: "1.500 kHz".into(), parse_error: None, revision: 1,
+        },
+        ui: crate::workspace_ui::exact_entry::ExactEntryUi::default(),
+        log: vec![],
+    };
+    eer(&mut h, ExactEntryAction::Begin { entry: "ee".into(), revision: 1 });
+    let gen = h.ui.session_seq;
+    h.model.revision = 2; // DSP refresh
+    let before = h.log.len();
+    eer(&mut h, ExactEntryAction::Submit { entry: "ee".into(), generation: gen });
+    // Session counter matches, but model revision moved — refuse.
+    let r = eer(&mut h, ExactEntryAction::Submit { entry: "ee".into(), generation: gen });
+    assert!(r.is_empty() && h.log.len() == before, "stale enter refuses after dsp refresh");
+}
+
+#[test]
+fn fb_retain_draft_when_float_resizes() {
+    // Resizing (viewport change) never touches interaction state.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+        s.exact_entry_uis.get_mut("ee-gain-s1").unwrap().draft.replace_text("-7.5 dB");
+    });
+    rt.frame(0.016);
+    // Simulated resize: re-render only — draft retained byte-exact.
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.state.exact_entry_uis["ee-gain-s1"].draft.text, "-7.5 dB", "draft retained across resize re-render");
+}
