@@ -11,7 +11,7 @@ questions. No score is assigned until Baba independently assesses a playable bui
 
 | Gate | RE1 primary Linux | RE2 separate Linux VM | Native Windows | Disposition |
 |---|---|---|---|---|
-| Build identity and suite discovery | [RW20b](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953259663) in progress; [RW21](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953586335) queued after checkout release | [Separate VM admitted](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954597948), [L2-01–12](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954528005) [GO](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954624626), own target and isolated Pulse monitor | [WW17–28](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7953954907) staged, await candidate GO | Need genuine release executable, hash and pin per environment |
+| Build identity and suite discovery | RW20b complete; [RW21 admitted](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954624062) | [Separate VM admitted](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954597948), [L2-01–12](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954528005) [ACK and L2-01 started](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954700242), own target and Pulse monitor | [WW17–28](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7953954907) staged, await candidate GO | Need genuine release executable, hash and pin per environment |
 | Forge / Strings / Grains | [RW20b partial](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954386288): instrument_signal 3/3, grain_memory 1/1, exit 0; rerun on RW21 | L2-02–07 independent signals and GUI master/stems, include negative controls | WW18–21, WW27 physical playback, record and export | Require per-channel results, cold reopen and native non-destructive repair |
 | Projects and media | RW21 save, restore, collection and recovery regressions | L2-08–10 source retirement, abrupt stop, stale publication | WW22 plus recovery fallback | Preserve originals and contested files; reproduce critical failures on both VMs |
 | Workspace and mixer | RW21 three RW19 failures, compact roll, waveform and reports | L2-11 narrow sends, floating session restart, redock | WW25–26 mixed DPI and display removal | Inspect populated executable and keyboard workflow |
@@ -20,6 +20,18 @@ questions. No score is assigned until Baba independently assesses a playable bui
 Separate receipts on [PR #9](https://github.com/mojomast/rizzdaw/pull/9): RE1 `RW…`, RE2 `[RE2] L2-…`; Windows `WW…` on [PR #8](https://github.com/mojomast/rizzdaw/pull/8). Record the stage cwd, full SHA/parents/tree and clean tracked status before and after each stage, independent target and executable SHA-256, features, commands, discovered counts, results, exits, measurements, gaps and next owner. Reject checkout drift. Rebuild and repeat affected gates after corrections. Reconcile a critical failure against the same input and pin on the other VM; record disagreements explicitly. No approval by averaging passes across revisions.
 
 RW20b is `3ff5ed0c93765a3025949111afe85f26d8baa647`, tree `f1aa25ee92a8d8027ed2857886bf6e22baee065b`. [Confirmed checkout overlap](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953367483) invalidates the RW19b non-test attribution. [RW19 interactive](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954257555) showed find-recovery, redock, grain print and automation undo; cue visibility and restart while still joined require new observations. [Solo and stem results](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7953807574) followed unmuting Gold Finch and manually recreating the Strings clip. These are diagnostic only.
+
+### RE1 RW20b closed receipt
+
+[Signal output](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954623551) and [suite/build receipt](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7954623985) on `3ff5ed0c93765a3025949111afe85f26d8baa647`. Studio `profile.test=false`, 96,509,944 B, SHA-256 `fc828e2d0525790e1aade55b4068ba91c695d45aafd6bdae3d20bea17ccb3c89`. Reopened 96,000-frame master measurements:
+
+| Source | First signal frame | Peak | RMS |
+|---|---:|---:|---:|
+| Gold Finch | 12001 | 0.041999668 | 0.0052454691 |
+| Printed Granular | 12480 | 0.0371226 | 0.0131878436 |
+| Plucked String | 12001 | 0.57085496 | 0.0191510039 |
+
+Transport 3/3, Manifold 15/15, Gold Finch 2/2, key transitions 3/3, ignored synthetic detector explicitly 1/1. Save 13/13, Collect 10 passed plus one ignored, recovery 13/13, generated 9/9. Mixer 63/63, native part 5/5, stereo cue expiry 1/1, waveform 2/2, float 39/39. Placement 4/5 and layout 7/9 overlap: **two distinct failures**, `stale_named_layout_refresh_keeps_typed_name_then_reveals_the_saved_split` and `slim_layout_geometry_has_no_collisions`. Keep these open until retested. RE2 started on RW21; results above are RE1 only.
 
 ## Audio integrity gate — Round 10 held
 
