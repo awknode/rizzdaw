@@ -155,9 +155,32 @@ fn state_toggle<S: Host + 'static>(
         .on_press(move |s: &mut S| dispatch(s, action.clone()))
 }
 
+/// Bounded strip: at most this many tab faces ever mount. Longer strips
+/// window around the roving focus — the focused/selected tab is ALWAYS
+/// visible (reveal) — and the remainder live behind the overflow selector.
+pub const MAX_VISIBLE_TABS: usize = 8;
+
+/// Pure window math, shared by render and tests: the smallest left-shifted
+/// window of MAX_VISIBLE_TABS that contains `focus`, clamped to the list.
+pub fn visible_window(count: usize, focus: usize) -> (usize, usize) {
+    if count <= MAX_VISIBLE_TABS {
+        return (0, count);
+    }
+    let mut start = focus.saturating_sub(MAX_VISIBLE_TABS / 2);
+    if start + MAX_VISIBLE_TABS > count {
+        start = count - MAX_VISIBLE_TABS;
+    }
+    (start, (start + MAX_VISIBLE_TABS).min(count))
+}
+
 /// The strip. Tabs left, active-tab state controls right.
 pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
     let state = s.workspace_ui();
+    let count = state.tabs.len();
+    let focus = state.focus.min(count.saturating_sub(1).max(0));
+    let (win_start, win_end) = visible_window(count, focus);
+    let overflowed = count > MAX_VISIBLE_TABS;
+
     let mut strip = row()
         .key("wui-strip")
         .role("tablist")
@@ -165,8 +188,43 @@ pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
         .center_y()
         .gap(S2)
         .padding(S2);
-    for (index, tab) in state.tabs.iter().enumerate() {
+    // Bounded: only the window mounts inline — keys stable per tab
+    // regardless of window position.
+    for (index, tab) in state.tabs.iter().enumerate().take(win_end).skip(win_start) {
         strip = strip.child(tab_face::<S>(state, t, index, tab));
+    }
+    // Overflow selector: honest count, pointer + keyboard toggle. Rows
+    // inside the selector are pointer-accessible with stable per-tab keys.
+    if overflowed {
+        let hidden = count - (win_end - win_start);
+        strip = strip.child(
+            row()
+                .key("wui-overflow")
+                .focusable(true)
+                .role("button")
+                .label(format!("show {hidden} hidden tabs"))
+                .center()
+                .h(24.0)
+                .px(S2)
+                .radius(4.0)
+                .border(1.0, if state.overflow_open { t.accent } else { t.stroke })
+                .fill(if state.overflow_open { t.raised } else { t.panel })
+                .child(
+                    text(format!("+{hidden}"))
+                        .font(CAPTION)
+                        .color(if state.overflow_open { t.accent } else { t.secondary })
+                        .key("wui-overflow-count"),
+                )
+                .on_press(move |s: &mut S| dispatch(s, Action::ToggleOverflow))
+                .on_key_preview(move |s: &mut S, ev, _tx| {
+                    if ev.key == Key::Enter {
+                        dispatch(s, Action::ToggleOverflow);
+                        true
+                    } else {
+                        false
+                    }
+                }),
+        );
     }
     if S::target_actions()
         && let Some(active_key) = state.active.clone()
@@ -198,6 +256,46 @@ pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
                 .child(col().grow(1.0))
                 .child(col().key("wui-active-controls").child(controls));
         }
+    }
+    // Overflow expansion: the tabs OUTSIDE the window, each activatable
+    // by pointer and keyboard with stable keys. Selecting one keys the
+    // roving focus — which moves the window — so focus is never lost.
+    if overflowed && state.overflow_open {
+        let mut list = col()
+            .key("wui-overflow-list")
+            .role("listbox")
+            .label("hidden tabs")
+            .gap(S1);
+        for (index, tab) in state.tabs.iter().enumerate() {
+            if index >= win_start && index < win_end {
+                continue; // visible inline — not duplicated in the selector
+            }
+            let tab_key = tab.key.clone();
+            let disabled = tab.disabled.is_some();
+            list = list.child(
+                row()
+                    .key(format!("wui-of-{}", tab.key))
+                    .focusable(true)
+                    .role("option")
+                    .label(tab.title.clone())
+                    .child(
+                        text(tab.title.clone())
+                            .font(CAPTION)
+                            .color(if disabled { t.secondary } else { t.text })
+                            .key(format!("wui-of-label-{}", tab.key)),
+                    )
+                    .on_press(move |s: &mut S| dispatch(s, Action::ClickTab(tab_key.clone())))
+                    .on_key_preview(move |s: &mut S, ev, _tx| {
+                        if ev.key == Key::Enter {
+                            dispatch(s, Action::ActivateFocused);
+                            true
+                        } else {
+                            false
+                        }
+                    }),
+            );
+        }
+        return col().key("wui-strip-wrap").child(strip).child(list);
     }
     strip
 }

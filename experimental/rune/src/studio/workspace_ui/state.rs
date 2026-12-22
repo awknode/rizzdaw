@@ -128,6 +128,9 @@ pub struct State {
     /// after cancellation, so the buffer must always exist.
     pub entry_edit: TextEdit,
     pub entry_error: Option<String>,
+    /// Overflow selector open (UIW34): the strip is bounded — long strips
+    /// window around the focus and the rest live behind this selector.
+    pub overflow_open: bool,
 }
 
 /// Operator input, host- or view-delivered.
@@ -188,6 +191,8 @@ pub enum Action {
     /// Close a tab by key — a request only; the host decides.
     CloseTab(String),
     CloseFocused,
+    /// Toggle the bounded-strip overflow selector (UIW34).
+    ToggleOverflow,
 }
 
 /// Typed output intents. Hosts own every consequence.
@@ -436,6 +441,10 @@ pub fn reduce(state: &mut State, action: Action) -> Vec<Intent> {
             }
             None => vec![],
         },
+        Action::ToggleOverflow => {
+            state.overflow_open = !state.overflow_open;
+            vec![]
+        }
     }
 }
 
@@ -482,6 +491,7 @@ mod tests {
             entry: None,
             entry_edit: TextEdit::default(),
             entry_error: None,
+            overflow_open: false,
         }
     }
 

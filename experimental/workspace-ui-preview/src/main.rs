@@ -142,6 +142,7 @@ impl Default for Preview {
                 close: true,
             },
             focus: 0,
+            overflow_open: false,
             open_menu: None,
             menu_cursor: 0,
             values: vec![
