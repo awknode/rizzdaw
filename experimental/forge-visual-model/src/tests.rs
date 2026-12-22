@@ -5811,3 +5811,66 @@ fn end_to_end_comparison_projection_is_stable_bounded_and_joinable() {
         .is_err()
     );
 }
+
+#[test]
+fn factory_draft_comparison_adapter_returns_ordered_bounded_true_changes() {
+    use rizz_core::{DeviceId, TrackId};
+    use rizz_vm::forge::{Draft, Preset, Target};
+    let target = Target {
+        track: TrackId::from_u128(63),
+        slot: DeviceId::from_u128(630),
+        revision: 1,
+    };
+    let factory =
+        Preset::from_factory(rizz_dsp::forge::presets::find("Gold Finch").unwrap()).unwrap();
+    let mut draft = Draft::new(target, factory.patch.clone()).unwrap();
+    draft.set_plain("filter1.cutoff", 8000.0).unwrap();
+    draft.set_plain("osc1.pos", 0.72).unwrap();
+    draft
+        .set_route_field(
+            1,
+            rizz_vm::forge::modulation::RouteField::Destination,
+            Some("osc1.pos"),
+        )
+        .unwrap();
+
+    let comparison =
+        compare_factory_patch_to_draft("Gold Finch", &draft, FACTORY_DRAFT_COMPARISON_MAX_ROWS)
+            .unwrap();
+    assert!(comparison.bounded_output);
+    assert!(comparison.draft_modified);
+    assert_eq!(comparison.scalar_change_count, 2);
+    assert_eq!(comparison.route_change_count, 1);
+    assert_eq!(comparison.total_change_count, 3);
+    assert_eq!(comparison.rows[0].key, "filter1.cutoff");
+    assert_eq!(comparison.rows[1].key, "osc1.pos");
+    assert_eq!(comparison.rows[2].key, "matrix.1");
+    assert!(comparison.rows[1].original_value.contains("0.86"));
+    assert!(comparison.rows[0].draft_value.contains("8"));
+    assert!(comparison.rows[2].original_value.contains("filter1.cutoff"));
+    assert!(comparison.rows[2].draft_value.contains("osc1.pos"));
+    assert!(
+        comparison
+            .rows
+            .iter()
+            .all(|row| row.stable_order < comparison.total_change_count)
+    );
+
+    let capped = compare_factory_patch_to_draft("Gold Finch", &draft, 2).unwrap();
+    assert_eq!(capped.emitted_row_count, 2);
+    assert_eq!(capped.omitted_row_count, 1);
+    assert_eq!(capped.rows.len(), 2);
+
+    assert!(matches!(
+        compare_factory_patch_to_draft("Missing Factory", &draft, 8),
+        Err(FactoryDraftComparisonError::UnknownFactory(_))
+    ));
+    assert!(matches!(
+        compare_factory_patch_to_draft("Wobble 1/8T", &draft, 8),
+        Err(FactoryDraftComparisonError::FactoryReferenceMismatch(_))
+    ));
+    assert!(matches!(
+        compare_factory_patch_to_draft("Gold Finch", &draft, 0),
+        Err(FactoryDraftComparisonError::InvalidRowCap(_))
+    ));
+}

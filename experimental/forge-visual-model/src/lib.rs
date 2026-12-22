@@ -4505,3 +4505,300 @@ pub fn build_comparison_projection(
         accessible_status,
     })
 }
+
+/// FW63/64 hard bound for the factory-vs-live-draft change adapter.
+pub const FACTORY_DRAFT_COMPARISON_MAX_ROWS: usize = 64;
+
+/// Type of one true patch difference in factory/draft comparison order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FactoryDraftChangeKind {
+    Scalar,
+    Route,
+    RatePattern,
+    PresetIdentity,
+}
+impl FactoryDraftChangeKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Scalar => "scalar",
+            Self::Route => "route",
+            Self::RatePattern => "rate pattern",
+            Self::PresetIdentity => "preset identity",
+        }
+    }
+}
+
+/// One ordered true change. Scalar original/draft values are canonical
+/// descriptor readouts; route values are compact topology summaries; structural
+/// values are bounded exact JSON when they fit the presentation bound.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FactoryDraftChange {
+    pub kind: FactoryDraftChangeKind,
+    pub key: String,
+    pub original_value: String,
+    pub draft_value: String,
+    pub stable_order: usize,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+/// Ordered bounded result of comparing one known factory expansion with the
+/// live edited draft that was originally loaded from that same expansion.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FactoryDraftComparison {
+    pub factory_name: String,
+    pub rows: Vec<FactoryDraftChange>,
+    pub total_change_count: usize,
+    pub emitted_row_count: usize,
+    pub omitted_row_count: usize,
+    pub scalar_change_count: usize,
+    pub route_change_count: usize,
+    pub rate_pattern_change_count: usize,
+    pub preset_identity_changed: bool,
+    pub draft_modified: bool,
+    pub bounded_output: bool,
+    pub compact_status: String,
+    pub accessible_status: String,
+}
+
+/// Typed failure for the FW63/64 adapter so callers can preserve the live
+/// draft and choose an explicit fallback when the factory reference is absent
+/// or is not the draft's loaded reference.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FactoryDraftComparisonError {
+    UnknownFactory(String),
+    FactoryReferenceMismatch(String),
+    InvalidRowCap(String),
+    Comparison(String),
+}
+impl std::fmt::Display for FactoryDraftComparisonError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownFactory(message)
+            | Self::FactoryReferenceMismatch(message)
+            | Self::InvalidRowCap(message)
+            | Self::Comparison(message) => f.write_str(message),
+        }
+    }
+}
+impl std::error::Error for FactoryDraftComparisonError {}
+
+fn structural_value(value: Option<&serde_json::Value>) -> String {
+    value.map_or("<absent>".to_owned(), |value| {
+        let exact = value.to_string();
+        if exact.chars().count() <= COMPARISON_PROJECTION_MAX_TEXT_SCALARS {
+            exact
+        } else {
+            format!(
+                "<bounded structural value · {} Unicode scalar values>",
+                exact.chars().count()
+            )
+        }
+    })
+}
+
+fn route_summary(route: Option<&serde_json::Value>) -> String {
+    let Some(route) = route else {
+        return "<absent>".to_owned();
+    };
+    let slot = route["slot"].as_u64().unwrap_or_default();
+    let source = route["source"].as_str().unwrap_or("<unknown>");
+    let via = route["via"].as_str().unwrap_or("");
+    let dest = route["dest"].as_str().unwrap_or("<unknown>");
+    let depth = route["depth"].as_f64().unwrap_or_default();
+    if via.is_empty() {
+        format!("slot {slot}: {source}→{dest} depth {depth:+.6}")
+    } else {
+        format!("slot {slot}: {source} via {via}→{dest} depth {depth:+.6}")
+    }
+}
+
+/// Compare a known factory patch expansion against a live edited `Draft`.
+/// This is the single FW63/64 Rust callable adapter for Studio. It uses the
+/// canonical factory expansion, canonical descriptor table and canonical
+/// `ScalarControl` readouts directly; no descriptor table or DSP behavior is
+/// duplicated here. Ordering is stable: scalar descriptor order, route slots,
+/// canonical rate-pattern key order, then preset identity. The row cap is hard
+/// bounded and omissions are counted after ordering.
+pub fn compare_factory_patch_to_draft(
+    factory_name: &str,
+    draft: &rizz_vm::forge::Draft,
+    max_rows: usize,
+) -> Result<FactoryDraftComparison, FactoryDraftComparisonError> {
+    if factory_name.trim().is_empty() {
+        return Err(FactoryDraftComparisonError::UnknownFactory(
+            "Factory comparison requires a nonempty factory preset name".into(),
+        ));
+    }
+    if max_rows == 0 || max_rows > FACTORY_DRAFT_COMPARISON_MAX_ROWS {
+        return Err(FactoryDraftComparisonError::InvalidRowCap(format!(
+            "Factory comparison max rows must be 1..={FACTORY_DRAFT_COMPARISON_MAX_ROWS}"
+        )));
+    }
+    let factory = rizz_dsp::forge::presets::find(factory_name).ok_or_else(|| {
+        FactoryDraftComparisonError::UnknownFactory(format!(
+            "Unknown Forge factory preset: {factory_name}"
+        ))
+    })?;
+    let factory_preset = rizz_vm::forge::Preset::from_factory(factory)
+        .map_err(FactoryDraftComparisonError::Comparison)?;
+    if draft.original() != &factory_preset.patch {
+        return Err(FactoryDraftComparisonError::FactoryReferenceMismatch(
+            format!(
+                "Draft loaded reference is not the exact factory expansion for {factory_name}; live draft is unchanged"
+            ),
+        ));
+    }
+
+    let original = rizz_vm::forge::Draft::new(draft.target(), draft.original().clone())
+        .map_err(FactoryDraftComparisonError::Comparison)?;
+    let mut rows = Vec::new();
+    macro_rules! push {
+        ($kind:expr, $key:expr, $original_value:expr, $draft_value:expr) => {{
+            let kind: FactoryDraftChangeKind = $kind;
+            let key: String = $key;
+            let original_value: String = $original_value;
+            let draft_value: String = $draft_value;
+            let compact = format!("{} · {} → {}", key, original_value, draft_value);
+            let accessible = format!(
+                "{} change {}. Original value: {}. Current draft value: {}.",
+                kind.label(),
+                key,
+                original_value,
+                draft_value
+            );
+            rows.push(FactoryDraftChange {
+                kind,
+                key,
+                original_value,
+                draft_value,
+                stable_order: rows.len(),
+                compact_text: compact,
+                accessible_text: accessible,
+            });
+        }};
+    }
+
+    for descriptor in rizz_dsp::forge::params::DESCRIPTORS {
+        let (Some(loaded), Some(current)) = (
+            rizz_vm::forge::control::ScalarControl::bind(&original, descriptor.key),
+            rizz_vm::forge::control::ScalarControl::bind(draft, descriptor.key),
+        ) else {
+            continue;
+        };
+        if loaded.value() != current.value() {
+            push!(
+                FactoryDraftChangeKind::Scalar,
+                descriptor.key.to_owned(),
+                loaded.readout(),
+                current.readout()
+            );
+        }
+    }
+    let scalar_change_count = rows.len();
+
+    let routes = |patch: &serde_json::Value| {
+        patch["route"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["slot"].as_u64().map(|slot| (slot, row.clone())))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let original_routes = routes(draft.original());
+    let draft_routes = routes(draft.patch());
+    let route_slots = original_routes
+        .keys()
+        .chain(draft_routes.keys())
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut route_change_count = 0usize;
+    for slot in route_slots {
+        let before = original_routes.get(&slot);
+        let after = draft_routes.get(&slot);
+        if before != after {
+            route_change_count += 1;
+            push!(
+                FactoryDraftChangeKind::Route,
+                format!("matrix.{slot}"),
+                route_summary(before),
+                route_summary(after)
+            );
+        }
+    }
+
+    let mut rate_pattern_change_count = 0usize;
+    for key in rizz_dsp::forge::params::RATE_PATTERNS {
+        let before = draft.original()["set"].get(key);
+        let after = draft.patch()["set"].get(key);
+        if before != after {
+            rate_pattern_change_count += 1;
+            push!(
+                FactoryDraftChangeKind::RatePattern,
+                (*key).to_owned(),
+                structural_value(before),
+                structural_value(after)
+            );
+        }
+    }
+
+    let preset_identity_changed = draft.original().get("preset") != draft.patch().get("preset");
+    if preset_identity_changed {
+        push!(
+            FactoryDraftChangeKind::PresetIdentity,
+            "preset".to_owned(),
+            structural_value(draft.original().get("preset")),
+            structural_value(draft.patch().get("preset"))
+        );
+    }
+
+    let mut canonical_compare = rizz_vm::forge::compare::DraftCompare::new();
+    let canonical_view = canonical_compare
+        .view(draft)
+        .map_err(FactoryDraftComparisonError::Comparison)?;
+    let total = rows.len();
+    let omitted = total.saturating_sub(max_rows);
+    rows.truncate(max_rows);
+    let compact_status = if omitted == 0 {
+        format!("{total} true factory/draft changes")
+    } else {
+        format!(
+            "{} of {total} true factory/draft changes · {omitted} omitted",
+            rows.len()
+        )
+    };
+    let accessible_status = format!(
+        "Factory comparison against {factory_name}: {} scalar, {} route, {} rate pattern differences; preset identity {}. {}",
+        scalar_change_count,
+        route_change_count,
+        rate_pattern_change_count,
+        if preset_identity_changed {
+            "changed"
+        } else {
+            "unchanged"
+        },
+        if omitted == 0 {
+            "All ordered changes are emitted.".to_owned()
+        } else {
+            format!(
+                "{} ordered changes are emitted and {omitted} are omitted by the row bound.",
+                rows.len()
+            )
+        }
+    );
+    Ok(FactoryDraftComparison {
+        factory_name: factory_name.to_owned(),
+        rows,
+        total_change_count: total,
+        emitted_row_count: total.saturating_sub(omitted),
+        omitted_row_count: omitted,
+        scalar_change_count,
+        route_change_count,
+        rate_pattern_change_count,
+        preset_identity_changed,
+        draft_modified: canonical_view.modified,
+        bounded_output: true,
+        compact_status,
+        accessible_status,
+    })
+}

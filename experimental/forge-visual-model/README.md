@@ -1430,3 +1430,27 @@ Astra: after cancellation the detailed status can say
 or canonical compare text. Direct Rune join remains
 `experimental/rune/src/studio/forge/editor.rs` `compare_surface`. No host undo,
 audio/audition claim, fixture bundle or Rune mutation.
+
+## FW63–64 factory/live-draft comparison adapter
+
+`compare_factory_patch_to_draft(factory_name, draft, max_rows)` is the callable
+Studio adapter for FW63/64. It expands the named factory preset canonically,
+requires that expansion to be the draft's exact loaded reference, and returns a
+bounded ordered set of true differences. Scalar rows use canonical
+`DESCRIPTORS` and `ScalarControl` readouts (including original values); route
+rows use exact slot/source/via/destination/depth summaries; rate-pattern and
+preset identity changes are represented after scalar and route rows. Ordering
+is stable descriptor order → matrix slot order → canonical rate-pattern order →
+preset identity, with a hard maximum of 64 rows and counted caller-cap
+omissions. A missing factory, wrong loaded reference or invalid cap returns a
+typed error and never mutates the live draft.
+
+The crate's existing local `rizz-dsp`/`rizz-vm` path dependencies moved from
+dev-only to normal dependencies so the adapter is actually callable by Rust
+consumers; there is no workspace-root dependency edit and no duplicated
+descriptor table. Stdout example `fw63_64_factory_draft_comparison` uses real
+Gold Finch selection, three scalar edits and one canonical route mutation.
+Direct Studio join remains read-only pin `debfe99ba9591aed14dbd84bd218b80e4f99baa6`:
+`experimental/rune/src/studio/forge/editor.rs::compare_surface` line544, key
+pattern `forge-compare-row-{key}`. No apply/cancel/audition execution, DSP
+change, fixture bundle or Rune mutation.
