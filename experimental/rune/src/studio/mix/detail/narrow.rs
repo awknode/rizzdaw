@@ -112,15 +112,15 @@ pub(in crate::mix) fn pair(
     let title = el()
         .key(item.key())
         .role("button")
-        .label(format!("Select {name}"))
-        .size(g.width - inset - 4., NAME_H)
+        .label(group::select_label(s, track))
+        .size(g.width - inset - 38., NAME_H)
         .checked(index == s.track)
         .help(format!("{name} · D to return to faders"))
         .child(
             text(name)
                 .font(LABEL)
                 .color(if active { t.accent } else { t.text })
-                .w(g.width - inset - 8.)
+                .w(g.width - inset - 42.)
                 .truncate_fade()
                 .absolute(2., 4.),
         );
@@ -139,6 +139,7 @@ pub(in crate::mix) fn pair(
         .size(g.width, height)
         .min_w(g.width)
         .fill(if active { t.raised } else { t.panel })
+        .child(group::mark(s, track, index, t).absolute(g.width - 36., 4.))
         .child(
             roving_item(s, select, MixerControlRow::Select, item, roving, t).absolute(inset, 2.),
         );
