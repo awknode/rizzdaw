@@ -756,6 +756,59 @@ mod tests {
     }
 
     #[test]
+    fn project_reopen_mid_fit_keeps_last_confirmed_frame() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        let mixer = detach(&mut rt, Panel::Mixer);
+        let original = rune::WindowPlacement {
+            position: (-1840, 32),
+            work_area: Some(((-1920, 0), (1920, 1080))),
+            content_size: (1500, 940),
+            scale: 1.25,
+            ..Default::default()
+        };
+        let mut next = rune::WindowPlacement {
+            position: (0, 0),
+            work_area: Some(((0, 0), (1440, 900))),
+            scale: 1.5,
+            ..original
+        };
+        rt.with_window(&mixer, |w| {
+            w.frame(0.);
+            w.update(|s, tx| {
+                crate::float::record_placement(s, original, tx);
+                crate::float::record_placement(s, next, tx);
+                // Move landed but the native resize hasn't. Project open
+                // retires this generation before its final placement event.
+                next.position = (12, 18);
+                crate::float::record_placement(s, next, tx);
+            });
+        })
+        .unwrap();
+        reopen(&mut rt);
+        let new = rt.state.float_handles[Panel::Mixer.key()].key().to_owned();
+        assert_ne!(new, mixer);
+        assert_eq!(
+            rt.state.layout.placement_mixer.unwrap().position,
+            original.position
+        );
+        rt.with_window(&new, |w| {
+            w.frame(0.);
+            w.update(|s, tx| {
+                crate::float::record_placement(s, next, tx);
+                assert_eq!(s.layout.placement_mixer.unwrap().scale, 1.25);
+                next.content_size = (1416, 828);
+                crate::float::record_placement(s, next, tx);
+            });
+        })
+        .unwrap();
+        let saved = rt.state.layout.placement_mixer.unwrap();
+        assert_eq!(saved.position, (12, 18));
+        assert_eq!(saved.content_size, (1416, 828));
+        assert_eq!(saved.scale, 1.5);
+        Ok(())
+    }
+
+    #[test]
     fn hidden_and_minimized_reports_keep_the_last_usable_placement() -> anyhow::Result<()> {
         let mut rt = studio()?;
         let mixer = detach(&mut rt, Panel::Mixer);

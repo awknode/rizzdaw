@@ -2,6 +2,7 @@
 //! Only the source grip starts a move. Keep both native hosts intact until
 //! the release has been checked against their current generations.
 use super::{El, Palette, Panel, Split, Studio, Tx};
+use crate::float::placement::{Action, Fit, title_on};
 use crate::float::transfer::{Client, Outcome, Transfer, Window};
 use rune::{Phase, WindowPlacement};
 
@@ -12,7 +13,7 @@ struct Endpoint {
     window: Window,
     view: Option<((f32, f32), f32)>,
     visible: bool,
-    fitted: Option<(crate::float::transfer::Desktop, f64)>,
+    fit: Fit,
 }
 
 #[derive(Default)]
@@ -38,7 +39,7 @@ impl State {
                     window,
                     view: None,
                     visible: true,
-                    fitted: None,
+                    fit: Fit::default(),
                 });
     }
 
@@ -63,6 +64,7 @@ impl State {
         };
         host.visible = visible;
         if !visible {
+            host.fit.interrupt();
             let _ = self.transfer.update(host.window, None);
             if matches!(panel, Panel::Mixer | Panel::Devices) {
                 self.cancel();
@@ -71,9 +73,12 @@ impl State {
     }
 
     pub(in crate::float) fn placement(&mut self, panel: Panel, placement: WindowPlacement) -> bool {
-        let Some(host) = self.host(panel).filter(|h| h.visible) else {
+        let Some(host) = self.hosts[panel as usize].as_mut().filter(|h| h.visible) else {
             return false;
         };
+        if placement.minimized {
+            host.fit.interrupt();
+        }
         let client = host
             .view
             .and_then(|(size, scale)| Client::from_rune(size, scale, Some(placement)));
@@ -92,25 +97,42 @@ impl State {
         &mut self,
         panel: Panel,
         placement: WindowPlacement,
-    ) -> Option<(f32, f32)> {
-        let host = self.hosts[panel as usize].as_mut()?;
-        if !host.visible || placement.minimized || placement.maximized || placement.full_screen {
-            return None;
+    ) -> Action {
+        let Some(host) = self.hosts[panel as usize].as_mut() else {
+            return Action::Wait;
+        };
+        if !host.visible || placement.minimized {
+            return Action::Wait;
         }
-        let display = (placement.work_area?, placement.scale);
-        if host.fitted == Some(display) {
-            return None;
+        if placement.maximized || placement.full_screen {
+            host.fit.interrupt();
+            return Action::Store;
         }
-        let work = placement.logical_work_area()?;
+        let (Some(area), Some(work)) = (placement.work_area, placement.logical_work_area()) else {
+            return host.fit.without_display();
+        };
         let (_, (w, h)) = work;
         if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
-            return None;
+            return Action::Wait;
         }
-        host.fitted = Some(display);
+        let display = (area, placement.scale);
+        let frame = (
+            (placement.position, placement.content_size),
+            placement.scale,
+        );
+        // Query other monitors only for a title bar outside this work area.
+        let reachable = title_on(frame, display, false)
+            || rune::displays()
+                .iter()
+                .any(|d| title_on(frame, (d.work_area(), d.scale), cfg!(target_os = "macos")));
         let size = placement.logical_content_size();
-        crate::fit::decide(size, work)
-            .resize
-            .or_else(|| crate::float::unreachable_frame(placement).then_some(size))
+        // Fractional DPI may round the requested logical size back to the
+        // current physical size. Such a request would never produce an ack.
+        let resize = crate::fit::decide(size, work).resize.filter(|&(w, h)| {
+            let pixels = |n: f32| (f64::from(n) * placement.scale).round() as u32;
+            (pixels(w), pixels(h)) != placement.content_size
+        });
+        host.fit.normal(display, size, resize, reachable)
     }
 }
 
@@ -277,14 +299,16 @@ mod tests {
             maximized: true,
             ..Default::default()
         };
-        assert_eq!(state.fit_once(panel, p), None);
+        assert_eq!(state.fit_once(panel, p), Action::Store);
         p.maximized = false;
-        assert_eq!(state.fit_once(panel, p), Some((1200., 752.)));
+        assert_eq!(state.fit_once(panel, p), Action::Correct((1200., 752.)));
+        p.content_size = (1500, 940);
+        assert_eq!(state.fit_once(panel, p), Action::Store);
         p.content_size = (1600, 1000);
-        assert_eq!(state.fit_once(panel, p), None, "manual resize");
+        assert_eq!(state.fit_once(panel, p), Action::Store, "manual resize");
         p.scale = 2.;
-        assert_eq!(state.fit_once(panel, p), Some((784., 452.)));
-        assert_eq!(state.fit_once(panel, p), None);
+        assert_eq!(state.fit_once(panel, p), Action::Correct((784., 452.)));
+        assert_eq!(state.fit_once(panel, p), Action::Wait);
     }
 
     #[test]
@@ -297,17 +321,38 @@ mod tests {
             scale: 1.5,
             ..Default::default()
         };
-        assert_eq!(state.fit_once(panel, placement), None);
+        assert_eq!(state.fit_once(panel, placement), Action::Store);
         placement.work_area = Some(((-1440, 0), (1440, 900)));
+        placement.position = (-1440, 0);
         state.visible(panel, false);
-        assert_eq!(state.fit_once(panel, placement), None);
+        assert_eq!(state.fit_once(panel, placement), Action::Wait);
         state.visible(panel, true);
-        assert_eq!(state.fit_once(panel, placement), Some((944., 552.)));
+        assert_eq!(
+            state.fit_once(panel, placement),
+            Action::Correct((944., 552.))
+        );
         state.visible(panel, false);
         state.visible(panel, true);
-        assert_eq!(state.fit_once(panel, placement), None);
+        assert_eq!(
+            state.fit_once(panel, placement),
+            Action::Correct((944., 552.)),
+            "interrupted before resize"
+        );
+        placement.content_size = (1416, 828);
+        assert_eq!(state.fit_once(panel, placement), Action::Store);
+        state.visible(panel, false);
+        state.visible(panel, true);
+        placement.content_size = (2400, 1600);
+        assert_eq!(
+            state.fit_once(panel, placement),
+            Action::Store,
+            "settled before hiding"
+        );
         state.open(panel, "float-mixer:2");
-        assert_eq!(state.fit_once(panel, placement), Some((944., 552.)));
+        assert_eq!(
+            state.fit_once(panel, placement),
+            Action::Correct((944., 552.))
+        );
     }
 
     #[test]
