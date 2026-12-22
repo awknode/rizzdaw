@@ -43,6 +43,8 @@ use workspace_ui::progress_list::{JobState, ProgressJob, ProgressListHost, Progr
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
+    pub send_strips: Vec<workspace_ui::send_strip::SendStripModel>,
+    pub send_strip_ui: workspace_ui::send_strip::SendStripUi,
     pub exact_entries: Vec<workspace_ui::exact_entry::ExactEntryModel>,
     pub exact_entry_uis: std::collections::HashMap<String, workspace_ui::exact_entry::ExactEntryUi>,
     pub compares: Vec<workspace_ui::compare::CompareModel>,
@@ -364,6 +366,15 @@ impl Default for Preview {
                 parse_error: None, revision: 1,
             }],
             exact_entry_uis: std::collections::HashMap::new(),
+            send_strips: vec![workspace_ui::send_strip::SendStripModel {
+                key: "snd".into(),
+                sends: vec![
+                    workspace_ui::send_strip::SendSlotModel { send_id: "s1".into(), destination_label: "Reverb bus".into(), pre_fader: false, gain_db: -12.0 },
+                    workspace_ui::send_strip::SendSlotModel { send_id: "s2".into(), destination_label: "Delay bus".into(), pre_fader: true, gain_db: -6.0 },
+                ],
+                revision: 1,
+            }],
+            send_strip_ui: workspace_ui::send_strip::SendStripUi::default(),
             arp_lane_ui: ArpLaneUi::default(),
             arp_lanes: vec![ArpLaneModel {
                 key: "arp".to_owned(),
@@ -707,6 +718,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root = root.child(workspace_ui::compare::view::<Preview>(s, _cx, t, &s.compares[0]));
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[0]));
+    root = root.child(workspace_ui::send_strip::view::<Preview>(s, _cx, t, &s.send_strips[0]));
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
 
@@ -1337,3 +1349,15 @@ impl workspace_ui::exact_entry::ExactEntryHost for Preview {
 }
 
 
+
+
+impl workspace_ui::send_strip::SendStripHost for Preview {
+    fn send_strip_ui(&self) -> &workspace_ui::send_strip::SendStripUi { &self.send_strip_ui }
+    fn send_strip_ui_mut(&mut self) -> &mut workspace_ui::send_strip::SendStripUi { &mut self.send_strip_ui }
+    fn send_strip_model(&self, key: &str) -> Option<&workspace_ui::send_strip::SendStripModel> {
+        self.send_strips.iter().find(|m| m.key == key)
+    }
+    fn emit_send_strip(&mut self, intent: workspace_ui::send_strip::SendStripIntent) {
+        self.log.push(format!("{intent:?}"));
+    }
+}

@@ -39,6 +39,7 @@ pub mod exact_entry;
 pub mod param_list;
 pub mod route_chooser;
 pub mod row_focus;
+pub mod send_strip;
 pub mod state;
 pub mod strip;
 pub mod value;

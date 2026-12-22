@@ -7661,3 +7661,61 @@ fn uiw98_second_session_invalidates_delayed_first_submit() {
     dispatch_exact_entry(&mut h, ExactEntryAction::Submit { entry: "ee".into(), generation: 2 });
     assert!(h.log.iter().any(|l| l.contains("SubmitText")), "second session submits");
 }
+
+#[test]
+fn uiw99_send_strip_mounted_labeled_tap_db_removal() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Visibly labeled tap and physical dB gain mounted.
+    assert!(rt.find("wui-send-snd-tap-s1").is_some(), "tap control mounted");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("post-fader")), "post tap labeled: {:?}", texts.iter().filter(|t| t.contains("fader")).collect::<Vec<_>>());
+    assert!(texts.iter().any(|t| t.contains("-12.0 dB")), "physical dB gain visible: {:?}", texts.iter().filter(|t| t.contains("dB")).collect::<Vec<_>>());
+    assert!(rt.find("wui-send-snd-remove-s1").is_some(), "explicit removal mounted");
+    // Tap toggle through real mounted press.
+    let before = rt.state.log.len();
+    let (tx2, ty2) = rt.find("wui-send-snd-tap-s1").unwrap();
+    rt.pointer_move(tx2, ty2); rt.pointer_down(tx2, ty2); rt.frame(0.016); rt.pointer_up(tx2, ty2);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("SendTapToggled") && l.contains("s1") && l.contains("pre_fader: true")), "mounted tap toggle: {:?}", &rt.state.log[before..]);
+    // Explicit removal through real mounted press.
+    let before2 = rt.state.log.len();
+    let (rx, ry) = rt.find("wui-send-snd-remove-s1").unwrap();
+    rt.pointer_move(rx, ry); rt.pointer_down(rx, ry); rt.frame(0.016); rt.pointer_up(rx, ry);
+    rt.frame(0.016);
+    assert!(rt.state.log[before2..].iter().any(|l| l.contains("SendRemoved") && l.contains("s1")), "mounted removal: {:?}", &rt.state.log[before2..]);
+}
+
+#[test]
+fn uiw100_generation_bound_across_send_reorder() {
+    use crate::workspace_ui::send_strip::{reduce as ss_reduce, SendStripAction};
+    // Reducer-level: gesture captured pre-reorder refuses after reorder.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Keyboard gain step on s2 — real mounted key path.
+    rt.update(|_s, tx| tx.focus("wui-send-snd-gain-s2", true));
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    key(&mut rt, Key::Up);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("SendGainChanged") && l.contains("s2") && l.contains("-5.5")), "keyboard gain exact 0.5 step: {:?}", &rt.state.log[before..]);
+    // Reorder: swap sends, bump revision — a gesture with old revision refuses.
+    rt.update(|s, _tx| {
+        let m = &mut s.send_strips[0];
+        m.sends.swap(0, 1);
+        m.revision = 2;
+    });
+    rt.frame(0.016);
+    // Direct reducer probe with the pre-reorder generation.
+    let r = {
+        let s = &mut rt.state;
+        ss_reduce(s, SendStripAction::Remove { strip: "snd".into(), send_id: "s2".into(), revision: 1 })
+    };
+    assert!(r.is_empty(), "pre-reorder generation refuses after reorder");
+    // Send identity stability: new-generation gesture still targets s2 by id, not slot.
+    let r2 = {
+        let s = &mut rt.state;
+        ss_reduce(s, SendStripAction::Remove { strip: "snd".into(), send_id: "s2".into(), revision: 2 })
+    };
+    assert_eq!(r2.len(), 1, "stable id targets correctly post-reorder");
+}
