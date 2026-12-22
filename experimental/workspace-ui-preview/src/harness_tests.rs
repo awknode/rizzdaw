@@ -5704,3 +5704,75 @@ fn uiw48_dynamic_registration_recomputes_hidden_exactly() {
     let count_grown = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-of-t"))).count();
     assert!(count_grown >= count_after, "dynamic registration grows hidden set: {count_after} -> {count_grown}");
 }
+
+// ---------------------------------------------------------------------
+// UIW49: long Unicode names retained through failed save and retry,
+// validation focus.
+
+#[test]
+fn uiw49_unicode_name_retained_through_failed_save_and_retry() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Type a long Unicode name (combining marks, CJK, emoji-adjacent).
+    let name = "Sävez-möi ça —  avec accénts combiné̈";
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    type_text(&mut rt, name);
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_edit.text, name, "full unicode name in entry");
+    // Save intent carries the exact unicode name.
+    use crate::workspace_ui::preset_switcher::{PresetAction, reduce as ps_reduce};
+    let rev = rt.state.preset_switchers[0].revision;
+    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
+    assert_eq!(intents.len(), 1, "save emits");
+    match &intents[0] {
+        crate::workspace_ui::preset_switcher::PresetIntent::SaveAs { name: n, .. } => assert_eq!(n, name.trim(), "exact unicode in intent"),
+        other => panic!("wrong intent: {other:?}"),
+    }
+    // Host FAILS the save: error reported, revision bumps — the typed
+    // name must survive for retry.
+    rt.update(|s, _tx| {
+        s.preset_switchers[0].last_error = Some("disk full".into());
+        s.preset_switchers[0].revision += 1;
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_edit.text, name, "name retained through failed save — retry possible without retyping");
+    // Retry at the new revision emits again with the same exact name.
+    let live = rt.state.preset_switchers[0].revision;
+    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: live });
+    assert_eq!(intents.len(), 1, "retry emits");
+    match &intents[0] {
+        crate::workspace_ui::preset_switcher::PresetIntent::SaveAs { name: n, .. } => assert_eq!(n, name.trim(), "retry exact unicode"),
+        other => panic!("wrong intent: {other:?}"),
+    }
+}
+
+#[test]
+fn uiw49_validation_error_exact_and_focused() {
+    use crate::workspace_ui::preset_switcher::{PresetAction, reduce as ps_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.preset_switchers[0].revision;
+    // Empty name: exact validation refusal.
+    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
+    assert!(intents.is_empty(), "empty refuses");
+    assert_eq!(rt.state.preset_switcher_ui.save_validation.as_deref(), Some("name is empty"), "exact validation truth");
+    rt.update(|_s, _tx| {}); // direct reducer mutation doesn't invalidate rendering
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "save-as refused: name is empty"), "validation visible exact: {:?}", labels.iter().filter(|l| l.contains("refused") || l.contains("save")).collect::<Vec<_>>());
+    // Editing clears it.
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "x");
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_validation, None, "edit clears validation");
+    // Overlong: exact char count in the error, Unicode-safe (chars not bytes).
+    let long = "ë".repeat(100);
+    rt.update(|s, _tx| { s.preset_switcher_ui.save_edit.replace_text(&long); });
+    let rev = rt.state.preset_switchers[0].revision;
+    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
+    assert!(intents.is_empty(), "overlong refuses");
+    let v = rt.state.preset_switcher_ui.save_validation.clone().unwrap_or_default();
+    assert!(v.contains("100") && v.contains("64"), "exact counts in validation: {v}");
+}
