@@ -237,17 +237,26 @@ impl DocumentController {
     }
     /// Blocking load. `null_audio` uses the real engine on a timed null driver.
     pub fn open(path: impl AsRef<Path>, null_audio: bool) -> Result<Self> {
-        Self::load(path.as_ref(), null_audio, false)
+        Self::load(path.as_ref(), null_audio, false, None)
     }
 
     /// Preserve external inserts as offline slots. Only an explicit user action
     /// in this session may bind a scanned module to one of these slots.
     pub fn open_preserving(path: &Path, null_audio: bool) -> Result<Self> {
-        Self::load(path, null_audio, true)
+        Self::load(path, null_audio, true, None)
     }
-    fn load(path: &Path, null_audio: bool, allow_offline: bool) -> Result<Self> {
+    pub fn open_reviewed(path: &Path, null_audio: bool, generation: blake3::Hash) -> Result<Self> {
+        Self::load(path, null_audio, true, Some(generation))
+    }
+    fn load(
+        path: &Path,
+        null_audio: bool,
+        allow_offline: bool,
+        reviewed: Option<blake3::Hash>,
+    ) -> Result<Self> {
         let source = std::path::absolute(path)?;
-        let (loaded, opened_digest) = project::read_session(&source, allow_offline)?;
+        let (loaded, opened_digest, _) =
+            project::read_generation(&source, allow_offline, reviewed)?;
         recovery::verify_checkpoint(&source, loaded.document.meta().id, opened_digest.as_deref())?;
         let mut warnings = loaded.warnings.iter().map(|w| format!("{w:?}")).collect();
         let audio = Audio::start(&loaded.document, &source, null_audio, &mut warnings)?;

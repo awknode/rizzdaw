@@ -275,10 +275,14 @@ fn card_key(prefix: &str, i: usize) -> String {
 // A dirty confirmation mounts over Welcome; cancelling must return to the
 // same offers. Media Recovery, on the other hand, replaces Welcome.
 fn open_project(s: &mut Studio, tx: &mut Tx, path: PathBuf) {
+    request_open(s, tx, Transition::Open(path));
+}
+
+fn request_open(s: &mut Studio, tx: &mut Tx, action: Transition) {
     if s.prompt.is_some() || s.welcome.is_none() || s.project_path.active() {
         return;
     }
-    s.request(Transition::Open(path), tx);
+    s.request(action, tx);
     if s.page == crate::Page::Relink && s.prompt.is_none() {
         s.welcome = None;
         tx.instant();

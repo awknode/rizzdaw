@@ -1,6 +1,6 @@
 //! Explicit audio preflight of one Welcome offer. No controller, audio device
 //! or plug-in is opened by inspection. Opening still uses the session guards.
-use super::{Palette, RecentOffer, Studio, open_project, recovery_activation_key};
+use super::{Palette, RecentOffer, Studio, Transition, recovery_activation_key, request_open};
 #[path = "review/guard.rs"]
 mod guard;
 use crate::workspace_ui::recovery_review::{self as ui, RecoveryReviewHost};
@@ -388,9 +388,12 @@ fn finish(s: &mut Studio, tx: &mut Tx, ticket: &Ticket) {
     } else {
         &ticket.offer.checkpoint
     };
-    // Cancelling the subsequent dirty prompt returns to the offer list.
+    let Some(pin) = &ticket.pin else { return };
+    let generation = pin.hashes[usize::from(!original)];
+    // Keep the reviewed generation across a dirty prompt. Cancel returns to
+    // the offer list; accepting must not substitute a later save at this path.
     *state = State::default();
-    open_project(s, tx, path.clone());
+    request_open(s, tx, Transition::Reviewed(path.clone(), generation));
 }
 
 const PAGE: usize = 2;

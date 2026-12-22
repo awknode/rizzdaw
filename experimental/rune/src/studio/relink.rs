@@ -15,7 +15,15 @@ pub struct State {
 }
 
 pub fn offer(s: &mut Studio, path: &Path) -> bool {
-    let Ok(Some(draft)) = Repair::inspect(path) else {
+    offer_generation(s, path, None)
+}
+
+pub(super) fn offer_generation(
+    s: &mut Studio,
+    path: &Path,
+    reviewed: Option<blake3::Hash>,
+) -> bool {
+    let Ok(Some(draft)) = Repair::inspect_generation(path, reviewed) else {
         return false;
     };
     s.relink = State {

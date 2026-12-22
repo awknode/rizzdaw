@@ -26,6 +26,10 @@ pub struct Repair {
 
 impl Repair {
     pub fn inspect(path: &Path) -> Result<Option<Self>> {
+        Self::inspect_generation(path, None)
+    }
+
+    pub fn inspect_generation(path: &Path, reviewed: Option<blake3::Hash>) -> Result<Option<Self>> {
         let source = std::path::absolute(path)?;
         let name = source
             .file_name()
@@ -36,8 +40,8 @@ impl Repair {
             source.is_file() && (name.ends_with(".rizz") || name.ends_with(".rizz.json")),
             "Expected a project file"
         );
-        let digest = hash_file(&source)?;
-        let loaded = project::read_preserving(&source)?;
+        let (loaded, _, generation) = project::read_generation(&source, true, reviewed)?;
+        let digest = generation.to_string();
         let mut issues = Vec::new();
         for media in loaded.document.media().values() {
             let reason = match resolve_verified_media(media, Some(&source)) {
@@ -137,6 +141,22 @@ mod tests {
         project["extensions"]["test"] = json!("keep");
         fs::write(&source, serde_json::to_vec(&file)?)?;
         let original = fs::read(&source)?;
+        // The saved version changes while a dirty-session prompt is open.
+        // Even a valid replacement with the same missing media must not open
+        // a repair draft against the generation the musician never reviewed.
+        let reviewed = blake3::hash(&original);
+        assert!(Repair::inspect_generation(&source, Some(reviewed))?.is_some());
+        let mut replaced = original.clone();
+        replaced.push(b' ');
+        fs::write(&source, &replaced)?;
+        assert!(Repair::inspect(&source)?.is_some());
+        assert!(Repair::inspect_generation(&source, Some(reviewed)).is_err());
+        let error = Controller::open_reviewed(&source, true, reviewed)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("changed since review"));
+        assert_eq!(fs::read(&source)?, replaced);
+        fs::write(&source, &original)?;
         let wav = include_bytes!("../../../../examples/afterglow/break.wav");
         let moved = dir.0.join("renamed.wav");
         let mut repair = Repair::inspect(&source)?.unwrap();
@@ -164,6 +184,12 @@ mod tests {
         );
         drop(ctl);
         let saved = fs::read(&copy)?;
+        let confirmed = Controller::open_reviewed(&copy, true, blake3::hash(&saved))?;
+        assert_eq!(
+            confirmed.project().meta().id,
+            repair.loaded.document.meta().id
+        );
+        drop(confirmed);
         let second = dir.0.join("again.wav");
         fs::rename(&moved, &second)?;
         fs::write(&moved, b"different")?;
