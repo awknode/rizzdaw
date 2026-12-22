@@ -245,6 +245,103 @@ fn poll_and_forced_save_capture_changed_state_before_keyed_restart() -> Result<(
 }
 
 #[test]
+fn offline_clap_key_repair_and_removal_preserve_neighbor_and_history() -> Result<()> {
+    use rizz_engine::mix::v2::ClapKeyBinding;
+    let root = Staging::new(&std::env::temp_dir())?;
+    let (base, a, b) = session(&root)?;
+    let clap = Insert {
+        owner: a.owner,
+        device: DeviceId::new(),
+        instance: Id::new(),
+        source: b.source,
+    };
+    let binding = ClapKeyBinding {
+        device: clap.device,
+        instance: clap.instance,
+        plugin_id: "org.rizzdaw.missing-detector".into(),
+    };
+    let mut tracks = base.project().tracks().to_vec();
+    let owner = tracks.iter_mut().find(|t| t.id() == a.owner).unwrap();
+    let mut chain = owner.devices().to_vec();
+    chain.push(
+        DeviceSlot::new(
+            clap.device,
+            DeviceKind::Clap {
+                plugin_id: binding.plugin_id.clone(),
+                plugin_name: "Unavailable CLAP detector".into(),
+                instance: clap.instance,
+                state: Some(Blob::new(vec![1, 4, 7])),
+            },
+        )
+        .into(),
+    );
+    let neighbor = Patch::read(owner).unwrap();
+    let mut patch = neighbor.clone();
+    patch.clap_keys.push(binding);
+    patch.device_keys.push(DeviceKey {
+        device: clap.device,
+        source: clap.source,
+        tap: Tap::PostFader,
+    });
+    *owner = patch
+        .apply(&owner.as_ref().clone().with_devices(chain))
+        .map_err(anyhow::Error::msg)?
+        .into();
+    let doc = base.project().as_ref().clone().with_tracks(tracks);
+    let saved = project::publish(
+        base.source(),
+        &root.path().join("Keyed.rizz"),
+        &doc,
+        base.extensions(),
+    )?;
+    let mut ctl = Controller::open_preserving(&saved, true)?;
+    let before = ctl.project().clone();
+    let rev = ctl.document_revision();
+    let stale = Insert {
+        instance: a.instance,
+        ..clap
+    };
+    assert!(stale.disconnect(&mut ctl, rev).is_err());
+    assert!(
+        ctl.set_effect_key(
+            rev,
+            clap.owner,
+            clap.device,
+            clap.instance,
+            Some(a.source),
+            Tap::PreFader
+        )
+        .is_err()
+    );
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    clap.disconnect(&mut ctl, rev)?;
+    let repaired = ctl.project().clone();
+    let track = repaired.track(a.owner).unwrap();
+    assert_eq!(Patch::read(track).unwrap(), neighbor);
+    assert_eq!(track.devices(), before.track(a.owner).unwrap().devices());
+    assert!(ctl.undo()?);
+    assert_eq!(
+        Patch::read(ctl.project().track(a.owner).unwrap()).unwrap(),
+        patch
+    );
+    assert!(clap.disconnect(&mut ctl, rev).is_err());
+    assert!(ctl.redo()?);
+    let reopened = Controller::open_preserving(&ctl.save_copy()?, true)?;
+    assert_eq!(reopened.project().tracks(), repaired.tracks());
+    assert!(ctl.undo()?);
+    ctl.change_effect(DeviceTarget::Track(a.owner), clap.device, None)?;
+    let removed = ctl.project().track(a.owner).unwrap();
+    assert_eq!(Patch::read(removed).unwrap(), neighbor);
+    assert_eq!(
+        removed.devices(),
+        base.project().track(a.owner).unwrap().devices()
+    );
+    assert!(ctl.undo()?);
+    assert_eq!(ctl.project().tracks(), before.tracks());
+    Ok(())
+}
+
+#[test]
 fn missing_clap_effect_does_not_block_undo_or_neighboring_key_repair() -> Result<()> {
     let root = Staging::new(&std::env::temp_dir())?;
     let (base, a, b) = session(&root)?;
