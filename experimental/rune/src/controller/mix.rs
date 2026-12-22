@@ -4,7 +4,14 @@ use rizz_core::document::MAX_VOLUME_DB;
 use rizz_core::edit::{EditCommand, TrackMix};
 use rizz_core::{Db, DeviceKind, Document, Track, TrackId};
 use rizz_engine::VOLUME_FLOOR_DB;
+use rizz_engine::mix::{v2, validate_graph};
 use std::{collections::HashSet, sync::Arc};
+
+#[derive(Clone, Copy)]
+enum Output {
+    Keep,
+    Set(Option<TrackId>),
+}
 
 impl DocumentController {
     /// Offset every selected fader (dB) and pan (linear) from the same snapshot.
@@ -37,6 +44,46 @@ impl DocumentController {
         pan_delta: f32,
         absolute: &[TrackMix],
     ) -> Result<()> {
+        self.apply_group_mix(
+            snapshot,
+            revision,
+            tracks,
+            [gain_delta_db, pan_delta],
+            absolute,
+            Output::Keep,
+        )
+    }
+
+    /// Set all marked main outputs to a group bus, or Master (`None`). Any
+    /// simultaneous `[dB, linear pan]` offsets and strip settings share the swap.
+    pub fn route_group_mix(
+        &mut self,
+        snapshot: &Arc<Document>,
+        revision: u64,
+        tracks: &[TrackId],
+        output: Option<TrackId>,
+        offsets: [f32; 2],
+        absolute: &[TrackMix],
+    ) -> Result<()> {
+        self.apply_group_mix(
+            snapshot,
+            revision,
+            tracks,
+            offsets,
+            absolute,
+            Output::Set(output),
+        )
+    }
+
+    fn apply_group_mix(
+        &mut self,
+        snapshot: &Arc<Document>,
+        revision: u64,
+        tracks: &[TrackId],
+        [gain_delta_db, pan_delta]: [f32; 2],
+        absolute: &[TrackMix],
+        output: Output,
+    ) -> Result<()> {
         ensure!(
             Arc::ptr_eq(snapshot, self.project()) && revision == self.document_revision(),
             "Project changed · select the tracks again"
@@ -59,6 +106,17 @@ impl DocumentController {
             remaining.len() == tracks.len(),
             "Duplicate track in mix group"
         );
+        if let Output::Set(Some(id)) = output {
+            // The graph compiler tolerates dangling imported edges. A new
+            // assignment must resolve to an actual, writable group bus.
+            let bus = snapshot.track(id).context("Output bus no longer exists")?;
+            ensure!(!remaining.contains(&id), "A strip cannot feed itself");
+            ensure!(
+                v2::Patch::read(bus).map_err(anyhow::Error::msg)?.role == v2::Role::Group,
+                "Choose a group bus or Master"
+            );
+            ensure!(!self.track_locked(id)?, "Unlock {} first", bus.name());
+        }
 
         let (mut gain, mut balance, mut mute, mut solo) = (None, None, None, None);
         for &property in absolute {
@@ -82,6 +140,7 @@ impl DocumentController {
 
         let mut staged = snapshot.tracks().to_vec();
         let mut changed = false;
+        let mut routed = false;
         for track in &mut staged {
             if !remaining.remove(&track.id()) {
                 continue;
@@ -122,17 +181,37 @@ impl DocumentController {
                 );
                 changed = true;
             }
+            if let Output::Set(target) = output {
+                let mut patch = v2::Patch::read(track).map_err(anyhow::Error::msg)?;
+                if patch.output != target {
+                    patch.output = target;
+                    *track = Arc::new(patch.apply(track).map_err(anyhow::Error::msg)?);
+                    routed = true;
+                }
+            }
         }
         ensure!(remaining.is_empty(), "Track no longer exists");
-        if !changed {
+        if !changed && !routed {
             return self.audio.ensure_ready();
         }
 
         // Per-strip fast writes would expose a partial group to the callback.
         // Submit one immutable graph before advancing history or consuming redo.
         let next = Arc::new(snapshot.as_ref().clone().with_tracks(staged));
+        // As in commit_routing, check the complete graph (including sends,
+        // duck and device keys) before submitting anything to the engine.
+        if routed {
+            validate_graph(&next).map_err(anyhow::Error::msg)?;
+        }
         self.audio.rebuild(&next)?;
-        self.history.push("Adjust group mix", next);
+        self.history.push(
+            if routed {
+                "Route group mix"
+            } else {
+                "Adjust group mix"
+            },
+            next,
+        );
         Ok(())
     }
 

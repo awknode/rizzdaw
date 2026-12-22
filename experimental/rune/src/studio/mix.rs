@@ -5663,6 +5663,8 @@ mod tests {
     -> anyhow::Result<()> {
         let mut rt = studio_runtime()?;
         let ids @ [a, b] = [0, 1].map(|i| rt.state.song.doc().tracks()[i].id());
+        let bus = rt.state.song.ctl.add_return(ReturnKind::Group)?;
+        rt.state.song.ctl.set_mix_output(a, Some(bus))?;
         rt.state.song.ctl.set_volume(a, f32::NEG_INFINITY)?;
         rt.state.song.ctl.set_volume(b, -6.)?;
         rt.state.song.ctl.set_pan(a, -0.5)?;
@@ -5697,6 +5699,7 @@ mod tests {
             ("pan-mode", 0),
             ("mute", 2),
             ("solo", 1),
+            ("output", 1), // Keep → Master
             ("clear", 0),
             ("cancel", 0),
             ("apply", 1),
@@ -5714,7 +5717,54 @@ mod tests {
             let track = rt.state.song.doc().track(id).unwrap();
             assert_eq!((track.volume_db(), track.pan()), (Db::UNITY, pan));
             assert!(!track.mute() && track.solo());
+            assert_eq!(routing_strip(&rt.state, id).unwrap().output, None);
         }
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn group_output_rejects_a_cycle_then_routes_to_the_next_bus_in_one_edit() -> anyhow::Result<()>
+    {
+        let mut rt = studio_runtime()?;
+        let [a, b] = [0, 1].map(|i| rt.state.song.doc().tracks()[i].id());
+        let key_bus = rt.state.song.ctl.add_return(ReturnKind::Group)?;
+        rt.state.song.ctl.add_return(ReturnKind::Empty)?;
+        let safe = rt.state.song.ctl.add_return(ReturnKind::Group)?;
+        rt.state.song.ctl.set_mix_duck(b, Some(key_bus), 6.)?;
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.frame(0.);
+        for id in [a, b] {
+            rt.click(&format!("mix-mark-{id}"));
+            rt.frame(0.016);
+        }
+        key(&mut rt, Key::Text("g".into()));
+        rt.paste("+1");
+        for button in ["output", "output", "apply"] {
+            rt.click(&format!("mix-group-{button}"));
+            rt.frame(0.016);
+        }
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-group-output"));
+        assert!(rt.find("mix-group-error").is_some());
+        key(&mut rt, Key::Enter);
+        rt.click("mix-group-apply");
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        for id in [a, b] {
+            assert_eq!(routing_strip(&rt.state, id).unwrap().output, Some(safe));
+            assert_eq!(
+                rt.state.song.doc().track(id).unwrap().volume_db().get(),
+                before.track(id).unwrap().volume_db().get() + 1.
+            );
+        }
+        assert_eq!(
+            routing_strip(&rt.state, b).unwrap().duck.source,
+            Some(key_bus)
+        );
         assert!(rt.state.song.ctl.undo()?);
         assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
         Ok(())

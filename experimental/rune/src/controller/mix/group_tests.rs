@@ -63,6 +63,101 @@ fn settled(backend: &FakeBackend) -> [f32; 2] {
 }
 
 #[test]
+fn common_output_and_gain_swap_both_signals_together_then_master_bypasses_bus() -> Result<()> {
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let (mut ctl, ids @ [a, _], bus) = routed_pair(&dir)?;
+    ctl.set_mix_output(a, None)?;
+    ctl.set_volume(bus, -6.)?;
+    let backend = stepped(&mut ctl)?;
+    ctl.play()?;
+    let dry = settled(&backend);
+    assert!(dry[0] > 0.01 && dry[1] < -0.01);
+    let before = ctl.project().clone();
+    let revision = ctl.document_revision();
+    let depth = ctl.undo_stack().undo_len();
+    ctl.route_group_mix(&before, revision, &ids, Some(bus), [3., 0.], &[])?;
+    let routed = ctl.project().clone();
+    assert_eq!(ctl.document_revision(), revision + 1);
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+    assert!(Arc::ptr_eq(
+        before.track(bus).unwrap(),
+        routed.track(bus).unwrap()
+    ));
+    let wet = settled(&backend);
+    for (sample, original) in wet.into_iter().zip(dry) {
+        assert!((sample - original * 10f32.powf(-3. / 20.)).abs() < 1e-6);
+    }
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    assert_eq!(settled(&backend), dry);
+    assert!(ctl.redo()?);
+    assert_eq!(settled(&backend), wet);
+    ctl.route_group_mix(&routed, ctl.document_revision(), &ids, None, [0.; 2], &[])?;
+    for (sample, original) in settled(&backend).into_iter().zip(dry) {
+        assert!((sample - original * 10f32.powf(3. / 20.)).abs() < 1e-6);
+    }
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&routed, ctl.project()));
+    Ok(())
+}
+
+#[test]
+fn group_output_rejects_feedback_bad_endpoints_and_stale_marks_before_publication() -> Result<()> {
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let (mut ctl, ids @ [a, b]) = session(&dir)?;
+    let bus = ctl.add_mix_bus(Role::Group)?;
+    let other = ctl.add_mix_bus(Role::Group)?;
+    let effect = ctl.add_mix_bus(Role::Echo)?;
+    ctl.set_mix_send(a, Some(other), -9.)?;
+    // Bus already keys B. B → bus would close a control dependency cycle,
+    // even though the first member A could route there in isolation.
+    ctl.set_mix_duck(b, Some(bus), 6.)?;
+    let before = ctl.project().clone();
+    let stale = ctl.document_revision();
+    ctl.set_track_locked(b, true)?;
+    let locked = ctl.project().clone();
+    assert!(
+        ctl.route_group_mix(&locked, ctl.document_revision(), &ids, None, [1., 0.], &[])
+            .is_err()
+    );
+    assert!(ctl.undo()?);
+    let revision = ctl.document_revision();
+    let plan = ctl.audio.plan.clone();
+    let cycle = ctl
+        .route_group_mix(&before, revision, &ids, Some(bus), [1., 0.], &[])
+        .unwrap_err();
+    assert!(cycle.to_string().contains("cycle"), "{cycle}");
+    let missing = TrackId::new();
+    for (members, target, rev) in [
+        (ids, None, stale),
+        (ids, Some(missing), revision),
+        ([a, missing], None, revision),
+        ([a, bus], Some(bus), revision),
+        (ids, Some(effect), revision),
+        (ids, Some(other), revision), // conflicts with an existing send
+    ] {
+        assert!(
+            ctl.route_group_mix(
+                &before,
+                rev,
+                &members,
+                target,
+                [0.; 2],
+                &[TrackMix::Mute(true)]
+            )
+            .is_err()
+        );
+    }
+    ctl.route_group_mix(&before, revision, &ids, None, [0.; 2], &[])?;
+    assert_eq!(ctl.document_revision(), revision);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    assert!(Arc::ptr_eq(&plan, &ctl.audio.plan));
+    assert!(ctl.redo()?);
+    assert!(Arc::ptr_eq(&locked, ctl.project()));
+    Ok(())
+}
+
+#[test]
 fn linked_mix_changes_both_signals_in_one_undoable_plan() -> Result<()> {
     let dir = Staging::new(&std::env::temp_dir())?;
     let (mut ctl, [a, b], bus) = routed_pair(&dir)?;
@@ -441,6 +536,7 @@ fn full_plan_queue_rejects_the_entire_move_and_preserves_redo() -> Result<()> {
 
     let dir = Staging::new(&std::env::temp_dir())?;
     let (mut ctl, ids) = session(&dir)?;
+    let bus = ctl.add_mix_bus(Role::Group)?;
     ctl.set_solo(ids[0], true)?;
     let redo = ctl.project().clone();
     assert!(ctl.undo()?);
@@ -454,12 +550,12 @@ fn full_plan_queue_rejects_the_entire_move_and_preserves_redo() -> Result<()> {
     }
     let plan = ctl.audio.plan.clone();
     let err = ctl
-        .edit_group_mix(
+        .route_group_mix(
             &snapshot,
             revision,
             &ids,
-            1.,
-            -0.25,
+            Some(bus),
+            [1., -0.25],
             &[TrackMix::Mute(true)],
         )
         .unwrap_err();

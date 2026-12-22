@@ -13,6 +13,8 @@ pub(super) struct State {
     drafts: [TextEdit; 2],
     absolute: [bool; 2],
     switches: [Option<bool>; 2],
+    outputs: Vec<(Option<MixerStrip>, String)>,
+    output: usize,
     stats: Stats,
     retired: TextEdit,
     error: Option<String>,
@@ -252,12 +254,30 @@ fn open(s: &mut Studio, tx: &mut Tx) {
         return;
     };
     let stats = Stats::read(group);
+    // Keep and Master are distinct. Capture only real group buses by ID;
+    // numbering also distinguishes two groups with the same display name.
+    let mut outputs = vec![
+        (None, "Keep".into()),
+        (Some(MixerStrip::Master), "Master".into()),
+    ];
+    for (i, track) in group.snapshot.tracks().iter().enumerate() {
+        if !group.tracks.contains(&track.id())
+            && v2::Patch::read(track).is_ok_and(|p| p.role == v2::Role::Group)
+        {
+            outputs.push((
+                Some(MixerStrip::Track(track.id())),
+                format!("{:02} {}", i + 1, track.name()),
+            ));
+        }
+    }
     let state = &mut s.mix.group;
     state.generation = state.generation.wrapping_add(1);
     state.editing = true;
     state.drafts = Default::default();
     state.absolute = [false; 2];
     state.switches = [None; 2];
+    state.outputs = outputs;
+    state.output = 0;
     state.stats = stats;
     tx.focus(GAIN, false);
     tx.instant();
@@ -287,12 +307,11 @@ pub(super) fn trigger(s: &Studio, count: usize, t: Tokens) -> El {
         .child(
             route_text_button(
                 "mix-group-edit".into(),
-                format!("Edit gain, pan, mute and solo for {count} marked strips (G)"),
+                format!("Edit gain, pan, mute, solo and output for {count} marked strips (G)"),
                 format!("Group {count} · G"),
                 true,
                 [82., 24.],
-                "Relative or absolute gain and pan · Mute and solo · X marks · Escape clears"
-                    .into(),
+                "Gain, pan, mute, solo and common output · X marks · Escape clears".into(),
                 t,
             )
             .focusable(false)
@@ -375,8 +394,24 @@ fn submit(s: &mut Studio, generation: u64, tx: &mut Tx) {
             let snapshot = group.snapshot.clone();
             let revision = group.revision;
             let ids: Vec<_> = group.tracks.iter().copied().collect();
-            s.run(|ctl| {
-                ctl.edit_group_mix(&snapshot, revision, &ids, edit.db, edit.pan, &edit.set)
+            let state = &s.mix.group;
+            let output = state.outputs[state.output].0;
+            s.run(|ctl| match output {
+                None => ctl.edit_group_mix(&snapshot, revision, &ids, edit.db, edit.pan, &edit.set),
+                Some(strip) => {
+                    let target = match strip {
+                        MixerStrip::Master => None,
+                        MixerStrip::Track(id) => Some(id),
+                    };
+                    ctl.route_group_mix(
+                        &snapshot,
+                        revision,
+                        &ids,
+                        target,
+                        [edit.db, edit.pan],
+                        &edit.set,
+                    )
+                }
             });
             if s.notice.is_empty() {
                 close(s, tx, true);
@@ -385,6 +420,8 @@ fn submit(s: &mut Studio, generation: u64, tx: &mut Tx) {
             let (min, max) = s.mix.group.stats.pan;
             let focus = if min + edit.pan < -1. || max + edit.pan > 1. {
                 PAN
+            } else if output.is_some() {
+                "mix-group-output"
             } else {
                 GAIN
             };
@@ -543,17 +580,25 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
         let field = if i == 0 { field.autofocus() } else { field };
         dialog = dialog.child(field.absolute(x, top + 28.));
     }
-    for (index, key) in ["gain-mode", "pan-mode", "mute", "solo"]
+    let switch_w = ((inner - 12.) / 3.).max(1.);
+    for (index, key) in ["gain-mode", "pan-mode", "mute", "solo", "output"]
         .into_iter()
         .enumerate()
     {
-        let i = index % 2;
         let mode = index < 2;
+        let i = if mode { index } else { index - 2 };
+        let output = key == "output";
         let (label, checked, help) = if mode {
             (
                 labels[i].clone(),
                 state.absolute[i],
                 "Switch Relative (add to each) / Absolute (set all). Relative gain keeps −∞ silent.",
+            )
+        } else if output {
+            (
+                format!("Out · {}", state.outputs[state.output].1),
+                state.output != 0,
+                "Cycle main output: Keep, Master, then group buses. Apply changes all marked strips together.",
             )
         } else {
             let name = ["Mute", "Solo"][i];
@@ -568,13 +613,19 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
                 "Count currently on · cycle Keep / Set all on / Set all off",
             )
         };
+        let (width, gap) = if mode { (field_w, 10.) } else { (switch_w, 6.) };
+        let mut visible = label.clone();
+        let limit = ((width - 6.) / 5.6).max(1.) as usize;
+        if visible.chars().count() > limit {
+            visible = visible.chars().take(limit - 1).chain(['…']).collect();
+        }
         let button = route_text_button(
             format!("mix-group-{key}"),
             label.clone(),
-            label,
+            visible,
             checked,
-            [field_w, 24.],
-            help.into(),
+            [width, 24.],
+            format!("{label} · {help}"),
             t,
         )
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
@@ -587,6 +638,8 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
             let state = &mut s.mix.group;
             if mode {
                 state.absolute[i] = !state.absolute[i];
+            } else if output {
+                state.output = (state.output + 1) % state.outputs.len();
             } else {
                 state.switches[i] = match state.switches[i] {
                     None => Some(true),
@@ -599,7 +652,7 @@ pub(super) fn editor(s: &Studio, w: f32, h: f32, t: Tokens) -> Option<El> {
             }
             tx.instant();
         });
-        let x = 10. + i as f32 * (field_w + 10.);
+        let x = 10. + i as f32 * (width + gap);
         dialog = dialog.child(button.absolute(x, if mode { top } else { top + 58. }));
     }
     let hint = if let Some(error) = &state.error {
