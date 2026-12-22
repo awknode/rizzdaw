@@ -117,6 +117,19 @@ fn model(s: &Studio) -> TransportModel<Option<f64>> {
     }
 }
 
+fn available(s: &Studio) -> bool {
+    s.page == Page::Record
+        && s.welcome.is_none()
+        && s.prompt.is_none()
+        && !s.project_path.active()
+        && !s.commands.is_open()
+        && !s.dock.modal()
+        && !s.menus.is_open()
+        && !s.link.open
+        && s.forge.replace.is_none()
+        && s.tour.is_none()
+}
+
 impl TransportHeaderHost for Studio {
     fn transport_intent(&mut self, action: TransportAction) {
         let (target, session, revision) = match &action {
@@ -136,15 +149,7 @@ impl TransportHeaderHost for Studio {
                 revision,
             } => (key, *session, *revision),
         };
-        if self.page != Page::Record
-            || self.welcome.is_some()
-            || self.prompt.is_some()
-            || self.project_path.active()
-            || self.commands.is_open()
-            || self.dock.modal()
-            || self.menus.is_open()
-            || self.link.open
-            || self.forge.replace.is_some()
+        if !available(self)
             || session != self.session_id.as_uuid().as_u64_pair().0
             || revision != self.song.ctl.document_revision()
             || *target != key(self)
@@ -168,6 +173,7 @@ impl TransportHeaderHost for Studio {
 pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let model = model(s);
     let strip = transport_header::header(s, s.direction().tokens(), &model, (w - 24.).max(1.));
+    let session = s.session_id;
     // Keep Stop above the scroll viewport. Allow room for the MIDI controls
     // after the audio section, including when its two columns stack.
     let width = w.max(456. * p.scale);
@@ -179,6 +185,13 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     col()
         .size(w, h)
         .fill(p.panel)
+        // This is the Record page root, not the changing take or telemetry
+        // subtree. A redraw must never pull focus off the user's controls.
+        .on_mount(move |s: &mut Studio, tx| {
+            if s.session_id == session && available(s) {
+                tx.focus_when_shown(format!("wui-tsp-{}-stop", key(s)), true);
+            }
+        })
         .child(col().w(w).padding(12.).child(strip))
         .child(
             col()

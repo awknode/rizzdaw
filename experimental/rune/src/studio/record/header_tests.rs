@@ -52,15 +52,20 @@ fn compact_record_keyboard_stop_rewinds_real_null_transport() -> Result<()> {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    rt.update(|_, tx| {
-        tx.focus(stop.clone(), true);
-        tx.instant();
-    });
+    // The actual page mount must hand focus to Stop without a test-only
+    // focus request, even with the rest of Studio's chrome present.
     rt.frame(0.016);
     assert_eq!(rt.presented_focus_key(), Some(stop.as_str()));
     let [x, y, w, h] = rt.presented(&stop).unwrap().0;
     assert!(x >= 0. && y >= 0. && w > 0. && h > 0. && x + w <= 640. && y + h <= 400.);
     let elements = rt.elements();
+    assert!(elements.iter().any(|e| {
+        !e.exiting
+            && e.key.as_deref() == Some(stop.as_str())
+            && e.label
+                .as_deref()
+                .is_some_and(|label| label.contains("stop"))
+    }));
     let text = |tag: &str| {
         let k = format!("{prefix}-{tag}");
         elements
