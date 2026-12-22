@@ -16,6 +16,23 @@
 | **Write your first track** | Select **Empty project** and follow [Paper Satellites](https://daw.rizz.click/tutorial.html). |
 | **Upgrade from 0.9.0** | [Move a project safely](https://daw.rizz.click/release.html#upgrade). The Classic editor is still available as `rizzdaw.exe`. |
 
+## Downloads and compatibility
+
+Studio includes Forge. Install the separate Forge VST3 instrument only to use it in a compatible plug-in host. **Studio for Windows is the only public binary download.** The other entries describe engineering targets and installation layouts for testers.
+
+<!-- platform-matrix -->
+| Product | Platform | System requirement | Distribution and signing | Installation and limitations |
+| --- | --- | --- | --- | --- |
+| Studio | Windows x64 | Windows 10 or 11, WASAPI and a working GPU driver | 0.9.2 stable · unsigned | Extract the full ZIP to a new writable folder. Run studio.exe. Keep the CLI and examples beside it. Physical MIDI and device reconnection were not verified for this release. |
+| Studio | Linux x86-64 | GNU/Linux with ALSA and graphics drivers. Minimum glibc and supported distributions pending verification. | Source available · no signed binary release | Build from source below. For a preview archive, extract the whole tar.gz under your home directory, verify SHA256SUMS and run ./studio. Keep rizzdaw-cli and examples together. Hardware playback remains unverified. |
+| Studio | macOS Universal 2 | Apple silicon and Intel. macOS 13 is the deployment target; minimum tested OS pending. | Engineering build · Developer ID and notarization unverified | For a verified distribution, copy the complete RizzDAW Studio.app into Applications. Allow microphone access for recording. Both architectures still need runtime qualification. |
+| Forge VST3 | Windows x64 | 64-bit VST3 host. Minimum Windows version unverified. May need the Microsoft Visual C++ x64 runtime. | Private alpha · signing unverified | Close the host. Copy the whole Forge.vst3 folder to %LOCALAPPDATA%\Programs\Common\VST3 and rescan that folder. Interactive host testing remains open. |
+| Forge VST3 | Linux x86-64 | 64-bit VST3 host and X11 or XWayland for the editor. Minimum glibc unverified. | Private alpha · checksum supplied, signing unverified | Close the host. Copy the complete Forge.vst3 directory to ~/.vst3 and rescan. Automated host checks used offline audio. |
+| Forge VST3 | macOS Universal 2 | Apple silicon and Intel VST3 hosts. macOS 13 is the deployment target; minimum tested OS pending. | Engineering build · Developer ID and notarization unverified | For a verified distribution, close the host, copy Forge.vst3 into ~/Library/Audio/Plug-Ins/VST3 and rescan. Cross-platform render comparison and host qualification are open. |
+<!-- /platform-matrix -->
+
+Before installing an update, verify its checksum and back up your projects with their media. Keep only one version of the Forge plug-in in scanned folders. To uninstall it, close the host, remove the bundle you installed and rescan. On macOS, keep system security checks enabled.
+
 ## Make a song in Studio 0.9.2
 
 Start with **[Paper Satellites](docs/paper-satellites.md)**. In eight bars, turn four chords into a call and response between a bass and a flute. Add three drum variations, move the melody across the stereo field and export a 16-second mix with four aligned stems. All you need is Studio and a mouse.

@@ -36,16 +36,30 @@ def validate(release):
             raise ValueError('asset does not match release receipt: ' + name)
 
 
+def platforms():
+    readme = (Path(__file__).resolve().parents[1] / 'README.md').read_text(encoding='utf-8')
+    matrix = readme.split('<!-- platform-matrix -->')[1].split('<!-- /platform-matrix -->')[0]
+    rows = [tuple(field.strip() for field in line.strip('|').split('|'))
+            for line in matrix.strip().splitlines()[2:]]
+    expected = [(product, platform) for product in ('Studio', 'Forge VST3')
+                for platform in ('Windows x64', 'Linux x86-64', 'macOS Universal 2')]
+    if ([row[:2] for row in rows] != expected or any(len(row) != 5 or not all(row) for row in rows)
+            or '://' in matrix or '](' in matrix):
+        raise ValueError('expected six complete, link-free platform records')
+    return rows
+
+
 def render(release):
     validate(release)
     # Never interpolate remote names, descriptions, links, or private build records.
-    rows = [('Windows x64', 'Windows 10 or 11 · WASAPI', 'Download Studio 0.9.2', url(ZIP)),
-            ('Linux x86-64', 'Build from source', 'View source', f'{REPO}/tree/{TAG}'),
-            ('macOS', 'Apple silicon and Intel', 'No public build', None)]
-    cards = []
-    for platform, detail, action, target in rows:
-        link = f'<a href="{target}">{escape(action)}</a>' if target else f'<span>{escape(action)}</span>'
-        cards.append(f'<article><h3>{escape(platform)}</h3><p>{escape(detail)}</p>{link}</article>')
+    links = {('Studio', 'Windows x64'): f'<a href="{url(ZIP)}">Download Studio 0.9.2</a>',
+             ('Studio', 'Linux x86-64'): f'<a href="{REPO}/tree/{TAG}#build-and-run">Build from source</a>'}
+    cards = {'Studio': [], 'Forge VST3': []}
+    for product, platform, requirement, status, instructions in platforms():
+        link = links.get((product, platform), '<span>No public download</span>')
+        cards[product].append(f'<article><h3>{escape(platform)}</h3><b>{escape(status)}</b>'
+                              f'<p>{escape(requirement)}</p>{link}<details><summary>Installation and limits</summary>'
+                              f'<p>{escape(instructions)}</p></details></article>')
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>RizzDAW · Downloads</title>
@@ -56,9 +70,10 @@ h1,h2,h3,strong{{color:#f7f5f3;line-height:1.15}}h1{{font-size:clamp(2.3rem,7vw,
 section{{margin:3rem 0}}.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem}}
 article{{background:#16181d;border:1px solid #373940;padding:1.4rem;border-radius:1rem}}h3{{margin-top:0}}
 a,b{{color:#ff8056}}a:focus-visible{{outline:3px solid white;outline-offset:4px}}code{{white-space:normal}}
+details{{margin-top:1rem}}summary{{cursor:pointer;color:#f7f5f3}}summary:focus-visible{{outline:2px solid white}}
 </style></head><body><main><b>RizzDAW / Downloads</b><h1>RizzDAW Studio</h1>
 <p>Record, arrange and mix. Studio includes the Forge instrument.</p>
-<div class="cards">{''.join(cards)}</div>
+<div class="cards">{''.join(cards['Studio'])}</div>
 <section><h2>Install on Windows</h2>
 <p>Check the ZIP with <code>Get-FileHash .\\{ZIP} -Algorithm SHA256</code>. Compare the full result with the
 <a href="{url(SUMS)}">checksum</a> before extracting.</p><code>{ASSETS[ZIP][1]}</code>
@@ -66,7 +81,9 @@ a,b{{color:#ff8056}}a:focus-visible{{outline:3px solid white;outline-offset:4px}
 and try Afterglow at low volume. Keep your previous installation and projects with their media.</p>
 <a href="{REPO}/releases/tag/{TAG}">Release notes</a> · <a href="tutorial.html">Make your first song</a></section>
 <section><h2>Forge VST3</h2><p>The separate instrument for VST3 hosts has no public download yet.
-To play Forge in Studio, open the instrument in your project. No plug-in installation is required.</p></section>
+To play Forge in Studio, open the instrument in your project. No plug-in installation is required.</p>
+<div class="cards">{''.join(cards['Forge VST3'])}</div>
+<p>Keep one copy in scanned folders. To uninstall, close the host, remove the installed bundle and rescan.</p></section>
 </main></body></html>'''
 
 
