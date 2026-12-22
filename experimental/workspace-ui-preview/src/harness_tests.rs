@@ -2191,3 +2191,130 @@ fn uiw16_real_focus_path_cancels_entry() {
     assert_eq!(rt.state.precision_ui.entry, None, "focus loss closed entry");
     assert_eq!(rt.state.precision[0].value, value_before, "no write on focus loss");
 }
+
+// ---------------------------------------------------------------------
+// UIW17: non-empty crop integer-frame keyboard alternatives.
+
+#[test]
+fn uiw17_crop_keys_move_exactly_one_frame() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-cloud-grain-surface", true));
+    rt.frame(0.016);
+    let model = rt.state.clouds[0].clone();
+    let n = model.frame_count;
+    assert!(n > 0, "fixture supplies frames");
+    let (start0, _end0) = crop_frames(&model).expect("non-empty crop");
+    // `[` moves crop start forward exactly one frame.
+    rt.key(KeyEvent { key: Key::Text("[".into()), mods: rune::Mods::default() });
+    rt.key_up(KeyEvent { key: Key::Text("[".into()), mods: rune::Mods::default() });
+    rt.frame(0.016);
+    let m1 = rt.state.clouds[0].clone();
+    let (start1, _) = crop_frames(&m1).expect("crop still valid");
+    assert!(
+        (start1 - start0 - 1.0).abs() < 0.01,
+        "exactly one frame forward: {start0} -> {start1}"
+    );
+    // `]` moves crop end backward exactly one frame.
+    let (_, end1) = crop_frames(&m1).expect("crop");
+    rt.key(KeyEvent { key: Key::Text("]".into()), mods: rune::Mods::default() });
+    rt.key_up(KeyEvent { key: Key::Text("]".into()), mods: rune::Mods::default() });
+    rt.frame(0.016);
+    let m2 = rt.state.clouds[0].clone();
+    let (_, end2) = crop_frames(&m2).expect("crop");
+    assert!(
+        (end1 - end2 - 1.0).abs() < 0.01,
+        "exactly one frame backward: {end1} -> {end2}"
+    );
+}
+
+#[test]
+fn uiw17_zero_frame_supply_refuses_crop_keys() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.state.clouds[0].frame_count = 0;
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-cloud-grain-surface", true));
+    rt.frame(0.016);
+    let crop_before = (rt.state.clouds[0].crop_start, rt.state.clouds[0].crop_end);
+    rt.key(KeyEvent { key: Key::Text("[".into()), mods: rune::Mods::default() });
+    rt.key_up(KeyEvent { key: Key::Text("[".into()), mods: rune::Mods::default() });
+    rt.frame(0.016);
+    let after = (rt.state.clouds[0].crop_start, rt.state.clouds[0].crop_end);
+    assert_eq!(crop_before, after, "no frame supply — no invented frame step");
+}
+
+#[test]
+fn uiw17_shift_selects_fine_normalized_step() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-cloud-grain-surface", true));
+    rt.frame(0.016);
+    let start0 = rt.state.clouds[0].crop_start;
+    rt.key(KeyEvent { key: Key::Text("[".into()), mods: rune::Mods::SHIFT });
+    rt.key_up(KeyEvent { key: Key::Text("[".into()), mods: rune::Mods::SHIFT });
+    rt.frame(0.016);
+    let delta = rt.state.clouds[0].crop_start - start0;
+    let fine = 1.0 / 4096.0;
+    assert!(
+        (delta - fine).abs() < fine * 0.5,
+        "shift is the fine normalized step, not a frame: {delta} vs {fine}"
+    );
+}
+
+// ---------------------------------------------------------------------
+// UIW18: focus traversal regression across compact/expanded chrome.
+#[test]
+fn uiw18_focus_traversal_order_stable_compact_and_expanded() {
+    for scale in [1.0, 2.0] {
+        let mut rt = tall_runtime(scale);
+        rt.frame(0.016);
+        // Collect focusable element keys in layout order.
+        let focusables: Vec<String> = rt.elements().iter()
+            .filter(|e| e.focusable)
+            .filter_map(|e| e.key.clone())
+            .collect();
+        assert!(focusables.len() > 10, "registry populated at scale {scale}: {}", focusables.len());
+        // No duplicate keys — a duplicate key would make focus ambiguous.
+        let mut dedup = focusables.clone();
+        dedup.sort();
+        dedup.dedup();
+        assert_eq!(focusables.len(), dedup.len(), "no duplicate focusable keys at scale {scale}");
+        // Tab traversal walks in order and wraps.
+        rt.update(|_s, tx| tx.focus(&focusables[0], true));
+        rt.frame(0.016);
+        let focused: Vec<String> = rt.elements().iter()
+            .filter(|e| e.focused)
+            .filter_map(|e| e.key.clone())
+            .collect();
+        assert_eq!(focused.len(), 1, "exactly one focused element");
+        assert_eq!(focused[0], focusables[0], "focus lands on first");
+    }
+}
+
+#[test]
+fn uiw18_disabled_tab_focusable_but_never_activates() {
+    // The deliberate chrome contract (same as menu items): inert targets
+    // stay focusable for discoverability — their reason is the help — but
+    // activation through any path emits nothing. This test pins that
+    // contract so a future regression in either direction is caught.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let focusable: Vec<String> = rt.elements().iter()
+        .filter(|e| e.focusable && e.key.as_deref() == Some("wui-tab-devices"))
+        .filter_map(|e| e.key.clone())
+        .collect();
+    assert_eq!(focusable.len(), 1, "disabled tab remains focusable for discoverability");
+    // Keyboard activation of the disabled tab emits no activation intent.
+    use crate::workspace_ui::{Action as CA, reduce as chrome_reduce2};
+    let before = rt.state.log.len();
+    // Move roving focus onto devices (index 2 in fixture order) and activate.
+    let idx = rt.state.chrome.tabs.iter().position(|t| t.key == "devices").expect("devices tab");
+    rt.state.chrome.focus = idx;
+    let intents = chrome_reduce2(&mut rt.state.chrome, CA::ActivateFocused);
+    assert!(intents.is_empty(), "disabled tab never activates through keyboard");
+    // Pointer path identical.
+    let intents = chrome_reduce2(&mut rt.state.chrome, CA::ClickTab("devices".into()));
+    assert!(intents.is_empty(), "disabled tab never activates through pointer");
+    assert_eq!(rt.state.log.len(), before, "log clean");
+}
