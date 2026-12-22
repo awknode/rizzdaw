@@ -4,7 +4,8 @@ use super::{Origin, Studio, Tokens, editor, instrument, interrupt};
 use crate::design::{CAPTION, NUMBER};
 use rune::{El, Key, Phase, TextEdit, col, el, row, text, text_input};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Texture {
     pub size_ms: f32,
     pub density: f32,
@@ -22,6 +23,15 @@ impl Default for Texture {
 }
 
 impl Texture {
+    pub(super) fn valid(self) -> bool {
+        [Field::Size, Field::Density, Field::Pitch]
+            .into_iter()
+            .all(|field| {
+                let value = field.value(self);
+                value.is_finite() && field.bounded(value) == value
+            })
+    }
+
     pub(super) fn onset_ms(self) -> f32 {
         1000. / self.density
     }
@@ -98,6 +108,7 @@ pub(super) fn entry_hint(s: &Studio) -> Option<String> {
 
 fn current(s: &Studio, revision: u64) -> bool {
     editor::current(s, revision)
+        && s.grain_panel.presets.is_none()
         && s.grain_panel
             .capture
             .as_ref()

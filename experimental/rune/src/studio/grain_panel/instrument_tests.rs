@@ -128,6 +128,107 @@ fn adjust(s: &mut Studio, field: Field, value: f32) {
     texture::set(s, revision, field, value);
 }
 
+#[test]
+fn grain_presets_recall_all_five_after_restart_and_retire_keys() -> Result<()> {
+    use rune::{Cx, Env, Runtime};
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let launch = || -> Result<Runtime<Studio>> {
+        let mut s = selected_project()?;
+        s.paths.local = folder.path().join("profile");
+        let mut rt = Runtime::new(
+            s,
+            |s, cx: &mut Cx<Studio>| super::super::view(s, cx, 760., 320.),
+            (760., 320.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.016);
+        Ok(rt)
+    };
+    let values = |s: &Studio| {
+        let c = s.grain_panel.capture.as_ref().unwrap();
+        let Origin::Clip { texture, .. } = &c.origin else {
+            unreachable!()
+        };
+        [
+            texture.size_ms,
+            texture.density,
+            texture.pitch,
+            c.preview.position,
+            c.preview.spray,
+        ]
+    };
+    let span = |s: &Studio| {
+        let c = s.grain_panel.capture.as_ref().unwrap();
+        let Origin::Clip { crop, .. } = &c.origin else {
+            unreachable!()
+        };
+        crop.current
+    };
+    let mut rt = launch()?;
+    let original = rt.state.song.doc().clone();
+    let revision = rt.state.grain_panel.revision;
+    start(&mut rt.state, revision, false)?;
+    let job = rt.state.grain_panel.instrument.job.take().unwrap();
+    rt.click("grain-preset-vocal");
+    rt.frame(0.016);
+    assert_eq!(values(&rt.state), [110., 18., 0., 0.45, 0.12]);
+    assert_eq!(rt.state.grain_panel.revision, revision + 1);
+    finish(&mut rt.state, job)?;
+    assert!(rt.state.grain_panel.instrument.ready.is_none());
+    rt.click("grain-preset-scatter");
+    rt.frame(0.016);
+    assert_eq!(values(&rt.state), [28., 32., 0., 0.02, 0.18]);
+    rt.update(|s, _| adjust(s, Field::Pitch, -7.5));
+    rt.frame(0.016);
+    rt.click("grain-presets");
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.presented_focus_key(), Some("grain-preset-name"));
+    rt.paste("Soft shards");
+    rt.frame(0.016);
+    rt.click("grain-preset-save");
+    rt.frame(0.016);
+    assert!(rt.find("grain-preset-load-0").is_some());
+    assert!(std::sync::Arc::ptr_eq(&original, rt.state.song.doc()));
+    drop(rt);
+
+    let mut rt = launch()?;
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let original = span(&rt.state);
+    rt.click("grain-start-more");
+    rt.frame(0.016);
+    let crop = span(&rt.state);
+    assert_ne!(crop, original);
+    let revision = rt.state.grain_panel.revision;
+    start(&mut rt.state, revision, false)?;
+    let job = rt.state.grain_panel.instrument.job.take().unwrap();
+    finish(&mut rt.state, job)?;
+    play(&mut rt.state, revision, 60)?;
+    assert!(rt.state.grain_panel.instrument.gate.is_some());
+    rt.click("grain-presets");
+    rt.frame(0.016);
+    rt.click("grain-preset-load-0");
+    rt.frame(0.016);
+    assert_eq!(values(&rt.state), [28., 32., -7.5, 0.02, 0.18]);
+    assert_eq!(span(&rt.state), crop);
+    assert!(rt.state.grain_panel.instrument.gate.is_none());
+    assert!(rt.state.grain_panel.instrument.ready.is_none());
+    rt.click("grain-preset-init");
+    rt.frame(0.016);
+    assert_eq!(values(&rt.state), [80., 20., 0., 0.5, 0.]);
+    assert_eq!(span(&rt.state), crop);
+    rt.click("grain-reset");
+    rt.frame(0.016);
+    assert_eq!(span(&rt.state), original);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+    rt.click("grain-reference");
+    rt.frame(0.016);
+    assert!(rt.find("grain-preset-bar").is_none());
+    Ok(())
+}
+
 fn fresh_tap(s: &mut Studio, pitch: u8) -> Result<Vec<f32>> {
     let revision = s.grain_panel.revision;
     start(s, revision, false)?;

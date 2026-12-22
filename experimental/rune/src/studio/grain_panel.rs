@@ -19,6 +19,9 @@ mod hints;
 #[cfg(feature = "manifold-experimental")]
 #[path = "grain_panel/instrument.rs"]
 mod instrument;
+#[cfg(feature = "manifold-experimental")]
+#[path = "grain_panel/presets.rs"]
+mod presets;
 #[path = "grain_panel/project.rs"]
 mod project;
 #[cfg(feature = "manifold-experimental")]
@@ -36,6 +39,8 @@ pub(crate) struct State {
     instrument: instrument::State,
     #[cfg(feature = "manifold-experimental")]
     texture_edit: Option<texture::Edit>,
+    #[cfg(feature = "manifold-experimental")]
+    presets: Option<presets::Picker>,
     entry: Option<editor::Entry>,
     revision: u64,
 }
@@ -43,7 +48,7 @@ pub(crate) struct State {
 impl State {
     fn editing(&self) -> bool {
         #[cfg(feature = "manifold-experimental")]
-        if self.texture_edit.is_some() {
+        if self.texture_edit.is_some() || self.presets.is_some() {
             return true;
         }
         self.entry.is_some()
@@ -236,6 +241,7 @@ pub(crate) fn interrupt(s: &mut Studio) {
     #[cfg(feature = "manifold-experimental")]
     {
         state.texture_edit = None;
+        state.presets = None;
     }
     state.revision = state.revision.wrapping_add(1);
     state.loader.cancel();
@@ -514,6 +520,10 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                     .color(t.secondary),
             );
     };
+    #[cfg(feature = "manifold-experimental")]
+    if let Some(picker) = &s.grain_panel.presets {
+        return presets::view(picker, t, w, h);
+    }
     // The snapshot describes only the original parameters. Hide it even
     // during an uncommitted drag; Escape restores it without recomputing it.
     let mut transient;
@@ -607,6 +617,12 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         height.max(instrument_y + instrument::height(instrument_w))
     } else {
         height
+    };
+    #[cfg(feature = "manifold-experimental")]
+    let (preset_x, preset_y, height) = if playable && body_w < 664. {
+        (left, height + 6., height + 40.)
+    } else {
+        (left + 266., 0., height)
     };
     let (subtitle, count, detail) = match &c.origin {
         Origin::Reference {
@@ -702,6 +718,7 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
     if let Origin::Clip { texture, .. } = &c.origin {
         let shown = texture::shown(s, *texture);
         panel = panel
+            .child(presets::bar(s, t, revision).absolute(preset_x, preset_y))
             .child(texture::view(s, t, texture_w, revision, shown).absolute(texture_x, texture_y))
             .child(
                 instrument::view(s, t, instrument_w, revision, shown).absolute(left, instrument_y),
@@ -719,7 +736,7 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
             .absolute(left + body_w - 88., 7.),
         );
     }
-    if body_w >= 480. {
+    if body_w >= 480. && (!playable || body_w < 664.) {
         panel = panel.child(
             text(if playable {
                 "Grain instrument"
@@ -734,6 +751,8 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
             .truncate()
             .absolute(left + 266., 4.),
         );
+    }
+    if body_w >= 480. {
         panel = panel.child(
             text(detail)
                 .font(CAPTION)
