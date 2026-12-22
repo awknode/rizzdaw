@@ -220,6 +220,8 @@ pub(super) struct Audio {
     pub(super) monitor: super::monitor::Control,
     prepared: mpsc::Receiver<Result<Prepared>>,
     lost: bool,
+    // The callback's playing flag lags accepted commands until the next block.
+    play_requested: bool,
     pub(super) handle: EngineHandle,
     pub(super) plan: Arc<RenderPlan>,
     _collector: Collector,
@@ -395,6 +397,7 @@ impl Audio {
             monitor,
             prepared: rx,
             lost: false,
+            play_requested: false,
             handle,
             plan,
             _collector: collector,
@@ -443,6 +446,12 @@ impl Audio {
     pub fn send(&mut self, command: TransportCmd) -> Result<()> {
         self.ensure_ready()?;
         self.handle.transport(command)?;
+        // Only a successfully queued Stop can cancel a queued Play.
+        match command {
+            TransportCmd::Play => self.play_requested = true,
+            TransportCmd::Stop => self.play_requested = false,
+            TransportCmd::Seek(_) | TransportCmd::SetLoop(..) => {}
+        }
         Ok(())
     }
 
@@ -600,8 +609,11 @@ impl super::DocumentController {
             "Reopen with effects offline to change output"
         );
         anyhow::ensure!(!self.history.in_gesture(), "Finish the current edit first");
+        // Guard both the interval before Play is consumed and the stop fade.
+        // A disconnected engine cannot acknowledge commands; allow recovery.
         anyhow::ensure!(
-            self.audio.io.is_none() || !self.audio.handle.status().snapshot().playing,
+            self.audio.io.is_none()
+                || (!self.audio.play_requested && !self.audio.handle.status().snapshot().playing),
             "Stop playback to change output"
         );
         // Stage the stream, engine, and immutable render plan before touching
