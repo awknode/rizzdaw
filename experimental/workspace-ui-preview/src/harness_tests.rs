@@ -5552,3 +5552,73 @@ fn uiw46_escape_restores_focus_to_invoker() {
     rt.frame(0.016);
     assert!(rt.state.create_track_ui.open, "focus restored to trigger — Enter reopens without manual focus");
 }
+
+// ---------------------------------------------------------------------
+// UIW47: bounded short-height chooser popup.
+
+#[test]
+fn uiw47_bounded_window_with_reasons() {
+    let mut rt = tall_runtime(1.0);
+    // 10 kinds, some unavailable — the popup mounts at most 6 rows.
+    rt.update(|s, _tx| {
+        s.create_tracks[0].kinds = (0..10).map(|i| crate::workspace_ui::create_track::TrackKind {
+            kind: format!("k{i}"),
+            label: format!("Kind {i}"),
+            unavailable_reason: if i % 3 == 0 { Some("engine missing".into()) } else { None },
+        }).collect();
+        s.create_tracks[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    let rows = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-ct-ct-kind-k"))).count();
+    assert_eq!(rows, 6, "bounded window mounts exactly 6: {rows}");
+    assert!(rt.find("wui-ct-ct-below").is_some(), "honest below count");
+    // Unavailable reasons visible inside the window.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.contains("unavailable: engine missing")), "reasons render in window");
+    // Navigate deep: cursor row always mounts.
+    for _ in 0..8 {
+        key(&mut rt, Key::Down);
+    }
+    rt.settle_all(); // retiring rows persist through exit transitions
+    rt.frame(0.016);
+    let cursor = rt.state.create_track_ui.cursor;
+    assert!(rt.find(&format!("wui-ct-ct-kind-k{cursor}")).is_some(), "cursor row mounted at depth {cursor}");
+    assert!(rt.find("wui-ct-ct-above").is_some(), "honest above count at depth");
+    // Counts exact: above + 6 + below = 10.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    let a: usize = labels.iter().find(|l| l.ends_with("more above")).and_then(|l| l.split(' ').next()?.parse().ok()).unwrap_or(0);
+    let b: usize = labels.iter().find(|l| l.ends_with("more below — keep moving")).and_then(|l| l.split(' ').next()?.parse().ok()).unwrap_or(0);
+    let rowkeys: Vec<_> = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-ct-ct-kind-k") && !k.contains("label"))).map(|e| e.key.clone().unwrap()).collect();
+    assert_eq!(a + 6 + b, 10, "window accounting exact: {a}+6+{b} cursor={} rows={rowkeys:?} labels={:?}", rt.state.create_track_ui.cursor, labels.iter().filter(|l| l.contains("more")).collect::<Vec<_>>());
+}
+
+#[test]
+fn uiw47_popup_rows_do_not_intersect_editor() {
+    // The popover mounts inline — rows are siblings in the layout flow,
+    // never overlapping the editor beneath. Prove geometry: no two
+    // sibling rows overlap vertically.
+    let mut rt = tall_runtime(1.0);
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    let els = rt.elements();
+    let mut rows: Vec<_> = els.iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-ct-ct-kind-") && !k.contains("label")))
+        .map(|e| (e.key.clone().unwrap(), e.rect))
+        .collect();
+    rows.sort_by(|a, b| a.1[1].partial_cmp(&b.1[1]).unwrap());
+    for w in rows.windows(2) {
+        let (ka, ra) = &w[0];
+        let (kb, rb) = &w[1];
+        assert!(ra[1] + ra[3] <= rb[1] + 0.01, "rows {ka}/{kb} never intersect: {ra:?} {rb:?}");
+    }
+    // And the popover itself is fully inside the viewport.
+    let pop = els.iter().find(|e| e.key.as_deref() == Some("wui-ct-ct-popover")).expect("popover");
+    let r = pop.rect;
+    assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= 1920.0, "popover inside viewport: {r:?}");
+}

@@ -257,7 +257,28 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
                     .key(format!("{key}-empty")),
             );
         }
-        for (i, kind) in model.kinds.iter().enumerate() {
+        // UIW47: bounded short-height popup — at most MAX_VISIBLE_KINDS
+        // rows mount, windowed around the cursor so keyboard navigation
+        // always reveals the exact row; the rest is honest counts, never
+        // phantom rows or overflow that intersects the editor beneath.
+        const MAX_VISIBLE_KINDS: usize = 6;
+        let total = model.kinds.len();
+        let (wstart, wlen) = if total <= MAX_VISIBLE_KINDS {
+            (0, total)
+        } else {
+            let half = MAX_VISIBLE_KINDS / 2;
+            let start = ui.cursor.saturating_sub(half).min(total - MAX_VISIBLE_KINDS);
+            (start, MAX_VISIBLE_KINDS)
+        };
+        if wstart > 0 {
+            list = list.child(
+                text(format!("{wstart} more above"))
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .key(format!("{key}-above")),
+            );
+        }
+        for (i, kind) in model.kinds.iter().enumerate().skip(wstart).take(wlen) {
             let available = kind.unavailable_reason.is_none();
             let hot = ui.cursor == i;
             // Compact bounded labels — long kind names fit through the
@@ -296,6 +317,15 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
                         });
                         tx.focus(&invoker3, true);
                     }),
+            );
+        }
+        let below = total.saturating_sub(wstart + wlen);
+        if below > 0 {
+            list = list.child(
+                text(format!("{below} more below — keep moving"))
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .key(format!("{key}-below")),
             );
         }
         panel = panel.child(list);
