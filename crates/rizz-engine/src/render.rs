@@ -663,7 +663,7 @@ pub(crate) fn carry_devices(
             (None, None) => false,
             (Some(key), Some(prev))
                 if loc.track.map(|i| new_plan.tracks[i].id)
-                        == oloc.track.map(|i| old_plan.tracks[i].id)
+                    == oloc.track.map(|i| old_plan.tracks[i].id)
                     && new_plan.device_info(loc).arrival == old_plan.device_info(oloc).arrival
                     && key.main_delay.same_len(&prev.main_delay) =>
             {

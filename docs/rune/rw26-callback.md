@@ -4,12 +4,12 @@ Pending measurement. RE2 reported **1 baseline / 5 fixed** overruns at 256 frame
 
 ## Serialized release slot
 
-On RE2, start in the full checkout. Export `PIN` and `TREE` from the assigned integration receipt and `CARGO_TARGET_DIR` as the absolute independent RE2 target. Use the same VM, CPU affinity, toolchain and feature set for comparisons. Record other load, kernel, VM size and any CPU quota. Keep other builds and tests idle. Run this Bash block once per pin. The build command is for the RE2 release slot only.
+On RE2, start in the full checkout. Export `PIN`, `TREE` and `PARENT` from the [assigned integration receipt](wsp2-qualification-0c8c38715.md) and `CARGO_TARGET_DIR` as the absolute independent RE2 target. Use the same VM, CPU affinity, toolchain and feature set for comparisons. Record other load, kernel, VM size and any CPU quota. Keep other builds and tests idle. Run this Bash block once per pin. The build command is for the RE2 release slot only. Preserve previously admitted single-feature results as separate controls.
 
 ```bash
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
-: "${PIN:?}" "${TREE:?}" "${CARGO_TARGET_DIR:?}"
+: "${PIN:?}" "${TREE:?}" "${PARENT:?}" "${CARGO_TARGET_DIR:?}"
 [[ $CARGO_TARGET_DIR = /* ]]
 log=$(mktemp -d /tmp/rw26-callback.XXXXXXXX)
 echo "$log"
@@ -19,18 +19,24 @@ guard() {
     git status --short -uno
     [[ $(git rev-parse HEAD) = "$PIN" ]]
     [[ $(git rev-parse 'HEAD^{tree}') = "$TREE" ]]
+    [[ $(git rev-parse 'HEAD^') = "$PARENT" ]]
     [[ -z $(git status --porcelain -uno) ]]
 }
 guard
 uname -a
 rustc -Vv
 echo "$CARGO_TARGET_DIR"
-cargo test --offline --locked --release -j1 --manifest-path experimental/rune/Cargo.toml --lib --features manifold-experimental --no-run --message-format=json >"$log/build.jsonl"
+build_rc=0
+cargo test --offline --locked --release -j1 --manifest-path experimental/rune/Cargo.toml --lib --features workspace-experimental,manifold-experimental --no-run --message-format=json >"$log/build.jsonl" || build_rc=$?
+guard
+echo "build exit=$build_rc"
+[[ $build_rc = 0 ]]
 bin=$(python3 - "$log/build.jsonl" <<'PY'
 import json, sys
 rows = map(json.loads, open(sys.argv[1]))
 paths = {r['executable'] for r in rows if r.get('reason') == 'compiler-artifact'
-         and r['target']['name'] == 'rizzdaw_rune' and r['profile']['test'] and r.get('executable')}
+         and r['target']['name'] == 'rizzdaw_rune' and r['profile']['test'] and r.get('executable')
+         and {'workspace-experimental', 'manifold-experimental'} <= set(r['features'])}
 if len(paths) != 1: sys.exit(f'expected exactly one Rune lib test binary: {paths}')
 print(paths.pop())
 PY
@@ -38,7 +44,11 @@ PY
 guard
 sha256sum "$bin" | tee "$log/binary.sha256"
 prefix=controller::audio::mixed_callback
-"$bin" --list | grep "^$prefix::" | tee "$log/list"
+list_rc=0
+"$bin" --list | grep "^$prefix::" | tee "$log/list" || list_rc=$?
+guard
+sha256sum -c "$log/binary.sha256"
+[[ $list_rc = 0 ]]
 run() {
     local name=$1 rc=0
     shift
@@ -59,7 +69,7 @@ run studio_mixed_callback_256_repeat --ignored
 run studio_mixed_callback_256_sched --ignored
 ```
 
-Attach the transcript and complete log directory. Do not pool `probe=true` and `probe=false`. For a matched A/B comparison both pins must contain the same harness; record the actual SHA/tree of each measured build. Rebuilding or changing host conditions starts a new series.
+Retain the transcript and logs on the existing VM. Report only sanitized counts, timings, identifiers and blockers. Do not pool `probe=true` and `probe=false`. For a matched A/B comparison both pins must contain the same harness; record the actual SHA/tree of each measured build. Rebuilding or changing host conditions starts a new series.
 
 ## Coverage and interpretation
 
