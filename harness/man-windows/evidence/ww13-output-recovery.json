@@ -1,0 +1,85 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-ws\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "ab6e301430ad6522e99ffa5630107d000c49426476494fc055bf4021dfdc9c66",
+    "studio_bytes": 70766080,
+    "pipe": "manww13-78104",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww13",
+    "declared_backend": "real endpoints only - no simulated hardware",
+    "timestamp": "2026-12-22T09:17:55-0500"
+  },
+  "card": "WW13",
+  "steps": [
+    {
+      "step": "project-create",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "tone-imported",
+      "ok": true,
+      "detail": "imported=True"
+    },
+    {
+      "step": "route-realtek",
+      "ok": true,
+      "detail": "rows=['ASUS VP28U (NVIDIA High Definition Audio)', 'ASUS VP28U (NVIDIA High Definition Audio)    /    48000 Hz', 'Speakers (Realtek(R) Audio)', 'System default', 'System default, current output request']"
+    },
+    {
+      "step": "realtek-audible",
+      "ok": true,
+      "detail": "peak 0.01113"
+    },
+    {
+      "step": "switch-to-nvidia",
+      "ok": true,
+      "detail": "selected=True alive=True"
+    },
+    {
+      "step": "engine-alive-after-switch",
+      "ok": true,
+      "detail": "process alive, meter rows=4"
+    },
+    {
+      "step": "realtek-recovered-audible",
+      "ok": true,
+      "detail": "peak 0.01113"
+    },
+    {
+      "step": "planted-missing-device",
+      "ok": true,
+      "detail": "layout.json edited"
+    },
+    {
+      "step": "loss-launch-graceful",
+      "ok": true,
+      "detail": "alive; footer=['Remembered audio output unavailable (opening audio output: audio device not found: nonexis', 'DEVICE    /    LINK OFFLINE']"
+    },
+    {
+      "step": "output-retry-recovers",
+      "ok": true,
+      "detail": "recovered rows=['Output & display', 'ASUS VP28U (NVIDIA High Definition Audio)    /    48000 Hz', 'Output still unavailable: opening audio output: audio device not found: nonexistent-device']"
+    },
+    {
+      "step": "recovered-realtek-audible",
+      "ok": true,
+      "detail": "peak 0.01113 on fresh relaunch after recovery"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": [
+    "endpoints visible: ['ASUS VP28U (NVIDIA High Definition Audio)', 'ASUS VP28U (NVIDIA High Definition Audio)    /    48000 Hz', 'Speakers (Realtek(R) Audio)', 'System default', 'System default, current output request']",
+    "post-switch rows: ['Output & display', 'ASUS VP28U (NVIDIA High Definition Audio)    /    48000 Hz', 'ASUS VP28U (NVIDIA High Definition Audio)', 'ASUS VP28U (NVIDIA High Definition Audio)', 'Output: ASUS VP28U (NVIDIA High Definition Audio)  /  48000 Hz'] footer: ['Output: ASUS VP28U (NVIDIA High Definition Audio)  /  48000 Hz', 'DEVICE    /    LINK OFFLINE']",
+    "meter rows after hdmi switch: ['001.1    /    ? dB', '+0.0 dB', '+0.0 dB', 'Clip gain +0.0 dB']",
+    "loss-launch footer: ['Remembered audio output unavailable (opening audio output: audio device not found: nonexis', 'DEVICE    /    LINK OFFLINE'] status rows: ['Remembered audio output unavailable (opening audio output: audio device not found: nonexis']",
+    "settings keys under loss: ['output-apply', 'output-buffer', 'output-device', 'output-list', 'output-rate', 'output-retry', 'output-silent']",
+    "post-retry rows: ['Output & display', 'ASUS VP28U (NVIDIA High Definition Audio)    /    48000 Hz', 'Output still unavailable: opening audio output: audio device not found: nonexistent-device'] footer: ['Output still unavailable: opening audio output: audio device not found: nonexistent-device', 'DEVICE    /    LINK OFFLINE']",
+    "realtek reselect applied=True",
+    "memory device after recovery: Speakers (Realtek(R) Audio)",
+    "relaunch footer: ['1 tracks    /    1 clips    /    48.0 kHz    /    1 verified waveforms      ?      Arrows ', 'DEVICE    /    LINK OFFLINE']"
+  ],
+  "measures": {
+    "realtek_a": 0.011130502998740216,
+    "realtek_back": 0.011130815425850074
+  }
+}

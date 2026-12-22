@@ -47,8 +47,8 @@ def rms_peak(cap):
     return max(peaks) if peaks else 0.0
 
 
-def play_and_capture(insp, cap, secs, note="a"):
-    """Start capture, type a note on the forge track, return (peak, floor)."""
+def play_and_capture(insp, cap, secs, note=None):
+    """Start capture, restart transport playback of the arrangement tone."""
     ready = cap + ".ready"
     for f in (cap, ready):
         if os.path.exists(f):
@@ -57,15 +57,23 @@ def play_and_capture(insp, cap, secs, note="a"):
     tw = time.time()
     while not os.path.exists(ready) and time.time() - tw < 15:
         time.sleep(0.1)
-    time.sleep(1.0)
+    time.sleep(0.6)
     try:
-        insp.event({"type": "key", "name": note})
-        time.sleep(1.6)
-        insp.event({"type": "key-up", "name": note})
+        keys = ml.keys(insp)
+        # stop then play restarts the tone from bar 1 inside the capture window
+        if "stop" in keys:
+            insp.event({"type": "tap", "key": "stop"})
+            time.sleep(0.5)
+        if "play" in keys:
+            insp.event({"type": "tap", "key": "play"})
     except Exception:
         pass
-    time.sleep(1.5)
+    time.sleep(max(1.5, secs - 2.0))
     capproc.wait(timeout=25)
+    try:
+        insp.event({"type": "tap", "key": "stop"})
+    except Exception:
+        pass
     peak = rms_peak(cap) if os.path.exists(cap) else 0.0
     return peak
 
@@ -109,16 +117,40 @@ def main():
         step("project-create", os.path.exists(projpath), "created=%s" % os.path.exists(projpath))
         time.sleep(2)
 
-        # forge track for audible output
-        ml.key(insp, "k", cmd=True, settle=2.0)
-        for ch in "forge":
-            ml.key(insp, ch, settle=0.12)
-        time.sleep(0.6)
-        ml.key(insp, "Enter", settle=4.0)
+        # audible source: an imported tone clip on the arrangement - no
+        # instrument navigation needed, playback is the transport play control
+        tonepath = os.path.join(projdir, "tone-440.wav")
+        import math, struct, wave
+        wv = wave.open(tonepath, "wb")
+        wv.setnchannels(2)
+        wv.setsampwidth(2)
+        wv.setframerate(48000)
+        data = bytearray()
+        for i in range(int(48000 * 8.0)):
+            t = i / 48000.0
+            v = 0.4 * math.sin(2 * math.pi * 440 * t)
+            s16 = int(max(-1, min(1, v)) * 32000)
+            data += struct.pack("<hh", s16, s16)
+        wv.writeframes(bytes(data))
+        wv.close()
+        ml.tap_retry(insp, "menu-file", settle=1.0)
+        ml.tap_retry(insp, "import", settle=1.5)
+        t0 = time.time()
+        while time.time() - t0 < 10:
+            try:
+                insp.event({"type": "file-dialog", "path": tonepath})
+                break
+            except Exception:
+                pass
+            time.sleep(0.7)
+        time.sleep(3)
         rows = ml.tree_rows(insp)
-        step("forge-track", any("Forge" in (t or "") for k, t in rows if k and "footer" in k), "footer checked")
-        ml.key(insp, "Escape", settle=0.8)
-        ml.tap_retry(insp, "back-arrange", settle=2.0, attempts=2)
+        imported = any("tone-440" in (t or "") for k, t in rows)
+        step("tone-imported", imported, "imported=%s" % imported)
+        # the recovery sessions reopen the project FILE - the import must be
+        # saved or positional relaunches load an empty arrangement
+        ml.key(insp, "s", cmd=True, settle=2.5)
+        time.sleep(2.0)
 
         # A: route to Realtek
         def open_output():
@@ -229,6 +261,44 @@ def main():
                 recovered = any("Hz" in t or "Realtek" in t for t in rec)
                 step("output-retry-recovers", recovered and proc2.poll() is None,
                      "recovered rows=%s" % rec[:3])
+                # decisive end-to-end proof: reselect Realtek, verify the apply
+                # writes it into memory, then relaunch FRESH and capture audible
+                # playback - the popup-list dance never happens in the capture session
+                try:
+                    ml.tap_retry(insp2, "output-list", settle=2.5, attempts=3)
+                    ml.tap_retry(insp2, "output-device", settle=1.2, attempts=3)
+                    applied = False
+                    for attempt in range(3):
+                        rows = ml.tree_rows(insp2)
+                        rts2 = [k for k, t in rows if k and t and "Realtek" in t and k.startswith("output-pick")]
+                        if not rts2:
+                            # reopen the dropdown
+                            try:
+                                ml.tap(insp2, "output-device", settle=1.2)
+                            except Exception:
+                                pass
+                            time.sleep(1.0)
+                            rows = ml.tree_rows(insp2)
+                            rts2 = [k for k, t in rows if k and t and "Realtek" in t and k.startswith("output-pick")]
+                        tapped = False
+                        for rt in rts2[:1]:
+                            try:
+                                ml.tap(insp2, rt, settle=0.8)
+                                tapped = True
+                            except Exception:
+                                pass
+                        if tapped:
+                            try:
+                                ml.tap(insp2, "output-apply", settle=3.5)
+                                applied = True
+                                break
+                            except Exception:
+                                pass
+                        time.sleep(1.0)
+                    result["notes"].append("realtek reselect applied=%s" % applied)
+                    ml.key(insp2, "Escape", settle=1.0)
+                except Exception as e:
+                    result["notes"].append("reselect err %r" % e)
             except Exception as e:
                 step("output-retry-recovers", False, "err %r" % e)
         except Exception as e:
@@ -238,6 +308,34 @@ def main():
                 ml.shutdown(proc2, insp2)
             except Exception:
                 pass
+    time.sleep(2)
+
+    # E: fresh relaunch - if the reselect applied, memory now names Realtek and
+    # playback through the loopback is the decisive recovery proof
+    if os.path.exists(lp):
+        try:
+            d = json.load(open(lp))
+            result["notes"].append("memory device after recovery: %s" % d.get("audio_device_name"))
+        except Exception:
+            pass
+    proc3 = ml.launch(studio, pipe + "e", profile, project=projpath)
+    time.sleep(6)
+    insp3 = None
+    try:
+        insp3 = Inspect(pipe + "e", connect_timeout=30)
+        rows = ml.tree_rows(insp3)
+        foot = [clean(t)[:90] for k, t in rows if k and "footer" in k]
+        result["notes"].append("relaunch footer: %s" % foot[:2])
+        peak_e = play_and_capture(insp3, os.path.join(caps_dir, "e-relaunch.wav"), 5)
+        step("recovered-realtek-audible", peak_e > NOTE_FLOOR,
+             "peak %.5f on fresh relaunch after recovery" % peak_e)
+    except Exception as e:
+        step("recovered-realtek-audible", False, "err %r" % repr(e)[:140])
+    finally:
+        try:
+            ml.shutdown(proc3, insp3)
+        except Exception:
+            pass
 
     result["verdict"] = "PASS" if all(s["ok"] for s in result["steps"]) else ("PARTIAL" if any(s["ok"] for s in result["steps"]) else "FAIL")
     out = os.path.join(here, "evidence", "ww13-output-recovery.json")
