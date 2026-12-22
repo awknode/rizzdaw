@@ -1671,3 +1671,16 @@ editable pattern compilation/placement/lane allocation + canonical recipe patch
 binding) and renders through `ForgeNode`. The committed numeric evidence reports
 exact compiled notes, finite bounded stems and mix. No Studio/main/package edit,
 helper framework, audio asset or listening claim.
+
+## FW85–86 exposed-control performance moves and recall
+
+`cargo run --locked --release --example fw85_86_performance_recall` defines two
+contrasting moves on `Glass Velocity Keys`: `Low Bend Sustain` and
+`High Bend Dry`. They use only the currently exposed shared control bank
+(indices0–10: seven hosted scalars plus wheel/pressure/bend/sustain) and leave
+program/all-notes-off/panic untouched. Final non-default states are encoded
+through the existing `encode_session_state`/`decode_session_state` mechanism;
+exact patch bytes, exact parameter arrays, exact recipe-state class and
+non-default changed indices are verified. This is control-state/recall evidence
+only: no hidden patch-key edit, host framework, audio/listening or commercial
+host claim.
