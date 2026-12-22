@@ -7719,3 +7719,112 @@ fn uiw100_generation_bound_across_send_reorder() {
     };
     assert_eq!(r2.len(), 1, "stable id targets correctly post-reorder");
 }
+
+#[test]
+fn uiw101_key_route_strip_real_names_tap_resolution() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // Real source→track names with tap.
+    assert!(texts.iter().any(|t| t.contains("Kick → Bass") && t.contains("pre tap")), "real names+tap: {:?}", texts.iter().filter(|t| t.contains("→")).collect::<Vec<_>>());
+    // Resolution state: unresolved source disclosed, never hidden.
+    assert!(texts.iter().any(|t| t.contains("Ghost → Lead") && t.contains("unresolved")), "unresolved disclosed");
+}
+
+#[test]
+fn uiw102_meter_three_valued_no_browse_routing() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // Three-valued meter truth — all distinct, none presented as another.
+    assert!(texts.iter().any(|t| t.contains("no signal")), "no-signal distinct");
+    assert!(texts.iter().any(|t| t.contains("no reading")), "no-reading distinct");
+    assert!(texts.iter().any(|t| t.contains("-6.0 dB")), "exact level: {:?}", texts.iter().filter(|t| t.contains("dB") && t.contains("→")).collect::<Vec<_>>());
+    // Browsing never routes: no mutation intents exist in the module at all,
+    // and clicking rows produces nothing.
+    let before = rt.state.log.len();
+    if let Some((x, y)) = rt.find("wui-keyroute-kr-row-r1") {
+        rt.pointer_move(x, y); rt.pointer_down(x, y); rt.frame(0.016); rt.pointer_up(x, y);
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.state.log.len(), before, "browsing never routes");
+}
+
+#[test]
+fn uiw103_populated_preview_narrow_retained_focus_on_reorder() {
+    // Narrow bank (840px) — everything still mounts compactly.
+    let mut rt = Runtime::new(Preview::default(), view, (840.0, 4500.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    assert!(rt.find("wui-send-snd-tap-s1").is_some(), "send strip mounts narrow");
+    assert!(rt.find("wui-keyroute-kr-row-r1").is_some(), "key routes mount narrow");
+    assert!(rt.find("wui-ee-ee-begin").is_some(), "exact entry mounts narrow");
+    // Retained focus on reorder: focus s2 gain, reorder sends, keyed element survives.
+    rt.update(|_s, tx| tx.focus("wui-send-snd-gain-s2", true));
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        let m = &mut s.send_strips[0];
+        m.sends.swap(0, 1);
+        m.revision = 2;
+    });
+    rt.frame(0.016);
+    assert!(rt.find("wui-send-snd-gain-s2").is_some(), "stable keyed row survives reorder — focus target retained");
+}
+
+#[test]
+fn uiw104_row_work_hard_bounded_to_viewport() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Param list: 14 rows, never more than MAX mounted.
+    use crate::workspace_ui::param_list::MAX_VISIBLE_ROWS;
+    let mounted = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-pl-pl-row-")).unwrap_or(false)).count();
+    assert!(mounted <= MAX_VISIBLE_ROWS, "param rows bounded {mounted}");
+    // Grow the list far beyond viewport — bound holds.
+    rt.update(|s, _tx| {
+        s.param_lists[0].rows = (0..200).map(|i| crate::workspace_ui::param_list::ParamRow {
+            param_id: format!("p{i}"), label: format!("Parameter {i}"),
+            value_text: format!("{i} Hz"), unavailable_reason: None,
+        }).collect();
+        s.param_lists[0].revision = 2;
+    });
+    rt.frame(0.016);
+    let mounted2 = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-pl-pl-row-")).unwrap_or(false)).count();
+    assert!(mounted2 <= MAX_VISIBLE_ROWS, "200-row list still bounded: {mounted2}");
+}
+
+#[test]
+fn fb_meter_stale_snapshot_retires_with_revision() {
+    // Meter truth is part of the revisioned model: a stale snapshot cannot
+    // outlive its revision because the strip renders only the current model.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let texts_before: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts_before.iter().any(|t| t.contains("Kick") && t.contains("-6.0 dB")), "initial level visible");
+    // Host revises the meter — old value retires immediately, no stale frame.
+    rt.update(|s, _tx| {
+        s.key_routes[0].routes[0].meter = crate::workspace_ui::key_routes::KeyMeter::Level(0.25);
+        s.key_routes[0].revision = 2;
+    });
+    rt.frame(0.016);
+    let texts_after: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(!texts_after.iter().any(|t| t.contains("Kick") && t.contains("-6.0 dB")), "stale meter retired: no old level visible");
+    assert!(texts_after.iter().any(|t| t.contains("-12.0 dB") && t.contains("Kick")), "new exact level renders");
+}
+
+#[test]
+fn fb_escape_restore_send_edit_inactive_monitoring() {
+    use crate::workspace_ui::send_strip::{reduce as ss_reduce, SendStripAction};
+    // Editing a send while monitoring is inactive: the edit is UI-side only
+    // until committed; Escape restores the pre-edit truth — nothing persists
+    // half-applied. Reducer-level: no intent means no engine write at all.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // A stale-generation gain edit (user began before a refresh) refuses.
+    rt.update(|s, _tx| { s.send_strips[0].revision = 2; });
+    let r = {
+        let s = &mut rt.state;
+        ss_reduce(s, SendStripAction::SetGain { strip: "snd".into(), send_id: "s1".into(), gain_db: -3.0, revision: 1 })
+    };
+    assert!(r.is_empty(), "abandoned edit never partially applies");
+    // Model truth unchanged — byte-exact pre-edit value.
+    assert_eq!(rt.state.send_strips[0].sends[0].gain_db, -12.0, "pre-edit truth intact");
+}

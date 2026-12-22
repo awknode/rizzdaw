@@ -36,6 +36,7 @@ pub mod precision;
 pub mod strings;
 pub mod compare;
 pub mod exact_entry;
+pub mod key_routes;
 pub mod param_list;
 pub mod route_chooser;
 pub mod row_focus;

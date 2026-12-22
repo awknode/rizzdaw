@@ -43,6 +43,7 @@ use workspace_ui::progress_list::{JobState, ProgressJob, ProgressListHost, Progr
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
+    pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
     pub send_strips: Vec<workspace_ui::send_strip::SendStripModel>,
     pub send_strip_ui: workspace_ui::send_strip::SendStripUi,
     pub exact_entries: Vec<workspace_ui::exact_entry::ExactEntryModel>,
@@ -375,6 +376,15 @@ impl Default for Preview {
                 revision: 1,
             }],
             send_strip_ui: workspace_ui::send_strip::SendStripUi::default(),
+            key_routes: vec![workspace_ui::key_routes::KeyRoutesModel {
+                key: "kr".into(),
+                routes: vec![
+                    workspace_ui::key_routes::KeyRoute { route_id: "r1".into(), source_name: "Kick".into(), target_name: "Bass".into(), pre_fader: true, resolved: true, meter: workspace_ui::key_routes::KeyMeter::Level(0.5) },
+                    workspace_ui::key_routes::KeyRoute { route_id: "r2".into(), source_name: "Snare".into(), target_name: "Pad".into(), pre_fader: false, resolved: true, meter: workspace_ui::key_routes::KeyMeter::NoSignal },
+                    workspace_ui::key_routes::KeyRoute { route_id: "r3".into(), source_name: "Ghost".into(), target_name: "Lead".into(), pre_fader: false, resolved: false, meter: workspace_ui::key_routes::KeyMeter::NoReading },
+                ],
+                revision: 1,
+            }],
             arp_lane_ui: ArpLaneUi::default(),
             arp_lanes: vec![ArpLaneModel {
                 key: "arp".to_owned(),
@@ -719,6 +729,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::compare::view::<Preview>(s, _cx, t, &s.compares[0]));
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[0]));
     root = root.child(workspace_ui::send_strip::view::<Preview>(s, _cx, t, &s.send_strips[0]));
+    root = root.child(workspace_ui::key_routes::view::<Preview>(s, _cx, t, &s.key_routes[0]));
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
 
