@@ -10,7 +10,7 @@ use rizzdaw_rune::controller::{
         grain_voice::{GrainVoice, print},
         granular::GrainSource,
     },
-    monitor::Input,
+    monitor::{GrainCue, Input},
 };
 use rune::{El, TextEdit, Tx, col, row, text, text_input};
 use std::{
@@ -34,6 +34,9 @@ pub(super) struct State {
     phrase: TextEdit,
     job: Option<Job>,
     ready: Option<Stamp>,
+    cue: Option<GrainCue>,
+    peaks: Option<([f32; 2], Instant)>,
+    next_read: Option<Instant>,
     gate: Option<(u8, Instant)>,
     message: String,
 }
@@ -81,6 +84,9 @@ fn monitor_free(s: &Studio) -> bool {
 pub(super) fn interrupt(s: &mut Studio) {
     let state = &mut s.grain_panel.instrument;
     state.gate = None;
+    state.cue = None;
+    state.peaks = None;
+    state.next_read = None;
     state.message.clear();
     // An install from the typing worker may have superseded us since the
     // previous poll. In that case neither panic nor enqueue a late release.
@@ -247,7 +253,13 @@ fn finish(s: &mut Studio, job: Job) -> Result<()> {
         Output::Prepared(voice) => {
             ensure!(monitor_free(s), "Monitor busy · prepare again");
             typing::cancel(s);
-            s.song.ctl.install_grain_preview(voice, stamp.rate)?;
+            let cue = s
+                .song
+                .ctl
+                .install_metered_grain_preview(voice, stamp.rate)?;
+            s.grain_panel.instrument.cue = Some(cue);
+            s.grain_panel.instrument.peaks = None;
+            s.grain_panel.instrument.next_read = None;
             s.grain_panel.instrument.ready = Some(stamp);
         }
         Output::Printed(file, tick) => {
@@ -287,6 +299,12 @@ fn play(s: &mut Studio, revision: u64, pitch: u8) -> Result<()> {
         return Ok(());
     }
     release(s)?;
+    let state = &mut s.grain_panel.instrument;
+    if let Some(cue) = &state.cue {
+        let _ = cue.take();
+    }
+    state.peaks = None;
+    state.next_read = Some(Instant::now());
     s.song.ctl.monitor_input(Input::NoteOn {
         sample: 0,
         channel: 0,
@@ -315,6 +333,31 @@ pub(super) fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     if s.grain_panel.instrument.ready.is_some() && !ready(s) {
         interrupt(s);
         changed = true;
+    }
+    // Read once for all presentations. Stop sampling when the gate closes,
+    // even if the device has stopped delivering callbacks.
+    let state = &mut s.grain_panel.instrument;
+    let now = Instant::now();
+    if let (Some(next), Some(cue), Some((_, end))) = (state.next_read, &state.cue, state.gate)
+        && now >= next
+    {
+        if let Some(pair) = cue.take() {
+            state.peaks = Some((pair, now));
+            changed = true;
+        }
+        state.next_read = Some(now + Duration::from_millis(33));
+        if now >= end {
+            state.next_read = None;
+        }
+    }
+    if let Some((_, sampled)) = state.peaks {
+        let expires = sampled + Duration::from_millis(120);
+        if now >= expires {
+            state.peaks = None;
+            changed = true;
+        } else {
+            tx.wake_after(expires - now);
+        }
     }
     if s.grain_panel
         .instrument
@@ -436,6 +479,18 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
     let onset = text(format!("First grain ≈ {:.1} ms", texture.onset_ms()))
         .font(CAPTION).color(t.secondary).key("grain-onset")
         .help("First spawn after a fresh gate, not measured latency. Short notes or a silent crop may produce no sound.");
+    let peak_text = |peak: f32| {
+        if peak == 0. {
+            "−∞".to_owned()
+        } else {
+            format!("{:.1}", 20. * peak.log10())
+        }
+    };
+    let measured = state
+        .peaks
+        .filter(|_| armed && !editing && !state.busy())
+        .map(|([l, r], _)| format!("Cue L {}  R {} dBFS", peak_text(l), peak_text(r)));
+    let status = measured.as_deref().unwrap_or(status);
     let head = row().gap(6.).center_y().child(prepare).child(
         text(status.to_owned())
             .key("grain-play-status")
