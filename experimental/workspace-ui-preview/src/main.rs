@@ -22,6 +22,7 @@ use rune::{Cx, El, col, text};
 use workspace_ui::cloud::{CloudHost, CloudIntent, CloudModel, CloudSize, CloudUi, GrainVoice};
 use workspace_ui::precision::{PrecisionControl, PrecisionHost, PrecisionIntent, PrecisionUi};
 use workspace_ui::eq::{EqBand, EqHost, EqIntent, EqModel, EqUi};
+use workspace_ui::patterns::{PatternHost, PatternIntent, PatternModel, PatternUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -32,6 +33,8 @@ pub struct Preview {
     precision: Vec<PrecisionControl>,
     eq_ui: EqUi,
     eqs: Vec<EqModel>,
+    pattern_ui: PatternUi,
+    patterns: Vec<PatternModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -236,6 +239,8 @@ impl Default for Preview {
             precision,
             eq_ui: EqUi::default(),
             eqs,
+            pattern_ui: PatternUi::default(),
+            patterns: vec![fixture_pattern()],
             log: Vec::new(),
             direction: Direction::Instrument,
         }
@@ -309,6 +314,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     ));
     root = root.child(workspace_ui::precision::view_all::<Preview>(s, _cx, t, &s.precision));
     root = root.child(workspace_ui::eq::view::<Preview>(s, _cx, t, &s.eqs[0]));
+    root = root.child(workspace_ui::patterns::view::<Preview>(s, _cx, t, &s.patterns[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -417,6 +423,115 @@ impl EqHost for Preview {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// Pattern fixture: hits computed by the REAL upstream
+/// `compute_euclidean` — the exact function the Studio controller uses,
+/// never a reimplementation.
+pub fn fixture_pattern() -> PatternModel {
+    let mut hits = [false; 32];
+    manifold_pack_compose::euclidean_seq::compute_euclidean(8, 3, 0, &mut hits);
+    PatternModel {
+        key: "pat".to_owned(),
+        steps: 8,
+        pulses: 3,
+        rotation: 0,
+        hits: hits[..8].to_vec(),
+        bars: 1,
+        swing_percent: 50,
+        gate_percent: 80,
+        note_key: 36,
+        velocity: 100,
+        accent: 110,
+        arp: vec![Some(0), None, Some(7), None, None, Some(12), None, None],
+        revision: 1,
+    }
+}
+
+impl PatternHost for Preview {
+    fn pattern_ui(&self) -> &PatternUi {
+        &self.pattern_ui
+    }
+    fn pattern_ui_mut(&mut self) -> &mut PatternUi {
+        &mut self.pattern_ui
+    }
+    fn pattern_model(&self, key: &str) -> Option<&PatternModel> {
+        self.patterns.iter().find(|p| p.key == key)
+    }
+    fn emit_pattern(&mut self, intent: PatternIntent) {
+        self.log.push(format!("{intent:?}"));
+        let m = &mut self.patterns[0];
+        match intent {
+            PatternIntent::SetSteps { value, .. } => {
+                m.steps = value;
+                // Host re-computes hits through the real algorithm on any
+                // structural change — exactly what the Studio host would do.
+                let mut hits = [false; 32];
+                manifold_pack_compose::euclidean_seq::compute_euclidean(
+                    value.into(),
+                    m.pulses.min(value).into(),
+                    m.rotation.min(value - 1).into(),
+                    &mut hits,
+                );
+                m.pulses = m.pulses.min(value);
+                m.rotation = m.rotation.min(value - 1);
+                m.hits = hits[..value as usize].to_vec();
+                m.revision += 1;
+            }
+            PatternIntent::SetPulses { value, .. } => {
+                m.pulses = value;
+                let mut hits = [false; 32];
+                manifold_pack_compose::euclidean_seq::compute_euclidean(
+                    m.steps.into(),
+                    value.into(),
+                    m.rotation.into(),
+                    &mut hits,
+                );
+                m.hits = hits[..m.steps as usize].to_vec();
+                m.revision += 1;
+            }
+            PatternIntent::SetRotation { value, .. } => {
+                m.rotation = value;
+                let mut hits = [false; 32];
+                manifold_pack_compose::euclidean_seq::compute_euclidean(
+                    m.steps.into(),
+                    m.pulses.into(),
+                    value.into(),
+                    &mut hits,
+                );
+                m.hits = hits[..m.steps as usize].to_vec();
+                m.revision += 1;
+            }
+            PatternIntent::SetSwing { percent, .. } => {
+                m.swing_percent = percent;
+                m.revision += 1;
+            }
+            PatternIntent::SetGate { percent, .. } => {
+                m.gate_percent = percent;
+                m.revision += 1;
+            }
+            PatternIntent::SetAccent { value, .. } => {
+                m.accent = value;
+                m.revision += 1;
+            }
+            PatternIntent::SetHit { step, hit, .. } => {
+                if step < m.hits.len() {
+                    m.hits[step] = hit;
+                    m.revision += 1;
+                }
+            }
+            PatternIntent::SetArpStep { step, offset, .. } => {
+                if step < m.arp.len() {
+                    m.arp[step] = offset;
+                    m.revision += 1;
+                }
+            }
+            PatternIntent::PreviewPattern { .. } | PatternIntent::CommitPattern { .. } => {
+                // Preview/commit stay as logged intents in this harness —
+                // the real Take path belongs to the Studio host.
+            }
         }
     }
 }

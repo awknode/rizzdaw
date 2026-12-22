@@ -10,6 +10,10 @@ rune = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c
     "embedded-fonts", "png", "tooling", "wayland-csd-title", "x11", "native-file-dialog",
 ] }
 serde = { version = "=1.0.228", features = ["derive"] }
+# Harness-only: the REAL Euclidean implementation, same pin the Studio
+# controller uses — fixture hits are computed by the genuine algorithm,
+# never reimplemented.
+manifold-pack-compose = { git = "https://github.com/ShamanicArts/manifold.git", rev = "cc42fb663b94811eea403b369a63cc8c53659d03", default-features = false }
 
 # Cargo only applies patches declared by the active workspace root; mirror
 # the Rune pin's vendored patches so this standalone crate builds the same
