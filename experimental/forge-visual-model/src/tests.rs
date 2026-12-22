@@ -6673,3 +6673,31 @@ fn northbound_editable_midi_input_is_exact_canonical_pattern_data() {
         }
     }
 }
+
+#[test]
+fn exposed_performance_moves_round_trip_as_non_default_session_state() {
+    let raw = include_str!("../expressive-patches/glass-velocity-keys.patch.json");
+    let compact =
+        serde_json::to_string(&serde_json::from_str::<serde_json::Value>(raw).unwrap()).unwrap();
+    let base = rizz_engine::forge_live::patch_parameters(&compact);
+    let mut low = base;
+    low[0] = rizz_dsp::forge::params::DESCRIPTORS[0]
+        .normalize(620.0)
+        .unwrap();
+    low[7] = 0.82;
+    low[8] = 0.68;
+    low[9] = 0.31;
+    low[10] = 1.0;
+    let encoded = rizz_engine::forge_live::encode_session_state(
+        &compact,
+        low,
+        rizz_engine::forge_live::RecipeStateClass::Exact,
+    )
+    .unwrap();
+    let decoded = rizz_engine::forge_live::decode_session_state(encoded.as_bytes()).unwrap();
+    assert_eq!(decoded.patch_json, compact);
+    assert_eq!(decoded.params, low);
+    assert_ne!(decoded.params, base);
+    assert_eq!(decoded.params[11], 0.0);
+    assert_eq!(decoded.params[12], 0.0);
+}
