@@ -1299,3 +1299,19 @@ changes enum acceptance, host automation policy or edit locking behavior.
 examples. Direct Rune integration point:
 `experimental/rune/src/studio/forge/controls.rs` `knob`, key pattern
 `forge-deep-{key}`. No Studio/Rune mutation.
+
+## FW53–54 comparison section grouping and changed-control navigation
+
+`group_changed_parameters_by_section` projects descriptor-keyed comparison
+changes into exact host-visible editor sections using caller-supplied section
+identity and ordered canonical descriptor keys. Unknown or duplicate keys are
+errors rather than silently dropped differences. `navigate_changed_control`
+provides deterministic wrapped next/previous navigation over the flattened
+changed-control order; empty/missing selections resolve predictably to first or
+last. The example `fw53_54_changed_control_sections` uses real canonical
+`ControlSection` titles/captions, descriptor keys and `DraftCompareView` output
+from a Gold Finch → Wobble preset comparison, plus the visible Matrix depth
+slots in slot order. It is stdout evidence only, not a new fixture bundle.
+Direct Rune join site: `experimental/rune/src/studio/forge/editor.rs`
+`compare_surface`, key pattern `forge-compare-row-{key}`. No browser UI, patch
+parsing duplication or Rune mutation.

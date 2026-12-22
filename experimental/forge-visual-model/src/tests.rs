@@ -5327,3 +5327,76 @@ fn fw_fallback_fixture_preserves_enum_automation_lock_contract() {
     assert_eq!(fixture["automationRows"][0]["state"], "Unlocked");
     assert_eq!(fixture["automationRows"][2]["fallbackReasonUsed"], true);
 }
+
+#[test]
+fn comparison_grouping_uses_exact_sections_and_navigation_is_deterministic() {
+    use crate::{
+        ComparisonSectionOrder, PatchComparisonChangedParameter,
+        group_changed_parameters_by_section, navigate_changed_control,
+    };
+    let sections = [
+        ComparisonSectionOrder {
+            section_id: "oscillator1",
+            visual_title: "Osc 1",
+            accessibility_caption: "Oscillator 1",
+            ordered_keys: &["osc1.table", "osc1.pos"],
+        },
+        ComparisonSectionOrder {
+            section_id: "filter1",
+            visual_title: "Filter 1",
+            accessibility_caption: "Filter 1",
+            ordered_keys: &["filter1.cutoff", "filter1.resonance"],
+        },
+    ];
+    let changes = vec![
+        PatchComparisonChangedParameter {
+            key: "filter1.cutoff".into(),
+            before: "3.098 kHz".into(),
+            after: "799.89 Hz".into(),
+        },
+        PatchComparisonChangedParameter {
+            key: "osc1.pos".into(),
+            before: "0.860".into(),
+            after: "0.500".into(),
+        },
+    ];
+    let grouping = group_changed_parameters_by_section(&sections, &changes).unwrap();
+    assert_eq!(grouping.change_count, 2);
+    assert_eq!(grouping.flattened_keys, ["osc1.pos", "filter1.cutoff"]);
+    assert_eq!(grouping.sections[0].section_id, "oscillator1");
+    assert_eq!(grouping.sections[1].changes[0].key, "filter1.cutoff");
+
+    let first = navigate_changed_control(&grouping, None, 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.key, "osc1.pos");
+    assert_eq!(first.section_id, "oscillator1");
+    let next = navigate_changed_control(&grouping, Some("osc1.pos"), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.key, "filter1.cutoff");
+    assert!(!next.wrapped);
+    let wrapped = navigate_changed_control(&grouping, Some("filter1.cutoff"), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(wrapped.key, "osc1.pos");
+    assert!(wrapped.wrapped);
+    let previous = navigate_changed_control(&grouping, Some("osc1.pos"), -1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(previous.key, "filter1.cutoff");
+    assert!(previous.wrapped);
+    let missing = navigate_changed_control(&grouping, Some("osc2.pos"), -1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(missing.key, "filter1.cutoff");
+
+    let unknown = vec![PatchComparisonChangedParameter {
+        key: "osc2.pos".into(),
+        before: "0".into(),
+        after: "1".into(),
+    }];
+    assert!(group_changed_parameters_by_section(&sections, &unknown).is_err());
+    let duplicate = vec![changes[0].clone(), changes[0].clone()];
+    assert!(group_changed_parameters_by_section(&sections, &duplicate).is_err());
+}

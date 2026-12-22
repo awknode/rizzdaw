@@ -3146,3 +3146,206 @@ pub fn automation_lock_explanation(
         accessible_text,
     })
 }
+
+/// Host-supplied visible editor-section ordering for comparison projection.
+/// `ordered_keys` are exact canonical descriptor keys in deterministic host
+/// navigation order; the helper never invents section membership.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComparisonSectionOrder<'a> {
+    pub section_id: &'a str,
+    pub visual_title: &'a str,
+    pub accessibility_caption: &'a str,
+    pub ordered_keys: &'a [&'a str],
+}
+
+/// One grouped changed parameter with exact descriptor and section identity.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupedComparisonChange {
+    pub key: String,
+    pub before: String,
+    pub after: String,
+    pub section_id: String,
+    pub section_visual_title: String,
+    pub section_accessibility_caption: String,
+    pub section_change_index: usize,
+    pub flattened_change_index: usize,
+}
+
+/// Changed controls in one visible editor section, in deterministic order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonSectionGroup {
+    pub section_id: String,
+    pub visual_title: String,
+    pub accessibility_caption: String,
+    pub changes: Vec<GroupedComparisonChange>,
+}
+
+/// Stable section grouping plus flattened deterministic navigation order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonChangeGrouping {
+    pub sections: Vec<ComparisonSectionGroup>,
+    pub flattened_keys: Vec<String>,
+    pub change_count: usize,
+}
+
+/// Group descriptor-keyed comparison changes by exact visible editor section.
+/// Unknown or duplicated keys are errors rather than silently dropping a real
+/// difference. Input change order does not affect output ordering.
+pub fn group_changed_parameters_by_section(
+    section_orders: &[ComparisonSectionOrder<'_>],
+    changes: &[PatchComparisonChangedParameter],
+) -> Result<ComparisonChangeGrouping, String> {
+    if section_orders.is_empty() {
+        return Err("Comparison grouping requires at least one visible section".into());
+    }
+    let mut owned_keys = std::collections::BTreeSet::new();
+    for section in section_orders {
+        if section.section_id.is_empty()
+            || section.visual_title.is_empty()
+            || section.accessibility_caption.is_empty()
+        {
+            return Err("Comparison sections require nonempty identity and captions".into());
+        }
+        if section.ordered_keys.is_empty() {
+            return Err(format!(
+                "Comparison section {} requires ordered descriptor keys",
+                section.section_id
+            ));
+        }
+        for key in section.ordered_keys {
+            if key.is_empty() {
+                return Err(format!(
+                    "Comparison section {} contains an empty descriptor key",
+                    section.section_id
+                ));
+            }
+            if !owned_keys.insert(*key) {
+                return Err(format!(
+                    "Comparison section ordering repeats descriptor key {key}"
+                ));
+            }
+        }
+    }
+    let mut seen_changes = std::collections::BTreeSet::new();
+    for change in changes {
+        if change.key.is_empty() {
+            return Err("Comparison grouping requires nonempty descriptor keys".into());
+        }
+        if !seen_changes.insert(change.key.as_str()) {
+            return Err(format!(
+                "Comparison grouping received duplicate changed key {}",
+                change.key
+            ));
+        }
+        if !owned_keys.contains(change.key.as_str()) {
+            return Err(format!(
+                "Changed Forge key {} has no visible editor section mapping",
+                change.key
+            ));
+        }
+    }
+
+    let mut sections_out = Vec::new();
+    let mut flattened_keys = Vec::new();
+    let mut flattened_index = 0usize;
+    for section in section_orders {
+        let mut grouped = Vec::new();
+        for key in section.ordered_keys {
+            if let Some(change) = changes.iter().find(|change| change.key == *key) {
+                let section_change_index = grouped.len();
+                grouped.push(GroupedComparisonChange {
+                    key: (*key).to_owned(),
+                    before: change.before.clone(),
+                    after: change.after.clone(),
+                    section_id: section.section_id.to_owned(),
+                    section_visual_title: section.visual_title.to_owned(),
+                    section_accessibility_caption: section.accessibility_caption.to_owned(),
+                    section_change_index,
+                    flattened_change_index: flattened_index,
+                });
+                flattened_keys.push((*key).to_owned());
+                flattened_index += 1;
+            }
+        }
+        if !grouped.is_empty() {
+            sections_out.push(ComparisonSectionGroup {
+                section_id: section.section_id.to_owned(),
+                visual_title: section.visual_title.to_owned(),
+                accessibility_caption: section.accessibility_caption.to_owned(),
+                changes: grouped,
+            });
+        }
+    }
+    Ok(ComparisonChangeGrouping {
+        sections: sections_out,
+        flattened_keys,
+        change_count: flattened_index,
+    })
+}
+
+/// Result of deterministic next/previous navigation through changed controls.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChangedControlNavigation {
+    pub from_key: Option<String>,
+    pub key: String,
+    pub flattened_change_index: usize,
+    pub change_count: usize,
+    pub wrapped: bool,
+    pub section_id: String,
+    pub section_visual_title: String,
+}
+
+/// Deterministically move next (`delta > 0`) or previous (`delta < 0`) through
+/// the flattened changed-control order. With no current key, next selects the
+/// first change and previous selects the last. If the current key disappeared,
+/// next selects the first and previous the last rather than guessing a nearby
+/// row. Navigation wraps at the ends so the result is total for any nonempty
+/// comparison.
+pub fn navigate_changed_control(
+    grouping: &ComparisonChangeGrouping,
+    current_key: Option<&str>,
+    delta: isize,
+) -> Result<Option<ChangedControlNavigation>, String> {
+    if grouping.change_count != grouping.flattened_keys.len() {
+        return Err("Comparison grouping flattened count mismatch".into());
+    }
+    if grouping.change_count == 0 || delta == 0 {
+        return Ok(None);
+    }
+    let len = grouping.change_count as isize;
+    let step = if delta > 0 { 1isize } else { -1isize };
+    let (next_index, wrapped) = if let Some(current) = current_key {
+        if let Some(index) = grouping
+            .flattened_keys
+            .iter()
+            .position(|key| key == current)
+        {
+            let raw = index as isize + step;
+            (raw.rem_euclid(len), raw < 0 || raw >= len)
+        } else if step > 0 {
+            (0, false)
+        } else {
+            (len - 1, false)
+        }
+    } else if step > 0 {
+        (0, false)
+    } else {
+        (len - 1, false)
+    };
+    let key = grouping.flattened_keys[next_index as usize].clone();
+    let change = grouping
+        .sections
+        .iter()
+        .flat_map(|section| section.changes.iter())
+        .find(|change| change.key == key)
+        .ok_or("Comparison grouping navigation target missing section identity")?;
+    Ok(Some(ChangedControlNavigation {
+        from_key: current_key.map(str::to_owned),
+        key,
+        flattened_change_index: next_index as usize,
+        change_count: grouping.change_count,
+        wrapped,
+        section_id: change.section_id.clone(),
+        section_visual_title: change.section_visual_title.clone(),
+    }))
+}
