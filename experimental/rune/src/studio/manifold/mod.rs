@@ -64,6 +64,10 @@ pub trait Host {
     fn development_fixture(&self) -> bool {
         true
     }
+    /// The embedding surface can present the same action in its own toolbar.
+    fn has_print_control(&self) -> bool {
+        false
+    }
 }
 
 /// Reduce one action through the module state machine and route any emitted

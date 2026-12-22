@@ -65,7 +65,7 @@ pub fn view<S: Host + 'static>(s: &S, cx: &mut Cx<S>, t: Tokens, compact: bool) 
                                     .child(side.w(300.0)),
                             );
                         }
-                        root = root.child(commit_row::<S>(state, t));
+                        root = root.child(commit_row(s, t));
                         root = root.child(waveform_section::<S>(s, state, t));
                         root = root.child(feedback_strip(state, t));
                     } else {
@@ -604,9 +604,11 @@ fn entry_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize) -> El {
         })
         .on_focus_lost(move |s: &mut S, _tx| {
             // A retained blur for a replaced slider must not cancel another
-            // control's new entry. Only explicit submission changes the draft.
+            // control's new entry. A rejected submission stays unresolved
+            // (and blocks Print) until corrected or explicitly dismissed.
             if s.manifold().editor.as_ref().is_some_and(|ed| {
-                ed.instance == instance && ed.cursor == slot && ed.entry.is_some()
+                ed.instance == instance && ed.cursor == slot
+                    && ed.entry.as_ref().is_some_and(|entry| entry.error.is_none())
             }) {
                 dispatch(s, Action::CancelEntry);
             }
@@ -658,19 +660,15 @@ fn track(t: Tokens, fraction: f32) -> El {
         .child(el().h(6.0).grow((1.0 - f).max(0.001)).fill(t.stroke).radius(3.0))
 }
 
-fn commit_row<S: Host + 'static>(state: &State, t: Tokens) -> El {
+fn commit_row<S: Host + 'static>(s: &S, t: Tokens) -> El {
+    let state = s.manifold();
     let editor = state.editor.as_ref().expect("commit row needs a session");
     let instance = state.instance(editor.instance);
     let dirty = instance.map(|i| editor.dirty(i)).unwrap_or(false);
     let stale = editor.stale;
     let can_undo = !editor.undo.is_empty() && !stale;
     let can_redo = !editor.redo.is_empty() && !stale;
-    let print = if state.pending_instance_switch.is_some() {
-        Err("Resolve the instrument switch first")
-    } else {
-        instance.ok_or("No instrument selected").and_then(|i| editor.print_status(i).map(|()| i))
-    };
-    row()
+    let mut actions = row()
         .key("manifold-commit")
         .center_y()
         .gap(S2)
@@ -691,8 +689,10 @@ fn commit_row<S: Host + 'static>(state: &State, t: Tokens) -> El {
             } else {
                 b
             }
-        })
-        .child(match print {
+        });
+    if !s.has_print_control() {
+        let print = state.print_status();
+        actions = actions.child(match print {
             Ok(record) => {
                 let instance = record.id;
                 let revision = record.revision;
@@ -702,7 +702,9 @@ fn commit_row<S: Host + 'static>(state: &State, t: Tokens) -> El {
             }
             Err(reason) => button::<S>(t, "Print", false)
                 .help(format!("Print unavailable: {reason}")),
-        })
+        });
+    }
+    actions
         .child(spacer())
         .child({
             let b = button::<S>(t, "Undo", can_undo);

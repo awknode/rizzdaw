@@ -22,7 +22,6 @@ pub(super) struct State {
     bound: Option<(super::TrackId, super::DeviceId, u64)>,
     handle: Option<ui::InstanceId>,
     attack: Attack,
-    last_release: Option<i64>,
     browser: bool,
 }
 
@@ -102,7 +101,6 @@ pub(crate) fn workspace_sync(s: &mut Studio) -> bool {
         s.native.strings.model = None;
         if let Some((_, part)) = selected(s) {
             s.native.strings.attack = part.attack();
-            s.native.strings.last_release = part.notes().iter().map(|n| n.start + n.duration).max();
         }
     }
     project(s, false) || changed
@@ -239,28 +237,6 @@ fn perform(s: &mut Studio, revision: u64, action: ui::Action) {
     workspace_sync(s);
 }
 
-fn print_refusal(s: &Studio) -> Option<String> {
-    if draft_pending(s) {
-        return Some("Apply or cancel the instrument draft before printing".into());
-    }
-    let Some(last) = s.native.strings.last_release else {
-        return Some("Add notes before printing".into());
-    };
-    // Same release tail and job owner as Notes. Never allocate a print job
-    // from view construction or treat a stale presentation as permission.
-    let Some(end) = last.checked_add(960) else {
-        return Some("Print range exceeds the timeline".into());
-    };
-    let Some((track, owner, _)) = s.native.bound else {
-        return Some("Select a Strings part".into());
-    };
-    s.song
-        .ctl
-        .check_manifold_print(track, owner, end)
-        .err()
-        .map(|e| e.to_string())
-}
-
 fn request_print(s: &mut Studio, revision: u64) {
     let Some((model, _, editor)) = current(s) else {
         return;
@@ -268,11 +244,9 @@ fn request_print(s: &mut Studio, revision: u64) {
     if model.revision != revision || !editable(editor) {
         return;
     }
-    if let Some(reason) = print_refusal(s) {
-        s.notice = reason;
-        return;
+    if let Some(target) = super::print_target(s) {
+        super::request_print(s, target);
     }
-    super::print(s);
 }
 
 fn articulation(attack: Attack, pressure: f32) -> &'static str {
@@ -552,7 +526,7 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
         }
     }
     let cell = (width - 12.) / 3.;
-    let refusal = print_refusal(s);
+    let refusal = super::print_offer(s).err();
     let help = refusal.as_ref().map_or_else(
         || "Print the applied Strings part to this track".to_owned(),
         |reason| format!("Print unavailable: {reason}"),

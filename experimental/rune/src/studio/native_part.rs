@@ -8,6 +8,7 @@ use rizzdaw_rune::controller::manifold::{
 };
 use rune::{Cx, El, ScrollSpec, Tx, col, row};
 use std::{sync::mpsc, time::Duration};
+use ui::state::PrintAvailability;
 
 const BAR: i64 = 3840;
 const STEP: i64 = 240;
@@ -15,6 +16,10 @@ const STEP: i64 = 240;
 #[cfg(test)]
 #[path = "native_part/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "manifold/studio_print_tests.rs"]
+mod studio_print_tests;
 
 #[cfg(feature = "workspace-experimental")]
 #[path = "discovery/native.rs"]
@@ -36,6 +41,7 @@ pub struct State {
     bar: i64,
     octave: i32,
     lane_tick: Option<i64>,
+    last_release: Option<i64>,
     job: Option<mpsc::Receiver<anyhow::Result<Prepared>>>,
 }
 
@@ -163,6 +169,7 @@ fn sync_panel(s: &mut Studio, show_lanes: bool) -> bool {
         return false;
     };
     let owner = part.instance();
+    s.native.last_release = part.notes().iter().map(|n| n.start + n.duration).max();
     s.native.lane_tick = Some(s.anchor);
     let applied = array(part.base());
     if let Some(panel) = s.native.panel.as_mut()
@@ -233,6 +240,7 @@ fn sync_panel(s: &mut Studio, show_lanes: bool) -> bool {
     supply_lanes(&mut panel, handle, &part, s.anchor);
     s.native.panel = Some(panel);
     s.native.bound = Some((id, owner, rev));
+    certify_print(s);
     true
 }
 
@@ -256,7 +264,14 @@ impl ui::Host for Studio {
     fn development_fixture(&self) -> bool {
         false
     }
+    fn has_print_control(&self) -> bool {
+        true
+    }
     fn emit_batch(&mut self, intents: Vec<ui::Intent>) {
+        if let [ui::Intent::PrintRequested { instance, revision }] = intents.as_slice() {
+            print(self, *instance, *revision);
+            return;
+        }
         let Some(ui::Intent::SetParam { instance, .. }) = intents.first() else {
             return;
         };
@@ -309,6 +324,7 @@ impl ui::Host for Studio {
             sync(self);
         } else {
             self.native.bound = Some((id, owner, self.song.ctl.document_revision()));
+            certify_print(self);
         }
     }
 }
@@ -406,25 +422,125 @@ fn choose_attack(s: &mut Studio, attack: Attack) {
     sync(s);
 }
 
-fn print(s: &mut Studio) {
-    if draft_pending(s) {
-        s.notice = "Apply or cancel the instrument draft before printing".into();
-        return;
-    }
+// Both presentations bind the gesture to this editor, not whichever track is
+// selected when a retained callback eventually runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PrintTarget {
+    track: TrackId,
+    owner: DeviceId,
+    instance: ui::InstanceId,
+    revision: u64,
+}
+
+fn print_target(s: &Studio) -> Option<PrintTarget> {
+    let (track, owner, revision) = s.native.bound?;
+    let panel = s.native.panel.as_ref()?;
+    let editor = panel.editor.as_ref()?;
+    let record = panel.instance(editor.instance)?;
+    (s.song.doc().tracks().get(s.track)?.id() == track
+        && s.song.ctl.document_revision() == revision
+        && editor.baseline_revision == revision
+        && record.revision == revision)
+        .then_some(PrintTarget {
+            track,
+            owner,
+            instance: record.id,
+            revision,
+        })
+}
+
+fn print_end(s: &Studio) -> Result<i64, &'static str> {
+    s.native
+        .last_release
+        .ok_or("Add notes before printing")?
+        .checked_add(960)
+        .ok_or("Print range exceeds the timeline")
+}
+
+// Read-only: never prepare a job in a view. The controller also checks
+// transient restrictions (e.g. an open gesture) outside document revisions.
+fn check_print(s: &Studio, target: PrintTarget) -> Result<(), String> {
     if s.native.job.is_some() {
+        return Err("Printing Strings…".into());
+    }
+    s.song
+        .ctl
+        .check_manifold_print(target.track, target.owner, print_end(s)?)
+        .map_err(|e| e.to_string())
+}
+
+fn print_offer(s: &Studio) -> Result<PrintTarget, String> {
+    let target = print_target(s).ok_or("Selection changed · reopen the instrument")?;
+    let (editor, record) = s
+        .native
+        .panel
+        .as_ref()
+        .ok_or("Select a Strings part")?
+        .print_editor()?;
+    editor.print_guard(record)?;
+    check_print(s, target)?;
+    Ok(target)
+}
+
+fn certify_print(s: &mut Studio) {
+    let Some(target) = print_target(s) else {
+        return;
+    };
+    let availability = match check_print(s, target) {
+        Ok(()) => PrintAvailability::Available,
+        Err(reason) => PrintAvailability::Unavailable { reason },
+    };
+    ui::dispatch(
+        s,
+        ui::Action::SupplyPrintAvailability {
+            instance: target.instance,
+            revision: target.revision,
+            availability,
+        },
+    );
+}
+
+fn request_print(s: &mut Studio, target: PrintTarget) {
+    if s.native.job.is_some() || print_target(s) != Some(target) {
         return;
     }
-    let Some((id, state)) = selected(s) else {
+    certify_print(s);
+    // A gesture, lock or draft may have changed since the button was drawn.
+    if let Some(panel) = &s.native.panel
+        && let Err(reason) = panel.print_status()
+    {
+        s.notice = reason.to_owned();
+        return;
+    }
+    ui::dispatch(
+        s,
+        ui::Action::RequestPrint {
+            instance: target.instance,
+            revision: target.revision,
+        },
+    );
+}
+
+fn print(s: &mut Studio, instance: ui::InstanceId, revision: u64) {
+    let Some(target) = print_target(s) else {
         return;
     };
-    let Some(last) = state.notes().iter().map(|n| n.start + n.duration).max() else {
-        s.notice = "Add notes before printing".into();
+    if (instance, revision) != (target.instance, target.revision)
+        || s.native.job.is_some()
+        || s.native
+            .panel
+            .as_ref()
+            .is_none_or(|p| p.print_status().is_err())
+    {
         return;
-    };
-    let Some(end) = last.checked_add(960) else {
-        return;
-    };
-    let request = match s.song.ctl.prepare_manifold_print(id, state.instance(), end) {
+    }
+    let Ok(end) = print_end(s) else { return };
+    // Preparation rechecks the persisted device, part and audio readiness.
+    let request = match s
+        .song
+        .ctl
+        .prepare_manifold_print(target.track, target.owner, end)
+    {
         Ok(v) => v,
         Err(e) => {
             s.notice = e.to_string();
@@ -439,6 +555,7 @@ fn print(s: &mut Studio) {
         }) {
         Ok(_) => {
             s.native.job = Some(rx);
+            certify_print(s);
             s.notice = "Rendering Plucked String…".into();
             s.pending = 6;
         }
@@ -466,6 +583,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         }
     }
     s.native.job = None;
+    certify_print(s);
     true
 }
 
@@ -509,20 +627,26 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32) -> Opt
         );
     actions = actions.child(if printed {
         p.control("part-restore", "Restore notes", 148., false, move |s| {
-            s.run(|c| c.restore_manifold_part(&snapshot, id, owner))
+            s.run(|c| c.restore_manifold_part(&snapshot, id, owner));
+            sync(s);
         })
     } else {
-        p.control(
-            "part-print",
-            if s.native.job.is_some() {
-                "Printing…"
-            } else {
-                "Print to track"
-            },
-            148.,
-            false,
-            print,
-        )
+        let label = if s.native.job.is_some() {
+            "Printing…"
+        } else {
+            "Print to track"
+        };
+        match print_offer(s) {
+            Ok(target) => p
+                .control("part-print", label, 148., false, move |s| {
+                    request_print(s, target)
+                })
+                .help("Print the applied Strings part to this track"),
+            Err(reason) => p
+                .control("part-print", label, 148., false, |_| {})
+                .disabled(true)
+                .help(format!("Print unavailable: {reason}")),
+        }
     });
     actions = actions.child(p.control("part-arrange", "Arrange", 94., false, |s| {
         s.switch(Page::Arrange)
@@ -645,6 +769,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32) -> Opt
                     } else {
                         lane(s, i == 14, tick)
                     }
+                    sync(s);
                 })
                 .label(format!("{name}, step {}, {label}", j + 1)),
             );

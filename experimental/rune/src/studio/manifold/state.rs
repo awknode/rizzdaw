@@ -286,25 +286,30 @@ impl Editor {
         self.draft != instance.applied
     }
 
-    pub fn print_status(&self, instance: &Instance) -> Result<(), &str> {
+    pub fn print_guard(&self, instance: &Instance) -> Result<(), &'static str> {
         if self.instance != instance.id
+            || self.baseline_revision != instance.revision
             || !instance.health.ready()
             || self.stale
             || self.descriptor_mismatch
         {
             return Err("Reopen a ready instrument before printing");
         }
-        match &self.print {
-            Some((revision, availability)) if *revision == instance.revision => match availability {
-                PrintAvailability::Unavailable { reason } => return Err(reason),
-                PrintAvailability::Available => {}
-            },
-            _ => return Err("No print route connected to this panel"),
-        }
         if self.entry.is_some() || self.pending_switch.is_some() || self.dirty(instance) {
-            return Err("Finish editing and apply or cancel the draft before printing");
+            return Err("Apply or cancel the instrument draft before printing");
         }
         Ok(())
+    }
+
+    pub fn print_status(&self, instance: &Instance) -> Result<(), &str> {
+        self.print_guard(instance)?;
+        match &self.print {
+            Some((revision, availability)) if *revision == instance.revision => match availability {
+                PrintAvailability::Unavailable { reason } => Err(reason),
+                PrintAvailability::Available => Ok(()),
+            },
+            _ => Err("No print route connected to this panel"),
+        }
     }
 }
 
@@ -489,7 +494,7 @@ pub enum Intent {
     /// stays editable regardless of device state. Navigation only — the
     /// intent executes nothing itself.
     OpenMidiEditor { instance: InstanceId },
-    PrintRequested { instance: InstanceId },
+    PrintRequested { instance: InstanceId, revision: u64 },
     /// Save a byte-exact copy of the unavailable device's preserved state.
     /// A copy, never a mutation of the original.
     SaveStateCopy { instance: InstanceId },
@@ -620,6 +625,21 @@ pub struct State {
 }
 
 impl State {
+    pub fn print_editor(&self) -> Result<(&Editor, &Instance), &'static str> {
+        if self.pending_instance_switch.is_some() {
+            return Err("Resolve the instrument switch first");
+        }
+        let editor = self.editor.as_ref().ok_or("No instrument selected")?;
+        let record = self.instance(editor.instance).ok_or("No instrument selected")?;
+        Ok((editor, record))
+    }
+
+    pub fn print_status(&self) -> Result<&Instance, &str> {
+        let (editor, record) = self.print_editor()?;
+        editor.print_status(record)?;
+        Ok(record)
+    }
+
     /// Development fixture: one Plucked String instance at contract defaults
     /// plus a small preset list derived from the same descriptor — no
     /// fabricated sound claims anywhere.
@@ -717,7 +737,10 @@ fn param_at(index: usize) -> Option<&'static Param> {
 /// preset loads after protection, add confirmations); draft gestures never
 /// emit because nothing audible or persistent has happened yet.
 pub fn reduce(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusal> {
-    state.notice = None;
+    // A host capability update is not an edit. Preserve any entry refusal.
+    if !matches!(action, Action::SupplyPrintAvailability { .. }) {
+        state.notice = None;
+    }
     match reduce_inner(state, action) {
         Ok(intents) => Ok(intents),
         Err(refusal) => {
@@ -845,13 +868,10 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             Ok(vec![])
         }
         RequestPrint { instance, revision } => {
-            let editor = state.editor.as_ref().ok_or(Refusal::NoEditor)?;
-            if state.pending_instance_switch.is_none()
-                && let Some(record) = state.instance(instance)
-                && record.revision == revision
-                && editor.print_status(record).is_ok()
+            if let Ok(record) = state.print_status()
+                && (record.id, record.revision) == (instance, revision)
             {
-                return Ok(vec![Intent::PrintRequested { instance }]);
+                return Ok(vec![Intent::PrintRequested { instance, revision }]);
             }
             Ok(vec![])
         }
