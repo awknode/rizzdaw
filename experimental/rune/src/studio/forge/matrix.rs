@@ -6,6 +6,7 @@
 use super::super::{Studio, fx};
 use super::dock::{self, Dock, Gesture};
 use rizz_dsp::forge::params::V1;
+use rizz_vm::forge::control::{Gesture as ScalarGesture, ScalarTransaction, readout};
 use rizz_vm::forge::matrix::{
     MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_CONTROL_SPACING, MATRIX_SECTION_SPACING,
     MatrixSectionView, matrix_row_height, matrix_section_required_height, matrix_section_view,
@@ -13,11 +14,27 @@ use rizz_vm::forge::matrix::{
 use rizz_vm::forge::modulation::RouteField;
 use rizz_vm::forge::{Draft, Target};
 use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
-use rune::{El, Phase, col, el, row, text};
+use rune::{El, Key, Phase, Tx, col, el, row, text};
 use serde_json::Value;
 
 fn route(draft: &Draft, slot: u64) -> Option<&Value> {
     draft.routes().iter().find(|r| r["slot"] == slot)
+}
+
+/// These are configured bounds for the destination, including every feeding
+/// slot and via signal. The VM owns polarity, summation and clamping; its
+/// readout also handles logarithmic destinations and time units.
+fn travel(draft: &Draft, dest: &str) -> Option<String> {
+    V1::destination(dest)?;
+    let descriptor = V1::get(dest)?;
+    let range = draft.modulation_travel(dest)?;
+    let physical = |x: f64| readout(descriptor, &Value::from(x));
+    Some(format!(
+        "Base {}   ·   All routes {} – {}",
+        physical(range.base),
+        physical(range.low),
+        physical(range.high)
+    ))
 }
 
 fn populate(draft: &mut Draft, slot: u64, add: bool) -> Result<(), String> {
@@ -48,12 +65,81 @@ pub(super) fn required_height(draft: &Draft, width: f32) -> f32 {
 #[derive(Clone, Copy)]
 struct Row {
     target: Target,
+    revision: u64,
     slot: u64,
     t: Tokens,
     enabled: bool,
 }
 
 impl Row {
+    // The document target alone cannot distinguish a removed and reused
+    // matrix slot, or a preset change within the same editor session.
+    fn writable(self, s: &Studio) -> bool {
+        self.enabled
+            && !s.forge.playable
+            && s.forge.editor.as_ref().is_some_and(|e| {
+                e.page == super::editor::Page::Matrix
+                    && !e.compare.comparing()
+                    && e.writable(s, self.target)
+            })
+    }
+
+    fn current(self, s: &Studio) -> bool {
+        self.writable(s)
+            && !super::control_edit_active(s)
+            && s.forge
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.draft.edit_revision() == self.revision)
+    }
+
+    fn edit(self, s: &mut Studio, change: impl FnOnce(&mut Draft) -> Result<(), String>) -> bool {
+        if !self.current(s) {
+            return false;
+        }
+        super::edit(s, self.target, change);
+        s.notice.is_empty()
+    }
+
+    fn page(self, s: &mut Studio, tx: &mut Tx, field: &str, delta: isize) {
+        if !self.current(s) {
+            return;
+        }
+        let Some(editor) = &s.forge.editor else {
+            return;
+        };
+        let slots = editor
+            .draft
+            .routes()
+            .iter()
+            .filter_map(|r| r["slot"].as_u64());
+        let next = if delta < 0 {
+            slots.filter(|&slot| slot < self.slot).max()
+        } else {
+            slots.filter(|&slot| slot > self.slot).min()
+        };
+        if let Some(slot) = next {
+            let key = format!("forge-matrix-{slot}-{field}");
+            dock::focus(s, tx, &key);
+            tx.scroll_into_view(key);
+        }
+    }
+
+    fn paging(self, face: El, field: &'static str) -> El {
+        face.on_key_preview(move |s: &mut Studio, ev, tx| {
+            if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
+                return false;
+            }
+            let delta = match ev.key {
+                Key::PageUp => -1,
+                Key::PageDown => 1,
+                _ => return false,
+            };
+            self.page(s, tx, field, delta);
+            true
+        })
+    }
+
     fn choice(
         self,
         route: &Value,
@@ -66,7 +152,7 @@ impl Row {
         let slot = self.slot;
         let key = format!("forge-matrix-{slot}-{field}");
         let change = move |s: &mut Studio, back| {
-            super::edit(s, self.target, |d| cycle(d, slot, field, back));
+            self.edit(s, |d| cycle(d, slot, field, back));
         };
         let face = fx::button(
             self.t,
@@ -79,7 +165,7 @@ impl Row {
         )
         .label(format!("Matrix slot {slot} {label}: {value}"))
         .help(format!(
-            "{} Enter advances; {} step both ways.",
+            "{} Click or Enter advances; right-click reverses. {} step both ways. PgUp/PgDn moves between occupied slots.",
             match field {
                 "via" => "Scale the source by an optional second signal.",
                 "dest" => V1::get(value).map_or("Control to modulate.", |d| d.help),
@@ -90,8 +176,15 @@ impl Row {
         if !self.enabled {
             return face;
         }
-        let face = face
+        let face = self
+            .paging(face, field)
             .press_on_return()
+            .on_secondary_press(move |s: &mut Studio, _, tx| {
+                if self.current(s) {
+                    dock::focus(s, tx, format!("forge-matrix-{slot}-{field}"));
+                    change(s, true);
+                }
+            })
             .on_step(move |s: &mut Studio, delta, tx| {
                 change(s, (delta as f64) < 0.);
                 tx.instant();
@@ -110,7 +203,8 @@ impl Row {
             match gesture {
                 Gesture::Press => change(s, false),
                 Gesture::Step(delta) => change(s, delta < 0),
-                Gesture::Reset | Gesture::Page(_) => return,
+                Gesture::Page(delta) => self.page(s, tx, field, delta),
+                Gesture::Reset => return,
             }
             tx.instant();
         })
@@ -133,7 +227,7 @@ impl Row {
         let set = move |s: &mut Studio, next: f64| {
             if next.is_finite() {
                 let next = next.clamp(min, max);
-                super::edit(s, self.target, |d| {
+                self.edit(s, |d| {
                     if d.plain(desc.key) == Some(next) {
                         return Ok(());
                     }
@@ -155,7 +249,7 @@ impl Row {
             .range_value(value, min, max)
             .a11y_value(readout.clone())
             .help(format!(
-                "{} Drag horizontally, {} step 1%, Delete or double press resets. {}",
+                "{} Drag horizontally, Shift for fine control. {} step 1%, Delete or double press resets to zero. PgUp/PgDn moves between slots. {}",
                 desc.help,
                 if dock.enabled() { "Up/Down" } else { "arrows" },
                 if overridden {
@@ -184,21 +278,20 @@ impl Row {
         if !self.enabled {
             return face.disabled(true);
         }
-        let docked = dock.enabled();
         let face = face
             .focusable(true)
             .focus_ring(2., 1., t.text)
             .hover_fill(t.stroke)
             .on_key_preview(move |s: &mut Studio, ev, tx| {
-                if ev.key != rune::Key::Delete
-                    || ev.mods.cmd
-                    || ev.mods.ctrl
-                    || ev.mods.alt
-                    || ev.mods.logo
-                {
+                if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
                     return false;
                 }
-                set(s, f64::from(desc.default));
+                match ev.key {
+                    Key::PageUp => self.page(s, tx, "depth", -1),
+                    Key::PageDown => self.page(s, tx, "depth", 1),
+                    Key::Delete => set(s, f64::from(desc.default)),
+                    _ => return false,
+                }
                 tx.instant();
                 true
             })
@@ -220,22 +313,65 @@ impl Row {
             })
             .on_drag(move |s: &mut Studio, drag, tx| {
                 if drag.phase == Phase::Down {
-                    if docked {
-                        dock::focus(s, tx, format!("forge-matrix-{slot}-depth"));
+                    if !self.current(s) {
+                        return;
                     }
-                    drag.data = value as f32;
-                } else if !drag.cancelled() && (drag.dx != 0. || drag.data != value as f32) {
-                    let scale =
-                        if drag.press_mods().shift { 0.1 } else { 1. } / f64::from(center - 6.);
-                    set(s, f64::from(drag.data) + f64::from(drag.dx) * scale);
-                    tx.instant();
+                    s.forge.controls.transaction = s
+                        .forge
+                        .editor
+                        .as_ref()
+                        .and_then(|e| ScalarTransaction::begin(&e.draft, desc.key));
+                    drag.data = width - 12.;
+                    dock::focus(s, tx, format!("forge-matrix-{slot}-depth"));
+                    return;
                 }
+                // Only consume our own scalar gesture. The shared transaction
+                // validates each move and restores even absent overrides.
+                if drag.data <= 0.
+                    || s.forge
+                        .controls
+                        .transaction
+                        .as_ref()
+                        .is_none_or(|tr| tr.control().key() != desc.key)
+                    || !s
+                        .forge
+                        .editor
+                        .as_ref()
+                        .is_some_and(|e| e.draft.target() == self.target)
+                {
+                    return;
+                }
+                let Some(mut tr) = s.forge.controls.transaction.take() else {
+                    return;
+                };
+                // A move bumps the draft revision. From here the scalar
+                // transaction, not the down-frame revision, checks ownership.
+                let cancel = drag.cancelled() || !drag.dx.is_finite() || !self.writable(s);
+                let scale = if drag.press_mods().shift { 0.1 } else { 1. };
+                let position =
+                    tr.baseline_normalized() + f64::from(drag.dx) * scale / f64::from(drag.data);
+                let mut ongoing = None;
+                super::edit(s, self.target, |d| {
+                    if cancel {
+                        return tr.cancel(d).map(|_| ());
+                    }
+                    tr.change(d, ScalarGesture::SetPosition(position.clamp(0., 1.)))?;
+                    if drag.phase == Phase::Up {
+                        tr.commit(d)?;
+                    } else {
+                        ongoing = Some(tr);
+                    }
+                    Ok(())
+                });
+                s.forge.controls.transaction = ongoing;
+                tx.instant();
             });
         dock.bind(face, control, move |s, gesture, tx| {
             match gesture {
                 Gesture::Step(delta) => set(s, value + f64::from(delta) / 100.),
                 Gesture::Reset => set(s, f64::from(desc.default)),
-                Gesture::Press | Gesture::Page(_) => return,
+                Gesture::Page(delta) => self.page(s, tx, "depth", delta),
+                Gesture::Press => return,
             }
             tx.instant();
         })
@@ -248,17 +384,17 @@ impl Row {
 /// via, destination, depth, remove — which the row-major element order
 /// hands to both Tab traversal and the docked ring.
 pub(super) fn view(
-    s: &Studio,
+    _s: &Studio,
     draft: &Draft,
     t: Tokens,
     w: f32,
-    h: f32,
+    _h: f32,
     enabled: bool,
     dock: &Dock,
 ) -> El {
-    let _ = h;
     let compact = w < MATRIX_SECTION_COMPACT_WIDTH;
     let target = draft.target();
+    let revision = draft.edit_revision();
     let height = matrix_section_required_height(
         compact,
         draft.routes().len(),
@@ -297,47 +433,56 @@ pub(super) fn view(
         let slot = row_view.slot;
         let r = Row {
             target,
+            revision,
             slot,
             t,
             enabled,
         };
-        let Some(route_value) = route(draft, slot).cloned() else {
+        let Some(route_value) = route(draft, slot) else {
             continue;
         };
         let slot_label = text(format!("{slot:02}"))
+            .w(28.)
             .font(LABEL)
             .color(t.secondary)
             .key(format!("forge-matrix-{slot}-label"));
         // Ring order is registration order, so every row control is
         // constructed in the canonical focus order — source, via,
         // destination, depth, remove — before the visual layout composes
-        // them. The compact layout places remove beside source visually;
-        // construction order must not follow that placement.
+        // them. Direct Tab traversal follows the same order in both layouts.
         let (source_w, via_w, dest_w, depth_w) = if compact {
-            let choice_width = (w - 28. - MATRIX_SECTION_CONTROL_SPACING * 2.).max(0.) / 2.;
-            (choice_width, choice_width, choice_width, w)
+            let gap = MATRIX_SECTION_CONTROL_SPACING;
+            let choice_width = (w - 28. - gap * 2.) / 2.;
+            (choice_width, choice_width, w, w - 64. - gap)
         } else {
             let spacing = MATRIX_SECTION_CONTROL_SPACING;
-            let fixed = 28. + 64. + 220. + spacing * 4.;
+            let fixed = 28. + 64. + 160. + spacing * 5.;
             let fluid = (w - fixed).max(120.);
-            (fluid * 0.32, fluid * 0.28, fluid * 0.40, 220.)
+            (fluid * 0.36, fluid * 0.28, fluid * 0.36, 160.)
         };
-        let source = r.choice(&route_value, "source", "Source", source_w, dock);
-        let via = r.choice(&route_value, "via", "Via", via_w, dock);
-        let dest = r.choice(&route_value, "dest", "To", dest_w, dock);
+        let source = r.choice(route_value, "source", "Source", source_w, dock);
+        let via = r.choice(route_value, "via", "Via", via_w, dock);
+        let dest = r.choice(route_value, "dest", "To", dest_w, dock);
         let depth = r.depth(draft, depth_w, dock);
         let remove_key = format!("forge-matrix-{slot}-route");
         let remove_face = fx::button(t, remove_key.clone(), "Remove", 64., false, enabled, |_| {})
             .label(format!("Remove route in matrix slot {slot}"))
             .help("Remove this route and its depth override.");
         let remove = if enabled {
-            dock.button(remove_face, remove_key, move |s, _| {
-                super::edit(s, target, |d| populate(d, slot, false));
-                // The removed control unmounts with the row: hand the ring
-                // cursor to the add button so keyboard focus never strands
-                // on a dead key. The reveal that follows the action then
-                // keeps the hand-off target visible through the collapse.
-                s.forge.dock_cursor = Some("forge-matrix-add".to_owned());
+            let remove = move |s: &mut Studio, tx: &mut Tx| {
+                if !tx.key_repeat() && r.edit(s, |d| populate(d, slot, false)) {
+                    dock::focus(s, tx, "forge-matrix-add");
+                    tx.scroll_into_view("forge-matrix-add");
+                }
+            };
+            let button = r
+                .paging(remove_face, "route")
+                .press_on_return()
+                .on_press(remove);
+            dock.bind(button, remove_key, move |s, g, tx| match g {
+                Gesture::Press => remove(s, tx),
+                Gesture::Page(delta) => r.page(s, tx, "route", delta),
+                _ => (),
             })
         } else {
             remove_face
@@ -351,15 +496,15 @@ pub(super) fn view(
                         .items_center()
                         .child(slot_label)
                         .child(source)
-                        .child(remove),
+                        .child(via),
                 )
+                .child(dest)
                 .child(
                     row()
                         .gap(MATRIX_SECTION_CONTROL_SPACING)
-                        .child(via)
-                        .child(dest),
+                        .child(depth)
+                        .child(remove),
                 )
-                .child(depth)
         } else {
             row()
                 .gap(MATRIX_SECTION_CONTROL_SPACING)
@@ -371,7 +516,37 @@ pub(super) fn view(
                 .child(depth)
                 .child(remove)
         };
-        body = body.child(row_el.key(format!("forge-matrix-row-{slot}")).h(row_height));
+        let range = travel(draft, &row_view.destination_value)
+            .unwrap_or_else(|| "Destination range unavailable".into());
+        let stored = format!(
+            "Stored {:+.1}%{}",
+            row_view.depth.base_depth * 100.,
+            if row_view.depth.depth_overridden {
+                " · override active"
+            } else {
+                ""
+            }
+        );
+        let bounds = text(range)
+            .font(CAPTION)
+            .color(t.text)
+            .key(format!("forge-matrix-{slot}-travel"))
+            .help("Static draft bounds summed across routes, excluding automation and live input.");
+        let stored = text(stored)
+            .font(CAPTION)
+            .color(t.secondary)
+            .key(format!("forge-matrix-{slot}-stored"));
+        let mut card = col()
+            .key(format!("forge-matrix-row-{slot}"))
+            .size(w, row_height)
+            .gap(4.)
+            .child(row_el)
+            .child(bounds)
+            .child(stored);
+        if !compact {
+            card = card.child(el().size(w, 1.).fill(t.stroke));
+        }
+        body = body.child(card);
     }
     if let Some(add) = &view.add_route {
         let slot = add.slot;
@@ -384,8 +559,19 @@ pub(super) fn view(
             .label(format!("Add route in matrix slot {slot}"))
             .help("Start a modulation route at zero depth in this matrix slot.");
         let add_button = if enabled {
-            dock.button(add_face, add_key, move |s, _| {
-                super::edit(s, target, |d| populate(d, slot, true));
+            let r = Row {
+                target,
+                revision,
+                slot,
+                t,
+                enabled,
+            };
+            dock.button(add_face, add_key, move |s, tx| {
+                if !tx.key_repeat() && r.edit(s, |d| populate(d, slot, true)) {
+                    let key = format!("forge-matrix-{slot}-source");
+                    dock::focus(s, tx, &key);
+                    tx.scroll_into_view(key);
+                }
             })
         } else {
             add_face
@@ -400,7 +586,6 @@ pub(super) fn view(
                 .color(t.secondary),
         );
     }
-    let _ = s;
     body
 }
 
@@ -410,6 +595,161 @@ mod tests {
 
     use super::*;
     use rizz_core::{DeviceId, TrackId};
+    use rune::{Cx, Env, KeyEvent, Runtime};
+
+    #[test]
+    fn physical_travel_uses_polarity_via_overrides_and_destination_taper() {
+        let target = Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 0,
+        };
+        let patch = json!({"version":1,
+        "set":{"filter1.cutoff":0.5,"matrix.2.depth":0.9,"glide.time":0.25,"lfo1.bipolar":false},
+        "route":[
+            {"slot":2,"source":"env1","via":"bend","dest":"filter1.cutoff","depth":0.1},
+            {"slot":7,"source":"lfo1","dest":"glide.time","depth":-0.125},
+            {"slot":9,"source":"constant","dest":"glide.time","depth":0.125}
+        ]});
+        let mut d = Draft::new(target, patch).unwrap();
+        assert_eq!(
+            travel(&d, "filter1.cutoff").unwrap(),
+            "Base 632.46 Hz   ·   All routes 20.00 Hz – 20.000 kHz"
+        );
+        assert_eq!(
+            travel(&d, "glide.time").unwrap(),
+            "Base 500.0 ms   ·   All routes 500.0 ms – 750.0 ms"
+        );
+        populate(&mut d, 9, false).unwrap();
+        assert_eq!(
+            travel(&d, "glide.time").unwrap(),
+            "Base 500.0 ms   ·   All routes 250.0 ms – 500.0 ms"
+        );
+        assert!(travel(&d, "osc1.pos").is_none());
+        assert!(travel(&d, "filter1.mode").is_none());
+    }
+
+    fn mounted(folder: &rizzdaw_cli::Staging, docked: bool) -> anyhow::Result<Runtime<Studio>> {
+        let path = crate::Controller::create(&folder.path().join("Matrix.rizz"))?;
+        let mut score = crate::Score::load(&path, true)?;
+        score.ctl.add_forge_track("Gold Finch")?;
+        score.reindex();
+        let mut s = Studio::new(score);
+        crate::forge::open_first_editor_matrix(&mut s);
+        if docked {
+            s.switch(crate::Page::Arrange);
+            s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+            s.layout.bottom_open = true;
+        }
+        let d = &mut s.forge.editor.as_mut().unwrap().draft;
+        for slot in 1..=16 {
+            if route(d, slot).is_some() {
+                populate(d, slot, false).unwrap();
+            }
+        }
+        for slot in [2, 16] {
+            populate(d, slot, true).unwrap();
+        }
+        let width = if docked { 580. } else { 960. };
+        let mut rt = Runtime::new(
+            s,
+            move |s: &Studio, _: &mut Cx<Studio>| crate::forge::view(s, width, 640.),
+            (width, 640.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.016);
+        Ok(rt)
+    }
+
+    fn key(rt: &mut Runtime<Studio>, key: Key) {
+        let ev = KeyEvent::from(key);
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(0.016);
+    }
+
+    #[test]
+    fn mounted_paging_keeps_the_column_and_skips_empty_slots() -> anyhow::Result<()> {
+        for docked in [false, true] {
+            let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+            let mut rt = mounted(&folder, docked)?;
+            let before = rt.state.song.doc().clone();
+            let (x, y) = rt.find("forge-matrix-2-via").unwrap();
+            rt.secondary_down(x + 8., y + 8.);
+            rt.secondary_up(x + 8., y + 8.);
+            rt.frame(0.016);
+            let draft = &rt.state.forge.editor.as_ref().unwrap().draft;
+            assert_eq!(route(draft, 2).unwrap()["via"], "macro8");
+            let revision = draft.edit_revision();
+            key(&mut rt, Key::PageDown);
+            assert_eq!(
+                rt.state
+                    .forge
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .draft
+                    .edit_revision(),
+                revision
+            );
+            key(&mut rt, Key::Up);
+            key(&mut rt, Key::PageUp);
+            key(&mut rt, Key::Up);
+            let draft = &rt.state.forge.editor.as_ref().unwrap().draft;
+            assert_eq!(route(draft, 16).unwrap()["via"], "lfo1");
+            assert!(route(draft, 2).unwrap().get("via").is_none());
+            assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_drag_restores_implicit_depth_and_reused_slots_reject_old_controls()
+    -> anyhow::Result<()> {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let mut rt = mounted(&folder, false)?;
+        let draft = &rt.state.forge.editor.as_ref().unwrap().draft;
+        let before = draft.patch().clone();
+        let (x, y) = rt.find("forge-matrix-2-depth").unwrap();
+        rt.pointer_down(x + 8., y + 8.);
+        rt.pointer_move(x + 33., y + 8.);
+        rt.frame(0.016);
+        assert!(
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .unwrap()
+                .draft
+                .plain("matrix.2.depth")
+                .unwrap()
+                > 0.
+        );
+        rt.pointer_move(x + 50., y + 8.);
+        rt.frame(0.016);
+        rt.cancel_pointer();
+        rt.frame(0.016);
+        assert!(rt.state.forge.controls.transaction.is_none());
+        let draft = &rt.state.forge.editor.as_ref().unwrap().draft;
+        assert_eq!(draft.patch(), &before);
+        let old = Row {
+            target: draft.target(),
+            revision: draft.edit_revision(),
+            slot: 2,
+            t: rt.state.direction().tokens(),
+            enabled: true,
+        };
+        assert!(old.current(&rt.state));
+        let draft = &mut rt.state.forge.editor.as_mut().unwrap().draft;
+        populate(draft, 2, false).unwrap();
+        populate(draft, 2, true).unwrap();
+        let revision = draft.edit_revision();
+        assert!(!old.edit(&mut rt.state, |d| populate(d, 2, false)));
+        let draft = &rt.state.forge.editor.as_ref().unwrap().draft;
+        assert_eq!(draft.edit_revision(), revision);
+        assert_eq!(draft.patch(), &before);
+        Ok(())
+    }
 
     #[test]
     fn matrix_edits_preserve_overrides_and_remove_only_the_selected_route() {
