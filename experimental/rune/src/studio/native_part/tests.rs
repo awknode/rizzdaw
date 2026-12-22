@@ -43,6 +43,16 @@ fn rune_add_play_apply_print_and_restore() -> anyhow::Result<()> {
     assert_eq!(edited.notes().len(), 2);
     assert_eq!(edited.lanes().brightness.len(), 2);
     assert_eq!(edited.lanes().brightness[1].value, 0.38);
+    assert!(
+        rt.find("manifold-panel").is_some(),
+        "panel absent: {:?}, revision {}",
+        rt.state.native.bound,
+        rt.state.song.ctl.document_revision()
+    );
+    assert!(
+        rt.find("manifold-preset-1").is_some(),
+        "factory preset absent"
+    );
     rt.click("manifold-preset-1");
     rt.frame(0.016);
     let rev = rt.state.song.ctl.document_revision();

@@ -415,7 +415,10 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32) -> Opt
         }))
         .child(
             p.control("part-tone", "Instrument", 114., s.native.tone, |s| {
-                s.native.tone = true
+                s.native.tone = true;
+                // Grid gestures can advance the revision between timer ticks.
+                // Resolve the editor on this press, before drawing its controls.
+                sync(s);
             }),
         );
     actions = actions.child(if printed {
