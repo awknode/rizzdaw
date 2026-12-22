@@ -7,6 +7,7 @@ use rizz_engine::{
 };
 
 #[cfg(feature = "workspace-experimental")]
+#[path = "automation/precision.rs"]
 mod precision;
 
 pub(super) fn height(rows: usize) -> f32 {
