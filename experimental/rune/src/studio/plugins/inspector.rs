@@ -3,6 +3,7 @@
 //! as a write address: both can change while the pointer is down.
 use super::Studio;
 use rizz_core::{DeviceId, DeviceKind, PluginInstanceId, ProjectId, edit::DeviceTarget};
+use rizz_engine::automation::{Lanes, Parameter, Point, Shape};
 use rizz_plugin_clap::param_ui::GenericParam;
 use std::time::{Duration, Instant};
 
@@ -75,6 +76,8 @@ pub(super) struct Inspector {
     generation: u64,
     next: Option<Instant>,
     rows: Vec<GenericParam>,
+    automation: Vec<u32>,
+    bank: Option<Lanes>,
     error: Option<String>,
 }
 
@@ -84,6 +87,8 @@ impl Inspector {
         self.generation = self.generation.wrapping_add(1);
         self.next = None;
         self.rows.clear();
+        self.automation.clear();
+        self.bank = None;
         self.error = None;
     }
 
@@ -127,11 +132,37 @@ pub(super) fn poll(s: &mut Studio) -> bool {
         s.plugins.param = 0;
     }
     let ctl = &s.song.ctl;
-    s.plugins
-        .inspector
-        .refresh(target, Instant::now(), |instance| {
-            ctl.effect_params(instance)
-        })
+    let inspector = &mut s.plugins.inspector;
+    let mut eligible = None;
+    let changed = inspector.refresh(target, Instant::now(), |instance| {
+        let rows = ctl.effect_params(instance)?;
+        if let Some(Target {
+            owner: DeviceTarget::Track(track),
+            enabled: true,
+            library: false,
+            ..
+        }) = target
+        {
+            if !ctl.track_locked(track)? {
+                eligible = Some(ctl.plugin_automation_ids(instance, &rows));
+            }
+        }
+        Ok(rows)
+    });
+    if let Some(ids) = eligible
+        && (changed || ids != inspector.automation)
+    {
+        if let Some(Target {
+            owner: DeviceTarget::Track(track),
+            ..
+        }) = target
+        {
+            inspector.bank = s.song.doc().track(track).and_then(|t| Lanes::read(t).ok());
+        }
+        inspector.automation = ids;
+        return true;
+    }
+    changed
 }
 
 pub(super) struct Snapshot<'a> {
@@ -165,6 +196,82 @@ pub(super) struct Gesture {
 }
 
 impl Snapshot<'_> {
+    pub fn point_controls(
+        &self,
+        s: &Studio,
+        row: &GenericParam,
+        p: &super::Palette,
+        u: f32,
+    ) -> Option<rune::El> {
+        let inspector = &s.plugins.inspector;
+        if !inspector.automation.contains(&row.info.id) {
+            return None;
+        }
+        let bank = inspector.bank.as_ref()?;
+        let tick = s.position.max(0);
+        let point = bank
+            .lanes
+            .iter()
+            .find(|lane| {
+                lane.device == self.target.device
+                    && matches!(lane.parameter, Parameter::Plugin {id,..} if id == row.info.id)
+            })
+            .and_then(|lane| {
+                lane.points
+                    .binary_search_by_key(&tick, |point| point.tick)
+                    .ok()
+                    .map(|index| lane.points[index])
+            });
+        let value = row.value?;
+        let next = Point {
+            tick,
+            value,
+            shape: point.map_or(Shape::Linear, |p| p.shape),
+        };
+        let write = self.begin(row);
+        let remove = write.clone();
+        let key = format!("param-lane-{}-{}-{tick}", write.key(), self.target.revision);
+        let ready = !s.playing && !s.song.ctl.plugin_changes_pending();
+        let label = if point.is_some() { "Replace" } else { "Write" };
+        let hint = if s.playing {
+            "Stop playback to edit a point".into()
+        } else if !ready {
+            "Waiting for the last plugin edit to commit".into()
+        } else {
+            format!(
+                "{label} {} automation at tick {tick} with the current setting",
+                row.info.name
+            )
+        };
+        let mut controls = rune::el().key(key.clone()).size(110. * u, 29. * u).child(
+            p.control(
+                &format!("{key}-write"),
+                label,
+                70.,
+                point.is_some(),
+                move |s| write.point(s, tick, point, Some(next)),
+            )
+            .press_on_return()
+            .disabled(!ready || point == Some(next))
+            .label(hint.clone())
+            .help(hint)
+            .absolute(0., 0.),
+        );
+        if let Some(old) = point {
+            controls = controls.child(
+                p.control(&format!("{key}-remove"), "×", 30., false, move |s| {
+                    remove.point(s, tick, Some(old), None)
+                })
+                .press_on_return()
+                .disabled(!ready)
+                .label(format!("Remove {} point at tick {tick}", row.info.name))
+                .help(format!("Remove point · {tick} ticks · value {}", old.value))
+                .absolute(75. * u, 0.),
+            );
+        }
+        Some(controls)
+    }
+
     pub fn begin(&self, row: &GenericParam) -> Gesture {
         Gesture {
             target: self.target,
@@ -175,6 +282,31 @@ impl Snapshot<'_> {
 }
 
 impl Gesture {
+    fn point(&self, s: &mut Studio, tick: i64, old: Option<Point>, new: Option<Point>) {
+        let DeviceTarget::Track(track) = self.target.owner else {
+            return;
+        };
+        if selected(s) != Some(self.target)
+            || !self.target.enabled
+            || s.playing
+            || s.position.max(0) != tick
+            || self.generation != s.plugins.inspector.generation
+        {
+            return;
+        }
+        let doc = s.song.doc().clone();
+        s.run(|ctl| {
+            ctl.edit_plugin_automation(
+                &doc,
+                self.target.revision,
+                (track, self.target.device, self.target.instance),
+                &self.before,
+                old,
+                new,
+            )
+        });
+    }
+
     pub fn key(&self) -> String {
         format!(
             "{}-{}-{}-{}-{}",

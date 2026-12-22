@@ -536,7 +536,9 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
             if len == 0 {
                 return panel.child(p.label("No visible plugin parameters", 13., 550., p.dim));
             }
-            let name_w = (width - 96.) * 0.58;
+            let show_points =
+                enabled && width >= 445. && s.page != crate::Page::Plugins && !s.playing;
+            let name_w = (width - if show_points { 206. } else { 96. }) * 0.58;
             let value_x = name_w + 10.;
             panel = panel
                 .child(
@@ -571,6 +573,11 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                     .clone()
                     .or_else(|| param.value.map(|v| format!("{v:.3}")))
                     .unwrap_or_else(|| "—".into());
+                let mut end = width;
+                if show_points && let Some(buttons) = snapshot.point_controls(s, param, p, u) {
+                    end -= 110.;
+                    panel = panel.child(buttons.absolute(end * u, y - 6. * u));
+                }
                 panel = panel
                     .child(
                         p.label(&param.info.name, 13., 550., p.dim)
@@ -581,7 +588,7 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                     )
                     .child(
                         p.label(&value, 13., 600., p.accent)
-                            .w(((width - 88. - value_x) * u).max(1.))
+                            .w(((end - 88. - value_x) * u).max(1.))
                             .truncate()
                             .help_when_truncated(value.clone())
                             .absolute(value_x * u, y),
@@ -611,7 +618,7 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                             ))
                             .press_on_return()
                             .disabled(v == val.clamp(0., 1.))
-                            .absolute((width - 82. + 44. * k as f32) * u, y - 6. * u),
+                            .absolute((end - 82. + 44. * k as f32) * u, y - 6. * u),
                         );
                     }
                 }

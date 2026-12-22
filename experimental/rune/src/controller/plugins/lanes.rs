@@ -163,6 +163,19 @@ fn with_lane(doc: &Document, track: TrackId, lane: Lane) -> Result<Document> {
 }
 
 impl DocumentController {
+    /// One pass over the polled generic list. The UI must not call into an
+    /// effect for every displayed row or treat writable as automatable.
+    pub fn plugin_automation_ids(&self, instance: Id, rows: &[GenericParam]) -> Vec<u32> {
+        if !self.plugin_live(instance) || self.audio.plugins.host.is_instrument(instance) {
+            return Vec::new();
+        }
+        let supported = self.audio.plugins.host.effect_automation_ids(instance);
+        eligible(&supported, rows.to_vec())
+            .into_iter()
+            .map(|p| p.info.id)
+            .collect()
+    }
+
     fn automation_effect(
         &self,
         (track, device, instance): (TrackId, DeviceId, Id),
