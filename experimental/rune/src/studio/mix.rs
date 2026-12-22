@@ -28,6 +28,9 @@ mod console;
 #[cfg(feature = "workspace-experimental")]
 #[path = "mix/history.rs"]
 mod history;
+#[cfg(feature = "workspace-experimental")]
+#[path = "mix/navigator.rs"]
+mod navigator;
 
 const WORKSPACE: bool = cfg!(feature = "workspace-experimental");
 
@@ -117,6 +120,8 @@ pub struct State {
     meters: RefCell<Meters>,
     #[cfg(feature = "workspace-experimental")]
     history: history::History,
+    #[cfg(feature = "workspace-experimental")]
+    navigator: navigator::State,
     entry: Option<Entry>,
     routing_entry: Option<RoutingEntry>,
     expanded_sends: HashSet<TrackId>,
@@ -890,6 +895,8 @@ fn dispatch_input(s: &mut Studio, target: Target, input: Input, tx: &mut Tx) {
 /// such as undo. Committing gestures have already cleared their active source,
 /// so this is a no-op for the edit they are in the middle of publishing.
 pub fn cancel_gestures(s: &mut Studio) {
+    #[cfg(feature = "workspace-experimental")]
+    s.mix.navigator.dismiss();
     let active: Vec<_> = s
         .mix
         .controls
@@ -1874,6 +1881,22 @@ fn arrange_mixer_channels(
     tracks: &[Arc<Track>],
     folded: &HashSet<TrackId>,
 ) -> (Vec<usize>, Vec<usize>) {
+    let mut ordered = Vec::new();
+    let returns = visit_channels(tracks, folded, |index, _, hidden| {
+        if !hidden {
+            ordered.push(index);
+        }
+    });
+    (ordered, returns)
+}
+
+/// One traversal for both projections. Hidden descendants belong to the
+/// outermost folded ancestor, including when their own parent is folded.
+fn visit_channels(
+    tracks: &[Arc<Track>],
+    folded: &HashSet<TrackId>,
+    mut visit: impl FnMut(usize, Option<TrackId>, bool),
+) -> Vec<usize> {
     let patches: Vec<_> = tracks.iter().map(|t| v2::Patch::read(t).ok()).collect();
     let groups: HashSet<_> = tracks
         .iter()
@@ -1901,25 +1924,23 @@ fn arrange_mixer_channels(
         }
     }
 
-    let mut ordered = Vec::new();
     let mut stack = Vec::new();
     for root in roots.into_iter().chain(0..tracks.len()) {
-        stack.push((root, true));
-        while let Some((index, visible)) = stack.pop() {
+        stack.push((root, None, false));
+        while let Some((index, parent, hidden)) = stack.pop() {
             if std::mem::replace(&mut seen[index], true) {
                 continue;
             }
             let track = &tracks[index];
-            if visible {
-                ordered.push(index);
-            }
+            visit(index, parent, hidden);
             if let Some(items) = children.get(&track.id()) {
-                let show = visible && !folded.contains(&track.id());
-                stack.extend(items.iter().rev().map(|&child| (child, show)));
+                let owner = if hidden { parent } else { Some(track.id()) };
+                let hide = hidden || folded.contains(&track.id());
+                stack.extend(items.iter().rev().map(|&child| (child, owner, hide)));
             }
         }
     }
-    (ordered, returns)
+    returns
 }
 
 fn channel_kind(s: &Studio, track: &Track) -> ChannelKind {
@@ -2123,6 +2144,8 @@ fn value_control(
 }
 
 fn open_routing_popup(s: &mut Studio, popup: RoutingPopup, tx: &mut Tx) {
+    #[cfg(feature = "workspace-experimental")]
+    s.mix.navigator.dismiss();
     s.mix.popup = Some(popup);
     tx.focus("mix-routing-popup", false);
     tx.instant();
@@ -3415,11 +3438,7 @@ fn strip(
                         t,
                     )
                     .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                        if folded {
-                            s.mix.folded_groups.remove(&track_id);
-                        } else {
-                            s.mix.folded_groups.insert(track_id);
-                        }
+                        set_group_fold(s, track_id, !folded);
                         tx.instant();
                     }),
                     MixerControlRow::Select,
@@ -3895,6 +3914,14 @@ fn move_mixer_cursor(s: &mut Studio, strip: MixerStrip, tx: &mut Tx) {
     tx.instant();
 }
 
+fn set_group_fold(s: &mut Studio, track: TrackId, folded: bool) {
+    if folded {
+        s.mix.folded_groups.insert(track);
+    } else {
+        s.mix.folded_groups.remove(&track);
+    }
+}
+
 fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx, strip_height: f32) {
     match item {
         MixerControlItem::AddReturn => open_routing_popup(s, RoutingPopup::AddReturn, tx),
@@ -3910,9 +3937,8 @@ fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx, stri
             }
         }
         MixerControlItem::GroupFold(track) => {
-            if !s.mix.folded_groups.remove(&track) {
-                s.mix.folded_groups.insert(track);
-            }
+            let folded = s.mix.folded_groups.contains(&track);
+            set_group_fold(s, track, !folded);
         }
         MixerControlItem::Pan { target, .. } | MixerControlItem::Volume { target, .. } => {
             // Exact entry replaces the readout in place, so it can only open
@@ -4366,6 +4392,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         &add_roving,
         t,
     );
+    let show_nav = WORKSPACE && strip_h >= 88.0 && w >= 240.0;
     let mut bank = row()
         .key("mix-bank")
         .role("grid")
@@ -4377,6 +4404,10 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .focus_ring(2.0, 2.0, t.accent)
         .on_key(move |s: &mut Studio, event, tx| bank_key(s, event, tx, strip_h))
         .on_key_up(move |s: &mut Studio, event, tx| bank_key_up(s, event, tx, strip_h));
+    #[cfg(feature = "workspace-experimental")]
+    if show_nav {
+        bank = bank.on_key_preview(navigator::shortcut);
+    }
     if let Some(active_key) = active_key {
         bank = bank.active_descendant(active_key);
     }
@@ -4385,6 +4416,17 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         bank = bank.child(bus_bank.absolute(bank_w + bus_gap, 0.0));
     }
     let add_x = (w - t.inset - 76.0).max(t.inset) - t.inset;
+    let header_space = if show_nav { 166.0 } else { 92.0 };
+    let title = text(format!("Mixer   /   {} channels", tracks.len()))
+        .font(SECTION)
+        .color(t.text);
+    let title = if show_nav {
+        title
+            .w((w - 2.0 * t.inset - header_space).clamp(0.0, 202.0))
+            .truncate_fade()
+    } else {
+        title
+    };
     let bank = bank
         .child(master_strip.absolute(master_x - t.inset, 0.0))
         .child(add_return.absolute(add_x, if compact { -29.0 } else { -42.0 }));
@@ -4395,17 +4437,12 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .label("Mixer")
         .size(w, h)
         .fill(t.background)
-        .child(
-            text(format!("Mixer   /   {} channels", tracks.len()))
-                .font(SECTION)
-                .color(t.text)
-                .absolute(t.inset, if compact { 8.0 } else { 17.0 }),
-        )
+        .child(title.absolute(t.inset, if compact { 8.0 } else { 17.0 }))
         .child(
             text(hint)
                 .font(CAPTION)
                 .color(t.secondary)
-                .w((console_w - 302.0).max(0.0))
+                .w((console_w - 210.0 - header_space).max(0.0))
                 .truncate_fade()
                 .absolute(t.inset + 210.0, if compact { 10.0 } else { 20.0 }),
         )
@@ -4429,6 +4466,16 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 .fill(t.stroke)
                 .a11y_hidden(),
         );
+    }
+    #[cfg(feature = "workspace-experimental")]
+    if show_nav {
+        root = root.child(
+            navigator::trigger(t)
+                .absolute(t.inset + add_x - 78.0, if compact { 7.0 } else { 14.0 }),
+        );
+        if let Some(panel) = navigator::overlay(s, &projection, w, h, top, t) {
+            root = root.child(panel);
+        }
     }
     root.child(routing_overlay(s, w, h, t, &projection.routes))
 }
@@ -5586,6 +5633,123 @@ mod tests {
         rt.frame(0.016);
         assert!(!rt.state.mix.folded_groups.contains(&group));
         assert!(rt.find(&format!("mix-strip-{}", originals[0])).is_some());
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn navigator_folds_real_groups_and_reaches_both_pinned_kinds() -> anyhow::Result<()> {
+        let (mut rt, originals, group, bus) = grouped_runtime()?;
+        let before = rt.state.song.doc().clone();
+        rt.frame(0.);
+        assert!(rt.find("mix-navigator").is_none());
+        rt.click(&format!("mix-select-{}", originals[0]));
+        rt.frame(0.016);
+        key(&mut rt, Key::Text("b".into()));
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-navigator"));
+        key(&mut rt, Key::Up);
+        assert_eq!(
+            bank_active_descendant(&rt),
+            Some(format!("mix-select-{}", originals[0]))
+        );
+        key(&mut rt, Key::Left);
+        assert!(rt.state.mix.folded_groups.contains(&group));
+        assert_eq!(
+            bank_active_descendant(&rt),
+            Some(format!("mix-select-{group}"))
+        );
+        assert_eq!(before.tracks()[rt.state.track].id(), originals[0]);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("+ 2 hidden"))
+        );
+        for id in &originals[..2] {
+            assert!(rt.find(&format!("mix-nav-row-{id}")).is_none());
+            assert!(rt.find(&format!("mix-strip-{id}")).is_none());
+        }
+        key(&mut rt, Key::Down);
+        key(&mut rt, Key::Enter);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(
+            bank_active_descendant(&rt),
+            Some(format!("mix-select-{bus}"))
+        );
+        assert_eq!(before.tracks()[rt.state.track].id(), bus);
+        rt.click("mix-nav-open");
+        rt.frame(0.016);
+        rt.click(&format!("mix-nav-fold-{group}"));
+        rt.frame(0.016);
+        assert!(!rt.state.mix.folded_groups.contains(&group));
+        rt.click("mix-nav-select-master");
+        rt.frame(0.016);
+        assert_eq!(
+            bank_active_descendant(&rt).as_deref(),
+            Some("mix-volume-master")
+        );
+        assert_eq!(before.tracks()[rt.state.track].id(), bus);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn navigator_reveals_unmounted_strip_and_escape_preserves_bank_cursor() -> anyhow::Result<()> {
+        let mut rt = narrow_scroll_runtime()?;
+        let last = rt.state.song.doc().tracks().last().unwrap().id();
+        let strip = format!("mix-strip-{last}");
+        rt.frame(0.);
+        assert!(rt.find(&strip).is_none());
+        rt.click("mix-nav-open");
+        rt.frame(0.016);
+        key(&mut rt, Key::End);
+        key(&mut rt, Key::Up);
+        key(&mut rt, Key::Enter);
+        assert!(rt.find(&strip).is_some());
+        assert_eq!(
+            bank_active_descendant(&rt),
+            Some(format!("mix-select-{last}"))
+        );
+        assert_eq!(rt.state.song.doc().tracks()[rt.state.track].id(), last);
+        key(&mut rt, Key::Text("b".into()));
+        key(&mut rt, Key::Home);
+        key(&mut rt, Key::Escape);
+        assert!(rt.find("mix-navigator").is_none());
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(
+            bank_active_descendant(&rt),
+            Some(format!("mix-select-{last}"))
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn compact_navigator_fits_and_drops_stale_projection() -> anyhow::Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = super::super::score::Score::load(&path, true)?;
+        let mut rt = Runtime::new(
+            Studio::new(song),
+            |s: &Studio, _: &mut rune::Cx<Studio>| view(s, 320., 132.),
+            (320., 132.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        rt.click("mix-nav-open");
+        rt.frame(0.016);
+        let elements = rt.elements();
+        for name in ["mix-navigator", "mix-nav-channels", "mix-nav-pinned"] {
+            let [x, y, w, h] = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(name))
+                .unwrap()
+                .rect;
+            assert!(x >= 0. && y >= 0. && x + w <= 320.5 && y + h <= 132.5 && h >= 24.);
+        }
+        rt.state.song.ctl.add_track("Changed while browsing")?;
+        rt.frame(0.016);
+        assert!(rt.find("mix-navigator").is_none());
         Ok(())
     }
 
