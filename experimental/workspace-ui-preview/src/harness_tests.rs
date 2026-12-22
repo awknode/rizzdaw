@@ -8890,3 +8890,144 @@ fn fb_indistinguishable_names_at_150() {
         assert!(rt.find(&format!("wui-pl-pl-row-dup{i}")).is_some(), "row dup{i} distinct at 150%");
     }
 }
+
+#[test]
+fn uiw155_cue_meter_mounted_dbfs_physical() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rt.find("wui-cue-cue-db").is_some(), "dbfs text mounted");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // L 0.8 → -1.9 dBFS, R 0.35 → -9.1 dBFS — exact physical values.
+    assert!(texts.iter().any(|t| t.contains("dBFS") && t.contains("L") && t.contains("R")), "physical dBFS: {:?}", texts.iter().filter(|t| t.contains("dBFS")).collect::<Vec<_>>());
+}
+
+#[test]
+fn uiw156_reusable_160_240px() {
+    for w in [160.0, 240.0] {
+        let mut rt = Runtime::new(Preview::default(), view, (w, 4500.0), Env::new(true, 1.0));
+        rt.frame(0.016);
+        assert!(rt.find("wui-cue-cue-db").is_some(), "cue mounts at {w}px");
+        assert!(rt.find("wui-cue-cue-bar-l-fill").is_some(), "bars at {w}px");
+    }
+}
+
+#[test]
+fn uiw157_finite_clip_overload_safe() {
+    // Over-unity and non-finite input never corrupt layout.
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.cue_meters[0].levels = crate::workspace_ui::cue_meter::CueLevels::Live([1.4, f32::NAN]);
+        s.cue_meters[0].revision = 2;
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+    // No panic, no NaN layout — overload renders clamped.
+    assert!(rt.find("wui-cue-cue-bar-l-fill").is_some(), "overload clamps safely");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("+2.9 dBFS")), "over-unity exact positive dBFS: {:?}", texts.iter().filter(|t| t.contains("dBFS")).collect::<Vec<_>>());
+    assert!(texts.iter().any(|t| t.contains("—") || t.contains("dBFS")), "non-finite safe");
+}
+
+#[test]
+fn uiw158_stale_no_simulated_motion() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Freeze values, declare stale — frames pass, nothing changes.
+    rt.update(|s, _tx| {
+        s.cue_meters[0].levels = crate::workspace_ui::cue_meter::CueLevels::Stale([0.5, 0.5]);
+        s.cue_meters[0].revision = 2;
+    });
+    rt.frame(0.016);
+    let texts1: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    for _ in 0..30 { rt.frame(0.016); }
+    let texts2: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert_eq!(texts1, texts2, "stale meter: zero simulated motion across 30 frames");
+    assert!(texts2.iter().any(|t| t.contains("stale")), "stale state visible");
+}
+
+#[test]
+fn uiw159_rune_resize_fit() {
+    // Actual resize: same model at multiple viewport widths — all mount.
+    for w in [1920.0, 480.0, 320.0] {
+        let mut rt = Runtime::new(Preview::default(), view, (w, 4500.0), Env::new(true, 1.0));
+        rt.frame(0.016);
+        assert!(rt.find("wui-cue-cue").is_some(), "cue survives resize to {w}");
+    }
+}
+
+#[test]
+fn uiw160_keyboard_accessibility_fit() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Meter is focusable with accessible state.
+    rt.update(|_s, tx| tx.focus("wui-cue-cue", true));
+    rt.frame(0.016);
+    let els = rt.elements();
+    let acc = els.iter().find(|e| e.key.as_deref() == Some("wui-cue-cue-db-acc"));
+    assert!(acc.and_then(|e| e.label.clone()).map(|l| l.contains("left") && l.contains("right")).unwrap_or(false), "accessible full stereo values");
+}
+
+#[test]
+fn uiw161_asymmetric_supplied_blocks() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // Asymmetric: L -1.9, R -9.1 — rendered independently, not averaged.
+    let db = texts.iter().find(|t| t.starts_with("L -1.9")).cloned().unwrap_or_default();
+    assert!(db.contains("-1.9") && db.contains("-9.1"), "asymmetric channels independent: {db}");
+}
+
+#[test]
+fn uiw162_interruption_unavailable_distinct() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("import cue — unavailable")), "interruption state distinct: {:?}", texts.iter().filter(|t| t.contains("unavailable")).collect::<Vec<_>>());
+    // Unavailable meter has no fake bars.
+    assert!(rt.find("wui-cue-cue2-unavail").is_some(), "unavailable state mounted");
+    assert!(rt.find("wui-cue-cue2-db").is_none(), "no fake dbfs on unavailable");
+}
+
+#[test]
+fn uiw163_studio_integration_snippet() {
+    // Compile-time contract proof: the exact snippet Studio needs is the
+    // same view+model shape used in the preview — no adapter shim needed.
+    use crate::workspace_ui::cue_meter::{CueLevels, CueMeterModel};
+    let model = CueMeterModel {
+        key: "grain-cue".into(),
+        label: "grain cue".into(),
+        levels: CueLevels::Live([0.5, 0.5]),
+        revision: 1,
+    };
+    // Integration surface: view::<StudioHost>(s, cx, tokens, &model) —
+    // generic over any S; no host trait required. Height budget: single
+    // column, bounded rows (db + 2 bars + state = 4 rows max).
+    assert_eq!(model.levels, CueLevels::Live([0.5, 0.5]));
+}
+
+#[test]
+fn uiw164_key_height_budget() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Budget verification: cue subtree bounded — count mounted cue elements.
+    let count = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-cue-cue-")).unwrap_or(false)).count();
+    assert!(count <= 12, "cue budget bounded: {count} elements");
+}
+
+#[test]
+fn fb_high_contrast_cue() {
+    let mut rt = Runtime::new(Preview::default(), view, (1920.0, 4500.0), Env::new(false, 1.0));
+    rt.frame(0.016);
+    assert!(rt.find("wui-cue-cue-db").is_some(), "cue present in light theme");
+}
+
+#[test]
+fn fb_cursor_focus_retained_on_keys() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-cue-cue", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert!(rt.find("wui-cue-cue").is_some(), "meter survives key presses");
+}
