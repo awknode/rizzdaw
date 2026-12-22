@@ -134,6 +134,27 @@ fn deleted_targets_fall_back_only_for_the_main_output() {
 }
 
 #[test]
+fn overview_keeps_unresolved_inputs_and_their_saved_taps() {
+    use crate::workspace_ui::key_routes::KeyMeter;
+    let doc = session();
+    let mut lead = Patch::read(&doc.tracks()[0]).unwrap();
+    lead.duck_from = Some(doc.tracks()[1].id());
+    lead.duck.key_tap = Tap::PreFader;
+    let owner = Arc::new(lead.apply(&doc.tracks()[0]).unwrap());
+    let missing = doc.with_tracks(vec![owner.clone()]);
+    let model = super::overview::inputs(&missing, &owner, 7).unwrap();
+    assert_eq!(model.routes.len(), 2);
+    let duck = &model.routes[0];
+    let insert = &model.routes[1];
+    assert!(!duck.resolved && !insert.resolved);
+    assert_ne!(duck.route_id, insert.route_id);
+    assert!(duck.pre_fader && !insert.pre_fader);
+    assert_eq!(duck.meter, KeyMeter::Unsupported);
+    assert_eq!(insert.meter, KeyMeter::NoReading);
+    assert!(insert.target_name.contains("Compressor"));
+}
+
+#[test]
 fn fit_keeps_dependency_order_and_separates_siblings_across_sizes() {
     let graph = Graph::read(&session()).unwrap();
     for [w, h] in [[1200., 600.], [800., 360.], [546., 150.]] {
@@ -237,6 +258,96 @@ fn map_runtime() -> anyhow::Result<Runtime<Studio>> {
         (1280., 760.),
         Env::new(true, 1.),
     ))
+}
+
+#[test]
+fn compose_map_shows_only_selected_key_inputs_without_editing() -> anyhow::Result<()> {
+    use crate::{layout::BottomTab, workspace};
+    use rizz_core::edit::DeviceTarget;
+    use rizzdaw_rune::mixer::Action;
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow.rizz.json");
+    let mut s = Studio::new(Score::load(&path, true)?);
+    let ctl = &mut s.song.ctl;
+    let source = ctl.project().tracks()[0].id();
+    let owner = ctl.project().tracks()[1].id();
+    let device = ctl.insert_builtin(DeviceTarget::Track(owner), 0, BuiltinKind::Compressor)?;
+    let intent = ctl
+        .mixer_strips()
+        .into_iter()
+        .find(|strip| strip.track == owner)
+        .unwrap()
+        .intent(Action::Key {
+            device,
+            source: Some(source),
+        })
+        .unwrap();
+    ctl.apply_mixer_intent(intent)?;
+    ctl.set_mix_duck(owner, Some(source), 6.)?;
+    let original = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    s.switch(Page::Arrange);
+    s.layout = Default::default();
+    s.layout.bottom_tab = BottomTab::Editor;
+    s.layout.bottom_open = true;
+    s.select_track(1);
+    workspace::open(&mut s);
+    assert!(workspace::route_editor(&mut s, Page::Routing));
+    let mut rt = Runtime::new(
+        s,
+        |s, cx: &mut Cx<Studio>| {
+            let p = Palette::new(s.style, 1600., 900., 1.);
+            workspace::view(s, cx, &p, 1600., 900.)
+        },
+        (1600., 900.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.016);
+    assert!(rt.find("route-scene").is_some());
+    assert!(rt.find("route-connections").is_some());
+    let row = format!("wui-keyroute-mix-map-{owner}-row-{device}-{source}");
+    let label = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+            .unwrap()
+    };
+    assert_eq!(
+        label(&row),
+        "Carbon break → Soft sub · 01 Compressor (post tap) — no reading"
+    );
+    assert_eq!(
+        label(&format!("wui-keyroute-mix-map-{owner}-row-duck-{source}")),
+        "Carbon break → Soft sub · Duck (post tap) — meter unsupported"
+    );
+    let node = format!("route-node-{source}");
+    let (x, y) = rt.find(&node).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    assert_eq!(rt.state.routing.hovered, Some(source));
+    assert!(rt.find(&row).is_some());
+    rt.click(&node);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find(&row).is_none());
+    let empty = format!("wui-keyroute-mix-map-{source}-empty");
+    assert!(rt.find(&empty).is_some(), "outgoing keys are not inputs");
+    rt.click("route-edit");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("route-map").is_some());
+    assert!(rt.find(&empty).is_none());
+    rt.click("route-map");
+    rt.update(|s, _| assert!(workspace::route_editor(s, Page::Notes)));
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("route-graph").is_none());
+    assert!(rt.find(&empty).is_none());
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    Ok(())
 }
 
 #[test]
