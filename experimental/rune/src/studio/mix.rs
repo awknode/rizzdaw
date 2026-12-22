@@ -31,6 +31,8 @@ mod console;
 #[cfg(feature = "workspace-experimental")]
 #[path = "mix/detail.rs"]
 mod detail;
+#[path = "mix/group.rs"]
+mod group;
 #[cfg(feature = "workspace-experimental")]
 #[path = "mix/history.rs"]
 mod history;
@@ -127,6 +129,7 @@ impl Sections {
 
 #[derive(Default)]
 pub struct State {
+    group: group::State,
     bank: RefCell<Option<Arc<bank::Projection>>>,
     controls: RefCell<HashMap<Target, Control>>,
     routing_controls: RefCell<HashMap<RoutingTarget, Control>>,
@@ -996,6 +999,7 @@ pub fn cancel_gestures(s: &mut Studio) {
 
 /// Finish idle wheel bursts. Rune wakes this poll from the control adapter.
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    let stale_group = group::discard_stale(s, tx);
     let stale_entry = s
         .mix
         .entry
@@ -1043,7 +1047,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         .iter()
         .filter_map(|(&target, control)| control.active().then_some(target))
         .collect();
-    let had_active = stale_entry || !active.is_empty() || !routing_active.is_empty();
+    let had_active = stale_group || stale_entry || !active.is_empty() || !routing_active.is_empty();
     for target in active {
         dispatch_input(s, target, Input::Poll(now), tx);
     }
@@ -3503,7 +3507,7 @@ fn strip(
         let header = el()
             .key(format!("mix-select-{key}"))
             .role("button")
-            .label(format!("Select {full_name}"))
+            .label(group::select_label(s, track))
             .checked(selected)
             .size(width, HEADER_H)
             .fill(Color::TRANSPARENT)
@@ -3528,19 +3532,6 @@ fn strip(
             (kind.tag(), t.secondary)
         };
         body = body
-            .child(
-                text(format!("{:02}", i + 1))
-                    .font(if WORKSPACE { SMALL_NUMBER } else { MICRO })
-                    .color(if selected && WORKSPACE {
-                        t.accent
-                    } else {
-                        t.secondary
-                    })
-                    .w((width - 45.0 - title_x).max(18.0))
-                    .truncate_fade()
-                    .absolute(title_x, 12.0)
-                    .a11y_hidden(),
-            )
             .child(
                 text(tag.0)
                     .font(MICRO)
@@ -3580,7 +3571,8 @@ fn strip(
                     t,
                 )
                 .absolute(0.0, 0.0),
-            );
+            )
+            .child(group::mark(s, track, i, t).absolute(title_x, 5.));
         if kind == ChannelKind::Group {
             let folded = s.mix.folded_groups.contains(&track_id);
             body = body.child(
@@ -4164,6 +4156,9 @@ fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, strip_height: f
     if s.mix.entry.is_some() || s.mix.routing_entry.is_some() {
         return false;
     }
+    if group::shortcut(s, event, tx) {
+        return true;
+    }
     if let Key::Text(text) = &event.key {
         let mute = text.eq_ignore_ascii_case("m");
         let solo = text.eq_ignore_ascii_case("s");
@@ -4419,12 +4414,14 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     // rows (pan/readout, mute/solo, send target/level) have distinct cells.
     let column_count = strip_order.len().max(1) * 2;
 
+    let count = group::count(s);
+    let group_w = if count > 0 { 90. } else { 0. };
     let show_nav = WORKSPACE
         && strip_h >= 88.0
         && w >= 240.0
-        && (precision.is_none() || w - 2. * t.inset >= 166. + 108.);
-    let detail_w = w - 2.0 * t.inset - 244.0;
-    let offer_detail = show_nav && detail_w >= 308.0;
+        && w - 2. * t.inset >= 166. + group_w + if precision.is_some() { 108. } else { 0. };
+    let offer_detail = show_nav && w - 2. * t.inset >= 552.;
+    let detail_w = w - 2.0 * t.inset - 244.0 - group_w;
     #[cfg(feature = "workspace-experimental")]
     let show_detail = offer_detail && s.mix.detail.open;
     #[cfg(not(feature = "workspace-experimental"))]
@@ -4525,12 +4522,14 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .scroll_edge_fade(18.0)
         .focusable(false)
         .child(bus_strips);
-    let hint = if WORKSPACE && w >= 920.0 {
-        "Gain dB  /  Meter dBFS · bright RMS · line holds peak     M mute · S solo · Shift fine · double-click reset"
+    let hint = if count > 0 {
+        "X toggle mark · G adjust gain and pan · Esc clear marks"
+    } else if WORKSPACE && w >= 920.0 {
+        "X mark · G group mix · Gain dB / Meter dBFS · bright RMS · line holds peak · M mute · S solo · Shift fine"
     } else if WORKSPACE {
         "Gain dB  /  Meter dBFS · bright RMS · line holds peak"
     } else {
-        "M mute · S solo · ←/→ channel · drag · Shift fine · double-click reset · click a value to type"
+        "X mark · G group mix · M mute · S solo · ←/→ channel · Shift fine · double-click reset · click a value to type"
     };
     let bus_present = !bus_indices.is_empty();
     let bus_x = t.inset + bank_w + bus_gap;
@@ -4585,7 +4584,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     // separate header slots for Meters, Bank and + Return, left to right.
     // When possible, keep the stereo header next to the compact editor.
     // The smallest useful stereo readout needs 308 points on its own.
-    let meter_width = if !show_detail {
+    let meter_width = if !show_detail || detail_w < 308. {
         0.
     } else if precision.is_none() {
         detail_w
@@ -4597,7 +4596,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let mut bank = row()
         .key("mix-bank")
         .role("grid")
-        .label("Mixer strips. Left and Right move between strips; Up and Down move through controls; Enter activates; Page Up and Page Down adjust values.")
+        .label(format!("Mixer strips. Left and Right move between strips; Up and Down move through controls; Enter activates; Page Up and Page Down adjust values. {count} marked. X toggles a strip, G adjusts marked strips, Escape clears marks."))
         .row_count(row_count)
         .column_count(column_count)
         .size(console_w, strip_h)
@@ -4625,7 +4624,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         166.0
     } else {
         92.0
-    };
+    } + group_w;
     if let Some(target) = precision {
         let x = if meter_width > 0. {
             meter_width + 12.
@@ -4658,11 +4657,16 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 .fill(t.stroke)
                 .a11y_hidden(),
         );
+    if count > 0 {
+        root = root.child(
+            group::trigger(s, count, t).absolute(w - t.inset - header_space, (top - 24.) / 2.),
+        );
+    }
     if !show_detail && precision.is_none() {
         let title = text(format!("Mixer   /   {} channels", tracks.len()))
             .font(SECTION)
             .color(t.text);
-        let title = if show_nav {
+        let title = if show_nav || count > 0 {
             title
                 .w((w - 2.0 * t.inset - header_space).clamp(0.0, 202.0))
                 .truncate_fade()
@@ -4722,7 +4726,11 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     if let Some(editor) = send_entry::overlay(s, w, h, t) {
         root = root.child(editor);
     }
-    root.child(routing_overlay(s, w, h, t, &projection.routes))
+    root = root.child(routing_overlay(s, w, h, t, &projection.routes));
+    if let Some(editor) = group::editor(s, w, h, t) {
+        root = root.child(editor);
+    }
+    root
 }
 
 pub(super) fn ceiling_caption(state: MasterCeiling, gain: f32) -> (String, String, bool) {
@@ -5581,6 +5589,159 @@ mod tests {
             states.contains(&"checked"),
             "the repainted strip shows the solo state it never lost: {states:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn group_mix_noncontiguous_marks_adjust_both_axes_in_one_undo() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let projection = bank::Projection::for_view(&rt.state);
+        let [a, skip, b] =
+            [0, 1, 2].map(|i| rt.state.song.doc().tracks()[projection.channels[i]].id());
+        for (id, db, pan) in [(a, -12., -0.5), (b, -6., 0.25)] {
+            rt.state.song.ctl.set_volume(id, db)?;
+            rt.state.song.ctl.set_pan(id, pan)?;
+        }
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.frame(0.);
+        rt.click(&format!("mix-mark-{a}"));
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        key(&mut rt, Key::Right);
+        key(&mut rt, Key::Right);
+        key(&mut rt, Key::Text("x".into()));
+        assert_eq!(bank_active_descendant(&rt), Some(format!("mix-select-{b}")));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.text.as_deref() == Some("Group 2 · G"))
+        );
+        key(&mut rt, Key::End);
+        key(&mut rt, Key::Text("x".into()));
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Master));
+        assert_eq!(group::count(&rt.state), 2);
+        assert!(rt.find("mix-mark-master").is_none());
+        key(&mut rt, Key::Text("g".into()));
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-group-db"));
+        assert!(accessibility_node(&rt.accessibility_json(), "mix-group-pan").is_some());
+        #[cfg(feature = "workspace-experimental")]
+        assert!(rt.elements().iter().any(|e| {
+            e.key.as_deref() == Some("wui-ngr-mix-summary")
+                && e.text.as_deref().is_some_and(|s| {
+                    s.contains("gain mixed") && s.contains("pan mixed -50.0…+25.0%")
+                })
+        }));
+        rt.paste("+3 dB");
+        key(&mut rt, Key::Tab);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-group-pan"));
+        rt.paste("-25%");
+        key(&mut rt, Key::Enter);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Master));
+        assert_eq!(group::count(&rt.state), 0);
+        let after = rt.state.song.doc().clone();
+        for (id, db, pan) in [(a, -9., -0.75), (b, -3., 0.)] {
+            let track = after.track(id).unwrap();
+            assert_eq!((track.volume_db().get(), track.pan()), (db, pan));
+        }
+        assert!(Arc::ptr_eq(
+            before.track(skip).unwrap(),
+            after.track(skip).unwrap()
+        ));
+        assert!(Arc::ptr_eq(before.master(), after.master()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert!(rt.state.song.ctl.redo()?);
+        assert!(Arc::ptr_eq(&after, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn group_mix_pointer_entry_rejects_whole_move_and_undo_aba() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let [a, b] = [0, 1].map(|i| rt.state.song.doc().tracks()[i].id());
+        rt.state.song.ctl.set_volume(a, -8.)?;
+        rt.state.song.ctl.set_volume(b, 5.)?;
+        let before = rt.state.song.doc().clone();
+        rt.frame(0.);
+        for id in [a, b] {
+            rt.click(&format!("mix-mark-{id}"));
+            rt.frame(0.016);
+        }
+        rt.click("mix-group-edit");
+        rt.frame(0.016);
+        rt.paste("+2");
+        rt.click("mix-group-apply");
+        rt.frame(0.016);
+        assert!(rt.find("mix-group-error").is_some());
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        key(&mut rt, Key::Escape);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(group::count(&rt.state), 2);
+        rt.click("mix-group-edit");
+        rt.frame(0.016);
+        rt.paste("-1");
+        rt.state.song.ctl.set_volume(a, -10.)?;
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.click("mix-group-apply");
+        rt.frame(0.016);
+        assert_eq!(group::count(&rt.state), 0);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert!(rt.state.song.ctl.redo()?);
+        Ok(())
+    }
+
+    #[test]
+    fn group_mix_compact_pointer_pan_only_keeps_faders_and_focus() -> anyhow::Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let mut s = Studio::new(super::super::score::Score::load(&path, true)?);
+        let ids = [0, 1].map(|i| s.song.doc().tracks()[i].id());
+        for id in ids {
+            s.song.ctl.set_pan(id, 0.)?;
+        }
+        let before = s.song.doc().clone();
+        let mut rt = Runtime::new(
+            s,
+            |s, _| view(s, 680., 180.),
+            (680., 180.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        #[cfg(feature = "workspace-experimental")]
+        {
+            rt.click("mix-detail-toggle");
+            rt.frame(0.016);
+        }
+        for id in ids {
+            rt.click(&format!("mix-mark-{id}"));
+            rt.frame(0.016);
+        }
+        assert_eq!(group::count(&rt.state), 2);
+        rt.click("mix-group-edit");
+        rt.frame(0.016);
+        rt.click("mix-group-pan");
+        rt.paste("12.5%");
+        rt.click("mix-group-apply");
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(
+            bank_active_descendant(&rt),
+            Some(format!("mix-select-{}", ids[1]))
+        );
+        for id in ids {
+            let now = rt.state.song.doc().track(id).unwrap();
+            assert_eq!(now.pan(), 0.125);
+            assert_eq!(now.volume_db(), before.track(id).unwrap().volume_db());
+        }
+        key(&mut rt, Key::Text("x".into()));
+        assert_eq!(group::count(&rt.state), 1);
+        key(&mut rt, Key::Escape);
+        assert_eq!(group::count(&rt.state), 0);
         Ok(())
     }
 
