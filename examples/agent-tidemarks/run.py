@@ -10,7 +10,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from score import BAR, BARS, BPM, FRAMES, MIX, PATCHES, RATE, RETURNS, SENDS, finish, pattern, sections
+from score import (BAR, BARS, BPM, FRAMES, MASTER_DB, MIX, PATCHES, RATE, RETURNS, SENDS,
+                   finish, pattern, sections)
 
 
 CLI = os.environ.get('RIZZDAW_CLI', 'rizzdaw-cli')
@@ -156,7 +157,7 @@ def verify(song, clips):
     media = {m['id']: m for m in song['media']}
     check(song['tempo_bpm'] == BPM and song['ppq'] == 960 and song['overview']['bars'] == BARS
           and song['overview']['note_count'] == sum(len(c['notes']) for c in clips.values())
-          and song['master']['volume_db'] == -3 and tracks.keys() == MIX.keys(), 'Master or form')
+          and song['master']['volume_db'] == MASTER_DB and tracks.keys() == MIX.keys(), 'Master or form')
     check(song['clip_count'] == song['media_count'] == len(clips) == len(media)
           and len({c['id'] for c in actual.values()}) == len(clips)
           and {c['media'] for c in actual.values()} == media.keys(), 'Expected independent backings')
@@ -211,6 +212,8 @@ def measure(wav):
               f'{name}: silent, nonfinite or clipping: {peak} dBFS')
         print(f"{name:12} {peak:.2f} dBFS peak, {summary['integrated_lufs']} LUFS")
         summaries[name] = summary
+    peak = max(row['sample_peak_dbfs'] for row in summaries.values())
+    check(-12 <= peak <= -3, f'Check mix headroom: full-song sample peak {peak} dBFS')
     wav.with_name('measurements.json').write_bytes(encode(summaries))
 
 

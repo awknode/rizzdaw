@@ -180,8 +180,11 @@ CURVES = {
     ('Flint', 'filter1.cutoff'): [(0, 1250), (12, 4200), (19, 3100), (28, 2400), (35, 4300),
                                   (36, 1050), (44, 5300), (51, 6500), (54, 1450)],
 }
-MIX = {'Drift': (-8, -.23), 'Plumb': (-4, 0), 'Shingle': (-4, 0), 'Skiff': (-8, .33),
-       'Flint': (-5, .08), 'Grotto': (-6, 0), 'Ripple': (-8, -.16)}
+# The first pass peaked at -23.35 dBFS. Lift sources together (+9 dB),
+# preserving the balance of post-fader sends. Don't double-boost the returns.
+MIX = {'Drift': (1, -.23), 'Plumb': (5, 0), 'Shingle': (5, 0), 'Skiff': (1, .33),
+       'Flint': (4, .08), 'Grotto': (-6, 0), 'Ripple': (-8, -.16)}
+MASTER_DB = 5
 RETURNS = {'Grotto': 'reverb', 'Ripple': 'delay'}
 SENDS = {'Drift': {'Grotto': -14}, 'Shingle': {'Grotto': -21}, 'Skiff': {'Ripple': -12},
          'Flint': {'Grotto': -10, 'Ripple': -15}}
@@ -196,5 +199,5 @@ def finish():
         actions.append(dict(op='route', track=track, sends=[dict(to=name, db=db, tap='post')
                                                            for name, db in sends.items()]))
     actions.extend(dict(op='mix', track=name, volume_db=db, pan=pan) for name, (db, pan) in MIX.items())
-    actions.append(dict(op='master', volume_db=-3))
+    actions.append(dict(op='master', volume_db=MASTER_DB))
     return actions
