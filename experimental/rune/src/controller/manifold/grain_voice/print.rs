@@ -121,7 +121,7 @@ fn render(mut voice: GrainVoice, rate: u32, edges: &[Edge], file: File) -> Resul
     }
     ensure!(
         signal,
-        "Silent grain print · check the source, density and note lengths"
+        "Silent grain print · choose an audible crop or adjust Position and Spray"
     );
     ensure!(
         remaining.is_empty() && u64::from(wav.duration()) == end,

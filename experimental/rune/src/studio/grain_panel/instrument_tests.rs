@@ -93,6 +93,32 @@ fn print_job(s: &mut Studio) -> Result<Job> {
 }
 
 #[test]
+fn fresh_studio_tap_sounds_about_50_ms_into_the_gate() -> Result<()> {
+    // The constant crop isolates onset from silence in the source. Use the
+    // actual keys worker so a panel override of the pack density is covered.
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut s = print_fixture(folder.path())?;
+    let revision = s.grain_panel.revision;
+    start(&mut s, revision, false)?;
+    let job = s.grain_panel.instrument.job.take().unwrap();
+    let Output::Prepared(mut voice) = job.handle.join().unwrap()? else {
+        anyhow::bail!("Expected a prepared keys voice");
+    };
+    let rate = f64::from(job.stamp.rate);
+    let frames = (GATE.as_secs_f64() * rate).round() as usize;
+    let (mut left, mut right) = (vec![0.; frames], vec![0.; frames]);
+    voice.note_on(60, VELOCITY);
+    voice.render(&mut left, &mut right);
+    let first = left
+        .iter()
+        .position(|&x| x.abs() > 1e-6)
+        .context("Silent until key release")?;
+    let ms = first as f64 * 1000. / rate;
+    assert!((49.0..=51.0).contains(&ms), "First signal at {ms} ms");
+    Ok(())
+}
+
+#[test]
 fn printed_wav_imports_from_family_folder_at_captured_playhead() -> Result<()> {
     use rizzdaw_rune::controller::BrowserImportPoll;
     let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;

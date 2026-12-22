@@ -341,7 +341,7 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64) -> El {
     } else if state.busy() {
         "Finishing old job…"
     } else if armed {
-        "Ready · 450 ms taps"
+        "Ready · 450 ms gate"
     } else {
         "Dry · bypasses mixer"
     };
@@ -379,7 +379,7 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64) -> El {
             t,
             &format!("grain-note-{pitch}"),
             name,
-            &format!("Play MIDI {pitch} for 450 milliseconds"),
+            &format!("Play MIDI {pitch}, auto-release after 450 milliseconds"),
             (width - 21.) / 8.,
             move |s| {
                 if let Err(err) = play(s, revision, pitch) {
@@ -388,6 +388,7 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64) -> El {
                 }
             },
         )
+        .help("A fresh tap starts its first grain after about 50 ms (20 grains/s). The key releases after 450 ms.")
         .press_on_return()
         .disabled(!armed || editing);
         if state.gate.is_some_and(|(p, _)| p == pitch) {
@@ -397,7 +398,7 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64) -> El {
     }
     let phrase = text_input(&state.phrase, NUMBER)
         .key("grain-phrase")
-        .label("Grain print phrase: MIDI pitches 36–84 separated by spaces, dash for rest")
+        .label("Grain print phrase: MIDI pitches 36–84 separated by spaces, dash for rest, one quarter note each")
         .single_line()
         .max_len(240)
         .placeholder("60 64 - 67", t.secondary)
@@ -412,7 +413,7 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64) -> El {
     let print = button(t, "grain-print", "Print WAV", "Save WAV and import at the playhead on a new track", 102., move |s| {
         if let Err(err) = start(s, revision, true) { report(s, err); }
     }).press_on_return().disabled(state.busy() || editing || state.phrase.text.trim().is_empty())
-        .help("Prints a fresh dry cloud in the project's Rune Media folder. Up to 64 beats or 30 s; stops after the last note's release. The WAV remains if import is cancelled.");
+        .help("Prints a fresh dry cloud in the project's Rune Media folder. Each pitch or rest lasts one quarter note at project tempo. Up to 64 beats and 30 s; stops after the last note's release. The WAV remains if import is cancelled.");
     let hint = |v: &'static str| text(v).font(CAPTION).color(t.secondary);
     col()
         .key("grain-instrument")
@@ -430,7 +431,7 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64) -> El {
             ),
         )
         .child(piano)
-        .child(hint("MIDI 36–84 · one beat each · - rests"))
+        .child(hint("MIDI 36–84 · quarter notes · - rests"))
         .child(row().gap(6.).child(phrase).child(print))
         .child(hint("Dry crop · no clip gain or effects"))
         .child(hint("Print → WAV + new track at playhead"))
