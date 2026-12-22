@@ -1,6 +1,6 @@
 # WSP2 integration and acceptance ledger
 
-Current common Linux qualification pin: **RW21** `4b891f2e9e89a5a0b10ff9f81be07a5620edecc8`, tree
+Historical common Linux qualification pin: **RW21** `4b891f2e9e89a5a0b10ff9f81be07a5620edecc8`, tree
 `ffcc67021a38eb2ac6f0520b2562f77bd6085288`. See the
 [contributor reconciliation](wsp2-deliveries.md) for subsequent source changes.
 Record follow-ups against the revision actually run. A preview
@@ -9,7 +9,22 @@ questions. No score is assigned until Baba independently assesses a playable bui
 
 ## Consolidated qualification matrix — HOLD
 
-**Successor queued:** [RW23](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7956092631) `44d70c0514092133c04913683cf70446d73d1bab`, tree `006ac021b60cb30afc0a967078e36435984f5db5`. RE1 accepted the serialized build and regression slot. RE2 retains its separate RW21 → RW22b sequence. Later engineering changes do not inherit these results.
+### RW23 through RW25 — revision-specific decisions
+
+| Scope | Source and build | Unit / controller | Mounted / genuine executable | Independent lane / native / musician |
+|---|---|---|---|---|
+| RW23 `44d70c0514092133c04913683cf70446d73d1bab` | RE1 compiled; stale `a38d56ec` receipt heading corrected by [guard reconciliation](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7957066738) | Save 12/13, Recovery 17/18: identical foreign-owner fixture | Welcome 16/31; [four isolated retained-binary reruns](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7957042557) passed | Independent source probes reproduced Recents exclusion and wrong ID. RE2 runtime repeat requested. Red. |
+| RW24 `9bb29827bb2b7a2d4c12ccca34335113688cd566`, tree `07fcb62414a73f256cf60f94f54f111e9b906faf` | [RE1 Linux](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7957058807) 97,369,536 bytes; SHA-256 `dad8a5a21b527f6d3c04ad17803c31d956236b2ebe1a2439da6d0efbfba810f2` | [Group 5/5, transport 2/2, Save 13/14, Recovery 17/18](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7957127164) | Mixer 84/84, native parts 7/7, exact menu/search 2/2, Welcome 33/33, recovery 26/26. Studio save **32/33**, Linux journey missing dialog. [Two real undo/redo runs](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7957217875) restored track 05 native Strings editor with two notes. | RE1 Xvfb. RE2, native Windows and musician pending. Red. |
+| RW25 recovery-only `290f84cbb9b7673cd18ffd8ea8db784fba73e940`, tree `8d3bce37e5f055202b3206a0c6103d280b0f7604` | Tests changed only. [RE1 build](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7957437695) matches RW24 executable bytes | [Save 14/14, Recovery 18/18, Relink 1/1, standalone checkpoint 1/1](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7957434600) | Welcome 33/33 twice including ancestor TMPDIR; recovery 26/26. Studio save still 32/33, same Linux dialog. | Red pending journey correction. No platform transfer. |
+| RW25 engineering B `b69ce251d5c3d65bd0e4a32b2345f06934e41803`, tree `de8c33d58288e13d7b9dbf2574742299588dab87` | [RE1 serialized](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7957340958), includes Linux picker and polling correction | Astra guarded `cargo test --offline --locked -j1 -p rizzdaw-cli --bin rizzdaw-cli studio::tests -- --test-threads=1` 21/21 | Studio, delivery and interactive evidence required on this pin | [RE2 follow-on](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7957351986) uses distinct `d7e072ad9514101040bacb196f007ff41f71dd39` tree `3386ec1fdcebf07d6351995252ef176a448b4c44`. Native and musician pending. |
+
+See [the recovery investigation](rw25-recovery.md) for each failed assertion and [the performance protocol](rw25-performance.md) for controlled comparisons. A failed test present in multiple filters counts once as a defect. The zero-match accessibility filter is excluded; only the two exact menu runs count. A genuine installed third-party plugin, physical listening, Windows UIA and a complete independent musician journey are still gates.
+
+### RE2 and Windows receipts
+
+- [RE2 RW22b L2-13–24](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7957642122) passed 55/55 discovered tests but reproduced the separation redo selection defect in the executable. The later RW24 RE1 successful repeats above are separate evidence.
+- [RW21 L2-08–12](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7956805718) needs a history-drained memory baseline. [L2-04 Pulse supplement](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7956900320): 48 kHz positive L/R peaks 0.292267 / 0.177368, exact-zero mute and final 1.2 s. Virtual monitor only. [RW21 Grains timing](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7956468808) measures pointer-up on the older build. Retest corrected pointer-down independently, including the 450 ms gate and meter expiry.
+- Windows [WW41–52 availability request](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7956909672) covers retained `debfe99ba9591aed14dbd84bd218b80e4f99baa6` only. The adapter dependency and mounted Linux menu tests do not verify native UIA. No combined Windows GO or Round 10 authorization.
 
 ### RE2 RW21 interactive leads — repeat requested
 
