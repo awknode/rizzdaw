@@ -1,0 +1,30 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\rc1-final\\Clean extraction\\studio.exe",
+    "studio_sha256": "5ba091ac7090abae9389947a23ebe40a3f1d28e716f8f5d157b1f932c2e91377",
+    "studio_bytes": 66558464,
+    "pipe": "manw03",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\w03",
+    "declared_backend": "default output",
+    "timestamp": "2026-12-22T01:25:40-0500"
+  },
+  "card": "W03",
+  "steps": [
+    {
+      "step": "project-open",
+      "ok": true,
+      "detail": "keys: Redo,Undo,arrangement,bar-0,bottom-close,bottom-float,bottom-slot,bottom-tab-devices"
+    },
+    {
+      "step": "typing-ready",
+      "ok": false,
+      "detail": "[]"
+    }
+  ],
+  "verdict": "PARTIAL",
+  "notes": [
+    "post-open keys sample: Redo,Undo,arrangement,bar-0,bottom-close,bottom-float,bottom-slot,bottom-tab-devices,bottom-tab-editor,bottom-tab-mixer,bottom-tabs,bottom-zoom,commands,ctx-arrange-layer,cursor,detail,footer-message,footer-status,inspector,loop,menu-bar,menu-edit,menu-file,menu-help",
+    "forge/track keys: track-a82d6551-a812-4650-911a-6ab277ea2b6c,tracks-down,tracks-up",
+    "footer timeout; tree texts: Application menus || Transport menu || Commands   Ctrl+K || Commands   Ctrl+K || Redo (nothing to redo)"
+  ]
+}

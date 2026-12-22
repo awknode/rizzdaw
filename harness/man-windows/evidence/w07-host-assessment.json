@@ -13,13 +13,17 @@
         "FL64.exe",
         "FL64 (scaled).exe"
       ],
-      "licensing": "unverified \u2014 presence of installation does not prove license state"
+      "licensing": "unverified \u2014 presence of installation does not prove license state",
+      "usable": false,
+      "owner_direction": "FL Studio may not be used (owner, 2026-12-22) \u2014 treated as no licensed host exists"
     },
     "other_hosts": "no Steinberg/Ableton/Reaper/Bitwig/Studio One installations found in Program Files"
   },
   "notes": [
+    "Owner directed FL Studio is not usable; per assignment W07 is conditional on a licensed host existing, so W07 is environmentally blocked, not failed",
     "Commercial-host VST3 test requires the Forge VST3 artifact from the integration build (not present in base 0.9.2)",
     "Driving a commercial host GUI is outside the rune-inspect harness; manual or assisted flow required",
     "Assessment recorded per READY queue: host exists, pending Astra-pinned artifact"
-  ]
+  ],
+  "verdict": "UNTESTED \u2014 no usable licensed commercial host on this machine"
 }

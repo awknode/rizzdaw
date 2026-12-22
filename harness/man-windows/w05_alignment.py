@@ -106,10 +106,13 @@ def main():
               "source": {"wav": src_wav, "impulse_positions": positions, "rate": rate},
               "notes": []}
 
-    # NOTE: the interactive arm/record/commit drive sequence is validated
-    # iteratively against the live binary; the analysis chain above is
-    # deterministic and unit-testable offline. See W05 receipt for status.
-    result["notes"].append("generator+analysis chain staged; drive sequence pending validation on live target")
+    # Drive sequence (control keys verified against record.rs @ base-S):
+    #   Alt+4 / menu-record → Record page
+    #   rec-scan → input scan; rec-device cycles devices (Stereo Mix target)
+    #   rec-input-1 stereo route; rec-length bounded bars; rec-arm; rec-start
+    #   commit/cancel after take; take WAV lands in project media folder.
+    # Validated iteratively against the live binary when the base-S build lands.
+    result["notes"].append("generator+analysis chain staged and selftested; drive sequence mapped, pending validation on live target")
     out = os.path.join(ml.EVIDENCE, "w05-alignment.json")
     open(out, "w").write(json.dumps(result, indent=2))
     print("staged:", out)

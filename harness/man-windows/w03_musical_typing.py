@@ -15,6 +15,9 @@ import manlaunch as ml
 
 def footer_texts(insp):
     rows = ml.tree_rows(insp)
+    direct = [t for k, t in rows if k in ("footer-message", "footer-status") and t.strip()]
+    if direct:
+        return direct
     return [t for _, t in rows if "Forge ·" in t or "held" in t or "panic" in t.lower() or "keys released" in t]
 
 def notices(insp):
@@ -64,19 +67,53 @@ def main():
         return finish(result, proc, None)
 
     ks = ml.keys(insp)
-    # Empty-project creation through the welcome hub (proven 0.9.2 flow).
-    if "welcome-empty" in ks:
-        ml.tap(insp, "welcome-empty", settle=4)
+    # Empty project: template card 0 is "Empty project" (templates.rs: empty_is_first).
+    # Tapping it opens a native save dialog asynchronously; retry the answer
+    # until the project file materializes (proven flow vs retained binary).
+    projdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "work-w03")
+    shutil.rmtree(projdir, ignore_errors=True)
+    os.makedirs(projdir, exist_ok=True)
+    projpath = os.path.join(projdir, "W03.rizz")
+    created = False
+    if "welcome-template-0" in ks:
+        ml.tap(insp, "welcome-template-0", settle=1.0)
+        t0 = time.time()
+        while time.time() - t0 < 25:
+            try:
+                insp.event({"type": "file-dialog", "path": projpath})
+            except Exception:
+                pass
+            if os.path.exists(projpath):
+                created = True
+                break
+            time.sleep(1.0)
     elif "welcome-demo-0" in ks:
-        # fallback: demo has instrument tracks already
         ml.tap(insp, "welcome-demo-0", settle=8)
-    step("project-open", "play" in ml.keys(insp) or True, "keys: " + ",".join(ml.keys(insp)[:8]))
+        created = True
+    time.sleep(3)
+    step("project-open", created and "arrangement" in ml.keys(insp),
+         "created=%s keys: %s" % (created, ",".join(ml.keys(insp)[:6])))
 
-    # Add a Forge instrument track if none selected yet.
+    # Add a Forge instrument track via the command palette (Ctrl+K is
+    # Key::Command('k') in rune — requires cmd=true, not ctrl=true).
+    ml.key(insp, "k", cmd=True, settle=2.0)
     ks = ml.keys(insp)
-    if "track-forge" in ks:
-        ml.tap(insp, "track-forge", settle=5)
+    result["notes"].append("palette keys: " + ",".join(k for k in ks if "command" in k)[:200])
+    for ch in "forge":
+        insp.event({"type": "key", "name": ch})
+        time.sleep(0.05)
+        insp.event({"type": "key-up", "name": ch})
+        time.sleep(0.08)
+    time.sleep(1.2)
+    rows = ml.tree_rows(insp)
+    result["notes"].append("palette results: " + " | ".join(t for _, t in rows if "orge" in t)[:200])
+    ml.key(insp, "Enter", settle=3.5)
+    time.sleep(2)
     ok, fts = wait_footer(insp, "Forge ·", timeout=25)
+    if not ok:
+        rows = ml.tree_rows(insp)
+        foot = [t for k, t in rows if k and "footer" in k]
+        result["notes"].append("footer timeout; footer keys: " + " || ".join(x.replace("\n", " ")[:110] for x in foot[:3]))
     step("typing-ready", ok, fts[:2])
 
     if ok:
