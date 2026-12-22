@@ -1850,6 +1850,24 @@ mod tests {
     }
 
     #[test]
+    fn live_forge_rejects_inaudible_clip_gain_and_fades() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("live-level-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Direct.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.add_forge_track("Floor Pillow")?;
+        let before = ctl.project().clone();
+        let clip = &before.track(id).unwrap().clips()[0];
+        assert!(ctl.set_clip_gain(clip.id(), f32::NEG_INFINITY).is_err());
+        assert!(ctl.set_fade(clip.id(), 480, 0, clip.fade_shape()).is_err());
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        ctl.add_note(clip, 120, 57, 110)?;
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert!(reopened.warnings().is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn slower_live_midi_reopens_and_sounds_past_the_original_starter() -> Result<()> {
         let dir = Folder(std::env::temp_dir().join(format!("live-tempo-{}", ClipId::new())));
         fs::create_dir(&dir.0)?;
@@ -1895,6 +1913,14 @@ mod tests {
             }
         }
         let before = ctl.project().clone();
+        let wrapper = &before.track(track).unwrap().clips()[0];
+        let id = wrapper.id();
+        assert!(ctl.set_clip_gain(id, -1.).is_err());
+        assert!(ctl.set_fade(id, 480, 0, wrapper.fade_shape()).is_err());
+        assert!(ctl.move_clip(id, 480).is_err());
+        assert!(ctl.duplicate_clip(id).is_err());
+        assert!(ctl.delete_clip(id).is_err());
+        assert!(Arc::ptr_eq(ctl.project(), &before));
         ctl.set_tempo(120.)?;
         assert!(
             ctl.set_tempo(118.)
