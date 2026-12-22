@@ -1241,3 +1241,167 @@ fn fw9_fixture_preserves_env2_and_matrix_destination_truth() {
     assert_eq!(smoothing["interruptedToward500FirstOutput"], 1993.75);
     assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 5);
 }
+
+#[test]
+fn fw10_fixture_preserves_warp_comparison_and_unavailable_boundary() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw10-oscillator-warp-comparison.json"
+    ))
+    .expect("valid FW10 fixture");
+    assert_eq!(fixture["schema"], 1);
+    let close = |value: &serde_json::Value, expected: f64| {
+        (value.as_f64().unwrap() - expected).abs() <= 1e-6
+    };
+    assert_eq!(fixture["canonicalOracle"]["sourceRepeatBitsMismatched"], 0);
+    let zero = fixture["canonicalOracle"]["amountZeroIdentity"]
+        .as_array()
+        .unwrap();
+    assert_eq!(zero.len(), 6);
+    assert!(zero.iter().all(|row| row["identicalBitCount"] == 256));
+    assert!(zero.iter().all(|row| row["differentBitCount"] == 0));
+
+    assert_eq!(
+        fixture["metadata"]["warpModeOrder"],
+        serde_json::json!([
+            "none",
+            "bend",
+            "sync",
+            "mirror",
+            "pulse-width",
+            "sync-aa",
+            "mirror-aa"
+        ])
+    );
+    assert_eq!(
+        fixture["metadata"]["phaseMetadata"]["phaseOffsetControl"],
+        serde_json::Value::Null
+    );
+    let mappings = fixture["metadata"]["readPhaseMappings"].as_array().unwrap();
+    assert_eq!(mappings.len(), 7);
+    let mapping = |mode: &str| mappings.iter().find(|row| row["mode"] == mode).unwrap();
+    assert_eq!(mapping("sync")["amount05PhaseRows"][6]["read"], 3.375);
+    assert_eq!(
+        mapping("sync")["amount05PhaseRows"][6]["wrappedRead"],
+        0.375
+    );
+    assert_eq!(mapping("mirror")["amount05PhaseRows"][6]["read"], 0.625);
+    assert!(
+        include_str!("../fixtures/fw10-oscillator-warp-comparison.json")
+            .contains("\"read\": 0.49019607843137253")
+    );
+    assert_eq!(
+        mapping("pulse-width")["amount05PhaseRows"][8]["wrappedRead"],
+        0.0
+    );
+    assert_eq!(
+        mapping("sync-aa")["singleMemorylessDisplayCurveUnavailable"],
+        true
+    );
+    assert_eq!(
+        mapping("mirror-aa")["singleMemorylessDisplayCurveUnavailable"],
+        true
+    );
+
+    let modes = fixture["cycle"]["modes"].as_array().unwrap();
+    assert_eq!(modes.len(), 6);
+    let mode = |name: &str| modes.iter().find(|row| row["mode"] == name).unwrap();
+    assert!(close(&mode("bend")["source"][0], -1.31075622200304e-16));
+    assert!(close(&mode("bend")["postWarp"][1], 0.03675931692123413));
+    assert!(close(&mode("sync")["postWarp"][1], 0.11022220551967621));
+    assert_eq!(
+        mode("sync")["metrics"]["maxAbsDifference"],
+        1.9852023124694824
+    );
+    assert!(close(&mode("mirror")["postWarp"][1], 0.03680722415447235));
+    assert!(close(
+        &mode("pulse-width")["postWarp"][32],
+        0.9995258450508118
+    ));
+    assert_eq!(mode("sync-aa")["postWarp"][0], 0.0);
+    assert!(close(&mode("sync-aa")["postWarp"][1], 0.08164607733488083));
+    assert!(close(
+        &mode("mirror-aa")["postWarp"][1],
+        0.03362667188048363
+    ));
+    assert!(
+        modes
+            .iter()
+            .all(|row| row["metrics"]["postAllFinite"] == true)
+    );
+    assert!(
+        modes
+            .iter()
+            .all(|row| row["metrics"]["postAllZero"] == false)
+    );
+    assert!(
+        modes
+            .iter()
+            .all(|row| row["metrics"]["postConstantBits"] == false)
+    );
+
+    let sweeps = fixture["amountSweeps"].as_array().unwrap();
+    assert_eq!(sweeps.len(), 24);
+    assert!(
+        sweeps
+            .iter()
+            .filter(|row| row["amount"] == 0.0)
+            .all(|row| row["metrics"]["identicalBitCount"] == 256)
+    );
+    let sync_one = sweeps
+        .iter()
+        .find(|row| row["mode"] == "sync" && row["amount"] == 1.0)
+        .unwrap();
+    assert!(close(
+        &sync_one["metrics"]["maxAbsDifference"],
+        1.9807852506637573
+    ));
+
+    assert_eq!(fixture["positionSweeps"].as_array().unwrap().len(), 18);
+    let pos_sync = fixture["positionSweeps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["mode"] == "sync" && row["position"] == 0.5)
+        .unwrap();
+    assert!(close(
+        &pos_sync["metrics"]["maxAbsDifference"],
+        1.5560519695281982
+    ));
+    let random = fixture["randomPhaseVectors"].as_array().unwrap();
+    assert!(close(&random[0]["key60First8"][0], -1.31075622200304e-16));
+    assert_eq!(random[0]["key60First8"], random[0]["key61First8"]);
+    assert!(close(&random[1]["key60First8"][0], 0.7708803415298462));
+    assert!(close(&random[1]["key61First8"][0], 0.4503440260887146));
+    assert!(close(&random[2]["key60First8"][0], 0.9820707440376282));
+    assert!(close(&random[2]["key61First8"][0], 0.8041839599609375));
+
+    let high = fixture["aaRateVectors"]["highRate025"].as_array().unwrap();
+    assert_eq!(high.len(), 2);
+    assert!(
+        high.iter()
+            .all(|row| row["metrics"]["identicalBitCount"] == 128)
+    );
+    assert!(
+        high.iter()
+            .all(|row| row["metrics"]["differentBitCount"] == 0)
+    );
+    let mid = fixture["aaRateVectors"]["midRate006"].as_array().unwrap();
+    assert!(close(
+        &mid[0]["metrics"]["maxAbsDifference"],
+        0.20595258474349976
+    ));
+    assert!(close(
+        &mid[1]["metrics"]["maxAbsDifference"],
+        1.7496066093444824
+    ));
+
+    let reverse = fixture["reverseVectors"].as_array().unwrap();
+    assert_eq!(reverse.len(), 2);
+    assert_eq!(reverse[0]["reverseBitMismatches"], 0);
+    assert_eq!(reverse[1]["reverseBitMismatches"], 0);
+    assert_eq!(reverse[0]["firstForward8"][0], -0.5);
+    assert!(close(&reverse[0]["firstReverse8"][1], -0.8798978924751282));
+    assert!(close(&reverse[1]["firstForward8"][1], -0.07624810934066772));
+    assert!(close(&reverse[1]["firstReverse8"][1], -0.8782538175582886));
+    assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 5);
+}
