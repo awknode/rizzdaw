@@ -1,0 +1,88 @@
+# rizz-manifold-instrument
+
+Standalone experimental native voice/event adapter for the public Manifold
+`manifold/plucked-string` kernel. The crate does not copy, vendor, or fork the
+waveguide DSP: each voice owns an upstream
+`manifold_pack_synth::plucked_string::PluckedString` from exact commit
+`cc42fb663b94811eea403b369a63cc8c53659d03`, referenced by Cargo git dependency
+and pinned in `Cargo.lock`.
+
+## Boundary
+
+Owned here:
+
+- off-thread preparation and fixed voice/scratch allocation;
+- ordered sample-offset events with stable nonzero occurrence IDs;
+- deterministic polyphonic voice allocation/stealing;
+- note-on/note-off, sustain pedal, panic, reset, velocity and pitch bend;
+- explicit refusal of pressure and modulation wheel;
+- the seven plain portable controls (`decay`, `brightness`, `pickPosition`,
+  `stiffness`, `bowPressure`, `stereoWidth`, `level`);
+- schema-1 portable control state and four original presets;
+- a small allocation/timing/render-hash harness.
+
+Owned by hosts such as Astra/Rune Studio: host instance identity, saved track
+envelope, lane binding, MIDI source translation, project scheduling, undo,
+thread publication and composition. Hosts must allocate a fresh nonzero
+occurrence ID for every attack, including attacks during pedal/release, and
+must reject or split batches above `MAX_EVENTS_PER_BLOCK` before calling the
+audio-side API.
+
+## Real-time and validation policy
+
+`PreparedInstrument::prepare` performs allocation. `process_planar` is then
+bounded and heap-neutral: no heap allocation/deallocation, lock, filesystem or
+network I/O. Output slices must have exactly equal lengths and fit the prepared
+maximum block size. Events must be nondecreasing, in-range and at most 64 per
+block. Invalid input is rejected before rendering or mutation.
+
+Pitch is fractional MIDI converted by the voice driver to Hz. `freqHz` and
+`trigger` are never saved controls. Note-on validation uses the effective pitch
+after the currently pending ±2-semitone bend. A bend that would move any active
+or incoming voice outside the upstream supported frequency domain is refused
+instead of relying on upstream clamping. Query
+`supported_freq_range_hz`, `supported_pitch_range_midi` and
+`playable_pitch_range_midi` for exact sample-rate-dependent bounds.
+
+Voice stealing is deterministic: released voices first, then sustained, then
+held; oldest start order inside each class. A fixed 80 ms linear wrapper gain
+implements note-off/pedal-up release because the kernel is a resonator rather
+than a MIDI envelope voice.
+
+## Portable state
+
+The exact schema-1 core fixture is:
+
+```json
+{"schema":1,"typeId":"manifold/plucked-string","version":"0.1.0","values":{"decay":2.5,"brightness":0.72,"pickPosition":0.22,"stiffness":0.12,"bowPressure":0.0,"stereoWidth":0.35,"level":0.85}}
+```
+
+Wrong schema/type/version, malformed JSON and invalid control values are
+refused before mutation. State stores controls only, not live ringing voices,
+pedal position, bend position, occurrence IDs or host automation lanes.
+
+## Validation commands
+
+From this directory:
+
+```bash
+cargo test --locked --lib -- --test-threads=1
+cargo test --locked --test rt_alloc -- --test-threads=1 --nocapture
+cargo run --locked --release --example render_probe -- 16 2.0
+```
+
+## Limitations
+
+- Pressure and modulation wheel are explicit API refusals, not hidden no-ops.
+- Pitch bend updates at event boundaries without smoothing.
+- Release is a fixed 80 ms linear adapter gain, not a physically modeled damper
+  or upstream kernel feature.
+- Polyphonic summing is unattenuated and may exceed nominal ±1 output; hosts own
+  gain staging.
+- The adapter mitigates a confirmed direct-kernel level-zero idle-cleanup edge
+  by keeping kernel level at unity and applying portable `level` in the voice
+  mix. The linear mapping is equivalent for output, but direct kernel users can
+  lose a ringing tail after long zero-level rendering; this should remain an
+  upstream issue rather than a local DSP fork.
+- No GUI, host session identity, MIDI device ownership, automation-lane
+  storage, sample-accurate smoothing or plugin-format ABI is implemented here.

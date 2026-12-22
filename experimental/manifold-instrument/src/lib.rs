@@ -221,6 +221,11 @@ impl ControlValues {
     }
 
     fn as_kernel_array(&self) -> [(u32, f32); 7] {
+        // Kernel level is a purely linear final output multiplication. Keep it
+        // at unity and apply the portable level in the voice mix instead: this
+        // is mathematically the same control mapping, but prevents a zero host
+        // level from looking like silence to the kernel's internal idle cleanup
+        // and erasing a ringing waveguide before level becomes nonzero again.
         [
             (1, self.decay),
             (2, self.brightness),
@@ -228,7 +233,7 @@ impl ControlValues {
             (4, self.stiffness),
             (5, self.bow_pressure),
             (6, self.stereo_width),
-            (7, self.level),
+            (7, 1.0),
         ]
     }
 }
@@ -395,20 +400,63 @@ pub struct ProcessReport {
 /// Processing validation failure. Construction is allocation-free.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ProcessError {
-    OutputLengthMismatch { left: usize, right: usize },
-    TooManyFrames { frames: usize, maximum: usize },
-    TooManyEvents { events: usize, maximum: usize },
-    UnorderedEvents { index: usize },
-    EventOutOfRange { index: usize, offset: u32, frames: usize },
-    InvalidOccurrenceId { index: usize },
-    DuplicateOccurrenceId { index: usize, occurrence_id: u64 },
-    InvalidPitch { index: usize, pitch_midi: f32 },
-    UnsupportedPitch { index: usize, pitch_midi: f32, frequency_hz: f32 },
-    InvalidVelocity { index: usize, velocity: f32 },
-    InvalidControl { index: usize },
-    InvalidPitchBend { index: usize, semitones: f32 },
-    UnsupportedPressure { index: usize },
-    UnsupportedModWheel { index: usize },
+    OutputLengthMismatch {
+        left: usize,
+        right: usize,
+    },
+    TooManyFrames {
+        frames: usize,
+        maximum: usize,
+    },
+    TooManyEvents {
+        events: usize,
+        maximum: usize,
+    },
+    UnorderedEvents {
+        index: usize,
+    },
+    EventOutOfRange {
+        index: usize,
+        offset: u32,
+        frames: usize,
+    },
+    InvalidOccurrenceId {
+        index: usize,
+    },
+    DuplicateOccurrenceId {
+        index: usize,
+        occurrence_id: u64,
+    },
+    InvalidPitch {
+        index: usize,
+        pitch_midi: f32,
+    },
+    UnsupportedPitch {
+        index: usize,
+        pitch_midi: f32,
+        frequency_hz: f32,
+    },
+    InvalidVelocity {
+        index: usize,
+        velocity: f32,
+    },
+    InvalidControl {
+        index: usize,
+    },
+    InvalidPitchBend {
+        index: usize,
+        semitones: f32,
+    },
+    UnsupportedPitchBend {
+        index: usize,
+        semitones: f32,
+    },
+    UnsupportedPressure {
+        index: usize,
+    },
+    UnsupportedModWheel {
+        index: usize,
+    },
 }
 
 impl fmt::Display for ProcessError {
@@ -428,9 +476,17 @@ impl fmt::Display for ProcessError {
                 index,
                 offset,
                 frames,
-            } => write!(f, "event {index} offset {offset} is outside {frames} frames"),
-            Self::InvalidOccurrenceId { index } => write!(f, "event {index} has occurrence ID zero"),
-            Self::DuplicateOccurrenceId { index, occurrence_id } => write!(
+            } => write!(
+                f,
+                "event {index} offset {offset} is outside {frames} frames"
+            ),
+            Self::InvalidOccurrenceId { index } => {
+                write!(f, "event {index} has occurrence ID zero")
+            }
+            Self::DuplicateOccurrenceId {
+                index,
+                occurrence_id,
+            } => write!(
                 f,
                 "event {index} duplicates active occurrence ID {occurrence_id}"
             ),
@@ -452,6 +508,10 @@ impl fmt::Display for ProcessError {
             Self::InvalidPitchBend { index, semitones } => write!(
                 f,
                 "event {index} pitch bend {semitones} is outside ±{PITCH_BEND_RANGE_SEMITONES} semitones"
+            ),
+            Self::UnsupportedPitchBend { index, semitones } => write!(
+                f,
+                "event {index} pitch bend {semitones} would move an active or incoming voice outside the supported range"
             ),
             Self::UnsupportedPressure { index } => {
                 write!(f, "event {index} uses unsupported pressure input")
@@ -593,26 +653,50 @@ impl PreparedInstrument {
         PluckedString::supported_freq_range_hz(self.sample_rate)
     }
 
-    /// Exact pitch range accepted as fractional MIDI notes. Values outside
-    /// this range fail closed; they are never clamped or transposed silently.
+    /// Exact unbent pitch range supported by the upstream waveguide as
+    /// fractional MIDI notes. A current nonzero bend narrows the immediately
+    /// playable range; use [`Self::playable_pitch_range_midi`] for that domain.
     pub fn supported_pitch_range_midi(&self) -> (f32, f32) {
         let (minimum, maximum) = self.supported_freq_range_hz();
         (frequency_midi_hz(minimum), frequency_midi_hz(maximum))
     }
 
-    /// Validate one pitch without rendering.
-    pub fn validate_pitch(&self, pitch_midi: f32) -> Result<f32, ProcessError> {
-        if !pitch_midi.is_finite() {
-            return Err(ProcessError::InvalidPitch {
-                index: usize::MAX,
-                pitch_midi,
-            });
-        }
-        let frequency_hz = midi_frequency_hz(pitch_midi);
+    /// Exact fractional-MIDI attack domain under the currently pending pitch
+    /// bend. Note-on validation uses this effective domain rather than the
+    /// unbent kernel domain, so a pre-existing bend cannot silently clamp.
+    pub fn playable_pitch_range_midi(&self) -> (f32, f32) {
         let (minimum, maximum) = self.supported_freq_range_hz();
-        if !(minimum..=maximum).contains(&frequency_hz) {
+        let bend_factor = (self.pitch_bend_semitones / 12.0).exp2();
+        (
+            frequency_midi_hz(minimum / bend_factor),
+            frequency_midi_hz(maximum / bend_factor),
+        )
+    }
+
+    /// Validate one pitch without rendering, accounting for the currently
+    /// pending pitch bend. Returns the effective bent frequency on success.
+    pub fn validate_pitch(&self, pitch_midi: f32) -> Result<f32, ProcessError> {
+        self.validate_effective_pitch(usize::MAX, pitch_midi, self.pitch_bend_semitones)
+    }
+
+    fn frequency_supported(&self, frequency_hz: f32) -> bool {
+        let (minimum, maximum) = self.supported_freq_range_hz();
+        (minimum..=maximum).contains(&frequency_hz)
+    }
+
+    fn validate_effective_pitch(
+        &self,
+        index: usize,
+        pitch_midi: f32,
+        bend_semitones: f32,
+    ) -> Result<f32, ProcessError> {
+        if !pitch_midi.is_finite() {
+            return Err(ProcessError::InvalidPitch { index, pitch_midi });
+        }
+        let frequency_hz = bent_frequency(midi_frequency_hz(pitch_midi), bend_semitones);
+        if !self.frequency_supported(frequency_hz) {
             return Err(ProcessError::UnsupportedPitch {
-                index: usize::MAX,
+                index,
                 pitch_midi,
                 frequency_hz,
             });
@@ -647,8 +731,8 @@ impl PreparedInstrument {
     /// Apply schema-1 portable control state. Unknown versions/types and
     /// invalid values are refused before mutation.
     pub fn apply_state(&mut self, encoded: &str) -> Result<(), StateError> {
-        let state: PortableState =
-            serde_json::from_str(encoded).map_err(|error| StateError::Malformed(error.to_string()))?;
+        let state: PortableState = serde_json::from_str(encoded)
+            .map_err(|error| StateError::Malformed(error.to_string()))?;
         if state.schema != STATE_SCHEMA {
             return Err(StateError::WrongSchema(state.schema));
         }
@@ -740,6 +824,10 @@ impl PreparedInstrument {
             });
         }
         let mut previous = 0u32;
+        let mut validation_bend = self.pitch_bend_semitones;
+        let mut prior_voices_live = self.voices.iter().any(|voice| voice.active);
+        let mut batch_base_frequencies = [0.0f32; MAX_EVENTS_PER_BLOCK];
+        let mut batch_count = 0usize;
         for (index, timed) in events.iter().enumerate() {
             if index > 0 && timed.sample_offset < previous {
                 return Err(ProcessError::UnorderedEvents { index });
@@ -769,29 +857,22 @@ impl PreparedInstrument {
                                 ..
                             } if prior_id == occurrence_id
                         )
-                    }) || self.voices.iter().any(|voice| {
-                        voice.active && voice.occurrence_id == occurrence_id
-                    }) {
+                    }) || self
+                        .voices
+                        .iter()
+                        .any(|voice| voice.active && voice.occurrence_id == occurrence_id)
+                    {
                         return Err(ProcessError::DuplicateOccurrenceId {
                             index,
                             occurrence_id,
                         });
                     }
-                    if !pitch_midi.is_finite() {
-                        return Err(ProcessError::InvalidPitch { index, pitch_midi });
-                    }
-                    let frequency_hz = midi_frequency_hz(pitch_midi);
-                    let (minimum, maximum) = self.supported_freq_range_hz();
-                    if !(minimum..=maximum).contains(&frequency_hz) {
-                        return Err(ProcessError::UnsupportedPitch {
-                            index,
-                            pitch_midi,
-                            frequency_hz,
-                        });
-                    }
+                    self.validate_effective_pitch(index, pitch_midi, validation_bend)?;
                     if !velocity.is_finite() || velocity <= 0.0 || velocity > 1.0 {
                         return Err(ProcessError::InvalidVelocity { index, velocity });
                     }
+                    batch_base_frequencies[batch_count] = midi_frequency_hz(pitch_midi);
+                    batch_count += 1;
                 }
                 InstrumentEvent::NoteOff { occurrence_id } => {
                     if occurrence_id == 0 {
@@ -807,11 +888,27 @@ impl PreparedInstrument {
                     }
                 }
                 InstrumentEvent::PitchBend { semitones } => {
-                    if !semitones.is_finite()
-                        || semitones.abs() > PITCH_BEND_RANGE_SEMITONES
-                    {
+                    if !semitones.is_finite() || semitones.abs() > PITCH_BEND_RANGE_SEMITONES {
                         return Err(ProcessError::InvalidPitchBend { index, semitones });
                     }
+                    let active_would_clamp = prior_voices_live
+                        && self.voices.iter().any(|voice| {
+                            voice.active
+                                && !self.frequency_supported(bent_frequency(
+                                    voice.base_frequency_hz,
+                                    semitones,
+                                ))
+                        });
+                    let incoming_would_clamp =
+                        batch_base_frequencies[..batch_count]
+                            .iter()
+                            .any(|&base_frequency| {
+                                !self.frequency_supported(bent_frequency(base_frequency, semitones))
+                            });
+                    if active_would_clamp || incoming_would_clamp {
+                        return Err(ProcessError::UnsupportedPitchBend { index, semitones });
+                    }
+                    validation_bend = semitones;
                 }
                 InstrumentEvent::Pressure { .. } => {
                     return Err(ProcessError::UnsupportedPressure { index });
@@ -819,9 +916,16 @@ impl PreparedInstrument {
                 InstrumentEvent::ModWheel { .. } => {
                     return Err(ProcessError::UnsupportedModWheel { index });
                 }
-                InstrumentEvent::SustainPedal { .. }
-                | InstrumentEvent::Panic
-                | InstrumentEvent::Reset => {}
+                InstrumentEvent::SustainPedal { .. } => {}
+                InstrumentEvent::Panic => {
+                    prior_voices_live = false;
+                    batch_count = 0;
+                }
+                InstrumentEvent::Reset => {
+                    prior_voices_live = false;
+                    batch_count = 0;
+                    validation_bend = 0.0;
+                }
             }
         }
         Ok(())
@@ -875,10 +979,9 @@ impl PreparedInstrument {
                 self.pitch_bend_semitones = semitones;
                 for voice in &mut self.voices {
                     if voice.active {
-                        voice.kernel.set_parameter(0, bent_frequency(
-                            voice.base_frequency_hz,
-                            semitones,
-                        ));
+                        voice
+                            .kernel
+                            .set_parameter(0, bent_frequency(voice.base_frequency_hz, semitones));
                     }
                 }
             }
@@ -973,14 +1076,9 @@ impl PreparedInstrument {
         selected
     }
 
-    fn render_segment(
-        &mut self,
-        start: usize,
-        end: usize,
-        out_l: &mut [f32],
-        out_r: &mut [f32],
-    ) {
+    fn render_segment(&mut self, start: usize, end: usize, out_l: &mut [f32], out_r: &mut [f32]) {
         let frames = end - start;
+        let output_level = self.controls.level;
         for voice in &mut self.voices {
             if !voice.active {
                 continue;
@@ -998,15 +1096,13 @@ impl PreparedInstrument {
             kernel.process_planar(
                 None,
                 None,
-                [
-                    &mut scratch_l[..frames],
-                    &mut scratch_r[..frames],
-                ],
+                [&mut scratch_l[..frames], &mut scratch_r[..frames]],
             );
             let mut current_gain = *gain;
             for frame in 0..frames {
-                out_l[start + frame] += scratch_l[frame] * current_gain;
-                out_r[start + frame] += scratch_r[frame] * current_gain;
+                let sample_gain = current_gain * output_level;
+                out_l[start + frame] += scratch_l[frame] * sample_gain;
+                out_r[start + frame] += scratch_r[frame] * sample_gain;
                 if *releasing {
                     current_gain = (current_gain - *release_step).max(0.0);
                 }
