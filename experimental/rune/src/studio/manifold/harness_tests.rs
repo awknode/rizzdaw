@@ -1148,7 +1148,7 @@ mod u15 {
     use crate::manifold::{Preset, State};
     use rune::{El, Runtime, col};
 
-    const ADAPTER_PRESETS: [(&str, &str); 5] = [
+    pub const ADAPTER_PRESETS: [(&str, &str); 5] = [
         ("bright-wire", r#"{"schema":1,"typeId":"manifold/plucked-string","version":"0.1.0","values":{"decay":1.1,"brightness":0.94,"pickPosition":0.12,"stiffness":0.28,"bowPressure":0.0,"stereoWidth":0.55,"level":0.76}}"#),
         ("deep-hollow", r#"{"schema":1,"typeId":"manifold/plucked-string","version":"0.1.0","values":{"decay":7.5,"brightness":0.38,"pickPosition":0.48,"stiffness":0.06,"bowPressure":0.0,"stereoWidth":0.22,"level":0.92}}"#),
         ("glass-bow", r#"{"schema":1,"typeId":"manifold/plucked-string","version":"0.1.0","values":{"decay":12.0,"brightness":0.82,"pickPosition":0.34,"stiffness":0.42,"bowPressure":0.68,"stereoWidth":0.78,"level":0.64}}"#),
@@ -1169,7 +1169,7 @@ mod u15 {
             .join(" ")
     }
 
-    fn parsed() -> Vec<(&'static str, [f32; 7])> {
+    pub fn parsed() -> Vec<(&'static str, [f32; 7])> {
         ADAPTER_PRESETS
             .iter()
             .map(|(slug, json)| (*slug, parse_core_state(json).expect("adapter preset parses")))
@@ -1179,7 +1179,7 @@ mod u15 {
     /// A connected host: no development fixtures anywhere, the catalog is the
     /// five real adapter presets, and the instance's applied state is the
     /// supplied values of one chosen adapter preset.
-    struct Adapter(Preview);
+    pub struct Adapter(pub Preview);
 
     impl crate::manifold::Host for Adapter {
         fn manifold(&self) -> &State {
@@ -1214,7 +1214,7 @@ mod u15 {
         }
     }
 
-    fn adapter_host(slug: &str) -> Adapter {
+    pub fn adapter_host(slug: &str) -> Adapter {
         let mut preview = Preview::default();
         let all = parsed();
         let presets: Vec<Preset> = all
@@ -1238,7 +1238,7 @@ mod u15 {
         Adapter(preview)
     }
 
-    fn adapter_view(s: &Adapter, cx: &mut rune::Cx<Adapter>) -> El {
+    pub fn adapter_view(s: &Adapter, cx: &mut rune::Cx<Adapter>) -> El {
         let t = s.0.direction.tokens();
         col()
             .key("u15-connected")
@@ -1250,11 +1250,11 @@ mod u15 {
     /// host-side and unmeasured; the conservative proportional model is used
     /// (body shrinks as chrome grows): 388pt at 1.0, 325pt at 1.25, 262pt at
     /// 1.5.
-    fn compact_body(scale: f32) -> (f32, f32) {
+    pub fn compact_body(scale: f32) -> (f32, f32) {
         (1024.0, 640.0 - 252.0 * scale)
     }
 
-    fn runtime_at(slug: &str, width: f32, height: f32, scale: f32) -> Runtime<Adapter> {
+    pub fn runtime_at(slug: &str, width: f32, height: f32, scale: f32) -> Runtime<Adapter> {
         Runtime::new(adapter_host(slug), adapter_view, (width, height), Env::new(true, scale))
     }
 
@@ -1383,5 +1383,165 @@ mod u15 {
                 );
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// U16: five-preset keyboard selection/navigation and search clear, on the
+// real adapter catalog. Clean choices install exact values; dirty choices
+// arm the guard and never silently discard; search narrowing and clearing
+// (Ctrl+A + Delete and pure backspace) restore the full five.
+mod u16 {
+    use super::u15::{adapter_host, adapter_view, parsed};
+    use super::*;
+    use rune::{KeyEvent, Mods, Runtime};
+
+    fn rt() -> Runtime<super::u15::Adapter> {
+        Runtime::new(
+            adapter_host("bright-wire"),
+            adapter_view,
+            (1024.0, 388.0),
+            Env::new(true, 1.0),
+        )
+    }
+
+    fn draft_values(rt: &Runtime<super::u15::Adapter>) -> [f32; 7] {
+        rt.state.0.manifold.editor.as_ref().unwrap().draft
+    }
+
+    #[test]
+    fn keyboard_walks_all_five_with_wrap_and_chooses_exactly() {
+        let mut rt = rt();
+        rt.frame(0.016);
+        rt.click("manifold-preset-search");
+        rt.frame(0.016);
+        // Wrap: Up from position 0 lands on the last of five.
+        key(&mut rt, Key::Up);
+        assert_eq!(rt.state.0.manifold.list_cursor, 4, "Up wraps to last of five");
+        // Walk back down through all five positions.
+        for expected in 0..5usize {
+            key(&mut rt, Key::Down);
+            assert_eq!(rt.state.0.manifold.list_cursor, expected, "walk reaches {expected}");
+        }
+        // The walk ends on position 4; step to position 1 (deep-hollow).
+        // The draft is still clean (supplied values are bright-wire), so
+        // the choice installs directly — no guard.
+        key(&mut rt, Key::Down);
+        key(&mut rt, Key::Down);
+        assert_eq!(rt.state.0.manifold.list_cursor, 1);
+        key(&mut rt, Key::Enter);
+        rt.frame(0.016);
+        assert!(
+            rt.state.0.manifold.editor.as_ref().unwrap().pending_switch.is_none(),
+            "clean choice installs directly, no guard"
+        );
+        let deep = parsed().into_iter().find(|(k, _)| *k == "deep-hollow").unwrap().1;
+        assert_eq!(draft_values(&rt), deep, "deep-hollow exact in draft");
+        // Choose position 2 (glass-bow): the draft is now dirty, so the
+        // guard must arm and the draft must stay untouched.
+        key(&mut rt, Key::Down);
+        key(&mut rt, Key::Enter);
+        rt.frame(0.016);
+        assert!(
+            rt.state.0.manifold.editor.as_ref().unwrap().pending_switch.is_some(),
+            "dirty choice arms the guard, never silently discards"
+        );
+        assert_eq!(
+            draft_values(&rt), deep,
+            "draft untouched while guard is armed"
+        );
+    }
+
+    #[test]
+    fn dirty_guard_confirm_and_decline_paths_exact() {
+        let mut rt = rt();
+        rt.frame(0.016);
+        // Dirty the draft with an arrow step, then click a preset row.
+        rt.update(|_s, tx| tx.focus("manifold-param-decay", true));
+        rt.frame(0.016);
+        key(&mut rt, Key::Right);
+        let dirtied = draft_values(&rt);
+        rt.click("manifold-preset-2");
+        rt.frame(0.016);
+        assert!(
+            rt.state.0.manifold.editor.as_ref().unwrap().pending_switch.is_some(),
+            "click on preset while dirty arms guard"
+        );
+        // Decline: draft keeps the musician's edit exactly.
+        reduce(&mut rt.state.0.manifold, Action::DeclineSwitch).unwrap();
+        assert_eq!(draft_values(&rt), dirtied, "decline preserves dirty draft exactly");
+        // Arm again and confirm: exact preset values install.
+        rt.click("manifold-preset-2");
+        rt.frame(0.016);
+        reduce(&mut rt.state.0.manifold, Action::ConfirmSwitch).unwrap();
+        let glass = parsed().into_iter().find(|(k, _)| *k == "glass-bow").unwrap().1;
+        assert_eq!(draft_values(&rt), glass, "confirm installs glass-bow exactly");
+    }
+
+    #[test]
+    fn search_narrows_then_ctrl_a_delete_clear_restores_five() {
+        let mut rt = rt();
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.click("manifold-preset-search");
+        rt.frame(0.016);
+        type_text(&mut rt, "bow");
+        rt.frame(0.016);
+        // "bow" matches Glass Bow and Velvet Bow only.
+        let visible = rt.state.0.manifold.visible_presets().len();
+        assert_eq!(visible, 2, "bow narrows to the two bow presets");
+        // Ctrl+A selects the query, Delete clears it: the realistic
+        // musician clear path.
+        let select_all = KeyEvent { key: Key::Text("a".to_owned()), mods: Mods::CMD };
+        rt.key(select_all.clone());
+        rt.key_up(select_all);
+        rt.frame(0.016);
+        key(&mut rt, Key::Delete);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.0.manifold.visible_presets().len(),
+            5,
+            "clear restores all five real presets"
+        );
+    }
+
+    #[test]
+    fn search_clear_by_backspace_restores_five() {
+        let mut rt = rt();
+        rt.frame(0.016);
+        rt.click("manifold-preset-search");
+        rt.frame(0.016);
+        type_text(&mut rt, "wire");
+        rt.frame(0.016);
+        assert_eq!(rt.state.0.manifold.visible_presets().len(), 1, "wire narrows to bright-wire");
+        for _ in 0..4 {
+            key(&mut rt, Key::Backspace);
+        }
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.0.manifold.visible_presets().len(),
+            5,
+            "backspace clear restores all five"
+        );
+    }
+
+    #[test]
+    fn navigation_inside_narrowed_search_stays_bounded() {
+        let mut rt = rt();
+        rt.frame(0.016);
+        rt.click("manifold-preset-search");
+        rt.frame(0.016);
+        type_text(&mut rt, "bow");
+        rt.frame(0.016);
+        // Cursor walk inside the two visible rows wraps at two, not five.
+        key(&mut rt, Key::Down);
+        key(&mut rt, Key::Down);
+        assert_eq!(rt.state.0.manifold.list_cursor, 0, "wraps inside narrowed list");
+        // Choosing a narrowed row installs that exact preset.
+        key(&mut rt, Key::Enter);
+        rt.frame(0.016);
+        let chosen = draft_values(&rt);
+        let glass = parsed().into_iter().find(|(k, _)| *k == "glass-bow").unwrap().1;
+        assert_eq!(chosen, glass, "narrowed choose installs glass-bow exactly");
     }
 }
