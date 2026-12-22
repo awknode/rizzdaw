@@ -37,6 +37,7 @@ use workspace_ui::mod_routes::{ModRoute, ModRoutesHost, ModRoutesIntent, ModRout
 use workspace_ui::surface_picker::{Destination, SurfaceEntry, SurfacePickerHost, SurfacePickerIntent, SurfacePickerModel, SurfacePickerUi, SurfaceStatus};
 use workspace_ui::preset_switcher::{PresetEntry, PresetIntent, PresetKind, PresetSwitcherHost, PresetSwitcherModel, PresetSwitcherUi};
 use workspace_ui::automation_list::{AutomationLane, AutomationListHost, AutomationListIntent, AutomationListModel, AutomationListUi};
+use workspace_ui::arp_lane::{ArpLaneHost, ArpLaneIntent, ArpLaneModel, ArpLaneUi, ArpStep};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -77,6 +78,8 @@ pub struct Preview {
     preset_switchers: Vec<PresetSwitcherModel>,
     automation_list_ui: AutomationListUi,
     automation_lists: Vec<AutomationListModel>,
+    arp_lane_ui: ArpLaneUi,
+    arp_lanes: Vec<ArpLaneModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -293,6 +296,19 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            arp_lane_ui: ArpLaneUi::default(),
+            arp_lanes: vec![ArpLaneModel {
+                key: "arp".to_owned(),
+                steps: vec![
+                    ArpStep { offset: Some(0), gate: 0.8 },
+                    ArpStep { offset: Some(7), gate: 0.5 },
+                    ArpStep { offset: None, gate: 0.0 },
+                    ArpStep { offset: Some(12), gate: 1.0 },
+                ],
+                offsets_supported: true,
+                playback_step: None,
+                revision: 1,
+            }],
             automation_list_ui: AutomationListUi::default(),
             automation_lists: vec![AutomationListModel {
                 key: "al".to_owned(),
@@ -601,6 +617,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::surface_picker::view::<Preview>(s, _cx, t, &s.surface_pickers[0]));
     root = root.child(workspace_ui::preset_switcher::view::<Preview>(s, _cx, t, &s.preset_switchers[0]));
     root = root.child(workspace_ui::automation_list::view::<Preview>(s, _cx, t, &s.automation_lists[0]));
+    root = root.child(workspace_ui::arp_lane::view::<Preview>(s, _cx, t, &s.arp_lanes[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -1124,5 +1141,30 @@ impl AutomationListHost for Preview {
     fn emit_automation_list(&mut self, intent: AutomationListIntent) {
         self.log.push(format!("{intent:?}"));
         self.automation_lists[0].revision += 1;
+    }
+}
+
+impl ArpLaneHost for Preview {
+    fn arp_lane_ui(&self) -> &ArpLaneUi {
+        &self.arp_lane_ui
+    }
+    fn arp_lane_ui_mut(&mut self) -> &mut ArpLaneUi {
+        &mut self.arp_lane_ui
+    }
+    fn arp_lane_model(&self, key: &str) -> Option<&ArpLaneModel> {
+        self.arp_lanes.iter().find(|m| m.key == key)
+    }
+    fn emit_arp_lane(&mut self, intent: ArpLaneIntent) {
+        self.log.push(format!("{intent:?}"));
+        match intent {
+            ArpLaneIntent::PitchSet { step, offset, .. } => {
+                self.arp_lanes[0].steps[step].offset = Some(offset);
+                self.arp_lanes[0].revision += 1;
+            }
+            ArpLaneIntent::GateSet { step, gate, .. } => {
+                self.arp_lanes[0].steps[step].gate = gate;
+                self.arp_lanes[0].revision += 1;
+            }
+        }
     }
 }

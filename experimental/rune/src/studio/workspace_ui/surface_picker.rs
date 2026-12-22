@@ -206,7 +206,11 @@ pub fn view<S: SurfacePickerHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, m
             SurfaceStatus::Disabled(_) => "unavailable",
         };
         let dests = entry.destinations.iter().map(|d| d.label()).collect::<Vec<_>>().join("/");
-        let mut label = format!("{} — {status} · {dests}", entry.title);
+        let mut label = if dests.is_empty() {
+            format!("{} — {status}", entry.title)
+        } else {
+            format!("{} — {status} · {dests}", entry.title)
+        };
         if let SurfaceStatus::Disabled(reason) = &entry.status {
             label = format!("{label}: {reason}");
         }
