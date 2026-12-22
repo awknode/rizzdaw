@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Drums Verse",
+      "at_bar": 3,
+      "bars": 6
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Drums Chorus A",
+      "at_bar": 9,
+      "bars": 8
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Drums Breakdown",
+      "at_bar": 17,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Drums Chorus B",
+      "at_bar": 21,
+      "bars": 8
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Drums Outro",
+      "at_bar": 29,
+      "bars": 4
+    }
+  ]
+}

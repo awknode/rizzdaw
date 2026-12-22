@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.3.depth",
+      "points": []
+    },
+    {
+      "op": "forge",
+      "track": "Lead",
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.36
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc2.level",
+          "depth": 0.2
+        },
+        {
+          "slot": 3,
+          "source": "key",
+          "dest": "osc1.pos",
+          "depth": 0.1
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.3.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.04
+        },
+        {
+          "tick": 30720,
+          "value": 0.1
+        },
+        {
+          "tick": 61440,
+          "value": -0.06
+        },
+        {
+          "tick": 76800,
+          "value": 0.12
+        },
+        {
+          "tick": 107520,
+          "value": 0.03
+        }
+      ]
+    }
+  ]
+}

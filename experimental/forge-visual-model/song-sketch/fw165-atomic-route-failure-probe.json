@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Lead",
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.36
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc2.level",
+          "depth": 0.2
+        },
+        {
+          "slot": 3,
+          "source": "key",
+          "dest": "osc1.pos",
+          "depth": 0.1
+        }
+      ]
+    }
+  ]
+}

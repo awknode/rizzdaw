@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Lead Pickup",
+      "at_bar": 2.5,
+      "bars": 1
+    }
+  ]
+}

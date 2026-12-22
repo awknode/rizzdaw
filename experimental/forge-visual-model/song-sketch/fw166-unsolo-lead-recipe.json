@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "mix",
+      "track": "Lead",
+      "solo": false
+    }
+  ]
+}

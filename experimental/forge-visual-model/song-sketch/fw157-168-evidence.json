@@ -1,0 +1,1224 @@
+{
+  "schema": 1,
+  "fwRange": "FW157-168",
+  "title": "Northbound Static \u2014 sectional edition",
+  "basePin": "f1c5edc5d2292b279122b8e11fdced3fbe8a8c37",
+  "cliImplementation": {
+    "commit": "a253de22f1eec1fdfa648440d84bdce49eac0694",
+    "parent": "fa2b3fbc7c9bc1511a686e74ce71dc18f23f508f",
+    "tree": "4436039c0dc5768fbf6300d061905dffaba52106",
+    "branch": "task/astra093-next",
+    "binaryVersion": "rizzdaw-cli 0.9.2",
+    "binarySha256": "cb344b63115aac168c061b5950fdff1e444a489a3387e8982cba8a19117f1bf2",
+    "buildCommand": "cargo build --locked --release -p rizzdaw-cli",
+    "buildExit": 0,
+    "buildElapsedSeconds": 41.29
+  },
+  "boundary": "Standalone consumable recipes/evidence only in experimental/forge-visual-model. No production, renderer, engine, CLI, Studio/Rune, host/package, workspace-root or pin mutation. WAV/project outputs stayed local and were not committed.",
+  "fw157Schema": {
+    "actionsExit": 0,
+    "actionCatalogSha256": "ad33255a26cbb55d96a890ba2ee4b6a1bd4e9fdb892d30698b094909c333435e",
+    "actionCount": 28,
+    "actions": [
+      "riser",
+      "wobble",
+      "live_forge",
+      "midi_clip",
+      "forge",
+      "forge_rack",
+      "style",
+      "mix",
+      "bus",
+      "route",
+      "add_return",
+      "routing_recipe",
+      "modulate",
+      "automate",
+      "tempo",
+      "master",
+      "loop",
+      "rack",
+      "audio",
+      "clip",
+      "trim",
+      "crossfade",
+      "uncrossfade",
+      "insert",
+      "device",
+      "compose",
+      "tone",
+      "notes"
+    ],
+    "midiClipDescription": "Add an empty MIDI pattern to an enabled live Forge track at a one-based project bar. Gaps and adjacent clips are allowed; overlaps are rejected. Choose a unique non-UUID name on this track. Pass it as clip to notes or compose; note ticks start at zero within the clip. Apply generates a silent backing WAV within the recipe audio budget.",
+    "matrixDepthControls": 16,
+    "requiresRouteControls": 16,
+    "matrix1": {
+      "default": 0.5,
+      "depth_target": "forge:matrix.1.depth",
+      "description": "Override the signed depth of this occupied route.",
+      "maximum": 1,
+      "minimum": 0,
+      "plain": [
+        -1.0,
+        1.0
+      ],
+      "requires_route": 1,
+      "taper": "linear",
+      "type": "number",
+      "unit": "r"
+    },
+    "matrix16": {
+      "default": 0.5,
+      "depth_target": "forge:matrix.16.depth",
+      "description": "Override the signed depth of this occupied route.",
+      "maximum": 1,
+      "minimum": 0,
+      "plain": [
+        -1.0,
+        1.0
+      ],
+      "requires_route": 16,
+      "taper": "linear",
+      "type": "number",
+      "unit": "r"
+    },
+    "automationTargetDescription": "device:Filter/freq_hz (local insert UUID or unique name), rack:macro.1 through rack:macro.8 (normalized 0 to 1), or after forge: forge:filter1.cutoff / filter2.cutoff in Hz, osc1.pos / osc2.pos / osc1.level / osc2.level in 0..1, glide.time in seconds. Occupied forge:matrix.1.depth through forge:matrix.16.depth: signed -1..1; clear with points:[] before replacing a route.",
+    "upstreamExample": "examples/agent-sections/run.py without --render exited0 and verified six MIDI clips plus three automation lanes. With --render on this Python3.10 machine, CLI render itself exited0 but the example then failed while Python wave rejected WAVE_FORMAT_EXTENSIBLE tag65534; this is an example/runtime compatibility observation, not a render failure."
+  },
+  "sectionalProduction": {
+    "recipes": [
+      {
+        "file": "song-sketch/fw157-foundation-sectional-recipe.json",
+        "sha256": "ab602437c3fda75542f38d8883444b4020cff413e1b5b245bb3bd75ebf1edbc7",
+        "bytes": 4435,
+        "actions": 10
+      },
+      {
+        "file": "song-sketch/fw158-lead-section-clips-recipe.json",
+        "sha256": "547f5e7cbaf1e1bca853d8bb2d98c1aff055fac3183f80f34cbc0dfe3c6dca58",
+        "bytes": 671,
+        "actions": 5
+      },
+      {
+        "file": "song-sketch/fw158-pad-section-clips-recipe.json",
+        "sha256": "89820ddd77693e63b17ccf69652936155d9ac587a0c7bb1eb1780631d66949a6",
+        "bytes": 661,
+        "actions": 5
+      },
+      {
+        "file": "song-sketch/fw159-bass-section-clips-recipe.json",
+        "sha256": "d2cbfbdf6093aeecbbd92f388205ec383c31f96c290bea387a58b0c91dbd4658",
+        "bytes": 671,
+        "actions": 5
+      },
+      {
+        "file": "song-sketch/fw159-drums-section-clips-recipe.json",
+        "sha256": "66a1612555c1f3654a22631ff460d91363af1e9247fa5cdd63397a9c9ed5c1e5",
+        "bytes": 681,
+        "actions": 5
+      },
+      {
+        "file": "song-sketch/fw158-160-sectional-notes-recipe.json",
+        "sha256": "aec2bf38343196896ae6dcf40a8ac554eb3ed67ef781ace4cce46f5a2c482cd6",
+        "bytes": 115556,
+        "actions": 24
+      },
+      {
+        "file": "song-sketch/fw161-second-chorus-only-recipe.json",
+        "sha256": "421e67a340d7fe97867b5ec978c6b48bbc1cd432eeeb5d013f80aa62f225b4b7",
+        "bytes": 5165,
+        "actions": 1
+      },
+      {
+        "file": "song-sketch/fw162-163-signed-matrix-patches-recipe.json",
+        "sha256": "78e42caded50e752002384084069de9266f8a99a1e0d745387a20cff45a90179",
+        "bytes": 5187,
+        "actions": 4
+      },
+      {
+        "file": "song-sketch/fw162-163-matrix-depth-automation-recipe.json",
+        "sha256": "848d2b67e7012eb49c390e6625e2a5fdbb100baeae3a86703ee4c0bfbd6e593e",
+        "bytes": 2671,
+        "actions": 5
+      }
+    ],
+    "sharedRecipesReused": [
+      "fw150-automation-recipe.json",
+      "fw151-mix-fx-recipe.json",
+      "fw155-dry-mix-recipe.json"
+    ],
+    "stageRevisions": {
+      "blank": {
+        "exit": 0,
+        "revision": "350ae1685fc5c96a2859b626b0e531b59e7f39a47a88c0ed2c9f3bc94f505fbb",
+        "sourceRevision": null,
+        "warnings": null,
+        "noteCount": null,
+        "trackCount": null
+      },
+      "apply-01-foundation": {
+        "exit": 0,
+        "revision": "ef11ea09f910b7ed72bd044b0a8501b27856a16e0e8da412d76a6fefa55d3301",
+        "sourceRevision": "350ae1685fc5c96a2859b626b0e531b59e7f39a47a88c0ed2c9f3bc94f505fbb",
+        "warnings": [],
+        "noteCount": 0,
+        "trackCount": 4
+      },
+      "apply-02-leadclips": {
+        "exit": 0,
+        "revision": "2bc556ce54a6b009a1d9f11368779f906d6dbf9598b483e2df9c411ad9a560e4",
+        "sourceRevision": "ef11ea09f910b7ed72bd044b0a8501b27856a16e0e8da412d76a6fefa55d3301",
+        "warnings": [],
+        "noteCount": 0,
+        "trackCount": 4
+      },
+      "apply-03-padclips": {
+        "exit": 0,
+        "revision": "b9d57fae4439eca29f151eb5262ba1adc2fbcf4e488c1712f9b76526674b34dd",
+        "sourceRevision": "2bc556ce54a6b009a1d9f11368779f906d6dbf9598b483e2df9c411ad9a560e4",
+        "warnings": [],
+        "noteCount": 0,
+        "trackCount": 4
+      },
+      "apply-04-bassclips": {
+        "exit": 0,
+        "revision": "9fec67c80ad642f191c73f9cb299bed531342a755e583f04383845b120a3da21",
+        "sourceRevision": "b9d57fae4439eca29f151eb5262ba1adc2fbcf4e488c1712f9b76526674b34dd",
+        "warnings": [],
+        "noteCount": 0,
+        "trackCount": 4
+      },
+      "apply-05-drumsclips": {
+        "exit": 0,
+        "revision": "905cc82fe073133188410261fe13030514650716d98481d51fbaf66d72aaefa1",
+        "sourceRevision": "9fec67c80ad642f191c73f9cb299bed531342a755e583f04383845b120a3da21",
+        "warnings": [],
+        "noteCount": 0,
+        "trackCount": 4
+      },
+      "apply-06-notes": {
+        "exit": 0,
+        "revision": "7ffa74dc77333c80de6bab0b5790184fcf6d44e8e0d2262cc4979b006829863a",
+        "sourceRevision": "905cc82fe073133188410261fe13030514650716d98481d51fbaf66d72aaefa1",
+        "warnings": [],
+        "noteCount": 945,
+        "trackCount": 4
+      },
+      "apply-07-chorusb": {
+        "exit": 0,
+        "revision": "be8e876b03bbeb03cc3de03f99a5fcd066c94a27767a8e866c1e430df2631fcd",
+        "sourceRevision": "7ffa74dc77333c80de6bab0b5790184fcf6d44e8e0d2262cc4979b006829863a",
+        "warnings": [],
+        "noteCount": 945,
+        "trackCount": 4
+      },
+      "apply-08-matrix": {
+        "exit": 0,
+        "revision": "3856c3679b04473b2d8f9417a74bdf6f3638ab47d840067e419fe5559e690a59",
+        "sourceRevision": "be8e876b03bbeb03cc3de03f99a5fcd066c94a27767a8e866c1e430df2631fcd",
+        "warnings": [],
+        "noteCount": 945,
+        "trackCount": 4
+      },
+      "apply-09-depthauto": {
+        "exit": 0,
+        "revision": "19bc755fe953351bf1bf7b1f82887573a923a692bcb64b52aee4fec5aab88786",
+        "sourceRevision": "3856c3679b04473b2d8f9417a74bdf6f3638ab47d840067e419fe5559e690a59",
+        "warnings": [],
+        "noteCount": 945,
+        "trackCount": 4
+      },
+      "apply-10-physical": {
+        "exit": 0,
+        "revision": "84bd3138bb7a8cf2431db777c1d8d917aaae2966f2a3421f10687195320efaaa",
+        "sourceRevision": "19bc755fe953351bf1bf7b1f82887573a923a692bcb64b52aee4fec5aab88786",
+        "warnings": [],
+        "noteCount": 945,
+        "trackCount": 4
+      },
+      "apply-final": {
+        "exit": 0,
+        "revision": "7a1987e04e72d52d4dfd8d1d09de9a6b4a6068959a1a0290b22a3575786555df",
+        "sourceRevision": "84bd3138bb7a8cf2431db777c1d8d917aaae2966f2a3421f10687195320efaaa",
+        "warnings": [],
+        "noteCount": 945,
+        "trackCount": 6
+      }
+    },
+    "finalProjectSha256": "82b27112af71d124499a2349052809f39d29e2b0179d1d05c283bfb6aa3ca1ac",
+    "tracks": 6,
+    "clipCounts": {
+      "Bass": 6,
+      "Drums": 6,
+      "Pad": 6,
+      "Lead": 6
+    },
+    "totalClips": 24,
+    "noteCounts": {
+      "Bass": 184,
+      "Drums": 469,
+      "Pad": 179,
+      "Lead": 113,
+      "Verb": 0,
+      "Echo": 0
+    },
+    "totalNotes": 945,
+    "clipMap": {
+      "Bass": [
+        {
+          "name": "Bass",
+          "startTicks": 0,
+          "lengthTicks": 7680,
+          "notes": 0
+        },
+        {
+          "name": "Bass Verse",
+          "startTicks": 7680,
+          "lengthTicks": 23040,
+          "notes": 42
+        },
+        {
+          "name": "Bass Chorus A",
+          "startTicks": 30720,
+          "lengthTicks": 30720,
+          "notes": 64
+        },
+        {
+          "name": "Bass Breakdown",
+          "startTicks": 61440,
+          "lengthTicks": 15360,
+          "notes": 6
+        },
+        {
+          "name": "Bass Chorus B",
+          "startTicks": 76800,
+          "lengthTicks": 30720,
+          "notes": 64
+        },
+        {
+          "name": "Bass Outro",
+          "startTicks": 107520,
+          "lengthTicks": 15360,
+          "notes": 8
+        }
+      ],
+      "Drums": [
+        {
+          "name": "Drums",
+          "startTicks": 0,
+          "lengthTicks": 7680,
+          "notes": 5
+        },
+        {
+          "name": "Drums Verse",
+          "startTicks": 7680,
+          "lengthTicks": 23040,
+          "notes": 76
+        },
+        {
+          "name": "Drums Chorus A",
+          "startTicks": 30720,
+          "lengthTicks": 30720,
+          "notes": 169
+        },
+        {
+          "name": "Drums Breakdown",
+          "startTicks": 61440,
+          "lengthTicks": 15360,
+          "notes": 24
+        },
+        {
+          "name": "Drums Chorus B",
+          "startTicks": 76800,
+          "lengthTicks": 30720,
+          "notes": 185
+        },
+        {
+          "name": "Drums Outro",
+          "startTicks": 107520,
+          "lengthTicks": 15360,
+          "notes": 10
+        }
+      ],
+      "Pad": [
+        {
+          "name": "Pad",
+          "startTicks": 0,
+          "lengthTicks": 7680,
+          "notes": 3
+        },
+        {
+          "name": "Pad Verse",
+          "startTicks": 7680,
+          "lengthTicks": 23040,
+          "notes": 24
+        },
+        {
+          "name": "Pad Chorus A",
+          "startTicks": 30720,
+          "lengthTicks": 30720,
+          "notes": 64
+        },
+        {
+          "name": "Pad Breakdown",
+          "startTicks": 61440,
+          "lengthTicks": 15360,
+          "notes": 8
+        },
+        {
+          "name": "Pad Chorus B",
+          "startTicks": 76800,
+          "lengthTicks": 30720,
+          "notes": 64
+        },
+        {
+          "name": "Pad Outro",
+          "startTicks": 107520,
+          "lengthTicks": 15360,
+          "notes": 16
+        }
+      ],
+      "Lead": [
+        {
+          "name": "Lead",
+          "startTicks": 0,
+          "lengthTicks": 7680,
+          "notes": 9
+        },
+        {
+          "name": "Lead Verse",
+          "startTicks": 7680,
+          "lengthTicks": 23040,
+          "notes": 15
+        },
+        {
+          "name": "Lead Chorus A",
+          "startTicks": 30720,
+          "lengthTicks": 30720,
+          "notes": 32
+        },
+        {
+          "name": "Lead Breakdown",
+          "startTicks": 61440,
+          "lengthTicks": 15360,
+          "notes": 6
+        },
+        {
+          "name": "Lead Chorus B",
+          "startTicks": 76800,
+          "lengthTicks": 30720,
+          "notes": 42
+        },
+        {
+          "name": "Lead Outro",
+          "startTicks": 107520,
+          "lengthTicks": 15360,
+          "notes": 9
+        }
+      ]
+    },
+    "media": {
+      "count": 24,
+      "framesSum": 11891612,
+      "bytesSum": 95134528,
+      "allBackingDataZero": true,
+      "frameLengths": [
+        185806,
+        371613,
+        557420,
+        743225,
+        743226
+      ]
+    },
+    "firstClipNamingLimit": "live_forge creates the intro clip with the immutable track name; later section clips are explicit section names. Renaming the direct Forge intro clip remains blocked."
+  },
+  "fw160Preservation": {
+    "conversionCompare": {
+      "Bass": {
+        "original": 184,
+        "sectional": 184,
+        "exactObjects": 184,
+        "adjusted": 0
+      },
+      "Drums": {
+        "original": 469,
+        "sectional": 469,
+        "exactObjects": 464,
+        "adjusted": 5
+      },
+      "Pad": {
+        "original": 179,
+        "sectional": 179,
+        "exactObjects": 179,
+        "adjusted": 0
+      },
+      "Lead": {
+        "original": 113,
+        "sectional": 113,
+        "exactObjects": 113,
+        "adjusted": 0
+      }
+    },
+    "boundaryAdjustments": [
+      {
+        "track": "Drums",
+        "key": 36,
+        "originalStart": 7678,
+        "newStart": 7680,
+        "delta": 2,
+        "durationPreserved": 180,
+        "boundary": 7680
+      },
+      {
+        "track": "Drums",
+        "key": 36,
+        "originalStart": 30718,
+        "newStart": 30720,
+        "delta": 2,
+        "durationPreserved": 175,
+        "boundary": 30720
+      },
+      {
+        "track": "Drums",
+        "key": 36,
+        "originalStart": 61438,
+        "newStart": 61440,
+        "delta": 2,
+        "durationPreserved": 190,
+        "boundary": 61440
+      },
+      {
+        "track": "Drums",
+        "key": 36,
+        "originalStart": 76798,
+        "newStart": 76800,
+        "delta": 2,
+        "durationPreserved": 175,
+        "boundary": 76800
+      },
+      {
+        "track": "Drums",
+        "key": 36,
+        "originalStart": 107518,
+        "newStart": 107520,
+        "delta": 2,
+        "durationPreserved": 190,
+        "boundary": 107520
+      }
+    ],
+    "summary": "945/945 notes are present. 940/945 round-trip to the exact original timeline objects. Five conceptual section-downbeat kick notes move +2 ticks to the boundary so their full durations/tails fit inside the next clip; no keys, velocities or durations changed. Pickup notes remain exact because intro spans bars1-2. No explicit tied notes existed in the FW141 arrangement.",
+    "exactTailProbe": {
+      "recipe": {
+        "file": "song-sketch/fw160-exact-tail-crossing-probe.json",
+        "sha256": "f08a4d62cc85b68a5c9ff8fce011c5e6cc0b8b31dec13862afb26b3a66572d92",
+        "bytes": 276,
+        "actions": 1
+      },
+      "exit": 64,
+      "error": {
+        "code": "invalid_action",
+        "index": 0,
+        "message": "notes[0] needs positive duration within 0..3840 ticks"
+      },
+      "outputCreated": false
+    }
+  },
+  "fw161SecondChorus": {
+    "recipe": {
+      "file": "song-sketch/fw161-second-chorus-only-recipe.json",
+      "sha256": "421e67a340d7fe97867b5ec978c6b48bbc1cd432eeeb5d013f80aa62f225b4b7",
+      "bytes": 5165,
+      "actions": 1
+    },
+    "proof": "After applying the recipe, Lead Chorus A notes are exactly unchanged (32/32). The only changed clip in the whole project is Lead Chorus B (42 notes before and after, with deterministic pitch/velocity alterations)."
+  },
+  "fw162163Modulation": {
+    "matrixLanes": {
+      "Bass": [
+        {
+          "target": "forge.matrix.1.depth",
+          "points": 6,
+          "values": [
+            0.1,
+            0.24,
+            0.32,
+            -0.16,
+            0.36,
+            0.1
+          ]
+        }
+      ],
+      "Pad": [
+        {
+          "target": "forge.matrix.1.depth",
+          "points": 6,
+          "values": [
+            0.08,
+            0.16,
+            0.28,
+            -0.14,
+            0.32,
+            0.1
+          ]
+        },
+        {
+          "target": "forge.matrix.3.depth",
+          "points": 6,
+          "values": [
+            0.04,
+            0.08,
+            0.1,
+            0.18,
+            0.12,
+            0.06
+          ]
+        }
+      ],
+      "Lead": [
+        {
+          "target": "forge.matrix.1.depth",
+          "points": 6,
+          "values": [
+            -0.12,
+            0.18,
+            0.36,
+            -0.2,
+            0.42,
+            0.08
+          ]
+        },
+        {
+          "target": "forge.matrix.3.depth",
+          "points": 5,
+          "values": [
+            0.04,
+            0.1,
+            -0.04,
+            0.12,
+            0.03
+          ]
+        }
+      ]
+    },
+    "bindings": {
+      "Bass": [
+        {
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "velocity",
+          "via": null
+        }
+      ],
+      "Pad": [
+        {
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "lfo1",
+          "via": null
+        },
+        {
+          "dest": "filter1.cutoff",
+          "slot": 3,
+          "source": "env2",
+          "via": null
+        }
+      ],
+      "Lead": [
+        {
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "velocity",
+          "via": null
+        },
+        {
+          "dest": "filter1.cutoff",
+          "slot": 3,
+          "source": "key",
+          "via": null
+        }
+      ]
+    },
+    "signedDepthMeaning": "Values are signed route depths in automation lanes. Positive velocity depth brightens accents; negative depth makes louder notes darker. Pad slot1 is transport-shared lfo1 while Pad slot3 is voice-local env2, so the breakdown contrast is audible and inspectable.",
+    "staticInitialRouteDepths": "Patch route depth fields carry signed fallback depths independently of automation lanes."
+  },
+  "fw164StaticVsAutomated": {
+    "automated": {
+      "peak": 0.09634840860962868,
+      "rms": 0.015430396463342664
+    },
+    "static": {
+      "peak": 0.10208085179328918,
+      "rms": 0.015551817971325517
+    },
+    "sections": {
+      "intro pickup": {
+        "seconds": [
+          0.0,
+          3.871
+        ],
+        "automatedPeak": 0.02630642708390951,
+        "automatedRms": 0.002866611993974389,
+        "staticPeak": 0.026329783722758293,
+        "staticRms": 0.0035312747288854356,
+        "peakDelta": -2.3356638848781586e-05,
+        "rmsDelta": -0.0006646627349110464
+      },
+      "verse": {
+        "seconds": [
+          3.871,
+          15.484
+        ],
+        "automatedPeak": 0.06850669160485268,
+        "automatedRms": 0.015719487218380658,
+        "staticPeak": 0.06720349565148354,
+        "staticRms": 0.015706527979312275,
+        "peakDelta": 0.0013031959533691406,
+        "rmsDelta": 1.2959239068383033e-05
+      },
+      "chorus A": {
+        "seconds": [
+          15.484,
+          30.968
+        ],
+        "automatedPeak": 0.09634840860962868,
+        "automatedRms": 0.017430056262590646,
+        "staticPeak": 0.10208085179328918,
+        "staticRms": 0.017872808129390398,
+        "peakDelta": -0.005732443183660507,
+        "rmsDelta": -0.0004427518667997517
+      },
+      "breakdown": {
+        "seconds": [
+          30.968,
+          38.71
+        ],
+        "automatedPeak": 0.058799970895051956,
+        "automatedRms": 0.011276386857340871,
+        "staticPeak": 0.05822534300386906,
+        "staticRms": 0.011278943986979813,
+        "peakDelta": 0.0005746278911828995,
+        "rmsDelta": -2.557129638942196e-06
+      },
+      "chorus B reprisal": {
+        "seconds": [
+          38.71,
+          54.194
+        ],
+        "automatedPeak": 0.08722761273384094,
+        "automatedRms": 0.018041315246819564,
+        "staticPeak": 0.08556082472205162,
+        "staticRms": 0.018001956568371023,
+        "peakDelta": 0.001666788011789322,
+        "rmsDelta": 3.935867844854016e-05
+      },
+      "resolved outro": {
+        "seconds": [
+          54.194,
+          61.935
+        ],
+        "automatedPeak": 0.05638215318322182,
+        "automatedRms": 0.0120110827673659,
+        "staticPeak": 0.05797250382602215,
+        "staticRms": 0.012015188826422926,
+        "peakDelta": -0.0015903506428003311,
+        "rmsDelta": -4.1060590570268785e-06
+      }
+    },
+    "sampleDelta": {
+      "maxAbsDelta": 0.08318021148443222,
+      "rmsDelta": 0.005053646350941108,
+      "nonidenticalSamples": 5829474,
+      "bitExact": false
+    }
+  },
+  "fw165RouteLifecycle": {
+    "successRecipe": {
+      "file": "song-sketch/fw165-clear-route-change-rebind-recipe.json",
+      "sha256": "7946d24a943054eee06166093b65bbf2c6f8d2c5e838cca674a9d40512f8406e",
+      "bytes": 1095,
+      "actions": 3
+    },
+    "successExit": 0,
+    "before": "Lead slot3 key -> filter1.cutoff with bound matrix.3 depth lane",
+    "after": "Lead slot3 key -> osc1.pos with freshly bound matrix.3 depth lane and replacement points",
+    "atomicFailureRecipe": {
+      "file": "song-sketch/fw165-atomic-route-failure-probe.json",
+      "sha256": "90fff869e8c711776b62e84184a134ab500ce7f0b0eccfafecf675447d3bd26c",
+      "bytes": 504,
+      "actions": 1
+    },
+    "atomicFailureExit": 64,
+    "atomicFailureError": {
+      "code": "invalid_action",
+      "index": 0,
+      "message": "Matrix 3 route changed \u00b7 clear forge:matrix.3.depth automation before replacing the route"
+    },
+    "outputCreated": false,
+    "rebindRenderSha256": "0a731d891a2c88ac8f308b371ab4bc5b7344b9e5a371c99178ba5c7f3abcbc53",
+    "rebindSampleDelta": {
+      "maxAbsDelta": 0.005274683702737093,
+      "rmsDelta": 0.00036522203795146105,
+      "nonidenticalSamples": 5789290,
+      "bitExact": false
+    }
+  },
+  "fw166ReopenMixSoloWetDry": {
+    "inspectFinalExit": 0,
+    "inspectFinalMatchesApplyTracks": true,
+    "inspectWarnings": [],
+    "returns": [
+      "Verb builtin.reverb mix100 volume-8dB",
+      "Echo builtin.delay mix100 volume-12dB pan+0.10"
+    ],
+    "sends": [
+      "Lead -> Verb -13dB post and Echo -19dB post",
+      "Pad -> Verb -17dB",
+      "Drums -> Verb -24dB"
+    ],
+    "soloRecipe": {
+      "file": "song-sketch/fw166-solo-lead-recipe.json",
+      "sha256": "e47518475e2969976d937b9bf6c77e9b76e4f223fbe73b551e1902a49b283d68",
+      "bytes": 112,
+      "actions": 1
+    },
+    "unsoloRecipe": {
+      "file": "song-sketch/fw166-unsolo-lead-recipe.json",
+      "sha256": "3a1172d72390fbd0aff8385461c7243873cf534d55559358ee3119a2f1b45884",
+      "bytes": 113,
+      "actions": 1
+    },
+    "soloInspectLeadSolo": true,
+    "soloRenderSha256": "512a1ce5337c02560d5ef44d33f1c018c6e152ab92175b766f82edb1cafa8ffa",
+    "soloPeak": 0.02453907672315836,
+    "soloRms": 0.002845369626934027,
+    "unsoloRenderSha256": "0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b",
+    "unsoloBitExactFinal": true,
+    "wetVsDry": {
+      "maxAbsDelta": 0.0023114647046895698,
+      "rmsDelta": 0.0002664003698375612,
+      "nonidenticalSamples": 5851414,
+      "bitExact": false
+    },
+    "dryRenderSha256": "ff515a133bfdbd696915fa6bb715c036af61a178904568e28355427554de07a8"
+  },
+  "fw167DeterministicRebuild": {
+    "rebuildChainExits": "blank plus 11 applies, all exit0",
+    "semanticEqual": true,
+    "compared": "reopened notes, 24 clip boundaries/names, Forge patches/routes, matrix lanes/bindings, physical automation, levels/pan, sends/returns/effects and master volume after canonicalizing random IDs/media paths",
+    "block127Sha256": "0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b",
+    "block512Sha256": "0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b",
+    "blockComparison": "bit-exact",
+    "rebuildRenderSha256": "0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b",
+    "rebuildBitExact": true,
+    "masterFrames": 2972903,
+    "masterSeconds": 61.93547916666667,
+    "masterPeak": 0.09634840860962868,
+    "masterRms": 0.015430396463342664
+  },
+  "fw168ListeningMapAndGaps": {
+    "walkthroughFile": "song-sketch/FW157-168-SECTIONAL-PRODUCTION.md",
+    "listeningLandmarks": {
+      "intro pickup": {
+        "seconds": [
+          0.0,
+          3.871
+        ],
+        "automatedPeak": 0.02630642708390951,
+        "automatedRms": 0.002866611993974389,
+        "staticPeak": 0.026329783722758293,
+        "staticRms": 0.0035312747288854356,
+        "peakDelta": -2.3356638848781586e-05,
+        "rmsDelta": -0.0006646627349110464
+      },
+      "verse": {
+        "seconds": [
+          3.871,
+          15.484
+        ],
+        "automatedPeak": 0.06850669160485268,
+        "automatedRms": 0.015719487218380658,
+        "staticPeak": 0.06720349565148354,
+        "staticRms": 0.015706527979312275,
+        "peakDelta": 0.0013031959533691406,
+        "rmsDelta": 1.2959239068383033e-05
+      },
+      "chorus A": {
+        "seconds": [
+          15.484,
+          30.968
+        ],
+        "automatedPeak": 0.09634840860962868,
+        "automatedRms": 0.017430056262590646,
+        "staticPeak": 0.10208085179328918,
+        "staticRms": 0.017872808129390398,
+        "peakDelta": -0.005732443183660507,
+        "rmsDelta": -0.0004427518667997517
+      },
+      "breakdown": {
+        "seconds": [
+          30.968,
+          38.71
+        ],
+        "automatedPeak": 0.058799970895051956,
+        "automatedRms": 0.011276386857340871,
+        "staticPeak": 0.05822534300386906,
+        "staticRms": 0.011278943986979813,
+        "peakDelta": 0.0005746278911828995,
+        "rmsDelta": -2.557129638942196e-06
+      },
+      "chorus B reprisal": {
+        "seconds": [
+          38.71,
+          54.194
+        ],
+        "automatedPeak": 0.08722761273384094,
+        "automatedRms": 0.018041315246819564,
+        "staticPeak": 0.08556082472205162,
+        "staticRms": 0.018001956568371023,
+        "peakDelta": 0.001666788011789322,
+        "rmsDelta": 3.935867844854016e-05
+      },
+      "resolved outro": {
+        "seconds": [
+          54.194,
+          61.935
+        ],
+        "automatedPeak": 0.05638215318322182,
+        "automatedRms": 0.0120110827673659,
+        "staticPeak": 0.05797250382602215,
+        "staticRms": 0.012015188826422926,
+        "peakDelta": -0.0015903506428003311,
+        "rmsDelta": -4.1060590570268785e-06
+      }
+    },
+    "minimalExecutableGaps": [
+      {
+        "gap": "initial direct Forge clip cannot be renamed to a section label",
+        "recipe": {
+          "file": "song-sketch/fw168-rename-intro-clip-probe.json",
+          "sha256": "b87ecae8e85b1c1ca306f80ea9a6ea7dd826fab2d535212abe7d5cf26be0a7e6",
+          "bytes": 143,
+          "actions": 1
+        },
+        "exit": 64,
+        "error": {
+          "code": "invalid_action",
+          "index": 0,
+          "message": "clip: use notes or compose to edit a direct Forge MIDI pattern"
+        }
+      },
+      {
+        "gap": "midi_clip placement is integer-bar only; tick-precision sectional cuts are unavailable",
+        "recipe": {
+          "file": "song-sketch/fw168-tick-cut-probe.json",
+          "sha256": "8827aef1d0e16352987ecf1c943fc9b48edceb538df34192dda2901c2ac303db",
+          "bytes": 165,
+          "actions": 1
+        },
+        "exit": 64,
+        "error": {
+          "code": "invalid_action",
+          "index": 0,
+          "message": "at_bar: expected {\"maximum\":260416,\"minimum\":1,\"type\":\"integer\"}"
+        }
+      },
+      {
+        "gap": "a note tail cannot cross a clip end, so exact negative-microtime downbeat tails cannot survive hard cuts",
+        "recipe": {
+          "file": "song-sketch/fw160-exact-tail-crossing-probe.json",
+          "sha256": "f08a4d62cc85b68a5c9ff8fce011c5e6cc0b8b31dec13862afb26b3a66572d92",
+          "bytes": 276,
+          "actions": 1
+        },
+        "exit": 64,
+        "error": {
+          "code": "invalid_action",
+          "index": 0,
+          "message": "notes[0] needs positive duration within 0..3840 ticks"
+        }
+      }
+    ]
+  },
+  "renderCandidates": {
+    "automatedMaster": {
+      "sha256": "0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b",
+      "bytes": 23783292,
+      "rate": 48000,
+      "channels": 2,
+      "frames": 2972903,
+      "seconds": 61.93547916666667,
+      "all": {
+        "peak": 0.09634840860962868,
+        "rms": 0.015430396463342664
+      },
+      "sections": {
+        "intro pickup": {
+          "peak": 0.02630642708390951,
+          "rms": 0.002866611993974389,
+          "seconds": [
+            0.0,
+            3.871
+          ]
+        },
+        "verse": {
+          "peak": 0.06850669160485268,
+          "rms": 0.015719487218380658,
+          "seconds": [
+            3.871,
+            15.484
+          ]
+        },
+        "chorus A": {
+          "peak": 0.09634840860962868,
+          "rms": 0.017430056262590646,
+          "seconds": [
+            15.484,
+            30.968
+          ]
+        },
+        "breakdown": {
+          "peak": 0.058799970895051956,
+          "rms": 0.011276386857340871,
+          "seconds": [
+            30.968,
+            38.71
+          ]
+        },
+        "chorus B reprisal": {
+          "peak": 0.08722761273384094,
+          "rms": 0.018041315246819564,
+          "seconds": [
+            38.71,
+            54.194
+          ]
+        },
+        "resolved outro": {
+          "peak": 0.05638215318322182,
+          "rms": 0.0120110827673659,
+          "seconds": [
+            54.194,
+            61.935
+          ]
+        }
+      }
+    },
+    "staticMatrix": {
+      "sha256": "384af6e2d8c1e6055fbd62946b72e007da8f9419575ee55202bc9a1eb49802e0",
+      "bytes": 23783292,
+      "rate": 48000,
+      "channels": 2,
+      "frames": 2972903,
+      "seconds": 61.93547916666667,
+      "all": {
+        "peak": 0.10208085179328918,
+        "rms": 0.015551817971325517
+      },
+      "sections": {
+        "intro pickup": {
+          "peak": 0.026329783722758293,
+          "rms": 0.0035312747288854356,
+          "seconds": [
+            0.0,
+            3.871
+          ]
+        },
+        "verse": {
+          "peak": 0.06720349565148354,
+          "rms": 0.015706527979312275,
+          "seconds": [
+            3.871,
+            15.484
+          ]
+        },
+        "chorus A": {
+          "peak": 0.10208085179328918,
+          "rms": 0.017872808129390398,
+          "seconds": [
+            15.484,
+            30.968
+          ]
+        },
+        "breakdown": {
+          "peak": 0.05822534300386906,
+          "rms": 0.011278943986979813,
+          "seconds": [
+            30.968,
+            38.71
+          ]
+        },
+        "chorus B reprisal": {
+          "peak": 0.08556082472205162,
+          "rms": 0.018001956568371023,
+          "seconds": [
+            38.71,
+            54.194
+          ]
+        },
+        "resolved outro": {
+          "peak": 0.05797250382602215,
+          "rms": 0.012015188826422926,
+          "seconds": [
+            54.194,
+            61.935
+          ]
+        }
+      }
+    },
+    "dryMix": {
+      "sha256": "ff515a133bfdbd696915fa6bb715c036af61a178904568e28355427554de07a8",
+      "bytes": 23783292,
+      "rate": 48000,
+      "channels": 2,
+      "frames": 2972903,
+      "seconds": 61.93547916666667,
+      "all": {
+        "peak": 0.09625428915023804,
+        "rms": 0.015423587859637598
+      },
+      "sections": {
+        "intro pickup": {
+          "peak": 0.026318651624023914,
+          "rms": 0.002846892364716429,
+          "seconds": [
+            0.0,
+            3.871
+          ]
+        },
+        "verse": {
+          "peak": 0.06837785243988037,
+          "rms": 0.015716205318259065,
+          "seconds": [
+            3.871,
+            15.484
+          ]
+        },
+        "chorus A": {
+          "peak": 0.09625428915023804,
+          "rms": 0.01742361542281802,
+          "seconds": [
+            15.484,
+            30.968
+          ]
+        },
+        "breakdown": {
+          "peak": 0.05880960263311863,
+          "rms": 0.011271439886491662,
+          "seconds": [
+            30.968,
+            38.71
+          ]
+        },
+        "chorus B reprisal": {
+          "peak": 0.08702060207724571,
+          "rms": 0.018029400645266643,
+          "seconds": [
+            38.71,
+            54.194
+          ]
+        },
+        "resolved outro": {
+          "peak": 0.0563838928937912,
+          "rms": 0.012009024490338962,
+          "seconds": [
+            54.194,
+            61.935
+          ]
+        }
+      }
+    },
+    "rebindBranch": {
+      "sha256": "0a731d891a2c88ac8f308b371ab4bc5b7344b9e5a371c99178ba5c7f3abcbc53",
+      "bytes": 23783292,
+      "rate": 48000,
+      "channels": 2,
+      "frames": 2972903,
+      "seconds": 61.93547916666667,
+      "all": {
+        "peak": 0.09447332844138145,
+        "rms": 0.015426414794653351
+      },
+      "sections": {
+        "intro pickup": {
+          "peak": 0.026336844079196453,
+          "rms": 0.0026916502024659727,
+          "seconds": [
+            0.0,
+            3.871
+          ]
+        },
+        "verse": {
+          "peak": 0.0684531107544899,
+          "rms": 0.01572488328344195,
+          "seconds": [
+            3.871,
+            15.484
+          ]
+        },
+        "chorus A": {
+          "peak": 0.09447332844138145,
+          "rms": 0.017432709137471924,
+          "seconds": [
+            15.484,
+            30.968
+          ]
+        },
+        "breakdown": {
+          "peak": 0.0587643887847662,
+          "rms": 0.011274230439143955,
+          "seconds": [
+            30.968,
+            38.71
+          ]
+        },
+        "chorus B reprisal": {
+          "peak": 0.08792389556765556,
+          "rms": 0.0180325876926956,
+          "seconds": [
+            38.71,
+            54.194
+          ]
+        },
+        "resolved outro": {
+          "peak": 0.05632245913147926,
+          "rms": 0.01200034464847896,
+          "seconds": [
+            54.194,
+            61.935
+          ]
+        }
+      }
+    }
+  },
+  "observations": [
+    "The sectional project has 24 independent editable clips and 24 silent backing media rows; all backing data is zero.",
+    "Block sizes127 and512 produce bit-identical output.",
+    "Static matrix depth is not silence or a bypass: it is a coherent signed-depth fallback, while automation changes sectional balance.",
+    "The clearest automated/static contrast is chorus A peak -0.005732443183660507 and chorus B peak +0.001666788011789322.",
+    "Soloing Lead removes the full arrangement bed as expected; unsolo restores the final render bit-exactly.",
+    "The total silent backing footprint remains about95 MiB because total clip length is unchanged, but no single recipe approaches the64 MiB print budget."
+  ],
+  "limitations": [
+    "Intro clip keeps the track name because direct Forge clip rename is still blocked.",
+    "midi_clip placement is integer-bar only.",
+    "Exact tails cannot cross clip boundaries; five kick onsets were moved +2 ticks as documented conversion adaptations.",
+    "No Studio/Rune ingestion, hosted VST3 playback, realtime CPU benchmark or acoustic listening claim.",
+    "Python3.10 stdlib wave cannot parse the CLI PCM24 extensible output in the upstream example, although render itself exits0."
+  ],
+  "supportFiles": {
+    "walkthrough": {
+      "path": "song-sketch/FW157-168-SECTIONAL-PRODUCTION.md",
+      "sha256": "6095af4a5a1830f559b3b09b9df17cd4668bc7c185ace595541000095ed07aec",
+      "bytes": 13507
+    },
+    "example": {
+      "path": "examples/fw157_168_sectional_production.rs",
+      "sha256": "1ad28306222b1ba07046c4cce6663fdbe51bdad62b8a77e47c06b9e386a75df0",
+      "bytes": 8051
+    },
+    "readme": {
+      "path": "README.md",
+      "sha256": "dbaf7f988bb65980a912425faeba92d4e4cf53ad29212e0b64eef9530d40d65e",
+      "bytes": 119482
+    }
+  }
+}

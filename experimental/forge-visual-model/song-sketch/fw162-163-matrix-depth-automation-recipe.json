@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": -0.12
+        },
+        {
+          "tick": 7680,
+          "value": 0.18
+        },
+        {
+          "tick": 30720,
+          "value": 0.36
+        },
+        {
+          "tick": 61440,
+          "value": -0.2
+        },
+        {
+          "tick": 76800,
+          "value": 0.42
+        },
+        {
+          "tick": 107520,
+          "value": 0.08
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Bass",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.1
+        },
+        {
+          "tick": 7680,
+          "value": 0.24
+        },
+        {
+          "tick": 30720,
+          "value": 0.32
+        },
+        {
+          "tick": 61440,
+          "value": -0.16
+        },
+        {
+          "tick": 76800,
+          "value": 0.36
+        },
+        {
+          "tick": 107520,
+          "value": 0.1
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Pad",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.08
+        },
+        {
+          "tick": 7680,
+          "value": 0.16
+        },
+        {
+          "tick": 30720,
+          "value": 0.28
+        },
+        {
+          "tick": 61440,
+          "value": -0.14
+        },
+        {
+          "tick": 76800,
+          "value": 0.32
+        },
+        {
+          "tick": 107520,
+          "value": 0.1
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Pad",
+      "target": "forge:matrix.3.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.04
+        },
+        {
+          "tick": 7680,
+          "value": 0.08
+        },
+        {
+          "tick": 30720,
+          "value": 0.1
+        },
+        {
+          "tick": 61440,
+          "value": 0.18
+        },
+        {
+          "tick": 76800,
+          "value": 0.12
+        },
+        {
+          "tick": 107520,
+          "value": 0.06
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.3.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.04
+        },
+        {
+          "tick": 30720,
+          "value": 0.1
+        },
+        {
+          "tick": 61440,
+          "value": -0.04
+        },
+        {
+          "tick": 76800,
+          "value": 0.12
+        },
+        {
+          "tick": 107520,
+          "value": 0.03
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "clip",
+      "track": "Lead",
+      "clip": "Lead",
+      "name": "Lead Intro"
+    }
+  ]
+}

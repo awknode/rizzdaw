@@ -2020,3 +2020,43 @@ fallback is one long 32-bar pattern per instrument, which this production uses.
 No Studio/Rune ingestion, hosted VST3 playback, realtime CPU benchmark or
 acoustic listening claim is made. WAV/project artifacts remain local and are
 not committed.
+## FW157–168 sectional original production edition
+
+`cargo run --locked --release --example fw157_168_sectional_production` validates
+the consumable sectional recipe chain/evidence for “Northbound Static — sectional
+edition”. The musician/listening walkthrough and exact regeneration commands are
+in `song-sketch/FW157-168-SECTIONAL-PRODUCTION.md`; row-level schema metadata,
+hashes, exits, comparisons and limitations are in
+`song-sketch/fw157-168-evidence.json`.
+
+The exact implementation is published Astra CLI source
+`a253de22f1eec1fdfa648440d84bdce49eac0694`, binary SHA-256
+`cb344b63115aac168c061b5950fdff1e444a489a3387e8982cba8a19117f1bf2`. FW157 verified
+28 actions plus `depth_target`/`requires_route` on all 16 Matrix depth controls.
+The original 32-bar arrangement is now 24 independently editable clips across
+Bass, Drums, Pad and Lead: intro, verse, chorus A, breakdown, chorus B reprisal
+and resolved outro. The final project contains 945 notes; 940/945 convert back
+to exact original timeline note objects, while five key-36 downbeat pickups move
+exactly +2 ticks to fit hard section cuts without changing key, velocity or
+duration.
+
+`fw161-second-chorus-only-recipe.json` edits only `Lead Chorus B`; `Lead Chorus A`
+remains exactly unchanged and no other clip changes. FW162–163 use signed matrix
+depth automation for velocity phrasing, a shared transport-LFO pad transition
+and a voice-local envelope contrast. Static versus automated renders differ by
+maximum absolute sample delta0.08318021148443222, with the clearest chorus A
+peak reduction of0.005732443183660507.
+
+FW165 proves clear → route change → rebind and the atomic failure case. FW166
+verifies reopened return routing, solo/unsolo and wet/dry comparison; unsolo is
+bit-exact to the final automated master. FW167 independently rebuilds blank plus
+11 positive apply stages with all exits0, matches reopened project semantics after
+canonicalizing random IDs/paths, and renders byte-identically. Block sizes127
+and512 are also byte-identical, with master SHA-256
+`0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b`.
+
+The three smallest executable remaining transaction gaps are: initial direct
+Forge clips cannot be renamed; `midi_clip` placement is integer-bar only; and
+exact note tails cannot cross clip ends. No Studio/Rune ingestion, hosted VST3
+playback, realtime CPU benchmark, acoustic listening or commercial-host behavior
+is claimed. WAV/project artifacts remain local and are not committed.
