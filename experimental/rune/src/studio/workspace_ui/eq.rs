@@ -24,6 +24,30 @@ pub struct EqBand {
     pub max_gain_db: f32,
     pub min_q: f32,
     pub max_q: f32,
+    /// UIW15: when false (high-pass/low-pass style bands) the band has no
+    /// gain parameter at all — the vertical axis is honestly locked, the
+    /// handle renders pinned at 0 dB with the locked treatment, and no
+    /// gain write can be emitted through any input path.
+    pub gain_capable: bool,
+    /// UIW15: per-band frequency bounds. When absent the model-wide
+    /// 20Hz..Nyquist range applies; when present they tighten it — a
+    /// high shelf's top bound may sit well below Nyquist. Bounds are
+    /// clamps, never rewrites: values outside them cannot be emitted.
+    pub min_freq_hz: Option<f32>,
+    pub max_freq_hz: Option<f32>,
+}
+
+impl EqBand {
+    /// Effective frequency bounds for this band: the tighter of the
+    /// band's own bounds and the model-wide range.
+    pub fn freq_bounds(&self, model: &EqModel) -> (f32, f32) {
+        let lo = self.min_freq_hz.unwrap_or(EQ_MIN_HZ).max(EQ_MIN_HZ);
+        let hi = self
+            .max_freq_hz
+            .unwrap_or_else(|| nyquist(model))
+            .min(nyquist(model));
+        (lo, hi.max(lo))
+    }
 }
 
 /// Host-owned EQ truth. `response` is the externally computed magnitude
@@ -161,6 +185,22 @@ fn clamp_freq(model: &EqModel, hz: f32) -> f32 {
     clampf(hz, EQ_MIN_HZ, nyquist(model))
 }
 
+fn clamp_freq_band(model: &EqModel, band: &EqBand, hz: f32) -> f32 {
+    let (lo, hi) = band.freq_bounds(model);
+    clampf(hz, lo, hi)
+}
+
+fn clamp_freq_band_direct<S: EqHost>(s: &S, band: &str, hz: f32) -> f32 {
+    let model_key = band.split(':').next().unwrap_or(band);
+    let Some(model) = s.eq_model(model_key) else {
+        return hz;
+    };
+    let Some(b) = model.bands.iter().find(|b| b.key == band) else {
+        return clamp_freq(model, hz);
+    };
+    clamp_freq_band(model, b, hz)
+}
+
 fn seq_intents(band: &str, id: u64, values: Vec<EqIntent>) -> Vec<EqIntent> {
     let mut out = vec![EqIntent::BeginGesture {
         band: band.to_owned(),
@@ -216,24 +256,43 @@ pub fn reduce<S: EqHost>(s: &mut S, action: EqAction) -> Vec<EqIntent> {
             freq_hz,
             vertical,
         } => {
-            let revision_now = find_band(s, &band).map(|(r, _)| r);
-            let ui = s.eq_ui_mut();
-            let Some(drag) = ui.drag.as_mut() else {
-                return vec![];
+            // All host reads happen before the interaction-state borrow.
+            let found = find_band(s, &band);
+            let revision_now = found.as_ref().map(|(r, _)| *r);
+            let gain_capable = found.as_ref().map(|(_, b)| b.gain_capable).unwrap_or(true);
+            let q_bounds = found
+                .as_ref()
+                .map(|(_, b)| (b.min_q, b.max_q))
+                .unwrap_or((0.0, f32::MAX));
+            let freq_clamped = match found.as_ref() {
+                Some((_, bdef)) => {
+                    let model_key = band.split(':').next().unwrap_or(&band);
+                    match s.eq_model(model_key) {
+                        Some(model) => clamp_freq_band(model, bdef, freq_hz),
+                        None => freq_hz,
+                    }
+                }
+                None => freq_hz,
             };
-            if drag.band != band {
-                return vec![];
-            }
-            if revision_now != Some(drag.revision) {
+            let ui = s.eq_ui_mut();
+            let stale = match ui.drag.as_ref() {
+                Some(d) if d.band == band => revision_now != Some(d.revision),
+                _ => return vec![],
+            };
+            if stale {
                 ui.drag = None;
                 return vec![];
             }
-            drag.freq = freq_hz;
+            let drag = ui.drag.as_mut().expect("checked above");
+            drag.freq = freq_clamped;
             if drag.q_mode {
-                drag.q = vertical;
-            } else {
+                drag.q = clampf(vertical, q_bounds.0, q_bounds.1);
+            } else if gain_capable {
                 drag.gain = vertical;
             }
+            // UIW15: when the band has no gain parameter the vertical
+            // write is simply never stored — the drag ends with the exact
+            // start gain, so End emits no gain write.
             vec![]
         }
         EqAction::End { band } => {
@@ -313,10 +372,15 @@ pub fn reduce<S: EqHost>(s: &mut S, action: EqAction) -> Vec<EqIntent> {
             let ui = s.eq_ui_mut();
             ui.gesture_seq += 1;
             let id = ui.gesture_seq;
+            // UIW15 honesty: a band with no gain parameter refuses gain
+            // writes entirely — no clamping a write the band doesn't have.
+            if param == EqParam::Gain && !b.gain_capable {
+                return vec![];
+            }
             let intent = match param {
                 EqParam::Freq => EqIntent::SetFreq {
                     band: band.clone(),
-                    hz: value,
+                    hz: clamp_freq_band_direct(s, &band, value),
                     gesture_id: id,
                 },
                 EqParam::Gain => EqIntent::SetGain {
