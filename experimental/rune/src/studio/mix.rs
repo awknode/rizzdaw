@@ -26,6 +26,9 @@ mod bank;
 #[path = "mix/console.rs"]
 mod console;
 #[cfg(feature = "workspace-experimental")]
+#[path = "mix/detail.rs"]
+mod detail;
+#[cfg(feature = "workspace-experimental")]
 #[path = "mix/history.rs"]
 mod history;
 #[cfg(feature = "workspace-experimental")]
@@ -118,6 +121,8 @@ pub struct State {
     controls: RefCell<HashMap<Target, Control>>,
     routing_controls: RefCell<HashMap<RoutingTarget, Control>>,
     meters: RefCell<Meters>,
+    #[cfg(feature = "workspace-experimental")]
+    detail: detail::State,
     #[cfg(feature = "workspace-experimental")]
     history: history::History,
     #[cfg(feature = "workspace-experimental")]
@@ -3993,6 +3998,13 @@ fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx, stri
             if bus.is_none() {
                 s.mix.history.reset();
             }
+            // Same baseline as the pointer reset: an ongoing overload remains
+            // measured, even when no new serial arrives before the next draw.
+            #[cfg(feature = "workspace-experimental")]
+            if let Some(meter) = s.mix.meters.get_mut().buses.get_mut(&bus) {
+                meter.reset();
+            }
+            #[cfg(not(feature = "workspace-experimental"))]
             s.mix.meters.get_mut().buses.remove(&bus);
         }
     }
@@ -4393,6 +4405,10 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         t,
     );
     let show_nav = WORKSPACE && strip_h >= 88.0 && w >= 240.0;
+    // The optional readout replaces the title and hint, never a strip. Reserve
+    // separate header slots for Meters, Bank and + Return, left to right.
+    let detail_w = w - 2.0 * t.inset - 244.0;
+    let offer_detail = show_nav && detail_w >= 308.0;
     let mut bank = row()
         .key("mix-bank")
         .role("grid")
@@ -4406,7 +4422,9 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .on_key_up(move |s: &mut Studio, event, tx| bank_key_up(s, event, tx, strip_h));
     #[cfg(feature = "workspace-experimental")]
     if show_nav {
-        bank = bank.on_key_preview(navigator::shortcut);
+        bank = bank.on_key_preview(move |s: &mut Studio, event, tx| {
+            (offer_detail && detail::shortcut(s, event, tx)) || navigator::shortcut(s, event, tx)
+        });
     }
     if let Some(active_key) = active_key {
         bank = bank.active_descendant(active_key);
@@ -4416,16 +4434,12 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         bank = bank.child(bus_bank.absolute(bank_w + bus_gap, 0.0));
     }
     let add_x = (w - t.inset - 76.0).max(t.inset) - t.inset;
-    let header_space = if show_nav { 166.0 } else { 92.0 };
-    let title = text(format!("Mixer   /   {} channels", tracks.len()))
-        .font(SECTION)
-        .color(t.text);
-    let title = if show_nav {
-        title
-            .w((w - 2.0 * t.inset - header_space).clamp(0.0, 202.0))
-            .truncate_fade()
+    let header_space = if offer_detail {
+        244.0
+    } else if show_nav {
+        166.0
     } else {
-        title
+        92.0
     };
     let bank = bank
         .child(master_strip.absolute(master_x - t.inset, 0.0))
@@ -4437,15 +4451,6 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .label("Mixer")
         .size(w, h)
         .fill(t.background)
-        .child(title.absolute(t.inset, if compact { 8.0 } else { 17.0 }))
-        .child(
-            text(hint)
-                .font(CAPTION)
-                .color(t.secondary)
-                .w((console_w - 210.0 - header_space).max(0.0))
-                .truncate_fade()
-                .absolute(t.inset + 210.0, if compact { 10.0 } else { 20.0 }),
-        )
         .child(
             el().absolute(t.inset, top)
                 .size(console_w, strip_h)
@@ -4459,6 +4464,44 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 .fill(t.stroke)
                 .a11y_hidden(),
         );
+    #[cfg(feature = "workspace-experimental")]
+    let show_detail = offer_detail && s.mix.detail.open;
+    #[cfg(not(feature = "workspace-experimental"))]
+    let show_detail = false;
+    if !show_detail {
+        let title = text(format!("Mixer   /   {} channels", tracks.len()))
+            .font(SECTION)
+            .color(t.text);
+        let title = if show_nav {
+            title
+                .w((w - 2.0 * t.inset - header_space).clamp(0.0, 202.0))
+                .truncate_fade()
+        } else {
+            title
+        };
+        root = root
+            .child(title.absolute(t.inset, if compact { 8.0 } else { 17.0 }))
+            .child(
+                text(hint)
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .w((console_w - 210.0 - header_space).max(0.0))
+                    .truncate_fade()
+                    .absolute(t.inset + 210.0, if compact { 10.0 } else { 20.0 }),
+            );
+    }
+    #[cfg(feature = "workspace-experimental")]
+    if offer_detail {
+        root = root.child(
+            detail::trigger(t, show_detail)
+                .absolute(t.inset + add_x - 156.0, if compact { 7.0 } else { 14.0 }),
+        );
+        if show_detail {
+            root = root.child(
+                detail::view(s, active_strip, detail_w, t).absolute(t.inset, (top - 32.0) * 0.5),
+            );
+        }
+    }
     if bus_present {
         root = root.child(
             el().absolute(master_x - gutter + 2.0, top)
@@ -4730,6 +4773,159 @@ mod tests {
             }),
             ..Telemetry::default()
         }
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    fn detail_text(rt: &Runtime<Studio>, id: &str) -> String {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(id))
+            .and_then(|e| e.text)
+            .unwrap_or_else(|| panic!("missing detail field {id}"))
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn meter_detail_follows_roving_return_and_master_without_filling_missing_data()
+    -> anyhow::Result<()> {
+        let (mut rt, _, _, bus) = grouped_runtime()?;
+        let mut f = master_overload();
+        f.tracks.insert(
+            bus,
+            MeterFrame {
+                target: MeterTarget::Track(bus),
+                peak_l: 0.5,
+                peak_r: 0.,
+                rms_l: 0.0001,
+                rms_r: f32::NAN,
+            },
+        );
+        rt.state.frame = Some(f);
+        rt.frame(0.);
+        assert!(rt.find("mix-detail").is_none());
+        rt.click("mix-detail-toggle");
+        rt.frame(0.016);
+        assert_eq!(detail_text(&rt, "mix-detail-peak-L"), "Peak no reading");
+        assert!(rt.find("mix-detail-reset").is_none());
+        key(&mut rt, Key::End);
+        assert_eq!(detail_text(&rt, "mix-detail-name"), "Master");
+        assert_eq!(detail_text(&rt, "mix-detail-peak-L"), "Peak +1.6 dBFS");
+        assert_eq!(detail_text(&rt, "mix-detail-gr"), "GR no reading");
+        key(&mut rt, Key::Left);
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Track(bus)));
+        assert_eq!(detail_text(&rt, "mix-detail-peak-L"), "Peak -6.0 dBFS");
+        assert_eq!(detail_text(&rt, "mix-detail-peak-R"), "Peak -inf dBFS");
+        assert_eq!(detail_text(&rt, "mix-detail-rms-L"), "RMS -80.0 dBFS");
+        assert_eq!(detail_text(&rt, "mix-detail-rms-R"), "RMS no reading");
+        assert_eq!(detail_text(&rt, "mix-detail-hold-R"), "Hold ≤-60 dBFS");
+        rt.update(|s, _| {
+            let f = s.frame.as_mut().unwrap();
+            f.meter_serial += 1;
+            f.tracks.clear();
+        });
+        rt.frame(0.016);
+        assert_eq!(detail_text(&rt, "mix-detail-hold-L"), "Hold no reading");
+        assert!(rt.find("mix-detail-reset").is_none());
+        rt.update(|s, _| s.lost = true);
+        rt.frame(0.016);
+        assert!(rt.find("mix-detail-loss").is_some());
+        assert!(rt.find("mix-detail-peak-L").is_none());
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn meter_detail_reset_rebases_only_the_active_stereo_latch() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let doc = rt.state.song.doc().clone();
+        let id = doc.tracks()[0].id();
+        let mut f = master_overload();
+        f.tracks.insert(
+            id,
+            MeterFrame {
+                target: MeterTarget::Track(id),
+                ..f.master.unwrap()
+            },
+        );
+        rt.state.frame = Some(f);
+        rt.state.mix.cursor = Some(MixerStrip::Master);
+        rt.frame(0.);
+        rt.click("mix-detail-toggle");
+        rt.frame(0.016);
+        rt.click("mix-detail-reset");
+        rt.frame(0.016);
+        assert!(rt.state.mix.meters.borrow().buses[&None].clipped());
+        rt.update(|s, _| {
+            let f = s.frame.as_mut().unwrap();
+            f.meter_serial += 1;
+            f.master = Some(MeterFrame {
+                target: MeterTarget::Master,
+                peak_l: 0.25,
+                peak_r: 0.,
+                rms_l: 0.125,
+                rms_r: 0.,
+            });
+        });
+        rt.frame(0.016);
+        assert_eq!(detail_text(&rt, "mix-detail-hold-L"), "Hold +1.6 dBFS");
+        assert_eq!(detail_text(&rt, "mix-detail-peak-L"), "Peak -12.0 dBFS");
+        rt.click("mix-detail-reset");
+        rt.frame(0.016);
+        assert_eq!(detail_text(&rt, "mix-detail-hold-L"), "Hold -12.0 dBFS");
+        assert_eq!(detail_text(&rt, "mix-detail-rms-L"), "RMS -18.1 dBFS");
+        assert!(!rt.state.mix.meters.borrow().buses[&None].clipped());
+        assert!(rt.state.mix.meters.borrow().buses[&Some(id)].clipped());
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn meter_detail_compact_header_preserves_bank_and_pinned_geometry() -> anyhow::Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = super::super::score::Score::load(&path, true)?;
+        let mut rt = Runtime::new(
+            Studio::new(song),
+            |s: &Studio, _: &mut rune::Cx<Studio>| view(s, 680., 180.),
+            (680., 180.),
+            Env::new(true, 1.),
+        );
+        let rect = |rt: &Runtime<Studio>, id: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(id))
+                .unwrap()
+                .rect
+        };
+        rt.state.frame = Some(master_overload());
+        rt.frame(0.);
+        let bank = rect(&rt, "mix-bank");
+        let master = rect(&rt, "mix-strip-master");
+        let id = rt.state.song.doc().tracks()[0].id();
+        rt.click(&format!("mix-select-{id}"));
+        rt.frame(0.016);
+        key(&mut rt, Key::Text("d".into()));
+        assert_eq!(bank, rect(&rt, "mix-bank"));
+        assert_eq!(master, rect(&rt, "mix-strip-master"));
+        let mut right = 0.;
+        for id in [
+            "mix-detail",
+            "mix-detail-toggle",
+            "mix-nav-open",
+            "mix-add-return",
+        ] {
+            let [x, y, w, h] = rect(&rt, id);
+            assert!(x >= right && y >= 0. && y + h <= bank[1] && x + w <= 680.);
+            right = x + w;
+        }
+        assert!(rt.find("mix-detail-rms-R").is_some());
+        assert!(rt.find("mix-detail-hold-R").is_none());
+        assert!(rt.find("mix-detail-reset").is_none());
+        key(&mut rt, Key::Text("d".into()));
+        assert!(rt.find("mix-detail").is_none());
+        Ok(())
     }
 
     #[test]
