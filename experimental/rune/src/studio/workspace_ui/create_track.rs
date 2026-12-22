@@ -1,6 +1,10 @@
 //! Compact create-track action strip (UIW35): a popover listing the
 //! track kinds the HOST supplies — with honest unavailable reasons —
-//! operable by single click or arrows/Enter, Escape closing with focus
+//! operable by single click or arrows/Enter, Escape closing with focus.
+//! Outside-press dismissal is host-routed: the host dispatches `Close`
+//! from its global press routing (same contract as the menu scrim);
+//! late choices after close, session replacement or re-invocation are
+//! refused at the reducer through every path.
 //! returned to the invoker. The module NEVER writes the track model and
 //! never switches pages: selection is a typed intent carrying the exact
 //! supplied kind key; Astra owns actual track creation. Self-contained
@@ -74,12 +78,19 @@ pub trait CreateTrackHost {
 pub fn reduce<S: CreateTrackHost>(s: &mut S, action: CreateTrackAction) -> Vec<CreateTrackIntent> {
     match action {
         CreateTrackAction::Open { strip } => {
-            if s.create_track_model(&strip).is_none() {
+            let Some(model) = s.create_track_model(&strip) else {
                 return vec![];
-            }
+            };
+            // UIW45: the cursor lands on the first AVAILABLE kind — an
+            // unavailable first entry is never pre-selected as if it were
+            // a valid choice. All-unavailable lists land at 0 honestly
+            // (the rows still show their exact reasons).
+            let first_available = model.kinds.iter()
+                .position(|k| k.unavailable_reason.is_none())
+                .unwrap_or(0);
             let ui = s.create_track_ui_mut();
             ui.open = true;
-            ui.cursor = 0;
+            ui.cursor = first_available;
             vec![]
         }
         CreateTrackAction::Close { strip } => {
@@ -104,6 +115,9 @@ pub fn reduce<S: CreateTrackHost>(s: &mut S, action: CreateTrackAction) -> Vec<C
             if model.revision != revision {
                 return vec![];
             }
+            if !s.create_track_ui().open {
+                return vec![]; // late choice after close — ignored
+            }
             let cursor = s.create_track_ui().cursor;
             let Some(kind) = model.kinds.get(cursor) else { return vec![] };
             if kind.unavailable_reason.is_some() {
@@ -120,6 +134,9 @@ pub fn reduce<S: CreateTrackHost>(s: &mut S, action: CreateTrackAction) -> Vec<C
             let Some(model) = s.create_track_model(&strip) else { return vec![] };
             if model.revision != revision {
                 return vec![];
+            }
+            if !s.create_track_ui().open {
+                return vec![]; // late choice after close — ignored
             }
             let Some(k) = model.kinds.iter().find(|k| k.kind == kind) else { return vec![] };
             if k.unavailable_reason.is_some() {
@@ -165,15 +182,20 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
             .role("button")
             .label("create track")
             .child(text(if ui.open { "create track ▴" } else { "create track ▾" }).font(CAPTION).color(t.accent).key(format!("{key}-trigger-label")))
-            .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| {
                 let open = s.create_track_ui().open;
                 dispatch_create_track(s, if open {
                     CreateTrackAction::Close { strip: ckey.clone() }
                 } else {
                     CreateTrackAction::Open { strip: ckey.clone() }
                 });
+                if !open {
+                    // UIW45: opening hands focus straight into the list —
+                    // arrows/Enter work with no manual focus step.
+                    tx.focus(format!("wui-ct-{}-popover", ckey), true);
+                }
             })
-            .on_key_preview(move |s: &mut S, ev, _tx| {
+            .on_key_preview(move |s: &mut S, ev, tx| {
                 if ev.key != Key::Enter {
                     return false;
                 }
@@ -183,6 +205,9 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
                 } else {
                     CreateTrackAction::Open { strip: ckey2.clone() }
                 });
+                if !open {
+                    tx.focus(format!("wui-ct-{}-popover", ckey2), true);
+                }
                 true
             }),
     );
@@ -232,7 +257,28 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
                     .key(format!("{key}-empty")),
             );
         }
-        for (i, kind) in model.kinds.iter().enumerate() {
+        // UIW47: bounded short-height popup — at most MAX_VISIBLE_KINDS
+        // rows mount, windowed around the cursor so keyboard navigation
+        // always reveals the exact row; the rest is honest counts, never
+        // phantom rows or overflow that intersects the editor beneath.
+        const MAX_VISIBLE_KINDS: usize = 6;
+        let total = model.kinds.len();
+        let (wstart, wlen) = if total <= MAX_VISIBLE_KINDS {
+            (0, total)
+        } else {
+            let half = MAX_VISIBLE_KINDS / 2;
+            let start = ui.cursor.saturating_sub(half).min(total - MAX_VISIBLE_KINDS);
+            (start, MAX_VISIBLE_KINDS)
+        };
+        if wstart > 0 {
+            list = list.child(
+                text(format!("{wstart} more above"))
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .key(format!("{key}-above")),
+            );
+        }
+        for (i, kind) in model.kinds.iter().enumerate().skip(wstart).take(wlen) {
             let available = kind.unavailable_reason.is_none();
             let hot = ui.cursor == i;
             // Compact bounded labels — long kind names fit through the
@@ -271,6 +317,15 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
                         });
                         tx.focus(&invoker3, true);
                     }),
+            );
+        }
+        let below = total.saturating_sub(wstart + wlen);
+        if below > 0 {
+            list = list.child(
+                text(format!("{below} more below — keep moving"))
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .key(format!("{key}-below")),
             );
         }
         panel = panel.child(list);

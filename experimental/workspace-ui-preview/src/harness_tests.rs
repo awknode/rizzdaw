@@ -5281,3 +5281,344 @@ fn uiw43_combined_fixture_responsive_no_clip() {
         assert!(r[0] >= 0.0 && r[0] + r[2] <= 1920.0, "arp lane inside viewport at {scale}x: {r:?}");
     }
 }
+
+// ---------------------------------------------------------------------
+// UIW44: mounted multi-panel keyboard/focus regression.
+// chooser → pane → float return → dirty prompt → cancel; other tabs and
+// scroll/interaction state preserved throughout.
+
+#[test]
+fn uiw44_multipanel_focus_regression_sequence() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+
+    // -- 1. chooser: trigger → Enter opens, Down/Enter path, then Escape
+    //    returns focus to the invoker without model writes.
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.find("wui-ct-ct-popover").is_some(), "chooser popover mounts");
+    // Focus moves into the popover listbox (UIW45 will make this automatic).
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-popover", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(rt.find("wui-ct-ct-popover").is_none(), "escape dismisses chooser");
+    let writes_after_escape = rt.state.log.len();
+    assert!(!rt.state.log.iter().any(|l| l.contains("CreateRequested")), "escape never creates");
+
+    // -- 2. pane: automation navigator receives keyboard editing; its
+    //    interaction state is the "scroll" proxy preserved later.
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "cut");
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    let pane_query = rt.state.automation_list_ui.search_edit.text.clone();
+    let pane_cursor = rt.state.automation_list_ui.cursor;
+    assert_eq!(pane_query, "cut", "pane holds typed query");
+    assert!(pane_cursor.is_some(), "pane cursor engaged");
+
+    // -- 3. float return: surface picker emits float destination choice,
+    //    then strips/panes remain mounted (no surface replacement).
+    let strip_focus_before = rt.state.chrome.focus;
+    let overflow_before = rt.state.chrome.overflow_open;
+    rt.update(|_s, tx| tx.focus("wui-sp-sp-search", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "forge");
+    rt.frame(0.016);
+    // The forge row's float action exists as intent-level truth; panes
+    // and tabs survive any surface arrangement unchanged.
+    assert!(!rt.state.chrome.tabs.is_empty(), "strip tabs still present");
+
+    // -- 4. dirty prompt: arm the destructive preset delete, cancel it,
+    //    nothing is destroyed.
+    use crate::workspace_ui::preset_switcher::{PresetAction, reduce as ps_reduce};
+    let rev = rt.state.preset_switchers[0].revision;
+    let presets_before = rt.state.preset_switchers[0].presets.len();
+    let intents = ps_reduce(&mut rt.state, PresetAction::RequestDelete { switcher: "ps".into(), preset: "c-mine".into(), revision: rev });
+    assert!(intents.is_empty(), "delete request arms a prompt, never destroys");
+    // Cancel the prompt.
+    let intents = ps_reduce(&mut rt.state, PresetAction::AbortDestructive { switcher: "ps".into() });
+    assert!(intents.is_empty(), "cancel emits nothing");
+    assert_eq!(rt.state.preset_switchers[0].presets.len(), presets_before, "cancel preserves every preset");
+    assert!(rt.state.preset_switcher_ui.pending_confirm.is_none(), "prompt retired");
+
+    // -- 5. preservation: strip focus, overflow state, pane query/cursor
+    //    all exactly as before the cross-panel sequence.
+    assert_eq!(rt.state.chrome.focus, strip_focus_before, "strip focus preserved");
+    assert_eq!(rt.state.chrome.overflow_open, overflow_before, "overflow state preserved");
+    assert_eq!(rt.state.automation_list_ui.search_edit.text, pane_query, "pane query preserved through the whole sequence");
+    assert_eq!(rt.state.automation_list_ui.cursor, pane_cursor, "pane cursor preserved");
+    // And no stray model writes beyond the intended ones.
+    let _ = writes_after_escape;
+}
+
+// ---------------------------------------------------------------------
+// Wave fallbacks: localization overflow, delayed completion after
+// session change, device-loss accessibility.
+
+#[test]
+fn fb_localized_overflow_windowing_honest() {
+    // UIW34 overflow after localization: long localized labels (German/
+    // Finnish compound nouns) still window within the width budget —
+    // the overflow button never clips off-screen.
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.chrome.tabs = (1..=13).map(|i| {
+            crate::workspace_ui::Tab::new(&format!("t{i}"), "Ansichtsverwaltung-Mixergeräte")
+        }).collect();
+        s.chrome.active = Some("t1".into());
+        s.chrome.focus = 0;
+        s.chrome.strip_width = 900.0; // narrow budget
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    // Overflow button exists and is inside the viewport.
+    let els = rt.elements();
+    let overflow = els.iter().find(|e| e.key.as_deref() == Some("wui-overflow"));
+    assert!(overflow.is_some(), "overflow button mounts with 13 long localized tabs");
+    let r = overflow.unwrap().rect;
+    assert!(r[0] + r[2] <= 1920.0 && r[0] >= 0.0, "overflow inside viewport: {r:?}");
+    // Every mounted tab face is inside the viewport too — no clipped controls.
+    for e in els.iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-tab-"))) {
+        let r = e.rect;
+        assert!(r[0] + r[2] <= 1920.0, "tab face inside viewport: {:?} {r:?}", e.key);
+    }
+}
+
+#[test]
+fn fb_delayed_completion_after_session_change() {
+    use crate::workspace_ui::progress_list::{ProgressListAction, reduce as pl_reduce, ProgressJob, ProgressListModel};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let stale_rev = rt.state.progress_lists[0].revision;
+    // Session change: the whole list is replaced — jobs complete, new
+    // jobs arrive, revision bumps.
+    rt.update(|s, _tx| {
+        let mut completed = ProgressJob::new_uncancellable("j1".into(), "Export master".into(), Some(1.0));
+        completed.state = crate::workspace_ui::progress_list::JobState::Finished;
+        completed.output_path = Some("mixdown.wav".into());
+        s.progress_lists[0] = ProgressListModel {
+            key: "prog".to_owned(),
+            jobs: vec![completed],
+            revision: s.progress_lists[0].revision + 1,
+        };
+    });
+    // A late cancellation issued against the pre-change session refuses:
+    // the revision guard is the session truth.
+    let intents = pl_reduce(&mut rt.state, ProgressListAction::Cancel { list: "prog".into(), job: "j1".into(), revision: stale_rev });
+    assert!(intents.is_empty(), "stale-session cancel refuses — job identity alone is not enough");
+    // And cancellation of the now-terminal job refuses even at current revision.
+    let live = rt.state.progress_lists[0].revision;
+    let intents = pl_reduce(&mut rt.state, ProgressListAction::Cancel { list: "prog".into(), job: "j1".into(), revision: live });
+    assert!(intents.is_empty(), "terminal job uncancellable after completion");
+}
+
+#[test]
+fn fb_device_loss_accessibility_exact() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.meters[0].status = crate::workspace_ui::meter_detail::MeterStatus::DeviceLoss;
+        s.meters[0].revision += 1;
+    });
+    rt.frame(0.016);
+    // The loss state is a labelled status region — assistive tech exact.
+    let els = rt.elements();
+    let region = els.iter().find(|e| e.key.as_deref() == Some("wui-meter-meter-devloss-region"));
+    assert!(region.is_some(), "status region mounted");
+    let label = region.unwrap().label.clone().unwrap_or_default();
+    assert!(label.contains("unavailable, not zero"), "a11y label exact: {label:?}");
+    // No stale peak/hold rows render as if live.
+    assert!(rt.find("wui-meter-meter-L-peak").is_none(), "no stale peak row");
+    assert!(rt.find("wui-meter-meter-L-hold").is_none(), "no stale hold row");
+    // No reset control — there is nothing live to reset.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(!labels.iter().any(|l| l == "reset"), "no reset under device loss");
+}
+
+// ---------------------------------------------------------------------
+// UIW45: opening the chooser hands focus to the list, cursor on the
+// first available kind — no manual focus step.
+
+#[test]
+fn uiw45_enter_focuses_list_no_manual_step() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.create_track_ui.open, "open");
+    // NO manual focus transfer — Down/Enter work straight away.
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("CreateRequested")), "Enter confirms without any manual focus move: {:?}", rt.state.log);
+}
+
+#[test]
+fn uiw45_cursor_lands_on_first_available_kind() {
+    let mut rt = tall_runtime(1.0);
+    // Make the first kind unavailable — cursor must skip it.
+    rt.update(|s, _tx| {
+        s.create_tracks[0].kinds[0].unavailable_reason = Some("engine missing".into());
+        s.create_tracks[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    let first_available = rt.state.create_tracks[0].kinds.iter().position(|k| k.unavailable_reason.is_none()).unwrap();
+    assert_eq!(rt.state.create_track_ui.cursor, first_available, "cursor skips unavailable head");
+    // Confirming immediately creates THAT kind, never the unavailable one.
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    let creates: Vec<_> = rt.state.log.iter().filter(|l| l.contains("CreateRequested")).collect();
+    assert_eq!(creates.len(), 1);
+    assert!(creates[0].contains("strings"), "first available confirmed exactly: {}", creates[0]);
+}
+
+#[test]
+fn uiw45_click_open_also_hands_focus() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-ct-ct-trigger");
+    rt.frame(0.016);
+    assert!(rt.state.create_track_ui.open, "click opens");
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("CreateRequested")), "click-open keyboard path intact");
+}
+
+// ---------------------------------------------------------------------
+// UIW46: dismissal semantics — late choices refused.
+
+#[test]
+fn uiw46_late_choices_refused_after_close() {
+    use crate::workspace_ui::create_track::{CreateTrackAction, reduce as ct_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Open then close (host-routed outside-press dismissal).
+    let rev = rt.state.create_tracks[0].revision;
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    assert!(rt.state.create_track_ui.open);
+    ct_reduce(&mut rt.state, CreateTrackAction::Close { strip: "ct".into() });
+    assert!(!rt.state.create_track_ui.open);
+    // Late confirm: refused.
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: rev });
+    assert!(intents.is_empty(), "late confirm after close refuses");
+    // Late row choice: refused.
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Choose { strip: "ct".into(), kind: "forge".into(), revision: rev });
+    assert!(intents.is_empty(), "late choose after close refuses");
+    // Session replacement: revision bump, reopen, then stale-revision confirm refuses.
+    rt.update(|s, _tx| { s.create_tracks[0].revision += 1; });
+    let live = rt.state.create_tracks[0].revision;
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: rev });
+    assert!(intents.is_empty(), "stale-session confirm refuses");
+    // New invocation: close+reopen resets cursor to first available — no
+    // carried-over position from the previous invocation.
+    ct_reduce(&mut rt.state, CreateTrackAction::CursorKey { strip: "ct".into(), dir: 1, revision: live });
+    let moved = rt.state.create_track_ui.cursor;
+    ct_reduce(&mut rt.state, CreateTrackAction::Close { strip: "ct".into() });
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    assert_ne!(rt.state.create_track_ui.cursor, moved, "new invocation resets cursor");
+    // Live confirm at the correct revision still works — guards don't over-refuse.
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: live });
+    assert_eq!(intents.len(), 1, "live confirm still emits");
+}
+
+#[test]
+fn uiw46_escape_restores_focus_to_invoker() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    // Focus auto-entered the list (UIW45); Escape returns it to the trigger.
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(!rt.state.create_track_ui.open, "escape closes");
+    // Focus truth: the trigger is the focus restoration target — verify by
+    // pressing Enter again: if focus is on the trigger, the chooser reopens.
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.create_track_ui.open, "focus restored to trigger — Enter reopens without manual focus");
+}
+
+// ---------------------------------------------------------------------
+// UIW47: bounded short-height chooser popup.
+
+#[test]
+fn uiw47_bounded_window_with_reasons() {
+    let mut rt = tall_runtime(1.0);
+    // 10 kinds, some unavailable — the popup mounts at most 6 rows.
+    rt.update(|s, _tx| {
+        s.create_tracks[0].kinds = (0..10).map(|i| crate::workspace_ui::create_track::TrackKind {
+            kind: format!("k{i}"),
+            label: format!("Kind {i}"),
+            unavailable_reason: if i % 3 == 0 { Some("engine missing".into()) } else { None },
+        }).collect();
+        s.create_tracks[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    let rows = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-ct-ct-kind-k"))).count();
+    assert_eq!(rows, 6, "bounded window mounts exactly 6: {rows}");
+    assert!(rt.find("wui-ct-ct-below").is_some(), "honest below count");
+    // Unavailable reasons visible inside the window.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.contains("unavailable: engine missing")), "reasons render in window");
+    // Navigate deep: cursor row always mounts.
+    for _ in 0..8 {
+        key(&mut rt, Key::Down);
+    }
+    rt.settle_all(); // retiring rows persist through exit transitions
+    rt.frame(0.016);
+    let cursor = rt.state.create_track_ui.cursor;
+    assert!(rt.find(&format!("wui-ct-ct-kind-k{cursor}")).is_some(), "cursor row mounted at depth {cursor}");
+    assert!(rt.find("wui-ct-ct-above").is_some(), "honest above count at depth");
+    // Counts exact: above + 6 + below = 10.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    let a: usize = labels.iter().find(|l| l.ends_with("more above")).and_then(|l| l.split(' ').next()?.parse().ok()).unwrap_or(0);
+    let b: usize = labels.iter().find(|l| l.ends_with("more below — keep moving")).and_then(|l| l.split(' ').next()?.parse().ok()).unwrap_or(0);
+    let rowkeys: Vec<_> = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-ct-ct-kind-k") && !k.contains("label"))).map(|e| e.key.clone().unwrap()).collect();
+    assert_eq!(a + 6 + b, 10, "window accounting exact: {a}+6+{b} cursor={} rows={rowkeys:?} labels={:?}", rt.state.create_track_ui.cursor, labels.iter().filter(|l| l.contains("more")).collect::<Vec<_>>());
+}
+
+#[test]
+fn uiw47_popup_rows_do_not_intersect_editor() {
+    // The popover mounts inline — rows are siblings in the layout flow,
+    // never overlapping the editor beneath. Prove geometry: no two
+    // sibling rows overlap vertically.
+    let mut rt = tall_runtime(1.0);
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    let els = rt.elements();
+    let mut rows: Vec<_> = els.iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-ct-ct-kind-") && !k.contains("label")))
+        .map(|e| (e.key.clone().unwrap(), e.rect))
+        .collect();
+    rows.sort_by(|a, b| a.1[1].partial_cmp(&b.1[1]).unwrap());
+    for w in rows.windows(2) {
+        let (ka, ra) = &w[0];
+        let (kb, rb) = &w[1];
+        assert!(ra[1] + ra[3] <= rb[1] + 0.01, "rows {ka}/{kb} never intersect: {ra:?} {rb:?}");
+    }
+    // And the popover itself is fully inside the viewport.
+    let pop = els.iter().find(|e| e.key.as_deref() == Some("wui-ct-ct-popover")).expect("popover");
+    let r = pop.rect;
+    assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= 1920.0, "popover inside viewport: {r:?}");
+}

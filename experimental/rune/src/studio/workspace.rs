@@ -2,6 +2,9 @@
 //! audio readers or services live here. Model and chrome share stable IDs.
 #[path = "workspace/compose.rs"]
 mod compose;
+#[cfg(test)]
+#[path = "workspace/create_tests.rs"]
+mod create_tests;
 #[path = "workspace/recall.rs"]
 mod recall;
 #[path = "workspace/region.rs"]
@@ -99,6 +102,7 @@ pub struct State {
     chrome: ui::State,
     add_ui: add::CreateTrackUi,
     add_model: add::CreateTrackModel,
+    add_session: Option<rizz_core::ProjectId>,
     solo: Option<Panel>,
     docking: bool,
     dragging: Option<region::Move>,
@@ -135,8 +139,9 @@ impl Default for State {
             lower: Default::default(),
             chrome,
             add_ui: Default::default(),
+            add_session: None,
             add_model: add::CreateTrackModel {
-                key: "compose".into(),
+                key: String::new(),
                 revision: 1,
                 kinds: [
                     ("audio", "Audio"),
@@ -163,6 +168,108 @@ impl Default for State {
     }
 }
 
+const ADD_TRIGGER: &str = "wui-ct-compose-trigger";
+
+fn retire_chooser(s: &mut Studio) {
+    let state = &mut s.workspace;
+    state.add_ui.open = false;
+    state.add_session = None;
+    state.add_model.key.clear();
+    state.add_model.revision = state.add_model.revision.wrapping_add(1);
+}
+
+fn open_chooser(s: &mut Studio, tx: &mut Tx, session: rizz_core::ProjectId, revision: u64) {
+    if !active(s)
+        || menu_open(s)
+        || s.session_id != session
+        || s.workspace.add_model.revision != revision
+        || s.prompt.is_some()
+        || s.project_path.active()
+        || s.workspace.dragging.is_some()
+        || s.workspace.lower.previewing()
+    {
+        return;
+    }
+    // UIW choices look up a live revision by strip key. Bind the key itself
+    // to the invocation so an old press cannot borrow a reopened list's token.
+    retire_chooser(s);
+    let strip = format!("compose-{session}-{}", s.workspace.add_model.revision);
+    s.workspace.add_model.key.clone_from(&strip);
+    add::dispatch_create_track(
+        s,
+        add::CreateTrackAction::Open {
+            strip: strip.clone(),
+        },
+    );
+    if s.workspace.add_ui.open {
+        s.workspace.add_session = Some(session);
+        tx.focus_when_shown(format!("wui-ct-{strip}-popover"), true);
+        tx.instant();
+    }
+}
+
+fn dismiss_chooser(s: &mut Studio, tx: &mut Tx, revision: u64) {
+    if !active(s)
+        || !s.workspace.add_ui.open
+        || s.workspace.add_session != Some(s.session_id)
+        || s.workspace.add_model.revision != revision
+    {
+        return;
+    }
+    let strip = s.workspace.add_model.key.clone();
+    add::dispatch_create_track(s, add::CreateTrackAction::Close { strip });
+    retire_chooser(s);
+    tx.focus_when_shown(ADD_TRIGGER, true);
+    tx.instant();
+}
+
+fn create_chooser(s: &Studio, cx: &mut rune::Cx<Studio>, t: crate::design::Tokens) -> El {
+    let revision = s.workspace.add_model.revision;
+    let session = s.session_id;
+    if s.workspace.add_ui.open {
+        // Rune consumes the outside press, including one aimed at another
+        // editor action. Keep the real chooser (including its toggle) inside.
+        return add::view(s, cx, t, &s.workspace.add_model, ADD_TRIGGER)
+            .fill(t.panel)
+            .a11y_modal()
+            .modal_tx(true, move |s: &mut Studio, tx| {
+                if s.session_id == session {
+                    dismiss_chooser(s, tx, revision);
+                }
+            });
+    }
+    let trigger = row()
+        .key(ADD_TRIGGER)
+        .role("button")
+        .has_popup(rune::HasPopup::Menu)
+        .label("Create track")
+        .size(108., 28.)
+        .center_y()
+        .child(
+            rune::text("create track ▾")
+                .font(crate::design::CAPTION)
+                .color(t.accent),
+        );
+    t.interactive(trigger)
+        .press_on_return()
+        .on_press(move |s: &mut Studio, tx: &mut Tx| open_chooser(s, tx, session, revision))
+        .on_mount(move |s: &mut Studio, tx| {
+            // The shared toggle can close directly. Retire its key before
+            // another invocation; window/session interrupts never take focus.
+            if s.workspace.add_session == Some(session)
+                && session == s.session_id
+                && !s.workspace.add_ui.open
+                && s.workspace.add_model.revision == revision
+            {
+                // The remounted trigger already captured this revision. The
+                // next Open advances it; clear only the retired list identity.
+                s.workspace.add_session = None;
+                s.workspace.add_model.key.clear();
+                tx.focus(ADD_TRIGGER, true);
+            }
+        })
+}
+
 impl add::CreateTrackHost for Studio {
     fn create_track_ui(&self) -> &add::CreateTrackUi {
         &self.workspace.add_ui
@@ -171,18 +278,33 @@ impl add::CreateTrackHost for Studio {
         &mut self.workspace.add_ui
     }
     fn create_track_model(&self, key: &str) -> Option<&add::CreateTrackModel> {
-        (active(self) && key == self.workspace.add_model.key).then_some(&self.workspace.add_model)
+        let state = &self.workspace;
+        (active(self)
+            && !key.is_empty()
+            && key == state.add_model.key
+            && state
+                .add_session
+                .is_none_or(|session| session == self.session_id && state.add_ui.open))
+        .then_some(&state.add_model)
     }
     fn emit_create_track(&mut self, intent: add::CreateTrackIntent) {
         use crate::tracks::{self, Create};
-        let add::CreateTrackIntent::CreateRequested { strip, kind, .. } = intent;
+        let add::CreateTrackIntent::CreateRequested {
+            strip,
+            kind,
+            gesture_id,
+        } = intent;
         if !active(self)
             || strip != self.workspace.add_model.key
+            || self.workspace.add_session != Some(self.session_id)
+            || self.workspace.add_ui.open
+            || gesture_id != self.workspace.add_ui.gesture_seq
             || self.prompt.is_some()
             || self.project_path.active()
         {
             return;
         }
+        retire_chooser(self);
         let kind = match kind.as_str() {
             "audio" => Create::Audio,
             "forge" => Create::Forge,
@@ -302,6 +424,10 @@ pub fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
         return false;
     }
     let mut changed = recall::picker::sync(s, tx);
+    if s.workspace.add_ui.open && s.workspace.add_session != Some(s.session_id) {
+        retire_chooser(s);
+        changed = true;
+    }
     if s.workspace.solo == Some(Panel::Forge) {
         return changed;
     }
@@ -482,8 +608,7 @@ pub fn menu_open(s: &Studio) -> bool {
 /// staged split transactions or keyboard focus to a new song.
 pub fn interrupt(s: &mut Studio) {
     s.workspace.chrome.overflow_open = false;
-    s.workspace.add_ui.open = false;
-    s.workspace.add_model.revision = s.workspace.add_model.revision.wrapping_add(1);
+    retire_chooser(s);
     s.workspace.picker.dismiss();
     notes::interrupt_workspace(s);
     crate::audio_panel::interrupt(s);
@@ -507,8 +632,8 @@ pub fn escape(s: &mut Studio, tx: &mut Tx) -> bool {
         return true;
     }
     if s.workspace.add_ui.open {
-        s.workspace.add_ui.open = false;
-        tx.focus("wui-ct-compose-trigger", true);
+        let revision = s.workspace.add_model.revision;
+        dismiss_chooser(s, tx, revision);
         return true;
     }
     if s.workspace.docking || s.workspace.dragging.is_some() {
@@ -672,11 +797,7 @@ pub fn view(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) 
         .child(ui::menu::bar(s, t).absolute(4., 4.));
     let mut tree = content(s, cx, p, w, h, header).child(strip.absolute(start, 0.));
     if chooser || s.workspace.add_ui.open {
-        tree = tree.child(
-            add::view(s, cx, t, &s.workspace.add_model, "wui-ct-compose-trigger")
-                .fill(t.panel)
-                .absolute(108., 12.),
-        );
+        tree = tree.child(create_chooser(s, cx, t).absolute(108., 12.));
     }
     let tree = tree.child(ui::menu::overlay(s, t));
     if s.workspace.picker.visible() {

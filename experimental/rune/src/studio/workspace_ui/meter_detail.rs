@@ -121,11 +121,20 @@ pub fn view<S: MeterDetailHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
         .gap(S1);
 
     if model.status == MeterStatus::DeviceLoss {
+        // Accessibility: the loss state is a labelled status region, not
+        // bare text — assistive tech announces exactly that readings are
+        // absent, never confusing stale hold values with live signal.
         return panel.child(
-            text("Audio device lost — no readings available.")
-                .font(CAPTION)
-                .color(t.secondary)
-                .key(format!("{key}-devloss")),
+            col()
+                .key(format!("{key}-devloss-region"))
+                .role("status")
+                .label(format!("Meter detail {}: audio device lost — peak, hold and RMS readings are unavailable, not zero", model.channel))
+                .child(
+                    text("Audio device lost — no readings available.")
+                        .font(CAPTION)
+                        .color(t.secondary)
+                        .key(format!("{key}-devloss")),
+                ),
         );
     }
 
