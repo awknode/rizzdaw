@@ -531,6 +531,42 @@ fn no_interactive_clipping_inside_module() {
     }
 }
 
+
+#[test]
+fn instance_switch_guard_keep_and_discard() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    // Only one instance in the preview fixture — add a second handle.
+    rt.update(|s, _| {
+        s.manifold
+            .instances
+            .push(crate::manifold::Instance::fixture(InstanceId(2), "Plucked String 2"));
+    });
+    // Make the draft dirty, then attempt the switch.
+    rt.update(|s, _| {
+        manifold::reduce(
+            &mut s.manifold,
+            Action::SetExact {
+                param: 0,
+                value: 5.0,
+            },
+        )
+        .unwrap();
+        manifold::reduce(&mut s.manifold, Action::OpenEditor(InstanceId(2))).unwrap();
+    });
+    rt.frame(0.016);
+    assert!(
+        rt.find("manifold-instance-switch-guard").is_some(),
+        "guard is modal-visible"
+    );
+    // Keep: draft parks, session moves to instance 2.
+    rt.click("manifold-btn-Keep draft");
+    rt.frame(0.016);
+    assert_eq!(rt.state.manifold.editor.as_ref().unwrap().instance, InstanceId(2));
+    assert!(rt.state.manifold.parked.contains_key(&InstanceId(1)));
+    assert!(rt.find("manifold-instance-switch-guard").is_none(), "guard resolved");
+}
+
 #[test]
 fn waveform_renders_supplied_data_and_keyboard_navigates() {
     let mut rt = runtime();

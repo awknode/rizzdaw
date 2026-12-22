@@ -38,6 +38,9 @@ pub fn view<S: Host + 'static>(s: &S, cx: &mut Cx<S>, t: Tokens, compact: bool) 
                 .key("manifold-notice"),
         );
     }
+    if state.pending_instance_switch.is_some() {
+        root = root.child(instance_switch_guard::<S>(state, t));
+    }
     match state.editor.as_ref() {
         Some(editor) => {
             let instance = state.instances.iter().find(|i| i.id == editor.instance);
@@ -962,4 +965,42 @@ fn waveform_section<S: Host + 'static>(state: &State, t: Tokens) -> El {
                 false
             }
         })
+}
+
+
+/// U09 dirty-instance handover: an armed switch is modal until the musician
+/// explicitly keeps the draft (parked for return) or discards it.
+fn instance_switch_guard<S: Host + 'static>(state: &State, t: Tokens) -> El {
+    let name = state
+        .pending_instance_switch
+        .and_then(|id| state.instances.iter().find(|i| i.id == id))
+        .map(|i| i.name.clone())
+        .unwrap_or_default();
+    row()
+        .key("manifold-instance-switch-guard")
+        .role("alertdialog")
+        .label("Unsaved edits on this instrument")
+        .center_y()
+        .gap(S3)
+        .padding(S3)
+        .fill(t.panel)
+        .border(1.0, t.warning)
+        .radius(6.0)
+        .child(
+            text(format!(
+                "You have unsaved edits. Switching to \"{name}\" — keep the draft for later, or discard it?"
+            ))
+            .font(CAPTION)
+            .color(t.text)
+            .wrap(),
+        )
+        .child(spacer())
+        .child(
+            button::<S>(t, "Keep draft", true)
+                .on_press(|s: &mut S| dispatch(s, Action::ResolveInstanceSwitch { keep: true })),
+        )
+        .child(
+            button::<S>(t, "Discard draft", true)
+                .on_press(|s: &mut S| dispatch(s, Action::ResolveInstanceSwitch { keep: false })),
+        )
 }
