@@ -650,13 +650,19 @@ mod tests {
         for slot in [2, 16] {
             populate(d, slot, true).unwrap();
         }
-        let width = if docked { 580. } else { 960. };
-        let mut rt = Runtime::new(
-            s,
-            move |s: &Studio, _: &mut Cx<Studio>| crate::forge::view(s, width, 640.),
-            (width, 640.),
-            Env::new(true, 1.),
-        );
+        fn mount<const WIDTH: u16>(s: Studio) -> Runtime<Studio> {
+            Runtime::new(
+                s,
+                |s: &Studio, _: &mut Cx<Studio>| crate::forge::view(s, WIDTH as f32, 640.),
+                (WIDTH as f32, 640.),
+                Env::new(true, 1.),
+            )
+        }
+        let mut rt = if docked {
+            mount::<580>(s)
+        } else {
+            mount::<960>(s)
+        };
         rt.frame(0.016);
         Ok(rt)
     }
