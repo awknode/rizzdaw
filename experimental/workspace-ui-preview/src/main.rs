@@ -362,10 +362,18 @@ impl Default for Preview {
                 key: "cmp".into(), unavailable_reason: None, active: false, revision: 1,
             }],
             compare_ui: workspace_ui::compare::CompareUi::default(),
-            exact_entries: vec![workspace_ui::exact_entry::ExactEntryModel {
-                key: "ee".into(), label: "cutoff".into(), current_text: "1.500 kHz".into(),
-                parse_error: None, revision: 1,
-            }],
+            exact_entries: vec![
+                workspace_ui::exact_entry::ExactEntryModel {
+                    key: "ee".into(), label: "cutoff".into(), current_text: "1.500 kHz".into(),
+                    parse_error: None, revision: 1,
+                },
+                // UIW107/108: exact entry composed with the send strip —
+                // direct dB editing of send s1's gain.
+                workspace_ui::exact_entry::ExactEntryModel {
+                    key: "ee-gain-s1".into(), label: "send gain".into(), current_text: "-12.0 dB".into(),
+                    parse_error: None, revision: 1,
+                },
+            ],
             exact_entry_uis: std::collections::HashMap::new(),
             send_strips: vec![workspace_ui::send_strip::SendStripModel {
                 key: "snd".into(),
@@ -729,6 +737,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::compare::view::<Preview>(s, _cx, t, &s.compares[0]));
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[0]));
     root = root.child(workspace_ui::send_strip::view::<Preview>(s, _cx, t, &s.send_strips[0]));
+    root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[1]));
     root = root.child(workspace_ui::key_routes::view::<Preview>(s, _cx, t, &s.key_routes[0]));
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -1349,13 +1358,37 @@ impl workspace_ui::exact_entry::ExactEntryHost for Preview {
         self.exact_entry_uis.get(key)
     }
     fn exact_entry_ui_mut(&mut self, key: &str) -> Option<&mut workspace_ui::exact_entry::ExactEntryUi> {
-        if key == "ee" { Some(self.exact_entry_uis.entry(key.to_owned()).or_default()) } else { None }
+        if self.exact_entries.iter().any(|m| m.key == key) { Some(self.exact_entry_uis.entry(key.to_owned()).or_default()) } else { None }
     }
     fn exact_entry_model(&self, key: &str) -> Option<&workspace_ui::exact_entry::ExactEntryModel> {
         self.exact_entries.iter().find(|m| m.key == key)
     }
     fn emit_exact_entry(&mut self, intent: workspace_ui::exact_entry::ExactEntryIntent) {
         self.log.push(format!("{intent:?}"));
+        // UIW107/108 composition: send-gain entries parse host-side and
+        // either apply through the send strip path or report exact error.
+        if let workspace_ui::exact_entry::ExactEntryIntent::SubmitText { entry, text, .. } = &intent {
+            if let Some(send_id) = entry.strip_prefix("ee-gain-") {
+                let body = text.trim().trim_end_matches("dB").trim();
+                if let Ok(db) = body.parse::<f32>() {
+                    let rev = self.send_strips[0].revision;
+                    workspace_ui::send_strip::dispatch_send_strip(self, workspace_ui::send_strip::SendStripAction::SetGain {
+                        strip: "snd".into(), send_id: send_id.to_owned(), gain_db: db, revision: rev,
+                    });
+                    // host applies truth
+                    if let Some(slot) = self.send_strips[0].sends.iter_mut().find(|sd| sd.send_id == send_id) {
+                        slot.gain_db = db;
+                    }
+                    if let Some(m) = self.exact_entries.iter_mut().find(|m| m.key == *entry) {
+                        m.current_text = format!("{:+.1} dB", db);
+                        m.parse_error = None;
+                        m.revision += 1;
+                    }
+                } else if let Some(m) = self.exact_entries.iter_mut().find(|m| m.key == *entry) {
+                    m.parse_error = Some(format!("not a decibel value: {:?}", text));
+                }
+            }
+        }
     }
 }
 
