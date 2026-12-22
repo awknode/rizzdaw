@@ -33,6 +33,13 @@ pub struct PatternModel {
     /// than steps (steps beyond the lane use the base key) but never
     /// fabricated.
     pub arp: Vec<Option<i8>>,
+    /// Host truth: why committing the current draft is blocked, if it is
+    /// (e.g. the draft is dirty against a changed target clip). `None`
+    /// means commit is allowed. The module never decides dirtiness — it
+    /// renders and enforces exactly what the host supplies. Audition
+    /// (preview) is NEVER blocked by this: hearing the draft is not a
+    /// write.
+    pub commit_block_reason: Option<String>,
     pub revision: u64,
 }
 
@@ -248,6 +255,12 @@ pub fn reduce<S: PatternHost>(s: &mut S, action: PatternAction) -> Vec<PatternIn
             if model.revision != revision || !valid(model) {
                 return vec![]; // invalid supply cannot commit
             }
+            if model.commit_block_reason.is_some() {
+                // Dirty-draft block: the host says this draft cannot
+                // commit (exact reason rendered in the view). Audition
+                // stays open — hearing is not writing.
+                return vec![];
+            }
             let id = seq(s);
             vec![PatternIntent::CommitPattern {
                 pattern,
@@ -297,6 +310,7 @@ fn ring_shape(model: &PatternModel, t: Tokens) -> Shape {
 
 pub fn view<S: PatternHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &PatternModel) -> El {
     let key = format!("wui-pattern-{}", model.key);
+    let commit_block = model.commit_block_reason.clone();
     if model.hits.len() != model.steps as usize || model.steps == 0 || model.steps > 32 {
         return col()
             .key(format!("{key}-invalid"))
@@ -452,37 +466,56 @@ pub fn view<S: PatternHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model:
                     .child(text("Preview").font(CAPTION).color(t.text)),
             )
             .child(
-                col()
-                    .key(format!("{key}-commit"))
-                    .role("button")
-                    .label("Commit pattern to MIDI")
-                    .focusable(true)
-                    .padding(S2)
-                    .radius(4.0)
-                    .border(1.0, t.stroke)
-                    .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
-                        dispatch_pattern(
-                            s,
-                            PatternAction::Commit {
-                                pattern: pkey5.clone(),
-                                revision,
-                            },
-                        );
-                    })
-                    .on_key_preview(move |s: &mut S, ev, _tx| match ev.key {
-                        Key::Enter => {
+                if let Some(reason) = &commit_block {
+                    // Dirty-draft block: the commit control renders inert
+                    // — no handlers, dimmed — with the exact host reason.
+                    // Audition is untouched: preview is never a write.
+                    col()
+                        .key(format!("{key}-commit-blocked"))
+                        .role("note")
+                        .label(format!("Commit unavailable: {reason}"))
+                        .padding(S2)
+                        .radius(4.0)
+                        .border(1.0, t.stroke)
+                        .child(
+                            text(format!("Commit — unavailable: {reason}"))
+                                .font(CAPTION)
+                                .color(t.secondary)
+                                .key(format!("{key}-commit-block-reason")),
+                        )
+                } else {
+                    col()
+                        .key(format!("{key}-commit"))
+                        .role("button")
+                        .label("Commit pattern to MIDI")
+                        .focusable(true)
+                        .padding(S2)
+                        .radius(4.0)
+                        .border(1.0, t.stroke)
+                        .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
                             dispatch_pattern(
                                 s,
                                 PatternAction::Commit {
-                                    pattern: pkey5b.clone(),
+                                    pattern: pkey5.clone(),
                                     revision,
                                 },
                             );
-                            true
-                        }
-                        _ => false,
-                    })
-                    .child(text("Commit").font(CAPTION).color(t.accent)),
+                        })
+                        .on_key_preview(move |s: &mut S, ev, _tx| match ev.key {
+                            Key::Enter => {
+                                dispatch_pattern(
+                                    s,
+                                    PatternAction::Commit {
+                                        pattern: pkey5b.clone(),
+                                        revision,
+                                    },
+                                );
+                                true
+                            }
+                            _ => false,
+                        })
+                        .child(text("Commit").font(CAPTION).color(t.accent))
+                },
             ),
     );
 

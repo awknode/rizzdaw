@@ -808,6 +808,7 @@ pub fn fixture_pattern() -> PatternModel {
         velocity: 100,
         accent: 110,
         arp: vec![Some(0), None, Some(7), None, None, Some(12), None, None],
+        commit_block_reason: None,
         revision: 1,
     }
 }
