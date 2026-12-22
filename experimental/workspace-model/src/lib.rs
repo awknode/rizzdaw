@@ -1716,6 +1716,21 @@ impl WorkspaceTransaction {
         self.replace_staged(detached, panels)
     }
 
+    /// Replace the complete staged topology with a validated host-selected
+    /// snapshot, normally a preset, reset layout or concurrently loaded document
+    /// state. The replacement is validated before staging; on error the prior
+    /// staged transaction is unchanged. Commit remains revision- and base-checked,
+    /// so a replacement racing another commit is fully transactional.
+    pub fn replace_workspace(
+        &mut self,
+        panels: &PanelCatalog,
+        replacement: Workspace,
+    ) -> Result<(), TransactionError> {
+        replacement.validate(panels)?;
+        self.workspace = replacement;
+        Ok(())
+    }
+
     /// Validate and solve the staged workspace without touching the committed
     /// workspace. `main_rect` is logical main-window content geometry.
     pub fn preview(
@@ -4060,12 +4075,7 @@ impl WorkspaceCommandPlan {
                     transaction.set_split_ratio(panels, *group, *ratio_bp)
                 }
                 WorkspaceCommand::ResetToWorkspace { workspace } => {
-                    if let Err(error) = workspace.validate(panels) {
-                        Err(TransactionError::Validation(error))
-                    } else {
-                        transaction.workspace = workspace.as_ref().clone();
-                        Ok(())
-                    }
+                    transaction.replace_workspace(panels, workspace.as_ref().clone())
                 }
             };
             if let Err(error) = result {
