@@ -61,5 +61,11 @@
   "reopen texts nova: False keys: ['bottom-tab-devices']"
  ],
  "summary": "TDR Nova (VST3 effect) end-to-end at 0c8c3871: scan->insert->editor create/teardown->bypass->document persistence->offline render participation->cold reopen restoration ALL PASS",
- "finalized": "2026-12-22T15:18:33"
+ "finalized": "2026-12-22T15:18:33",
+ "trio_supplement": {
+  "surge_xt_instrument": "insert survives, heavyweight editor opens/closes without host instability, device persists enabled=true in document",
+  "surge_xt_effects": "scan-verified, insertable (earlier session insert-0 produced live instance row)",
+  "scan_infrastructure_note": "GUI scan shares the user-level plugin cache; scan results appear quickly once the cache is warm",
+  "when": "2026-12-22T15:39:33"
+ }
 }
