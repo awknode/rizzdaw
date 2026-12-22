@@ -120,15 +120,22 @@ mod tests {
         let event = KeyEvent::from(key);
         rt.key(event.clone());
         rt.key_up(event);
+        settle(rt);
+    }
+
+    // Settling requests zero animation on the next frame. It doesn't drain
+    // the queued paste, Enter/Escape, pointer release or focus transfer.
+    fn settle(rt: &mut Runtime<Studio>) {
         rt.settle_all();
+        rt.frame(0.016);
     }
 
     fn search(rt: &mut Runtime<Studio>, query: &str) {
         rt.click("auto-nav-open");
-        rt.settle_all();
+        settle(rt);
         assert_eq!(rt.presented_focus_key(), Some("auto-nav-search"));
         rt.paste(query);
-        rt.settle_all();
+        settle(rt);
         assert!(rt.find("automation-graph").is_none());
         assert_in_place(rt);
     }
@@ -159,7 +166,7 @@ mod tests {
         assert!(rt.state.automation.drag.is_some());
         assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
         rt.pointer_up(x + 32., y - 12.);
-        rt.settle_all();
+        settle(&mut rt);
         let patch =
             Patch::read(rt.state.song.doc().track(track).unwrap()).map_err(anyhow::Error::msg)?;
         assert_eq!(patch.pan.len(), 2);
@@ -171,7 +178,7 @@ mod tests {
             assert!(!blocks_shortcut(s, &KeyEvent::from(Key::Command('z')), tx));
             assert!(crate::studio_key(s, &KeyEvent::from(Key::Command('z')), tx));
         });
-        rt.settle_all();
+        settle(&mut rt);
         assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
         assert_in_place(&rt);
         Ok(())
@@ -269,7 +276,7 @@ mod tests {
             }
             assert!(rt.state.automation.drag.is_none());
             rt.pointer_up(x + 36., y);
-            rt.settle_all();
+            settle(&mut rt);
             assert_in_place(&rt);
             assert_eq!(rt.state.automation.mixer, Some(MixAutomationLane::Pan));
             assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
@@ -292,7 +299,7 @@ mod tests {
         rt.settle_all();
         assert!(!rt.state.automation_visible());
         rt.update(|s, _| s.switch(Page::Automation));
-        rt.settle_all();
+        settle(&mut rt);
         assert_in_place(&rt);
         assert!(rt.find("auto-nav-open").is_some());
         Ok(())
