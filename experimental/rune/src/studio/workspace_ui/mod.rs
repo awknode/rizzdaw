@@ -1,0 +1,34 @@
+//! Reusable native workspace chrome (UIW01): tabs with active
+//! target/follow/pin and maximized/modified/disabled state, plus menu-bar
+//! menus operable by keyboard and click. The module is a passive view
+//! model with typed intent callbacks, generic over the host `S` — it never
+//! touches Studio, the engine or global shortcuts. Keys are scoped `wui-*`.
+//!
+//! Composition contract for the integrating host: mount [`menu::bar`] and
+//! [`strip::view`] inside the chrome root, and mount [`menu::overlay`] as
+//! the LAST child of that root so dropdown paint and hit order sit above.
+//! The host owns all model truth (tabs, active target, menus) and the
+//! meaning of every intent; interaction state (roving focus, open menu,
+//! menu cursor) belongs to the reducer.
+
+pub mod menu;
+pub mod state;
+pub mod strip;
+
+pub use state::{Action, Intent, Menu, MenuItem, State, Tab, reduce};
+
+/// Host surface: state access plus the typed intent sink.
+pub trait Host {
+    fn workspace_ui(&self) -> &State;
+    fn workspace_ui_mut(&mut self) -> &mut State;
+    fn emit(&mut self, intent: Intent);
+}
+
+/// Run one operator action: reduce interaction state, then deliver every
+/// emitted intent to the host in order.
+pub fn dispatch<S: Host>(s: &mut S, action: Action) {
+    let intents = reduce(s.workspace_ui_mut(), action);
+    for intent in intents {
+        s.emit(intent);
+    }
+}
