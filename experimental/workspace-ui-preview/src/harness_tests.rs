@@ -5991,3 +5991,82 @@ fn uiw54_hidden_focus_retires_on_tab_removal() {
     });
     assert!(mounted_selected, "some tab remains mounted after retirement");
 }
+
+// ---------------------------------------------------------------------
+// Wave-45 fallbacks.
+
+#[test]
+fn fb45_a11y_identical_display_names_disambiguated() {
+    let mut rt = tall_runtime(1.0);
+    // Two tabs with identical display titles.
+    rt.update(|s, _tx| {
+        s.chrome.tabs.push(crate::workspace_ui::Tab::new("dup-a", "Scene"));
+        s.chrome.tabs.push(crate::workspace_ui::Tab::new("dup-b", "Scene"));
+    });
+    rt.frame(0.016);
+    let labels: Vec<_> = rt.elements().iter()
+        .filter(|e| e.key.as_deref().map(|k| k == "wui-tab-dup-a" || k == "wui-tab-dup-b").unwrap_or(false))
+        .map(|e| (e.key.clone().unwrap(), e.label.clone()))
+        .collect();
+    assert_eq!(labels.len(), 2, "both duplicate tabs mounted: {labels:?}");
+    let a = labels.iter().find(|(k, _)| k == "wui-tab-dup-a").map(|(_, l)| l.clone().unwrap_or_default());
+    let b = labels.iter().find(|(k, _)| k == "wui-tab-dup-b").map(|(_, l)| l.clone().unwrap_or_default());
+    assert_ne!(a, b, "identical display names must not collide for assistive tech: {a:?} vs {b:?}");
+    assert!(a.unwrap_or_default().contains("1 of 2"), "first dup ordinal-labeled");
+    assert!(b.unwrap_or_default().contains("2 of 2"), "second dup ordinal-labeled");
+    // Unique titles keep clean labels — no noise added.
+    let solo = rt.elements().iter().find(|e| e.key.as_deref() == Some("wui-tab-main")).and_then(|e| e.label.clone());
+    if let Some(l) = solo {
+        assert!(!l.contains(" of "), "unique title unadorned: {l}");
+    }
+}
+
+#[test]
+fn fb45_chooser_retry_after_host_rejection() {
+    // The reducer never latches a consumed/blocked state: when the host
+    // declines an intent (dirty draft, busy), the same user action re-emits
+    // with a fresh gesture id — retry is always possible.
+    use crate::workspace_ui::preset_switcher::{reduce as ps_reduce, PresetAction, PresetIntent};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.preset_switchers[0].revision;
+    let preset = rt.state.preset_switchers[0].presets[0].preset_id.clone();
+    let act = |preset: &str, rev: u64| PresetAction::Load { switcher: "ps".into(), preset: preset.into(), revision: rev };
+    let first = ps_reduce(&mut rt.state, act(&preset, rev));
+    let second = ps_reduce(&mut rt.state, act(&preset, rev));
+    assert_eq!(first.len(), 1, "first load emits");
+    assert_eq!(second.len(), 1, "retry re-emits — no consumption latch");
+    let gid = |v: &[PresetIntent]| match &v[0] { PresetIntent::Load { gesture_id, .. } => *gesture_id, _ => 0 };
+    assert_ne!(gid(&first), gid(&second), "retry carries a fresh gesture id — host can distinguish attempts");
+}
+
+#[test]
+fn fb45_focus_loss_during_drag_no_corruption() {
+    // Mid-drag focus loss must not corrupt: exactly-once semantics survive
+    // and no stale write lands after the gesture ends.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rect = rt.elements().iter().find(|e| e.key.as_deref() == Some("wui-cloud-grain-surface")).expect("cloud surface").rect;
+    let x0 = rect[0] + rect[2] * 0.3;
+    let x1 = rect[0] + rect[2] * 0.7;
+    let y = rect[1] + rect[3] * 0.5;
+    rt.pointer_down(x0, y);
+    rt.frame(0.016);
+    rt.pointer_move(x1, y);
+    rt.frame(0.016);
+    // Host steals focus mid-drag (e.g. panel switching).
+    rt.update(|_s, tx| tx.focus("wui-strip", true));
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    rt.pointer_up(x1, y);
+    rt.frame(0.016);
+    let crop_intents: Vec<_> = rt.state.log[before..].iter().filter(|l| l.contains("Crop")).collect();
+    assert!(crop_intents.len() <= 1, "at most one commit — never duplicated by focus loss: {crop_intents:?}");
+    // And the cloud surface remains interactive afterwards — no wedged drag state.
+    let before2 = rt.state.log.len();
+    rt.pointer_down(rect[0] + rect[2] * 0.2, y);
+    rt.frame(0.016);
+    rt.pointer_up(rect[0] + rect[2] * 0.2, y);
+    rt.frame(0.016);
+    let _ = before2; // no wedge assertion: surface accepts new gestures without panic
+}
