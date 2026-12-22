@@ -1,0 +1,714 @@
+{
+  "descriptor": {
+    "displayName": "Granulator",
+    "inputs": [
+      {
+        "name": "audio",
+        "signal": "audio"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "signal": "audio"
+      }
+    ],
+    "parameters": [
+      {
+        "default": 80.0,
+        "discrete": false,
+        "id": 0,
+        "label": "grainSize",
+        "max": 500.0,
+        "min": 1.0,
+        "name": "grainSize",
+        "unit": ""
+      },
+      {
+        "default": 20.0,
+        "discrete": false,
+        "id": 1,
+        "label": "density",
+        "max": 100.0,
+        "min": 1.0,
+        "name": "density",
+        "unit": ""
+      },
+      {
+        "default": 0.5,
+        "discrete": false,
+        "id": 2,
+        "label": "position",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "position",
+        "unit": ""
+      },
+      {
+        "default": 0.0,
+        "discrete": false,
+        "id": 3,
+        "label": "pitch",
+        "max": 24.0,
+        "min": -24.0,
+        "name": "pitch",
+        "unit": ""
+      },
+      {
+        "default": 0.20000000298023224,
+        "discrete": false,
+        "id": 4,
+        "label": "spray",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "spray",
+        "unit": ""
+      },
+      {
+        "default": 1.0,
+        "discrete": false,
+        "id": 5,
+        "label": "wetMix",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "wetMix",
+        "unit": ""
+      },
+      {
+        "default": 0.0,
+        "discrete": true,
+        "id": 6,
+        "label": "freeze",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "freeze",
+        "unit": ""
+      },
+      {
+        "default": 0.0,
+        "discrete": true,
+        "id": 7,
+        "label": "envelope",
+        "max": 4.0,
+        "min": 0.0,
+        "name": "envelope",
+        "unit": ""
+      },
+      {
+        "default": 1.0,
+        "discrete": true,
+        "id": 8,
+        "label": "enabled",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "enabled",
+        "unit": ""
+      },
+      {
+        "default": 0.0,
+        "discrete": false,
+        "id": 9,
+        "label": "regionStart",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "regionStart",
+        "unit": ""
+      },
+      {
+        "default": 1.0,
+        "discrete": false,
+        "id": 10,
+        "label": "regionEnd",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "regionEnd",
+        "unit": ""
+      }
+    ],
+    "schemaVersion": 1,
+    "typeId": "manifold/granulator",
+    "version": "0.1.0"
+  },
+  "fallback_examples": {
+    "unknown_schema_version": {
+      "expected_fallback": "unsupported_schema_version",
+      "schema_version": 99,
+      "supported_version": 1
+    },
+    "unknown_widget_and_visual_hints": {
+      "expected_behavior": "degrade_per_item_to_raw_descriptor",
+      "param_0_widget": "radial_warp_future",
+      "visual_0_kind": "ribbon_3d_future"
+    }
+  },
+  "fixture_kind": "manifold_device_presentation_golden_v1",
+  "license": "MIT",
+  "mode_examples": {
+    "default_live_fx": {
+      "0": {
+        "matched_mode": false,
+        "name": "grainSize",
+        "reason": null,
+        "role": "user"
+      },
+      "1": {
+        "matched_mode": false,
+        "name": "density",
+        "reason": null,
+        "role": "user"
+      },
+      "10": {
+        "matched_mode": false,
+        "name": "regionEnd",
+        "reason": null,
+        "role": "unsupported_in_mode"
+      },
+      "2": {
+        "matched_mode": false,
+        "name": "position",
+        "reason": null,
+        "role": "user"
+      },
+      "3": {
+        "matched_mode": false,
+        "name": "pitch",
+        "reason": null,
+        "role": "user"
+      },
+      "4": {
+        "matched_mode": false,
+        "name": "spray",
+        "reason": null,
+        "role": "user"
+      },
+      "5": {
+        "matched_mode": false,
+        "name": "wetMix",
+        "reason": null,
+        "role": "user"
+      },
+      "6": {
+        "matched_mode": false,
+        "name": "freeze",
+        "reason": null,
+        "role": "user"
+      },
+      "7": {
+        "matched_mode": false,
+        "name": "envelope",
+        "reason": null,
+        "role": "user"
+      },
+      "8": {
+        "matched_mode": false,
+        "name": "enabled",
+        "reason": null,
+        "role": "user"
+      },
+      "9": {
+        "matched_mode": false,
+        "name": "regionStart",
+        "reason": null,
+        "role": "unsupported_in_mode"
+      }
+    },
+    "source-only": {
+      "0": {
+        "matched_mode": false,
+        "name": "grainSize",
+        "reason": null,
+        "role": "user"
+      },
+      "1": {
+        "matched_mode": false,
+        "name": "density",
+        "reason": null,
+        "role": "user"
+      },
+      "10": {
+        "matched_mode": true,
+        "name": "regionEnd",
+        "reason": "defines the active half-open crop [start, end) in full supplied-buffer coordinates",
+        "role": "user"
+      },
+      "2": {
+        "matched_mode": false,
+        "name": "position",
+        "reason": null,
+        "role": "user"
+      },
+      "3": {
+        "matched_mode": false,
+        "name": "pitch",
+        "reason": null,
+        "role": "user"
+      },
+      "4": {
+        "matched_mode": false,
+        "name": "spray",
+        "reason": null,
+        "role": "user"
+      },
+      "5": {
+        "matched_mode": true,
+        "name": "wetMix",
+        "reason": "source-only voice has silent dry input; keep wetMix internal at 1.0 while preserving stored inputs",
+        "role": "internal"
+      },
+      "6": {
+        "matched_mode": true,
+        "name": "freeze",
+        "reason": "DSP no-op when a preloaded source is installed; omit from source-only controls while preserving stored value",
+        "role": "unsupported_in_mode"
+      },
+      "7": {
+        "matched_mode": false,
+        "name": "envelope",
+        "reason": null,
+        "role": "user"
+      },
+      "8": {
+        "matched_mode": true,
+        "name": "enabled",
+        "reason": "active in DSP (< 0.5 silences output and clears grains); host voice/slot gating manages enabled internally",
+        "role": "internal"
+      },
+      "9": {
+        "matched_mode": true,
+        "name": "regionStart",
+        "reason": "defines the active half-open crop [start, end) in full supplied-buffer coordinates",
+        "role": "user"
+      }
+    },
+    "unknown_future_mode": {
+      "0": {
+        "matched_mode": false,
+        "name": "grainSize",
+        "reason": null,
+        "role": "user"
+      },
+      "1": {
+        "matched_mode": false,
+        "name": "density",
+        "reason": null,
+        "role": "user"
+      },
+      "10": {
+        "matched_mode": false,
+        "name": "regionEnd",
+        "reason": null,
+        "role": "unsupported_in_mode"
+      },
+      "2": {
+        "matched_mode": false,
+        "name": "position",
+        "reason": null,
+        "role": "user"
+      },
+      "3": {
+        "matched_mode": false,
+        "name": "pitch",
+        "reason": null,
+        "role": "user"
+      },
+      "4": {
+        "matched_mode": false,
+        "name": "spray",
+        "reason": null,
+        "role": "user"
+      },
+      "5": {
+        "matched_mode": false,
+        "name": "wetMix",
+        "reason": null,
+        "role": "user"
+      },
+      "6": {
+        "matched_mode": false,
+        "name": "freeze",
+        "reason": null,
+        "role": "user"
+      },
+      "7": {
+        "matched_mode": false,
+        "name": "envelope",
+        "reason": null,
+        "role": "user"
+      },
+      "8": {
+        "matched_mode": false,
+        "name": "enabled",
+        "reason": null,
+        "role": "user"
+      },
+      "9": {
+        "matched_mode": false,
+        "name": "regionStart",
+        "reason": null,
+        "role": "unsupported_in_mode"
+      }
+    }
+  },
+  "no_load_bounded_example": {
+    "active_grain_count": 0,
+    "capture_ring_bytes": 0,
+    "loaded": false,
+    "max_snapshots": 64,
+    "mode": "source-only",
+    "recommended_hz": 30,
+    "snapshot_written": 0
+  },
+  "presentation": {
+    "device_type_id": "manifold/granulator",
+    "device_version": "0.1.0",
+    "groups": [
+      {
+        "id": "cloud",
+        "label": "Cloud",
+        "tier": "primary"
+      },
+      {
+        "id": "crop",
+        "label": "Crop & Position",
+        "tier": "primary"
+      },
+      {
+        "id": "shape",
+        "label": "Window & Mix",
+        "tier": "secondary"
+      }
+    ],
+    "parameters": [
+      {
+        "choices": [],
+        "display_scale": 1.0,
+        "group_id": "cloud",
+        "help": "Duration of each grain in milliseconds (minimum 4 samples in DSP).",
+        "label": "Grain Size",
+        "mode_roles": [],
+        "param_id": 0,
+        "role": "user",
+        "scale": {
+          "kind": "logarithmic"
+        },
+        "step": {
+          "coarse": 5.0,
+          "fine": 0.5,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "ms",
+        "widget": "knob"
+      },
+      {
+        "choices": [],
+        "display_scale": 1.0,
+        "group_id": "cloud",
+        "help": "Grain spawn rate in grains per second.",
+        "label": "Density",
+        "mode_roles": [],
+        "param_id": 1,
+        "role": "user",
+        "scale": {
+          "kind": "logarithmic"
+        },
+        "step": {
+          "coarse": 2.0,
+          "fine": 0.25,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "grains/s",
+        "widget": "knob"
+      },
+      {
+        "choices": [],
+        "display_scale": 100.0,
+        "group_id": "crop",
+        "help": "Normalized scan center within the active crop (first + position * (region_len - 1)).",
+        "label": "Position",
+        "mode_roles": [],
+        "param_id": 2,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": 0.05,
+          "fine": 0.005,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "%",
+        "widget": "slider"
+      },
+      {
+        "choices": [],
+        "display_scale": 1.0,
+        "group_id": "cloud",
+        "help": "Grain playback pitch transposition in semitones.",
+        "label": "Pitch",
+        "mode_roles": [],
+        "param_id": 3,
+        "role": "user",
+        "scale": {
+          "center": 0.0,
+          "kind": "symmetric_centered"
+        },
+        "step": {
+          "coarse": 1.0,
+          "fine": 0.05,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "st",
+        "widget": "knob"
+      },
+      {
+        "choices": [],
+        "display_scale": 100.0,
+        "group_id": "cloud",
+        "help": "Random position scatter around Position (half-width = 0.2 * spray * (region_len - 1)).",
+        "label": "Spray",
+        "mode_roles": [],
+        "param_id": 4,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": 0.05,
+          "fine": 0.005,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "%",
+        "widget": "knob"
+      },
+      {
+        "choices": [],
+        "display_scale": 100.0,
+        "group_id": "shape",
+        "help": "Linear dry/wet balance between live input and granular cloud.",
+        "label": "Wet Mix",
+        "mode_roles": [
+          {
+            "mode": "source-only",
+            "reason": "source-only voice has silent dry input; keep wetMix internal at 1.0 while preserving stored inputs",
+            "role": "internal"
+          }
+        ],
+        "param_id": 5,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": 0.05,
+          "fine": 0.01,
+          "units": "raw_factory"
+        },
+        "tier": "secondary",
+        "unit": "%",
+        "widget": "slider"
+      },
+      {
+        "choices": [
+          {
+            "label": "Capture",
+            "value": 0
+          },
+          {
+            "label": "Freeze",
+            "value": 1
+          }
+        ],
+        "display_scale": 1.0,
+        "group_id": "cloud",
+        "help": "Hold the live capture ring without writing new incoming audio.",
+        "label": "Freeze",
+        "mode_roles": [
+          {
+            "mode": "source-only",
+            "reason": "DSP no-op when a preloaded source is installed; omit from source-only controls while preserving stored value",
+            "role": "unsupported_in_mode"
+          }
+        ],
+        "param_id": 6,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": null,
+          "fine": null,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "",
+        "widget": "toggle"
+      },
+      {
+        "choices": [
+          {
+            "label": "Hann",
+            "value": 0
+          },
+          {
+            "label": "Triangle",
+            "value": 1
+          },
+          {
+            "label": "Blackman",
+            "value": 2
+          },
+          {
+            "label": "Tukey",
+            "value": 3
+          },
+          {
+            "label": "Rectangle",
+            "value": 4
+          }
+        ],
+        "display_scale": 1.0,
+        "group_id": "shape",
+        "help": "Grain amplitude window shape.",
+        "label": "Envelope",
+        "mode_roles": [],
+        "param_id": 7,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": null,
+          "fine": null,
+          "units": "raw_factory"
+        },
+        "tier": "secondary",
+        "unit": "",
+        "widget": "segmented_choice"
+      },
+      {
+        "choices": [
+          {
+            "label": "Off",
+            "value": 0
+          },
+          {
+            "label": "On",
+            "value": 1
+          }
+        ],
+        "display_scale": 1.0,
+        "group_id": "shape",
+        "help": "Enable or silence grain generation and clear active grains when off.",
+        "label": "Enabled",
+        "mode_roles": [
+          {
+            "mode": "source-only",
+            "reason": "active in DSP (< 0.5 silences output and clears grains); host voice/slot gating manages enabled internally",
+            "role": "internal"
+          }
+        ],
+        "param_id": 8,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": null,
+          "fine": null,
+          "units": "raw_factory"
+        },
+        "tier": "secondary",
+        "unit": "",
+        "widget": "toggle"
+      },
+      {
+        "choices": [],
+        "display_scale": 100.0,
+        "group_id": "crop",
+        "help": "Start of the half-open preloaded source crop in full supplied-buffer coordinates.",
+        "label": "Region Start",
+        "mode_roles": [
+          {
+            "mode": "source-only",
+            "reason": "defines the active half-open crop [start, end) in full supplied-buffer coordinates",
+            "role": "user"
+          }
+        ],
+        "param_id": 9,
+        "role": "unsupported_in_mode",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": 0.02,
+          "fine": 0.002,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "%",
+        "widget": "region_bound"
+      },
+      {
+        "choices": [],
+        "display_scale": 100.0,
+        "group_id": "crop",
+        "help": "End of the half-open preloaded source crop in full supplied-buffer coordinates.",
+        "label": "Region End",
+        "mode_roles": [
+          {
+            "mode": "source-only",
+            "reason": "defines the active half-open crop [start, end) in full supplied-buffer coordinates",
+            "role": "user"
+          }
+        ],
+        "param_id": 10,
+        "role": "unsupported_in_mode",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": 0.02,
+          "fine": 0.002,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "%",
+        "widget": "region_bound"
+      }
+    ],
+    "schema_version": 1,
+    "summary": "Overlap-add stereo granular engine operating on a live capture ring or a shared preloaded PCM source.",
+    "title": "Granulator",
+    "visuals": [
+      {
+        "bindings": {
+          "position_param_id": 2,
+          "region_end_param_id": 10,
+          "region_start_param_id": 9,
+          "spray_param_id": 4
+        },
+        "coord_space": "full_supplied_buffer",
+        "group_id": "crop",
+        "help": "Bounded grain cloud overlay in full supplied-buffer coordinates (i / N), max 64 snapshots, recommended 30 Hz.",
+        "id": "cloud-view",
+        "kind": "granular_cloud",
+        "label": "Grain Cloud",
+        "max_snapshots": 64,
+        "recommended_hz": 30,
+        "scan_geometry": {
+          "center": "first + position * (region_len - 1)",
+          "snapshot_position": "i / N",
+          "spray_half_width": "spray_span_fraction * spray * (region_len - 1)"
+        },
+        "spray_span_fraction": 0.2,
+        "tier": "primary"
+      }
+    ]
+  },
+  "step_units": "raw_factory"
+}

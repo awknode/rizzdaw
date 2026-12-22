@@ -10,6 +10,8 @@ use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
 use serde::Deserialize;
 
 const FIXTURE: &str = include_str!("../../fixtures/uiw07-granular-cloud.json");
+#[path = "grain_hints.rs"]
+mod hints;
 const KEY: &str = "f19";
 
 #[derive(Default)]
@@ -19,6 +21,7 @@ pub(crate) struct State {
 }
 
 struct Capture {
+    hints: Option<hints::Hints>,
     original: CloudModel,
     preview: CloudModel,
     sample_rate: u32,
@@ -150,6 +153,7 @@ fn capture(json: &str) -> Option<Capture> {
         data_revision: 1,
     };
     Some(Capture {
+        hints: hints::load(),
         preview: original.clone(),
         original,
         sample_rate: data.sample_rate,
@@ -251,11 +255,11 @@ fn button(
         .child(text(face.to_owned()).font(LABEL).color(t.text))
 }
 
-fn controls(m: &CloudModel, t: Tokens, width: f32) -> El {
+fn controls(m: &CloudModel, t: Tokens, width: f32, hints: Option<&hints::Hints>) -> El {
     let revision = m.data_revision;
     let frames = m.frame_count as f32;
     let mut rows = col().gap(6.).w(width);
-    for (target, key, label, value) in [
+    for (i, (target, key, label, value)) in [
         (
             CloudTarget::Position,
             "position",
@@ -280,7 +284,10 @@ fn controls(m: &CloudModel, t: Tokens, width: f32) -> El {
             "End excl.",
             format!("{:.0} fr", m.crop_end * frames),
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut line = row()
             .size(width, 28.)
             .gap(4.)
@@ -293,6 +300,9 @@ fn controls(m: &CloudModel, t: Tokens, width: f32) -> El {
                     .color(t.accent)
                     .w(84.),
             );
+        if let Some(hints) = hints {
+            line = line.help(hints.help[i].clone());
+        }
         for (sign, face, delta) in [("less", "−", -0.01), ("more", "+", 0.01)] {
             line = line.child(button(
                 t,
@@ -392,10 +402,14 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         .min_w(width)
         .fill(t.panel)
         .child(
-            text("F19 captured voice")
-                .font(SECTION)
-                .color(t.text)
-                .absolute(left, 8.),
+            text(
+                c.hints
+                    .as_ref()
+                    .map_or("Grain preview", |hints| hints.title.as_str()),
+            )
+            .font(SECTION)
+            .color(t.text)
+            .absolute(left, 8.),
         )
         .child(
             text("Preview only")
@@ -424,7 +438,7 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 .absolute(left, 74.),
         )
         .child(cloud::view(s, cx, t, m, size).absolute(left, 74.))
-        .child(controls(m, t, control_w).absolute(controls_x, controls_y))
+        .child(controls(m, t, control_w, c.hints.as_ref()).absolute(controls_x, controls_y))
         .child(
             button(
                 t,
