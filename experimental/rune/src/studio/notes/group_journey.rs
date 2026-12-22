@@ -302,10 +302,22 @@ fn workspace_tab_round_trip_keeps_a_pinned_expression_until_explicit_submit() ->
     // Tab focus can blur the entry before the workspace handles activation.
     rt.click("wui-tab-automation");
     rt.settle_all();
+    assert!(rt.state.automation_visible());
     assert!(rt.find("notes-editor").is_none());
     super::interrupt_workspace(&mut rt.state);
-    rt.click("wui-tab-notes");
+    // The measured strip follows Automation; the Piano Roll can move to
+    // overflow even at 1080p. Use the same real tab actions as a musician.
+    if rt.find("wui-tab-notes").is_some() {
+        rt.click("wui-tab-notes");
+    } else {
+        rt.click("wui-overflow");
+        rt.settle_all();
+        rt.click("wui-of-notes");
+    }
     rt.settle_all();
+    assert!(rt.find("wui-overflow-list").is_none());
+    assert!(rt.find("wui-tab-notes").is_some());
+    assert!(rt.find("notes-editor").is_some());
     assert!(rt.find("notes-shape-entry").is_some());
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     assert_pair_selected(&rt.state);
