@@ -428,7 +428,10 @@ fn u20_print_requires_live_instance_revision_and_clean_draft() {
     click_scrolled(&mut rt, "manifold-btn-Print");
     assert_eq!(
         rt.state.batches,
-        vec![vec![Intent::PrintRequested { instance: ID }]]
+        vec![vec![Intent::PrintRequested {
+            instance: ID,
+            revision: 0
+        }]]
     );
     send(
         &mut rt,
