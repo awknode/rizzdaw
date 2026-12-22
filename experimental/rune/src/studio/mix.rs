@@ -2732,7 +2732,7 @@ fn routing_section(
         )
 }
 
-fn popup_frame(width: f32, height: f32, anchor: String, label: String, t: Tokens) -> El {
+fn popup_frame(width: f32, height: f32, label: String, t: Tokens) -> El {
     el().key("mix-routing-popup")
         .role("dialog")
         .label(label)
@@ -2752,8 +2752,6 @@ fn popup_frame(width: f32, height: f32, anchor: String, label: String, t: Tokens
         .border(1.0, t.stroke)
         .clip_rounded(7.0)
         .shadow(8.0, 24.0, t.background.alpha(0.5))
-        .anchored_fit(anchor, Side::Bottom, Align::Start, 3.0)
-        .anchored_margin(6.0)
 }
 
 fn popup_row_scroll(
@@ -2802,23 +2800,22 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
         ),
         None => format!("Add send {} · {own}", index + 1),
     };
-    let mut popup = popup_frame(
-        width,
-        height,
-        send_target_key(track, index),
-        format!("Send {} options", index + 1),
-        t,
-    )
-    .child(
-        text(heading.clone())
-            .font(LABEL)
-            .w(inner)
-            .truncate_fade()
-            .help_when_truncated(heading)
-            .color(t.text)
-            .absolute(10.0, 9.0)
-            .a11y_hidden(),
-    );
+    // The picker has fixed tap, gain and remove rows. Fitting below a mid-bank
+    // trigger can shorten the frame without moving its footer. Anchor beside
+    // the strip so Rune shifts the entire picker vertically and flips sides.
+    let mut popup = popup_frame(width, height, format!("Send {} options", index + 1), t)
+        .anchored(send_target_key(track, index), Side::Left, Align::Start, 3.)
+        .anchored_margin(6.)
+        .child(
+            text(heading.clone())
+                .font(LABEL)
+                .w(inner)
+                .truncate_fade()
+                .help_when_truncated(heading)
+                .color(t.text)
+                .absolute(10.0, 9.0)
+                .a11y_hidden(),
+        );
     #[cfg(not(feature = "workspace-experimental"))]
     {
         popup = popup.child(
@@ -3078,27 +3075,23 @@ fn duck_popup(s: &Studio, strip: &RoutingStrip, t: Tokens) -> El {
     } else {
         duck.muted_trigger
     };
-    let mut popup = popup_frame(
-        width,
-        height,
-        duck_row_key(track),
-        format!("Duck options for {own}"),
-        t,
-    )
-    .child(
-        text(format!("Duck · {own}"))
-            .font(MICRO)
-            .color(t.secondary)
-            .absolute(10.0, 8.0)
-            .a11y_hidden(),
-    )
-    .child(
-        text("Source")
-            .font(MICRO)
-            .color(t.secondary)
-            .absolute(10.0, 27.0)
-            .a11y_hidden(),
-    );
+    let mut popup = popup_frame(width, height, format!("Duck options for {own}"), t)
+        .anchored_fit(duck_row_key(track), Side::Bottom, Align::Start, 3.)
+        .anchored_margin(6.)
+        .child(
+            text(format!("Duck · {own}"))
+                .font(MICRO)
+                .color(t.secondary)
+                .absolute(10.0, 8.0)
+                .a11y_hidden(),
+        )
+        .child(
+            text("Source")
+                .font(MICRO)
+                .color(t.secondary)
+                .absolute(10.0, 27.0)
+                .a11y_hidden(),
+        );
 
     let mut rows_el = el().key(format!("mix-duck-sources-{track}"));
     rows_el = rows_el.child(
@@ -3198,20 +3191,16 @@ fn add_return_popup(t: Tokens) -> El {
     let row_h = 21.0;
     let row_step = row_h + 2.0;
     let height = 34.0 + row_step * 4.0 + 7.0;
-    let mut popup = popup_frame(
-        width,
-        height,
-        "mix-add-return".into(),
-        "Add a return or group".into(),
-        t,
-    )
-    .child(
-        text("Add return")
-            .font(MICRO)
-            .color(t.secondary)
-            .absolute(10.0, 9.0)
-            .a11y_hidden(),
-    );
+    let mut popup = popup_frame(width, height, "Add a return or group".into(), t)
+        .anchored_fit("mix-add-return", Side::Bottom, Align::Start, 3.)
+        .anchored_margin(6.)
+        .child(
+            text("Add return")
+                .font(MICRO)
+                .color(t.secondary)
+                .absolute(10.0, 9.0)
+                .a11y_hidden(),
+        );
     for (row, (kind, label, help)) in [
         (
             ReturnKind::Reverb,
@@ -4745,10 +4734,18 @@ mod tests {
     fn routing_runtime(
         send_count: usize,
     ) -> anyhow::Result<(Runtime<Studio>, TrackId, Vec<TrackId>)> {
-        use rizzdaw_rune::mixer::ReturnKind;
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow.rizz.json");
-        let mut song = super::super::score::Score::load(&path, true)?;
+        routing_runtime_at(&path, send_count, (1100., 430.))
+    }
+
+    fn routing_runtime_at(
+        path: &Path,
+        send_count: usize,
+        size: (f32, f32),
+    ) -> anyhow::Result<(Runtime<Studio>, TrackId, Vec<TrackId>)> {
+        use rizzdaw_rune::mixer::ReturnKind;
+        let mut song = super::super::score::Score::load(path, true)?;
         let source = song.doc().tracks()[0].id();
         let mut returns = Vec::new();
         for _ in 0..=send_count {
@@ -4775,8 +4772,11 @@ mod tests {
         Ok((
             Runtime::new(
                 Studio::new(song),
-                test_view,
-                (1100.0, 430.0),
+                |s, cx: &mut rune::Cx<Studio>| {
+                    let (w, h) = cx.window_size();
+                    view(s, w, h)
+                },
+                size,
                 Env::new(true, 1.),
             ),
             source,
@@ -6015,8 +6015,91 @@ mod tests {
 
     #[cfg(feature = "workspace-experimental")]
     #[test]
+    fn send_picker_keeps_controls_in_bounds_and_keyboard_selection_at_both_heights()
+    -> anyhow::Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        for (w, h) in [(1100., 430.), (1920., 1080.)] {
+            let (mut rt, source, returns) = routing_runtime_at(&path, 1, (w, h))?;
+            let before = rt.state.song.ctl.undo_stack().undo_len();
+            let picker = send_target_key(source, 0);
+            let remove = format!("mix-send-disconnect-{source}-0");
+            rt.frame(0.);
+            rt.click(&picker);
+            rt.frame(0.016);
+            assert_eq!(focused_key(&rt).as_deref(), Some("mix-send-search"));
+            let elements = rt.elements();
+            let rect = |key: &str| {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                    .unwrap_or_else(|| panic!("missing {key} at {w}×{h}"))
+                    .rect
+            };
+            let [x, y, width, height] = rect("mix-routing-popup");
+            assert!(x >= 0. && y >= 0. && x + width <= w && y + height <= h);
+            for key in [
+                format!("mix-send-tap-pre-{source}"),
+                format!("wui-send-{source}-gain-{}", returns[0]),
+                "mix-send-search".into(),
+                format!("mix-send-choice-{source}-0-{}", returns[1]),
+                remove.clone(),
+            ] {
+                let [left, top, cw, ch] = rect(&key);
+                assert!(
+                    cw > 0.
+                        && ch > 0.
+                        && left >= x
+                        && top >= y
+                        && left + cw <= x + width
+                        && top + ch <= y + height,
+                    "{key} must fit the picker at {w}×{h}"
+                );
+            }
+            key(&mut rt, Key::Down);
+            key(&mut rt, Key::Enter);
+            assert_eq!(
+                routing_strip(&rt.state, source).unwrap().sends[0].target,
+                returns[1]
+            );
+            assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+            rt.click(&picker);
+            rt.frame(0.016);
+            rt.click(&remove);
+            rt.frame(0.016);
+            assert!(routing_strip(&rt.state, source).unwrap().sends.is_empty());
+            assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+            assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before + 2);
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
     fn mounted_send_strip_edits_undo_redo_and_reopen() -> anyhow::Result<()> {
-        let (mut rt, source, returns) = routing_runtime(1)?;
+        // Save As publishes a new sibling so that relative media paths stay
+        // valid. Keep the source and its audio in the same private fixture.
+        struct Folder(std::path::PathBuf);
+        impl Drop for Folder {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("mixer-sends-{}", rizz_core::ProjectId::new()));
+        std::fs::create_dir(&dir)?;
+        let dir = Folder(dir);
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow");
+        for file in [
+            "Afterglow.rizz.json",
+            "break.wav",
+            "sub.wav",
+            "chords.wav",
+            "glass.wav",
+        ] {
+            std::fs::copy(example.join(file), dir.0.join(file))?;
+        }
+        let (mut rt, source, returns) =
+            routing_runtime_at(&dir.0.join("Afterglow.rizz.json"), 1, (1100., 430.))?;
         let destination = returns[1];
         let gain = format!("wui-send-{source}-gain-{destination}");
         let picker = send_target_key(source, 0);
@@ -6057,6 +6140,8 @@ mod tests {
         rt.frame(0.016);
         assert!(read(&rt.state).is_empty());
         assert_eq!(rt.state.mix.sends.ui.gesture_seq, 4);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before + 5);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
         let row = format!("wui-send-{source}-row-{destination}");
         assert!(rt.find(&row).is_none());
         // Direct controller mutation bypasses the host event that requests a
@@ -6076,8 +6161,8 @@ mod tests {
         assert!(read(&rt.state).is_empty());
         assert!(rt.find(&row).is_none());
         assert!(rt.state.song.ctl.undo()?);
-        let path =
-            std::env::temp_dir().join(format!("mixer-sends-{}.rizz", rizz_core::ProjectId::new()));
+        assert_eq!(read(&rt.state), [expected]);
+        let path = dir.0.join("Saved.rizz");
         rt.state.song.ctl.save_as(&path)?;
         drop(rt);
         let song = crate::score::Score::load(&path, true)?;
@@ -6487,6 +6572,50 @@ mod tests {
         assert_eq!(routing_strip(&rt.state, track).unwrap().sends[0].db, -3.125);
         assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before + 1);
         assert_eq!(rt.state.mix.sends.ui.gesture_seq, 1);
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn send_gain_rejection_survives_caret_motion_until_corrected_in_place() -> anyhow::Result<()> {
+        let (mut rt, track, _) = routing_runtime(1)?;
+        let target = RoutingTarget::SendLevel { track, index: 0 };
+        let before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.frame(0.);
+        rt.click(&target.control_key());
+        key(&mut rt, Key::Enter);
+        rt.paste("+61");
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        let message = "Send gain must be between −60 and +6 dB";
+        for k in [Key::Left, Key::Right] {
+            key(&mut rt, k);
+            assert_eq!(focused_key(&rt), Some(routing_entry_key(target)));
+            assert_eq!(
+                rt.state
+                    .mix
+                    .send_entry
+                    .model
+                    .as_ref()
+                    .unwrap()
+                    .parse_error
+                    .as_deref(),
+                Some(message)
+            );
+            assert_eq!(rt.state.notice, message);
+        }
+        key(&mut rt, Key::Backspace);
+        let state = &rt.state.mix.send_entry;
+        assert_eq!(state.ui.draft.text, "+6");
+        assert!(state.model.as_ref().unwrap().parse_error.is_none());
+        assert!(rt.state.notice.is_empty());
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before);
+        key(&mut rt, Key::Enter);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(routing_strip(&rt.state, track).unwrap().sends[0].db, 6.);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(routing_strip(&rt.state, track).unwrap().sends[0].db, -12.);
         Ok(())
     }
 

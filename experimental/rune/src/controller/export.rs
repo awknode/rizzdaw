@@ -336,6 +336,19 @@ impl Snapshot {
     }
 
     fn check_devices(&self, plan: &rizz_engine::RenderPlan) -> Result<()> {
+        // Native instruments scrub invalid samples before the post-fader tap.
+        // Reject a fault in both delivery modes, even if the WAV looks finite.
+        for track in self.doc.tracks() {
+            if let Some(slot) = track.native_instrument()
+                && let Some(count) = plan.device_nonfinite_count(slot.id)
+            {
+                ensure!(
+                    count == 0,
+                    "{}: instrument returned {count} non-finite samples; export discarded",
+                    track.name()
+                );
+            }
+        }
         for device in super::plugins::slots(&self.doc) {
             ensure!(
                 plan.device_nonfinite_count(device.id()).unwrap_or_default() == 0,

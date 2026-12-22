@@ -21,6 +21,7 @@ pub(super) fn grip(s: &Studio, p: &Palette, w: f32, h: f32, header: f32) -> El {
     let y = (header - 28. * p.scale) * 0.5;
     let geometry = [w, h, x, y - header];
     let source = s.workspace.lower.left();
+    let session = s.session_id;
     let revision = s.workspace.lower.current().revision();
     el().key("compose-grip")
         .size(26. * p.scale, 28. * p.scale)
@@ -40,6 +41,9 @@ pub(super) fn grip(s: &Studio, p: &Palette, w: f32, h: f32, header: f32) -> El {
         )
         .disabled(s.automation.active())
         .on_drag(move |s: &mut Studio, d, tx| {
+            if s.session_id != session {
+                return;
+            }
             if d.phase == Phase::Down && active(s) && s.workspace.docking.is_none() && can_leave(s)
             {
                 s.workspace.dragging = Some(Move {
@@ -114,7 +118,13 @@ pub(super) fn toolbar_width(w: f32, u: f32, solo: bool) -> f32 {
     }
 }
 
-fn divider(p: &Palette, split: SplitGroupGeometry, root: bool, revision: u64) -> El {
+fn divider(
+    p: &Palette,
+    split: SplitGroupGeometry,
+    root: bool,
+    revision: u64,
+    session: rizz_core::ProjectId,
+) -> El {
     let group = split.group;
     let vertical = split.axis == Axis::Vertical;
     let rect = split.hit_rect.expect("visible splitter");
@@ -153,6 +163,7 @@ fn divider(p: &Palette, split: SplitGroupGeometry, root: bool, revision: u64) ->
     }
     let current = move |s: &Studio| {
         active(s)
+            && s.session_id == session
             && s.workspace.docking.is_none()
             && s.workspace.solo.is_none()
             && s.workspace.lower.current().revision() == revision
@@ -224,8 +235,10 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32)
             // A new split may extend past either edge. Wait for its measured
             // bounds, and scroll only the lower region, never Arrangement.
             let revision = host.current().revision();
+            let session = s.session_id;
             pane = pane.on_layout_tx(move |s: &mut Studio, _, tx| {
-                if s.workspace.reveal_pane == Some(panel)
+                if s.session_id == session
+                    && s.workspace.reveal_pane == Some(panel)
                     && s.workspace.lower.current().revision() == revision
                 {
                     s.workspace.reveal_pane = None;
@@ -245,6 +258,7 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32)
                     split,
                     split.group == root,
                     host.current().revision(),
+                    s.session_id,
                 ));
             }
         }

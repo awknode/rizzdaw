@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 const FILE: &str = "workspace-compose-v1.json";
@@ -31,20 +31,55 @@ fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn publish(dir: &Path, name: &str, bytes: &[u8], limit: u64) -> io::Result<()> {
-    if bytes.len() as u64 > limit {
-        return Err(io::ErrorKind::InvalidData.into());
+// Only the canonical file is committed. Never promote or sweep other temps:
+// even a complete one can belong to a writer that lost the comparison.
+struct Pending<'a> {
+    temp: PathBuf,
+    dest: PathBuf,
+    bytes: &'a [u8],
+}
+
+impl<'a> Pending<'a> {
+    fn stage(dir: &Path, name: &str, bytes: &'a [u8], limit: u64) -> io::Result<Self> {
+        if bytes.len() as u64 > limit {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        fs::create_dir_all(dir)?;
+        let temp = dir.join(format!("{name}.{}.tmp", uuid::Uuid::new_v4()));
+        let mut file = fs::File::create_new(&temp)?;
+        let pending = Self {
+            temp,
+            dest: dir.join(name),
+            bytes,
+        };
+        let result = file.write_all(bytes).and_then(|_| file.sync_all());
+        drop(file);
+        result?;
+        Ok(pending)
     }
-    fs::create_dir_all(dir)?;
-    let temp = dir.join(format!("{name}.{}.tmp", uuid::Uuid::new_v4()));
-    let mut file = fs::File::create_new(&temp)?;
-    let result = file.write_all(bytes).and_then(|_| file.sync_all());
-    drop(file);
-    result
-        .and_then(|_| fs::rename(&temp, dir.join(name)))
-        .inspect_err(|_| {
-            let _ = fs::remove_file(&temp);
-        })
+
+    fn publish(self) -> io::Result<()> {
+        if read_bounded(&self.temp, self.bytes.len() as u64)? != self.bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Incomplete workspace save",
+            ));
+        }
+        fs::rename(&self.temp, &self.dest)?;
+        // Rename is the commit point. Flush the directory where supported;
+        // a post-commit error cannot truthfully be reported as a failed edit.
+        #[cfg(unix)]
+        if let Some(dir) = self.dest.parent() {
+            let _ = fs::File::open(dir).and_then(|d| d.sync_all());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.temp);
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -104,8 +139,8 @@ impl Saved {
     }
 
     fn write(&self, dir: &Path) -> io::Result<()> {
-        self.checked()?;
-        publish(dir, FILE, &serde_json::to_vec_pretty(self)?, LIMIT)
+        self.staged().ok_or(io::ErrorKind::InvalidData)?;
+        Pending::stage(dir, FILE, &serde_json::to_vec_pretty(self)?, LIMIT)?.publish()
     }
 
     fn staged(&self) -> Option<Compose> {
@@ -188,6 +223,7 @@ pub(super) fn save(s: &mut Studio) {
 pub(super) fn restore(s: &mut Studio) {
     s.notice = match Saved::load(&s.paths.local) {
         Ok(saved) => if saved.apply(s) {
+            s.workspace.picker.applied(s.session_id, false);
             "Compose layout restored"
         } else {
             "Layout unavailable · check saved panels, active pass or floating Editor"
@@ -211,6 +247,7 @@ pub(super) fn reset(s: &mut Studio) {
         layout: None,
     };
     s.notice = if default.apply(s) {
+        s.workspace.picker.applied(s.session_id, false);
         "Compose reset · saved layout still available"
     } else {
         "Finish the pass or redock Editor first"

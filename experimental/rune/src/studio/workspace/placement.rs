@@ -70,7 +70,6 @@ pub(super) fn finish(s: &mut Studio, panel: Panel, tx: &mut Tx) {
     // A layout operation returns to the tab, even for Sounds, whose normal
     // activation would move focus into search on the next poll.
     s.workspace.focus_search = false;
-    s.workspace.reveal_pane = Some(panel);
     tx.focus_when_shown(format!("wui-tab-{}", panel.key()), true);
     tx.instant();
 }

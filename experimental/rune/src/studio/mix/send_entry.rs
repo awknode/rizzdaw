@@ -190,8 +190,14 @@ pub(super) fn field(
         if !s.mix.send_entry.ui.active || s.mix.send_entry.ui.session_seq != generation {
             return &mut s.mix.send_entry.retired;
         }
-        clear_error(s);
         &mut s.mix.send_entry.ui.draft
+    })
+    // on_edit is a buffer accessor, also called for caret and focus queries.
+    // A rejected submit must stay visible until the user changes the text.
+    .on_input_change(move |s: &mut Studio, _| {
+        if s.mix.send_entry.ui.active && s.mix.send_entry.ui.session_seq == generation {
+            clear_error(s);
+        }
     })
     .on_submit(move |s: &mut Studio, tx| finish(s, target, generation, Finish::Submit, tx))
     .on_focus_change(move |s: &mut Studio, focused, tx| {

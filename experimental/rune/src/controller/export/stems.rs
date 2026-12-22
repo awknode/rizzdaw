@@ -114,6 +114,7 @@ impl DocumentController {
 }
 
 struct Sink {
+    silent_name: Option<String>,
     out: BufWriter<File>,
     dither: Dither,
     tap: Option<usize>,
@@ -154,6 +155,7 @@ impl Snapshot {
                 depth.frame(&mut out, &mut dither, [0.; 2])?;
             }
             sinks.push(Sink {
+                silent_name: id.map(|_| name),
                 out,
                 dither,
                 tap,
@@ -198,12 +200,23 @@ impl Snapshot {
                         Some(index) => taps[index].1[i],
                         None => [left[i], right[i]],
                     };
+                    // Measure exactly the delivered interval, excluding pre-roll,
+                    // before integer dither can turn digital silence into noise.
+                    if sink.silent_name.is_some() && pair != [0., 0.] {
+                        sink.silent_name = None;
+                    }
                     depth.frame(&mut sink.out, &mut sink.dither, pair)?;
                 }
             }
             progress.rendered(offset + n, frames.end);
         }
         self.check_devices(&plan)?;
+        progress.silent_stems(
+            sinks
+                .iter_mut()
+                .filter_map(|s| s.silent_name.take())
+                .collect(),
+        );
         if include_master {
             progress.master(levels);
         }
@@ -288,7 +301,142 @@ fn publish_set(
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::Folder;
     use super::*;
+    use rizz_core::TrackId;
+    use rizz_media::decode_file;
+
+    // At 120 BPM and 48 kHz, trim 6,000 frames of pre-roll. The C4 gate
+    // occupies frames 6,000..30,000 of the delivered second, away from the
+    // transport start ramp. No master processing or other audible sources.
+    const RANGE: WavRange = WavRange::Ticks(240, 2160);
+
+    fn gold_finch(folder: &Folder) -> Result<(DocumentController, TrackId, TrackId)> {
+        let path = DocumentController::create(&folder.0.join("Session.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        ctl.set_tempo(120.)?;
+        ctl.set_master_volume(0.)?;
+        // Track 1 has no clips. Track 2 has a real but muted note, so the
+        // document ordinal, compact tap index and track ID are distinct.
+        let other = ctl.add_forge_track("Ballast")?;
+        let clip = ctl.project().track(other).unwrap().clips()[0].clone();
+        ctl.insert_note(&clip, 0, 48, 1920, 100)?;
+        ctl.set_mute(other, true)?;
+        let id = ctl.add_forge_track("Gold Finch")?;
+        let clip = ctl.project().track(id).unwrap().clips()[0].clone();
+        ctl.insert_note(&clip, 480, 60, 960, 96)?;
+        let saved = ctl.save_copy()?;
+        drop(ctl);
+        let ctl = DocumentController::open(saved, true)?;
+        assert_eq!(ctl.render_rate(), 48_000);
+        let track = ctl.project().track(id).unwrap();
+        assert_eq!(ctl.project().tracks()[2].id(), id);
+        assert!(rizz_engine::forge_score::live_midi(track));
+        assert!(track.native_instrument().unwrap().enabled);
+        assert!(!track.mute() && !ctl.project().tracks().iter().any(|t| t.solo()));
+        assert_eq!(track.clips()[0].start().get(), 0);
+        let grid = DocumentController::midi_grid(&track.clips()[0])?;
+        assert_eq!(grid.notes.len(), 1);
+        let note = &grid.notes[0];
+        assert_eq!(
+            (note.start, note.key, note.duration, note.velocity),
+            (480, 60, 960, 96)
+        );
+        Ok((ctl, id, other))
+    }
+
+    #[test]
+    fn gold_finch_live_c4_matches_master_and_stem_after_reopen() -> Result<()> {
+        let folder = Folder::new()?;
+        let (mut ctl, id, _) = gold_finch(&folder)?;
+        let reference = decode_file(&ctl.export_wav_with(RANGE, WavDepth::Float32)?)?.buffer;
+        let progress = ExportProgress::default();
+        assert!(progress.completed_silent_stems().is_none());
+        let job =
+            ctl.export_delivery_tracked_to(&folder.0, RANGE, WavDepth::Float32, progress.clone())?;
+        // A subsequent live mute must not silence the captured snapshot.
+        ctl.set_mute(id, true)?;
+        let set = job.join().expect("delivery worker")?;
+        assert_eq!(
+            progress.completed_silent_stems().unwrap(),
+            &["02 - Ballast.wav"]
+        );
+        assert_eq!(fs::read_dir(&set)?.count(), 3);
+        let master = decode_file(&set.join("Master.wav"))?.buffer;
+        let stem = decode_file(&set.join("03 - Gold Finch.wav"))?.buffer;
+        let muted = decode_file(&set.join("02 - Ballast.wav"))?.buffer;
+        for audio in [&reference, &master, &stem, &muted] {
+            assert_eq!(
+                (audio.sample_rate(), audio.num_channels(), audio.frames()),
+                (48_000, 2, 48_000)
+            );
+        }
+        for ch in 0..2 {
+            assert!(muted.channel(ch).iter().all(|&x| x == 0.));
+            let signal = stem.channel(ch);
+            assert!(signal.iter().all(|x| x.is_finite()));
+            assert!(signal[..6000].iter().all(|&x| x == 0.));
+            for (name, audio) in [
+                ("standalone master", &reference),
+                ("delivery master", &master),
+                ("Gold Finch stem", &stem),
+            ] {
+                let samples = audio.channel(ch);
+                let gate = &samples[6_000..30_000];
+                let peak = gate.iter().map(|x| x.abs()).fold(0_f32, f32::max);
+                let rms = (gate.iter().map(|x| x * x).sum::<f32>() / gate.len() as f32).sqrt();
+                assert!(
+                    peak > 1e-4 && rms > 1e-5,
+                    "{name} C4 channel {ch}: peak {peak}, RMS {rms}"
+                );
+            }
+            // Report the first divergence instead of dumping 48,000 samples.
+            for (frame, &sample) in signal.iter().enumerate() {
+                assert_eq!(
+                    sample,
+                    master.channel(ch)[frame],
+                    "delivery channel {ch} frame {frame}"
+                );
+                assert_eq!(
+                    sample,
+                    reference.channel(ch)[frame],
+                    "standalone channel {ch} frame {frame}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gold_finch_live_c4_stem_respects_mute_and_unrelated_solo() -> Result<()> {
+        let folder = Folder::new()?;
+        let (mut ctl, id, other) = gold_finch(&folder)?;
+        let render = |ctl: &DocumentController| {
+            ctl.export_stems_async_to(&folder.0, RANGE, WavDepth::Float32)?
+                .join()
+                .expect("stems worker")
+        };
+        ctl.set_mute(id, true)?;
+        let muted = render(&ctl)?;
+        ctl.set_mute(id, false)?;
+        ctl.set_mute(other, false)?;
+        ctl.set_solo(other, true)?;
+        let solo = render(&ctl)?;
+        ctl.set_solo(other, false)?;
+        let both = render(&ctl)?;
+        for set in [&muted, &solo] {
+            let track = decode_file(&set.join("03 - Gold Finch.wav"))?.buffer;
+            assert_eq!(track.frames(), 48_000);
+            for ch in 0..2 {
+                assert!(track.channel(ch).iter().all(|&x| x == 0.));
+            }
+        }
+        let bass = decode_file(&solo.join("02 - Ballast.wav"))?.buffer;
+        let finch = decode_file(&both.join("03 - Gold Finch.wav"))?.buffer;
+        assert!(bass.channel(0).iter().any(|x| x.abs() > 1e-4));
+        assert!(finch.channel(0)[6000..30000].iter().any(|x| x.abs() > 1e-4));
+        Ok(())
+    }
 
     #[test]
     fn failed_second_file_discards_the_entire_stage_and_keeps_existing_files() -> Result<()> {

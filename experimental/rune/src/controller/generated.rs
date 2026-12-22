@@ -248,10 +248,7 @@ impl Destination {
         let path = self
             .io
             .with_file_name(format!(".rune-stage-{}.wav", MediaId::new()));
-        let pin = File::create_new(&path)?;
-        let scratch = Scratch { path, pin };
-        let writer = scratch.pin.try_clone()?;
-        Ok((scratch, writer))
+        Scratch::create(path)
     }
 }
 
@@ -263,6 +260,13 @@ pub(super) struct Scratch {
 }
 
 impl Scratch {
+    pub(super) fn create(path: PathBuf) -> Result<(Self, File)> {
+        let pin = File::create_new(&path)?;
+        let scratch = Self { path, pin };
+        let writer = scratch.pin.try_clone()?;
+        Ok((scratch, writer))
+    }
+
     pub(super) fn verify(&self) -> Result<()> {
         self.verify_at(&self.path)
     }

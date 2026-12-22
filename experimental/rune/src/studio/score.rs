@@ -5,7 +5,7 @@ use rizzdaw_rune::{
     controller::Controller,
     timeline::{ClipIndex, ClipSpan},
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 pub const BAR: f32 = rizz_core::PPQ as f32 * 4.;
@@ -16,7 +16,11 @@ pub struct Score {
     pub clips: usize,
     pub end: f32,
     pub activity: [f32; BINS],
+    /// One waveform per distinct resident audio source in the arrangement.
+    /// The Arrange footer displays this map's length, including offscreen clips.
     pub peaks: BTreeMap<MediaId, Arc<PeakPyramid>>,
+    // Reuse worker-built peaks on undo/redo without counting removed clips.
+    inactive_peaks: BTreeMap<MediaId, Arc<PeakPyramid>>,
     patterns: BTreeMap<ClipId, Vec<Note>>,
 }
 
@@ -27,7 +31,7 @@ pub struct Note {
     pub velocity: u8,
 }
 
-fn notes(fields: &serde_json::Map<String, Value>) -> Vec<Note> {
+fn notes(fields: &Map<String, Value>) -> Vec<Note> {
     if let Some(rows) = fields
         .get("org.rizzdaw.pattern")
         .and_then(|v| v.pointer("/midi/notes"))
@@ -93,6 +97,7 @@ impl Score {
             end: BAR,
             activity: [0.; BINS],
             peaks: BTreeMap::new(),
+            inactive_peaks: BTreeMap::new(),
             patterns: BTreeMap::new(),
         };
         song.reindex();
@@ -110,31 +115,45 @@ impl Score {
                 end: c.end().get(),
             })
         }));
-        let peaks = &mut self.peaks;
+        let mut peaks = BTreeMap::new();
         let mut patterns = BTreeMap::new();
         let mut clips = 0;
         let mut end = BAR;
         for clip in doc.tracks().iter().flat_map(|t| t.clips()) {
             clips += 1;
             end = end.max(clip.end().get() as f32);
+            // As in the Audio inspector, the recipe identifies a pattern,
+            // even before the first note or after clearing the last step.
+            // Its compatibility WAV isn't an arrangement audio source.
             if let Some(fields) = clip
                 .passthrough()
                 .as_json()
-                .and_then(|json| serde_json::from_str(json).ok())
+                .and_then(|json| serde_json::from_str::<Map<String, Value>>(json).ok())
+                && (fields.contains_key("org.rizzdaw.pattern")
+                    || fields.contains_key("org.rizzdaw.rack"))
             {
-                let sequence = notes(&fields);
-                if !sequence.is_empty() {
-                    patterns.insert(clip.id(), sequence);
-                    continue;
-                }
-            }
-            if peaks.contains_key(&clip.media()) {
+                patterns.insert(clip.id(), notes(&fields));
                 continue;
             }
-            if let Some(audio) = ctl.native_audio(clip.media()) {
-                peaks.insert(clip.media(), Arc::new(PeakPyramid::from_buffer(&audio)));
+            let id = clip.media();
+            if peaks.contains_key(&id) {
+                continue;
+            }
+            if let Some(audio) = ctl.native_audio(id) {
+                let pyramid = self
+                    .peaks
+                    .remove(&id)
+                    .or_else(|| self.inactive_peaks.remove(&id))
+                    .filter(|p| {
+                        p.frames() == audio.frames() as u64
+                            && usize::from(p.channels()) == audio.num_channels()
+                    })
+                    .unwrap_or_else(|| Arc::new(PeakPyramid::from_buffer(&audio)));
+                peaks.insert(id, pyramid);
             }
         }
+        self.inactive_peaks.append(&mut self.peaks);
+        self.peaks = peaks;
         let end = (end / BAR).ceil() * BAR;
         // Project clip occupancy once, independent of zoom and of waveform gain.
         let mut edges = [0_i64; BINS + 1];
@@ -167,3 +186,7 @@ impl Score {
         self.patterns.get(&c.id()).map_or(&[], Vec::as_slice)
     }
 }
+
+#[cfg(test)]
+#[path = "score/waveforms.rs"]
+mod waveforms;

@@ -116,6 +116,7 @@ impl GroupState {
 /// focus and input closures (including old DeviceIds and drag baselines).
 /// Reopening even the same project must start with a fresh input tree.
 pub(crate) fn project_replaced(s: &mut Studio, tx: &mut Tx) {
+    crate::workspace::project_replaced(s, tx);
     s.float_group.grip = grip::State::default();
     if let Some(split) = &mut s.float_group.split {
         split.cancel();
@@ -261,10 +262,9 @@ pub(super) fn configure(
                 && let Some(panel) = Panel::from_window_key(tx.window_key())
             {
                 s.float_group.grip.visible(panel, visible);
-                // Rune deduplicates placement reports. If the first one was
-                // occluded, sample the current frame when the host reappears.
+                // The display or its scale may have changed while occluded.
+                // Rune deduplicates reports, so sample once on reappearance.
                 if visible
-                    && s.float_group.grip.fit_pending(panel)
                     && let Some(handle) = s.float_handles.get(panel.key())
                     && let Some(placement) = handle.placement()
                 {
@@ -715,6 +715,44 @@ mod tests {
     fn restore_poll(rt: &mut Runtime<Studio>) {
         rt.update(|s, tx| super::super::restore_floats_with(s, tx, || false));
         rt.frame(0.016);
+    }
+
+    #[test]
+    fn disconnected_display_keeps_last_frame_until_recenter_is_reported() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        let key = detach(&mut rt, Panel::Mixer);
+        rt.with_window(&key, |w| {
+            w.frame(0.);
+            let report = |w: &mut Runtime<Studio>, p| {
+                w.update(|s, tx| {
+                    crate::float::record_placement(s, p, tx);
+                });
+                w.state.layout.placement_mixer.unwrap().position
+            };
+            let mut p = rune::WindowPlacement {
+                position: (-1550, 40),
+                work_area: Some(((-1600, 0), (1600, 1000))),
+                content_size: (1200, 720),
+                scale: 1.5,
+                ..Default::default()
+            };
+            let original = p.position;
+            assert_eq!(report(w, p), original);
+            p.work_area = Some(((0, 0), (1920, 1080)));
+            p.scale = 1.25;
+            assert_eq!(report(w, p), original);
+            p.position = (200, -800);
+            assert_eq!(report(w, p), original);
+            assert_eq!(w.state.layout.placement_mixer.unwrap().scale, 1.5);
+            p.position = (360, 180);
+            assert_eq!(report(w, p), p.position);
+            assert_eq!(w.state.layout.placement_mixer.unwrap().scale, 1.25);
+            p.position = (-80, 32);
+            assert_eq!(report(w, p), p.position, "partially visible is legal");
+            assert!(w.state.layout.placement_main.is_none());
+        })
+        .unwrap();
+        Ok(())
     }
 
     #[test]
