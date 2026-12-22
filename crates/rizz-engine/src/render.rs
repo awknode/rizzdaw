@@ -607,12 +607,14 @@ fn device_rt(state: &mut RtState, loc: DevLoc) -> &mut DeviceRt {
 
 fn compatible_owner(from: &RenderPlan, to: &RenderPlan, loc: DevLoc) -> Option<DevLoc> {
     let target = to.device_info(loc);
-    if !target.has_instance || from.config.max_block != to.config.max_block {
+    if from.config.max_block != to.config.max_block {
         return None;
     }
     let old_loc = from.find_device(target.id)?;
     let source = from.device_info(old_loc);
-    (source.has_instance
+    // Two unavailable inserts can still own compatible compensation delays.
+    // Never let an unavailable predecessor supply a required processor.
+    (source.has_instance == target.has_instance
         && source.sig == target.sig
         && source.crush_owner == target.crush_owner
         && source.latency == target.latency
