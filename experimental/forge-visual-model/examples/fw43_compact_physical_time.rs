@@ -80,7 +80,8 @@ fn main() -> Result<(), String> {
         "runeCallSite":{
             "path":"experimental/rune/src/studio/forge/controls.rs",
             "function":"tile",
-            "line":line(RUNE_CONTROLS,"let label = readout(d, &value);"),
+            "lineAtLocalRuneSource":line(RUNE_CONTROLS,"let label = readout(d, &value);"),
+            "lineAtStudioPin875754":430,
             "readoutKeyPattern":"forge-readout-{key}",
             "integrationPoint":"replace/augment the label construction for descriptors whose unit is s, then put CompactPhysicalText.accessible_text in the lane accessibility value; no Rune edit made here"
         },

@@ -93,14 +93,16 @@ fn main() -> Result<(), String> {
             "frequency":{
                 "path":"experimental/rune/src/studio/forge/controls.rs",
                 "function":"tile",
-                "line":line(RUNE_CONTROLS,"let label = readout(d, &value);"),
+                "lineAtLocalRuneSource":line(RUNE_CONTROLS,"let label = readout(d, &value);"),
+                "lineAtStudioPin875754":430,
                 "readoutKeyPattern":"forge-readout-{key}",
                 "integrationPoint":"use compact_frequency_format for descriptors whose unit is Hz and publish accessible_text as the lane accessibility value; no Rune edit made here"
             },
             "bipolarRatio":{
                 "path":"experimental/rune/src/studio/forge/matrix.rs",
                 "function":"DepthLane::view",
-                "line":line(RUNE_MATRIX,"let readout = format!(\"{:+.1}%\", value * 100.);"),
+                "lineAtLocalRuneSource":line(RUNE_MATRIX,"let readout = format!(\"{:+.1}%\", value * 100.);"),
+                "lineAtStudioPin875754":242,
                 "readoutKeyPattern":"forge-matrix-{slot}-depth",
                 "integrationPoint":"replace the inline percent construction with bipolar_ratio_format and use accessible_text for a11y_value; no Rune edit made here"
             }

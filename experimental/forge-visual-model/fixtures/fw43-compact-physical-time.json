@@ -310,7 +310,8 @@
   "runeCallSite": {
     "function": "tile",
     "integrationPoint": "replace/augment the label construction for descriptors whose unit is s, then put CompactPhysicalText.accessible_text in the lane accessibility value; no Rune edit made here",
-    "line": 430,
+    "lineAtLocalRuneSource": 430,
+    "lineAtStudioPin875754": 430,
     "path": "experimental/rune/src/studio/forge/controls.rs",
     "readoutKeyPattern": "forge-readout-{key}"
   },

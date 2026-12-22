@@ -4731,7 +4731,12 @@ fn fw43_fixture_preserves_compact_time_helper_contract() {
         fixture["runeCallSite"]["path"],
         "experimental/rune/src/studio/forge/controls.rs"
     );
-    assert!(fixture["runeCallSite"]["line"].as_u64().unwrap() > 0);
+    assert!(
+        fixture["runeCallSite"]["lineAtLocalRuneSource"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
     let rows = fixture["descriptorRows"].as_array().unwrap();
     assert_eq!(rows.len(), 9);
     assert!(

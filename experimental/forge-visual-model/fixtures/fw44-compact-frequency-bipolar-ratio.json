@@ -348,14 +348,16 @@
     "bipolarRatio": {
       "function": "DepthLane::view",
       "integrationPoint": "replace the inline percent construction with bipolar_ratio_format and use accessible_text for a11y_value; no Rune edit made here",
-      "line": 148,
+      "lineAtLocalRuneSource": 148,
+      "lineAtStudioPin875754": 242,
       "path": "experimental/rune/src/studio/forge/matrix.rs",
       "readoutKeyPattern": "forge-matrix-{slot}-depth"
     },
     "frequency": {
       "function": "tile",
       "integrationPoint": "use compact_frequency_format for descriptors whose unit is Hz and publish accessible_text as the lane accessibility value; no Rune edit made here",
-      "line": 430,
+      "lineAtLocalRuneSource": 430,
+      "lineAtStudioPin875754": 430,
       "path": "experimental/rune/src/studio/forge/controls.rs",
       "readoutKeyPattern": "forge-readout-{key}"
     }
