@@ -3275,3 +3275,104 @@ fn uiw26_add_remove_revision_guarded_no_fakes() {
     });
     assert!(intents.is_empty(), "stale refused");
 }
+
+// ---------------------------------------------------------------------
+// UIW27: surface picker — honest status, typed open/focus, no duplicates.
+use crate::workspace_ui::surface_picker::{Destination, SurfacePickerAction, matches as sp_matches, reduce as sp_reduce};
+
+fn sp_rev(rt: &Runtime<Preview>) -> u64 {
+    rt.state.surface_pickers[0].revision
+}
+
+#[test]
+fn uiw27_search_exact_and_cursor_invalidation() {
+    let rt = tall_runtime(1.0);
+    let m = &rt.state.surface_pickers[0];
+    assert_eq!(sp_matches(m, "").len(), 4, "empty query shows all");
+    assert_eq!(sp_matches(m, "eq").len(), 1, "case-insensitive substring exact");
+    assert_eq!(sp_matches(m, "EQ").len(), 1);
+    assert_eq!(sp_matches(m, "zzz").len(), 0, "no match honest");
+    // Editing the query invalidates the cursor.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = sp_rev(&rt);
+    sp_reduce(&mut rt.state, SurfacePickerAction::CursorKey { picker: "sp".into(), dir: 1, revision: rev });
+    assert_eq!(rt.state.surface_picker_ui.cursor, Some(0));
+    sp_reduce(&mut rt.state, SurfacePickerAction::EditQuery { picker: "sp".into(), text: "eq".into() });
+    assert_eq!(rt.state.surface_picker_ui.cursor, None, "narrowing invalidates cursor");
+}
+
+#[test]
+fn uiw27_open_typed_with_destination_and_ids() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = sp_rev(&rt);
+    // Cursor to EQ Panel (index 1), confirm split right.
+    sp_reduce(&mut rt.state, SurfacePickerAction::CursorKey { picker: "sp".into(), dir: 1, revision: rev });
+    sp_reduce(&mut rt.state, SurfacePickerAction::CursorKey { picker: "sp".into(), dir: 1, revision: rev });
+    assert_eq!(rt.state.surface_picker_ui.cursor, Some(1));
+    let intents = sp_reduce(&mut rt.state, SurfacePickerAction::Confirm {
+        picker: "sp".into(), destination: Destination::SplitRight, revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    let dbg = format!("{:?}", intents[0]);
+    assert!(dbg.contains("OpenRequested") && dbg.contains("\"eq\"") && dbg.contains("SplitRight"), "typed id + destination: {dbg}");
+    // Unsupported destination refuses.
+    let intents = sp_reduce(&mut rt.state, SurfacePickerAction::Confirm {
+        picker: "sp".into(), destination: Destination::SplitTop, revision: rev,
+    });
+    assert!(intents.is_empty(), "unsupported destination refuses");
+}
+
+#[test]
+fn uiw27_open_unfocused_focuses_not_duplicates() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = sp_rev(&rt);
+    // Forge Editor is index 2, OpenUnfocused.
+    for _ in 0..3 {
+        sp_reduce(&mut rt.state, SurfacePickerAction::CursorKey { picker: "sp".into(), dir: 1, revision: rev });
+    }
+    assert_eq!(rt.state.surface_picker_ui.cursor, Some(2));
+    let intents = sp_reduce(&mut rt.state, SurfacePickerAction::Confirm {
+        picker: "sp".into(), destination: Destination::ExistingGroup, revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("FocusRequested"), "focus not duplicate open");
+}
+
+#[test]
+fn uiw27_disabled_and_focused_refuse() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Disabled surfaces cannot open through any path: tape is index 3.
+    let rev = sp_rev(&rt);
+    for _ in 0..4 {
+        sp_reduce(&mut rt.state, SurfacePickerAction::CursorKey { picker: "sp".into(), dir: 1, revision: rev });
+    }
+    assert_eq!(rt.state.surface_picker_ui.cursor, Some(3));
+    let intents = sp_reduce(&mut rt.state, SurfacePickerAction::Confirm {
+        picker: "sp".into(), destination: Destination::Float, revision: rev,
+    });
+    assert!(intents.is_empty(), "disabled refuses (also has no destinations)");
+    // Already-focused surface: nothing to do (mixer index 0).
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = sp_rev(&rt);
+    sp_reduce(&mut rt.state, SurfacePickerAction::CursorKey { picker: "sp".into(), dir: 1, revision: rev });
+    let intents = sp_reduce(&mut rt.state, SurfacePickerAction::Confirm {
+        picker: "sp".into(), destination: Destination::Float, revision: rev,
+    });
+    assert!(intents.is_empty(), "already focused emits nothing");
+}
+
+#[test]
+fn uiw27_statuses_render_exactly() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.starts_with("Mixer — focused")), "focused status exact");
+    assert!(labels.iter().any(|l| l.starts_with("Forge Editor — open")), "open status exact");
+    assert!(labels.iter().any(|l| l.contains("Tape Archive — unavailable") && l.contains("requires audio device")), "exact disabled reason");
+    assert!(labels.iter().any(|l| l.contains("existing group/split left/split right/float")), "destination choices exact");
+}
