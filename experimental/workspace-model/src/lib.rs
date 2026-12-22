@@ -2061,6 +2061,9 @@ pub enum TransactionError {
     InvalidGroupMove {
         reason: &'static str,
     },
+    InvalidGeometryPreview {
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for TransactionError {
@@ -2121,6 +2124,9 @@ impl fmt::Display for TransactionError {
                 write!(f, "invalid tab-group stack move: {reason}")
             }
             Self::InvalidGroupMove { reason } => write!(f, "invalid group move: {reason}"),
+            Self::InvalidGeometryPreview { reason } => {
+                write!(f, "invalid geometry preview: {reason}")
+            }
         }
     }
 }
@@ -2140,6 +2146,28 @@ pub struct TransactionPreview {
     pub base_revision: u64,
     pub metrics: WorkspaceMetrics,
     pub outcome: SolveOutcome,
+}
+
+/// Solver-staged geometry for one requested group after a command plan.
+/// `panel_rects` contains only visible solved panels owned by that group's
+/// subtree. A collapsed or otherwise hidden group therefore has an empty list
+/// and no bounding rectangle, while `topology_window` still identifies where
+/// the hidden topology resides when it exists.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupRectanglesPreview {
+    pub group: GroupId,
+    pub topology_window: Option<WindowId>,
+    pub bounding_rect: Option<Rect>,
+    pub panel_rects: Vec<PanelRect>,
+}
+
+/// Complete solver-staged plan preview plus extracted per-group rectangles.
+/// The outcome is retained so hosts can distinguish insufficient space from a
+/// hidden group instead of inferring it from empty rectangles.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MovedGroupPlanPreview {
+    pub outcome: SolveOutcome,
+    pub groups: Vec<GroupRectanglesPreview>,
 }
 
 /// Owned revision-checked workspace transaction.
@@ -5419,6 +5447,96 @@ pub fn preview_command_plan(
     let mut transaction = workspace.begin_transaction();
     plan.execute(&mut transaction, panels)?;
     transaction.preview(panels, main_rect)
+}
+
+/// Preview exact post-plan rectangles for existing group subtrees. This uses
+/// the same `WorkspaceCommandPlan::execute` transaction path as a commit and
+/// then solves the staged workspace once. It never derives edge previews by
+/// halving a target rectangle: minima, collapse, maximize projections and
+/// insufficient-space outcomes are exactly those of the staged commit plan.
+/// The base workspace is not mutated.
+pub fn preview_moved_group_rectangles(
+    workspace: &Workspace,
+    panels: &PanelCatalog,
+    main_rect: Rect,
+    plan: &WorkspaceCommandPlan,
+    groups: &[GroupId],
+) -> Result<MovedGroupPlanPreview, TransactionError> {
+    if groups.is_empty() {
+        return Err(TransactionError::InvalidGeometryPreview {
+            reason: "at least one group is required",
+        });
+    }
+    if groups.len() > MAX_PANELS {
+        return Err(TransactionError::InvalidGeometryPreview {
+            reason: "group preview count exceeds panel bound",
+        });
+    }
+    let mut unique = BTreeSet::new();
+    for group in groups {
+        if !unique.insert(*group) {
+            return Err(TransactionError::InvalidGeometryPreview {
+                reason: "duplicate group preview request",
+            });
+        }
+    }
+
+    let mut transaction = workspace.begin_transaction();
+    plan.execute(&mut transaction, panels)?;
+    let staged = transaction.staged_workspace().clone();
+    let preview = transaction.preview(panels, main_rect)?;
+    let solution = match &preview.outcome {
+        SolveOutcome::Solved(solution) => Some(solution),
+        SolveOutcome::InsufficientSpace(_) => None,
+    };
+
+    let mut previews = Vec::with_capacity(groups.len());
+    for group in groups {
+        let mut topology_window = None;
+        let mut subtree = None;
+        if let Some(node) = find_group_node(staged.main(), *group) {
+            topology_window = Some(WindowId::MAIN);
+            subtree = Some(node);
+        } else {
+            for floating in staged.floats() {
+                if let Some(node) = find_group_node(&floating.root, *group) {
+                    topology_window = Some(floating.window);
+                    subtree = Some(node);
+                    break;
+                }
+            }
+        }
+        let Some(subtree) = subtree else {
+            return Err(TransactionError::UnknownGroup { group: *group });
+        };
+        let mut owned = BTreeSet::new();
+        collect_panels_in_node(subtree, &mut owned);
+        let panel_rects = solution
+            .map(|solution| {
+                solution
+                    .panels
+                    .iter()
+                    .copied()
+                    .filter(|entry| owned.contains(&entry.panel))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let rects = panel_rects
+            .iter()
+            .map(|entry| entry.rect)
+            .collect::<Vec<_>>();
+        let bounding_rect = union_rectangles(&rects);
+        previews.push(GroupRectanglesPreview {
+            group: *group,
+            topology_window,
+            bounding_rect,
+            panel_rects,
+        });
+    }
+    Ok(MovedGroupPlanPreview {
+        outcome: preview.outcome,
+        groups: previews,
+    })
 }
 
 /// Command-plan construction failure.
