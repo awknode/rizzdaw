@@ -7,6 +7,9 @@ use rizz_engine::{
 };
 
 #[cfg(feature = "workspace-experimental")]
+#[path = "automation/curve.rs"]
+mod curve;
+#[cfg(feature = "workspace-experimental")]
 #[path = "automation/precision.rs"]
 mod precision;
 #[path = "automation/region.rs"]
@@ -25,7 +28,7 @@ pub(super) fn height(rows: usize) -> f32 {
         0.
     } else {
         let lines = if cfg!(feature = "workspace-experimental") {
-            3.
+            4.
         } else {
             2.
         };
@@ -36,6 +39,8 @@ pub(super) fn height(rows: usize) -> f32 {
 #[derive(Clone, Copy)]
 enum Change {
     Write(f64),
+    #[cfg(feature = "workspace-experimental")]
+    Segment([Point; 2], Shape),
     Delete,
     Clear,
 }
@@ -104,6 +109,8 @@ impl Address {
             ("down", Change::Write(v)) if v > -1. => "down",
             ("up", Change::Write(v)) if v < 1. => "up",
             ("exact", _) => "exact",
+            #[cfg(feature = "workspace-experimental")]
+            (_, Change::Segment(..)) => "segment",
             _ => "write",
         };
         let slot = self.row.slot;
@@ -123,6 +130,14 @@ impl Address {
                 .unwrap_or_default();
             let at = points.binary_search_by_key(&tick, |p| p.tick);
             match (change, at) {
+                #[cfg(feature = "workspace-experimental")]
+                (Change::Segment(expected, shape), _) => {
+                    let Some((index, pair)) = curve::segment(&points, tick) else {
+                        return Ok(());
+                    };
+                    anyhow::ensure!(pair == expected, "Depth segment changed · review the curve");
+                    points[index].shape = shape;
+                }
                 (Change::Write(value), Ok(i)) => points[i].value = value,
                 (Change::Write(value), Err(i)) => points.insert(
                     i,
@@ -327,6 +342,10 @@ pub(super) fn view(
         #[cfg(feature = "workspace-experimental")]
         {
             body = body.child(precision::strip(s, address, points, manual, reason, dock));
+            // Never present a saved lane as belonging to a different draft
+            // route. Playback can still inspect the applied curve read-only.
+            let applied = bank.is_some() && !draft.dirty() && address.row.writable(s);
+            body = body.child(curve::strip(address, points, applied, bar_reason, dock));
         }
         body = body.child(region::strip(address, points, bar_reason, dock));
     }
