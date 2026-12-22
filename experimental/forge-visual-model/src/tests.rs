@@ -5956,3 +5956,106 @@ fn changed_control_reveal_targets_authoritative_sound_and_matrix_controls() {
             .is_none()
     );
 }
+
+#[test]
+fn keyboard_ab_audition_is_reversible_and_cancels_deterministically() {
+    let mut audition = ForgeAbAudition::new();
+    assert_eq!(
+        audition.active_identity(),
+        ForgeAuditionSoundIdentity::CurrentDraft
+    );
+
+    let started = audition
+        .press(ForgeAuditionBaseline::AppliedReference, "KeyA")
+        .unwrap();
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].generation, 1);
+    assert_eq!(
+        started[0].active_identity,
+        ForgeAuditionSoundIdentity::AppliedReference
+    );
+    assert!(started[0].accessible_text.contains("applied reference"));
+    assert!(started[0].accessible_text.contains("current draft"));
+
+    let released = audition.release("KeyA").unwrap().unwrap();
+    assert_eq!(released.generation, 1);
+    assert_eq!(
+        released.active_identity,
+        ForgeAuditionSoundIdentity::CurrentDraft
+    );
+    assert_eq!(
+        released.cancel_reason,
+        Some(ForgeAuditionCancelReason::KeyRelease)
+    );
+    assert!(released.returned_to_current_draft);
+    assert!(audition.release("KeyA").unwrap().is_none());
+
+    let saved = audition
+        .press(ForgeAuditionBaseline::SavedPreset, "KeyB")
+        .unwrap();
+    assert_eq!(
+        saved[0].active_identity,
+        ForgeAuditionSoundIdentity::SavedPreset
+    );
+    let blurred = audition.blur().unwrap();
+    assert_eq!(blurred.cancel_reason, Some(ForgeAuditionCancelReason::Blur));
+    assert_eq!(
+        blurred.active_identity,
+        ForgeAuditionSoundIdentity::CurrentDraft
+    );
+    assert!(audition.blur().is_none());
+
+    let saved_again = audition
+        .press(ForgeAuditionBaseline::SavedPreset, "KeyB")
+        .unwrap();
+    assert_eq!(saved_again[0].generation, 3);
+    let replacement = audition
+        .press(ForgeAuditionBaseline::AppliedReference, "KeyA")
+        .unwrap();
+    assert_eq!(replacement.len(), 2);
+    assert_eq!(
+        replacement[0].cancel_reason,
+        Some(ForgeAuditionCancelReason::ReplacedByNewAudition)
+    );
+    assert_eq!(
+        replacement[0].canceled_baseline,
+        Some(ForgeAuditionBaseline::SavedPreset)
+    );
+    assert_eq!(
+        replacement[1].started_baseline,
+        Some(ForgeAuditionBaseline::AppliedReference)
+    );
+    assert_eq!(
+        audition.active_identity(),
+        ForgeAuditionSoundIdentity::AppliedReference
+    );
+
+    let draft_replaced = audition.draft_replaced().unwrap();
+    assert_eq!(
+        draft_replaced.cancel_reason,
+        Some(ForgeAuditionCancelReason::DraftReplaced)
+    );
+    assert_eq!(
+        audition.active_identity(),
+        ForgeAuditionSoundIdentity::CurrentDraft
+    );
+    assert!(audition.release("KeyA").unwrap().is_none());
+    assert!(
+        audition
+            .press(ForgeAuditionBaseline::SavedPreset, "")
+            .is_err()
+    );
+
+    let applied = audition
+        .press(ForgeAuditionBaseline::AppliedReference, "KeyA")
+        .unwrap();
+    assert_ne!(
+        applied[0].active_identity,
+        ForgeAuditionSoundIdentity::SavedPreset
+    );
+    let preset_replaced = audition.saved_preset_replaced().unwrap();
+    assert_eq!(
+        preset_replaced.cancel_reason,
+        Some(ForgeAuditionCancelReason::SavedPresetReplaced)
+    );
+}

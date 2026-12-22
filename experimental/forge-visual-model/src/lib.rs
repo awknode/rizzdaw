@@ -4936,3 +4936,234 @@ pub fn project_changed_control_reveal(
         accessible_text: accessible,
     }))
 }
+
+/// Sound identity participating in temporary A/B audition. These identities
+/// remain distinct even when two of them happen to share the same display name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForgeAuditionSoundIdentity {
+    AppliedReference,
+    CurrentDraft,
+    SavedPreset,
+}
+impl ForgeAuditionSoundIdentity {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AppliedReference => "applied reference",
+            Self::CurrentDraft => "current draft",
+            Self::SavedPreset => "saved preset",
+        }
+    }
+}
+
+/// Reference side that a held keyboard audition can temporarily inspect. The
+/// current draft is always the return side and is never consumed or mutated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForgeAuditionBaseline {
+    AppliedReference,
+    SavedPreset,
+}
+impl ForgeAuditionBaseline {
+    pub fn identity(self) -> ForgeAuditionSoundIdentity {
+        match self {
+            Self::AppliedReference => ForgeAuditionSoundIdentity::AppliedReference,
+            Self::SavedPreset => ForgeAuditionSoundIdentity::SavedPreset,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        self.identity().label()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AbPhase {
+    Idle,
+    Held(ForgeAuditionBaseline),
+}
+
+/// Deterministic reason a temporary audition ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForgeAuditionCancelReason {
+    KeyRelease,
+    Blur,
+    ReplacedByNewAudition,
+    DraftReplaced,
+    AppliedReferenceReplaced,
+    SavedPresetReplaced,
+}
+impl ForgeAuditionCancelReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::KeyRelease => "key release",
+            Self::Blur => "blur",
+            Self::ReplacedByNewAudition => "replaced by new audition",
+            Self::DraftReplaced => "draft replaced",
+            Self::AppliedReferenceReplaced => "applied reference replaced",
+            Self::SavedPresetReplaced => "saved preset replaced",
+        }
+    }
+}
+
+/// One deterministic state transition. Cancellation generations are monotone,
+/// so stale key release/blur events cannot cancel a newer audition.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForgeAbAuditionTransition {
+    pub generation: u64,
+    pub active_identity: ForgeAuditionSoundIdentity,
+    pub started_baseline: Option<ForgeAuditionBaseline>,
+    pub canceled_baseline: Option<ForgeAuditionBaseline>,
+    pub cancel_reason: Option<ForgeAuditionCancelReason>,
+    pub returned_to_current_draft: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+/// Keyboard reversible temporary A/B audition state. This is a control-state
+/// model only: it does not render audio, mutate the draft, apply patches or
+/// make an audition-quality claim. Studio owns key routing, blur detection,
+/// render lifecycle and output stream.
+#[derive(Clone, Debug, Default)]
+pub struct ForgeAbAudition {
+    phase: Option<AbPhase>,
+    next_generation: u64,
+    active_generation: u64,
+}
+impl ForgeAbAudition {
+    pub fn new() -> Self {
+        Self {
+            phase: Some(AbPhase::Idle),
+            next_generation: 1,
+            active_generation: 0,
+        }
+    }
+
+    pub fn active_identity(&self) -> ForgeAuditionSoundIdentity {
+        match self.phase {
+            Some(AbPhase::Held(baseline)) => baseline.identity(),
+            _ => ForgeAuditionSoundIdentity::CurrentDraft,
+        }
+    }
+
+    pub fn held_baseline(&self) -> Option<ForgeAuditionBaseline> {
+        match self.phase {
+            Some(AbPhase::Held(baseline)) => Some(baseline),
+            _ => None,
+        }
+    }
+
+    fn transition(
+        &self,
+        generation: u64,
+        started: Option<ForgeAuditionBaseline>,
+        canceled: Option<ForgeAuditionBaseline>,
+        reason: Option<ForgeAuditionCancelReason>,
+    ) -> ForgeAbAuditionTransition {
+        let active = self.active_identity();
+        let compact = if let Some(baseline) = started {
+            format!("audition {} · generation {generation}", baseline.label())
+        } else if canceled.is_some() {
+            format!(
+                "return to current draft · {} · generation {generation}",
+                reason.map_or("cancelled", ForgeAuditionCancelReason::label)
+            )
+        } else {
+            "current draft".to_owned()
+        };
+        let accessible = if let Some(baseline) = started {
+            let replaced = if canceled.is_some() {
+                format!(
+                    " The previous {} audition was cancelled first because it was replaced.",
+                    canceled.map_or("previous", ForgeAuditionBaseline::label)
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "Temporary keyboard audition is inspecting the {0}. The current draft remains the return state and is unchanged.{replaced}",
+                baseline.label()
+            )
+        } else if canceled.is_some() {
+            format!(
+                "Temporary keyboard audition cancelled by {}. Returned to the current draft; the draft, applied reference and saved preset remain distinct.",
+                reason.map_or("cancellation", ForgeAuditionCancelReason::label)
+            )
+        } else {
+            "No temporary audition is active; the current draft is the subject.".to_owned()
+        };
+        let _ = active;
+        ForgeAbAuditionTransition {
+            generation,
+            active_identity: active,
+            started_baseline: started,
+            canceled_baseline: canceled,
+            cancel_reason: reason,
+            returned_to_current_draft: canceled.is_some(),
+            compact_text: compact,
+            accessible_text: accessible,
+        }
+    }
+
+    /// Start a held temporary audition. If another audition is already held,
+    /// the old one is cancelled first in the same deterministic call and the
+    /// vector contains cancellation then replacement start.
+    pub fn press(
+        &mut self,
+        baseline: ForgeAuditionBaseline,
+        key_id: &str,
+    ) -> Result<Vec<ForgeAbAuditionTransition>, String> {
+        if key_id.trim().is_empty() {
+            return Err("A/B audition key identity must be nonempty".into());
+        }
+        let mut out = Vec::new();
+        if let Some(AbPhase::Held(old)) = self.phase {
+            let generation = self.active_generation;
+            self.phase = Some(AbPhase::Idle);
+            out.push(self.transition(
+                generation,
+                None,
+                Some(old),
+                Some(ForgeAuditionCancelReason::ReplacedByNewAudition),
+            ));
+        }
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.active_generation = generation;
+        self.phase = Some(AbPhase::Held(baseline));
+        out.push(self.transition(generation, Some(baseline), None, None));
+        Ok(out)
+    }
+
+    fn cancel(&mut self, reason: ForgeAuditionCancelReason) -> Option<ForgeAbAuditionTransition> {
+        let Some(AbPhase::Held(baseline)) = self.phase else {
+            return None;
+        };
+        let generation = self.active_generation;
+        self.phase = Some(AbPhase::Idle);
+        Some(self.transition(generation, None, Some(baseline), Some(reason)))
+    }
+
+    /// Release cancels only the active generation. `key_id` is part of host
+    /// key routing; the model requires it to be nonempty but does not compare
+    /// it to the original press because replacement/blur may occur first.
+    pub fn release(&mut self, key_id: &str) -> Result<Option<ForgeAbAuditionTransition>, String> {
+        if key_id.trim().is_empty() {
+            return Err("A/B audition key identity must be nonempty".into());
+        }
+        Ok(self.cancel(ForgeAuditionCancelReason::KeyRelease))
+    }
+
+    pub fn blur(&mut self) -> Option<ForgeAbAuditionTransition> {
+        self.cancel(ForgeAuditionCancelReason::Blur)
+    }
+
+    pub fn draft_replaced(&mut self) -> Option<ForgeAbAuditionTransition> {
+        self.cancel(ForgeAuditionCancelReason::DraftReplaced)
+    }
+
+    pub fn applied_reference_replaced(&mut self) -> Option<ForgeAbAuditionTransition> {
+        self.cancel(ForgeAuditionCancelReason::AppliedReferenceReplaced)
+    }
+
+    pub fn saved_preset_replaced(&mut self) -> Option<ForgeAbAuditionTransition> {
+        self.cancel(ForgeAuditionCancelReason::SavedPresetReplaced)
+    }
+}

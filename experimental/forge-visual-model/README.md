@@ -1474,3 +1474,22 @@ and reaches `matrix.1` deterministically. Studio `debfe99ba9591aed14dbd84bd218b8
 `compare_surface` line544, matrix row/depth/destination key patterns. Studio
 still owns focus, scrolling, input routing and mutation; no fixture bundle or
 Rune edit.
+
+## FW67–68 keyboard reversible A/B audition state
+
+`ForgeAbAudition` is a control-state-only model for held-key temporary A/B
+audition. `press(ForgeAuditionBaseline,key_id)` temporarily inspects either the
+`AppliedReference` or `SavedPreset`; `CurrentDraft` is always the default and
+return subject. It never renders audio, mutates the draft, applies a patch or
+claims output quality. Key release and blur cancel the held generation exactly
+once. Starting another held audition cancels the old generation first, while
+draft/reference/preset replacement expose distinct deterministic cancellation
+methods. Monotone generations make repeated release/blur calls no-ops.
+
+Stdout example `fw67_68_keyboard_ab_audition` uses a real Gold Finch Draft and
+shows edited current-draft bytes differing from the applied/preset reference
+while preserving the three identities even when applied and saved bytes are
+equal. Studio `debfe99ba9591aed14dbd84bd218b80e4f99baa6` read-only evidence:
+existing `forge-audition` control at editor line763 is the settled current-draft
+speculative loop. The helper only models keyboard state; Studio retains key
+routing, blur detection, render lifecycle, output stream and mutations.
