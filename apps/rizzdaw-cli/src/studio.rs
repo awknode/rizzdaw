@@ -14,6 +14,8 @@ use rizz_engine::inspire::Tone;
 
 const KEY: &str = "org.rizzdaw.pattern";
 
+mod phrase;
+
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +25,7 @@ pub(crate) fn catalog() -> Vec<Value> {
     let track = json!({"type":"string","description":"Track UUID or exact unique name"});
     let clip = json!({"type":"string","description":"Clip UUID or exact unique name; optional on a single-clip track"});
     vec![
+        phrase::catalog(&track, &clip),
         json!({
             "op":"compose",
             "description":"Replace a live synth clip's full pattern using the piano roll generator. Keeps timeline trims and backing WAV.",
@@ -176,8 +179,9 @@ pub(crate) fn edit(doc: &Document, action: &Value) -> Result<Document, String> {
     let payload = match action["op"].as_str() {
         Some("compose") => "spec",
         Some("notes") => "notes",
+        Some("note_edit") => "edit",
         Some("tone") => "tone",
-        _ => return Err("expected compose, tone or notes".into()),
+        _ => return Err("expected compose, tone, note_edit or notes".into()),
     };
     for key in fields.keys() {
         if !["op", "track", "clip", payload].contains(&key.as_str()) {
@@ -226,6 +230,8 @@ pub(crate) fn edit(doc: &Document, action: &Value) -> Result<Document, String> {
             return Err(format!("keep the current pattern length of {bars} bars"));
         }
         *midi = pattern;
+    } else if payload == "edit" {
+        phrase::apply(midi, &action["edit"])?;
     } else if payload == "tone" {
         midi["tone"] = json!(
             serde_json::from_value::<Tone>(action["tone"].clone()).map_err(|e| e.to_string())?
@@ -233,7 +239,7 @@ pub(crate) fn edit(doc: &Document, action: &Value) -> Result<Document, String> {
     } else {
         midi["notes"] = action["notes"].clone();
     }
-    if payload != "notes" && linked.is_some_and(|v| v["tone"] != midi["tone"]) {
+    if matches!(payload, "spec" | "tone") && linked.is_some_and(|v| v["tone"] != midi["tone"]) {
         return Err("Unlink the shared track voice before changing clip tone".into());
     }
     validate_notes(&midi["notes"], bars, rate)?;

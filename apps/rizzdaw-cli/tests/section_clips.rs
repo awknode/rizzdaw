@@ -44,6 +44,56 @@ fn blank() -> Staging {
 }
 
 #[test]
+fn editable_hook_variation_is_reversible_and_never_changes_the_intro() {
+    let folder = blank();
+    let dir = folder.path();
+    let notes = json!([{"start":0,"duration":480,"key":52,"velocity":95},{"start":960,"duration":240,"key":55,"velocity":85}]);
+    let recipe = json!({"version":1,"actions":[
+        {"op":"live_forge","name":"Lead","bars":1,"preset":"Gold Finch"},
+        {"op":"notes","track":"Lead","notes":notes},
+        {"op":"midi_clip","track":"Lead","name":"Hook","at_bar":2,"bars":1},
+        {"op":"notes","track":"Lead","clip":"Hook","notes":notes}
+    ]});
+    run(
+        dir,
+        &["apply", "Blank.rizz", "-", "Base.rizz"],
+        &recipe.to_string(),
+        0,
+    );
+    let base = run(dir, &["inspect", "Base.rizz"], "", 0);
+    let hook = &base["tracks"][0]["clips"][1];
+    let change = |delta: i32| {
+        json!({"version":1,"actions":[{"op":"note_edit","track":"Lead","clip":hook["id"],"edit":{"from_tick":960,"to_tick":1920,"transpose":delta,"velocity_delta":delta}}]}).to_string()
+    };
+    let edited = run(dir, &["apply", "Base.rizz", "-", "Var.rizz"], &change(7), 0);
+    let clips = &edited["state"]["tracks"][0]["clips"];
+    assert_eq!(clips[0], base["tracks"][0]["clips"][0]);
+    assert_eq!(clips[1]["midi"]["notes"][0], notes[0]);
+    assert_eq!(
+        clips[1]["midi"]["notes"][1],
+        json!({"start":960,"duration":240,"key":62,"velocity":92})
+    );
+    run(
+        dir,
+        &["apply", "Var.rizz", "-", "Restore.rizz"],
+        &change(-7),
+        0,
+    );
+    assert_eq!(
+        fs::read(dir.join("Base.rizz")).unwrap(),
+        fs::read(dir.join("Restore.rizz")).unwrap()
+    );
+    let failed = run(
+        dir,
+        &["apply", "Var.rizz", "-", "Bad.rizz"],
+        &change(80),
+        64,
+    );
+    assert_eq!(failed["error"]["index"], 0);
+    assert!(!dir.join("Bad.rizz").exists());
+}
+
+#[test]
 fn plan_apply_render_then_insert_between_saved_clips_and_edit_by_id() {
     let folder = blank();
     let dir = folder.path();

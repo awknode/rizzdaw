@@ -9,6 +9,55 @@ fn pattern() -> Value {
     }}, "future":{"marker": [9007199254740993_u64, 0.12345678901234568]}})
 }
 
+#[test]
+fn phrase_selection_respects_original_attacks_and_preserves_geometry_and_metadata() {
+    let mut source = pattern();
+    source[KEY]["midi"]["notes"] = json!([
+        {"start":960,"duration":300,"key":60,"velocity":70},
+        {"start":470,"duration":120,"key":62,"velocity":70},
+        {"start":110,"duration":160,"key":60,"velocity":70},
+        {"start":110,"duration":80,"key":40,"velocity":85},
+        {"start":830,"duration":120,"key":65,"velocity":80}]);
+    let doc = project(&source);
+    let action = json!({"op":"note_edit","track":"Lead","clip":"Verse","edit":{
+        "low_key":60,"from_tick":110,"to_tick":960,"velocity_ramp":[100,60],"quantize":true,
+        "shift_ticks":960,"transpose":7,"duration_ticks":180,"copy":true}});
+    let next = edit(&doc, &action).unwrap();
+    let mut expected = source.clone();
+    expected[KEY]["midi"]["notes"]
+        .as_array_mut()
+        .unwrap()
+        .extend([
+            json!({"start":1440,"duration":180,"key":69,"velocity":80}),
+            json!({"start":1080,"duration":180,"key":67,"velocity":100}),
+            json!({"start":1800,"duration":180,"key":72,"velocity":60}),
+        ]);
+    assert_eq!(extra(&doc), source);
+    assert_eq!(extra(&next), expected);
+    assert_eq!(doc.media(), next.media());
+    assert_eq!(
+        doc.tracks()[0].clips()[0].id(),
+        next.tracks()[0].clips()[0].id()
+    );
+    assert!(edit(&next, &action).unwrap_err().contains("collision"));
+    let mut bad = action;
+    for (key, value) in [
+        ("velocity_delta", json!(1)),
+        ("duration_ticks", json!(4000)),
+        ("shift_ticks", json!(-481)),
+        ("transpose", json!(63)),
+        ("low_key", json!(99)),
+        ("copy", Value::Null),
+        ("extra", json!(1)),
+    ] {
+        let old = bad["edit"].clone();
+        bad["edit"][key] = value;
+        assert!(edit(&doc, &bad).is_err(), "{bad}");
+        bad["edit"] = old;
+    }
+    assert_eq!(extra(&doc), source);
+}
+
 fn project(extra: &Value) -> Document {
     let media = MediaId::new();
     let backing = MediaRef::new(
