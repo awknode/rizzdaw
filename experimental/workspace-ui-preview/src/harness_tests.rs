@@ -7828,3 +7828,62 @@ fn fb_escape_restore_send_edit_inactive_monitoring() {
     // Model truth unchanged — byte-exact pre-edit value.
     assert_eq!(rt.state.send_strips[0].sends[0].gain_db, -12.0, "pre-edit truth intact");
 }
+
+#[test]
+fn uiw105_held_pointer_across_rerender_replaced_same_id() {
+    // Pointer down on row p0 at revision 1, then the host replaces the
+    // same-ID device (revision bump) mid-hold; release must NOT activate.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let (x, y) = rt.find("wui-pl-pl-row-p0").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    assert!(rt.state.param_list_ui.held.is_some(), "hold bound at down");
+    // Replacement mid-hold — same param IDs, new generation.
+    rt.update(|s, _tx| { s.param_lists[0].revision = 2; });
+    rt.frame(0.016);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    let adjusts: Vec<&String> = rt.state.log.iter().filter(|l| l.contains("Adjust")).collect();
+    assert!(adjusts.is_empty(), "stale release never activates replaced same-id device: {:?}", adjusts);
+    assert!(rt.state.param_list_ui.held.is_none(), "hold retired");
+}
+
+#[test]
+fn uiw106_keyboard_focus_on_external_replacement() {
+    // Focused keyboard path: cursor identity follows replacement honestly —
+    // same ids survive, removed ids retire.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-pl-pl-row-p0", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert_eq!(rt.state.param_list_ui.focus.row_id.as_deref(), Some("p1"));
+    // External replacement retaining ids — cursor survives on same identity.
+    rt.update(|s, _tx| { s.param_lists[0].revision = 2; });
+    rt.frame(0.016);
+    assert_eq!(rt.state.param_list_ui.focus.row_id.as_deref(), Some("p1"), "identity retained across replacement");
+    // Replacement removing the focused row — focus retires honestly.
+    rt.update(|s, _tx| {
+        s.param_lists[0].rows.retain(|r| r.param_id != "p1");
+        s.param_lists[0].revision = 3;
+    });
+    rt.frame(0.016);
+    // cursor row p1 no longer exists — activation must not fire for it.
+    use crate::workspace_ui::param_list::{reduce as plr, ParamListAction};
+    let r = {
+        let s = &mut rt.state;
+        plr(s, ParamListAction::Choose { list: "pl".into(), param: "p1".into(), revision: 3 })
+    };
+    assert!(r.is_empty(), "removed identity never activates");
+    // Clean-hold activation path still works for unreplaced generation.
+    rt.update(|s, _tx| { s.param_lists[0].revision = 4; });
+    rt.frame(0.016);
+    let (x2, y2) = rt.find("wui-pl-pl-row-p0").unwrap();
+    rt.pointer_move(x2, y2); rt.pointer_down(x2, y2); rt.frame(0.016); rt.pointer_up(x2, y2);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("Adjust") && l.contains("p0")), "clean hold activates");
+}
