@@ -6202,3 +6202,51 @@ fn uiw56_preview_carries_rendered_generation() {
     let intent2 = rt.state.log[before2..].iter().find(|l| l.contains("PreviewPattern")).cloned().expect("second preview emitted");
     assert!(intent2.contains(&format!("revision: {rev1}")), "post-mutation preview carries the new generation — stale preview invalidated: {intent2}");
 }
+
+// ---------------------------------------------------------------------
+// UIW57: text-entry keyboard focus survives a model refresh while the
+// commit control is disabled.
+
+#[test]
+fn uiw57_entry_focus_survives_disabled_commit_refresh() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "my preset");
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_edit.text, "my preset");
+    // Host refresh while the user is mid-entry: revision bumps, everything
+    // re-renders. Focus must stay in the entry; typed content intact.
+    rt.update(|s, _tx| { s.preset_switchers[0].revision += 1; });
+    rt.frame(0.016);
+    rt.settle_all();
+    type_text(&mut rt, " v2");
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_edit.text, "my preset v2", "typing continues into the same entry after refresh — focus never evicted");
+}
+
+#[test]
+fn uiw57_validation_state_entry_focus_survives_refresh() {
+    // Same guarantee while the validation error is displayed — the commit
+    // path is effectively disabled and the user is fixing the name.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    // Empty submit triggers validation.
+    rt.click("wui-ps-ps-saveas-btn");
+    rt.frame(0.016);
+    assert!(rt.state.preset_switcher_ui.save_validation.is_some(), "validation raised");
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "fixing");
+    rt.frame(0.016);
+    // Refresh mid-fix.
+    rt.update(|s, _tx| { s.preset_switchers[0].revision += 1; });
+    rt.frame(0.016);
+    rt.settle_all();
+    type_text(&mut rt, " name");
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.save_edit.text, "fixing name", "entry keeps focus through refresh with validation visible");
+}
