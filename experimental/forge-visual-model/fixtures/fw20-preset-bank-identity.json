@@ -1,0 +1,262 @@
+{
+  "boundaries": [
+    "preset identity is exact preset name plus exact expanded patch bytes and mappings; match or library indices are presentation positions, not durable identity",
+    "partial imports are host-supplied library snapshots: rows can appear, disappear or reorder as banks complete, so row activation must validate both match index and expected name",
+    "failed draft validation rejects the imported preset before mutation and preserves browser query/cursor for correction or cancellation",
+    "a factory bank/name metadata match does not validate patch contents; validation occurs when selecting the expanded preset",
+    "successful explicit selection clears query and cursor; keyboard preview semantics are separate",
+    "this fixture does not implement filesystem import, persistence, overwrite, undo or asynchronous bank loading"
+  ],
+  "browserAfterValidSelection": {
+    "clearEnabled": false,
+    "clearRestoreMatchIndex": 0,
+    "firstRows": [
+      {
+        "cursor": false,
+        "factory": true,
+        "focusOrder": 2,
+        "hierarchy": "Lead / Copper Kite",
+        "libraryIndex": 0,
+        "matchIndex": 0,
+        "metadataSummary": "Lead · pop · brass",
+        "name": "Copper Kite",
+        "selected": true
+      },
+      {
+        "cursor": false,
+        "factory": true,
+        "focusOrder": 3,
+        "hierarchy": "Lead / Thin Line",
+        "libraryIndex": 1,
+        "matchIndex": 1,
+        "metadataSummary": "Lead · electro · wire",
+        "name": "Thin Line",
+        "selected": false
+      },
+      {
+        "cursor": false,
+        "factory": true,
+        "focusOrder": 4,
+        "hierarchy": "Lead / Porch Light",
+        "libraryIndex": 2,
+        "matchIndex": 2,
+        "metadataSummary": "Lead · soul · reed",
+        "name": "Porch Light",
+        "selected": false
+      },
+      {
+        "cursor": false,
+        "factory": true,
+        "focusOrder": 5,
+        "hierarchy": "Lead / Paper Halo",
+        "libraryIndex": 3,
+        "matchIndex": 3,
+        "metadataSummary": "Lead · pop · choral",
+        "name": "Paper Halo",
+        "selected": false
+      }
+    ],
+    "groupRowCounts": [
+      16
+    ],
+    "groupTitles": [
+      "Lead"
+    ],
+    "query": "",
+    "rowCount": 16,
+    "selectedRowNames": [
+      "Copper Kite"
+    ],
+    "statusAccessibility": "16 matching presets, 16 presets total",
+    "statusText": "16 / 16"
+  },
+  "clearRestore": {
+    "absentSelectionRestoreMatchIndex": null,
+    "presentRestoredRowName": "Copper Kite",
+    "presentSelectionRestoreMatchIndex": 48,
+    "queriesCleared": [
+      true,
+      true
+    ]
+  },
+  "failedImportValidation": {
+    "cursorBefore": 0,
+    "cursorPreserved": 0,
+    "draftNameUnchanged": true,
+    "draftPatchUnchanged": true,
+    "error": "Unsupported Forge value: osc1.pos",
+    "invalidEntryPatch": {
+      "preset": "Copper Kite",
+      "set": {
+        "osc1.pos": 2.0
+      },
+      "version": 1
+    },
+    "queryPreserved": "copper",
+    "selectionDidNotClearQuery": true,
+    "validReferencePatch": {
+      "preset": "Copper Kite",
+      "route": [
+        {
+          "depth": 0.05,
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "lfo1"
+        }
+      ],
+      "set": {
+        "filter1.cutoff": 0.81,
+        "filter1.drive": 0.06,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.22,
+        "lfo1.bipolar": true,
+        "lfo1.global": true,
+        "lfo1.origin": "transport",
+        "lfo1.shape": "sine",
+        "lfo1.sync": "1/4",
+        "osc1.blend": 0.72,
+        "osc1.detune": 0.06,
+        "osc1.level": 0.45,
+        "osc1.pos": 0.51,
+        "osc1.random": 0.42,
+        "osc1.spread": 0.88,
+        "osc1.table": "Side Lit",
+        "osc1.unison": 3
+      },
+      "version": 1
+    }
+  },
+  "fixture": "fw20-preset-bank-identity",
+  "identity": {
+    "copperKiteFullLibraryIndex": 48,
+    "copperKiteLeadPartialLibraryIndex": 0,
+    "copperKiteProgressiveLibraryIndex": 48,
+    "fullMappingsEqualLeadPartialMappings": true,
+    "fullPatchEqualsLeadPartialPatch": true,
+    "wobbleFirstFullLibraryIndex": 0,
+    "wobbleFullMappingsEqualWobblePartialMappings": true,
+    "wobbleFullPatchEqualsWobblePartialPatch": true,
+    "wobblePartialMappingCount": 4
+  },
+  "libraryCounts": {
+    "fullFactory": 128,
+    "leadPartial": 16,
+    "progressiveWobbleBassLead": 64,
+    "wobbleBassPartial": 48,
+    "wobblePartial": 24
+  },
+  "partialImportProgression": {
+    "afterLeadImportCount": 1,
+    "afterLeadImportNames": [
+      "Copper Kite"
+    ],
+    "beforeLeadImportCount": 0,
+    "beforeLeadImportNames": [],
+    "matchIndexAfterImport": 0,
+    "query": "copper"
+  },
+  "queryMeasurements": [
+    {
+      "count": 128,
+      "firstNames": [
+        "Wobble 1/8T",
+        "Flood Lock",
+        "Kiln Vent",
+        "Pocket Drill",
+        "Crosswalk",
+        "Deep Diction"
+      ],
+      "query": ""
+    },
+    {
+      "count": 1,
+      "firstNames": [
+        "Copper Kite"
+      ],
+      "query": "copper"
+    },
+    {
+      "count": 24,
+      "firstNames": [
+        "Wobble 1/8T",
+        "Flood Lock",
+        "Kiln Vent",
+        "Pocket Drill",
+        "Crosswalk",
+        "Deep Diction"
+      ],
+      "query": "bank:\"Wobble\""
+    },
+    {
+      "count": 24,
+      "firstNames": [
+        "Wobble 1/8T",
+        "Flood Lock",
+        "Kiln Vent",
+        "Pocket Drill",
+        "Crosswalk",
+        "Deep Diction"
+      ],
+      "query": "bank:wobble"
+    },
+    {
+      "count": 8,
+      "firstNames": [
+        "Wobble 1/8T",
+        "Kiln Vent",
+        "Crosswalk",
+        "Deep Diction",
+        "Reply All",
+        "Backhoe"
+      ],
+      "query": "genre:dubstep"
+    },
+    {
+      "count": 1,
+      "firstNames": [
+        "Wobble 1/8T"
+      ],
+      "query": "character:\"wide sweep\""
+    },
+    {
+      "count": 1,
+      "firstNames": [
+        "Wobble 1/8T"
+      ],
+      "query": "dubstep wide sweep"
+    }
+  ],
+  "schema": 1,
+  "source": "canonical rizz-vm PresetBrowser/Draft/factory metadata oracle; partial import is modeled by host-supplied library snapshots, no persistence/import implementation added",
+  "staleRowAfterLibraryReorder": {
+    "cursorPreserved": null,
+    "draftPatchUnchanged": true,
+    "error": "Stale Forge preset browser row",
+    "firstReorderedMatches": [
+      "Night Crane",
+      "Short Circuit",
+      "Rubber Boot",
+      "Flash Card"
+    ],
+    "queryPreserved": "bank:\"Wobble\""
+  },
+  "staleRowAfterPartialRemoval": {
+    "cursorBefore": 0,
+    "cursorPreserved": 0,
+    "draftNameUnchanged": true,
+    "draftPatchUnchanged": true,
+    "error": "Stale Forge preset browser row",
+    "openingLibrary": "progressive/full conceptually had Copper Kite at match0",
+    "queryPreserved": "copper"
+  },
+  "validSelection": {
+    "cursorAfterSuccess": null,
+    "draftMappingsEqualLibraryEntry": true,
+    "draftName": "Copper Kite",
+    "draftPatchEqualsLibraryEntry": true,
+    "queryAfterSuccess": "",
+    "selectedName": "Copper Kite",
+    "selectionLibraryIndexUsed": 0,
+    "selectionMatchIndexUsed": 0
+  }
+}

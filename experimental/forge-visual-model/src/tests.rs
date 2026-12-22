@@ -2892,3 +2892,110 @@ fn fw19_fixture_preserves_macro_assignment_range_intersection_reversal() {
     assert_eq!(measured["editedMacro2Reversed"], false);
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 6);
 }
+
+#[test]
+fn fw20_fixture_preserves_preset_bank_search_selection_identity() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw20-preset-bank-identity.json"))
+            .expect("valid FW20 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["libraryCounts"]["fullFactory"], 128);
+    assert_eq!(fixture["libraryCounts"]["wobblePartial"], 24);
+    assert_eq!(fixture["libraryCounts"]["wobbleBassPartial"], 48);
+    assert_eq!(fixture["libraryCounts"]["leadPartial"], 16);
+    assert_eq!(fixture["libraryCounts"]["progressiveWobbleBassLead"], 64);
+
+    let identity = &fixture["identity"];
+    assert_eq!(identity["copperKiteFullLibraryIndex"], 48);
+    assert_eq!(identity["copperKiteLeadPartialLibraryIndex"], 0);
+    assert_eq!(identity["copperKiteProgressiveLibraryIndex"], 48);
+    assert_eq!(identity["wobbleFirstFullLibraryIndex"], 0);
+    assert_eq!(identity["fullPatchEqualsLeadPartialPatch"], true);
+    assert_eq!(identity["fullMappingsEqualLeadPartialMappings"], true);
+    assert_eq!(identity["wobbleFullPatchEqualsWobblePartialPatch"], true);
+    assert_eq!(
+        identity["wobbleFullMappingsEqualWobblePartialMappings"],
+        true
+    );
+    assert_eq!(identity["wobblePartialMappingCount"], 4);
+
+    let queries = fixture["queryMeasurements"].as_array().unwrap();
+    let query = |text: &str| queries.iter().find(|row| row["query"] == text).unwrap();
+    assert_eq!(query("")["count"], 128);
+    assert_eq!(query("copper")["count"], 1);
+    assert_eq!(query("copper")["firstNames"][0], "Copper Kite");
+    assert_eq!(query("bank:\"Wobble\"")["count"], 24);
+    assert_eq!(query("bank:wobble")["count"], 24);
+    assert_eq!(query("genre:dubstep")["count"], 8);
+    assert_eq!(query("character:\"wide sweep\"")["count"], 1);
+    assert_eq!(query("dubstep wide sweep")["count"], 1);
+
+    let progression = &fixture["partialImportProgression"];
+    assert_eq!(progression["beforeLeadImportCount"], 0);
+    assert_eq!(progression["afterLeadImportCount"], 1);
+    assert_eq!(progression["afterLeadImportNames"][0], "Copper Kite");
+    assert_eq!(progression["matchIndexAfterImport"], 0);
+
+    let stale = &fixture["staleRowAfterPartialRemoval"];
+    assert_eq!(stale["error"], "Stale Forge preset browser row");
+    assert_eq!(stale["cursorBefore"], 0);
+    assert_eq!(stale["cursorPreserved"], 0);
+    assert_eq!(stale["queryPreserved"], "copper");
+    assert_eq!(stale["draftPatchUnchanged"], true);
+    assert_eq!(stale["draftNameUnchanged"], true);
+
+    let reorder = &fixture["staleRowAfterLibraryReorder"];
+    assert_eq!(reorder["error"], "Stale Forge preset browser row");
+    assert_eq!(reorder["firstReorderedMatches"][0], "Night Crane");
+    assert_eq!(reorder["draftPatchUnchanged"], true);
+    assert_eq!(reorder["queryPreserved"], "bank:\"Wobble\"");
+    assert!(reorder["cursorPreserved"].is_null());
+
+    let valid = &fixture["validSelection"];
+    assert_eq!(valid["selectedName"], "Copper Kite");
+    assert_eq!(valid["draftName"], "Copper Kite");
+    assert_eq!(valid["draftPatchEqualsLibraryEntry"], true);
+    assert_eq!(valid["draftMappingsEqualLibraryEntry"], true);
+    assert_eq!(valid["queryAfterSuccess"], "");
+    assert!(valid["cursorAfterSuccess"].is_null());
+    assert_eq!(valid["selectionLibraryIndexUsed"], 0);
+    assert_eq!(valid["selectionMatchIndexUsed"], 0);
+
+    let invalid = &fixture["failedImportValidation"];
+    assert_eq!(invalid["error"], "Unsupported Forge value: osc1.pos");
+    assert_eq!(invalid["invalidEntryPatch"]["set"]["osc1.pos"], 2.0);
+    assert_eq!(invalid["validReferencePatch"]["set"]["osc1.pos"], 0.51);
+    assert_eq!(
+        invalid["validReferencePatch"]["set"]["osc1.table"],
+        "Side Lit"
+    );
+    assert_eq!(invalid["draftPatchUnchanged"], true);
+    assert_eq!(invalid["draftNameUnchanged"], true);
+    assert_eq!(invalid["queryPreserved"], "copper");
+    assert_eq!(invalid["cursorPreserved"], 0);
+    assert_eq!(invalid["selectionDidNotClearQuery"], true);
+
+    let clear = &fixture["clearRestore"];
+    assert_eq!(clear["presentSelectionRestoreMatchIndex"], 48);
+    assert_eq!(clear["presentRestoredRowName"], "Copper Kite");
+    assert!(clear["absentSelectionRestoreMatchIndex"].is_null());
+    assert_eq!(clear["queriesCleared"], serde_json::json!([true, true]));
+
+    let browser = &fixture["browserAfterValidSelection"];
+    assert_eq!(browser["rowCount"], 16);
+    assert_eq!(browser["groupTitles"], serde_json::json!(["Lead"]));
+    assert_eq!(browser["groupRowCounts"], serde_json::json!([16]));
+    assert_eq!(browser["firstRows"][0]["name"], "Copper Kite");
+    assert_eq!(browser["firstRows"][0]["libraryIndex"], 0);
+    assert_eq!(browser["firstRows"][0]["selected"], true);
+    assert_eq!(
+        browser["firstRows"][0]["metadataSummary"],
+        "Lead · pop · brass"
+    );
+    assert_eq!(
+        browser["selectedRowNames"],
+        serde_json::json!(["Copper Kite"])
+    );
+    assert_eq!(browser["statusText"], "16 / 16");
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 6);
+}
