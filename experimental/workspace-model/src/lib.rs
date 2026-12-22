@@ -7330,6 +7330,127 @@ pub fn plan_directional_focus(
     }))
 }
 
+/// Deterministic bulk retirement plan for panels whose optional providers were
+/// removed. `plan` is `None` only when every requested panel was already
+/// closed; when present it is one atomic command plan of `ClosePanel` commands
+/// in ascending panel order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderRetirementPlan {
+    pub original_diagnostics: Vec<PanelDecodeFact>,
+    pub retired_panels: Vec<PanelId>,
+    pub already_retired_panels: Vec<PanelId>,
+    pub plan: Option<WorkspaceCommandPlan>,
+}
+
+/// Bulk provider-retirement planning failure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProviderRetirementPlanError {
+    EmptyDiagnostics,
+    TooManyDiagnostics { count: usize },
+    DuplicateDiagnostic { panel: PanelId },
+    AvailablePanel { panel: PanelId },
+    UnknownPanel { panel: PanelId },
+    CommandPlan(CommandPlanError),
+}
+
+impl fmt::Display for ProviderRetirementPlanError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyDiagnostics => f.write_str("provider retirement diagnostics are empty"),
+            Self::TooManyDiagnostics { count } => write!(
+                f,
+                "provider retirement received {count} diagnostics, above {MAX_PANELS}"
+            ),
+            Self::DuplicateDiagnostic { panel } => {
+                write!(
+                    f,
+                    "duplicate provider retirement diagnostic for panel {}",
+                    panel.0
+                )
+            }
+            Self::AvailablePanel { panel } => {
+                write!(
+                    f,
+                    "panel {} is still available and cannot be retired",
+                    panel.0
+                )
+            }
+            Self::UnknownPanel { panel } => {
+                write!(f, "panel {} is not owned by the workspace", panel.0)
+            }
+            Self::CommandPlan(error) => write!(f, "provider retirement plan invalid: {error}"),
+        }
+    }
+}
+
+impl Error for ProviderRetirementPlanError {}
+
+impl From<CommandPlanError> for ProviderRetirementPlanError {
+    fn from(error: CommandPlanError) -> Self {
+        Self::CommandPlan(error)
+    }
+}
+
+/// Plan atomic retirement of visible panels whose optional providers are
+/// unavailable or kind-mismatched. Diagnostics are sorted by panel ID for the
+/// command plan, while the original input sequence is retained verbatim in the
+/// report. Already closed panels are idempotently reported rather than
+/// duplicated. Available, duplicate, unknown or unbounded inputs are rejected
+/// before any command is created. Re-adding the closed panels uses the WS22
+/// provider restoration transaction with host-supplied destinations.
+pub fn plan_bulk_provider_retirement(
+    workspace: &Workspace,
+    diagnostics: &[PanelDecodeFact],
+) -> Result<ProviderRetirementPlan, ProviderRetirementPlanError> {
+    if diagnostics.is_empty() {
+        return Err(ProviderRetirementPlanError::EmptyDiagnostics);
+    }
+    if diagnostics.len() > MAX_PANELS {
+        return Err(ProviderRetirementPlanError::TooManyDiagnostics {
+            count: diagnostics.len(),
+        });
+    }
+    let mut sorted = diagnostics.to_vec();
+    sorted.sort_by_key(|fact| fact.panel);
+    for pair in sorted.windows(2) {
+        if pair[0].panel == pair[1].panel {
+            return Err(ProviderRetirementPlanError::DuplicateDiagnostic {
+                panel: pair[0].panel,
+            });
+        }
+    }
+
+    let mut commands = Vec::new();
+    let mut retired_panels = Vec::new();
+    let mut already_retired_panels = Vec::new();
+    for fact in &sorted {
+        let panel = fact.panel;
+        if fact.availability == PanelAvailability::Available {
+            return Err(ProviderRetirementPlanError::AvailablePanel { panel });
+        }
+        if closed_contains_panel(workspace.closed_items(), panel) {
+            already_retired_panels.push(panel);
+        } else if group_containing_panel_in_workspace(workspace, panel).is_some() {
+            retired_panels.push(panel);
+            commands.push(WorkspaceCommand::ClosePanel { panel });
+        } else {
+            return Err(ProviderRetirementPlanError::UnknownPanel { panel });
+        }
+    }
+
+    let plan = if commands.is_empty() {
+        None
+    } else {
+        Some(WorkspaceCommandPlan::new(commands)?)
+    };
+    Ok(ProviderRetirementPlan {
+        original_diagnostics: diagnostics.to_vec(),
+        retired_panels,
+        already_retired_panels,
+        plan,
+    })
+}
+
 /// Solve-aware focus reconciliation result after a topology/projection change.
 /// `Preserved` means the prior focused panel is still the active solved tab and
 /// no command should be emitted. `Restored` carries the exact activation plan
