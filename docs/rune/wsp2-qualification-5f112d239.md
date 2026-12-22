@@ -1,4 +1,50 @@
-# WSP2 · corrective candidate 5f112d239 · HOLD
+# WSP2 · 5f112d239 · HISTORICAL EVIDENCE ONLY
+
+**FAIL — Forge integrity.** See [current acceptance](wsp2-qualification-d39538b44.md). Stretch changed retained backing and made Save fail even with Forge disabled. Audio paste into disabled direct MIDI also blocked Save. Muted MIDI conversion produced signal with −∞ still displayed. The initial dispatch table below describes entry conditions; the following closeout supersedes its pending statuses.
+
+### RE1 independent closeout
+
+[Build](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7965576606) · [engine](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7965579570) · [Rune](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7965582523) · [corrected T0](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7965633467). Clean exact parent/tree pre/post. Rust 1.100.1 locked. SHA-256 and bytes:
+
+| Program | SHA-256 | Bytes |
+|---|---|---:|
+| Studio | `1bfeee207700740ac5d09abcbdc3347dc7d095487374d6b818560570dadf9e24` | 97966592 |
+| rune_delivery | `d570bdd5f5e4e9213df887af7ec5c9123a72efe3ee4b33c64596936b93d3284e` | 14926704 |
+| CLI | `561a5f8524a78eb6603596d13ff4b66fc3aaed61e6a569cf81fd67486e9578ab` | 74623776 |
+| Rune lib test | `c2e17aeab051de47193bcb501add7e5e46ad4cdab07c7334437cc9538f88b68e` | 27352264 |
+| Studio test | `cb8dd570d9023c0334dbc193b5076aa023e218b8181056047d073c0a9b4480df` | unreported |
+
+PASS: routing 11, RT 19, meter 1, exact Forge pair 2. S3 zero parity tests void. T0 `notes::midi_parity::actual_cli_apply_396_notes_round_trip` 1/1, 954 filtered, 2.37 s, same CLI hash confirmed. Closed. [Genuine Studio](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7966913766): velocity +10 undo/redo, pitch cold reopen, independent Collect, tone −1 dB persisted and meter response, keyboard audition/release. Tidemarks repeat-checked 215040 ticks, 6720000 frames at 48 kHz, no silent stems or above-full-scale samples. No separate successor Tidemarks edit digest supplied. [Editor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7967076766) 63 passed, 1 ignored; controls 3/3. Null PCM does not qualify human listening.
+
+[Independent negative control](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7967110168) `fb3da12f6` locked release lib `c471d9b1b228dafc634c1d6ee124577cf80ede16d9a202d485aac3364fb2d153`: both earlier gain guards failed as expected, then passed on `5f112d239`. These cases did not test assignment, audio paste or Stretch.
+
+### Callback reliability · BLOCKED
+
+[T2–6](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7965636534) · [T7–8](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7965639414) · [measurements](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7966913766) · [bursts](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7967076766). Each open 128 warmups then 4096 loop and 4096 scripted at 48 kHz. 23 opens, 188416 measured; overlapping edge slices excluded. Microseconds p50/p95/p99/max; dash = unavailable in summary. Five-repeat ranges are extrema across per-repeat quantiles.
+
+| Series | Loop | Scripted | Strict misses L+S | Max consecutive in series |
+|---|---|---|---|---|
+| A64 | 42/71/78/209 | 45/67/86/210 | 0+0 | 1 (A) |
+| A128 | 88/142/162/340 | 89/131/195/271 | 0+0 | |
+| A256 | 171/286/361/623 | 178/287/337/7937 | 0+1 | |
+| A512 | 342/566/656/5351 | 353/706/774/10687 | 0+1 | |
+| B64 | 46/142/403/1519 | 46/93/166/4189 | 2+1 | 2 (B) |
+| B128 | 95/234/738/10323 | 104/296/662/4112 | 7+8 | |
+| B256 | 175/–/–/– | – (both phases ≤680) | 0+0 | |
+| B512 | 339/562/624/1339 | 352/700/718/10350 | 0+0 | |
+| Ordinary 256 ×5 | 170–176/285–343/316–663/603–11950 | 177–178/285–296/341–391/708–10284 | 10+1 | 1 |
+| Probed 256 ×5 | 174–176/287–307/325–448/452–8248 | – | 2+0 | 1 |
+| Load 256 ×5 | 168–260/284–475/310–589/550–6818 | 177–180/285–376/324–476/– | 1+0 | 1 |
+
+Status reportedly matched A/B and ordinary strict counts. Earlier 0c8c38715 A512 had three strict vs two status events; distinct timing boundaries plausibly explain the marginal miss. Neither instrument measures hardware underruns. Ordinary repeat 4 loop eight misses clustered, not consecutive. Probed loop repeats 4/5 wall 8.25/7.53 ms, CPU 8.43/8.06 ms vs 5.333 ms budget, runqueue 0/25.5 µs and slices 0/1. All pairs present but CPU advanced only 861–900/4096 per phase. Wider bracket and accounting granularity preclude DSP attribution or dismissing execution risk. External burn on 4/8 CPUs increased some tails but fewer misses cannot establish improvement or bound lock waits.
+
+PASS in scope: zero guarded allocation/reallocation/deallocation calls, 32 acknowledged swaps and 32 collector drops per open (736 total each), zero retained before drop and after shutdown. Fixture teardown ranges in ms A 1.63–3.52, B 1.30–4.59, ordinary 1.41–4.96, probed 2.42–6.50, load 0.57–5.10. No backlog high-water or worker-exit bound. Nominal 50 ms VmRSS samples 140/149/186/198/192, ~2.5–3 MB startup to ~52–62 MB plateau, ±5–8 MB, no reported monotonic growth across five opens. T7 host observation is not sustained-open idle RSS; no per-swap attribution. No pooled reliability verdict.
+
+### Additional predecessor-only receipts
+
+[RE2](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7965792728) genuine `0c8c38715` Studio `7d91c77bce75f40b8409eab88070f5afffa62acef32d951f31443b092a3a7a98` (98010496 B). Strict recovery/delivery provenance supplied. Mounted Grains 11 tests, 15 passes incl repeats, median visible cue 77.258 ms, release ~452–456 ms, stale/retire ages ~124/506 ms. Genuine headless Strings 54000 and Grains 99840 stereo frames, active, no clipping or invalid samples. Mounted routing/send/Strings 34/34. Northbound 127 and 512 debug/release exact, 2972903 frames, file SHA-256 `0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b`. No physical onset measurement.
+
+[Windows](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7966668983) · [supplement](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7967011933): reported WW09 18 steps, WW15 tone Collect, mute, Nova insert/editor/bypass/persistence/render, Surge XT editor and persistence, automation render difference 99.8% samples (max 0.236). Earlier filenames now contain WW17 hashes; still require fresh stage linkage and actual scale transitions, solo comparison, full installed auxiliary coverage and transport pixel/counter check. Local demo card reported. No independent confirmation of collected Tidemarks or owner acceptance.
 
 22 Dec 2026. The build input is the exact triple below, even when the [integration ledger](wsp2-integration.md) advances. [Promotion plan](wsp2-promotion.md) · [owner card](wsp2-owner-session.md) · [historical matrix](wsp2-qualification-0c8c38715.md).
 

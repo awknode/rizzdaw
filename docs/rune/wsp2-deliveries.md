@@ -1,6 +1,10 @@
 # Studio 0.9.3 contributor reconciliation
 
-## Corrective successor `5f112d239` — qualification pending
+## Forge integrity `d39538b44` — qualification pending
+
+[Current matrix](wsp2-qualification-d39538b44.md). Dec 22 20:48 UTC: 453 remote heads; still 450 unchanged, two advanced, one added, none removed against the original 452. Since `459ec3496`, Windows verification only through `cb6aebe76`, excluded. No other contributor changes. One local correction checkout and branch added to the prior counts. The only product delta after `5f112d239` is Rune controller test and guard work in `8fb07a548` and `d39538b44`. [Custody stop](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7967042036) remains mandatory. Keep all verification artifacts off Git.
+
+## Previous corrective successor `5f112d239`
 
 [Matrix](wsp2-qualification-5f112d239.md) · [promotion plan](wsp2-promotion.md). At the Dec 22 19:43 UTC snapshot 453 published heads: 450 unchanged from the 452-row inventory, integration and `task/man-windows-checks` advanced, `task/astra093-wsp2-pdc-fix` added. No removals. Windows `0654b3c0a` harness and evidence stay separate; [local-custody review requested](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7965169764). Integration subsequently advanced by ancestry through verified `d3f61fcde`, test `fb3da12f6`, Forge guards `a61bd185d` and test/driver `5f112d239`. No other contributor implementation surfaced.
 

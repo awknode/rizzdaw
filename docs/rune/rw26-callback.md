@@ -1,12 +1,12 @@
 # RW26 F · stepped mixed callback — RE1 run sheet
 
-Current [assignment](wsp2-qualification-5f112d239.md): RE1 owns this lane, superseding earlier RE2 labels below. Use the assigned successor triple on that host. Save unique streams per execution. `fixture_drop_ns` brackets only callback/backend/controller destruction; `retained_before_drop` is a single snapshot, not a maximum or drain latency.
+Current [assignment](wsp2-qualification-d39538b44.md): RE1 owns this lane, superseding earlier RE2 labels below. Use the assigned successor triple on that host. Save unique streams per execution. `fixture_drop_ns` brackets only callback/backend/controller destruction; `retained_before_drop` is a single snapshot, not a maximum or drain latency.
 
 Pending measurement. RE2 reported **1 baseline / 5 fixed** overruns at 256 frames in earlier trials. Retain those receipts separately; the counts do not identify a cause or establish a regression. This test drives a fake device as fast as possible. It measures service time, not hardware underruns or wake-up jitter.
 
 ## Serialized release slot
 
-On RE2, start in the full checkout. Export `PIN`, `TREE` and `PARENT` from the [assigned integration receipt](wsp2-qualification-0c8c38715.md) and `CARGO_TARGET_DIR` as the absolute independent RE2 target. Use the same VM, CPU affinity, toolchain and feature set for comparisons. Record other load, kernel, VM size and any CPU quota. Keep other builds and tests idle. Run this Bash block once per pin. The build command is for the RE2 release slot only. Preserve previously admitted single-feature results as separate controls.
+On RE1, start in the full checkout. Export `PIN`, `TREE` and `PARENT` from the [assigned integration receipt](wsp2-qualification-d39538b44.md) and `CARGO_TARGET_DIR` as the absolute independent RE1 target. Use the same VM, CPU affinity, toolchain and feature set for comparisons. Record other load, kernel, VM size and any CPU quota. Keep other builds and tests idle. Run this Bash block once per pin. Preserve previously admitted single-feature results as separate controls.
 
 ```bash
 set -euo pipefail

@@ -1,19 +1,19 @@
 # WSP2 promotion plan · proposed only
 
-Use the [acceptance matrix](wsp2-qualification-5f112d239.md) for results and [delivery inventory](wsp2-deliveries.md) for exclusions. No main operation, package or release authorized.
+Use the [acceptance matrix](wsp2-qualification-d39538b44.md) for results and [delivery inventory](wsp2-deliveries.md) for exclusions. No main operation, package or release authorized.
 
 ## Provenance and scope
 
-`origin/main` at `v0.9.2` is the merge base; main-only/candidate-only 0/558. Never substitute the stale local main. Net 574 paths (+179053/−2596): CLI/agent 19, DSP 1, engine 13, plugin and CLAP/VST3 hosts 12, VM 5, Rune 303, Manifold instrument 16, workspace model 47, UI preview 5, Forge deadline study 4, VST3 fixture 3, examples 106, docs 40. Review actual diff, including shared code used with experimental features off.
+`origin/main` at `v0.9.2` is the merge base; main-only/candidate-only 0/562. Never substitute the stale local main. Net 579 paths (+179287/−2596): CLI/agent 19, DSP 1, engine 13, plugin and CLAP/VST3 hosts 12, VM 5, Rune 306, Manifold instrument 16, workspace model 47, UI preview 5, Forge deadline study 4, VST3 fixture 3, examples 106, docs 42. Review actual diff, including shared code used with experimental features off.
 
-Against `0c8c38715`, 12 linear successors. `7ee50b175` corrects mounted Ensemble test invalidation; `f28485d9b`, `efdaf9f93`, `ebee7312d`, `56c585cb6`, `ad7440cb2` documentation; `b88d36a26` docs + Rust whitespace. `e5eb627e9` regression, `d3f61fcde` program delay carry through compatible unavailable inserts; `fb3da12f6` regression, `a61bd185d` retained score and MIDI edit guards; `5f112d239` tests, fixture teardown observations, stricter external driver and instructions. Only production changes vs predecessor: engine `render.rs`, Rune `controller.rs` and `controller/audio.rs`. Historical accounting and lock identities carry forward. Runtime receipts do not.
+Against `0c8c38715`, 16 linear successors. `7ee50b175` corrects mounted Ensemble test invalidation; `f28485d9b`, `efdaf9f93`, `ebee7312d`, `56c585cb6`, `ad7440cb2` documentation; `b88d36a26` docs + Rust whitespace. `e5eb627e9` regression, `d3f61fcde` program delay carry through compatible unavailable inserts; `fb3da12f6` regression, `a61bd185d` retained score and MIDI edit guards; `5f112d239` tests, fixture teardown observations, stricter external driver and instructions. `020daeab0`, `459ec3496` docs; `8fb07a548` regression and `d39538b44` Forge integrity correction. Production delta since 5f112d239 is five Rune controller files. Historical accounting and lock identities carry forward. Runtime receipts do not.
 
 ## Later preflight in a clean, full integrator checkout
 
 ```bash
 set -eu
 M=0baab77ecffe394c8d6ac7697ab7958d112ef2d9
-C=5f112d23989dd2a5debfb36c401b1d9377354acf
+C=d39538b44cc913beba730eb5e9d3db0e0bec5e92
 I=refs/heads/task/astra093-rw26-integration
 git fetch origin main task/astra093-rw26-integration
 test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$M"
@@ -22,8 +22,10 @@ git merge-base --is-ancestor "$C" "$D"
 git diff --exit-code "$C" "$D" -- . ':(exclude)docs/**'
 git diff --name-status "$C" "$D" -- docs
 git merge-base --is-ancestor "$M" "$C"
-test "$(git rev-parse "$C^{tree}")" = 920804d2d8557e17540dcf5aa2de69c8c955a212
-test "$(git rev-parse "$C^")" = a61bd185d96affdae918683a8de121e5d209759d
+test "$(git rev-parse HEAD)" = "$C"
+test "$(git rev-parse HEAD^{tree})" = bf99cd543bd4fa8ef0ec8b2ed9c0e0268b195c52
+test "$(git rev-parse HEAD^)" = 8fb07a548c3dda8434db9fbbf4a48df0dbf99487
+test -z "$(git status --porcelain)"
 git diff --check "$M" "$C"
 git diff --name-status "$M" "$C"
 git diff --exit-code "$M" "$C" -- Cargo.toml Cargo.lock rust-toolchain.toml scripts deny.toml about.toml crates/rizz-core crates/rizz-persist docs/schema
@@ -31,7 +33,7 @@ test "$(git rev-parse "$C:Cargo.lock")" = bc7a96fb21e969c8891bba3010840453467cff
 test "$(git rev-parse "$C:experimental/rune/Cargo.lock")" = 8c4a4d0f1a9d40b72b5c8bfbf3d4febbd304febc
 ```
 
-Review documentation successors manually for executable harness changes. Promote only C; ledgers stay on the private branch. Any moved main, required merge commit, dependency change or replacement target needs new ancestry, full identity, review and exact-source verification. No structural conflicts at M. Avoid importing the 176 historical divergent heads, alternate renderers, experimental DSP, upstream studies, Windows harness, standalone Forge, parked owner drafts or pending macOS branches.
+Review documentation successors manually for executable harness changes. Promote only C. Earlier inventories and ledgers are already in C; review their suitability for main. Only later documentation stays behind. The integration branch is publicly readable. Any moved main, required merge commit, dependency change or replacement target needs new ancestry, full identity, review and exact-source verification. No structural conflicts at M. Avoid importing the 176 historical divergent heads, alternate renderers, experimental DSP, upstream studies, Windows harness, standalone Forge, parked owner drafts or pending macOS branches.
 
 ## Verification and authorization
 
@@ -54,7 +56,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
 
 Include ignored exact tests separately, preserved v1 reader and same-pin CLI, old projects on copies, layout migration, versioned matrix depths, CLAP route identity, stale cache and older reader refusal. Never overwrite original projects for downgrade checks. Explicitly review native platform scope and unresolved gates with Kyle.
 
-3. **Only after authorization** and only if branch policy permits: in a dedicated clean integrator checkout on `main` exactly at M, verify `git status --porcelain` empty, retain M and C refs. Use `git merge --ff-only "$C"`, verify HEAD/tree/clean status, then owner-approved `git push origin HEAD:refs/heads/main` under branch protections. Stop on drift or rejection. Verify remote SHA, required CI, locked builds, genuine blank/fixture project playback, edit/save/reopen, routing and delivery on integrated bytes. Do not publish artifacts.
+3. **Only after authorization** and only if branch policy permits: Astra verifies usable M recovery binaries, untouched projects and profile copies, and retained M and C refs. In a separate clean checkout on `main` exactly at M, use `git merge --ff-only "$C"`, verify HEAD/tree/clean status. Require exclusive integration window and recheck `test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$M"` immediately before owner-approved `git push origin HEAD:refs/heads/main` under branch protections. A normal push alone does not protect against concurrent ancestor drift. Stop on drift, lack of exclusivity or rejection. Verify remote SHA, required CI, locked builds, genuine blank/fixture project playback, edit/save/reopen, routing and delivery on integrated bytes. Do not publish artifacts.
 4. **Rollback:** stop promotion, use retained M binaries and untouched project/profile copies. Feature flags alone do not roll back shared engine/plugin changes. For published rollback freeze writes, construct a separately approved forward corrective commit in isolation, verify proposed tree against M and any intervening changes, repeat gates before promotion. No history rewrites or blind range reverts.
 5. **Distribution:** separate version, packaging, signing and rights review. Existing package script targets default Studio 0.9.2. Check root and nested graphs separately, license policy, notices including AccessKit, Manifold transitive licenses, BSL-1.0, Rune Anomaly MIT, complete midir grant, MPL source obligations, fonts/icons and media rights. Resolve notice-checker coverage including classic dependencies and Rune isolation. Require exact shipping features, manifest, executable identities, extraction verification, platform smoke and authorization. No shipping or redistributing third-party plugins.
 

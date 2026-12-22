@@ -7,13 +7,13 @@
 | Forge | [FW300](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7959201887) `dec530578e510494263da55697e224bf7f96a679` | Clean, pushed; FW301–312 parked. Keep standalone VST3 separate. |
 | Shared | [UIW396](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7959367295) `dc5a5ddd362b29639294d1c61e893c10c2e96d9e` | Clean, pushed; UIW397–408 parked. 679 preview passes on contributor source. |
 | Lucas | [P255](https://github.com/mojomast/rizzdaw/issues/14#issuecomment-7959355849) `1d4f140867c7d57f27fad2d9a3b8cdb65683f620` | Clean, pushed; P256–267 parked. Retain `cc42fb66`. Lucas owns upstream review. |
-| RE1 | [PDC verified](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7965006189) | [Successor GO](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7965354741): regression pair, RT and scheduling, resource bounds, affected suites, 396 and Tidemarks. |
-| RE2 | [Strict recovery and delivery](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7965283843) | Finish admitted work, then successor strict recovery, Grains and paired Northbound. No more callback overlap. |
-| Windows | [WW17 built](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7964281002) | [First-play card then successor](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7965354711). Built-in mic and installed VST3 approved. WW29–52 historical. |
+| RE1 | [5f112d239 closeout](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7967110168) | [Correction GO](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7967181816): new regressions and affected suites, persistence faults, timing and resource bounds, Tidemarks. 396 closed on prior pin. |
+| RE2 | [0c8c38715 closeout](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7965792728) | [Correction GO](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7967181816): genuine strict recovery and editing, Grains and Northbound only. |
+| Windows | [First-play folder reported](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7966668983) | [Custody stop, card then correction](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7967181879). WW19 requires safe local-only destination and operator start. WW29–52 historical. |
 | WS-MODEL | `7c71e54b3af218396d5188f0a69dc21257670781` | 47/47 paths reconciled. Later work unconfirmed. WS-MODEL owns model changes. |
 | AWK | AWK01 and Channel Rack reserved to @awknode | No handoff confirmed. KickNull interoperability requires authorization. |
 
-**One engineering pin:** `5f112d23989dd2a5debfb36c401b1d9377354acf`, tree `920804d2d8557e17540dcf5aa2de69c8c955a212`. [Qualification and owners](wsp2-qualification-5f112d239.md). Astra owns verification reconciliation and [future integration](wsp2-promotion.md). All eight bounded reviews returned. No automatic replenishment. Kyle owns approval. WSP2 and Baba remain on HOLD.
+**One engineering pin:** `d39538b44cc913beba730eb5e9d3db0e0bec5e92`, tree `bf99cd543bd4fa8ef0ec8b2ed9c0e0268b195c52`. [Qualification and owners](wsp2-qualification-d39538b44.md). Astra owns verification reconciliation and [future integration](wsp2-promotion.md). Six follow-up reviews returned. No automatic replenishment. Kyle owns approval. WSP2 and Baba remain on HOLD.
 
 ## Historical dispatch before the freeze
 

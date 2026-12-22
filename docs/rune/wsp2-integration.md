@@ -2,7 +2,11 @@
 
 ## Completion freeze — HOLD
 
-**Current engineering pin `5f112d23989dd2a5debfb36c401b1d9377354acf`, tree `920804d2d8557e17540dcf5aa2de69c8c955a212`, parent `a61bd185d96affdae918683a8de121e5d209759d`.** [Acceptance matrix](wsp2-qualification-5f112d239.md) · [Exact changes and future promotion](wsp2-promotion.md) · [Finite assignments](wsp2-queues.md). Fast-forwarded the private integration lineage only. The successful Windows predecessor remains available for the limited supervised card.
+**Current engineering pin `d39538b44cc913beba730eb5e9d3db0e0bec5e92`, tree `bf99cd543bd4fa8ef0ec8b2ed9c0e0268b195c52`, parent `8fb07a548c3dda8434db9fbbf4a48df0dbf99487`.** [Acceptance matrix](wsp2-qualification-d39538b44.md) · [Exact changes and future promotion](wsp2-promotion.md) · [Finite assignments](wsp2-queues.md). Fast-forwarded the integration lineage only. Earlier Windows build available for supervised playback.
+
+### Historical `5f112d239` qualification
+
+[Receipts and numerical timing](wsp2-qualification-5f112d239.md). Independent 396, routing, editor, repeat delivery, genuine editing and Collect accepted within scope. Additional Forge save and level failures block promotion. Regression-only `8fb07a548` on the two documentation successors precedes the narrow correction.
 
 ### Historical `0c8c38715` qualification
 
