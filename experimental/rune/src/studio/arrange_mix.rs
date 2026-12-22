@@ -62,26 +62,49 @@ impl<'a> Mix<'a> {
     }
 }
 
-/// Keep the roll origin, keyboard target and tool rows intact. The minimum
-/// Compose height is 260 units; reserving 24 still leaves the velocity lane.
+/// Keep the same editor parent and first child across mix changes. The
+/// status is a passive sibling, never a replacement for the focused grid.
 #[cfg(feature = "workspace-experimental")]
 pub(crate) fn notes(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let doc = s.song.doc();
     let status = doc.tracks().get(s.track).and_then(|track| {
-        let (_, detail) = Mix::new(&s.song.ctl).status(track)?;
-        Some(format!(
+        let (badge, detail) = Mix::new(&s.song.ctl).status(track)?;
+        let message = format!(
             "{detail}    /    Track {:02} · {}",
             s.track + 1,
             track.name()
-        ))
+        );
+        Some((badge, message))
     });
     let u = p.scale;
-    let Some(message) = status else {
-        return crate::notes::view(s, p, w, h);
+    let panel = rune::el().size(w, h);
+    let Some((badge, message)) = status else {
+        return panel.child(crate::notes::view(s, p, w, h).absolute(0., 0.));
     };
     let height = 24. * u;
-    rune::el()
-        .size(w, h)
+    // Don't drop below the 340-unit full roll tier or steal space from the
+    // velocity brush at the 260-unit split minimum. Only an editable piano
+    // roll has a ruler gutter; other editors retain their normal footer.
+    if h - height < 340. * u && crate::notes::has_beat_ruler(s) {
+        let face = if badge == "Outside solo" {
+            "Solo cut"
+        } else {
+            badge
+        };
+        let cue = p
+            .label(face, 11., 700., p.accent)
+            .key("compose-notes-mix")
+            .role("status")
+            .label(message.clone())
+            .help(message)
+            .size(60. * u, 18. * u)
+            .truncate()
+            .absolute(4. * u, 80. * u);
+        return panel
+            .child(crate::notes::view(s, p, w, h).absolute(0., 0.))
+            .child(cue);
+    }
+    panel
         .child(crate::notes::view(s, p, w, h - height).absolute(0., 0.))
         .child(
             rune::el()

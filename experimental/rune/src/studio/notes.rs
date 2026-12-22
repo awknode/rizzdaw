@@ -13,6 +13,9 @@ use std::sync::{Arc, Weak};
 
 #[path = "notes/batch.rs"]
 mod batch;
+#[cfg(all(test, feature = "workspace-experimental"))]
+#[path = "arrange_mix/compact.rs"]
+mod compact_mix;
 #[cfg(feature = "workspace-experimental")]
 #[path = "notes/comparison.rs"]
 mod comparison;
@@ -2269,6 +2272,22 @@ fn toolbar_wire(el: El, key: &str, active: bool, accent: rune::Color) -> El {
         el = el.focus_ring_for("notes-toolbar", 2., 1., accent);
     }
     el
+}
+
+/// The compact Compose cue uses the empty space above the piano keys.
+/// An overview, frozen clip or native editor has no such reserved gutter.
+#[cfg(feature = "workspace-experimental")]
+pub(crate) fn has_beat_ruler(s: &Studio) -> bool {
+    let Some(track) = s.song.doc().tracks().get(s.track) else {
+        return false;
+    };
+    #[cfg(feature = "manifold-experimental")]
+    if crate::typing::native_candidate(track) {
+        return false;
+    }
+    s.song.ctl.extensions().newer_schema.is_none()
+        && !rizz_engine::freeze::is_frozen(track)
+        && current(s).is_some_and(|clip| Controller::editable_midi_grid(track, clip).is_ok())
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
