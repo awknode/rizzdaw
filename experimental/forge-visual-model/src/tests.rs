@@ -5815,8 +5815,8 @@ fn end_to_end_comparison_projection_is_stable_bounded_and_joinable() {
 #[test]
 fn factory_draft_comparison_adapter_returns_ordered_bounded_true_changes() {
     use rizz_core::{DeviceId, TrackId};
-    use rizz_vm::forge::{Draft, Preset, Target};
-    let target = Target {
+    use rizz_vm::forge::{Draft, Preset};
+    let target = rizz_vm::forge::Target {
         track: TrackId::from_u128(63),
         slot: DeviceId::from_u128(630),
         revision: 1,
@@ -6057,5 +6057,110 @@ fn keyboard_ab_audition_is_reversible_and_cancels_deterministically() {
     assert_eq!(
         preset_replaced.cancel_reason,
         Some(ForgeAuditionCancelReason::SavedPresetReplaced)
+    );
+}
+
+#[test]
+fn per_control_restore_is_descriptor_valid_atomic_and_voice_aware() {
+    let target = rizz_vm::forge::Target {
+        track: rizz_core::TrackId::from_u128(69),
+        slot: rizz_core::DeviceId::from_u128(690),
+        revision: 1,
+    };
+    let factory =
+        rizz_vm::forge::Preset::from_factory(rizz_dsp::forge::presets::find("Gold Finch").unwrap())
+            .unwrap();
+    let mut draft = rizz_vm::forge::Draft::new(target, factory.patch).unwrap();
+    draft.set_plain("filter1.cutoff", 8000.).unwrap();
+    draft.set_plain("osc1.pos", 0.72).unwrap();
+    let rev = draft.edit_revision();
+    let restored = restore_original_control(&mut draft, "filter1.cutoff").unwrap();
+    assert!(restored.changed);
+    assert_eq!(restored.edit_revision_before, rev);
+    assert_eq!(restored.edit_revision_after, rev + 1);
+    assert!((draft.plain("filter1.cutoff").unwrap() - 3097.63330078125).abs() < 0.01);
+    assert!((draft.plain("osc1.pos").unwrap() - 0.72).abs() < 0.001);
+    assert!(restored.original_value_matches);
+    assert!(
+        !restored.representation_residue,
+        "explicit original wire value restores exactly"
+    );
+
+    draft.set_plain("osc2.pos", 0.75).unwrap();
+    let sparse = restore_original_control(&mut draft, "osc2.pos").unwrap();
+    assert!(sparse.changed);
+    assert!(sparse.original_value_matches);
+    assert!(
+        sparse.representation_residue,
+        "omitted original key cannot be removed through public Draft"
+    );
+
+    let rev = draft.edit_revision();
+    let again = restore_original_control(&mut draft, "filter1.cutoff").unwrap();
+    assert!(!again.changed);
+    assert_eq!(again.edit_revision_after, rev);
+    assert_eq!(draft.edit_revision(), rev);
+
+    assert!(matches!(
+        restore_original_control(&mut draft, "unknown.control"),
+        Err(ControlRestoreError::UnknownControl(_))
+    ));
+
+    let explanation = explain_control_restore_lock(&draft, "filter1.cutoff", true, true).unwrap();
+    assert!(explanation.can_restore);
+    assert!(!explanation.automation_lock_supported);
+    assert!(
+        explanation
+            .accessible_text
+            .contains("Unlock the track to edit mixer automation")
+    );
+    assert!(
+        explanation
+            .accessible_text
+            .contains("no canonical per-control Forge automation lock")
+    );
+}
+
+#[test]
+fn inactive_voice_lane_restore_fails_without_mutation_and_explains_rune_contract() {
+    let target = rizz_vm::forge::Target {
+        track: rizz_core::TrackId::from_u128(70),
+        slot: rizz_core::DeviceId::from_u128(700),
+        revision: 1,
+    };
+    let factory =
+        rizz_vm::forge::Preset::from_factory(rizz_dsp::forge::presets::find("Gold Finch").unwrap())
+            .unwrap();
+    let mut draft = rizz_vm::forge::Draft::new(target, factory.patch).unwrap();
+    draft.set("mode", serde_json::json!("mono")).unwrap();
+    draft.set_plain("glide.time", 0.).unwrap();
+    let key = if draft.value("glide.trigger").is_some() {
+        "glide.trigger"
+    } else {
+        "glide.type"
+    };
+    let before = draft.value(key).unwrap();
+    let rev = draft.edit_revision();
+    let result = restore_original_control(&mut draft, key);
+    assert!(
+        matches!(result, Err(ControlRestoreError::InactiveVoiceLane(_))),
+        "{result:?}"
+    );
+    assert_eq!(draft.value(key).unwrap(), before);
+    assert_eq!(draft.edit_revision(), rev);
+
+    let explanation = explain_control_restore_lock(&draft, key, true, false).unwrap();
+    assert!(!explanation.can_restore);
+    assert!(explanation.voice_lane);
+    assert!(!explanation.voice_lane_active);
+    assert!(
+        explanation
+            .accessible_text
+            .contains("keyboard-reachable for inspection")
+    );
+    assert!(
+        explanation
+            .accessible_text
+            .contains("does not mutate latent patch state")
     );
 }

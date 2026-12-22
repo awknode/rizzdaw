@@ -1493,3 +1493,29 @@ equal. Studio `debfe99ba9591aed14dbd84bd218b80e4f99baa6` read-only evidence:
 existing `forge-audition` control at editor line763 is the settled current-draft
 speculative loop. The helper only models keyboard state; Studio retains key
 routing, blur detection, render lifecycle, output stream and mutations.
+
+## FW69–70 descriptor-valid per-control restore and lock explanations
+
+`restore_original_control(draft,key)` restores one canonical descriptor control
+from the draft's original patch through canonical `Draft::value` plus validating
+`Draft::set`; unknown keys fail closed. A semantic change bumps revision once,
+leaves other edits untouched, and a repeated restore is a revision-stable no-op.
+Because public `Draft` has no per-key omission-removal operation, restoring a
+control whose original wire key was omitted can leave disclosed
+`representation_residue` even though the descriptor value matches exactly.
+That is a capability limitation for Astra/Interface, not hidden by the helper.
+
+`explain_control_restore_lock(draft,key,editor_writable,automation_track_locked)`
+coordinates Rune-visible lock copy without mutating. Cohesive voice lanes that
+canonical `voice_section_view` marks inactive refuse restore before mutation,
+matching pinned Rune's inspectable-but-inert contract (`vsection.rs` line45 at
+Studio `debfe99ba9591aed14dbd84bd218b80e4f99baa6`). Mixer automation track lock
+copy is explanatory only (`automation/mix.rs` line172): pinned Studio has no
+canonical per-control Forge automation lock, so the helper does not invent one.
+Editor busy/source-change wording uses pinned `editor.rs` line191 semantics.
+
+Stdout example `fw69_70_per_control_restore` uses a real Gold Finch Draft:
+`filter1.cutoff` restores exactly, omitted-key `osc2.pos` restores semantically
+with residue disclosed, `osc1.pos` remains edited, inactive `glide.trigger`
+refuses without mutation, and unknown controls reject. No fixture bundle,
+Studio mutation, undo/document publication or audio claim.

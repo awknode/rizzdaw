@@ -5167,3 +5167,232 @@ impl ForgeAbAudition {
         self.cancel(ForgeAuditionCancelReason::SavedPresetReplaced)
     }
 }
+
+/// Coordinated lock/activity explanation for per-control restore. Rune's
+/// cohesive voice contract makes inactive lanes inspectable but inert across
+/// every input modality. Studio's mixer automation track lock is a separate
+/// automation editing surface; there is no canonical per-control Forge
+/// automation lock in the pinned implementation, so this helper reports that
+/// absence instead of inventing a block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControlRestoreLockExplanation {
+    pub key: String,
+    pub voice_lane: bool,
+    pub voice_lane_active: bool,
+    pub voice_activity_text: Option<String>,
+    pub editor_writable: bool,
+    pub automation_track_locked: bool,
+    pub automation_lock_supported: bool,
+    pub can_restore: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+fn voice_lane_state(
+    draft: &rizz_vm::forge::Draft,
+    key: &str,
+) -> Result<Option<(bool, String)>, String> {
+    const WIDTH: f32 = 600.;
+    let height = rizz_vm::forge::voice::voice_section_required_height(WIDTH).unwrap_or(220.);
+    let view = rizz_vm::forge::voice::voice_section_view(draft, WIDTH, height)?;
+    for lane in [
+        (&view.mode.key, view.mode.enabled, &view.mode.activity_text),
+        (
+            &view.polyphony.key,
+            view.polyphony.enabled,
+            &view.polyphony.activity_text,
+        ),
+        (
+            &view.routing.key,
+            view.routing.enabled,
+            &view.routing.activity_text,
+        ),
+        (
+            &view.glide_time.key,
+            view.glide_time.enabled,
+            &view.glide_time.activity_text,
+        ),
+        (
+            &view.glide_trigger.key,
+            view.glide_trigger.enabled,
+            &view.glide_trigger.activity_text,
+        ),
+        (
+            &view.glide_type.key,
+            view.glide_type.enabled,
+            &view.glide_type.activity_text,
+        ),
+    ] {
+        if lane.0 == key {
+            return Ok(Some((lane.1, lane.2.clone())));
+        }
+    }
+    Ok(None)
+}
+
+/// Explain whether a host UI may offer restore for one control. This does not
+/// mutate the draft. `automation_track_locked` is surfaced as coordination
+/// context only: pinned Rune uses it for mixer automation editing, not as a
+/// canonical per-control Forge patch lock.
+pub fn explain_control_restore_lock(
+    draft: &rizz_vm::forge::Draft,
+    key: &str,
+    editor_writable: bool,
+    automation_track_locked: bool,
+) -> Result<ControlRestoreLockExplanation, String> {
+    if rizz_dsp::forge::params::V1::get(key).is_none() {
+        return Err(format!("Unknown Forge control for restore: {key}"));
+    }
+    let voice = voice_lane_state(draft, key)?;
+    let voice_lane = voice.is_some();
+    let voice_active = voice.as_ref().is_none_or(|(enabled, _)| *enabled);
+    let voice_text = voice.and_then(|(_, text)| (!text.is_empty()).then_some(text));
+    let can_restore = editor_writable && voice_active;
+    let compact = if can_restore {
+        format!("restore {key} available")
+    } else if !voice_active {
+        format!("restore {key} inactive voice lane")
+    } else {
+        format!("restore {key} locked")
+    };
+    let mut accessible = if can_restore {
+        format!("Per-control restore for {key} is available.")
+    } else if !voice_active {
+        format!(
+            "Per-control restore for {key} is unavailable because the cohesive voice lane is inactive. Rune keeps inactive lanes keyboard-reachable for inspection but does not mutate latent patch state through any input path."
+        )
+    } else {
+        format!(
+            "Per-control restore for {key} is unavailable because the Forge draft is busy or its source changed."
+        )
+    };
+    if let Some(text) = &voice_text {
+        accessible.push_str(" Voice activity: ");
+        accessible.push_str(text);
+        accessible.push('.');
+    }
+    if automation_track_locked {
+        accessible.push_str(" The track automation lock is visible in Rune as 'Unlock the track to edit mixer automation'; pinned Studio has no canonical per-control Forge automation lock, so it is explanatory context rather than a hidden restore block.");
+    }
+    Ok(ControlRestoreLockExplanation {
+        key: key.to_owned(),
+        voice_lane,
+        voice_lane_active: voice_active,
+        voice_activity_text: voice_text,
+        editor_writable,
+        automation_track_locked,
+        automation_lock_supported: false,
+        can_restore,
+        compact_text: compact,
+        accessible_text: accessible,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ControlRestoreError {
+    UnknownControl(String),
+    InactiveVoiceLane(String),
+    InvalidOriginalValue(String),
+    Draft(String),
+}
+impl std::fmt::Display for ControlRestoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownControl(x)
+            | Self::InactiveVoiceLane(x)
+            | Self::InvalidOriginalValue(x)
+            | Self::Draft(x) => f.write_str(x),
+        }
+    }
+}
+impl std::error::Error for ControlRestoreError {}
+
+/// Result of one semantic per-control restore. `representation_residue` is
+/// true when the semantic value matches the original but the patch wire
+/// representation may still differ because canonical `Draft` exposes no
+/// per-key omission-removal operation. This is disclosed rather than hidden.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PerControlRestore {
+    pub key: String,
+    pub before_value: serde_json::Value,
+    pub restored_value: serde_json::Value,
+    pub changed: bool,
+    pub edit_revision_before: u64,
+    pub edit_revision_after: u64,
+    pub original_value_matches: bool,
+    pub representation_residue: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+/// Restore one canonical descriptor control from the draft's original patch.
+/// Only descriptor-known values are used: the original value is resolved
+/// through canonical `Draft::value` (including canonical defaults and matrix
+/// depth fallback), then committed through validating `Draft::set`. Unknown
+/// keys fail closed, inactive cohesive voice lanes fail without mutation, and
+/// an already-restored value is a no-op that does not bump edit revision.
+pub fn restore_original_control(
+    draft: &mut rizz_vm::forge::Draft,
+    key: &str,
+) -> Result<PerControlRestore, ControlRestoreError> {
+    if rizz_dsp::forge::params::V1::get(key).is_none() {
+        return Err(ControlRestoreError::UnknownControl(format!(
+            "Unknown Forge control for restore: {key}"
+        )));
+    }
+    if let Some((false, text)) = voice_lane_state(draft, key).map_err(ControlRestoreError::Draft)? {
+        return Err(ControlRestoreError::InactiveVoiceLane(format!(
+            "Cannot restore inactive voice lane {key}: {text}"
+        )));
+    }
+    let before_revision = draft.edit_revision();
+    let before = draft.value(key).ok_or_else(|| {
+        ControlRestoreError::UnknownControl(format!("Unknown Forge control for restore: {key}"))
+    })?;
+    let original_probe = rizz_vm::forge::Draft::new(draft.target(), draft.original().clone())
+        .map_err(ControlRestoreError::Draft)?;
+    let restored = original_probe.value(key).ok_or_else(|| {
+        ControlRestoreError::InvalidOriginalValue(format!(
+            "Original patch has no descriptor-valid value for {key}"
+        ))
+    })?;
+    let changed = before != restored;
+    if changed {
+        draft
+            .set(key, restored.clone())
+            .map_err(ControlRestoreError::Draft)?;
+    }
+    let after_matches = draft.value(key) == Some(restored.clone());
+    if !after_matches {
+        return Err(ControlRestoreError::InvalidOriginalValue(format!(
+            "Restore for {key} did not produce the descriptor-valid original value"
+        )));
+    }
+    let original_wire = draft.original()["set"].get(key);
+    let current_wire = draft.patch()["set"].get(key);
+    let representation_residue = current_wire != original_wire;
+    let compact = if changed {
+        format!("restore {key} · original")
+    } else {
+        format!("restore {key} · already original")
+    };
+    let accessible = if changed {
+        format!(
+            "Restored {key} in the current draft to its descriptor-valid original value. Other edits remain untouched."
+        )
+    } else {
+        format!("{key} already matches its original value; restore changed nothing.")
+    };
+    Ok(PerControlRestore {
+        key: key.to_owned(),
+        before_value: before,
+        restored_value: restored,
+        changed,
+        edit_revision_before: before_revision,
+        edit_revision_after: draft.edit_revision(),
+        original_value_matches: after_matches,
+        representation_residue,
+        compact_text: compact,
+        accessible_text: accessible,
+    })
+}
