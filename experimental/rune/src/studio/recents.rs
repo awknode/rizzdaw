@@ -15,7 +15,7 @@ pub const MAX_RECENTS: usize = 12;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentEntry {
     pub path: PathBuf,
-    /// RFC 3339 UTC of the last open or save in this application.
+    /// Compact UTC of the last open or save in this application.
     pub last_used_utc: String,
     #[serde(default)]
     pub pinned: bool,
@@ -67,19 +67,17 @@ pub fn is_project_file(path: &Path) -> bool {
     lower.ends_with(".rizz") || lower.ends_with(".rizz.json")
 }
 
-/// Equivalence key for deduplication: absolute, case-folded on Windows where
-/// the filesystem is case-insensitive. The verbatim path is the user's chosen
-/// spelling; only lexical identity and case distinguish duplicates in practice.
+/// Keep the user's spelling, but fold case and separators for Windows lookup.
+#[cfg(windows)]
 fn key(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    #[cfg(windows)]
-    {
-        text.to_lowercase().replace('/', "\\")
-    }
-    #[cfg(not(windows))]
-    {
-        text.replace('\\', "/")
-    }
+    path.to_string_lossy().to_lowercase().replace('/', "\\")
+}
+
+// A backslash is a valid filename byte on Unix. Collapsing it into a
+// separator can silently remove a different project's recovery scan input.
+#[cfg(not(windows))]
+fn key(path: &Path) -> &Path {
+    path
 }
 
 fn now_stamp() -> String {
@@ -99,7 +97,9 @@ impl Recents {
 
     fn record_open(&mut self, path: &Path, missing: Option<&Path>) {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        if is_internal_path(&path) || !is_project_file(&path) {
+        // A non-UTF-8 parent also makes PathBuf fail JSON serialization.
+        // Don't lose the entire layout (including other recovery sources).
+        if path.to_str().is_none() || is_internal_path(&path) || !is_project_file(&path) {
             return;
         }
         let k = key(&path);
@@ -163,7 +163,14 @@ impl Recents {
     /// The most recent entry that currently exists on disk — the "reopen last
     /// project" startup target. `None` when nothing is usable.
     pub fn last_existing(&self) -> Option<&RecentEntry> {
-        self.entries.iter().find(|e| e.path.is_file())
+        // Pinning changes display order, not the last project used. Rank
+        // before probing the filesystem so an older offline share needn't
+        // be touched. Preserve list order for ties and legacy timestamps.
+        let mut candidates: Vec<_> = self.entries.iter().collect();
+        candidates.sort_by_cached_key(|e| {
+            std::cmp::Reverse(rizz_persist::autosave::parse_utc_compact(&e.last_used_utc))
+        });
+        candidates.into_iter().find(|e| e.path.is_file())
     }
 }
 
@@ -251,6 +258,69 @@ mod tests {
         r.record(Path::new("C:\\Songs\\Mix.rizz"));
         r.record(Path::new("c:\\songs\\mix.rizz"));
         assert_eq!(r.entries.len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn literal_backslash_does_not_replace_or_unpin_another_recovery_source() {
+        let nested = p("Album/Mix");
+        let literal = p(r"Album\Mix");
+        let mut r = Recents::default();
+        r.record(&nested);
+        r.set_pinned(&nested, true);
+        r.record(&literal);
+        assert_eq!(r.entries.len(), 2);
+        assert_eq!(r.entries[0].path, nested);
+        assert!(!r.entries[1].pinned);
+        r.remove(&literal);
+        assert_eq!(r.entries.len(), 1);
+        assert_eq!(r.entries[0].path, nested);
+        assert!(r.entries[0].pinned);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unrepresentable_parent_cannot_break_history_or_consume_a_pin() {
+        use std::os::unix::ffi::OsStrExt;
+        let mut r = Recents::default();
+        let old = p("Missing");
+        r.record(&old);
+        r.set_pinned(&old, true);
+        let before = r.entries.clone();
+        let path = Path::new(std::ffi::OsStr::from_bytes(b"/Songs/\xff/Mix.rizz"));
+        r.relocate(&old, path);
+        assert_eq!(r.entries, before);
+    }
+
+    #[test]
+    fn reopen_last_prefers_recent_work_over_pin_order_and_skips_missing_files()
+    -> std::io::Result<()> {
+        let dir =
+            std::env::temp_dir().join(format!("recent-order-{}", rizz_core::ProjectId::new()));
+        std::fs::create_dir(&dir)?;
+        let old = dir.join("Pin.rizz");
+        let latest = dir.join("Latest.rizz");
+        std::fs::File::create_new(&old)?;
+        std::fs::File::create_new(&latest)?;
+        // Simulate a persisted list: scratch paths would be filtered on record.
+        let entry = |path: PathBuf, stamp: &str, pinned| RecentEntry {
+            path,
+            last_used_utc: stamp.into(),
+            pinned,
+        };
+        let r = Recents {
+            entries: vec![
+                entry(old.clone(), "20260819T220000000Z", true),
+                entry(dir.join("Moved.rizz"), "20260820T030100000Z", false),
+                entry(latest.clone(), "20260820T030000000Z", false),
+            ],
+        };
+        assert_eq!(r.last_existing().unwrap().path, latest);
+        assert_eq!(r.entries[0].path, old);
+        std::fs::remove_file(latest)?;
+        assert_eq!(r.last_existing().unwrap().path, old);
+        std::fs::remove_file(old)?;
+        std::fs::remove_dir(dir)
     }
 
     #[test]

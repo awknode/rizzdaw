@@ -49,6 +49,91 @@ fn answer(rt: &mut Runtime<Studio>, path: &Path) {
 }
 
 #[test]
+fn recovery_offer_survives_failed_save_as_but_cannot_follow_the_new_source() -> anyhow::Result<()> {
+    use std::time::{Duration, Instant};
+
+    fn settle(s: &mut Studio) -> anyhow::Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(message) = s.recovery.tick(&s.song.ctl) {
+                anyhow::ensure!(s.recovery.candidate().is_some(), "{message}");
+            }
+            if s.recovery.next_wake().is_none() {
+                return Ok(());
+            }
+            anyhow::ensure!(Instant::now() < deadline, "recovery worker did not retire");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    let dir = Scratch::new()?;
+    let source = Controller::create(&dir.0.join("Original.rizz"))?;
+    let original = fs::read(&source)?;
+    {
+        let mut interrupted = runtime(&source)?;
+        let s = &mut interrupted.state;
+        rename(s, "Interrupted take")?;
+        assert!(s.recovery.snapshot(&s.song.ctl)?);
+        settle(s)?;
+        assert!(s.dirty());
+    }
+    let mut rt = runtime(&source)?;
+    settle(&mut rt.state)?;
+    let offer = rt
+        .state
+        .recovery
+        .candidate()
+        .expect("checkpoint")
+        .to_owned();
+    let checkpoint = fs::read(&offer)?;
+    rename(&mut rt.state, "Alternate take")?;
+    rt.update(|s, tx| save_dialog(s, tx, false));
+    rt.frame(0.016);
+    answer(&mut rt, &offer); // A checkpoint cannot be overwritten.
+    assert!(rt.state.dirty());
+    assert_eq!(rt.state.recovery.candidate(), Some(offer.as_path()));
+    assert_eq!(rt.state.song.ctl.source(), source);
+
+    let alternate = source.with_file_name("Alternate.rizz");
+    rt.update(|s, tx| save_dialog(s, tx, false));
+    rt.frame(0.016);
+    answer(&mut rt, &alternate);
+    // This harness has no poll hook. File > Recover must be safe already.
+    assert_eq!(rt.state.song.ctl.source(), alternate);
+    assert!(!rt.state.dirty());
+    assert!(rt.state.recovery.candidate().is_none());
+    settle(&mut rt.state)?;
+    assert!(rt.state.recovery.candidate().is_none());
+    assert_eq!(fs::read(&source)?, original);
+    assert_eq!(fs::read(&offer)?, checkpoint);
+    let recovered = Controller::open_preserving(&offer, true)?;
+    assert_eq!(recovered.project().tracks()[0].name(), "Interrupted take");
+    let saved = Controller::open_preserving(&alternate, true)?;
+    assert_eq!(saved.project().tracks()[0].name(), "Alternate take");
+
+    // Undo restores the original document Arc, but this unsaved edit now
+    // belongs to Alternate. Both projects share an ID, not a checkpoint.
+    let s = &mut rt.state;
+    assert!(s.song.ctl.undo()? && s.dirty());
+    assert!(s.recovery.snapshot(&s.song.ctl)?);
+    settle(s)?;
+    let offers =
+        rizzdaw_rune::controller::recovery::recent_offers(&[source.clone(), alternate.clone()]);
+    assert_eq!(offers.len(), 2);
+    assert!(
+        offers
+            .iter()
+            .any(|o| o.source == source && o.checkpoint == offer)
+    );
+    let fresh = offers.iter().find(|o| o.source == alternate).unwrap();
+    assert_ne!(fresh.checkpoint, offer);
+    let undone = Controller::open_preserving(&fresh.checkpoint, true)?;
+    assert_eq!(undone.project(), s.song.doc());
+    assert!(s.dirty());
+    Ok(())
+}
+
+#[test]
 fn delayed_save_before_open_rejects_edit_and_undo_then_retries_without_replacing_files()
 -> anyhow::Result<()> {
     let dir = Scratch::new()?;

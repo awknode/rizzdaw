@@ -602,6 +602,10 @@ fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
         }
         match s.song.ctl.save_as_verified(&path) {
             Ok(target) => {
+                // The menu reads candidate() directly, before the next poll
+                // binds recovery to the new source. Retire only the old offer
+                // and scan; its checkpoint remains recoverable on disk.
+                s.recovery.dismiss();
                 s.target = target;
                 s.layout.recents.record(&path);
                 s.layout.mark();
