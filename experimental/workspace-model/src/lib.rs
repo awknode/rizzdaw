@@ -826,11 +826,114 @@ pub struct SplitterRect {
     pub rect: Rect,
 }
 
+/// Solved interaction geometry for one visible split group.
+///
+/// `extent` is the complete rectangle allocated to the split subtree before it
+/// is divided. `actual_center`, `legal_start` and `legal_end` are absolute
+/// logical coordinates along the split axis. The legal interval is derived from
+/// the solved first/second subtree minima in the same units and order used by
+/// the solver. `hit_rect` is present only when both immediate children are
+/// visible; collapsed splits remain represented by their extent but are pinned
+/// at the hidden boundary and cannot be dragged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SplitGroupGeometry {
+    pub group: GroupId,
+    pub window: WindowId,
+    pub axis: Axis,
+    pub ratio_bp: u16,
+    pub extent: Rect,
+    pub hit_rect: Option<Rect>,
+    pub actual_center: f64,
+    pub legal_start: f64,
+    pub legal_end: f64,
+    pub hit_thickness: f64,
+}
+
+impl SplitGroupGeometry {
+    fn extent_start(self) -> f64 {
+        match self.axis {
+            Axis::Horizontal => self.extent.x(),
+            Axis::Vertical => self.extent.y(),
+        }
+    }
+
+    /// Length of the split extent along its axis.
+    pub fn extent_length(self) -> f64 {
+        match self.axis {
+            Axis::Horizontal => self.extent.width(),
+            Axis::Vertical => self.extent.height(),
+        }
+    }
+
+    /// True when the legal interval has no useful travel, including collapsed
+    /// splitters and splits whose child minima exactly consume the extent.
+    pub fn pinned(self) -> bool {
+        self.hit_rect.is_none() || self.legal_end - self.legal_start <= FIT_EPSILON
+    }
+
+    /// Clamp a pointer coordinate on the split axis to the legal interval.
+    /// Non-finite input and pinned splits keep the actual center unchanged.
+    pub fn clamped_pointer_center(self, pointer: f64) -> f64 {
+        if !pointer.is_finite() || self.pinned() {
+            return self.actual_center;
+        }
+        if pointer < self.legal_start {
+            self.legal_start
+        } else if pointer > self.legal_end {
+            self.legal_end
+        } else {
+            pointer
+        }
+    }
+
+    fn ratio_at_center(self, center: f64) -> u16 {
+        let length = self.extent_length();
+        if length <= 0.0 || !length.is_finite() || !center.is_finite() {
+            return self.ratio_bp;
+        }
+        let ratio = ((center - self.extent_start()) / length * 10_000.0).round();
+        if !ratio.is_finite() {
+            return self.ratio_bp;
+        }
+        (ratio as i32).clamp(1, 9_999) as u16
+    }
+
+    /// Convert a pointer coordinate on the split axis into a clamped preferred
+    /// ratio. This is a pure conversion; executing the returned value remains a
+    /// normal `SetSplitRatio` command in the host transaction.
+    pub fn clamped_pointer_ratio(self, pointer: f64) -> u16 {
+        if self.pinned() {
+            return self.ratio_bp;
+        }
+        self.ratio_at_center(self.clamped_pointer_center(pointer))
+    }
+
+    /// Step the preferred ratio by basis points while respecting the solved
+    /// legal interval. A pinned split returns its current ratio, making the
+    /// no-op explicit before a host creates or commits a transaction.
+    pub fn stepped_ratio_bp(self, direction: SplitStepDirection, step_bp: u16) -> u16 {
+        if step_bp == 0 || self.pinned() {
+            return self.ratio_bp;
+        }
+        let minimum = self.ratio_at_center(self.legal_start);
+        let maximum = self.ratio_at_center(self.legal_end);
+        if minimum >= maximum {
+            return self.ratio_bp;
+        }
+        let current = self.ratio_bp.clamp(minimum, maximum);
+        match direction {
+            SplitStepDirection::Decrease => current.saturating_sub(step_bp).max(minimum),
+            SplitStepDirection::Increase => current.saturating_add(step_bp).min(maximum),
+        }
+    }
+}
+
 /// Complete deterministic geometry output.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayoutSolution {
     pub panels: Vec<PanelRect>,
     pub splitters: Vec<SplitterRect>,
+    pub split_groups: Vec<SplitGroupGeometry>,
 }
 
 impl LayoutSolution {
@@ -846,6 +949,18 @@ impl LayoutSolution {
             .iter()
             .copied()
             .find(|entry| entry.group == group)
+    }
+
+    /// Find solved split interaction geometry by its window/group key.
+    pub fn split_group_geometry(
+        &self,
+        window: WindowId,
+        group: GroupId,
+    ) -> Option<SplitGroupGeometry> {
+        self.split_groups
+            .iter()
+            .copied()
+            .find(|entry| entry.window == window && entry.group == group)
     }
 }
 
@@ -948,6 +1063,54 @@ fn fits(available: Size, required: Size) -> bool {
         && available.height() + FIT_EPSILON >= required.height()
 }
 
+fn push_split_group_geometry(
+    solution: &mut LayoutSolution,
+    group: &SplitGroup,
+    window: WindowId,
+    extent: Rect,
+    boundary: f64,
+    minima: (Size, Size),
+    hit_rect: Option<Rect>,
+) {
+    let (first_minimum, second_minimum) = minima;
+    let (start, length, first_axis_minimum, second_axis_minimum) = match group.axis {
+        Axis::Horizontal => (
+            extent.x(),
+            extent.width(),
+            first_minimum.width(),
+            second_minimum.width(),
+        ),
+        Axis::Vertical => (
+            extent.y(),
+            extent.height(),
+            first_minimum.height(),
+            second_minimum.height(),
+        ),
+    };
+    let (legal_start, legal_end) = if hit_rect.is_some() {
+        let first_floor = first_axis_minimum.min(length);
+        let mut first_ceiling = length - second_axis_minimum;
+        if first_ceiling < first_floor {
+            first_ceiling = first_floor;
+        }
+        (start + first_floor, start + first_ceiling)
+    } else {
+        (boundary, boundary)
+    };
+    solution.split_groups.push(SplitGroupGeometry {
+        group: group.id,
+        window,
+        axis: group.axis,
+        ratio_bp: group.ratio_bp,
+        extent,
+        hit_rect,
+        actual_center: boundary,
+        legal_start,
+        legal_end,
+        hit_thickness: SPLITTER_HIT_THICKNESS,
+    });
+}
+
 fn solve_node(
     node: &LayoutNode,
     panels: &PanelCatalog,
@@ -1010,20 +1173,34 @@ fn solve_node(
                         width: second_width,
                         height: rect.height(),
                     };
-                    if show_splitter {
+                    let hit_rect = if show_splitter {
+                        Some(Rect {
+                            x: boundary_x - SPLITTER_HIT_THICKNESS * 0.5,
+                            y: rect.y(),
+                            width: SPLITTER_HIT_THICKNESS,
+                            height: rect.height(),
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(hit_rect) = hit_rect {
                         solution.splitters.push(SplitterRect {
                             group: group.id,
                             window,
                             axis: group.axis,
                             ratio_bp: group.ratio_bp,
-                            rect: Rect {
-                                x: boundary_x - SPLITTER_HIT_THICKNESS * 0.5,
-                                y: rect.y(),
-                                width: SPLITTER_HIT_THICKNESS,
-                                height: rect.height(),
-                            },
+                            rect: hit_rect,
                         });
                     }
+                    push_split_group_geometry(
+                        solution,
+                        group,
+                        window,
+                        rect,
+                        boundary_x,
+                        (first_minimum, second_minimum),
+                        hit_rect,
+                    );
                     solve_node(
                         &group.first,
                         panels,
@@ -1071,20 +1248,34 @@ fn solve_node(
                         width: rect.width(),
                         height: second_height,
                     };
-                    if show_splitter {
+                    let hit_rect = if show_splitter {
+                        Some(Rect {
+                            x: rect.x(),
+                            y: boundary_y - SPLITTER_HIT_THICKNESS * 0.5,
+                            width: rect.width(),
+                            height: SPLITTER_HIT_THICKNESS,
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(hit_rect) = hit_rect {
                         solution.splitters.push(SplitterRect {
                             group: group.id,
                             window,
                             axis: group.axis,
                             ratio_bp: group.ratio_bp,
-                            rect: Rect {
-                                x: rect.x(),
-                                y: boundary_y - SPLITTER_HIT_THICKNESS * 0.5,
-                                width: rect.width(),
-                                height: SPLITTER_HIT_THICKNESS,
-                            },
+                            rect: hit_rect,
                         });
                     }
+                    push_split_group_geometry(
+                        solution,
+                        group,
+                        window,
+                        rect,
+                        boundary_y,
+                        (first_minimum, second_minimum),
+                        hit_rect,
+                    );
                     solve_node(
                         &group.first,
                         panels,
@@ -4798,6 +4989,61 @@ fn split_ratio_in_workspace(
         Some(LayoutNode::Tabs(_)) => Err(CommandPlanError::TargetNotSplitGroup { group: group_id }),
         None => Err(CommandPlanError::TargetGroupNotFound { group: group_id }),
     }
+}
+
+fn solved_split_geometry(
+    solution: &LayoutSolution,
+    window: WindowId,
+    group: GroupId,
+) -> Result<SplitGroupGeometry, CommandPlanError> {
+    solution
+        .split_group_geometry(window, group)
+        .ok_or(CommandPlanError::TargetGroupNotFound { group })
+}
+
+/// Plan a pointer splitter drag from solved geometry. The pointer is the
+/// logical coordinate along the split axis; out-of-range movement is clamped
+/// to the legal subtree-minima interval before becoming the same
+/// `SetSplitRatio` command used by keyboard and menu controls.
+pub fn plan_pointer_split_drag(
+    solution: &LayoutSolution,
+    window: WindowId,
+    group: GroupId,
+    pointer: f64,
+) -> Result<WorkspaceCommandPlan, CommandPlanError> {
+    let geometry = solved_split_geometry(solution, window, group)?;
+    Ok(WorkspaceCommandPlan::single(
+        WorkspaceCommand::SetSplitRatio {
+            group,
+            ratio_bp: geometry.clamped_pointer_ratio(pointer),
+        },
+    ))
+}
+
+/// Plan a keyboard/menu splitter step from solved geometry. Unlike
+/// [`plan_keyboard_split_step`], this variant knows the current legal interval
+/// and therefore cannot step beyond child subtree minima. A pinned split
+/// produces its current ratio, an explicit no-op the host may skip before
+/// opening a transaction.
+pub fn plan_solved_keyboard_split_step(
+    solution: &LayoutSolution,
+    window: WindowId,
+    group: GroupId,
+    direction: SplitStepDirection,
+    step_bp: u16,
+) -> Result<WorkspaceCommandPlan, CommandPlanError> {
+    if step_bp == 0 {
+        return Err(CommandPlanError::InvalidCommand {
+            reason: "splitter step must be nonzero",
+        });
+    }
+    let geometry = solved_split_geometry(solution, window, group)?;
+    Ok(WorkspaceCommandPlan::single(
+        WorkspaceCommand::SetSplitRatio {
+            group,
+            ratio_bp: geometry.stepped_ratio_bp(direction, step_bp),
+        },
+    ))
 }
 
 /// Plan a bounded keyboard splitter step. Pointer drags and keyboard/menu
