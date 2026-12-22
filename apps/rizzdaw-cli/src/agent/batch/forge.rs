@@ -56,8 +56,8 @@ struct Draft {
 enum Source {
     Convert,
     Reprint(RecipeScore),
-    // Exact slot first lifted from the input or installed by live_forge.
-    // The editable draft may diverge, but its baseline must stay in place.
+    // Exact slot currently installed in the transaction document. Only an
+    // identity-checked draft promotion can change that baseline.
     Direct(NativeInstrumentSlot),
 }
 
@@ -168,10 +168,11 @@ impl<'a> Drafts<'a> {
         }
     }
 
-    // The track's original slot remains pinned until transaction preflight.
-    // A preceding patch edit may already have changed its Matrix assignment.
+    // Pattern edits and budget checks compile the transaction document before
+    // final preflight. Promote a pending direct patch with its bound lane so
+    // they never see the new lane against the previous Matrix topology.
     pub(super) fn depth(
-        &self,
+        &mut self,
         doc: &Document,
         action: &Value,
         suffix: &str,
@@ -181,10 +182,17 @@ impl<'a> Drafts<'a> {
         let track = &tracks[i];
         let draft = self
             .active
-            .iter()
+            .iter_mut()
             .find(|d| d.owner == track.id())
             .ok_or("Missing Forge owner")?;
-        let updated = edit::matrix_depth(track, action, suffix, &draft.slot)?;
+        let mut updated = edit::matrix_depth(track, action, suffix, &draft.slot)?;
+        if let Source::Direct(old) = &mut draft.source {
+            if old.id != draft.slot.id || track.native_instrument() != Some(&*old) {
+                return Err("Cannot replace the saved Forge MIDI identity".into());
+            }
+            updated = updated.with_native_instrument(Some(draft.slot.clone()));
+            old.clone_from(&draft.slot);
+        }
         tracks[i] = Arc::new(updated);
         Ok(Arc::new(doc.clone().with_tracks(tracks)))
     }

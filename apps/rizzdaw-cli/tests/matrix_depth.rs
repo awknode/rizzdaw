@@ -220,6 +220,14 @@ fn pending_route_cannot_be_retargeted_or_deleted_until_lane_is_removed() {
     }
     assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
     let active = apply(dir, "Blank.rizz", "Active.rizz", &setup);
+    let mut with_notes = setup.to_vec();
+    with_notes.push(json!({"op":"notes","track":"Lead","notes":[{"start":240,"duration":480,"key":60,"velocity":100}]}));
+    let played = apply(dir, "Blank.rizz", "Played.rizz", &with_notes);
+    assert_eq!(played["forge"]["patch"], active["forge"]["patch"]);
+    assert_eq!(
+        played["forge_lanes"]["lanes"],
+        active["forge_lanes"]["lanes"]
+    );
     assert_eq!(active["forge"]["patch"]["route"], routes());
     assert_eq!(
         active["forge_lanes"]["lanes"][0]["points"][0]["value"],
