@@ -461,6 +461,41 @@ struct Rack<'a> {
     forge: bool,
 }
 
+/// Same selected slot and Forge priority as the mounted inspector. Only the
+/// main poll reads the plugin, even for a native floating Devices window.
+pub(super) fn external_selection(s: &Studio) -> Option<(DeviceTarget, &DeviceSlot, bool)> {
+    if s.page != crate::Page::Devices
+        && !s.bottom_tab_visible(crate::layout::BottomTab::Devices)
+        && !crate::float::Panel::Devices.floated(s)
+    {
+        return None;
+    }
+    let separate = forge_button::in_compose(s);
+    if !separate && super::forge::editing(s) {
+        return None;
+    }
+    let doc = s.song.doc();
+    let track = doc.tracks().get(s.track).filter(|_| !s.fx.master);
+    let (owner, slots, locked) = match track {
+        Some(t) => (
+            DeviceTarget::Track(t.id()),
+            t.devices(),
+            rizz_engine::freeze::is_frozen(t),
+        ),
+        None => (DeviceTarget::Master, doc.master().devices(), false),
+    };
+    let slot = slots
+        .iter()
+        .find(|d| Some(d.id()) == s.fx.device)
+        .or_else(|| slots.first())?;
+    if !matches!(slot.kind(), DeviceKind::Clap { .. })
+        || (s.forge.open && forge_button::status(s, track, separate).available())
+    {
+        return None;
+    }
+    Some((owner, slot.as_ref(), locked))
+}
+
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
     // A bound editor uses the whole Devices surface, even if its track was
     // removed, so the draft can always be inspected and cancelled.
@@ -4009,11 +4044,7 @@ impl Rack<'_> {
             );
         };
         let DeviceKind::Builtin(kind) = slot.kind() else {
-            return panel.center().child(
-                text("External device   /   read only")
-                    .font(SECTION)
-                    .color(t.secondary),
-            );
+            return crate::plugins::device_panel(s, slot, self.locked, w, h);
         };
         let target = self.target;
         let device = slot.id();

@@ -411,30 +411,138 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute((x + 316.) * u, 202. * u),
         );
     }
+    let width = (w - (x + 12.) * u).max(1.);
+    let height = (h - 250. * u).max(1.);
+    panel.child(parameter_rows(s, p, width, height, plugin_name, enabled).absolute(x * u, 250. * u))
+}
+
+/// Mount the same host-backed controls below the Devices strip, including
+/// floating groups. A library open in parallel owns the single edit target.
+pub(super) fn device_panel(
+    s: &Studio,
+    slot: &rizz_core::DeviceSlot,
+    locked: bool,
+    w: f32,
+    h: f32,
+) -> El {
+    let DeviceKind::Clap {
+        plugin_name,
+        instance,
+        plugin_id,
+        ..
+    } = slot.kind()
+    else {
+        return el();
+    };
+    let p = Palette::new(s.style, w, h, 1.);
+    let kind = if plugin_id.starts_with("vst3:") {
+        "VST3"
+    } else {
+        "CLAP"
+    };
+    let live = s.song.ctl.plugin_live(*instance);
+    let state = if !live {
+        "Offline"
+    } else if locked {
+        "Frozen"
+    } else if !slot.enabled() {
+        "Bypassed"
+    } else {
+        "Active"
+    };
+    let name = format!("{plugin_name}   /   {kind}   ·   {state}");
+    let width = (w - 24.).max(1.);
+    let mut panel = el()
+        .key(format!("fx-external-{instance}"))
+        .size(w, h)
+        .clip_rounded(4.)
+        .fill(p.panel)
+        .child(
+            p.label(&name, 15., 650., p.accent)
+                .w(width)
+                .truncate()
+                .help_when_truncated(name)
+                .absolute(12., 8.),
+        );
+    let hint = if !live {
+        Some("Offline · saved state retained. Activate in Plugins after scanning a trusted folder.")
+    } else if s.page == crate::Page::Plugins {
+        Some("Parameter editing is open in the plugin library.")
+    } else if width < 310. || h < 112. {
+        Some("Enlarge Devices to edit plugin parameters.")
+    } else {
+        None
+    };
+    if let Some(message) = hint {
+        panel = panel.child(
+            p.label(message, 13., 500., p.dim)
+                .w(width)
+                .truncate()
+                .help(message)
+                .absolute(12., 34.),
+        );
+    } else {
+        panel = panel.child(
+            parameter_rows(
+                s,
+                &p,
+                width,
+                h - 36.,
+                plugin_name,
+                !locked && slot.enabled(),
+            )
+            .absolute(12., 34.),
+        );
+    }
+    panel
+}
+
+fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, enabled: bool) -> El {
+    let u = p.scale;
+    let width = w / u;
+    let mut panel = el().size(w, h).clip_rounded(1.);
+    if width < 300. || h < 73. * u {
+        return panel.child(
+            p.label("Enlarge to edit parameters", 12., 500., p.dim)
+                .w(w)
+                .truncate(),
+        );
+    }
     match inspector::snapshot(s) {
         Err(message) => {
             return panel.child(
                 p.label(short(message, 54), 13., 500., p.dim)
                     .key("plugin-param-status")
                     .help(message.to_owned())
-                    .absolute(x * u, 258. * u),
+                    .absolute(0., 8. * u),
             );
         }
         Ok(snapshot) => {
             let params = snapshot.rows;
-            let count = ((h / u - 310.) / 35.).floor().max(1.) as usize;
-            let first = rack.param.min(params.len().saturating_sub(1));
+            let count = ((h / u - 40.) / 35.).floor().max(1.) as usize;
+            let first = s.plugins.param.min(params.len().saturating_sub(1));
             let len = params.len();
+            if len == 0 {
+                return panel.child(p.label("No visible plugin parameters", 13., 550., p.dim));
+            }
+            let name_w = (width - 96.) * 0.58;
+            let value_x = name_w + 10.;
             panel = panel
                 .child(
-                    p.label(format!("PARAMETERS   /   {len}"), 12., 650., p.dim)
-                        .absolute(x * u, 258. * u),
+                    p.label(
+                        format!("{}–{} of {len}", first + 1, (first + count).min(len)),
+                        12.,
+                        650.,
+                        p.dim,
+                    )
+                    .absolute(0., 8. * u),
                 )
                 .child(
                     p.control("param-prev", "Previous", 82., false, move |s| {
                         s.plugins.param = first.saturating_sub(count)
                     })
-                    .absolute((x + 268.) * u, 250. * u),
+                    .disabled(first == 0)
+                    .absolute((width - 164.) * u, 0.),
                 )
                 .child(
                     p.control("param-next", "Next", 72., false, move |s| {
@@ -442,10 +550,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             s.plugins.param = first + count
                         }
                     })
-                    .absolute((x + 360.) * u, 250. * u),
+                    .disabled(first + count >= len)
+                    .absolute((width - 72.) * u, 0.),
                 );
             for (i, param) in params.iter().skip(first).take(count).enumerate() {
-                let y = (298. + 35. * i as f32) * u;
+                let y = (46. + 35. * i as f32) * u;
                 let value = param
                     .value_text
                     .clone()
@@ -453,12 +562,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .unwrap_or_else(|| "—".into());
                 panel = panel
                     .child(
-                        p.label(short(&param.info.name, 22), 13., 550., p.dim)
-                            .absolute(x * u, y),
+                        p.label(&param.info.name, 13., 550., p.dim)
+                            .w(name_w * u)
+                            .truncate()
+                            .help_when_truncated(param.info.name.clone())
+                            .absolute(0., y),
                     )
                     .child(
-                        p.label(short(&value, 14), 13., 600., p.accent)
-                            .absolute((x + 178.) * u, y),
+                        p.label(&value, 13., 600., p.accent)
+                            .w(((width - 88. - value_x) * u).max(1.))
+                            .truncate()
+                            .help_when_truncated(value.clone())
+                            .absolute(value_x * u, y),
                     );
                 if enabled
                     && param.is_editable()
@@ -484,8 +599,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                                 param.info.name
                             ))
                             .press_on_return()
-                            .disabled(!(0.0..=1.0).contains(&val) && v == val.clamp(0., 1.))
-                            .absolute((x + 334. + 44. * k as f32) * u, y - 6. * u),
+                            .disabled(v == val.clamp(0., 1.))
+                            .absolute((width - 82. + 44. * k as f32) * u, y - 6. * u),
                         );
                     }
                 }

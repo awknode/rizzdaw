@@ -14,15 +14,27 @@ pub(super) struct Target {
     device: DeviceId,
     instance: PluginInstanceId,
     enabled: bool,
+    library: bool,
 }
 
 fn selected(s: &Studio) -> Option<Target> {
-    if s.page != crate::Page::Plugins
-        || s.welcome.is_some()
-        || s.prompt.is_some()
-        || s.project_path.active()
-    {
+    if s.welcome.is_some() || s.prompt.is_some() || s.project_path.active() {
         return None;
+    }
+    if s.page != crate::Page::Plugins {
+        let (owner, slot, locked) = crate::fx::external_selection(s)?;
+        let DeviceKind::Clap { instance, .. } = slot.kind() else {
+            return None;
+        };
+        return s.song.ctl.plugin_live(*instance).then_some(Target {
+            session: s.session_id,
+            revision: s.song.ctl.document_revision(),
+            owner,
+            device: slot.id(),
+            instance: *instance,
+            enabled: slot.enabled() && !locked,
+            library: false,
+        });
     }
     let doc = s.song.doc();
     let (owner, slots) = match doc.tracks().get(s.track).filter(|_| !s.plugins.master) {
@@ -53,6 +65,7 @@ fn selected(s: &Studio) -> Option<Target> {
         device: slot.id(),
         instance: *instance,
         enabled: slot.enabled(),
+        library: true,
     })
 }
 
@@ -110,6 +123,9 @@ impl Inspector {
 
 pub(super) fn poll(s: &mut Studio) -> bool {
     let target = selected(s);
+    if target.map(|t| t.instance) != s.plugins.inspector.target.map(|t| t.instance) {
+        s.plugins.param = 0;
+    }
     let ctl = &s.song.ctl;
     s.plugins
         .inspector
@@ -202,6 +218,7 @@ mod tests {
             device: DeviceId::new(),
             instance: PluginInstanceId::new(),
             enabled: true,
+            library: true,
         }
     }
 
