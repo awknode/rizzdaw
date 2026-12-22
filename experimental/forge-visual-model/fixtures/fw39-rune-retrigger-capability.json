@@ -1,0 +1,144 @@
+{
+  "boundaries": [
+    "Rune source was inspected exactly through compile-time inclusion; Rune runtime tests were not recompiled or rerun",
+    "canonical oracle operations were executed in rizz-vm, not inside the Rune process",
+    "render bounds are checked-in Rune runtime fixture dimensions/keys, not new screenshots",
+    "no Studio, Rune, DSP or production consumer file was modified"
+  ],
+  "canonicalCapabilityOracle": {
+    "initial": "restart",
+    "resetAfterSteps": "restart",
+    "stepSequence": [
+      {
+        "changed": true,
+        "delta": 1.0,
+        "value": "legato"
+      },
+      {
+        "changed": true,
+        "delta": 1.0,
+        "value": "reset-to-zero"
+      },
+      {
+        "changed": false,
+        "delta": 1.0,
+        "value": "reset-to-zero"
+      },
+      {
+        "changed": true,
+        "delta": -1.0,
+        "value": "legato"
+      },
+      {
+        "changed": true,
+        "delta": -1.0,
+        "value": "restart"
+      }
+    ],
+    "transactionCancelRestoresOpeningPatch": true,
+    "transactionCancelValue": "restart",
+    "transactionDuring": "legato",
+    "typeLegato": "legato"
+  },
+  "exactRenderBoundsEvidence": {
+    "canonicalChoiceNames": [
+      "restart",
+      "legato",
+      "reset-to-zero"
+    ],
+    "focusOrder": "seven ADSR scalar lanes then retrigger at index7/focus stop8 in cohesive ENV section",
+    "primaryRuntimeFixture": {
+      "group": 5,
+      "height": 760.0,
+      "requiredKeys": [
+        "forge-adsr1",
+        "forge-adsr1-preview",
+        "forge-adsr-lanes",
+        "forge-adsr-curve-lanes",
+        "forge-adsr-retrigger"
+      ],
+      "width": 1100.0
+    },
+    "retriggerElementKeys": [
+      "forge-adsr-retrigger",
+      "forge-deep-env1.retrigger",
+      "forge-deep-env1.retrigger-value",
+      "forge-deep-env1.retrigger-back",
+      "forge-deep-env1.retrigger-forward"
+    ],
+    "status": "source/test-structure exact; Rune runtime was not recompiled here"
+  },
+  "fixture": "fw39-rune-retrigger-capability",
+  "fw32ClaimDisposition": {
+    "originalScope": "Studio egui ComboBox direct draft.set in FW32, not Rune",
+    "retiredForRune": [
+      "canonical keyboard step",
+      "pointer/wheel/host step path",
+      "draft/session cancellation evidence"
+    ],
+    "stillOpenForRune": [
+      "per-choice reset input",
+      "exact type entry for choice labels",
+      "per-control ScalarTransaction cancellation"
+    ],
+    "stillOpenForStudioEgui": "unchanged; this row does not fix or invalidate the FW32 Studio egui gap"
+  },
+  "integrationReadyAssertion": "Rune retrigger is not the FW32 Studio ComboBox gap for step/session-cancel behavior, but reset/type/per-control transaction remain concrete minimal capability gaps",
+  "minimalFailingInputsForRemainingRuneGaps": [
+    {
+      "expectedCanonical": "Gesture::Reset restores restart",
+      "input": "focus forge-deep-env1.retrigger after stepping to legato, press Delete",
+      "staticFailure": "finish_lane key match has Left/Down/Right/Up and paging only; no Delete arm"
+    },
+    {
+      "expectedCanonical": "Gesture::Type(\"legato\") selects legato exactly",
+      "input": "focus forge-deep-env1.retrigger, press Enter or type legato",
+      "staticFailure": "finish_lane has no Enter/Text arm and choice lane mounts no exact-entry editor"
+    },
+    {
+      "expectedCanonical": "ScalarTransaction::cancel restores baseline representation",
+      "input": "start a retrigger edit then request per-control local cancel without cancelling whole draft",
+      "staticFailure": "choice_lane/step_control applies immediate draft edits and does not create ScalarTransaction"
+    }
+  ],
+  "runeSourceComparison": {
+    "accesskitOrHostStepPath": true,
+    "choiceLaneUsesCanonicalScalarStep": true,
+    "deleteResetArmInChoiceLane": false,
+    "keyboardStepArms": true,
+    "pointerChevronHitZones": true,
+    "retriggerLaneCallsChoiceLane": true,
+    "sessionCancelEvidence": true,
+    "setValueArmInChoiceLane": false,
+    "textOrEnterEntryArmInChoiceLane": false,
+    "wheelStepPath": true
+  },
+  "runeSourcesReadOnly": [
+    {
+      "keyLines": {
+        "choiceLane": 37,
+        "finishLane": 109,
+        "stepControl": 17
+      },
+      "path": "experimental/rune/src/studio/forge/cohesive.rs"
+    },
+    {
+      "keyLines": {
+        "mount": 309,
+        "retriggerLane": 204
+      },
+      "path": "experimental/rune/src/studio/forge/adsr.rs"
+    },
+    {
+      "keyLines": {
+        "cancelAssertion": 3368,
+        "keyboardStepAssertion": 2420,
+        "runtimeAdsrTest": 2261
+      },
+      "path": "experimental/rune/src/studio/forge/editor.rs"
+    }
+  ],
+  "schema": 1,
+  "source": "canonical ScalarControl/ScalarTransaction execution plus direct compile-time inclusion of real Rune source; Rune test binary was not compiled in this lane",
+  "studioConsumerPin": "6e060c47522d7256beadd22bcf2902cd1a1f2d08"
+}

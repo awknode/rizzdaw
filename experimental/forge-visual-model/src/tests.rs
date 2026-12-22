@@ -4494,3 +4494,81 @@ fn oscillator_preview_invalidation_keys_are_deterministic_and_zero_canonical() {
         .is_err()
     );
 }
+
+#[test]
+fn fw39_fixture_preserves_rune_retrigger_capability_comparison() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw39-rune-retrigger-capability.json"
+    ))
+    .expect("valid FW39 fixture");
+    assert_eq!(fixture["schema"], 1);
+    let canonical = &fixture["canonicalCapabilityOracle"];
+    assert_eq!(canonical["initial"], "restart");
+    assert_eq!(canonical["typeLegato"], "legato");
+    assert_eq!(canonical["transactionDuring"], "legato");
+    assert_eq!(canonical["transactionCancelValue"], "restart");
+    assert_eq!(canonical["transactionCancelRestoresOpeningPatch"], true);
+    let comparison = &fixture["runeSourceComparison"];
+    assert_eq!(comparison["choiceLaneUsesCanonicalScalarStep"], true);
+    assert_eq!(comparison["keyboardStepArms"], true);
+    assert_eq!(comparison["pointerChevronHitZones"], true);
+    assert_eq!(comparison["wheelStepPath"], true);
+    assert_eq!(comparison["accesskitOrHostStepPath"], true);
+    assert_eq!(comparison["sessionCancelEvidence"], true);
+    assert_eq!(comparison["deleteResetArmInChoiceLane"], false);
+    assert_eq!(comparison["textOrEnterEntryArmInChoiceLane"], false);
+    assert_eq!(comparison["setValueArmInChoiceLane"], false);
+    assert_eq!(
+        fixture["fw32ClaimDisposition"]["retiredForRune"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        fixture["minimalFailingInputsForRemainingRuneGaps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn fw40_fixture_preserves_rune_unison_capability_comparison() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw40-rune-unison-capability.json"))
+            .expect("valid FW40 fixture");
+    assert_eq!(fixture["schema"], 1);
+    let canonical = &fixture["canonicalCapabilityOracle"];
+    assert_eq!(canonical["initial"], 1);
+    assert_eq!(canonical["typeFive"], 5);
+    assert_eq!(canonical["transactionDuring"], 5);
+    assert_eq!(canonical["transactionCommitValue"], 5);
+    assert_eq!(canonical["transactionCancelValue"], 1);
+    assert_eq!(canonical["transactionCancelRestoresOpeningPatch"], true);
+    let comparison = &fixture["runeSourceComparison"];
+    for key in [
+        "unisonInCanonicalOscillatorOrder",
+        "scalarStepUsesCanonicalStepGesture",
+        "deleteResetArm",
+        "enterAndTextExactEntryArms",
+        "exactEntryParsesCanonicalDescriptor",
+        "wheelStepPath",
+        "accesskitOrHostStepAndSetValue",
+        "scalarTransactionDrag",
+        "unisonRenderTestPresent",
+    ] {
+        assert_eq!(comparison[key], true, "{key}");
+    }
+    assert_eq!(
+        fixture["fw32ClaimDisposition"]["remainingRuneGap"],
+        "none identified by this comparison for osc1.unison scalar transaction capability"
+    );
+    let bounds = &fixture["exactRenderBoundsEvidence"];
+    assert_eq!(bounds["compactProbe"]["exactStackHeightPx"], 52.0);
+    assert_eq!(
+        bounds["captionBothLayouts"],
+        "5 lanes · vertical ±100 ct · horizontal stereo spread"
+    );
+}

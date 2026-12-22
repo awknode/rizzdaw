@@ -1,0 +1,139 @@
+{
+  "boundaries": [
+    "Rune source was inspected exactly through compile-time inclusion; Rune runtime tests were not recompiled or rerun",
+    "canonical oracle operations were executed in rizz-vm, not inside the Rune process",
+    "render bounds are checked-in Rune assertions, not new screenshots or font measurements",
+    "no Studio, Rune, DSP or production consumer file was modified"
+  ],
+  "canonicalCapabilityOracle": {
+    "initial": 1,
+    "resetAfterUpperClamp": 1,
+    "stepSequence": [
+      {
+        "changed": true,
+        "delta": 1.0,
+        "value": 2
+      },
+      {
+        "changed": true,
+        "delta": 14.0,
+        "value": 16
+      },
+      {
+        "changed": false,
+        "delta": 1.0,
+        "value": 16
+      },
+      {
+        "changed": true,
+        "delta": -1.0,
+        "value": 15
+      },
+      {
+        "changed": true,
+        "delta": -14.0,
+        "value": 1
+      }
+    ],
+    "transactionCancelRestoresOpeningPatch": true,
+    "transactionCancelValue": 1,
+    "transactionCommitEnd": "Commit { changed: true }",
+    "transactionCommitValue": 5,
+    "transactionDuring": 5,
+    "typeFive": 5
+  },
+  "exactRenderBoundsEvidence": {
+    "accessibilityName": "Oscillator 1 unison stack display",
+    "captionBothLayouts": "5 lanes · vertical ±100 ct · horizontal stereo spread",
+    "compactProbe": {
+      "exactStackHeightPx": 52.0,
+      "flushLeftTolerancePx": 1.0,
+      "height": 900.0,
+      "width": 520.0,
+      "widthEqualityTolerancePx": 1.0
+    },
+    "expandedProbe": {
+      "height": 900.0,
+      "placementAssertion": "stack x is greater than section x +200",
+      "width": 1100.0
+    },
+    "maximumSpreadText": [
+      "lane 1: +0.00 ct, L 100%",
+      "lane 3: +0.00 ct, centre",
+      "lane 5: +0.00 ct, R 100%"
+    ],
+    "status": "checked-in Rune runtime test assertions inspected; Rune runtime was not recompiled here",
+    "zeroDetuneLaneText": "lane 1..5 each +0.00 ct"
+  },
+  "fixture": "fw40-rune-unison-capability",
+  "fw32ClaimDisposition": {
+    "originalScope": "Studio egui integer Slider direct draft.set in FW32, not Rune",
+    "remainingRuneGap": "none identified by this comparison for osc1.unison scalar transaction capability",
+    "retiredForRune": [
+      "canonical keyboard step",
+      "reset input",
+      "exact type input",
+      "host/accesskit step and set-value paths",
+      "scalar transaction drag commit/cancel semantics"
+    ],
+    "stillOpenForStudioEgui": "unchanged; this row does not fix or invalidate the FW32 Studio egui gap"
+  },
+  "integrationReadyAssertion": "retire DRIFT-CAPABILITY-UNISON-TRANSACTION-GAP as inapplicable to real Rune; keep it scoped only to Studio egui",
+  "minimalInputsNowPassingThroughCanonicalOracle": [
+    {
+      "input": "step osc1.unison +1",
+      "observed": "1 -> 2 through canonical step_gesture"
+    },
+    {
+      "input": "step above 16",
+      "observed": "clamped at 16 without further change"
+    },
+    {
+      "input": "Delete/reset",
+      "observed": "returns default1"
+    },
+    {
+      "input": "type 5",
+      "observed": "canonical parse writes5"
+    },
+    {
+      "input": "drag transaction cancel after change to5",
+      "observed": "opening patch representation restored"
+    },
+    {
+      "input": "1100x900 and520x900 stack layouts",
+      "observed": "same canonical caption/accessibility text; compact height52 and full-width/flush bounds in checked-in Rune assertions"
+    }
+  ],
+  "runeSourceComparison": {
+    "accesskitOrHostStepAndSetValue": true,
+    "deleteResetArm": true,
+    "enterAndTextExactEntryArms": true,
+    "exactEntryParsesCanonicalDescriptor": true,
+    "scalarStepUsesCanonicalStepGesture": true,
+    "scalarTransactionDrag": true,
+    "unisonInCanonicalOscillatorOrder": true,
+    "unisonRenderTestPresent": true,
+    "wheelStepPath": true
+  },
+  "runeSourcesReadOnly": [
+    {
+      "keyLines": {
+        "exactEntrySubmit": 527,
+        "knob": 190,
+        "stepScalar": 26,
+        "transactionBegin": 324
+      },
+      "path": "experimental/rune/src/studio/forge/controls.rs"
+    },
+    {
+      "keyLines": {
+        "unisonRenderTest": 6225
+      },
+      "path": "experimental/rune/src/studio/forge/editor.rs"
+    }
+  ],
+  "schema": 1,
+  "source": "canonical ScalarControl/ScalarTransaction execution plus direct compile-time inclusion of real Rune source; Rune test binary was not compiled in this lane",
+  "studioConsumerPin": "6e060c47522d7256beadd22bcf2902cd1a1f2d08"
+}
