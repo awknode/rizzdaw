@@ -1,0 +1,167 @@
+use super::*;
+use crate::{Controller, Score};
+use rizz_core::{BuiltinKind, edit::DeviceTarget};
+use rizzdaw_rune::controller::export::{WavDepth, WavRange};
+use rune::{Env, Key, KeyEvent, Runtime};
+use std::{path::Path, time::Instant};
+
+#[test]
+fn rune_add_play_apply_print_and_restore() -> anyhow::Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = Controller::create(&dir.path().join("Keys.rizz"))?;
+    let mut s = Studio::new(Score::load(&path, true)?);
+    s.switch(Page::Tracks);
+    let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+    rt.frame(0.016);
+    rt.click("track-manifold");
+    rt.frame(0.016);
+    assert!(rt.state.page == Page::Notes, "{}", rt.state.notice);
+    let (id, part) = selected(&rt.state).unwrap();
+    let key = KeyEvent::from(Key::Text("a".into()));
+    rt.update(|s, tx| assert!(crate::studio_key_capture(s, &key, tx)));
+    let until = Instant::now() + Duration::from_secs(15);
+    while !crate::typing::ready(&rt.state) && Instant::now() < until {
+        rt.update(|s, tx| {
+            crate::typing::poll(s, tx);
+        });
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert!(crate::typing::ready(&rt.state), "{}", rt.state.notice);
+    rt.update(|s, tx| assert!(crate::typing::up(s, &key, tx)));
+    for k in [
+        "part-12-0",
+        "part-5-4",
+        "part-13-0",
+        "part-13-4",
+        "part-13-4",
+        "part-tone",
+    ] {
+        rt.click(k);
+        rt.frame(0.016);
+    }
+    let (_, edited) = selected(&rt.state).unwrap();
+    assert_eq!(edited.notes().len(), 2);
+    assert_eq!(edited.lanes().brightness.len(), 2);
+    assert_eq!(edited.lanes().brightness[1].value, 0.38);
+    rt.click("manifold-preset-1");
+    rt.frame(0.016);
+    let rev = rt.state.song.ctl.document_revision();
+    rt.click("manifold-btn-Apply");
+    rt.frame(0.016);
+    assert_eq!(rt.state.song.ctl.document_revision(), rev + 1);
+    let (_, applied) = selected(&rt.state).unwrap();
+    assert_ne!(applied.base(), part.base());
+    assert_eq!(applied.lanes(), edited.lanes());
+    rt.click("part-print");
+    let until = Instant::now() + Duration::from_secs(15);
+    while rt.state.native.job.is_some() && Instant::now() < until {
+        rt.update(|s, tx| {
+            poll(s, tx);
+        });
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.song.doc().track(id).unwrap().clips().len(),
+        1,
+        "{}",
+        rt.state.notice
+    );
+    rt.click("part-restore");
+    rt.frame(0.016);
+    assert!(rt.state.song.doc().track(id).unwrap().clips().is_empty());
+    assert_eq!(selected(&rt.state).unwrap().1, applied);
+    Ok(())
+}
+
+fn delivery(
+    ctl: &Controller,
+    dir: &Path,
+) -> anyhow::Result<std::collections::BTreeMap<String, blake3::Hash>> {
+    let folder = ctl
+        .export_delivery_async_to(dir, WavRange::Song, WavDepth::Float32)?
+        .join()
+        .unwrap()?;
+    let mut hashes = std::collections::BTreeMap::new();
+    let mut length = None;
+    for file in std::fs::read_dir(folder)? {
+        let path = file?.path();
+        if !path.extension().is_some_and(|ext| ext == "wav") {
+            continue;
+        }
+        let reader = hound::WavReader::open(&path)?;
+        assert_eq!(reader.spec().channels, 2);
+        assert_eq!(reader.spec().sample_rate, ctl.render_rate());
+        let frames = reader.duration();
+        assert_eq!(*length.get_or_insert(frames), frames);
+        let mut pcm = blake3::Hasher::new();
+        let mut peak = 0f32;
+        for sample in reader.into_samples::<f32>() {
+            let sample = sample?;
+            assert!(sample.is_finite());
+            peak = peak.max(sample.abs());
+            pcm.update(&sample.to_le_bytes());
+        }
+        assert!(peak > 0.00001, "silent output: {path:?}");
+        hashes.insert(
+            path.file_name().unwrap().to_string_lossy().to_string(),
+            pcm.finalize(),
+        );
+    }
+    assert_eq!(hashes.len(), 3);
+    assert!(hashes.contains_key("Master.wav"));
+    eprintln!("mixed delivery frames={length:?} PCM blake3={hashes:?}");
+    Ok(hashes)
+}
+
+#[test]
+fn forge_and_string_group_filter_and_aligned_delivery_survive_reopen() -> anyhow::Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = Controller::create(&dir.path().join("Mixed.rizz"))?;
+    let mut ctl = Controller::open(&path, true)?;
+    let forge = ctl.add_forge_track("Gold Finch")?;
+    let phrase = ctl.project().track(forge).unwrap().clips()[0].clone();
+    ctl.add_note(&phrase, 0, 48, 95)?;
+    let snap = ctl.project().clone();
+    let string = ctl.add_manifold_track(&snap)?;
+    let snap = ctl.project().clone();
+    let Source::Native(part) = inspect(&snap, string, true)? else {
+        anyhow::bail!("missing instrument")
+    };
+    let instance = part.instance();
+    ctl.replace_manifold_notes(
+        &snap,
+        string,
+        instance,
+        vec![Note {
+            occurrence: 0,
+            channel: 1,
+            key: 64,
+            velocity: 96,
+            start: 240,
+            duration: 720,
+        }],
+    )?;
+    let group = ctl.add_mix_bus(rizz_engine::mix::Role::Group)?;
+    ctl.set_mix_output(string, Some(group))?;
+    ctl.insert_builtin(DeviceTarget::Track(string), 0, BuiltinKind::Filter)?;
+    let job = ctl
+        .prepare_manifold_print(string, instance, 1920)?
+        .render_native()?;
+    ctl.commit_manifold_print(job)?;
+    let before = delivery(&ctl, dir.path())?;
+    let saved = dir.path().join("Mixed saved.rizz");
+    ctl.save_as(&saved)?;
+    drop(ctl);
+    let ctl = Controller::open(&saved, true)?;
+    assert_eq!(delivery(&ctl, dir.path())?, before);
+    let Source::Native(part) = inspect(ctl.project(), string, true)? else {
+        anyhow::bail!("lost native part")
+    };
+    assert_eq!(part.notes()[0].occurrence, 0);
+    assert_eq!(
+        Controller::midi_grid(&ctl.project().track(forge).unwrap().clips()[0])?.notes[0].key,
+        48
+    );
+    Ok(())
+}

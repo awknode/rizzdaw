@@ -1,0 +1,513 @@
+//! Private Notes-page composition. One off-thread dry print at a time; the
+//! arrangement always plays the ordinary verified clip through the track mix.
+use super::{Page, Palette, Studio, manifold as ui};
+use rizz_core::{DeviceId, TrackId};
+use rizz_engine::automation::{Point, Shape};
+use rizzdaw_rune::controller::manifold::{
+    Instrument, Source, Values, inspect, print::Prepared, score::Note,
+};
+use rune::{Cx, El, ScrollSpec, Tx, col, row};
+use std::{sync::mpsc, time::Duration};
+
+const BAR: i64 = 3840;
+const STEP: i64 = 240;
+
+#[cfg(test)]
+#[path = "native_part/tests.rs"]
+mod tests;
+
+#[derive(Default)]
+pub struct State {
+    panel: Option<ui::State>,
+    bound: Option<(TrackId, DeviceId, u64)>,
+    generation: u64,
+    tone: bool,
+    bar: i64,
+    octave: i32,
+    job: Option<mpsc::Receiver<anyhow::Result<Prepared>>>,
+}
+
+fn selected(s: &Studio) -> Option<(TrackId, Instrument)> {
+    let t = s.song.doc().tracks().get(s.track)?;
+    if !crate::typing::native_candidate(t) {
+        return None;
+    }
+    let Source::Native(part) = inspect(s.song.doc(), t.id(), true).ok()? else {
+        return None;
+    };
+    Some((t.id(), part))
+}
+
+pub fn add(s: &mut Studio) {
+    if !crate::forge::can_add_track(s) {
+        return;
+    }
+    let snapshot = s.song.doc().clone();
+    let mut added = None;
+    s.run(|ctl| {
+        added = Some(ctl.add_manifold_track(&snapshot)?);
+        Ok(())
+    });
+    if let Some(i) = s
+        .song
+        .doc()
+        .tracks()
+        .iter()
+        .position(|t| Some(t.id()) == added)
+    {
+        crate::forge::track_added(s);
+        s.select_track(i);
+        s.switch(Page::Notes);
+        s.native.tone = false;
+        s.native.bar = 0;
+        s.native.octave = 0;
+        sync(s);
+    }
+}
+
+fn array(v: Values) -> [f32; 7] {
+    [
+        v.decay,
+        v.brightness,
+        v.pick_position,
+        v.stiffness,
+        v.bow_pressure,
+        v.stereo_width,
+        v.level,
+    ]
+}
+
+fn sync(s: &mut Studio) -> bool {
+    if s.page != Page::Notes {
+        return false;
+    }
+    let rev = s.song.ctl.document_revision();
+    let Some(track) = s.song.doc().tracks().get(s.track) else {
+        return false;
+    };
+    if s.native
+        .bound
+        .is_some_and(|(id, _, r)| id == track.id() && r == rev)
+    {
+        return false;
+    }
+    let Some((id, part)) = selected(s) else {
+        return false;
+    };
+    let owner = part.instance();
+    let applied = array(part.base());
+    if let Some(panel) = s.native.panel.as_mut()
+        && let Some((tid, device, _)) = s.native.bound
+        && (tid, device) == (id, owner)
+        && let Some(editor) = &panel.editor
+        && panel
+            .instance(editor.instance)
+            .is_some_and(|i| editor.dirty(i))
+    {
+        let instance = editor.instance;
+        let _ = ui::reduce(
+            panel,
+            ui::Action::HostReplaced {
+                instance,
+                revision: rev,
+                applied,
+            },
+        );
+        s.native.bound = Some((id, owner, rev));
+        return true;
+    }
+    // The UI's u64 is an ephemeral handle. Never truncate a persisted UUID.
+    s.native.generation = s.native.generation.wrapping_add(1);
+    let handle = ui::InstanceId(s.native.generation);
+    let mut panel = ui::State {
+        instances: vec![ui::Instance {
+            id: handle,
+            name: track.name().to_owned(),
+            health: ui::Health::Ready,
+            applied,
+            revision: rev,
+            original_bytes: None,
+        }],
+        editor: None,
+        add_flow: Default::default(),
+        presets: Vec::new(),
+        preset_search: Default::default(),
+        favorites_only: false,
+        list_cursor: 0,
+        notice: None,
+    };
+    for preset in rizz_manifold_instrument::FACTORY_PRESETS {
+        if let Ok(values) = ui::descriptor::parse_core_state(preset.state_json) {
+            panel.presets.push(ui::Preset {
+                name: preset.name.into(),
+                values,
+                favorite: false,
+            });
+        }
+    }
+    if let Some(old) = s.native.panel.take() {
+        for p in &mut panel.presets {
+            p.favorite = old.presets.iter().any(|f| f.name == p.name && f.favorite);
+        }
+    }
+    let _ = ui::reduce(&mut panel, ui::Action::OpenEditor(handle));
+    s.native.panel = Some(panel);
+    s.native.bound = Some((id, owner, rev));
+    true
+}
+
+impl ui::Host for Studio {
+    fn manifold(&self) -> &ui::State {
+        self.native.panel.as_ref().expect("mounted native panel")
+    }
+    fn manifold_mut(&mut self) -> &mut ui::State {
+        self.native.panel.as_mut().expect("mounted native panel")
+    }
+    fn development_fixture(&self) -> bool {
+        false
+    }
+    fn emit_batch(&mut self, intents: Vec<ui::Intent>) {
+        let Some(ui::Intent::SetParam { instance, .. }) = intents.first() else {
+            return;
+        };
+        let instance = *instance;
+        let Some((track, owner, rev)) = self.native.bound else {
+            return;
+        };
+        let Some((id, state)) = selected(self) else {
+            return;
+        };
+        if (track, owner, rev) != (id, state.instance(), self.song.ctl.document_revision()) {
+            self.notice = "Selection changed · reopen the instrument".into();
+            return;
+        }
+        if self.manifold().instance(instance).is_none() {
+            return;
+        }
+        let mut base = state.base();
+        for intent in intents {
+            let ui::Intent::SetParam {
+                instance: handle,
+                key,
+                value,
+            } = intent
+            else {
+                return;
+            };
+            if handle != instance {
+                return;
+            }
+            match key {
+                "decay" => base.decay = value,
+                "brightness" => base.brightness = value,
+                "pickPosition" => base.pick_position = value,
+                "stiffness" => base.stiffness = value,
+                "bowPressure" => base.bow_pressure = value,
+                "stereoWidth" => base.stereo_width = value,
+                "level" => base.level = value,
+                _ => return,
+            }
+        }
+        if base == state.base() {
+            return;
+        }
+        let snapshot = self.song.doc().clone();
+        self.run(|c| c.apply_manifold_edit(&snapshot, id, owner, base, state.lanes().clone()));
+        if !self.notice.is_empty() {
+            self.native.bound = None;
+            sync(self);
+        } else {
+            self.native.bound = Some((id, owner, self.song.ctl.document_revision()));
+        }
+    }
+}
+
+fn toggle(s: &mut Studio, start: i64, key: u8) {
+    let Some((id, state)) = selected(s) else {
+        return;
+    };
+    let snapshot = s.song.doc().clone();
+    let mut notes = state.notes().to_vec();
+    if let Some(i) = notes
+        .iter()
+        .position(|n| n.start == start && n.key == key && n.channel == 0)
+    {
+        notes.remove(i);
+    } else {
+        let Some(occurrence) = (1..=4097).find(|n| notes.iter().all(|note| note.occurrence != *n))
+        else {
+            return;
+        };
+        notes.push(Note {
+            occurrence,
+            channel: 0,
+            key,
+            velocity: 96,
+            start,
+            duration: STEP,
+        });
+        notes.sort_by_key(|n| n.start);
+    }
+    s.run(|ctl| ctl.replace_manifold_notes(&snapshot, id, state.instance(), notes));
+}
+
+fn lane(s: &mut Studio, decay: bool, tick: i64) {
+    let Some((id, state)) = selected(s) else {
+        return;
+    };
+    let snapshot = s.song.doc().clone();
+    let mut lanes = state.lanes().clone();
+    let points = if decay {
+        &mut lanes.decay
+    } else {
+        &mut lanes.brightness
+    };
+    let levels = if decay {
+        [0.25, 1., 3., 8.]
+    } else {
+        [0.12, 0.38, 0.65, 1.]
+    };
+    match points.binary_search_by_key(&tick, |p| p.tick) {
+        Ok(i) => {
+            if let Some(value) = levels.into_iter().find(|v| *v > points[i].value) {
+                points[i].value = value;
+            } else {
+                points.remove(i);
+            }
+        }
+        Err(i) => points.insert(
+            i,
+            Point {
+                tick,
+                value: levels[0],
+                shape: Shape::Linear,
+            },
+        ),
+    }
+    s.run(|ctl| ctl.apply_manifold_edit(&snapshot, id, state.instance(), state.base(), lanes));
+}
+
+fn print(s: &mut Studio) {
+    if s.native.job.is_some() {
+        return;
+    }
+    let Some((id, state)) = selected(s) else {
+        return;
+    };
+    let Some(last) = state.notes().iter().map(|n| n.start + n.duration).max() else {
+        s.notice = "Add notes before printing".into();
+        return;
+    };
+    let Some(end) = last.checked_add(960) else {
+        return;
+    };
+    let request = match s.song.ctl.prepare_manifold_print(id, state.instance(), end) {
+        Ok(v) => v,
+        Err(e) => {
+            s.notice = e.to_string();
+            return;
+        }
+    };
+    let (send, rx) = mpsc::sync_channel(1);
+    match std::thread::Builder::new()
+        .name("manifold-print".into())
+        .spawn(move || {
+            let _ = send.send(request.render_native());
+        }) {
+        Ok(_) => {
+            s.native.job = Some(rx);
+            s.notice = "Rendering Plucked String…".into();
+            s.pending = 6;
+        }
+        Err(e) => s.notice = e.to_string(),
+    }
+}
+
+pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    let changed = sync(s);
+    let Some(rx) = &s.native.job else {
+        return changed;
+    };
+    match rx.try_recv() {
+        Err(mpsc::TryRecvError::Empty) => {
+            tx.wake_after(Duration::from_millis(16));
+            return changed;
+        }
+        Err(_) => s.notice = "Print worker stopped · edit preserved".into(),
+        Ok(Err(e)) => s.notice = e.to_string(),
+        Ok(Ok(job)) => {
+            s.run(|ctl| ctl.commit_manifold_print(job).map(drop));
+            if s.notice.is_empty() {
+                s.notice = "Printed · play through the mixer or restore the notes to edit".into();
+            }
+        }
+    }
+    s.native.job = None;
+    true
+}
+
+pub fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32) -> Option<El> {
+    if s.page != Page::Notes
+        || !crate::typing::native_candidate(s.song.doc().tracks().get(s.track)?)
+    {
+        return None;
+    }
+    let u = p.scale;
+    let mut root = col()
+        .size(w, h)
+        .fill(p.bg)
+        .padding(14. * u)
+        .gap(8. * u)
+        .scroll(ScrollSpec::default());
+    let Some((id, state)) = selected(s) else {
+        return Some(root.child(p.label(
+            "Manifold unavailable · stored part preserved",
+            15.,
+            650.,
+            p.dim,
+        )));
+    };
+    let owner = state.instance();
+    let printed = !s.song.doc().track(id)?.clips().is_empty();
+    let snapshot = s.song.doc().clone();
+    let mut actions = row()
+        .gap(6. * u)
+        .center_y()
+        .child(p.control("part-grid", "Notes", 84., !s.native.tone, |s| {
+            s.native.tone = false
+        }))
+        .child(
+            p.control("part-tone", "Instrument", 114., s.native.tone, |s| {
+                s.native.tone = true
+            }),
+        );
+    actions = actions.child(if printed {
+        p.control("part-restore", "Restore notes", 148., false, move |s| {
+            s.run(|c| c.restore_manifold_part(&snapshot, id, owner))
+        })
+    } else {
+        p.control(
+            "part-print",
+            if s.native.job.is_some() {
+                "Printing…"
+            } else {
+                "Print to track"
+            },
+            148.,
+            false,
+            print,
+        )
+    });
+    actions = actions.child(p.control("part-arrange", "Arrange", 94., false, |s| {
+        s.switch(Page::Arrange)
+    }));
+    root = root.child(actions);
+    let status = if printed {
+        if state.backing_current(s.song.doc(), s.song.ctl.render_rate()) {
+            "Printed · restore notes before editing"
+        } else {
+            "Backing has changed · check timing and media"
+        }
+    } else {
+        "Dry preview · A W S E D F T G Y H U J K   /   Print for playback, FX and export"
+    };
+    root = root.child(p.label(status, 13., 600., p.accent));
+    if s.native.tone
+        && !printed
+        && s.native.bound == Some((id, owner, s.song.ctl.document_revision()))
+        && s.native.panel.is_some()
+    {
+        return Some(root.child(ui::panel::view(s, cx, s.direction().tokens(), w < 920. * u)));
+    }
+    let bar = s.native.bar;
+    let octave = s.native.octave;
+    root = root.child(
+        row()
+            .gap(6. * u)
+            .center_y()
+            .child(p.control("part-back", "‹ Bar", 64., false, |s| {
+                s.native.bar = (s.native.bar - 1).max(0)
+            }))
+            .child(p.label(format!("Bar {}", bar + 1), 14., 700., p.ink))
+            .child(p.control("part-next", "Bar ›", 64., false, |s| {
+                s.native.bar = (s.native.bar + 1).min(255)
+            }))
+            .child(p.control("part-down", "Oct −", 72., false, |s| {
+                s.native.octave = (s.native.octave - 1).max(-3)
+            }))
+            .child(p.control("part-up", "Oct +", 72., false, |s| {
+                s.native.octave = (s.native.octave + 1).min(3)
+            }))
+            .child(p.label(format!("{} notes", state.notes().len()), 13., 500., p.dim)),
+    );
+    let cell = ((w / u - 142.) / 16.).clamp(20., 90.);
+    for i in 0..15 {
+        let pitch = 60 + 12 * octave + 12 - i;
+        let key = pitch as u8;
+        let name = match i {
+            13 => "Brightness".to_string(),
+            14 => "Decay · s".to_string(),
+            _ => format!(
+                "{}{}",
+                [
+                    "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"
+                ][(pitch % 12) as usize],
+                pitch / 12 - 1
+            ),
+        };
+        let mut strip = row()
+            .center_y()
+            .gap(2. * u)
+            .child(p.label(name.clone(), 12., 600., p.dim).w(92. * u));
+        for j in 0..16 {
+            let tick = bar * BAR + j * STEP;
+            let (active, label) = if i < 13 {
+                let on = state
+                    .notes()
+                    .iter()
+                    .any(|n| n.start == tick && n.key == key && n.channel == 0);
+                (
+                    on,
+                    if on {
+                        "●".into()
+                    } else if j % 4 == 0 {
+                        format!("{}", 1 + j / 4)
+                    } else {
+                        "·".into()
+                    },
+                )
+            } else {
+                let lane = if i == 14 {
+                    &state.lanes().decay
+                } else {
+                    &state.lanes().brightness
+                };
+                match lane.iter().find(|v| v.tick == tick) {
+                    Some(v) => (true, format!("{}", v.value)),
+                    None => (false, "·".into()),
+                }
+            };
+            strip = strip.child(
+                p.control(&format!("part-{i}-{j}"), &label, cell, active, move |s| {
+                    if printed {
+                        s.notice = "Restore notes before editing".into();
+                        return;
+                    }
+                    if i < 13 {
+                        toggle(s, tick, key)
+                    } else {
+                        lane(s, i == 14, tick)
+                    }
+                })
+                .label(format!("{name}, step {}, {label}", j + 1)),
+            );
+        }
+        root = root.child(strip);
+    }
+    Some(root.child(p.label(
+        "Click a step to add or remove a sixteenth note. Click a lane to cycle values, then clear.",
+        12.,
+        500.,
+        p.dim,
+    )))
+}

@@ -14,6 +14,13 @@ mod journey;
 mod layout;
 #[path = "../studio/link.rs"]
 mod link;
+#[cfg(feature = "manifold-experimental")]
+#[allow(dead_code)]
+#[path = "../studio/manifold/mod.rs"]
+mod manifold;
+#[cfg(feature = "manifold-experimental")]
+#[path = "../studio/native_part.rs"]
+mod native_part;
 #[path = "../studio/projmeta.rs"]
 mod projmeta;
 #[path = "../studio/recents.rs"]
@@ -153,6 +160,8 @@ pub struct Studio {
     fx: fx::State,
     forge: forge::State,
     typing: typing::State,
+    #[cfg(feature = "manifold-experimental")]
+    native: native_part::State,
     page: Page,
     prompt: Option<Transition>,
     ui_zoom: f32,
@@ -451,6 +460,8 @@ impl Studio {
             fx: Default::default(),
             forge: Default::default(),
             typing: Default::default(),
+            #[cfg(feature = "manifold-experimental")]
+            native: Default::default(),
             page: Page::Arrange,
             prompt: None,
             ui_zoom,
@@ -796,6 +807,10 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
     finished |= forge::poll(s, tx);
+    #[cfg(feature = "manifold-experimental")]
+    {
+        finished |= native_part::poll(s, tx);
+    }
     // Drain MIDI releases before installing a cold monitor and replaying
     // its surviving attacks, after revalidating the editor session.
     finished |= midiin::poll(s, tx);
@@ -1098,7 +1113,16 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             tree = tree.child(bottom::splitter(&palette, w, h - bottom - footer, avail));
         }
     } else {
-        tree = tree.child(session::page(s, &palette, w, h - top - footer).absolute(0., top));
+        let height = h - top - footer;
+        #[cfg(feature = "manifold-experimental")]
+        let native = native_part::view(s, cx, &palette, w, height);
+        #[cfg(not(feature = "manifold-experimental"))]
+        let native: Option<El> = None;
+        tree = tree.child(
+            native
+                .unwrap_or_else(|| session::page(s, &palette, w, height))
+                .absolute(0., top),
+        );
     }
     let footer_text = if s.output.busy() {
         "Rendering WAV snapshot…    /    You can keep editing".to_string()

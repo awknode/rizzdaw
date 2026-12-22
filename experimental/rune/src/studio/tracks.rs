@@ -190,6 +190,30 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute((460. + 106. * i as f32) * u, 16. * u),
         );
     }
+    #[cfg(feature = "manifold-experimental")]
+    {
+        panel = panel.child(
+            p.control(
+                "track-manifold",
+                "+ Plucked String",
+                150.,
+                false,
+                crate::native_part::add,
+            )
+            .absolute(238. * u, h - 42. * u),
+        );
+        if tracks
+            .get(s.track)
+            .is_some_and(|t| crate::typing::native_candidate(t))
+        {
+            panel = panel.child(
+                p.control("track-manifold-open", "Edit part", 92., false, |s| {
+                    s.switch(crate::Page::Notes)
+                })
+                .absolute(394. * u, h - 42. * u),
+            );
+        }
+    }
     for (i, t) in tracks.iter().enumerate().skip(start).take(rows) {
         let id = t.id();
         let y = (66. + 38. * (i - start) as f32) * u;

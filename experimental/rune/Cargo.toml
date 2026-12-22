@@ -16,6 +16,11 @@ manifold-experimental = ["dep:rizz-manifold-instrument"]
 # must exist in this crate for the cfgs in that shared source to be well-formed.
 journey-capture = []
 
+[[bin]]
+name = "manifold_preview"
+path = "src/bin/manifold_preview.rs"
+required-features = ["manifold-experimental"]
+
 [dependencies]
 rizz-manifold-instrument = { path = "../manifold-instrument", optional = true }
 anyhow = "1"
