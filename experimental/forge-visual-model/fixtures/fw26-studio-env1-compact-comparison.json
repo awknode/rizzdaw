@@ -1,0 +1,259 @@
+{
+  "boundaries": [
+    "numeric studio rows are exact transform-chain mirrors, not rendered egui measurements; no GUI frame or font rasterization was run",
+    "wire-bit drift is presentation/input precision drift, not evidence of audible DSP error; physical readout rounding may hide it",
+    "retrigger direct ComboBox selection is validated by Draft::set but does not provide canonical transaction cancellation",
+    "no Studio behavior is changed and no product UI is joined"
+  ],
+  "compactLayoutComparison": {
+    "actualStudioControlGeometry": "continuous bend uses Knob diameter68; noninline allocation width max(d,56)=68 and height d+34=102; choice branch reserves width134 and uses ComboBox width134",
+    "actualStudioModulation": "Mod page uses two columns only when whole available width >=1080; envelope card is one column content with horizontal_wrapped control rows and no env-specific 560 breakpoint",
+    "canonicalModel": "ENV section width280 minimum, compact below560, expanded at exactly560; required height390 compact/454 expanded",
+    "driftByKey": {
+      "env1.attack_curve": "f32 knob position quantization can differ in wire bits while readout/step direction remain aligned",
+      "env1.decay_curve": "same f32 quantization class",
+      "env1.release_curve": "same f32 quantization class",
+      "env1.retrigger": "final direct choice values match, but keyboard step/reset/cancel capability is missing in Studio ComboBox branch",
+      "layoutBreakpoint": "canonical env-specific 560 vs Studio page-wide 1080 columns/horizontal wrapping"
+    },
+    "width1079": "single-column layout despite narrow overall host; bend row can use full column width",
+    "width1080": "two-column layout; each column is narrower and subject to horizontal wrapping, but no canonical 560 tier is measured or reported"
+  },
+  "fixture": "fw26-studio-env1-compact-comparison",
+  "retriggerComparison": {
+    "actualStudioTransform": "egui ComboBox direct draft.set(key, json!(item)); no scalar transaction, keyboard step, reset gesture, cancellation transaction or accesskit numeric step in this branch",
+    "canonicalChoices": [
+      "restart",
+      "legato",
+      "reset-to-zero"
+    ],
+    "canonicalOneCoarseStepWire": "legato",
+    "canonicalResetAfterStepWire": "restart",
+    "capabilityDrift": {
+      "cancel": "canonical ScalarTransaction can cancel and restore opening bits; Studio ComboBox edits immediately with no local cancel transaction",
+      "fine": "fine input is irrelevant/discrete in canonical contract and absent in Studio branch",
+      "keyboardStep": "canonical supports exact one-item coarse step; Studio ComboBox branch has no canonical keyboard step implementation",
+      "reset": "canonical Reset returns restart; Studio ComboBox branch has no reset input"
+    },
+    "finalWireEqual": true,
+    "key": "env1.retrigger",
+    "studioDirectComboBoxLegatoWire": "legato"
+  },
+  "scalarComparisons": [
+    {
+      "coarse1": {
+        "bitEqualFinal": false,
+        "canonicalFinal": 0.51,
+        "canonicalFirstFive": [
+          0.51
+        ],
+        "firstBitDifferenceStep": 1,
+        "maxAbsDifference": 9.536743172944284e-9,
+        "studioFinal": 0.5099999904632568,
+        "studioFirstFive": [
+          0.5099999904632568
+        ]
+      },
+      "coarse10": {
+        "bitEqualFinal": false,
+        "canonicalFinal": 0.6000000000000001,
+        "canonicalFirstFive": [
+          0.51,
+          0.52,
+          0.53,
+          0.54,
+          0.55
+        ],
+        "firstBitDifferenceStep": 1,
+        "maxAbsDifference": 9.536743172944284e-8,
+        "studioFinal": 0.5999999046325684,
+        "studioFirstFive": [
+          0.5099999904632568,
+          0.5199999809265137,
+          0.5299999713897705,
+          0.5399999618530273,
+          0.5499999523162842
+        ]
+      },
+      "fine10": {
+        "bitEqualFinal": false,
+        "canonicalFinal": 0.51,
+        "canonicalFirstFive": [
+          0.501,
+          0.502,
+          0.503,
+          0.504,
+          0.505
+        ],
+        "firstBitDifferenceStep": 1,
+        "maxAbsDifference": 1.2874603272372553e-7,
+        "studioFinal": 0.5099998712539673,
+        "studioFirstFive": [
+          0.5009999871253967,
+          0.5019999742507935,
+          0.5029999613761902,
+          0.5039999485015869,
+          0.5049999356269836
+        ]
+      },
+      "key": "env1.attack_curve",
+      "resetAfterThreeSteps": {
+        "absDifference": 0.0,
+        "bitEqual": true,
+        "canonicalWire": 0.5,
+        "studioWire": 0.5
+      },
+      "typed": {
+        "absDifference": 2.384185793236071e-8,
+        "bitEqual": false,
+        "canonicalWire": 0.6,
+        "studioWire": 0.6000000238418579
+      },
+      "typedInput": "20"
+    },
+    {
+      "coarse1": {
+        "bitEqualFinal": false,
+        "canonicalFinal": 0.51,
+        "canonicalFirstFive": [
+          0.51
+        ],
+        "firstBitDifferenceStep": 1,
+        "maxAbsDifference": 9.536743172944284e-9,
+        "studioFinal": 0.5099999904632568,
+        "studioFirstFive": [
+          0.5099999904632568
+        ]
+      },
+      "coarse10": {
+        "bitEqualFinal": false,
+        "canonicalFinal": 0.6000000000000001,
+        "canonicalFirstFive": [
+          0.51,
+          0.52,
+          0.53,
+          0.54,
+          0.55
+        ],
+        "firstBitDifferenceStep": 1,
+        "maxAbsDifference": 9.536743172944284e-8,
+        "studioFinal": 0.5999999046325684,
+        "studioFirstFive": [
+          0.5099999904632568,
+          0.5199999809265137,
+          0.5299999713897705,
+          0.5399999618530273,
+          0.5499999523162842
+        ]
+      },
+      "fine10": {
+        "bitEqualFinal": false,
+        "canonicalFinal": 0.51,
+        "canonicalFirstFive": [
+          0.501,
+          0.502,
+          0.503,
+          0.504,
+          0.505
+        ],
+        "firstBitDifferenceStep": 1,
+        "maxAbsDifference": 1.2874603272372553e-7,
+        "studioFinal": 0.5099998712539673,
+        "studioFirstFive": [
+          0.5009999871253967,
+          0.5019999742507935,
+          0.5029999613761902,
+          0.5039999485015869,
+          0.5049999356269836
+        ]
+      },
+      "key": "env1.decay_curve",
+      "resetAfterThreeSteps": {
+        "absDifference": 0.0,
+        "bitEqual": true,
+        "canonicalWire": 0.5,
+        "studioWire": 0.5
+      },
+      "typed": {
+        "absDifference": 5.960464455334602e-9,
+        "bitEqual": false,
+        "canonicalWire": 0.4,
+        "studioWire": 0.4000000059604645
+      },
+      "typedInput": "-20"
+    },
+    {
+      "coarse1": {
+        "bitEqualFinal": false,
+        "canonicalFinal": 0.51,
+        "canonicalFirstFive": [
+          0.51
+        ],
+        "firstBitDifferenceStep": 1,
+        "maxAbsDifference": 9.536743172944284e-9,
+        "studioFinal": 0.5099999904632568,
+        "studioFirstFive": [
+          0.5099999904632568
+        ]
+      },
+      "coarse10": {
+        "bitEqualFinal": false,
+        "canonicalFinal": 0.6000000000000001,
+        "canonicalFirstFive": [
+          0.51,
+          0.52,
+          0.53,
+          0.54,
+          0.55
+        ],
+        "firstBitDifferenceStep": 1,
+        "maxAbsDifference": 9.536743172944284e-8,
+        "studioFinal": 0.5999999046325684,
+        "studioFirstFive": [
+          0.5099999904632568,
+          0.5199999809265137,
+          0.5299999713897705,
+          0.5399999618530273,
+          0.5499999523162842
+        ]
+      },
+      "fine10": {
+        "bitEqualFinal": false,
+        "canonicalFinal": 0.51,
+        "canonicalFirstFive": [
+          0.501,
+          0.502,
+          0.503,
+          0.504,
+          0.505
+        ],
+        "firstBitDifferenceStep": 1,
+        "maxAbsDifference": 1.2874603272372553e-7,
+        "studioFinal": 0.5099998712539673,
+        "studioFirstFive": [
+          0.5009999871253967,
+          0.5019999742507935,
+          0.5029999613761902,
+          0.5039999485015869,
+          0.5049999356269836
+        ]
+      },
+      "key": "env1.release_curve",
+      "resetAfterThreeSteps": {
+        "absDifference": 0.0,
+        "bitEqual": true,
+        "canonicalWire": 0.5,
+        "studioWire": 0.5
+      },
+      "typed": {
+        "absDifference": 2.384185793236071e-8,
+        "bitEqual": false,
+        "canonicalWire": 0.6,
+        "studioWire": 0.6000000238418579
+      },
+      "typedInput": "20"
+    }
+  ],
+  "schema": 1,
+  "source": "direct canonical ScalarControl execution compared with the exact numeric f32 transform chain used by existing Studio Knob code; Studio layout/choice structure statically inspected in crates/rizz-ui/src/views/forge/modulation.rs, mod.rs and widgets/knob.rs"
+}

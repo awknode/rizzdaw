@@ -3560,3 +3560,73 @@ fn fw25_fixture_preserves_patch_identity_rebase_evidence() {
     assert_eq!(different["openingDocumentUnchangedByFailedCommand"], true);
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw26_fixture_preserves_studio_env1_compact_comparison() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw26-studio-env1-compact-comparison.json"
+    ))
+    .expect("valid FW26 fixture");
+    assert_eq!(fixture["schema"], 1);
+    for row in fixture["scalarComparisons"].as_array().unwrap() {
+        assert!(matches!(
+            row["key"].as_str().unwrap(),
+            "env1.attack_curve" | "env1.decay_curve" | "env1.release_curve"
+        ));
+        assert_eq!(row["coarse1"]["bitEqualFinal"], false);
+        assert_eq!(row["coarse1"]["firstBitDifferenceStep"], 1);
+        assert_eq!(row["coarse1"]["canonicalFinal"], 0.51);
+        assert_eq!(row["coarse1"]["studioFinal"], 0.5099999904632568);
+        assert_eq!(row["coarse1"]["maxAbsDifference"], 9.536743172944284e-9);
+        assert_eq!(row["coarse10"]["bitEqualFinal"], false);
+        assert_eq!(row["coarse10"]["canonicalFinal"], 0.6000000000000001);
+        assert_eq!(row["coarse10"]["studioFinal"], 0.5999999046325684);
+        assert_eq!(row["resetAfterThreeSteps"]["bitEqual"], true);
+        assert_eq!(row["resetAfterThreeSteps"]["canonicalWire"], 0.5);
+        assert_eq!(row["resetAfterThreeSteps"]["studioWire"], 0.5);
+    }
+    let attack = &fixture["scalarComparisons"][0];
+    assert_eq!(attack["typed"]["canonicalWire"], 0.6);
+    assert_eq!(attack["typed"]["studioWire"], 0.6000000238418579);
+    assert_eq!(attack["typed"]["bitEqual"], false);
+    let decay = &fixture["scalarComparisons"][1];
+    assert_eq!(decay["typed"]["canonicalWire"], 0.4);
+    assert_eq!(decay["typed"]["studioWire"], 0.4000000059604645);
+
+    let retrig = &fixture["retriggerComparison"];
+    assert_eq!(retrig["canonicalOneCoarseStepWire"], "legato");
+    assert_eq!(retrig["studioDirectComboBoxLegatoWire"], "legato");
+    assert_eq!(retrig["finalWireEqual"], true);
+    assert_eq!(retrig["canonicalResetAfterStepWire"], "restart");
+    assert!(
+        retrig["capabilityDrift"]["keyboardStep"]
+            .as_str()
+            .unwrap()
+            .contains("no canonical keyboard step")
+    );
+    assert!(
+        retrig["capabilityDrift"]["reset"]
+            .as_str()
+            .unwrap()
+            .contains("no reset input")
+    );
+    assert!(
+        retrig["capabilityDrift"]["cancel"]
+            .as_str()
+            .unwrap()
+            .contains("no local cancel")
+    );
+
+    let layout = &fixture["compactLayoutComparison"];
+    assert_eq!(
+        layout["driftByKey"]["layoutBreakpoint"],
+        "canonical env-specific 560 vs Studio page-wide 1080 columns/horizontal wrapping"
+    );
+    assert!(
+        layout["actualStudioControlGeometry"]
+            .as_str()
+            .unwrap()
+            .contains("diameter68")
+    );
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
+}
