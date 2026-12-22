@@ -1,0 +1,25 @@
+# Standalone Level 3.5 integration spike & differential benchmark harness.
+# Keeps RizzDAW's root workspace Cargo.toml and Cargo.lock completely untouched.
+[workspace]
+resolver = "3"
+
+[package]
+name = "rizz-manifold-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+rizz-core = { path = "../../crates/rizz-core" }
+rizz-dsp = { path = "../../crates/rizz-dsp", features = ["test-devices"] }
+rizz-engine = { path = "../../crates/rizz-engine" }
+rizz-media = { path = "../../crates/rizz-media" }
+rizz-persist = { path = "../../crates/rizz-persist" }
+blake3 = "1"
+serde_json = "1"
+
+manifold-node = { git = "https://github.com/ShamanicArts/manifold.git", rev = "7ced6ea1cbb7203208b52cf9a35cdec3e801a468" }
+manifold-core = { git = "https://github.com/ShamanicArts/manifold.git", rev = "7ced6ea1cbb7203208b52cf9a35cdec3e801a468" }
+manifold-native = { git = "https://github.com/ShamanicArts/manifold.git", rev = "7ced6ea1cbb7203208b52cf9a35cdec3e801a468" }
+manifold-pack-fx = { git = "https://github.com/ShamanicArts/manifold.git", rev = "7ced6ea1cbb7203208b52cf9a35cdec3e801a468", default-features = false }
