@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "clip": "Retro",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 15360,
+        "retrograde": true
+      }
+    }
+  ]
+}

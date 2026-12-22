@@ -2152,3 +2152,31 @@ debug-build evidence. Final new-arrangement render SHA-256 is
 
 No DSP/product/CLI/Studio/Rune or hosted implementation changed; no
 media/project/binary artifacts are committed.
+## FW205–216 inversion and retrograde study
+
+`cargo run --locked --release --example fw205_216_transformations` validates
+the consumable transformation arrangement/evidence for “Mirror Lantern —
+inversion and retrograde theme study”. The walkthrough and regeneration commands
+are in `song-sketch/FW205-216-TRANSFORMATIONS.md`; row-level hashes, exits,
+mappings, comparisons and limitations are in `song-sketch/fw205-216-evidence.json`.
+
+The arrangement is a 16-bar four-section transformation study at 112 BPM with
+four live-Forge voices, 16 independently editable clips, 207 final notes and
+one new crescendo return. FW205 writes an original four-bar theme with delayed
+pickup. FW206 verifies exact inversion around pivot key 64; FW207 verifies
+full-span retrograde with the complete duration multiset preserved; FW208
+combines both transformations on an independently copied Reprise clip. FW209
+confines the bass countermelody to MIDI keys 40–47, while FW210 creates
+deliberate silent spans in Bass/Harmony/Drums.
+
+FW211 ramps Reprise velocities 48→96 with a new return balance; FW212
+automates expression through occupied Matrix routes. FW213 proves pivot
+inversion is self-inverse without velocity loss (`changed:false`, identical
+source/output revision). FW214 preserves cut-crossing rejection and source
+safety. Final/rebuild/block127/block512 renders are bit-identical; final
+render SHA-256 is `aaf88932062a101bae9a22e5aee8469af7c04a4504328e264e25fad42cd09b2d`.
+The three smallest usable one-action transformation recipes are published as
+`fw216-min-*.json`.
+
+No DSP/product/CLI/Studio/Rune or hosted implementation changed; no
+media/project/binary artifacts are committed.

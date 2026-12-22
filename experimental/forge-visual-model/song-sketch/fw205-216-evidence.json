@@ -1,0 +1,640 @@
+{
+  "arrangement": {
+    "bars": 16,
+    "clipLengthTicks": 15360,
+    "clipRows": [
+      {
+        "clip": "Theme",
+        "firstStart": 480,
+        "lengthTicks": 15360,
+        "maxEnd": 15360,
+        "notes": 10,
+        "startTick": 0,
+        "track": "Lead"
+      },
+      {
+        "clip": "Answer",
+        "firstStart": 480,
+        "lengthTicks": 15360,
+        "maxEnd": 15360,
+        "notes": 10,
+        "startTick": 15360,
+        "track": "Lead"
+      },
+      {
+        "clip": "Retro",
+        "firstStart": 0,
+        "lengthTicks": 15360,
+        "maxEnd": 14880,
+        "notes": 10,
+        "startTick": 30720,
+        "track": "Lead"
+      },
+      {
+        "clip": "Reprise",
+        "firstStart": 0,
+        "lengthTicks": 15360,
+        "maxEnd": 15360,
+        "notes": 20,
+        "startTick": 46080,
+        "track": "Lead"
+      },
+      {
+        "clip": "Theme",
+        "firstStart": 0,
+        "lengthTicks": 15360,
+        "maxEnd": 14960,
+        "notes": 16,
+        "startTick": 0,
+        "track": "Harmony"
+      },
+      {
+        "clip": "Answer",
+        "firstStart": 0,
+        "lengthTicks": 15360,
+        "maxEnd": 14960,
+        "notes": 16,
+        "startTick": 15360,
+        "track": "Harmony"
+      },
+      {
+        "clip": "Retro",
+        "firstStart": 0,
+        "lengthTicks": 15360,
+        "maxEnd": 11360,
+        "notes": 6,
+        "startTick": 30720,
+        "track": "Harmony"
+      },
+      {
+        "clip": "Reprise",
+        "firstStart": 0,
+        "lengthTicks": 15360,
+        "maxEnd": 14960,
+        "notes": 16,
+        "startTick": 46080,
+        "track": "Harmony"
+      },
+      {
+        "clip": "Theme",
+        "firstStart": 480,
+        "lengthTicks": 15360,
+        "maxEnd": 14260,
+        "notes": 7,
+        "startTick": 0,
+        "track": "Bass"
+      },
+      {
+        "clip": "Answer",
+        "firstStart": 480,
+        "lengthTicks": 15360,
+        "maxEnd": 13680,
+        "notes": 7,
+        "startTick": 15360,
+        "track": "Bass"
+      },
+      {
+        "clip": "Retro",
+        "firstStart": 480,
+        "lengthTicks": 15360,
+        "maxEnd": 14260,
+        "notes": 7,
+        "startTick": 30720,
+        "track": "Bass"
+      },
+      {
+        "clip": "Reprise",
+        "firstStart": 480,
+        "lengthTicks": 15360,
+        "maxEnd": 14260,
+        "notes": 7,
+        "startTick": 46080,
+        "track": "Bass"
+      },
+      {
+        "clip": "Theme",
+        "firstStart": 0,
+        "lengthTicks": 15360,
+        "maxEnd": 14480,
+        "notes": 24,
+        "startTick": 0,
+        "track": "Drums"
+      },
+      {
+        "clip": "Answer",
+        "firstStart": 0,
+        "lengthTicks": 15360,
+        "maxEnd": 14480,
+        "notes": 24,
+        "startTick": 15360,
+        "track": "Drums"
+      },
+      {
+        "clip": "Retro",
+        "firstStart": 0,
+        "lengthTicks": 15360,
+        "maxEnd": 7850,
+        "notes": 3,
+        "startTick": 30720,
+        "track": "Drums"
+      },
+      {
+        "clip": "Reprise",
+        "firstStart": 0,
+        "lengthTicks": 15360,
+        "maxEnd": 14480,
+        "notes": 24,
+        "startTick": 46080,
+        "track": "Drums"
+      }
+    ],
+    "clips": 16,
+    "finalProjectRevision": "7f6ae10d1266fea60f8e99dcbe616db8122dfd77dcbdf3064f7f3ffb4aa2a06b",
+    "notes": 207,
+    "returns": [
+      "Crescendo Verb"
+    ],
+    "tempoBpm": 112,
+    "tracks": 4
+  },
+  "assignment": "FW205-216 inversion and retrograde transformations",
+  "backingMedia": {
+    "bytes": 105327872,
+    "nonzeroRows": 0,
+    "note": "rows include original and independent rebuild scratch trees",
+    "rows": 32
+  },
+  "cli": {
+    "actionsCount": 29,
+    "actionsSchemaSha256": "8335e09ea0cc841992b76d56412d4069ac6362225ca681388d98f482875a363b",
+    "binary": "/tmp/rizzdaw-astra-ef4dba9e/target/release/rizzdaw-cli",
+    "binarySha256": "a20e5d03aabecb9f9df6f3bd3fcac380ec2437f73f988fc046398f1cce7b2af4",
+    "buildElapsedSeconds": 49.9,
+    "buildExit": 0,
+    "commit": "ef4dba9e3577dda915bb415b8817feb27c5fe017",
+    "parent": "c2a3443f9bcabba519f5cae87848faad39a8d106",
+    "tree": "e4660d838410fd7788319b4105a9859a4ff8a532",
+    "version": "rizzdaw-cli 0.9.2"
+  },
+  "commands": {
+    "actualRate": 48000,
+    "evidenceCliInvocationsExcludingBuildVersion": 26,
+    "exit0": 25,
+    "intentionalExit64": 1,
+    "positiveChain": [
+      "blank",
+      "apply fw205-foundation-theme-recipe.json",
+      "apply fw205-original-theme-notes-recipe.json",
+      "apply fw205-section-copies-recipe.json",
+      "apply fw216-min-inversion-pivot64-recipe.json",
+      "apply fw216-min-retrograde-full-span-recipe.json",
+      "apply fw216-min-invert-retrograde-copy-recipe.json",
+      "apply fw209-210-bass-countermelody-thin-texture-recipe.json",
+      "apply fw211-212-crescendo-matrix-return-recipe.json",
+      "inspect",
+      "validate"
+    ],
+    "renderFlags": "--rate 48000 --range 16 --block 127 and --block 512",
+    "unexpectedNonzero": 0
+  },
+  "fw205OriginalTheme": {
+    "bars": 4,
+    "delayedPickupTick": 480,
+    "finalLeadNoteEndsAtToTick": true,
+    "firstLeadAttack": 480,
+    "leadNotes": 10
+  },
+  "fw206TonalAnswerInversion": {
+    "exact": true,
+    "formula": "key -> 2*64-key",
+    "invertedKeys": [
+      64,
+      61,
+      66,
+      59,
+      57,
+      61,
+      64,
+      68,
+      63,
+      59
+    ],
+    "originalKeys": [
+      64,
+      67,
+      62,
+      69,
+      71,
+      67,
+      64,
+      60,
+      65,
+      69
+    ],
+    "pivot": 64
+  },
+  "fw207RetrogradeFullDurations": {
+    "durationMultisetPreserved": true,
+    "durations": [
+      480,
+      480,
+      720,
+      720,
+      720,
+      720,
+      960,
+      960,
+      960,
+      960
+    ],
+    "exact": true,
+    "firstRetroStart": 0,
+    "lastRetroEnd": 14880,
+    "range": [
+      0,
+      15360
+    ]
+  },
+  "fw208BothOnIndependentCopy": {
+    "clip": "Reprise copied independently from Theme",
+    "copy": true,
+    "finalNoteCount": 20,
+    "independentClipMedia": true,
+    "pitchStartDurationExact": true,
+    "sourceNoteCount": 10
+  },
+  "fw209BassCountermelodyRegister": {
+    "clip": "Bass Answer",
+    "keyMax": 47,
+    "keyMin": 40,
+    "noteCount": 7,
+    "register": "E2-G2 MIDI 40-47"
+  },
+  "fw210ThinTextureSilentSpans": {
+    "bassAnswerBar2Silent": true,
+    "bassAnswerSilentAfterTick": 12480,
+    "drumsRetroNoteCount": 3,
+    "drumsRetroSilentFromTick": 9600,
+    "harmonyRetroNoteCount": 6,
+    "harmonyRetroSilentFromTick": 11200
+  },
+  "fw211CrescendoRepriseReturnBalance": {
+    "drumsSendDb": -18.0,
+    "harmonySendDb": -12.0,
+    "leadSendDb": -10.0,
+    "observedMaxVelocity": 96,
+    "observedMinVelocity": 48,
+    "return": "Crescendo Verb",
+    "returnVolumeDb": -7.0,
+    "velocityRamp": [
+      48,
+      96
+    ]
+  },
+  "fw212MatrixExpressionAutomation": {
+    "lanes": {
+      "Bass": [
+        {
+          "points": [
+            {
+              "shape": "linear",
+              "tick": 0,
+              "value": 0.06
+            },
+            {
+              "shape": "linear",
+              "tick": 30720,
+              "value": 0.1
+            },
+            {
+              "shape": "linear",
+              "tick": 61440,
+              "value": 0.14
+            }
+          ],
+          "target": "forge.matrix.1.depth"
+        }
+      ],
+      "Harmony": [
+        {
+          "points": [
+            {
+              "shape": "linear",
+              "tick": 0,
+              "value": -0.05
+            },
+            {
+              "shape": "linear",
+              "tick": 15360,
+              "value": -0.08
+            },
+            {
+              "shape": "linear",
+              "tick": 30720,
+              "value": -0.12
+            },
+            {
+              "shape": "linear",
+              "tick": 46080,
+              "value": -0.16
+            },
+            {
+              "shape": "linear",
+              "tick": 61440,
+              "value": -0.1
+            }
+          ],
+          "target": "forge.matrix.1.depth"
+        }
+      ],
+      "Lead": [
+        {
+          "points": [
+            {
+              "shape": "linear",
+              "tick": 0,
+              "value": 0.08
+            },
+            {
+              "shape": "linear",
+              "tick": 15360,
+              "value": 0.12
+            },
+            {
+              "shape": "linear",
+              "tick": 30720,
+              "value": 0.16
+            },
+            {
+              "shape": "linear",
+              "tick": 46080,
+              "value": 0.22
+            },
+            {
+              "shape": "linear",
+              "tick": 61440,
+              "value": 0.18
+            }
+          ],
+          "target": "forge.matrix.1.depth"
+        },
+        {
+          "points": [
+            {
+              "shape": "linear",
+              "tick": 0,
+              "value": 0.02
+            },
+            {
+              "shape": "linear",
+              "tick": 30720,
+              "value": 0.04
+            },
+            {
+              "shape": "linear",
+              "tick": 61440,
+              "value": 0.07
+            }
+          ],
+          "target": "forge.matrix.2.depth"
+        }
+      ]
+    },
+    "leadSlots": [
+      1,
+      2
+    ],
+    "occupiedRoutes": {
+      "Bass": [
+        {
+          "depth": 0.16,
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "velocity"
+        }
+      ],
+      "Harmony": [
+        {
+          "depth": -0.14,
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "lfo1"
+        },
+        {
+          "depth": 0.08,
+          "dest": "osc1.pos",
+          "slot": 2,
+          "source": "env2"
+        }
+      ],
+      "Lead": [
+        {
+          "depth": 0.2,
+          "dest": "filter1.cutoff",
+          "slot": 1,
+          "source": "velocity"
+        },
+        {
+          "depth": 0.06,
+          "dest": "osc1.pos",
+          "slot": 2,
+          "source": "key"
+        }
+      ]
+    },
+    "signedNegativeHarmonyDepth": true
+  },
+  "fw213InverseRestorationWithoutVelocityLoss": {
+    "answerExactRestored": true,
+    "applyExit": 0,
+    "changed": false,
+    "operations": [
+      "invert_key 64",
+      "invert_key 64"
+    ],
+    "sourceRevisionEqualsOutputRevision": true,
+    "velocitiesExact": true
+  },
+  "fw214CutCrossingRejectionSourceSafety": {
+    "code": "invalid_action",
+    "exit": 64,
+    "message": "edit.retrograde: notes[9] ends after to_tick",
+    "probe": "fw214-cut-crossing-retrograde-probe.json",
+    "sourceSha256After": "6db1356e2e44056bf7d751d2767c3e54a1bc651981ddb376182c74e8e77fb0e4",
+    "sourceSha256Before": "6db1356e2e44056bf7d751d2767c3e54a1bc651981ddb376182c74e8e77fb0e4",
+    "sourceUnchanged": true
+  },
+  "fw215RenderContrastVerification": {
+    "block127Equals512": true,
+    "contrasts": {
+      "invertedPeakHighest": true,
+      "repriseRmsHighest": true,
+      "retroRmsBelowTheme": true
+    },
+    "freshRebuildSemanticEqualIgnoringGeneratedIdsMetadata": true,
+    "rebuildBitExact": true,
+    "renderSha256": "aaf88932062a101bae9a22e5aee8469af7c04a4504328e264e25fad42cd09b2d",
+    "sectionLandmarks": {
+      "Crescendo Reprise": {
+        "peak": 0.038618503138422966,
+        "rms": 0.008656157643126465,
+        "seconds": [
+          25.714,
+          34.286
+        ]
+      },
+      "Inverted Answer": {
+        "peak": 0.04514160938560963,
+        "rms": 0.007786577851900998,
+        "seconds": [
+          8.571,
+          17.143
+        ]
+      },
+      "Retro thinned": {
+        "peak": 0.03690165840089321,
+        "rms": 0.007633878296614019,
+        "seconds": [
+          17.143,
+          25.714
+        ]
+      },
+      "Theme": {
+        "peak": 0.03862924873828888,
+        "rms": 0.008462021461893465,
+        "seconds": [
+          0.0,
+          8.571
+        ]
+      }
+    }
+  },
+  "fw216SmallestUsableTransformationRecipes": {
+    "files": [
+      "fw216-min-inversion-pivot64-recipe.json",
+      "fw216-min-retrograde-full-span-recipe.json",
+      "fw216-min-invert-retrograde-copy-recipe.json"
+    ],
+    "listeningMap": {
+      "Crescendo Reprise": {
+        "peak": 0.038618503138422966,
+        "rms": 0.008656157643126465,
+        "seconds": [
+          25.714,
+          34.286
+        ]
+      },
+      "Inverted Answer": {
+        "peak": 0.04514160938560963,
+        "rms": 0.007786577851900998,
+        "seconds": [
+          8.571,
+          17.143
+        ]
+      },
+      "Retro thinned": {
+        "peak": 0.03690165840089321,
+        "rms": 0.007633878296614019,
+        "seconds": [
+          17.143,
+          25.714
+        ]
+      },
+      "Theme": {
+        "peak": 0.03862924873828888,
+        "rms": 0.008462021461893465,
+        "seconds": [
+          0.0,
+          8.571
+        ]
+      }
+    },
+    "oneActionEach": true
+  },
+  "limitations": [
+    "render is deterministic offline evidence, not acoustic listening or realtime CPU evidence",
+    "silent generated backing WAV/project artifacts remain local and uncommitted"
+  ],
+  "recipes": [
+    {
+      "actions": 14,
+      "bytes": 5097,
+      "file": "fw205-foundation-theme-recipe.json",
+      "sha256": "80149c12bae693978e3b1f5ffd14bd52deca89c379b99ef16265ba9791a099eb"
+    },
+    {
+      "actions": 4,
+      "bytes": 7245,
+      "file": "fw205-original-theme-notes-recipe.json",
+      "sha256": "d5652d06fffd36cc40acaf54d9990354d3f129cb5b4ffaf934e5d66efb981240"
+    },
+    {
+      "actions": 12,
+      "bytes": 1626,
+      "file": "fw205-section-copies-recipe.json",
+      "sha256": "422dc4153e678941d8c4a361e3e3914ea255f767b992123b2aa7a2e46fed8660"
+    },
+    {
+      "actions": 1,
+      "bytes": 222,
+      "file": "fw216-min-inversion-pivot64-recipe.json",
+      "sha256": "7d9e3fa17edd3fa5771cc52bf42c5ab008a00a8533a70e0773df8c99a75e5307"
+    },
+    {
+      "actions": 1,
+      "bytes": 223,
+      "file": "fw216-min-retrograde-full-span-recipe.json",
+      "sha256": "14a4a0a5e8c9db3223850d61419b402ba973adc3889605e6ad5931b0d1cefe1f"
+    },
+    {
+      "actions": 1,
+      "bytes": 273,
+      "file": "fw216-min-invert-retrograde-copy-recipe.json",
+      "sha256": "ebd035a940279d98cb76ac6207c0502c9b9e2e4a04835e039808edfb697df0bd"
+    },
+    {
+      "actions": 3,
+      "bytes": 2259,
+      "file": "fw209-210-bass-countermelody-thin-texture-recipe.json",
+      "sha256": "d7ec5aa5e64fc43ecda44ccbdcb2c09b6ad5df59e78583db192b613cdc86169b"
+    },
+    {
+      "actions": 14,
+      "bytes": 3022,
+      "file": "fw211-212-crescendo-matrix-return-recipe.json",
+      "sha256": "5359175ddbf3098c01d4890a4d92aba9083d1a174c69fd354158df56a2afff67"
+    },
+    {
+      "actions": 2,
+      "bytes": 406,
+      "file": "fw213-inverse-pivot-restoration-probe.json",
+      "sha256": "c12cc3cfe595681ae06d9b503447c0a296739e367e35511ca60c704bacb78d4b"
+    },
+    {
+      "actions": 1,
+      "bytes": 223,
+      "file": "fw214-cut-crossing-retrograde-probe.json",
+      "sha256": "3390f8a70b9e62bf9f1af9de15aba8a87c1ddfceac804f99be0dec6a1a596a18"
+    }
+  ],
+  "remainingBlockers": [
+    "retrograde requires each selected note to end at or before to_tick; no automatic cut-tail mode exists",
+    "collision protection remains atomic with no assisted resolution policy",
+    "copy transformations increase note count and cannot currently thin/delete selected source notes in the same operation",
+    "no explicit invert-around-scale/tonal-scale correction exists; inversion is chromatic around the pivot key",
+    "automation remains project-ticked and must be manually aligned if clips move"
+  ],
+  "render": {
+    "block127ElapsedSeconds": 5.34,
+    "block512ElapsedSeconds": 4.36,
+    "bytes": 13165780,
+    "channels": 2,
+    "frames": 1645714,
+    "peak": 0.04514160938560963,
+    "rate": 48000,
+    "rms": 0.008146191716918437,
+    "seconds": 34.28570833333333,
+    "sha256": "aaf88932062a101bae9a22e5aee8469af7c04a4504328e264e25fad42cd09b2d"
+  },
+  "schema": 1
+}

@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Answer",
+      "at_bar": 5,
+      "copy_from": "Theme"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Harmony",
+      "name": "Answer",
+      "at_bar": 5,
+      "copy_from": "Theme"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Bass",
+      "name": "Answer",
+      "at_bar": 5,
+      "copy_from": "Theme"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Answer",
+      "at_bar": 5,
+      "copy_from": "Theme"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Retro",
+      "at_bar": 9,
+      "copy_from": "Theme"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Harmony",
+      "name": "Retro",
+      "at_bar": 9,
+      "copy_from": "Theme"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Bass",
+      "name": "Retro",
+      "at_bar": 9,
+      "copy_from": "Theme"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Retro",
+      "at_bar": 9,
+      "copy_from": "Theme"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Reprise",
+      "at_bar": 13,
+      "copy_from": "Theme"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Harmony",
+      "name": "Reprise",
+      "at_bar": 13,
+      "copy_from": "Theme"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Bass",
+      "name": "Reprise",
+      "at_bar": 13,
+      "copy_from": "Theme"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Reprise",
+      "at_bar": 13,
+      "copy_from": "Theme"
+    }
+  ]
+}
