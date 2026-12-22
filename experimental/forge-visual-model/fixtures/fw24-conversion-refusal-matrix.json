@@ -1,0 +1,182 @@
+{
+  "boundaries": [
+    "structural candidate means only that conversion may proceed to actual print preflight; it is not permission to write media or mutate the document",
+    "unknown pattern fields can pass this narrow structural mirror but may still fail real synth compilation/preflight",
+    "CLI-only disabled-slot policy is source-inspected and labeled static because this lane does not add apps/rizzdaw-cli as a dependency",
+    "no Studio behavior is changed and no user project is opened or modified"
+  ],
+  "conversionRows": [
+    {
+      "clipCount": 1,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "single-editable-synth",
+      "precheck": {
+        "error": null,
+        "stage": "structural-preflight-only",
+        "status": "structural-candidate"
+      }
+    },
+    {
+      "clipCount": 2,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "mixed-audio-plus-synth",
+      "precheck": {
+        "error": "Convert only editable synth clips on a dedicated track",
+        "stage": "print-shadow",
+        "status": "refuse"
+      }
+    },
+    {
+      "clipCount": 1,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "unknown-vendor-clip-field",
+      "precheck": {
+        "error": null,
+        "stage": "structural-preflight-only",
+        "status": "structural-candidate"
+      }
+    },
+    {
+      "clipCount": 1,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "unknown-pattern-field",
+      "precheck": {
+        "error": null,
+        "stage": "structural-preflight-only",
+        "status": "structural-candidate"
+      }
+    },
+    {
+      "clipCount": 1,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "rendered-score-key",
+      "precheck": {
+        "error": "Convert only editable synth clips on a dedicated track",
+        "stage": "print-shadow",
+        "status": "refuse"
+      }
+    },
+    {
+      "clipCount": 2,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "two-editable-synth-clips",
+      "precheck": {
+        "error": null,
+        "stage": "structural-preflight-only",
+        "status": "structural-candidate"
+      }
+    },
+    {
+      "clipCount": 256,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "maximum-256-editable-synth-clips",
+      "precheck": {
+        "error": null,
+        "stage": "structural-preflight-only",
+        "status": "structural-candidate"
+      }
+    },
+    {
+      "clipCount": 257,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "excess-257-editable-synth-clips",
+      "precheck": {
+        "error": "Expected 1–256 instrument clips",
+        "stage": "print-shadow",
+        "status": "refuse"
+      }
+    },
+    {
+      "clipCount": 0,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "zero-clips",
+      "precheck": {
+        "error": "Expected 1–256 instrument clips",
+        "stage": "print-shadow",
+        "status": "refuse"
+      }
+    }
+  ],
+  "fixture": "fw24-conversion-refusal-matrix",
+  "patchAndInputRows": [
+    {
+      "enabled": true,
+      "name": "enabled-valid-patch",
+      "result": {
+        "accepted": true,
+        "error": null
+      }
+    },
+    {
+      "enabled": false,
+      "name": "disabled-valid-patch",
+      "result": {
+        "accepted": true,
+        "error": null
+      },
+      "staticPolicy": "BoundSource::for_project does not inspect enabled; ProjectForge::verify returns no Patch for disabled live MIDI, ProcessorFactory::forge_patch reports Disabled Forge slot, and stage_patch reports Select an enabled Forge instrument"
+    },
+    {
+      "enabled": true,
+      "name": "unknown-vendor-track-field",
+      "result": {
+        "accepted": true,
+        "error": null
+      }
+    },
+    {
+      "enabled": true,
+      "name": "unresolved-forge-prefixed-field",
+      "result": {
+        "accepted": false,
+        "error": "Unresolved Forge inputs",
+        "errorKind": "InvalidData"
+      }
+    },
+    {
+      "enabled": true,
+      "name": "missing-empty-patch",
+      "result": {
+        "accepted": false,
+        "error": "EOF while parsing a value at line 1 column 0",
+        "errorKind": "UnexpectedEof"
+      }
+    },
+    {
+      "enabled": true,
+      "name": "unknown-patch-field",
+      "result": {
+        "accepted": false,
+        "error": "set.future: unsupported parameter or value",
+        "errorKind": "InvalidData"
+      }
+    }
+  ],
+  "safeConversionMatrix": {
+    "disabledSlot": "disabled is not a patch-syntax failure; binding succeeds, but live use/patch edit policy refuses or yields no Patch according to the exact host path",
+    "mixedAudio": "refuse before any move/render; do not drop or reinterpret audio clips",
+    "multipleClips": "1–256 editable synth clips are structural candidates; 0 or 257+ refuse before conversion",
+    "staleIdentity": "same-ID but nonidentical track snapshots refuse before MIDI/patch compilation",
+    "unknownForgePrefixedFields": "org.rizzdaw.forge-* fields other than the two published automation/rack keys refuse as unresolved Forge inputs",
+    "unknownVendorFields": "unrelated vendor/unknown passthrough fields do not themselves refuse structural conversion or patch binding and must be preserved"
+  },
+  "schema": 1,
+  "source": "synthetic open fixtures; exact conversion precheck ordering mirrored from apps/rizzdaw-cli/src/forge.rs; public BoundSource::for_project/live_midi predicates executed directly; CLI-only policy rows explicitly labeled static",
+  "staleTrackProbe": {
+    "actualBoundSourceLiveMidi": {
+      "accepted": false,
+      "error": "Stale Forge MIDI track or clock",
+      "errorKind": "InvalidData"
+    },
+    "mutation": "same track id but changed track object/name after document snapshot"
+  }
+}

@@ -3374,3 +3374,111 @@ fn fw23_fixture_preserves_slot_recipe_patch_eligibility() {
     assert_eq!(fixture["integrationGuidance"].as_array().unwrap().len(), 4);
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw24_fixture_preserves_conversion_refusal_matrix() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw24-conversion-refusal-matrix.json"
+    ))
+    .expect("valid FW24 fixture");
+    fn conversion<'a>(fixture: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+        fixture["conversionRows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap()
+    }
+    fn patch<'a>(fixture: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+        fixture["patchAndInputRows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap()
+    }
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        conversion(&fixture, "single-editable-synth")["precheck"]["status"],
+        "structural-candidate"
+    );
+    assert_eq!(
+        conversion(&fixture, "mixed-audio-plus-synth")["clipCount"],
+        2
+    );
+    assert_eq!(
+        conversion(&fixture, "mixed-audio-plus-synth")["precheck"]["error"],
+        "Convert only editable synth clips on a dedicated track"
+    );
+    assert_eq!(
+        conversion(&fixture, "unknown-vendor-clip-field")["precheck"]["status"],
+        "structural-candidate"
+    );
+    assert_eq!(
+        conversion(&fixture, "unknown-pattern-field")["precheck"]["status"],
+        "structural-candidate"
+    );
+    assert_eq!(
+        conversion(&fixture, "rendered-score-key")["precheck"]["error"],
+        "Convert only editable synth clips on a dedicated track"
+    );
+    assert_eq!(
+        conversion(&fixture, "two-editable-synth-clips")["precheck"]["status"],
+        "structural-candidate"
+    );
+    assert_eq!(
+        conversion(&fixture, "maximum-256-editable-synth-clips")["precheck"]["status"],
+        "structural-candidate"
+    );
+    assert_eq!(
+        conversion(&fixture, "excess-257-editable-synth-clips")["precheck"]["error"],
+        "Expected 1–256 instrument clips"
+    );
+    assert_eq!(
+        conversion(&fixture, "zero-clips")["precheck"]["error"],
+        "Expected 1–256 instrument clips"
+    );
+    assert_eq!(
+        patch(&fixture, "enabled-valid-patch")["result"]["accepted"],
+        true
+    );
+    assert_eq!(
+        patch(&fixture, "disabled-valid-patch")["result"]["accepted"],
+        true
+    );
+    assert!(
+        patch(&fixture, "disabled-valid-patch")["staticPolicy"]
+            .as_str()
+            .unwrap()
+            .contains("Disabled Forge slot")
+    );
+    assert_eq!(
+        patch(&fixture, "unknown-vendor-track-field")["result"]["accepted"],
+        true
+    );
+    assert_eq!(
+        patch(&fixture, "unresolved-forge-prefixed-field")["result"]["error"],
+        "Unresolved Forge inputs"
+    );
+    assert_eq!(
+        patch(&fixture, "missing-empty-patch")["result"]["errorKind"],
+        "UnexpectedEof"
+    );
+    assert_eq!(
+        patch(&fixture, "unknown-patch-field")["result"]["error"],
+        "set.future: unsupported parameter or value"
+    );
+    assert_eq!(
+        fixture["staleTrackProbe"]["actualBoundSourceLiveMidi"]["accepted"],
+        false
+    );
+    assert_eq!(
+        fixture["staleTrackProbe"]["actualBoundSourceLiveMidi"]["error"],
+        "Stale Forge MIDI track or clock"
+    );
+    assert_eq!(
+        fixture["safeConversionMatrix"]["multipleClips"],
+        "1–256 editable synth clips are structural candidates; 0 or 257+ refuse before conversion"
+    );
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
+}
