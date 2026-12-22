@@ -11,7 +11,7 @@ The blank project has one empty **Audio 1** track (`controller.rs::create`). The
 Use the **assigned integrated pin containing this change**, not the review base. From the independent non-test Linux Studio build receipt, supply a local JSON object outside the checkout with these fields. Do not infer provenance from the file being tested. Missing receipt, mismatched features or missing demo blobs: stop. The script checks consistency, not the authenticity of the receipt.
 
 ```json
-{"target":"linux-studio-non-test","commit":"FULL_SHA","tree":"FULL_TREE","sha256":"EXECUTABLE_SHA256","features":"EXACT_FEATURES_OR_default"}
+{"target":"linux-studio-non-test","commit":"FULL_SHA","tree":"FULL_TREE","parent":"FULL_PARENT","sha256":"EXECUTABLE_SHA256","features":"workspace-experimental,manifold-experimental"}
 ```
 
 Use a disposable RE2 desktop with local audio routed to an isolated virtual sink. Export `PULSE_SINK` and any required absolute `XAUTHORITY`/`PULSE_COOKIE` paths before running. Confirm the actual output route in Settings: the environment alone does not prove it. The harness shares the VM's display, runtime sockets and session bus; it is not a sandbox. Use an offline checkout with a writable, executable `/tmp`. From the clean repository root:

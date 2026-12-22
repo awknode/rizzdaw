@@ -31,7 +31,11 @@ def guard(pin, binary):
     head = sp.check_output(['git', 'log', '-1', '--format=%H %T %P'], text=True).strip()
     changes = sp.check_output(['git', 'status', '--porcelain', '-uno'], text=True)
     print(Path.cwd(), head, 'tracked:', changes or 'clean', flush=True)
-    require(not changes and head.split()[:2] == [pin['commit'], pin['tree']], 'Checkout drift')
+    require(not changes and head.split() == [pin['commit'], pin['tree'], pin.get('parent')],
+            'Checkout drift')
+    features = pin.get('features')
+    require(isinstance(features, str) and sorted(features.split(',')) ==
+            ['manifold-experimental', 'workspace-experimental'], 'Wrong Studio features')
     require(binary.is_file() and os.access(binary, os.X_OK), 'Missing Studio executable')
     require(digest(binary) == pin['sha256'], 'Studio digest mismatch')
 
@@ -89,8 +93,8 @@ def main():
     parser.add_argument('--commit', required=True, help='assigned full RE2 pin')
     args = parser.parse_args()
     pin = json.loads(args.receipt.read_text())
-    require(pin['commit'] == args.commit and pin['target'] == 'linux-studio-non-test'
-            and pin['features'], 'Wrong receipt')
+    require(pin['commit'] == args.commit and pin['target'] == 'linux-studio-non-test',
+            'Wrong receipt')
     guard(pin, args.studio)
     require(os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'), 'No desktop')
     require(os.environ.get('PULSE_SINK'), 'Select the dedicated virtual sink first')

@@ -159,15 +159,20 @@ fn check_handover(effect: DeviceSlot, replace: bool, new_tap: Tap, available: bo
     } else {
         route(first, new_tap)
     });
-    let next = p.compile(64);
+    let next = Arc::new(p.compile(64));
     assert_eq!(next.device_available(effect.id()), Some(available));
     assert_eq!(next.output_latency(), latency);
-    player.handle_mut().submit_plan(Arc::new(next)).unwrap();
+    player.handle_mut().submit_plan(next.clone()).unwrap();
     assert_no_alloc(|| player.render_into(&mut left[128..], &mut right[128..]));
+    assert!(Arc::ptr_eq(
+        player.engine_mut().active_plan().unwrap(),
+        &next
+    ));
+    let tap = if replace { Tap::PreFader } else { new_tap };
     assert_eq!(
         left[93 + latency],
         0.25,
-        "replace={replace} tap={new_tap:?} available={available}"
+        "replace={replace} tap={tap:?} available={available}"
     );
     assert_eq!(left.as_slice(), reference.0);
     assert_eq!(right.as_slice(), reference.1);

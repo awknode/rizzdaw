@@ -527,10 +527,13 @@ fn run(path: &Path, mix: &Mix, trial: Trial) -> Result<u64> {
     }
     // Collector polling races the stepped driver. Check final ownership only
     // after its shutdown drain, without sleeping or pinning a retired plan.
+    let before_drop = replaced.iter().filter(|p| p.strong_count() != 0).count();
+    let shutdown_start = Instant::now();
     drop((cb, backend, ctl));
+    let shutdown_ns = shutdown_start.elapsed().as_nanos();
     let retained = replaced.iter().filter(|p| p.strong_count() != 0).count();
     eprintln!(
-        "studio_mixed frames={frames} retained_after_shutdown={retained} repeat={repeat} probe={probe}"
+        "studio_mixed frames={frames} retained_after_shutdown={retained} repeat={repeat} probe={probe} retained_before_drop={before_drop} fixture_drop_ns={shutdown_ns}"
     );
     assert_eq!(retained, 0);
     Ok(calls)
