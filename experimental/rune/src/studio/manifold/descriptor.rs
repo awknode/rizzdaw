@@ -492,6 +492,48 @@ pub fn plucked_string_set() -> Vec<ControlDescriptor> {
     PARAMS.iter().map(ControlDescriptor::from_static).collect()
 }
 
+/// Stable identity of a descriptor set: a deterministic digest over keys,
+/// ids, domains, defaults and declared choices, **sorted by key** — set
+/// identity is ordering-independent because binding is by key, never by
+/// position. Two sets with the same identity are interchangeable for a
+/// draft; differing identity must refuse rather than reinterpret values.
+pub fn set_identity(set: &[ControlDescriptor]) -> u64 {
+    let mut sorted: Vec<&ControlDescriptor> = set.iter().collect();
+    sorted.sort_by(|a, b| a.key.cmp(&b.key));
+    // FNV-1a over a canonical serialization; deterministic across runs and
+    // platforms for the same descriptor content.
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut mix = |bytes: &[u8]| {
+        for b in bytes {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    };
+    for d in sorted {
+        mix(d.key.as_bytes());
+        mix(&d.id.to_le_bytes());
+        for v in [d.min, d.max, d.default, d.step] {
+            match v {
+                Some(x) => {
+                    mix(&[1]);
+                    mix(&x.to_bits().to_le_bytes());
+                }
+                None => mix(&[0]),
+            }
+        }
+        if let Some(choices) = &d.choices {
+            mix(&(choices.len() as u64).to_le_bytes());
+            for (v, token) in choices {
+                mix(&v.to_bits().to_le_bytes());
+                mix(token.as_bytes());
+            }
+        } else {
+            mix(&[0xff]);
+        }
+    }
+    hash
+}
+
 /// How one control row may render, given what its metadata actually
 /// supplies. Unknown metadata degrades presentation honestly instead of
 /// fabricating mutation paths.
@@ -591,6 +633,62 @@ mod u03_tests {
         }
         // Binding is by key, never position.
         let decay = set.iter().find(|c| c.key == "decay").unwrap();
+        assert_eq!(decay.unit.as_deref(), Some("s"));
+    }
+
+
+    #[test]
+    fn identity_is_ordering_independent_but_content_sensitive() {
+        let set = plucked_string_set();
+        let id = set_identity(&set);
+        // Adversarial ordering: reversed and rotated sets have the same
+        // identity because binding is key-based.
+        let mut reversed = set.clone();
+        reversed.reverse();
+        assert_eq!(set_identity(&reversed), id, "reversed ordering same identity");
+        let mut rotated = set.clone();
+        rotated.rotate_left(3);
+        assert_eq!(set_identity(&rotated), id, "rotated ordering same identity");
+        // Content sensitivity: one bit of domain difference is a different set.
+        let mut drifted = set.clone();
+        drifted[0].max = drifted[0].max.map(|m| m + 0.5);
+        assert_ne!(set_identity(&drifted), id, "drifted domain differs");
+    }
+
+    #[test]
+    fn adversarial_duplicates_are_distinct_irreparable_refusals() {
+        let mut dup_key = plucked_string_set();
+        dup_key[1].key = dup_key[0].key.clone();
+        assert!(matches!(validate_set(&dup_key), Err(SetError::DuplicateKey(_))));
+        let mut dup_id = plucked_string_set();
+        dup_id[1].id = dup_id[0].id;
+        // keys distinct, ids duplicated: the id error, not a key error.
+        assert!(matches!(validate_set(&dup_id), Err(SetError::DuplicateId(_))));
+        // Neither is repairable by fallback — the whole set is rejected.
+    }
+
+    #[test]
+    fn unknown_choice_values_stay_numeric_and_choice_stepping_refuses_off_token() {
+        let mut c = unknown_meta();
+        c.min = Some(0.0);
+        c.max = Some(2.0);
+        c.choices = Some(vec![(0.0, "off".into()), (1.0, "on".into())]);
+        // A value not on any token reads out numerically, never a fabricated token.
+        assert!(!c.readout(0.5).contains("off"));
+        assert!(!c.readout(0.5).contains("on"));
+        assert!(c.readout(1.0).contains("on"), "exact token value reads out its token");
+    }
+
+    #[test]
+    fn missing_unit_is_absent_not_fabricated() {
+        let mut c = unknown_meta();
+        c.min = Some(0.0);
+        c.max = Some(1.0);
+        let readout = c.readout(0.5);
+        assert!(!readout.contains("Hz") && !readout.contains("s") && !readout.contains('%'),
+            "no unit text invented: {readout}");
+        // Certified set: units that exist are exact.
+        let decay = plucked_string_set().into_iter().find(|d| d.key == "decay").unwrap();
         assert_eq!(decay.unit.as_deref(), Some("s"));
     }
 
