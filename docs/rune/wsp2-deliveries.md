@@ -8,6 +8,7 @@ Astra owns integration on `task/astra093-studio-next` (Studio) and `task/astra09
 
 | Source branch / commit | Actual consumer, revision and disposition |
 |---|---|
+| `task/astra093-group-strips` `3c8da63fbb2c58bae7efa3448cdccf3cc8b1f3c8` | Mixer `cb712b8d6`: X marks noncontiguous strips, G opens relative gain/pan, Enter commits a single history edit, Escape cancels. Uses selected IDs and the shared mixed-value summary. Verify keyboard, pointer, compact widths and master exclusion. |
 | `task/astra093-chase-integrity` `b697af6ad544514a7c0abba10609c683d1363dbb` | `52482251e` adds stepped-device transport checks for printed Bow and Grains PCM and live Bow sustain, bend and Stop. Execution pending. |
 | Lucas `exp/level-3-5-daw-substrate` `fbd01dad1b5722140f69f7667179fac60dedfa29`, `7d463642801f7615c13aa793b9dcff4fbf8a1ca1` | [Glass & Flint voicing and control references](https://github.com/mojomast/rizzdaw/issues/14#issuecomment-7956387528) remain upstream. Distinguish live monitor controls from timeline playback of verified prints. |
 | Shared `task/workspace-chrome-093` `6f792a99522d21899076315145351f6f7b1dc830`; `task/astra093-linked-mix` `836fb1d2b609a8b1e00236666f256ccc7ec1a8e5`, `task/astra093-mix-history-audit` `de7d1f60f0cf75966cb8b2a54b4f4191463c9169` | Group precision adapter `177aa29be`, atomic relative controller `7b7f57887`, persistence and queued undo regressions `4a98e6d5b`. Shared reports 529 preview passes; production Mixer selection and controller execution pending. |
