@@ -1,0 +1,123 @@
+{
+  "format": "rizz-workspace-monitor-identity-vectors",
+  "version": 1,
+  "policy": {
+    "title_height": 24.0,
+    "minimum_title_width": 48.0,
+    "minimum_title_height": 8.0
+  },
+  "cases": [
+    {
+      "name": "duplicate-preferred-key-uses-first-match",
+      "desired": { "x": 5000.0, "y": 100.0, "width": 300.0, "height": 200.0 },
+      "preferred_monitor_key": "duplicate",
+      "monitors": [
+        { "key": "duplicate", "x": 0.0, "y": 0.0, "width": 500.0, "height": 500.0, "scale_percent": 100.0 },
+        { "key": "duplicate", "x": 1000.0, "y": 0.0, "width": 500.0, "height": 500.0, "scale_percent": 100.0 }
+      ],
+      "expect": {
+        "monitor_index": 0,
+        "monitor_key": "duplicate",
+        "rect": { "x": 200.0, "y": 100.0, "width": 300.0, "height": 200.0 },
+        "diagnostics": {
+          "monitor_count": 2,
+          "valid_monitor_count": 2,
+          "invalid_monitor_count": 0,
+          "preferred_key_present": true,
+          "preferred_key_missing": false,
+          "preferred_key_matched": true,
+          "duplicate_preferred_key": true,
+          "preferred_monitor_disconnected": false,
+          "desired_was_reachable": false,
+          "resized": false,
+          "moved": true,
+          "fallback_monitor_used": false
+        }
+      }
+    },
+    {
+      "name": "missing-preferred-key-is-disconnected-and-falls-back",
+      "desired": { "x": 5000.0, "y": 100.0, "width": 300.0, "height": 200.0 },
+      "preferred_monitor_key": "disconnected",
+      "monitors": [
+        { "key": "left", "x": 0.0, "y": 0.0, "width": 800.0, "height": 600.0, "scale_percent": 100.0 },
+        { "key": "right", "x": 1000.0, "y": 0.0, "width": 800.0, "height": 600.0, "scale_percent": 100.0 }
+      ],
+      "expect": {
+        "monitor_index": 0,
+        "monitor_key": "left",
+        "rect": { "x": 500.0, "y": 100.0, "width": 300.0, "height": 200.0 },
+        "diagnostics": {
+          "monitor_count": 2,
+          "valid_monitor_count": 2,
+          "invalid_monitor_count": 0,
+          "preferred_key_present": true,
+          "preferred_key_missing": false,
+          "preferred_key_matched": false,
+          "duplicate_preferred_key": false,
+          "preferred_monitor_disconnected": true,
+          "desired_was_reachable": false,
+          "resized": false,
+          "moved": true,
+          "fallback_monitor_used": true
+        }
+      }
+    },
+    {
+      "name": "missing-monitor-key-never-matches-absent-preferred-key",
+      "desired": { "x": 2000.0, "y": 100.0, "width": 300.0, "height": 200.0 },
+      "preferred_monitor_key": null,
+      "monitors": [
+        { "key": null, "x": 0.0, "y": 0.0, "width": 800.0, "height": 600.0, "scale_percent": 100.0 }
+      ],
+      "expect": {
+        "monitor_index": 0,
+        "monitor_key": null,
+        "rect": { "x": 500.0, "y": 100.0, "width": 300.0, "height": 200.0 },
+        "diagnostics": {
+          "monitor_count": 1,
+          "valid_monitor_count": 1,
+          "invalid_monitor_count": 0,
+          "preferred_key_present": false,
+          "preferred_key_missing": true,
+          "preferred_key_matched": false,
+          "duplicate_preferred_key": false,
+          "preferred_monitor_disconnected": false,
+          "desired_was_reachable": false,
+          "resized": false,
+          "moved": true,
+          "fallback_monitor_used": true
+        }
+      }
+    },
+    {
+      "name": "negative-origin-high-dpi-missing-key-plus-duplicate-keys",
+      "desired": { "x": -2000.0, "y": 100.0, "width": 300.0, "height": 200.0 },
+      "preferred_monitor_key": "duplicate",
+      "monitors": [
+        { "key": null, "x": -1920.0, "y": 0.0, "width": 1920.0, "height": 1080.0, "scale_percent": 150.0 },
+        { "key": "duplicate", "x": 0.0, "y": 0.0, "width": 1000.0, "height": 700.0, "scale_percent": 100.0 },
+        { "key": "duplicate", "x": 2000.0, "y": 0.0, "width": 500.0, "height": 500.0, "scale_percent": 100.0 }
+      ],
+      "expect": {
+        "monitor_index": 1,
+        "monitor_key": "duplicate",
+        "rect": { "x": 0.0, "y": 100.0, "width": 300.0, "height": 200.0 },
+        "diagnostics": {
+          "monitor_count": 3,
+          "valid_monitor_count": 3,
+          "invalid_monitor_count": 0,
+          "preferred_key_present": true,
+          "preferred_key_missing": false,
+          "preferred_key_matched": true,
+          "duplicate_preferred_key": true,
+          "preferred_monitor_disconnected": false,
+          "desired_was_reachable": false,
+          "resized": false,
+          "moved": true,
+          "fallback_monitor_used": false
+        }
+      }
+    }
+  ]
+}
