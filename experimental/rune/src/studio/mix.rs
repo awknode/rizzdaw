@@ -995,7 +995,9 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         .is_some_and(|binding| !binding.current(s))
     {
         #[cfg(feature = "workspace-experimental")]
-        s.mix.send_entry.ui.active = false;
+        {
+            s.mix.send_entry.ui.active = false;
+        }
         s.mix.routing_entry = None;
         s.notice = sends::STALE.into();
         tx.focus("mix-bank", false);
