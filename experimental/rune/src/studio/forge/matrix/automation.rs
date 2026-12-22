@@ -192,11 +192,61 @@ impl Address {
     }
 }
 
+pub(super) fn bank(s: &Studio, draft: &Draft) -> Option<Lanes> {
+    let editor = s.forge.editor.as_ref()?;
+    if !editor.current(s) || editor.compare.comparing() || editor.draft.target() != draft.target() {
+        return None;
+    }
+    let track = s.song.doc().track(draft.target().track)?;
+    if !rizz_engine::forge_score::live_midi(track) {
+        return None;
+    }
+    Lanes::read(track).ok()
+}
+
+pub(super) fn points(bank: Option<&Lanes>, slot: u64) -> &[Point] {
+    let key = format!("forge.matrix.{slot}.depth");
+    bank.and_then(|b| b.lanes.iter().find(|l| l.target == key))
+        .map_or(&[], |l| l.points.as_slice())
+}
+
+// Two lines keep the object of each action visible even at the compact
+// widths. Only the button itself participates in the dock ring.
+fn point_button(t: Tokens, key: &str, name: &str, width: f32, selected: bool, active: bool) -> El {
+    let Some((verb, object)) = name.split_once(' ') else {
+        return fx::button(t, key, name, width, selected, active, |_| {});
+    };
+    let ink = if selected {
+        t.background
+    } else if active {
+        t.text
+    } else {
+        t.secondary
+    };
+    let caption = |part: &str| text(part.to_owned()).font(CAPTION.lh(13.)).color(ink);
+    let face = col()
+        .key(key.to_owned())
+        .role("button")
+        .size(width, 30.)
+        .center()
+        .radius(t.control_radius)
+        .fill(if selected { t.accent } else { t.raised })
+        .child(caption(verb))
+        .child(caption(object));
+    if active {
+        face.focusable(true)
+            .focus_ring(2., 1., t.text)
+            .hover_fill(if selected { t.text } else { t.stroke })
+    } else {
+        face.disabled(true)
+    }
+}
+
 pub(super) fn view(
     s: &Studio,
     draft: &Draft,
     t: Tokens,
-    w: f32,
+    bank: Option<&Lanes>,
     enabled: bool,
     dock: &Dock,
     view: &MatrixSectionView,
@@ -204,19 +254,14 @@ pub(super) fn view(
     let target = draft.target();
     let tick = s.position.max(0);
     let revision = s.song.ctl.document_revision();
-    let bank = s
-        .song
-        .doc()
-        .track(target.track)
-        .filter(|track| rizz_engine::forge_score::live_midi(track))
-        .and_then(|track| Lanes::read(track).ok());
+    let dirty = draft.dirty();
     let reason = if bank.is_none() {
-        Some("Depth automation needs editable Forge MIDI")
+        Some("Depth automation needs the current, editable Forge MIDI patch")
     } else if s.automation.active() {
         Some("Finish the automation pass before editing depth points")
     } else if s.playing || s.record.active() {
         Some("Stop playback to edit depth points")
-    } else if draft.dirty() {
+    } else if dirty {
         Some("Apply the patch before editing depth points")
     } else if !enabled {
         Some("Depth automation unavailable")
@@ -227,7 +272,10 @@ pub(super) fn view(
         format!("Depth automation · tick {tick} · ±1% · Bar starts at playhead")
     });
     let mut body = col()
-        .size(w, height(view.rows.len()) - MATRIX_SECTION_SPACING)
+        .size(
+            view.frame.width,
+            height(view.rows.len()) - MATRIX_SECTION_SPACING,
+        )
         .gap(6.)
         .child(
             text(title)
@@ -256,26 +304,27 @@ pub(super) fn view(
         };
         let key = format!("matrix.{slot}.depth");
         let manual = draft.plain(&key);
-        let target_key = format!("forge.{key}");
-        let points = bank
-            .as_ref()
-            .and_then(|b| b.lanes.iter().find(|l| l.target == target_key))
-            .map_or(&[][..], |l| l.points.as_slice());
+        let points = points(bank, slot);
         let at = points.binary_search_by_key(&tick, |p| p.tick).is_ok();
-        let value = evaluate(points, tick).or(manual);
+        let lane = evaluate(points, tick);
+        let value = lane.or(manual);
+        let detail = depth_summary(route.depth.physical_value, lane, dirty);
+        let description = format!(
+            "Matrix {slot} · tick {tick} · {detail}. {} lane points.",
+            points.len()
+        );
         let label = value.map_or_else(
             || format!("{slot:02}  —"),
             |v| format!("{slot:02}  {:+.1}%", v * 100.),
         );
         let mut line = row().items_center().gap(4.).child(
             text(label)
+                .key(format!("forge-depth-{slot}-value"))
                 .w(98.)
                 .font(NUMBER)
                 .color(if at { t.accent } else { t.secondary })
-                .help(format!(
-                    "Matrix {slot} · {} points · lane replaces manual depth during playback",
-                    points.len()
-                )),
+                .label(description.clone())
+                .help(description),
         );
         let current = value.unwrap_or_default();
         for (id, name, width, action, allowed, help) in [
@@ -285,7 +334,7 @@ pub(super) fn view(
                 28.,
                 Change::Write((current - 0.01).max(-1.)),
                 current > -1.,
-                "Write one percentage point lower",
+                "Write a lane point one percentage point lower",
             ),
             (
                 "up",
@@ -293,38 +342,57 @@ pub(super) fn view(
                 28.,
                 Change::Write((current + 0.01).min(1.)),
                 current < 1.,
-                "Write one percentage point higher",
+                "Write a lane point one percentage point higher",
             ),
             (
                 "write",
-                if at { "Reset" } else { "Write" },
+                "Write manual",
                 56.,
                 Change::Write(manual.unwrap_or_default()),
                 true,
-                "Write the applied manual depth at the playhead",
+                if at {
+                    "Write manual value over this point, keeping its shape"
+                } else {
+                    "Write manual value into a new lane point here"
+                },
             ),
             (
                 "delete",
-                "Delete",
+                "Delete point",
                 58.,
                 Change::Delete,
                 at,
-                "Delete only this point",
+                if points.len() == 1 && at {
+                    "Delete point here. Removing the last point restores manual depth"
+                } else {
+                    "Delete point here only. Keep all other points"
+                },
             ),
             (
                 "clear",
-                "Clear",
+                "Clear lane",
                 48.,
                 Change::Clear,
                 !points.is_empty(),
-                "Clear this lane before changing the route · undoable",
+                "Clear lane. Remove all points for this slot and restore manual depth. Undoable",
             ),
         ] {
             let key = format!("forge-depth-{slot}-{id}");
             let active = reason.is_none() && allowed && manual.is_some();
-            let button = fx::button(t, &key, name, width, id == "write" && at, active, |_| {})
-                .label(format!("Matrix {slot} · {help} · tick {tick}"))
-                .help(reason.unwrap_or(help));
+            let mut guidance = format!("Matrix {slot} · {help} · tick {tick}. {detail}.");
+            let unavailable = match id {
+                "delete" if !at => Some("No point at this tick."),
+                "clear" if points.is_empty() => Some("No lane to clear."),
+                "up" | "down" if !allowed => Some("Signed depth limit reached."),
+                _ => None,
+            };
+            if let Some(why) = reason.or(unavailable) {
+                guidance.push(' ');
+                guidance.push_str(why);
+            }
+            let button = point_button(t, &key, name, width, id == "write" && at, active)
+                .label(guidance.clone())
+                .help(guidance);
             line = line.child(if active {
                 dock.button(button, key, move |s, tx| address.apply(s, tx, action, id))
             } else {
@@ -344,12 +412,131 @@ pub(super) fn view(
             body = body.child(precision::strip(s, address, points, manual, reason, dock));
             // Never present a saved lane as belonging to a different draft
             // route. Playback can still inspect the applied curve read-only.
-            let applied = bank.is_some() && !draft.dirty() && address.row.writable(s);
+            let applied = bank.is_some() && !dirty && address.row.writable(s);
             body = body.child(curve::strip(address, points, applied, bar_reason, dock));
         }
         body = body.child(region::strip(address, points, bar_reason, dock));
     }
     body
+}
+
+#[cfg(test)]
+#[test]
+fn compact_signed_lane_and_manual_controls_have_distinct_meanings() -> anyhow::Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = crate::Controller::create(&folder.path().join("Signed.rizz"))?;
+    let mut score = crate::Score::load(&path, true)?;
+    let track = score.ctl.add_forge_track("Gold Finch")?;
+    let target = Target {
+        track,
+        slot: score
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id,
+        revision: score.ctl.document_revision(),
+    };
+    let endpoints = [
+        Point {
+            tick: 0,
+            value: -1.,
+            shape: Shape::Linear,
+        },
+        Point {
+            tick: 960,
+            value: 0.5,
+            shape: Shape::Step,
+        },
+    ];
+    score.ctl.edit_matrix_depth(target, 1, endpoints.to_vec())?;
+    score.reindex();
+    let mut s = Studio::new(score);
+    crate::forge::open_first_editor_matrix(&mut s);
+    s.position = 480;
+    let manual = s
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .plain("matrix.1.depth")
+        .unwrap();
+    let mut rt = rune::Runtime::new(
+        s,
+        |s: &Studio, _: &mut rune::Cx<Studio>| crate::forge::view(s, 516., 1100.),
+        (516., 1100.),
+        rune::Env::new(true, 1.),
+    );
+    let label = |rt: &rune::Runtime<Studio>, key: &str| {
+        rt.elements()
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .and_then(|e| e.label.clone())
+            .unwrap_or_else(|| panic!("missing label: {key}"))
+    };
+    let lane = |s: &Studio| {
+        Lanes::read(s.song.doc().track(track).unwrap())
+            .unwrap()
+            .lanes
+    };
+    rt.frame(0.016);
+    let summary = format!(
+        "Manual {:+.1}% · Effective -25.0% (lane override)",
+        manual * 100.
+    );
+    assert!(rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some("forge-matrix-1-stored")
+            && e.text
+                .as_deref()
+                .is_some_and(|line| line.starts_with(&summary))
+    }));
+    assert!(label(&rt, "forge-depth-1-value").contains(&summary));
+    let audition = label(&rt, "forge-matrix-title");
+    assert!(audition.contains("first 8 seconds") && audition.contains("omits local M2"));
+    let slider = "forge-matrix-1-depth";
+    assert!(label(&rt, slider).contains("zero manual depth only"));
+    let write = "forge-depth-1-write";
+    let delete = "forge-depth-1-delete";
+    let clear = "forge-depth-1-clear";
+    for (key, action, width) in [
+        (write, "Write manual value", 56.),
+        (delete, "Delete point", 58.),
+        (clear, "Clear lane", 48.),
+    ] {
+        assert!(label(&rt, key).contains(action));
+        let [x, _, w, h] = rt.presented(key).unwrap().0;
+        assert_eq!((w, h), (width, 30.));
+        assert!(x + w <= 516.);
+    }
+    rt.click(write);
+    rt.frame(0.016);
+    assert_eq!(lane(&rt.state)[0].points[1].value, manual);
+    assert!(label(&rt, write).contains("Write manual value"));
+    rt.click(delete);
+    rt.frame(0.016);
+    assert_eq!(lane(&rt.state)[0].points, endpoints);
+    let revision = rt.state.song.ctl.document_revision();
+    rt.update(|s, tx| dock::focus(s, tx, slider));
+    rt.frame(0.016);
+    let event = rune::KeyEvent::from(Key::Delete);
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state
+            .forge
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .plain("matrix.1.depth"),
+        Some(0.)
+    );
+    assert_eq!(rt.state.song.ctl.document_revision(), revision);
+    assert_eq!(lane(&rt.state)[0].points, endpoints);
+    Ok(())
 }
 
 #[cfg(test)]

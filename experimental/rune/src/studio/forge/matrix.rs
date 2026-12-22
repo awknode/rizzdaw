@@ -20,6 +20,29 @@ use serde_json::Value;
 #[path = "matrix/automation.rs"]
 mod automation;
 
+const AUDITION: &str = "Draft audition previews up to the first 8 seconds of the score, not the playhead. It includes arrangement lanes and rack inputs but omits local M2 modulation. Check arrangement playback for the full result.";
+
+fn percent(value: f64) -> String {
+    format!("{:+.1}%", value * 100.)
+}
+
+// An unapplied patch can have a different route in this slot. Describe
+// the document lane separately rather than attributing it to that draft.
+fn depth_summary(manual: f64, lane: Option<f64>, dirty: bool) -> String {
+    let manual = percent(manual);
+    match lane {
+        Some(value) if dirty => format!(
+            "Draft manual {manual} · Applied slot lane {}",
+            percent(value)
+        ),
+        Some(value) => format!(
+            "Manual {manual} · Effective {} (lane override)",
+            percent(value)
+        ),
+        None => format!("Manual {manual}"),
+    }
+}
+
 fn route(draft: &Draft, slot: u64) -> Option<&Value> {
     draft.routes().iter().find(|r| r["slot"] == slot)
 }
@@ -245,7 +268,7 @@ impl Row {
     /// Signed-depth slider. Reads and writes the canonical override scalar:
     /// the route's stored depth applies until the musician edits, then the
     /// override replaces it — `Draft::set_plain` owns that representation.
-    fn depth(self, draft: &Draft, width: f32, dock: &Dock) -> El {
+    fn depth(self, draft: &Draft, width: f32, dock: &Dock, spoken: &str) -> El {
         let slot = self.slot;
         let key = format!("matrix.{slot}.depth");
         let (Some(desc), Some(value)) = (V1::get(&key), draft.plain(&key)) else {
@@ -271,21 +294,20 @@ impl Row {
         let ink = if self.enabled { t.accent } else { t.secondary };
         let center = width * 0.5;
         let extent = value as f32 * (center - 6.);
-        let readout = format!("{:+.1}%", value * 100.);
+        let readout = percent(value);
         let control = format!("forge-matrix-{slot}-depth");
         let overridden = draft.patch()["set"].get(&key).is_some();
         let face = el()
             .key(control.clone())
             .role("slider")
-            .label(format!("Matrix slot {slot} signed depth"))
+            .label(format!("Matrix slot {slot} signed manual depth. Delete or double press: zero manual depth only."))
             .range_value(value, min, max)
-            .a11y_value(readout.clone())
+            .a11y_value(spoken.to_owned())
             .help(format!(
-                "{} Drag horizontally, Shift for fine control. {} step 1%, Delete or double press resets to zero. PgUp/PgDn moves between slots. {}",
-                desc.help,
+                "{spoken} Drag horizontally, Shift for fine control. {} step 1%. Delete or double press: zero manual depth, keeping lane points. PgUp/PgDn moves between slots. {}",
                 if dock.enabled() { "Up/Down" } else { "arrows" },
                 if overridden {
-                    "This override replaces the route's stored depth."
+                    "The manual value overrides the stored route depth."
                 } else {
                     "The route's stored depth is used until edited."
                 }
@@ -294,7 +316,7 @@ impl Row {
             .center()
             .radius(t.control_radius)
             .fill(t.raised)
-            .child(text(format!("Depth  {readout}")).font(NUMBER).color(ink))
+            .child(text(format!("Manual {readout}")).font(NUMBER).color(ink))
             .child(el().size(width - 12., 2.).absolute(6., 25.).fill(t.stroke))
             .child(
                 el().size(extent.abs().max(1.), 2.)
@@ -448,10 +470,15 @@ pub(super) fn view(
         .label("Modulation matrix")
         .gap(MATRIX_SECTION_SPACING);
     body = body.child(
-        text(view.title.clone())
-            .font(CAPTION)
-            .color(t.accent)
-            .key("forge-matrix-title"),
+        text(format!(
+            "{} · Draft audition: first 8 s max, no local M2",
+            view.title
+        ))
+        .font(CAPTION)
+        .color(t.accent)
+        .key("forge-matrix-title")
+        .label(format!("{}. {AUDITION}", view.title))
+        .help(AUDITION),
     );
     body = body.child(
         text(view.status_text.clone())
@@ -461,6 +488,11 @@ pub(super) fn view(
             .label(view.accessibility_status.clone()),
     );
     let row_height = matrix_row_height(compact);
+    // Share one read of the applied lanes between the route cards and the
+    // automation controls. The slider itself always edits the manual value.
+    let bank = automation::bank(s, draft);
+    let tick = s.position.max(0);
+    let dirty = draft.dirty();
     for row_view in &view.rows {
         let slot = row_view.slot;
         let r = Row {
@@ -500,11 +532,23 @@ pub(super) fn view(
         let source = r.choice(route_value, "source", "Source", source_w, dock);
         let via = r.choice(route_value, "via", "Via", via_w, dock);
         let dest = r.choice(route_value, "dest", "To", dest_w, dock);
-        let depth = r.depth(draft, depth_w, dock);
+        let points = automation::points(bank.as_ref(), slot);
+        let lane = rizz_engine::automation::evaluate(points, tick);
+        let summary = depth_summary(row_view.depth.physical_value, lane, dirty);
+        let spoken = if lane.is_some() {
+            format!("{summary} at tick {tick}. The lane replaces manual depth during playback.")
+        } else {
+            format!("{summary}.")
+        };
+        let depth = r.depth(draft, depth_w, dock, &spoken);
         let remove_key = format!("forge-matrix-{slot}-route");
         let remove_face = fx::button(t, remove_key.clone(), "Remove", 64., false, enabled, |_| {})
             .label(format!("Remove route in matrix slot {slot}"))
-            .help("Remove this route and its depth override.");
+            .help(if lane.is_some() {
+                "Use Clear lane before removing or changing this route."
+            } else {
+                "Remove this route and its manual depth override."
+            });
         let remove = if enabled {
             let remove = move |s: &mut Studio, tx: &mut Tx| {
                 if !tx.key_repeat() && r.change_route(s, |d| populate(d, slot, false)) {
@@ -560,24 +604,23 @@ pub(super) fn view(
         };
         let range = travel(draft, &row_view.destination_value)
             .unwrap_or_else(|| "Destination range unavailable".into());
-        let stored = format!(
-            "Stored {:+.1}%{}",
-            row_view.depth.base_depth * 100.,
-            if row_view.depth.depth_overridden {
-                " · override active"
-            } else {
-                ""
-            }
-        );
+        let base = percent(row_view.depth.base_depth);
+        let line = if lane.is_some() {
+            format!("{summary} · Del: zero manual")
+        } else {
+            format!("Stored {base} · {summary} · Del: zero manual")
+        };
         let bounds = text(range)
             .font(CAPTION)
             .color(t.text)
             .key(format!("forge-matrix-{slot}-travel"))
             .help("Static draft bounds summed across routes, excluding automation and live input.");
-        let stored = text(stored)
+        let stored = text(line)
             .font(CAPTION)
-            .color(t.secondary)
-            .key(format!("forge-matrix-{slot}-stored"));
+            .color(if lane.is_some() { t.accent } else { t.secondary })
+            .key(format!("forge-matrix-{slot}-stored"))
+            .label(format!("Matrix {slot}. {spoken} Delete on the slider zeros only the manual value."))
+            .help(format!("Stored route depth {base}. {spoken} Delete on the slider zeros only the manual value. Clear lane restores manual control."));
         let mut card = col()
             .key(format!("forge-matrix-row-{slot}"))
             .size(w, row_height)
@@ -628,7 +671,15 @@ pub(super) fn view(
                 .color(t.secondary),
         );
     } else {
-        body = body.child(automation::view(s, draft, t, w, enabled, dock, &view));
+        body = body.child(automation::view(
+            s,
+            draft,
+            t,
+            bank.as_ref(),
+            enabled,
+            dock,
+            &view,
+        ));
     }
     body
 }
@@ -716,6 +767,23 @@ mod tests {
         rt.key(ev.clone());
         rt.key_up(ev);
         rt.frame(0.016);
+    }
+
+    #[test]
+    fn docked_depth_guidance_keeps_one_stop_between_destination_and_remove() -> anyhow::Result<()> {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let mut rt = mounted(&folder, true)?;
+        rt.update(|s, tx| dock::focus(s, tx, "forge-matrix-2-dest"));
+        rt.frame(0.016);
+        for expected in [
+            "forge-matrix-2-depth",
+            "forge-matrix-2-route",
+            "forge-matrix-16-source",
+        ] {
+            key(&mut rt, Key::Right);
+            assert_eq!(rt.state.forge.dock_cursor.as_deref(), Some(expected));
+        }
+        Ok(())
     }
 
     #[test]
