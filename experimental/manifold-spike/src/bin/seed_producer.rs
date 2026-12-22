@@ -40,7 +40,7 @@ use rizz_core::{
     BuiltinKind, DeviceId, DeviceKind, DeviceSlot, Document, MediaRef, NativeInstrumentSlot,
     ParamValues, Track, TrackId,
 };
-use rizz_dsp::{BypassState, db_to_lin, pan_gains};
+use rizz_dsp::{BypassState, db_to_lin};
 use rizz_engine::automation::{
     Lanes as EffectLanes, Parameter as EffectParam, Point as EffectPoint, Shape as EffectShape,
 };
@@ -49,7 +49,7 @@ use rizz_engine::forge_patch::RecipeBanks;
 use rizz_engine::forge_print::BoundSource;
 use rizz_engine::forge_studio::{self, StudioInstrument};
 use rizz_engine::mix::v2::{DeviceKey, Patch as MixPatch, Role as MixRole, Tap as MixTap};
-use rizz_engine::{MediaBuffer, MediaCacheProvider, MediaProvider};
+use rizz_engine::{MediaBuffer, MediaCacheProvider, MediaProvider, pan_gains};
 use rizz_manifold_spike::nodes::{DEVICE_PARAM_ENABLED, MasterOutFactory, volume_to_linear};
 use rizz_media::{MediaCache, decode_file};
 use rizz_persist::{ParamCodec, open_project};
