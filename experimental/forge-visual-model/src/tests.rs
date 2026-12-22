@@ -3227,3 +3227,150 @@ fn fw22_fixture_preserves_mixed_polyphony_reference_trace() {
     close(&poly4["audio"]["maxAbs"], 0.07148012518882751, 1e-9);
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 5);
 }
+
+#[test]
+fn fw23_fixture_preserves_slot_recipe_patch_eligibility() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw23-slot-recipe-patch-eligibility.json"
+    ))
+    .expect("valid FW23 fixture");
+    fn conversion<'a>(fixture: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+        fixture["conversionCases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap()
+    }
+    fn patch<'a>(fixture: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+        fixture["patchBindingCases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap()
+    }
+    assert_eq!(fixture["schema"], 1);
+    assert!(
+        fixture["source"]
+            .as_str()
+            .unwrap()
+            .contains("BoundSource::for_project")
+    );
+
+    let eligible = conversion(&fixture, "editable-synth-candidate");
+    assert_eq!(eligible["clipCount"], 1);
+    assert_eq!(eligible["hasNativeInstrument"], false);
+    assert_eq!(eligible["isFrozen"], false);
+    assert_eq!(eligible["precheck"]["eligible"], true);
+    assert_eq!(eligible["precheck"]["stage"], "structural-preflight-only");
+    assert!(eligible["precheck"]["error"].is_null());
+    assert!(
+        eligible["nonDestructiveGuidance"]
+            .as_str()
+            .unwrap()
+            .contains("original clips/media/track identities remain unchanged")
+    );
+
+    for name in ["real-native-slot", "opaque-rendered-native-slot"] {
+        let row = conversion(&fixture, name);
+        assert_eq!(row["precheck"]["eligible"], false);
+        assert_eq!(row["precheck"]["stage"], "conversion-track");
+        assert_eq!(
+            row["precheck"]["error"],
+            "Cannot replace an existing instrument"
+        );
+        assert!(
+            row["precheck"]["sourcePredicate"]
+                .as_str()
+                .unwrap()
+                .contains("native_instrument")
+        );
+    }
+    assert_eq!(
+        conversion(&fixture, "real-native-slot")["hasNativeInstrument"],
+        true
+    );
+    assert_eq!(
+        conversion(&fixture, "opaque-rendered-native-slot")["hasNativeInstrument"],
+        false
+    );
+
+    for name in [
+        "rendered-synth-recipe-print",
+        "mixed-audio-or-missing-pattern",
+        "empty-clip-metadata",
+    ] {
+        let row = conversion(&fixture, name);
+        assert_eq!(row["precheck"]["eligible"], false);
+        assert_eq!(row["precheck"]["stage"], "print-shadow");
+        assert_eq!(
+            row["precheck"]["error"],
+            "Convert only editable synth clips on a dedicated track"
+        );
+    }
+    let frozen = conversion(&fixture, "frozen-editable-synth");
+    assert_eq!(frozen["isFrozen"], true);
+    assert_eq!(frozen["precheck"]["eligible"], false);
+    assert_eq!(
+        frozen["precheck"]["error"],
+        "Frozen track · Unfreeze track in Studio before editing clips or instruments."
+    );
+
+    let missing = patch(&fixture, "missing-empty-patch");
+    assert_eq!(missing["actualBoundSourceForProject"]["accepted"], false);
+    assert_eq!(
+        missing["actualBoundSourceForProject"]["errorKind"],
+        "UnexpectedEof"
+    );
+    assert_eq!(
+        missing["actualBoundSourceForProject"]["error"],
+        "EOF while parsing a value at line 1 column 0"
+    );
+
+    let malformed = patch(&fixture, "malformed-patch-json");
+    assert_eq!(malformed["actualBoundSourceForProject"]["accepted"], false);
+    assert_eq!(
+        malformed["actualBoundSourceForProject"]["error"],
+        "EOF while parsing an object at line 1 column 1"
+    );
+
+    let noncanonical = patch(&fixture, "noncanonical-patch-json-whitespace");
+    assert_eq!(
+        noncanonical["actualBoundSourceForProject"]["accepted"],
+        false
+    );
+    assert_eq!(
+        noncanonical["actualBoundSourceForProject"]["errorKind"],
+        "InvalidData"
+    );
+    assert_eq!(
+        noncanonical["actualBoundSourceForProject"]["error"],
+        "Use canonical saved patch JSON"
+    );
+
+    let unknown = patch(&fixture, "unknown-patch-control");
+    assert_eq!(
+        unknown["patchJson"],
+        r#"{"set":{"not-a-control":1},"version":1}"#
+    );
+    assert_eq!(unknown["actualBoundSourceForProject"]["accepted"], false);
+    assert_eq!(
+        unknown["actualBoundSourceForProject"]["error"],
+        "set.not-a-control: unsupported parameter or value"
+    );
+
+    let valid = patch(&fixture, "valid-canonical-empty-set");
+    assert_eq!(valid["patchJson"], r#"{"set":{},"version":1}"#);
+    assert_eq!(valid["actualBoundSourceForProject"]["accepted"], true);
+    assert!(valid["actualBoundSourceForProject"]["error"].is_null());
+
+    let unresolved = patch(&fixture, "unresolved-forge-input-extension");
+    assert_eq!(unresolved["actualBoundSourceForProject"]["accepted"], false);
+    assert_eq!(
+        unresolved["actualBoundSourceForProject"]["error"],
+        "Unresolved Forge inputs"
+    );
+    assert_eq!(fixture["integrationGuidance"].as_array().unwrap().len(), 4);
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
+}

@@ -1,0 +1,166 @@
+{
+  "boundaries": [
+    "this oracle inspects exact conversion predicates and directly exercises public patch binding; it does not write media, render a print or mutate a document",
+    "conversion_precheck mirrors the ordering in apps/rizzdaw-cli/src/forge.rs because the CLI crate is outside this lane's pinned dev dependency surface",
+    "a positive structural result is not permission to convert: unresolved inputs, invalid validation, print budget/media failures or stale host revisions can still refuse",
+    "no Studio behavior is changed and no user project is opened or modified"
+  ],
+  "conversionCases": [
+    {
+      "clipCount": 1,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "editable-synth-candidate",
+      "nonDestructiveGuidance": "eligible only for off-thread conversion preflight; original clips/media/track identities remain unchanged until host verification and one atomic revision-checked edit",
+      "precheck": {
+        "eligible": true,
+        "error": null,
+        "sourcePredicate": "no existing native/opaque slot; 1–256 editable nonfrozen clips; every clip has pattern.instrument == synth and no freeze/flow-freeze/forge-score key",
+        "stage": "structural-preflight-only"
+      }
+    },
+    {
+      "clipCount": 1,
+      "hasNativeInstrument": true,
+      "isFrozen": false,
+      "name": "real-native-slot",
+      "nonDestructiveGuidance": "do not convert, move, overwrite or delete source data; surface the exact refusal and preserve the original track/clip/passthrough",
+      "precheck": {
+        "eligible": false,
+        "error": "Cannot replace an existing instrument",
+        "sourcePredicate": "track.native_instrument().is_some() || fields.get(\"org.rizzdaw.forge\").is_some()",
+        "stage": "conversion-track"
+      }
+    },
+    {
+      "clipCount": 1,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "opaque-rendered-native-slot",
+      "nonDestructiveGuidance": "do not convert, move, overwrite or delete source data; surface the exact refusal and preserve the original track/clip/passthrough",
+      "precheck": {
+        "eligible": false,
+        "error": "Cannot replace an existing instrument",
+        "sourcePredicate": "track.native_instrument().is_some() || fields.get(\"org.rizzdaw.forge\").is_some()",
+        "stage": "conversion-track"
+      }
+    },
+    {
+      "clipCount": 1,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "rendered-synth-recipe-print",
+      "nonDestructiveGuidance": "do not convert, move, overwrite or delete source data; surface the exact refusal and preserve the original track/clip/passthrough",
+      "precheck": {
+        "eligible": false,
+        "error": "Convert only editable synth clips on a dedicated track",
+        "sourcePredicate": "pattern instrument != synth || org.rizzdaw.freeze || org.rizzdaw.flow-freeze || forge score key",
+        "stage": "print-shadow"
+      }
+    },
+    {
+      "clipCount": 1,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "mixed-audio-or-missing-pattern",
+      "nonDestructiveGuidance": "do not convert, move, overwrite or delete source data; surface the exact refusal and preserve the original track/clip/passthrough",
+      "precheck": {
+        "eligible": false,
+        "error": "Convert only editable synth clips on a dedicated track",
+        "sourcePredicate": "pattern instrument != synth || org.rizzdaw.freeze || org.rizzdaw.flow-freeze || forge score key",
+        "stage": "print-shadow"
+      }
+    },
+    {
+      "clipCount": 1,
+      "hasNativeInstrument": false,
+      "isFrozen": true,
+      "name": "frozen-editable-synth",
+      "nonDestructiveGuidance": "do not convert, move, overwrite or delete source data; surface the exact refusal and preserve the original track/clip/passthrough",
+      "precheck": {
+        "eligible": false,
+        "error": "Frozen track · Unfreeze track in Studio before editing clips or instruments.",
+        "sourcePredicate": "rizz_engine::freeze::ensure_editable(track)",
+        "stage": "print-shadow"
+      }
+    },
+    {
+      "clipCount": 1,
+      "hasNativeInstrument": false,
+      "isFrozen": false,
+      "name": "empty-clip-metadata",
+      "nonDestructiveGuidance": "do not convert, move, overwrite or delete source data; surface the exact refusal and preserve the original track/clip/passthrough",
+      "precheck": {
+        "eligible": false,
+        "error": "Convert only editable synth clips on a dedicated track",
+        "sourcePredicate": "pattern instrument != synth || org.rizzdaw.freeze || org.rizzdaw.flow-freeze || forge score key",
+        "stage": "print-shadow"
+      }
+    }
+  ],
+  "fixture": "fw23-slot-recipe-patch-eligibility",
+  "integrationGuidance": [
+    "treat an existing typed native slot or passthrough org.rizzdaw.forge as already-owned by Forge; never layer a second conversion",
+    "treat a clip carrying the canonical Forge score key as a rendered compatibility print, not an editable synth recipe",
+    "treat missing/malformed/noncanonical patch JSON as a patch-binding refusal before print planning; do not substitute Basic or a factory preset",
+    "conversion eligibility is only structural preflight: actual conversion still requires print preflight/render, verification, rollback ownership and one same-revision atomic host edit"
+  ],
+  "patchBindingCases": [
+    {
+      "actualBoundSourceForProject": {
+        "accepted": false,
+        "error": "EOF while parsing a value at line 1 column 0",
+        "errorKind": "UnexpectedEof"
+      },
+      "name": "missing-empty-patch",
+      "patchJson": ""
+    },
+    {
+      "actualBoundSourceForProject": {
+        "accepted": false,
+        "error": "EOF while parsing an object at line 1 column 1",
+        "errorKind": "UnexpectedEof"
+      },
+      "name": "malformed-patch-json",
+      "patchJson": "{"
+    },
+    {
+      "actualBoundSourceForProject": {
+        "accepted": false,
+        "error": "Use canonical saved patch JSON",
+        "errorKind": "InvalidData"
+      },
+      "name": "noncanonical-patch-json-whitespace",
+      "patchJson": "{ \"version\": 1, \"set\": {} }"
+    },
+    {
+      "actualBoundSourceForProject": {
+        "accepted": false,
+        "error": "set.not-a-control: unsupported parameter or value",
+        "errorKind": "InvalidData"
+      },
+      "name": "unknown-patch-control",
+      "patchJson": "{\"set\":{\"not-a-control\":1},\"version\":1}"
+    },
+    {
+      "actualBoundSourceForProject": {
+        "accepted": true,
+        "error": null,
+        "errorKind": null
+      },
+      "name": "valid-canonical-empty-set",
+      "patchJson": "{\"set\":{},\"version\":1}"
+    },
+    {
+      "actualBoundSourceForProject": {
+        "accepted": false,
+        "error": "Unresolved Forge inputs",
+        "errorKind": "InvalidData"
+      },
+      "name": "unresolved-forge-input-extension",
+      "patchJson": "{\"set\":{},\"version\":1}"
+    }
+  ],
+  "schema": 1,
+  "source": "static inspection of apps/rizzdaw-cli/src/forge.rs conversion_track/print_shadow ordering plus direct execution of public rizz-engine BoundSource::for_project patch/input predicates on synthetic open fixtures"
+}
