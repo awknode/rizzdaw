@@ -1405,3 +1405,172 @@ fn fw10_fixture_preserves_warp_comparison_and_unavailable_boundary() {
     assert!(close(&reverse[1]["firstReverse8"][1], -0.8782538175582886));
     assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 5);
 }
+
+#[test]
+fn fw11_fixture_preserves_compare_slot_targeting_and_cancellation() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw11-patch-compare-slot-invariants.json"
+    ))
+    .expect("valid FW11 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["contract"]["compareInspectionOnly"], true);
+    assert_eq!(fixture["contract"]["compareNeverMutatesDraft"], true);
+    assert_eq!(fixture["contract"]["restoreOnlyExitsInspection"], true);
+    assert_eq!(fixture["contract"]["explicitApplyIsOnlyPublication"], true);
+    assert_eq!(fixture["contract"]["cancelIsLocalAndNeverPublishes"], true);
+    assert_eq!(
+        fixture["contract"]["targetIdentityUsesExactTrackSlotAndRevision"],
+        true
+    );
+    assert_eq!(
+        fixture["contract"]["draftPreviewSerializedLimitBytes"],
+        65_536
+    );
+
+    let compare = &fixture["compareInteraction"];
+    assert_eq!(compare["cleanCompareRejected"], true);
+    assert_eq!(compare["compareEntered"], true);
+    assert_eq!(compare["compareRevisionAfterBegin"], 1);
+    assert_eq!(compare["repeatedCompareRevisionUnchanged"], true);
+    assert_eq!(compare["loadedPreviewMatchesOpening"], true);
+    assert_eq!(compare["boundedPreviewLen"], 133);
+    assert_eq!(compare["previewTargetMatches"], true);
+    assert_eq!(compare["compareDidNotMutatePatch"], true);
+    assert_eq!(compare["compareDidNotMutateRevision"], true);
+    assert_eq!(compare["restoreExited"], true);
+    assert_eq!(compare["restorePreservedEdit"], true);
+    assert_eq!(compare["restoreWhenAlreadyDraftReturnedFalse"], true);
+    assert_eq!(compare["compareRevisionAfterRestore"], 2);
+    assert_eq!(compare["editDuringCompareExits"], true);
+    assert_eq!(compare["newerEditPreserved"], true);
+    assert_eq!(compare["editRevisionAfterNewerEdit"], 2);
+    let view = &compare["view"];
+    assert_eq!(view["phase"], "LoadedPatch");
+    assert_eq!(view["compare_label"], "Loaded patch");
+    assert_eq!(view["restore_label"], "Back to draft");
+    assert_eq!(view["restore_focus_order"], 1);
+    assert_eq!(view["scalar_change_count"], 1);
+    assert_eq!(view["route_change_count"], 0);
+    assert_eq!(view["rate_pattern_change_count"], 0);
+    assert_eq!(view["omitted_change_count"], 0);
+    assert_eq!(view["changes"][0]["key"], "filter1.cutoff");
+    assert_eq!(view["changes"][0]["loaded"], "112.47 Hz");
+    assert_eq!(view["changes"][0]["draft"], "8.800 kHz");
+    assert_eq!(
+        view["status_text"],
+        "Inspecting loaded patch · 1 scalar and 0 routes changed"
+    );
+    assert!(
+        view["accessibility_text"]
+            .as_str()
+            .unwrap()
+            .contains("without changing, canceling or applying")
+    );
+
+    let canonical = &fixture["canonicalReports"]["draftCompare"];
+    assert_eq!(canonical["clean_compare_rejected"], true);
+    assert_eq!(canonical["compare_entered"], true);
+    assert_eq!(canonical["repeated_compare_idempotent"], true);
+    assert_eq!(canonical["phase_after_begin"], "LoadedPatch");
+    assert_eq!(canonical["scalar_change_count"], 1);
+    assert_eq!(canonical["first_changed_key"], "filter1.cutoff");
+    assert_eq!(canonical["loaded_readout"], "112.47 Hz");
+    assert_eq!(canonical["draft_readout"], "8.800 kHz");
+    assert_eq!(canonical["preview_is_loaded_patch"], true);
+    assert_eq!(canonical["bounded_preview_len"], 133);
+    assert_eq!(canonical["patch_unchanged_by_compare"], true);
+    assert_eq!(canonical["revision_unchanged_by_compare"], true);
+    assert_eq!(canonical["restore_exits_without_patch_mutation"], true);
+    assert_eq!(canonical["dirty_after_restore"], true);
+    assert_eq!(canonical["edit_during_compare_exits"], true);
+    assert_eq!(canonical["newer_edit_preserved"], true);
+    assert_eq!(canonical["revision_rebind_exits_compare"], true);
+    assert_eq!(canonical["compare_after_revision_rebind"], true);
+    assert_eq!(canonical["cross_target_rejected"], true);
+    assert_eq!(canonical["topology_route_change_count"], 2);
+    assert_eq!(canonical["topology_preset_identity_changed"], true);
+    assert_eq!(canonical["topology_scalar_change_count"], 2);
+    assert_eq!(canonical["topology_rate_pattern_change_count"], 1);
+    assert_eq!(canonical["rate_pattern_status_visible"], true);
+    assert_eq!(canonical["equivalent_reset_not_counted"], true);
+    assert_eq!(canonical["compare_revision_after_round_trip"], 7);
+
+    let workflow = &fixture["canonicalReports"]["sessionWorkflow"];
+    assert_eq!(workflow["opening_name"], "Wobble 1/8T");
+    assert_eq!(workflow["opening_status"], "Wobble 1/8T · saved patch");
+    assert_eq!(
+        workflow["opening_factory_status"],
+        "Wobble 1/8T · factory unmodified"
+    );
+    assert_eq!(workflow["edited_scalar_normalized"], 0.75);
+    assert_eq!(workflow["edited_status"], "Wobble 1/8T · local changes");
+    assert_eq!(workflow["switched_name"], "Deep Diction");
+    assert_eq!(workflow["switched_status"], "Deep Diction · local changes");
+    assert_eq!(
+        workflow["switched_factory_status"],
+        "Deep Diction · factory unmodified"
+    );
+    assert_eq!(workflow["cancel_restored_opening_patch"], true);
+    assert_eq!(workflow["canceled_status"], "Wobble 1/8T · saved patch");
+    assert_eq!(workflow["apply_replaced_patch"], true);
+    assert_eq!(workflow["apply_preset_token"], "Deep Diction");
+    assert_eq!(workflow["apply_scalar_normalized"], 0.625);
+    assert_eq!(workflow["reopened_revision"], 42);
+    assert_eq!(workflow["reopened_status"], "Deep Diction · saved patch");
+    assert_eq!(
+        workflow["reopened_factory_status"],
+        "Deep Diction · modified from factory"
+    );
+    assert_eq!(workflow["stale_editor_apply_rejected"], true);
+
+    let stale = &fixture["canonicalReports"]["staleApplyFixture"];
+    assert!(
+        stale["stale_revision_error"]
+            .as_str()
+            .unwrap()
+            .contains("revision")
+    );
+    assert!(
+        stale["foreign_patch_error"]
+            .as_str()
+            .unwrap()
+            .contains("patch changed")
+    );
+    assert_eq!(stale["dirty_preserved"], true);
+    assert_ne!(stale["opening_patch"], stale["edited_patch"]);
+
+    let slot = &fixture["slotTargeting"];
+    assert_eq!(slot["openCleanApplyNone"], true);
+    assert_eq!(slot["openEditRevision"], 0);
+    assert_eq!(slot["editRevisionAfterThreeScalars"], 3);
+    assert_eq!(slot["validApplySome"], true);
+    assert_eq!(slot["validApplyTargetMatches"], true);
+    assert_eq!(slot["validApplyKeys"], true);
+    assert_eq!(slot["cancelRestoredOpeningPatch"], true);
+    assert_eq!(slot["cancelCleanApplyNone"], true);
+    assert_eq!(slot["cancelEditRevision"], 4);
+    assert_eq!(slot["cancelIsOrdinaryRevision"], true);
+    assert_eq!(
+        slot["wrongTrackError"],
+        "Forge editor target track mismatch"
+    );
+    assert_eq!(
+        slot["staleRevisionError"],
+        "Forge editor target revision is stale"
+    );
+    assert_eq!(slot["wrongSlotError"], "Forge editor target slot mismatch");
+    assert_eq!(
+        slot["foreignPatchError"],
+        "Forge instrument patch changed outside the editor"
+    );
+    assert_eq!(slot["staleRejectionsPreservedDirtyDraft"], true);
+    assert_eq!(
+        slot["missingInstrumentOpenError"],
+        "Forge instrument is missing"
+    );
+    assert_eq!(
+        slot["disabledInstrumentOpenError"],
+        "Forge instrument is disabled"
+    );
+    assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
+}

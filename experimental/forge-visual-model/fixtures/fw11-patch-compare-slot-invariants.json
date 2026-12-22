@@ -1,0 +1,217 @@
+{
+  "canonicalReports": {
+    "draftCompare": {
+      "accessibility_denies_mutation_and_apply": true,
+      "bounded_preview_len": 133,
+      "clean_compare_rejected": true,
+      "compare_after_revision_rebind": true,
+      "compare_entered": true,
+      "compare_revision_after_round_trip": 7,
+      "cross_target_rejected": true,
+      "dirty_after_restore": true,
+      "draft_readout": "8.800 kHz",
+      "edit_during_compare_exits": true,
+      "equivalent_reset_not_counted": true,
+      "first_changed_key": "filter1.cutoff",
+      "loaded_readout": "112.47 Hz",
+      "newer_edit_preserved": true,
+      "patch_unchanged_by_compare": true,
+      "phase_after_begin": "LoadedPatch",
+      "preview_is_loaded_patch": true,
+      "rate_pattern_status_visible": true,
+      "repeated_compare_idempotent": true,
+      "restore_exits_without_patch_mutation": true,
+      "restore_focus_order": 1,
+      "revision_rebind_exits_compare": true,
+      "revision_unchanged_by_compare": true,
+      "route_change_count": 0,
+      "scalar_change_count": 1,
+      "status_mentions_loaded_patch": true,
+      "topology_preset_identity_changed": true,
+      "topology_rate_pattern_change_count": 1,
+      "topology_route_change_count": 2,
+      "topology_scalar_change_count": 2
+    },
+    "sessionWorkflow": {
+      "apply_preset_token": "Deep Diction",
+      "apply_replaced_patch": true,
+      "apply_scalar_normalized": 0.625,
+      "cancel_restored_opening_patch": true,
+      "canceled_factory_status": "Wobble 1/8T · factory unmodified",
+      "canceled_status": "Wobble 1/8T · saved patch",
+      "edited_factory_status": "Wobble 1/8T · modified from factory",
+      "edited_scalar_normalized": 0.75,
+      "edited_status": "Wobble 1/8T · local changes",
+      "opening_factory_status": "Wobble 1/8T · factory unmodified",
+      "opening_name": "Wobble 1/8T",
+      "opening_status": "Wobble 1/8T · saved patch",
+      "reopened_factory_status": "Deep Diction · modified from factory",
+      "reopened_name": "Deep Diction",
+      "reopened_revision": 42,
+      "reopened_scalar_normalized": 0.625,
+      "reopened_status": "Deep Diction · saved patch",
+      "stale_editor_apply_rejected": true,
+      "switched_factory_status": "Deep Diction · factory unmodified",
+      "switched_name": "Deep Diction",
+      "switched_status": "Deep Diction · local changes"
+    },
+    "staleApplyFixture": {
+      "dirty_preserved": true,
+      "edited_patch": {
+        "preset": "Wobble 1/8T",
+        "route": [
+          {
+            "depth": 0.32,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "lfo1"
+          }
+        ],
+        "set": {
+          "filter1.cutoff": 0.534,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.35,
+          "lfo1.bipolar": true,
+          "lfo1.global": true,
+          "lfo1.origin": "transport",
+          "lfo1.pattern": {
+            "steps": [
+              {
+                "length": "1/2",
+                "rate": "1/4"
+              },
+              {
+                "length": "1/2",
+                "rate": "1/8D"
+              },
+              {
+                "length": "1/2",
+                "rate": "1/8T"
+              },
+              {
+                "length": "1/2",
+                "rate": "1/16"
+              }
+            ]
+          },
+          "lfo1.shape": "sine",
+          "lfo1.sync": "1/8T",
+          "matrix.1.depth": 0.75,
+          "osc1.level": 0.45,
+          "osc1.pos": 0.5,
+          "osc1.table": "Basic",
+          "osc1.unison": 1
+        },
+        "version": 1
+      },
+      "foreign_patch_error": "Forge instrument patch changed outside the editor",
+      "opening_patch": {
+        "preset": "Wobble 1/8T",
+        "route": [
+          {
+            "depth": 0.32,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "lfo1"
+          }
+        ],
+        "set": {
+          "filter1.cutoff": 0.534,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.35,
+          "lfo1.bipolar": true,
+          "lfo1.global": true,
+          "lfo1.origin": "transport",
+          "lfo1.shape": "sine",
+          "lfo1.sync": "1/8T",
+          "osc1.level": 0.45,
+          "osc1.pos": 0.5,
+          "osc1.table": "Basic",
+          "osc1.unison": 1
+        },
+        "version": 1
+      },
+      "stale_revision_error": "Forge editor target revision is stale"
+    }
+  },
+  "compareInteraction": {
+    "boundedPreviewLen": 133,
+    "cleanCompareRejected": true,
+    "compareDidNotMutatePatch": true,
+    "compareDidNotMutateRevision": true,
+    "compareEntered": true,
+    "compareRevisionAfterBegin": 1,
+    "compareRevisionAfterRestore": 2,
+    "editDuringCompareExits": true,
+    "editRevisionAfterNewerEdit": 2,
+    "loadedPreviewMatchesOpening": true,
+    "newerEditPreserved": true,
+    "previewTargetMatches": true,
+    "repeatedCompareRevisionUnchanged": true,
+    "restoreExited": true,
+    "restorePreservedEdit": true,
+    "restoreWhenAlreadyDraftReturnedFalse": true,
+    "view": {
+      "accessibility_text": "Inspecting loaded patch · 1 scalar and 0 routes changed. Back to draft returns to editing without changing, canceling or applying the patch.",
+      "changes": [
+        {
+          "draft": "8.800 kHz",
+          "key": "filter1.cutoff",
+          "loaded": "112.47 Hz"
+        }
+      ],
+      "compare_enabled": false,
+      "compare_label": "Loaded patch",
+      "compare_revision": 1,
+      "modified": true,
+      "omitted_change_count": 0,
+      "phase": "LoadedPatch",
+      "preset_identity_changed": false,
+      "rate_pattern_change_count": 0,
+      "restore_focus_order": 1,
+      "restore_label": "Back to draft",
+      "route_change_count": 0,
+      "scalar_change_count": 1,
+      "status_text": "Inspecting loaded patch · 1 scalar and 0 routes changed"
+    }
+  },
+  "contract": {
+    "cancelIsLocalAndNeverPublishes": true,
+    "compareInspectionOnly": true,
+    "compareNeverMutatesDraft": true,
+    "draftPreviewIsPatchStateNotAudioOrParameterStream": true,
+    "draftPreviewSerializedLimitBytes": 65536,
+    "editRevisionWrapsAndIsNotHostRevision": true,
+    "explicitApplyIsOnlyPublication": true,
+    "restoreOnlyExitsInspection": true,
+    "targetIdentityUsesExactTrackSlotAndRevision": true
+  },
+  "fixture": "fw11-patch-compare-slot-invariants",
+  "schema": 1,
+  "slotTargeting": {
+    "cancelCleanApplyNone": true,
+    "cancelEditRevision": 4,
+    "cancelIsOrdinaryRevision": true,
+    "cancelRestoredOpeningPatch": true,
+    "disabledInstrumentOpenError": "Forge instrument is disabled",
+    "editRevisionAfterThreeScalars": 3,
+    "foreignPatchError": "Forge instrument patch changed outside the editor",
+    "missingInstrumentOpenError": "Forge instrument is missing",
+    "openCleanApplyNone": true,
+    "openEditRevision": 0,
+    "staleRejectionsPreservedDirtyDraft": true,
+    "staleRevisionError": "Forge editor target revision is stale",
+    "validApplyKeys": true,
+    "validApplySome": true,
+    "validApplyTargetMatches": true,
+    "wrongSlotError": "Forge editor target slot mismatch",
+    "wrongTrackError": "Forge editor target track mismatch"
+  },
+  "unavailable": [
+    "loaded-vs-draft compare is immutable patch inspection; it is not dry audio, offline render truth or DSP output",
+    "DraftPreview does not authorize publication; hosts own document isolation, undo, threading, compilation and plan swapping",
+    "compare restore does not cancel edits; cancellation is the separate Draft/SlotEditor cancellation path",
+    "local edit_revision is session-local and wraps, so host worker identity needs exact target/revision plus its own session generation"
+  ],
+  "visualThreadSafety": "control/UI thread only; no DSP or audio state read"
+}
