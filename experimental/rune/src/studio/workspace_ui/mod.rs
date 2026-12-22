@@ -46,6 +46,7 @@ pub mod param_list;
 pub mod route_chooser;
 pub mod native_part;
 pub mod row_focus;
+pub mod transform_preview;
 pub mod send_strip;
 pub mod state;
 pub mod strip;
