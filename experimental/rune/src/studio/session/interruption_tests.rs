@@ -52,6 +52,42 @@ fn answer(rt: &mut Runtime<Studio>, path: &Path) {
 }
 
 #[test]
+fn recovery_discovery_keeps_the_foreground_error_and_a_usable_offer() -> anyhow::Result<()> {
+    use std::time::{Duration, Instant};
+    let dir = Scratch::new()?;
+    let source = Controller::create(&dir.0.join("Recent.rizz"))?;
+    let mut session = runtime(&source)?;
+    let s = &mut session.state;
+    rename(s, "Before interruption")?;
+    assert!(s.recovery.snapshot(&s.song.ctl)?);
+    let limit = Instant::now() + Duration::from_secs(10);
+    while s.recovery.next_wake().is_some() {
+        anyhow::ensure!(Instant::now() < limit, "checkpoint did not finish");
+        s.recovery.tick_result(&s.song.ctl)?;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(session);
+
+    let mut reopened = runtime(&source)?;
+    reopened.state.notice = "Save failed · use Save as".into();
+    reopened.poll = Some(crate::poll);
+    reopened.update(|_, tx| tx.request_poll());
+    let limit = Instant::now() + Duration::from_secs(10);
+    loop {
+        reopened.frame(0.16);
+        assert_eq!(reopened.state.notice, "Save failed · use Save as");
+        if let Some(path) = reopened.state.recovery.candidate() {
+            let ctl = Controller::open_preserving(path, true)?;
+            assert_eq!(ctl.project().tracks()[0].name(), "Before interruption");
+            break;
+        }
+        anyhow::ensure!(Instant::now() < limit, "missing recovery offer");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
+#[test]
 fn recovery_offer_survives_failed_save_as_but_cannot_follow_the_new_source() -> anyhow::Result<()> {
     use std::time::{Duration, Instant};
 

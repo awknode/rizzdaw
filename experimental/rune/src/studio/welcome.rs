@@ -1297,18 +1297,15 @@ mod tests {
         )
     }
 
-    fn scan_failure(
+    fn isolated_scan(
         test: &str,
-        spawn: super::ScanSpawn,
-        reason: &str,
-        prior: &str,
+        run: impl FnOnce(&std::path::Path) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        use std::time::{Duration, Instant};
         use std::{env, fs, process::Command};
 
         // Studio::new starts the browser before paths can be redirected. Isolate
         // the whole mounted test, without changing the test runner's environment.
-        const CHILD: &str = "RIZZ_TEST_WELCOME_SCAN_FAILURE";
+        const CHILD: &str = "RIZZ_TEST_WELCOME_SCAN_ROOT";
         if env::var_os(CHILD).is_none() {
             let dir = env::temp_dir().join(format!("welcome-scan-{}", uuid::Uuid::new_v4()));
             fs::create_dir(&dir)?;
@@ -1342,6 +1339,28 @@ mod tests {
         anyhow::ensure!(env::var_os(CHILD).as_deref() == Some(root.as_os_str()));
         anyhow::ensure!(crate::link::AppPaths::local().local == root.join("RizzDAW-Rune"));
         anyhow::ensure!(env::temp_dir() == root.join("tmp"));
+        run(&root)?;
+        fs::write(root.join("passed"), [])?;
+        Ok(())
+    }
+
+    fn scan_failure(
+        test: &str,
+        spawn: super::ScanSpawn,
+        reason: &str,
+        prior: &str,
+    ) -> anyhow::Result<()> {
+        isolated_scan(test, |root| scan_failure_in(root, spawn, reason, prior))
+    }
+
+    fn scan_failure_in(
+        root: &std::path::Path,
+        spawn: super::ScanSpawn,
+        reason: &str,
+        prior: &str,
+    ) -> anyhow::Result<()> {
+        use std::fs;
+        use std::time::{Duration, Instant};
 
         let project = Controller::create(&root.join("Song.rizz"))?;
         let original = fs::read(&project)?;
@@ -1400,7 +1419,6 @@ mod tests {
         rt.frame(0.16);
         assert!(rt.find("welcome-screen").is_none());
         assert_eq!(fs::read(project)?, original);
-        fs::write(root.join("passed"), [])?;
         Ok(())
     }
 
@@ -1782,23 +1800,45 @@ mod tests {
 
     #[test]
     fn recovery_scan_gone_stale_fails_cleanly_without_touching_originals() -> anyhow::Result<()> {
+        isolated_scan(
+            "recovery_scan_gone_stale_fails_cleanly_without_touching_originals",
+            stale_offer_in,
+        )
+    }
+
+    fn stale_offer_in(root: &std::path::Path) -> anyhow::Result<()> {
+        use std::time::{Duration, Instant};
         // QA control 7: the scan is a startup snapshot. If the checkpoint
         // vanishes before the musician clicks, the guarded open must fail
         // with a notice — no panic, no half-opened session, originals intact.
-        let root = iso_root("stale-scan");
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root)?;
-        let project = root.join("Vanished.rizz");
-        Controller::create(&project)?;
+        let project = Controller::create(&root.join("Vanished.rizz"))?;
         let original_bytes = std::fs::read(&project)?;
         let checkpoint = genuine_checkpoint(&project, 177.)?;
-        let mut studio = demo_studio();
+        let backdrop = Controller::create(&root.join("Backdrop.rizz"))?;
+        let mut studio = Studio::new(Score::load(&backdrop, true)?);
         studio.welcome = Some(crate::welcome::State::default());
         studio.layout.recents.record(&project);
+        assert!(
+            studio
+                .layout
+                .recents
+                .entries
+                .iter()
+                .any(|e| e.path == project)
+        );
         let boot_source = studio.song.ctl.source().to_path_buf();
         let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
         rt.poll = Some(crate::poll);
-        frames(&mut rt, 6);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            rt.frame(0.16);
+            let welcome = rt.state.welcome.as_ref().unwrap();
+            if welcome.scan_started && welcome.idle() {
+                break;
+            }
+            anyhow::ensure!(Instant::now() < deadline, "discovery did not settle");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(rt.find("welcome-recover-open").is_some());
         // The crash victim pulls the plug on the checkpoint itself.
         std::fs::remove_file(&checkpoint)?;
@@ -1819,7 +1859,6 @@ mod tests {
             original_bytes,
             "the original project is byte-identical throughout"
         );
-        let _ = std::fs::remove_dir_all(root);
         Ok(())
     }
 

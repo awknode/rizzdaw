@@ -936,9 +936,14 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     if s.welcome.as_ref().is_some_and(|w| !w.idle()) {
         tx.wake_after(std::time::Duration::from_millis(150));
     }
-    if let Some(message) = s.recovery.tick(&s.song.ctl) {
-        s.notice = message;
-        finished = true;
+    // The candidate is persistent File-menu state. Background discovery must
+    // not replace a foreground notice, including Output's worker ownership.
+    match s.recovery.tick_result(&s.song.ctl) {
+        Ok(offered) => finished |= offered,
+        Err(error) => {
+            s.notice = format!("Recovery: {error:#}");
+            finished = true;
+        }
     }
     if let Some(delay) = s.recovery.next_wake() {
         tx.wake_after(delay);
@@ -1258,6 +1263,8 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         "Take active  /  Record → Stop, then commit or cancel".into()
     } else if let Some(keys) = typing::status(s) {
         keys
+    } else if s.recovery.candidate().is_some() {
+        "Recovery snapshot available    /    File → Recover autosave".into()
     } else if s.song.ctl.offline_inserts() > 0 {
         format!(
             "{} offline inserts   /   Tools → Plugins to scan and activate",

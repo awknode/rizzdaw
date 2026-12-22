@@ -280,11 +280,18 @@ impl Recovery {
     /// Poll from the UI timer, including during stopped transport. A returned
     /// notice means a new offer or a failure; the offer persists until dismissed.
     pub fn tick(&mut self, ctl: &Controller) -> Option<String> {
-        match self.poll(ctl, Instant::now()) {
+        match self.tick_result(ctl) {
             Ok(true) => Some("Rune recovery snapshot available".into()),
             Ok(false) => None,
             Err(e) => Some(format!("Recovery: {e:#}")),
         }
+    }
+
+    /// True when discovery added an offer. A client that renders `candidate`
+    /// directly can repaint without treating the offer as an error or a new
+    /// foreground action. Use this *instead* of `tick`, never in addition.
+    pub fn tick_result(&mut self, ctl: &Controller) -> Result<bool> {
+        self.poll(ctl, Instant::now())
     }
 
     fn poll(&mut self, ctl: &Controller, now: Instant) -> Result<bool> {
