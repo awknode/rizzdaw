@@ -20,6 +20,8 @@ pub use fx::MasterCeiling;
 pub mod ideas;
 mod ingest;
 mod macro_lanes;
+#[cfg(feature = "manifold-experimental")]
+pub mod manifold;
 mod mix;
 pub mod monitor;
 mod notes;
