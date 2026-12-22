@@ -525,7 +525,7 @@ fn entry_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize) -> El {
     let p = &PARAMS[slot];
     let entry = editor.entry.as_ref().expect("entry row needs an entry");
     let error = entry.error.clone();
-    let field = text_input(&entry.edit, NUMBER)
+    let field = text_input(&editor.entry_edit, NUMBER)
         .key(format!("manifold-entry-{}", p.key))
         .label(format!("{} exact value", p.label))
         .single_line()
@@ -554,10 +554,7 @@ fn entry_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize) -> El {
                 .editor
                 .as_mut()
                 .expect("entry editor")
-                .entry
-                .as_mut()
-                .expect("entry")
-                .edit
+                .entry_edit
         })
         .on_submit(move |s: &mut S, _tx| {
             dispatch(s, Action::CommitEntry);

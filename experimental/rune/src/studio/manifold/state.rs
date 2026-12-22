@@ -198,7 +198,6 @@ pub struct Preset {
 /// exact refusal, so the musician sees why a value did not commit.
 #[derive(Clone, Debug, Default)]
 pub struct Entry {
-    pub edit: TextEdit,
     pub error: Option<String>,
 }
 
@@ -216,6 +215,11 @@ pub struct Editor {
     /// Keyboard roving stop, index into PARAMS.
     pub cursor: usize,
     pub entry: Option<Entry>,
+    /// The entry field's edit buffer. Permanent — never inside the option —
+    /// because the input framework writes through `on_edit` even for
+    /// focus-off transitions delivered after cancellation; a missing buffer
+    /// is a panic, so the buffer outlives the entry session.
+    pub entry_edit: TextEdit,
     pub feedback: Option<Feedback>,
     /// Host-supplied automation lanes, keyed by parameter key. Absent key
     /// means the host has not reported — displayed as no lane, never
@@ -250,6 +254,7 @@ impl Editor {
             redo: Vec::new(),
             cursor: 0,
             entry: None,
+            entry_edit: TextEdit::default(),
             feedback: None,
             lanes: std::collections::HashMap::new(),
             modulation: std::collections::HashMap::new(),
@@ -785,9 +790,9 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             let editor = state.editor.as_mut().ok_or(Refusal::NoEditor)?;
             if param < PARAMS.len() {
                 editor.cursor = param;
-                let mut edit = TextEdit::default();
-                edit.replace_text(&seed);
-                editor.entry = Some(Entry { edit, error: None });
+                editor.entry_edit = TextEdit::default();
+                editor.entry_edit.replace_text(&seed);
+                editor.entry = Some(Entry { error: None });
             }
             Ok(vec![])
         }
@@ -813,7 +818,7 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
                 return Err(Refusal::Inert);
             }
             let (index, text) = match editor.entry.as_ref() {
-                Some(entry) => (editor.cursor, entry.edit.text.clone()),
+                Some(_entry) => (editor.cursor, editor.entry_edit.text.clone()),
                 None => return Ok(vec![]),
             };
             let p = param_at(index).ok_or(Refusal::NoEditor)?;
@@ -1586,7 +1591,7 @@ mod tests {
             seed: String::new(),
         })
         .unwrap();
-        { let e = s.editor.as_mut().unwrap().entry.as_mut().unwrap(); e.edit.replace_text("4.25"); e.error=None; }
+        { let ed = s.editor.as_mut().unwrap(); ed.entry_edit.replace_text("4.25"); ed.entry.as_mut().unwrap().error=None; }
         reduce(&mut s, Action::CommitEntry).unwrap();
         assert_eq!(s.editor.as_ref().unwrap().draft[0], 4.25);
         assert!(s.editor.as_ref().unwrap().entry.is_none());
@@ -1596,7 +1601,7 @@ mod tests {
             seed: String::new(),
         })
         .unwrap();
-        { let e = s.editor.as_mut().unwrap().entry.as_mut().unwrap(); e.edit.replace_text("lots"); e.error=None; }
+        { let ed = s.editor.as_mut().unwrap(); ed.entry_edit.replace_text("lots"); ed.entry.as_mut().unwrap().error=None; }
         reduce(&mut s, Action::CommitEntry).unwrap_err();
         let entry = s.editor.as_ref().unwrap().entry.as_ref().unwrap();
         assert!(entry.error.is_some());
