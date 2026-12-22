@@ -70,6 +70,8 @@ pub struct EqUi {
     pub entry: Option<String>,
     entry_edit: rune::TextEdit,
     pub entry_error: Option<String>,
+    /// Revision captured at BeginEntry (UIW16) — see precision.rs.
+    pub entry_revision: Option<u64>,
 }
 
 impl EqUi {
@@ -136,6 +138,8 @@ pub enum EqAction {
     },
     CommitEntry,
     CancelEntry,
+    /// The entry input lost focus (UIW16) — cancels, never commits.
+    EntryFocusLost,
 }
 
 #[allow(clippy::enum_variant_names)]
@@ -397,8 +401,10 @@ pub fn reduce<S: EqHost>(s: &mut S, action: EqAction) -> Vec<EqIntent> {
             seq_intents(&band, id, vec![intent])
         }
         EqAction::BeginEntry { band, seed } => {
+            let revision = find_band(s, &band).map(|(r, _)| r);
             let ui = s.eq_ui_mut();
             ui.entry = Some(band);
+            ui.entry_revision = revision;
             ui.entry_error = None;
             ui.entry_edit.replace_text(&seed);
             vec![]
@@ -409,9 +415,19 @@ pub fn reduce<S: EqHost>(s: &mut S, action: EqAction) -> Vec<EqIntent> {
                 None => return vec![],
             };
             let text = s.eq_ui().entry_edit.text.clone();
-            let Some((_, _b)) = find_band(s, &band) else {
+            let captured = s.eq_ui().entry_revision;
+            let Some((rev_now, _b)) = find_band(s, &band) else {
                 return vec![];
             };
+            // UIW16 invalidation: target changed underneath the edit —
+            // close honestly, write nothing.
+            if captured != Some(rev_now) {
+                let ui = s.eq_ui_mut();
+                ui.entry = None;
+                ui.entry_revision = None;
+                ui.entry_error = Some("target changed while editing — entry discarded".to_owned());
+                return vec![];
+            }
             // Exact entry sets the frequency in Hz (the musician-facing
             // primary); gain/Q use keyboard or drag.
             let trimmed = text.trim().trim_end_matches(['H', 'z']).trim_end().to_owned();
@@ -421,6 +437,7 @@ pub fn reduce<S: EqHost>(s: &mut S, action: EqAction) -> Vec<EqIntent> {
                 Ok(v) if v.is_finite() && v >= EQ_MIN_HZ && v <= nyq => {
                     let ui = s.eq_ui_mut();
                     ui.entry = None;
+                    ui.entry_revision = None;
                     ui.entry_error = None;
                     ui.gesture_seq += 1;
                     let id = ui.gesture_seq;
@@ -447,8 +464,12 @@ pub fn reduce<S: EqHost>(s: &mut S, action: EqAction) -> Vec<EqIntent> {
         EqAction::CancelEntry => {
             let ui = s.eq_ui_mut();
             ui.entry = None;
+            ui.entry_revision = None;
             ui.entry_error = None;
             vec![]
+        }
+        EqAction::EntryFocusLost => {
+            reduce(s, EqAction::CancelEntry)
         }
     }
 }
@@ -857,6 +878,11 @@ pub fn view_sized<S: EqHost + 'static>(
                         true
                     }
                     _ => false,
+                })
+                .on_focus_change(move |s: &mut S, focused, _tx| {
+                    if !focused {
+                        dispatch_eq(s, EqAction::EntryFocusLost);
+                    }
                 });
             band_col = band_col.child(field);
             if let Some(error) = &state.entry_error {

@@ -37,6 +37,10 @@ pub struct PrecisionUi {
     pub entry: Option<String>,
     pub entry_edit: rune::TextEdit,
     pub entry_error: Option<String>,
+    /// Revision of the target captured at BeginEntry (UIW16). A commit
+    /// whose target has changed underneath the edit is invalid — it emits
+    /// nothing rather than writing a value authored against older truth.
+    pub entry_revision: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +85,8 @@ pub enum PrecisionAction {
     },
     CommitEntry,
     CancelEntry,
+    /// The entry text input lost focus (UIW16) — cancels, never commits.
+    EntryFocusLost,
     Reset {
         control: String,
         revision: u64,
@@ -255,8 +261,10 @@ pub fn reduce<S: PrecisionHost>(s: &mut S, action: PrecisionAction) -> Vec<Preci
             ]
         }
         PrecisionAction::BeginEntry { control, seed } => {
+            let revision = s.precision_model(&control).map(|m| m.revision);
             let ui = s.precision_ui_mut();
             ui.entry = Some(control);
+            ui.entry_revision = revision;
             ui.entry_error = None;
             ui.entry_edit.replace_text(&seed);
             vec![]
@@ -267,13 +275,25 @@ pub fn reduce<S: PrecisionHost>(s: &mut S, action: PrecisionAction) -> Vec<Preci
                 None => return vec![],
             };
             let text = s.precision_ui().entry_edit.text.clone();
+            let captured = s.precision_ui().entry_revision;
             let Some(model) = s.precision_model(&control) else {
                 return vec![];
             };
+            // UIW16 invalidation: the target changed underneath the edit.
+            // The entry closes honestly and NOTHING is written — a late
+            // submit can never land a value authored against older truth.
+            if captured != Some(model.revision) {
+                let ui = s.precision_ui_mut();
+                ui.entry = None;
+                ui.entry_revision = None;
+                ui.entry_error = Some("target changed while editing — entry discarded".to_owned());
+                return vec![];
+            }
             match parse_entry(model, &text) {
                 Ok(value) => {
                     let ui = s.precision_ui_mut();
                     ui.entry = None;
+                    ui.entry_revision = None;
                     ui.entry_error = None;
                     ui.gesture_seq += 1;
                     let id = ui.gesture_seq;
@@ -302,8 +322,14 @@ pub fn reduce<S: PrecisionHost>(s: &mut S, action: PrecisionAction) -> Vec<Preci
         PrecisionAction::CancelEntry => {
             let ui = s.precision_ui_mut();
             ui.entry = None;
+            ui.entry_revision = None;
             ui.entry_error = None;
             vec![]
+        }
+        PrecisionAction::EntryFocusLost => {
+            // Focus loss is a cancel, never a commit (UIW16): an edit the
+            // operator walked away from must not half-apply.
+            reduce(s, PrecisionAction::CancelEntry)
         }
         PrecisionAction::Reset { control, revision } => {
             let Some(model) = s.precision_model(&control) else {
@@ -452,6 +478,11 @@ pub fn view<S: PrecisionHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, contr
                     true
                 }
                 _ => false,
+            })
+            .on_focus_change(move |s: &mut S, focused, _tx| {
+                if !focused {
+                    dispatch_precision(s, PrecisionAction::EntryFocusLost);
+                }
             });
         entry_col = entry_col.child(field);
         if let Some(error) = &state.entry_error {

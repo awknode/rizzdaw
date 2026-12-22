@@ -2081,3 +2081,113 @@ fn uiw15_drag_vertical_on_hp_band_emits_no_gain_write() {
     let gains = rt.state.log.iter().filter(|l| l.contains("SetGain")).count();
     assert_eq!(gains, 0, "no gain write can ever emit for a gain-incapable band");
 }
+
+// ---------------------------------------------------------------------
+// UIW16: text entry revision capture, invalidation on target change,
+// focus-loss cancellation, late-submit refusal.
+use crate::workspace_ui::eq::{EqAction as EqA, reduce as eq_r};
+
+#[test]
+fn uiw16_precision_entry_invalidated_by_target_change() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.precision[0].revision;
+    // Open entry on the cutoff control.
+    let _ = prec_reduce(&mut rt.state, PrecisionAction::BeginEntry {
+        control: "cutoff".into(), seed: String::new(),
+    });
+    assert_eq!(rt.state.precision_ui.entry_revision, Some(rev), "revision captured at open");
+    // Host writes underneath the edit — revision bumps.
+    rt.state.precision[0].value = 5000.0;
+    rt.state.precision[0].revision += 1;
+    // Type a value and submit — the late submit must write NOTHING.
+    rt.state.precision_ui.entry_edit.replace_text("900");
+    let log_before = rt.state.log.len();
+    let intents = prec_reduce(&mut rt.state, PrecisionAction::CommitEntry);
+    assert!(intents.is_empty(), "invalidated commit emits nothing");
+    assert_eq!(rt.state.precision_ui.entry, None, "entry closed honestly");
+    assert!(rt.state.precision_ui.entry_error.is_some(), "reason disclosed");
+    assert_eq!(rt.state.log.len(), log_before, "no host write");
+    assert_eq!(rt.state.precision[0].value, 5000.0, "host truth untouched by stale edit");
+}
+
+#[test]
+fn uiw16_precision_commit_at_same_revision_still_exact() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let _ = prec_reduce(&mut rt.state, PrecisionAction::BeginEntry {
+        control: "cutoff".into(), seed: String::new(),
+    });
+    rt.state.precision_ui.entry_edit.replace_text("900");
+    let intents = prec_reduce(&mut rt.state, PrecisionAction::CommitEntry);
+    assert!(intents.iter().any(|i| matches!(i, crate::workspace_ui::precision::PrecisionIntent::SetValue { value, .. } if (*value - 900.0).abs() < 0.01)), "unchanged target commits exactly: {intents:?}");
+}
+
+#[test]
+fn uiw16_eq_entry_invalidated_by_target_change() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.eqs[0].revision;
+    let _ = eq_r(&mut rt.state, EqA::BeginEntry {
+        band: "eq:mid".into(), seed: String::new(),
+    });
+    assert_eq!(rt.state.eq_ui.entry_revision, Some(rev));
+    // Host bumps revision underneath.
+    rt.state.eqs[0].bands[1].freq_hz = 1100.0;
+    rt.state.eqs[0].revision += 1;
+    rt.state.eq_ui.entry_edit_mut().replace_text("2000");
+    let intents = eq_r(&mut rt.state, EqA::CommitEntry);
+    assert!(intents.is_empty(), "stale eq commit emits nothing");
+    assert_eq!(rt.state.eq_ui.entry, None);
+    assert_eq!(rt.state.eqs[0].bands[1].freq_hz, 1100.0, "truth untouched");
+}
+
+#[test]
+fn uiw16_focus_loss_cancels_never_commits() {
+    // Focus loss semantics identical in both modules: cancel, no write.
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let _ = prec_reduce(&mut rt.state, PrecisionAction::BeginEntry {
+        control: "cutoff".into(), seed: String::new(),
+    });
+    rt.state.precision_ui.entry_edit.replace_text("900");
+    let intents = prec_reduce(&mut rt.state, PrecisionAction::EntryFocusLost);
+    assert!(intents.is_empty(), "focus loss emits nothing");
+    assert_eq!(rt.state.precision_ui.entry, None, "entry closed");
+    assert_ne!(rt.state.precision[0].value, 900.0, "typed value never applied");
+    // Eq path identical.
+    let _ = eq_r(&mut rt.state, EqA::BeginEntry {
+        band: "eq:mid".into(), seed: String::new(),
+    });
+    rt.state.eq_ui.entry_edit_mut().replace_text("2000");
+    let intents = eq_r(&mut rt.state, EqA::EntryFocusLost);
+    assert!(intents.is_empty());
+    assert_eq!(rt.state.eq_ui.entry, None);
+}
+
+#[test]
+fn uiw16_real_focus_path_cancels_entry() {
+    // Integration: open entry through the real keyboard path, then click
+    // elsewhere — focus loss must close the entry without any write.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-prec-cutoff", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.state.precision_ui.entry.as_deref(), Some("cutoff"), "entry open via real path");
+    let value_before = rt.state.precision[0].value;
+    // Click the cloud surface — focus leaves the entry.
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-cloud-grain-surface"))
+        .expect("cloud surface").rect;
+    let (x, y) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.state.precision_ui.entry, None, "focus loss closed entry");
+    assert_eq!(rt.state.precision[0].value, value_before, "no write on focus loss");
+}
