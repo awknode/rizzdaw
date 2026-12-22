@@ -3626,3 +3626,69 @@ fn uiw30_exact_readout() {
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     assert!(labels.iter().any(|l| l == "step 1 · offset +0 st · gate 0.80"), "exact readout: {:?}", labels);
 }
+
+// ---------------------------------------------------------------------
+// Fallback A: progress list — honest progress, cancellable truth, stale jobs.
+use crate::workspace_ui::progress_list::{JobState, ProgressListAction, reduce as prog_reduce};
+
+fn prog_rev(rt: &Runtime<Preview>) -> u64 {
+    rt.state.progress_lists[0].revision
+}
+
+#[test]
+fn ufa_states_render_exactly() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "Export master — 42%"), "exact measured percent: {:?}", labels);
+    assert!(labels.iter().any(|l| l == "Build peaks — in progress"), "indeterminate honest, no invented percent");
+    assert!(labels.iter().any(|l| l == "Analyze sample — failed: decode error"), "exact failure reason");
+}
+
+#[test]
+fn ufa_cancel_capability_and_running_only() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = prog_rev(&rt);
+    // Cancellable running job: typed cancel.
+    let intents = prog_reduce(&mut rt.state, ProgressListAction::Cancel {
+        list: "prog".into(), job: "j1".into(), revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("Cancel"));
+    // Uncancellable running job refuses.
+    let intents = prog_reduce(&mut rt.state, ProgressListAction::Cancel {
+        list: "prog".into(), job: "j2".into(), revision: rev,
+    });
+    assert!(intents.is_empty(), "uncancellable refuses");
+    // Terminal job (failed) refuses.
+    let intents = prog_reduce(&mut rt.state, ProgressListAction::Cancel {
+        list: "prog".into(), job: "j3".into(), revision: rev,
+    });
+    assert!(intents.is_empty(), "terminal job refuses");
+}
+
+#[test]
+fn ufa_stale_jobs_refuse() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = prog_rev(&rt);
+    // Vanished job.
+    let intents = prog_reduce(&mut rt.state, ProgressListAction::Cancel {
+        list: "prog".into(), job: "no-such-job".into(), revision: rev,
+    });
+    assert!(intents.is_empty(), "vanished job refuses");
+    // Job finished between render and cancel: live re-check refuses.
+    rt.update(|s, _tx| {
+        s.progress_lists[0].jobs[0].state = JobState::Finished;
+    });
+    let intents = prog_reduce(&mut rt.state, ProgressListAction::Cancel {
+        list: "prog".into(), job: "j1".into(), revision: rev,
+    });
+    assert!(intents.is_empty(), "job terminal since render refuses even with matching revision");
+    // Stale revision.
+    let intents = prog_reduce(&mut rt.state, ProgressListAction::Cancel {
+        list: "prog".into(), job: "j1".into(), revision: 99,
+    });
+    assert!(intents.is_empty(), "stale revision refuses");
+}

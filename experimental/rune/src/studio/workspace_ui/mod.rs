@@ -22,6 +22,7 @@ pub mod console_nav;
 pub mod meter_detail;
 pub mod mod_routes;
 pub mod arp_lane;
+pub mod progress_list;
 pub mod automation_list;
 pub mod preset_switcher;
 pub mod surface_picker;
