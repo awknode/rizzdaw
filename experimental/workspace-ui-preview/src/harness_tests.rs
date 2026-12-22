@@ -5820,3 +5820,47 @@ fn uiw50_keyboard_path_same_guard() {
     rt.frame(0.016);
     assert!(!rt.state.log[before..].iter().any(|l| l.contains("Cancel")), "keyboard path refuses stale generation too");
 }
+
+// ---------------------------------------------------------------------
+// UIW51: virtual row identity retained across filtering.
+
+#[test]
+fn uiw51_cursor_follows_lane_through_filter() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Engage cursor on a lane via keyboard.
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down); // cursor 0 → l1 (cutoff)
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor, Some(0));
+    assert_eq!(rt.state.automation_list_ui.cursor_lane.as_deref(), Some("l1"), "lane identity captured");
+    // Filter to "cutoff" — l1 still matches: cursor retained on it.
+    type_text(&mut rt, "cutoff");
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor, Some(0), "cursor retained — l1 still matches at index 0");
+    assert_eq!(rt.state.automation_list_ui.cursor_lane.as_deref(), Some("l1"), "identity intact");
+    // Filter to something l1 doesn't match — cursor honestly drops.
+    rt.update(|s, _tx| { s.automation_list_ui.search_edit.replace_text("volume"); });
+    rt.update(|s, _tx| {
+        crate::workspace_ui::automation_list::dispatch_automation_list(s, crate::workspace_ui::automation_list::AutomationListAction::SearchChanged { list: "al".into() });
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_list_ui.cursor, None, "cursor drops when lane filters out");
+    assert_eq!(rt.state.automation_list_ui.cursor_lane, None, "identity cleared");
+}
+
+#[test]
+fn uiw51_retained_identity_still_editable() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-al-al-search", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    type_text(&mut rt, "cutoff");
+    rt.frame(0.016);
+    // Keyboard editing continues on the retained row: Enter reveals l1.
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("Reveal") && l.contains("l1")), "retained row still keyboard-editable: {:?}", rt.state.log);
+}
