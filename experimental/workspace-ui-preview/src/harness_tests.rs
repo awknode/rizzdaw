@@ -1358,3 +1358,132 @@ fn pattern_preview_commit_buttons_through_real_clicks() {
     let commits = rt.state.log.iter().filter(|l| l.contains("CommitPattern")).count();
     assert_eq!((previews, commits), (1, 1), "real clicks emit exactly once: {:?}", rt.state.log);
 }
+
+// ---------------------------------------------------------------------
+// UIW11: strings excitation strip — seven exact contract controls,
+// articulation truth, pick-position inverse transform.
+use crate::workspace_ui::strings::{StringsAction, StringsIntent, STRING_PARAMS, reduce as strings_reduce};
+
+fn strings(rt: &Runtime<Preview>) -> crate::workspace_ui::strings::StringsModel {
+    rt.state.strings[0].clone()
+}
+
+#[test]
+fn strings_exactly_seven_contract_controls_no_invented_params() {
+    assert_eq!(STRING_PARAMS.len(), 7);
+    // Exact ranges/defaults/steps from the instrument descriptor.
+    assert_eq!(STRING_PARAMS[0], ("decay", "Decay", 0.05, 20.0, 2.5, 0.1));
+    assert_eq!(STRING_PARAMS[4], ("bowPressure", "Bow pressure", 0.0, 1.0, 0.0, 0.01));
+    assert_eq!(STRING_PARAMS[6], ("level", "Level", 0.0, 2.0, 0.85, 0.01));
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    for (key, ..) in STRING_PARAMS {
+        assert!(
+            rt.find(&format!("wui-strings-strings-param-{key}")).is_some(),
+            "row for {key}"
+        );
+    }
+    // freqHz/trigger never appear.
+    assert!(rt.find("wui-strings-strings-param-freqHz").is_none());
+    assert!(rt.find("wui-strings-strings-param-trigger").is_none());
+}
+
+#[test]
+fn strings_articulation_labeling_matches_adapter_truth() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    // Fixture pressure 0.52 — hybrid.
+    assert_eq!(strings(&rt).articulation(), "Hybrid — plucked and bowed articulations");
+    // Zero pressure: pluck-only disclosure.
+    rt.state.strings[0].values[4] = 0.0;
+    rt.frame(0.016);
+    assert_eq!(strings(&rt).articulation(), "Pluck only — bowed notes silent at zero pressure");
+    assert!(rt.find("wui-strings-strings-articulation").is_some(), "disclosure keyed");
+}
+
+#[test]
+fn strings_keyboard_steps_exact_and_clamped() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-strings-strings-param-decay", true));
+    rt.frame(0.016);
+    let before = strings(&rt).values[0];
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    assert!((strings(&rt).values[0] - before - 0.1).abs() < 1e-5, "decay step exact 0.1");
+    // Fine: shift = step/10.
+    {
+        use rune::Mods;
+        let ev = KeyEvent { key: Key::Right, mods: Mods::SHIFT };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+    }
+    rt.frame(0.016);
+    assert!((strings(&rt).values[0] - before - 0.1 - 0.01).abs() < 1e-5, "fine step exact");
+    // Clamp at max: level can't exceed 2.0.
+    rt.update(|_s, tx| tx.focus("wui-strings-strings-param-level", true));
+    rt.frame(0.016);
+    for _ in 0..200 {
+        key(&mut rt, Key::Right);
+    }
+    rt.frame(0.016);
+    assert_eq!(strings(&rt).values[6], 2.0, "level clamps at exact max");
+    // Delete resets to exact default.
+    key(&mut rt, Key::Delete);
+    rt.frame(0.016);
+    assert_eq!(strings(&rt).values[6], 0.85, "reset exact default");
+}
+
+#[test]
+fn strings_strip_drag_positions_pick_in_parameter_units() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-strings-strings-strip"))
+        .expect("strip").rect;
+    let (left, top, width) = (rect[0], rect[1], rect[2]);
+    // Drag to 50% of width → pickPosition = 0.05 + 0.5*(0.9) = 0.5.
+    let x = left + 0.5 * width;
+    let y = top + 30.0;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    let v = strings(&rt).values[2];
+    assert!((v - 0.5).abs() < 0.03, "pick position in exact parameter units: {v}");
+    assert!(v >= 0.05 && v <= 0.95, "within contract range");
+    // Strip keyboard nudge in parameter units.
+    rt.update(|_s, tx| tx.focus("wui-strings-strings-strip", true));
+    rt.frame(0.016);
+    let before = strings(&rt).values[2];
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    assert!((strings(&rt).values[2] - before - 0.01).abs() < 1e-5, "strip step exact");
+}
+
+#[test]
+fn strings_preset_browser_request_and_stale_refusal() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-strings-strings-presets");
+    rt.frame(0.016);
+    let reqs = rt.state.log.iter().filter(|l| l.contains("OpenPresetBrowser")).count();
+    assert_eq!(reqs, 1, "browser request emitted once through real click");
+    // Stale revision: reducer refuses.
+    let rev = strings(&rt).revision;
+    let intents = strings_reduce(&mut rt.state, StringsAction::Nudge {
+        strings: "strings".into(), param: 0, delta: 0.1, revision: rev + 5,
+    });
+    assert!(intents.is_empty(), "stale echo refused");
+    // Out-of-range param index refuses.
+    let intents = strings_reduce(&mut rt.state, StringsAction::Set {
+        strings: "strings".into(), param: 7, value: 1.0, revision: rev,
+    });
+    assert!(intents.is_empty(), "param 7 (does not exist) refused — no invented controls");
+    // Valid nudge emits one typed intent.
+    let intents = strings_reduce(&mut rt.state, StringsAction::Nudge {
+        strings: "strings".into(), param: 0, delta: 0.1, revision: rev,
+    });
+    assert!(matches!(&intents[0], StringsIntent::SetParam { param: 0, .. }), "{intents:?}");
+}

@@ -16,6 +16,7 @@ pub mod eq;
 pub mod menu;
 pub mod patterns;
 pub mod precision;
+pub mod strings;
 pub mod state;
 pub mod strip;
 pub mod value;

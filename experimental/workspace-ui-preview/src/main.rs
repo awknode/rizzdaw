@@ -23,6 +23,7 @@ use workspace_ui::cloud::{CloudHost, CloudIntent, CloudModel, CloudSize, CloudUi
 use workspace_ui::precision::{PrecisionControl, PrecisionHost, PrecisionIntent, PrecisionUi};
 use workspace_ui::eq::{EqBand, EqHost, EqIntent, EqModel, EqUi};
 use workspace_ui::patterns::{PatternHost, PatternIntent, PatternModel, PatternUi};
+use workspace_ui::strings::{StringsHost, StringsIntent, StringsModel, StringsUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -35,6 +36,8 @@ pub struct Preview {
     eqs: Vec<EqModel>,
     pattern_ui: PatternUi,
     patterns: Vec<PatternModel>,
+    strings_ui: StringsUi,
+    strings: Vec<StringsModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -241,6 +244,14 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            strings_ui: StringsUi::default(),
+            strings: vec![StringsModel {
+                key: "strings".to_owned(),
+                // Velvet-Bow-ish supplied values — real preset domain.
+                values: [9.0, 0.52, 0.42, 0.18, 0.52, 0.48, 0.72],
+                preset: Some("Velvet Bow".to_owned()),
+                revision: 1,
+            }],
             log: Vec::new(),
             direction: Direction::Instrument,
         }
@@ -315,6 +326,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::precision::view_all::<Preview>(s, _cx, t, &s.precision));
     root = root.child(workspace_ui::eq::view::<Preview>(s, _cx, t, &s.eqs[0]));
     root = root.child(workspace_ui::patterns::view::<Preview>(s, _cx, t, &s.patterns[0]));
+    root = root.child(workspace_ui::strings::view::<Preview>(s, _cx, t, &s.strings[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -532,6 +544,25 @@ impl PatternHost for Preview {
                 // Preview/commit stay as logged intents in this harness —
                 // the real Take path belongs to the Studio host.
             }
+        }
+    }
+}
+
+impl StringsHost for Preview {
+    fn strings_ui(&self) -> &StringsUi {
+        &self.strings_ui
+    }
+    fn strings_ui_mut(&mut self) -> &mut StringsUi {
+        &mut self.strings_ui
+    }
+    fn strings_model(&self, key: &str) -> Option<&StringsModel> {
+        self.strings.iter().find(|m| m.key == key)
+    }
+    fn emit_strings(&mut self, intent: StringsIntent) {
+        self.log.push(format!("{intent:?}"));
+        if let StringsIntent::SetParam { param, value, .. } = intent {
+            self.strings[0].values[param] = value;
+            self.strings[0].revision += 1;
         }
     }
 }
