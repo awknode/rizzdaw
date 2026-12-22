@@ -1,5 +1,5 @@
 // Run only this ignored test. The child gets the production bus policy, a
-// private build of our detector-only factory and null audio throughout.
+// private build of our detector-only factory and no hardware audio.
 use super::*;
 use rizz_core::ConstantTempoMap;
 use rizz_engine::{
@@ -118,6 +118,69 @@ fn verify_export(ctl: &Controller, multiplier: f32) -> Result<()> {
     Ok(())
 }
 
+// Hold back callbacks to reproduce an unacknowledged editor value when the
+// restart arrives. Only the in-tree detector and a stepped driver run here.
+fn queued_restart(session: &Controller, device: DeviceId, plugin: &str) -> Result<()> {
+    use rizz_audio_io::{
+        AudioSettings,
+        fake::{FakeBackend, FakeDevice},
+    };
+    use std::time::{Duration, Instant};
+
+    let mut ctl = Controller::open_preserving(&session.save_copy()?, true)?;
+    let driver = FakeBackend::new();
+    driver.add_device(FakeDevice::new("step", "Detector restart"));
+    driver.set_default(Some("step"));
+    ctl.replace_output(Some(AudioSettings::default()), Box::new(driver.clone()))?;
+    ctl.adopt_scan(session.plugin_cache().clone());
+    ctl.activate_effect(device)?;
+    ctl.play()?;
+    driver.render(256).context("Missing device")?;
+    let before = ctl.project().clone();
+    let (instance, original) = binding(&before, device, plugin)?;
+    let target = DeviceTarget::Track(before.tracks()[0].id());
+    let revision = ctl.document_revision();
+    ctl.set_effect_param(target, device, 1, 0.375)?;
+    let rack = &mut ctl.audio.plugins;
+    rack.restart.insert(instance);
+    rack.dirty
+        .insert(instance, Instant::now() - Duration::from_secs(1));
+    assert!(ctl.commit_plugin_changes().is_err());
+    assert!(ctl.poll_plugins().is_some());
+    assert_eq!(ctl.audio.plan.device_available(device), None);
+    assert!(ctl.plugin_live(instance) && ctl.plugin_changes_pending());
+    assert!(ctl.audio.plugins.keep_hosted.is_empty());
+    assert!(ctl.save_copy().is_err());
+    driver.render(256).context("Missing transition callback")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ctl.audio.plan.device_available(device) != Some(true) {
+        let message = ctl.poll_plugins();
+        ensure!(
+            Instant::now() < deadline,
+            "Restart did not resume: {message:?}"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        ctl.audio.plugins.host.keyed_activation(instance),
+        Some(true)
+    );
+    assert!(ctl.plugin_changes_pending());
+    assert_eq!(ctl.document_revision(), revision);
+    assert!(Arc::ptr_eq(ctl.project(), &before));
+    driver.render(256).context("Missing resumed callback")?;
+    ctl.commit_plugin_changes()?;
+    assert!(!ctl.plugin_changes_pending());
+    let (same, captured) = binding(ctl.project(), device, plugin)?;
+    assert_eq!(same, instance);
+    assert_ne!(captured, original);
+    let mut saved = Controller::open_preserving(&ctl.save_copy()?, true)?;
+    saved.adopt_scan(session.plugin_cache().clone());
+    saved.activate_effect(device)?;
+    assert_eq!(read_control(&saved, instance, 1, false)?, 0.375);
+    Ok(())
+}
+
 fn journey(root: &Path, cache: &ScanCache, plugin: &str, width: usize) -> Result<()> {
     let path = Controller::create(&root.join(format!("Detector-{width}.rizz")))?;
     let mut ctl = Controller::open(&path, true)?;
@@ -149,6 +212,7 @@ fn journey(root: &Path, cache: &ScanCache, plugin: &str, width: usize) -> Result
     assert_eq!(ctl.document_revision(), stale);
     route(&mut ctl, Some(source), Tap::PreFader)?;
     active(&mut ctl, true)?;
+    queued_restart(&ctl, device, plugin)?;
     assert!(
         ctl.set_effect_key(stale, owner, device, instance, None, Tap::PreFader)
             .is_err()

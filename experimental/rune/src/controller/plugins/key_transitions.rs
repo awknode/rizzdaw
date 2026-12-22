@@ -160,7 +160,20 @@ fn unrelated_rebuild_cannot_retire_a_dirty_keyed_processor() -> Result<()> {
 
     // Once capture has cleared the pending edit, the same rebuild can retire
     // the old processor without removing the saved slot, lane or routing.
-    ctl.audio.plugins.dirty.remove(&a.instance);
+    // An empty registry supplies a host placeholder with the unchanged blob.
+    // Exercise the real capture path rather than clearing the guard by hand.
+    assert!(matches!(
+        ctl.audio.plugins.host.restore_instance(
+            CLASS,
+            "Unavailable detector",
+            a.instance,
+            Some(&[0, 7, 255, 2]),
+        ),
+        RestoreOutcome::Missing(_)
+    ));
+    ctl.commit_plugin_changes()?;
+    assert!(!ctl.plugin_changes_pending());
+    assert!(Arc::ptr_eq(ctl.project(), &before));
     ctl.set_mute(b.owner, true)?;
     assert!(ctl.audio.plugins.retiring.contains(&a.instance));
     assert_eq!(ctl.project().track(a.owner), before.track(a.owner));
@@ -169,6 +182,65 @@ fn unrelated_rebuild_cannot_retire_a_dirty_keyed_processor() -> Result<()> {
     assert_eq!(ctl.audio.plan.device_available(a.device), Some(false));
     a.assert_key(ctl.project(), true);
     b.assert_key(ctl.project(), true);
+    Ok(())
+}
+
+#[test]
+fn poll_and_forced_save_capture_changed_state_before_keyed_restart() -> Result<()> {
+    use std::time::{Duration, Instant};
+
+    for forced in [false, true] {
+        let root = Staging::new(&std::env::temp_dir())?;
+        let (mut ctl, a, b) = session(&root)?;
+        let original = ctl.project().clone();
+        let depth = ctl.undo_stack().undo_len();
+        let changed = [42, 0, 9, 255];
+        let rack = &mut ctl.audio.plugins;
+        // The service's missing placeholder returns these bytes through
+        // capture_state. No scanner or external module participates.
+        assert!(matches!(
+            rack.host
+                .restore_instance(CLASS, "Detector", a.instance, Some(&changed)),
+            RestoreOutcome::Missing(_)
+        ));
+        let kind = original.track(a.owner).unwrap().devices()[0].kind().clone();
+        rack.loaded.insert(a.instance, kind);
+        rack.restart.insert(a.instance);
+        rack.dirty
+            .insert(a.instance, Instant::now() - Duration::from_secs(1));
+        let path = root.path().join("Captured.rizz");
+        if forced {
+            // Save As forces capture but cannot publish during restart.
+            assert!(ctl.save_as(&path).is_err());
+            assert!(!path.exists());
+            assert!(!ctl.plugin_changes_pending());
+            assert!(ctl.plugin_live(a.instance));
+        }
+        assert!(ctl.poll_plugins().is_some());
+        assert!(!ctl.plugin_changes_pending());
+        assert!(ctl.audio.plugins.retiring.contains(&a.instance));
+        assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+        let captured = ctl.project().clone();
+        let owner = captured.track(a.owner).unwrap();
+        assert!(
+            matches!(owner.devices()[0].kind(), DeviceKind::Clap { state: Some(blob), .. }
+            if blob.as_bytes() == changed)
+        );
+        assert_eq!(
+            Lanes::read(owner).unwrap(),
+            Lanes::read(original.track(a.owner).unwrap()).unwrap()
+        );
+        a.assert_key(&captured, true);
+        b.assert_key(&captured, true);
+        assert!(ctl.poll_plugins().is_some());
+        assert!(!ctl.needs_plugin_poll());
+        assert!(Arc::ptr_eq(ctl.project(), &captured));
+        ctl.save_as(&path)?;
+        let reopened = Controller::open_preserving(&path, true)?;
+        assert_eq!(reopened.project().tracks(), captured.tracks());
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &original));
+    }
     Ok(())
 }
 

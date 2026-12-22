@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "plugins/lanes.rs"]
 mod lanes;
+#[path = "plugins/restart.rs"]
+mod restart;
 
 fn validate_param(params: &[GenericParam], id: u32, expected: Option<&GenericParam>) -> Result<()> {
     let mut matches = params.iter().filter(|p| p.info.id == id);
@@ -88,6 +90,9 @@ pub(super) struct Rack {
     loaded: HashMap<Id, DeviceKind>,
     retiring: HashSet<Id>,
     restart: HashSet<Id>,
+    // Only populated during a poll-owned rebuild of the current snapshot.
+    // Return the checkout to this host without removing its dirty instance.
+    keep_hosted: HashSet<Id>,
     dirty: HashMap<Id, std::time::Instant>,
 }
 impl Default for Rack {
@@ -99,6 +104,7 @@ impl Default for Rack {
             loaded: HashMap::new(),
             retiring: HashSet::new(),
             restart: HashSet::new(),
+            keep_hosted: HashSet::new(),
             dirty: HashMap::new(),
         }
     }
@@ -236,6 +242,9 @@ impl Rack {
         // plan. Check its actual retirement projection before touching the
         // host: retiring a dirty instance would discard its only live state.
         for instance in self.dirty.keys() {
+            if self.keep_hosted.contains(instance) {
+                continue;
+            }
             ensure!(
                 self.loaded
                     .get(instance)
@@ -313,6 +322,7 @@ impl Rack {
             .loaded
             .keys()
             .copied()
+            .filter(|id| !self.keep_hosted.contains(id))
             .filter(|id| {
                 !slots(doc)
                     .any(|d| matches!(d.kind(),DeviceKind::Clap{instance,..} if instance==id))
@@ -399,6 +409,11 @@ impl DocumentController {
                 .all(|at| now.duration_since(*at) >= std::time::Duration::from_millis(500))
             && let Err(e) = self.commit_plugin_changes()
         {
+            if e.is::<rizz_plugin_clap::host_service::PluginHostError>()
+                && let Err(restart) = self.retry_dirty_restart()
+            {
+                return Some(format!("Plugin state pending: {e} · restart: {restart}"));
+            }
             return Some(format!("Plugin state pending: {e}"));
         }
         let rack = &mut self.audio.plugins;
