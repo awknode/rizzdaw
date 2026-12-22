@@ -4,6 +4,7 @@
 import argparse
 from bisect import bisect_right
 import hashlib
+from itertools import zip_longest
 import json
 import math
 import os
@@ -151,6 +152,75 @@ def compare(a, b, prefix):
             'nonzero_error_counts': histogram, 'sections': sections}
 
 
+def source_manifest(path):
+    """Project only the direct, untrimmed Northbound inputs from CLI inspect JSON."""
+    with path.open('rb') as stream:
+        raw = stream.read(512 * 1024 + 1)
+    if len(raw) > 512 * 1024:
+        raise ValueError(f'{path}: inspect output exceeds 512 KiB')
+    song = json.loads(raw)
+    tracks = song['tracks']
+    ids = {t['id']: i for i, t in enumerate(tracks)}
+    if (not song['ok'] or song['warnings'] or song['ppq'] != 960 or song['rack'] is not None
+            or len(ids) != len(tracks) or not 1 <= len(tracks) <= 6):
+        raise ValueError(f'{path}: expected clean Northbound inspect output')
+    # Document indices, not UUIDs, break routing ties. Retain references by index.
+    controls = {'clock': [song['tempo_bpm'], song['sample_rate_hint']], 'master': song['master']}
+    events = []
+    for i, track in enumerate(tracks):
+        mix = track['mix']
+        for key in ('send', 'output', 'duck_from'):
+            if mix.get(key) is not None:
+                mix[key] = ids[mix[key]]
+        for send in mix.get('sends', []):
+            send['target'] = ids[send['target']]
+        devices = track['devices']
+        for device in devices:
+            del device['id']
+        controls[f'{i}.mix'] = [track['name'], track['volume_db'], track['pan'],
+                                track['mute'], track['solo'], mix, devices]
+        if 'forge' not in track:
+            if track['clips'] or mix['role'] != 'Return':
+                raise ValueError(f'{path}: expected direct Forge or empty return')
+            continue
+        forge = track['forge']
+        slot = forge.pop('id')
+        lanes = track.get('forge_lanes', {})
+        for binding in lanes.get('bindings', []):
+            if binding.pop('instrument') != slot:
+                raise ValueError(f'{path}: mismatched Matrix binding on track {i}')
+        controls[f'{i}.forge'] = [forge, lanes]
+        for clip in track['clips']:
+            if clip['source_offset_frames'] != 0 or clip['instrument'] != 'synth':
+                raise ValueError(f'{path}: only untrimmed synth patterns supported')
+            for note in clip['midi']['notes']:
+                start = clip['start_ticks'] + note['start']
+                if not (clip['start_ticks'] <= start < start + note['duration'] <= clip['end_ticks']):
+                    raise ValueError(f'{path}: note outside clip')
+                events.append((start, i, note['key'], note['duration'], note['velocity']))
+    if not events:
+        raise ValueError(f'{path}: no scheduled attacks')
+    # Stable ties preserve note order within each track, including simultaneous chords.
+    events.sort(key=lambda e: e[:2])
+    return {'path': str(path), 'project_id': song['project_id'], 'revision': song['revision'],
+            'inspect_sha256': hashlib.sha256(raw).hexdigest(), 'attacks': len(events)}, events, controls
+
+
+def compare_sources(paths):
+    try:
+        (a, left, x), (b, right, y) = map(source_manifest, paths)
+        changed = [k for k in sorted(x.keys() | y.keys()) if x.get(k) != y.get(k)]
+        first = next(({'a': u, 'b': v} for u, v in zip_longest(left, right) if u != v), None)
+        for info, events in ((a, left), (b, right)):
+            encoded = json.dumps(events, separators=(',', ':'), allow_nan=False).encode()
+            info['timeline_sha256'] = hashlib.sha256(encoded).hexdigest()
+    except (TypeError, KeyError, AttributeError, RecursionError) as error:
+        raise ValueError(f'invalid Northbound inspect schema: {error}') from error
+    return {'a': a, 'b': b, 'event_fields': ['tick', 'track_index', 'key', 'duration', 'velocity'],
+            'first_event_difference': first, 'changed_controls': changed,
+            'same_projected_inputs': first is None and not changed}
+
+
 def render(args):
     project = args.render.resolve(strict=True)
     source_hash = file_hash(project)
@@ -172,6 +242,8 @@ def render(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('wavs', nargs='*', type=Path, metavar='WAV')
+    parser.add_argument('--sources', nargs=2, type=Path, metavar='JSON',
+                        help='compare timelines and controls in two CLI inspect outputs')
     parser.add_argument('--prefix', action='store_true', help='allow shorter equal-length WAVs from frame zero')
     parser.add_argument('--render', type=Path, metavar='PROJECT', help='render the same saved project twice')
     parser.add_argument('--cli-a', type=Path)
@@ -181,6 +253,12 @@ def main():
     args = parser.parse_args()
     metadata = {'host': {'platform': platform.platform(), 'machine': platform.machine(),
                          'python': platform.python_version()}}
+    if args.sources:
+        if args.wavs or args.prefix or args.render or args.cli_a or args.cli_b or args.out or args.block is not None:
+            parser.error('--sources takes only two inspect JSON paths')
+        result = compare_sources(args.sources)
+        print(json.dumps({**metadata, **result}, indent=2, allow_nan=False))
+        return 0 if result['same_projected_inputs'] else 1
     if args.render:
         if args.wavs or args.prefix or not all((args.cli_a, args.cli_b, args.out)):
             parser.error('--render requires --cli-a, --cli-b and --out, without WAVs or --prefix')
