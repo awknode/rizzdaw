@@ -1,0 +1,67 @@
+{
+  "boundaries": [
+    "the mode strings are canonical patch/DSP choices, not aliases or localized display names",
+    "the explanation is control/UI accessibility copy derived from the actual patch mode; it is not an audio-render trace",
+    "restart and legato both preserve current level but differ in attack progress law; the canonical copy intentionally names that difference",
+    "Studio/Rune layout truncation is host-owned; the exact canonical text must remain available to accessibility/truncation help"
+  ],
+  "existingImplementation": {
+    "canonicalFunctions": [
+      "retrigger_mode_name",
+      "retrigger_behavior",
+      "envelope_adsr_view"
+    ],
+    "canonicalPath": "crates/rizz-vm/src/forge/envelope.rs",
+    "reasonNoNewHelper": "the requested mode-specific cue already exists in canonical retrigger_text/accessibility_status; FW48 documents it rather than duplicating copy"
+  },
+  "expectedCopy": {
+    "legato": "new gates continue attack progress from the current level",
+    "reset-to-zero": "new gates snap to zero before attacking",
+    "restart": "new gates attack again from the current level without a click"
+  },
+  "fixture": "fw48-retrigger-mode-cue",
+  "rows": [
+    {
+      "accessibilityStatus": "Envelope 1: attack 5.0 ms, decay 200.0 ms, sustain 80 percent, release 200.0 ms. Retrigger restart: new gates attack again from the current level without a click.",
+      "choiceAccessibilityValue": "restart",
+      "choiceValue": "restart",
+      "modeDrivenByActualPatchWire": true,
+      "previewMode": "restart",
+      "retriggerText": "Retrigger restart · new gates attack again from the current level without a click",
+      "wireMode": "restart"
+    },
+    {
+      "accessibilityStatus": "Envelope 1: attack 5.0 ms, decay 200.0 ms, sustain 80 percent, release 200.0 ms. Retrigger legato: new gates continue attack progress from the current level.",
+      "choiceAccessibilityValue": "legato",
+      "choiceValue": "legato",
+      "modeDrivenByActualPatchWire": true,
+      "previewMode": "legato",
+      "retriggerText": "Retrigger legato · new gates continue attack progress from the current level",
+      "wireMode": "legato"
+    },
+    {
+      "accessibilityStatus": "Envelope 1: attack 5.0 ms, decay 200.0 ms, sustain 80 percent, release 200.0 ms. Retrigger reset-to-zero: new gates snap to zero before attacking.",
+      "choiceAccessibilityValue": "reset-to-zero",
+      "choiceValue": "reset-to-zero",
+      "modeDrivenByActualPatchWire": true,
+      "previewMode": "reset-to-zero",
+      "retriggerText": "Retrigger reset-to-zero · new gates snap to zero before attacking",
+      "wireMode": "reset-to-zero"
+    }
+  ],
+  "runeCallSite": {
+    "function": "view",
+    "integrationPoint": "existing Rune already displays or exposes view.retrigger_text; preserve exact canonical copy and truncation help rather than inventing a parallel cue",
+    "lineAtLocalRuneSource": 324,
+    "linesAtStudioPin875754": [
+      388,
+      393,
+      396
+    ],
+    "path": "experimental/rune/src/studio/forge/adsr.rs",
+    "readoutKeyPattern": "forge-adsr{n}-retrigger"
+  },
+  "schema": 1,
+  "source": "documented existing canonical implementation: rizz-vm envelope_adsr_view derives mode and explanation from actual env1.retrigger patch wire; no new helper added",
+  "studioConsumerPin": "875754ee96447c7c7c05dc4c56e8f983c33d70ea"
+}

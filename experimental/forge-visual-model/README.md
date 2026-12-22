@@ -1214,3 +1214,28 @@ no-route disabled state. Direct Rune call site:
 `experimental/rune/src/studio/forge/controls.rs` `knob`, the existing
 `Modulated by …` accessibility/help copy. Canonical normalized travel remains
 owned by rizz-vm; these helpers do not change parsing, DSP, Studio or Rune.
+
+## FW47–48 envelope time and retrigger cues
+
+`tempo_time_label` is a control/UI-thread tempo-reference conversion helper.
+It always preserves exact free-running seconds in accessibility copy and uses
+a musical division as compact text only when the time matches that division
+within the caller's explicit tolerance. Otherwise compact text remains free
+time and accessible text names the nearest division plus signed error. The
+caller supplies canonical division durations, so the helper does not duplicate
+or redefine the sync table. Forge ENV times remain free-running patch seconds;
+this label does not imply a tempo-sync mode or quantize writes.
+
+`fixtures/fw47-env-tempo-free-time-labels.json` uses canonical ENV1 attack,
+decay and release values at120 and140 BPM. Direct Rune call site:
+`experimental/rune/src/studio/forge/adsr.rs` `view` lane closure, which mounts
+`forge-tile-{key}` scalar tiles for the ADSR controls.
+
+FW48 is a documented existing implementation rather than a new helper:
+canonical `rizz-vm` `envelope_adsr_view` already derives `retrigger_text` and
+`accessibility_status` from the actual `envN.retrigger` patch mode for restart,
+legato and reset-to-zero. `fixtures/fw48-retrigger-mode-cue.json` verifies the
+actual mode-driven copy. Direct Rune call site:
+`experimental/rune/src/studio/forge/adsr.rs` `view`, which already exposes
+`view.retrigger_text`; consumers should preserve that canonical copy rather
+than inventing parallel wording. No parsing, DSP, Studio or Rune mutation.

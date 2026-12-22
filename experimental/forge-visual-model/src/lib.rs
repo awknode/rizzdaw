@@ -2381,3 +2381,120 @@ pub fn clamped_modulation_span(
         zero_width: high_normalized == low_normalized,
     })
 }
+
+/// One canonical musical division duration supplied by the caller. Keeping the
+/// division list caller-supplied prevents this presentation helper from
+/// duplicating the canonical sync table or inventing a second timing law.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TempoDivisionDuration<'a> {
+    pub label: &'a str,
+    pub seconds: f64,
+}
+
+/// Tempo-reference conversion for a free-running time value. The exact free
+/// time is always retained in `free_accessible_text`; a division label is used
+/// visually only when it matches within the caller's explicit tolerance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TempoTimeLabel {
+    pub seconds: f64,
+    pub bpm: f64,
+    pub beats: f64,
+    pub free_compact_text: String,
+    pub free_accessible_text: String,
+    /// Visual label: exact division when matched, otherwise compact free time.
+    pub compact_text: String,
+    /// Exact free time plus exact/nearest division explanation.
+    pub accessible_text: String,
+    pub exact_division_label: Option<String>,
+    pub nearest_division_label: String,
+    pub nearest_division_seconds: f64,
+    /// `seconds - nearest_division_seconds`; positive means the free time is longer.
+    pub nearest_error_seconds: f64,
+    pub nearest_error_percent_of_division: f64,
+    pub exact_tolerance_seconds: f64,
+}
+
+/// Convert free-running seconds into a tempo-reference label without hiding
+/// the exact free time. This is presentation metadata only: it does not imply
+/// that the destination has a tempo-sync mode or alter the stored seconds.
+pub fn tempo_time_label(
+    seconds: f64,
+    bpm: f64,
+    divisions: &[TempoDivisionDuration<'_>],
+    exact_tolerance_seconds: f64,
+) -> Result<TempoTimeLabel, String> {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err("Tempo time conversion requires finite nonnegative seconds".into());
+    }
+    if !(20.0..=999.0).contains(&bpm) {
+        return Err("Tempo time conversion requires BPM within 20..=999".into());
+    }
+    if !exact_tolerance_seconds.is_finite() || exact_tolerance_seconds < 0.0 {
+        return Err("Exact division tolerance must be finite and nonnegative".into());
+    }
+    if divisions.is_empty() {
+        return Err("Tempo time conversion requires at least one division".into());
+    }
+    let mut nearest: Option<(usize, f64)> = None;
+    for (index, division) in divisions.iter().enumerate() {
+        if division.label.is_empty() || !division.seconds.is_finite() || division.seconds <= 0.0 {
+            return Err(
+                "Tempo divisions require nonempty labels and positive finite seconds".into(),
+            );
+        }
+        let error = (seconds - division.seconds).abs();
+        if nearest.is_none_or(|(_, best)| error < best) {
+            nearest = Some((index, error));
+        }
+    }
+    let (nearest_index, nearest_abs_error) = nearest.expect("nonempty divisions");
+    let division = divisions[nearest_index];
+    let error_seconds = seconds - division.seconds;
+    let exact = nearest_abs_error <= exact_tolerance_seconds;
+    let free = compact_time_format(seconds)?;
+    let bpm_text = exact_number_text(bpm);
+    let compact_text = if exact {
+        division.label.to_owned()
+    } else {
+        free.compact_text.clone()
+    };
+    let accessible_text = if exact {
+        if error_seconds == 0.0 {
+            format!(
+                "{}, exactly {} at {} BPM",
+                free.accessible_text, division.label, bpm_text
+            )
+        } else {
+            format!(
+                "{}, matches {} at {} BPM within {} seconds tolerance",
+                free.accessible_text,
+                division.label,
+                bpm_text,
+                exact_number_text(exact_tolerance_seconds)
+            )
+        }
+    } else {
+        format!(
+            "{}, nearest {} at {} BPM, {} seconds error",
+            free.accessible_text,
+            division.label,
+            bpm_text,
+            signed_exact_number(error_seconds)
+        )
+    };
+    Ok(TempoTimeLabel {
+        seconds,
+        bpm,
+        beats: seconds * bpm / 60.0,
+        free_compact_text: free.compact_text,
+        free_accessible_text: free.accessible_text,
+        compact_text,
+        accessible_text,
+        exact_division_label: exact.then(|| division.label.to_owned()),
+        nearest_division_label: division.label.to_owned(),
+        nearest_division_seconds: division.seconds,
+        nearest_error_seconds: error_seconds,
+        nearest_error_percent_of_division: nearest_abs_error / division.seconds * 100.0,
+        exact_tolerance_seconds,
+    })
+}

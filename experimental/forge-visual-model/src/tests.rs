@@ -4892,3 +4892,109 @@ fn fw46_fixture_preserves_clamped_span_descriptor_unit_contract() {
         "disabled-no-routes"
     );
 }
+
+#[test]
+fn tempo_time_label_preserves_free_time_and_division_truth() {
+    use crate::{TempoDivisionDuration, tempo_time_label};
+    let divisions = [
+        TempoDivisionDuration {
+            label: "1/2",
+            seconds: 1.0,
+        },
+        TempoDivisionDuration {
+            label: "1/4",
+            seconds: 0.5,
+        },
+        TempoDivisionDuration {
+            label: "1/16D",
+            seconds: 0.1875,
+        },
+    ];
+    let exact = tempo_time_label(0.5, 120.0, &divisions, 0.0).unwrap();
+    assert_eq!(exact.compact_text, "1/4");
+    assert_eq!(exact.exact_division_label.as_deref(), Some("1/4"));
+    assert_eq!(exact.free_compact_text, "500.0 ms");
+    assert!(exact.accessible_text.contains("exactly 1/4"));
+
+    let nearest = tempo_time_label(0.2, 120.0, &divisions, 0.0).unwrap();
+    assert_eq!(nearest.compact_text, "200.0 ms");
+    assert_eq!(nearest.exact_division_label, None);
+    assert_eq!(nearest.nearest_division_label, "1/16D");
+    assert!(nearest.nearest_error_seconds > 0.0);
+    assert!(nearest.accessible_text.contains("nearest 1/16D"));
+    assert!(nearest.accessible_text.contains("+0.0125"));
+
+    let tolerance = tempo_time_label(1.0 + 1e-13, 120.0, &divisions, 1e-12).unwrap();
+    assert_eq!(tolerance.compact_text, "1/2");
+    assert!(tolerance.accessible_text.contains("matches 1/2"));
+    assert!(tempo_time_label(-0.1, 120.0, &divisions, 0.0).is_err());
+    assert!(tempo_time_label(0.5, 19.0, &divisions, 0.0).is_err());
+    assert!(tempo_time_label(0.5, 120.0, &[], 0.0).is_err());
+}
+
+#[test]
+fn fw47_fixture_preserves_tempo_free_time_label_contract() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw47-env-tempo-free-time-labels.json"
+    ))
+    .expect("valid FW47 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["runeCallSite"]["path"],
+        "experimental/rune/src/studio/forge/adsr.rs"
+    );
+    let rows = fixture["rowsAt120Bpm"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["tempoLabel"]["compactText"], "1/4");
+    assert_eq!(rows[0]["tempoLabel"]["exactDivisionLabel"], "1/4");
+    assert_eq!(rows[1]["tempoLabel"]["compactText"], "200.0 ms");
+    assert_eq!(
+        rows[1]["tempoLabel"]["exactDivisionLabel"],
+        serde_json::Value::Null
+    );
+    assert!(rows.iter().all(|row| {
+        row["tempoLabel"]["freeAccessibleText"]
+            .as_str()
+            .unwrap()
+            .contains("ms")
+            || row["tempoLabel"]["freeAccessibleText"]
+                .as_str()
+                .unwrap()
+                .contains('s')
+    }));
+    assert_eq!(fixture["rowsAt140Bpm"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn fw48_fixture_preserves_existing_retrigger_mode_cue() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw48-retrigger-mode-cue.json"))
+            .expect("valid FW48 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["existingImplementation"]["canonicalPath"],
+        "crates/rizz-vm/src/forge/envelope.rs"
+    );
+    assert_eq!(
+        fixture["runeCallSite"]["path"],
+        "experimental/rune/src/studio/forge/adsr.rs"
+    );
+    let rows = fixture["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(
+        rows.iter()
+            .all(|row| row["modeDrivenByActualPatchWire"] == true)
+    );
+    assert!(rows.iter().any(|row| {
+        row["retriggerText"]
+            .as_str()
+            .unwrap()
+            .contains("continue attack progress")
+    }));
+    assert!(rows.iter().any(|row| {
+        row["retriggerText"]
+            .as_str()
+            .unwrap()
+            .contains("snap to zero")
+    }));
+}

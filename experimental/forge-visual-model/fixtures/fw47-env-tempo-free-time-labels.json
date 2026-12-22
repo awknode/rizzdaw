@@ -1,0 +1,162 @@
+{
+  "boundaries": [
+    "ENV attack/decay/release remain free-running seconds in patch and DSP; the division label is explanatory tempo reference, never a sync mode or quantized write",
+    "the compact label uses a division only when the free time matches within the explicit 1 picosecond tolerance; otherwise it remains unit-preserving free time",
+    "nearest-division error is signed as free seconds minus division seconds and is always exposed in accessible text",
+    "division durations are continuous musical periods from canonical 960 PPQ ticks, not rounded audio-frame periods",
+    "tempo is host context input; the helper does not read transport state or mutate DSP"
+  ],
+  "existingImplementationAssessment": "canonical readout displays free seconds/ms only and Forge ENV descriptors have no tempo-sync mode; no existing consumer exposes a truthful tempo-reference conversion",
+  "fixture": "fw47-env-tempo-free-time-labels",
+  "helper": {
+    "divisionSource": "canonical rizz-vm modulation::divisions parsed by rizz-dsp Division; durations use canonical 960 PPQ ticks",
+    "exactToleranceSeconds": 1e-12,
+    "function": "tempo_time_label(seconds, bpm, caller_supplied_canonical_divisions, exact_tolerance_seconds)",
+    "repositoryPath": "experimental/forge-visual-model/src/lib.rs",
+    "semantics": "tempo-reference explanatory label only; exact free time is always retained and no envelope tempo-sync mode is implied"
+  },
+  "patch": {
+    "preset": "FW47",
+    "set": {
+      "env1.attack": 0.05,
+      "env1.decay": 0.5349951031245225,
+      "env1.release": 0.6975073405171838
+    },
+    "version": 1
+  },
+  "rowsAt120Bpm": [
+    {
+      "canonicalReadout": "500.0 ms",
+      "key": "env1.attack",
+      "physicalSeconds": 0.5,
+      "tempoLabel": {
+        "accessibleText": "500 ms, exactly 1/4 at 120 BPM",
+        "beats": 1.0,
+        "bpm": 120.0,
+        "compactText": "1/4",
+        "exactDivisionLabel": "1/4",
+        "exactToleranceSeconds": 1e-12,
+        "freeAccessibleText": "500 ms",
+        "freeCompactText": "500.0 ms",
+        "nearestDivisionLabel": "1/4",
+        "nearestDivisionSeconds": 0.5,
+        "nearestErrorPercentOfDivision": 0.0,
+        "nearestErrorSeconds": 0.0,
+        "seconds": 0.5
+      }
+    },
+    {
+      "canonicalReadout": "200.0 ms",
+      "key": "env1.decay",
+      "physicalSeconds": 0.20000000000000015,
+      "tempoLabel": {
+        "accessibleText": "200.00000000000014 ms, nearest 1/16D at 120 BPM, +0.01250000000000015 seconds error",
+        "beats": 0.4000000000000003,
+        "bpm": 120.0,
+        "compactText": "200.0 ms",
+        "exactDivisionLabel": null,
+        "exactToleranceSeconds": 1e-12,
+        "freeAccessibleText": "200.00000000000014 ms",
+        "freeCompactText": "200.0 ms",
+        "nearestDivisionLabel": "1/16D",
+        "nearestDivisionSeconds": 0.1875,
+        "nearestErrorPercentOfDivision": 6.666666666666747,
+        "nearestErrorSeconds": 0.01250000000000015,
+        "seconds": 0.20000000000000015
+      }
+    },
+    {
+      "canonicalReadout": "1.00 s",
+      "key": "env1.release",
+      "physicalSeconds": 1.0000000000000009,
+      "tempoLabel": {
+        "accessibleText": "1.0000000000000009 s, matches 1/2 at 120 BPM within 0.000000000001 seconds tolerance",
+        "beats": 2.0000000000000018,
+        "bpm": 120.0,
+        "compactText": "1/2",
+        "exactDivisionLabel": "1/2",
+        "exactToleranceSeconds": 1e-12,
+        "freeAccessibleText": "1.0000000000000009 s",
+        "freeCompactText": "1.00 s",
+        "nearestDivisionLabel": "1/2",
+        "nearestDivisionSeconds": 1.0,
+        "nearestErrorPercentOfDivision": 8.881784197001252e-14,
+        "nearestErrorSeconds": 8.881784197001252e-16,
+        "seconds": 1.0000000000000009
+      }
+    }
+  ],
+  "rowsAt140Bpm": [
+    {
+      "canonicalReadout": "500.0 ms",
+      "key": "env1.attack",
+      "physicalSeconds": 0.5,
+      "tempoLabel": {
+        "accessibleText": "500 ms, nearest 1/2T at 140 BPM, -0.0714285714285714 seconds error",
+        "beats": 1.1666666666666667,
+        "bpm": 140.0,
+        "compactText": "500.0 ms",
+        "exactDivisionLabel": null,
+        "exactToleranceSeconds": 1e-12,
+        "freeAccessibleText": "500 ms",
+        "freeCompactText": "500.0 ms",
+        "nearestDivisionLabel": "1/2T",
+        "nearestDivisionSeconds": 0.5714285714285714,
+        "nearestErrorPercentOfDivision": 12.499999999999995,
+        "nearestErrorSeconds": -0.0714285714285714,
+        "seconds": 0.5
+      }
+    },
+    {
+      "canonicalReadout": "200.0 ms",
+      "key": "env1.decay",
+      "physicalSeconds": 0.20000000000000015,
+      "tempoLabel": {
+        "accessibleText": "200.00000000000014 ms, nearest 1/8 at 140 BPM, -0.014285714285714124 seconds error",
+        "beats": 0.466666666666667,
+        "bpm": 140.0,
+        "compactText": "200.0 ms",
+        "exactDivisionLabel": null,
+        "exactToleranceSeconds": 1e-12,
+        "freeAccessibleText": "200.00000000000014 ms",
+        "freeCompactText": "200.0 ms",
+        "nearestDivisionLabel": "1/8",
+        "nearestDivisionSeconds": 0.21428571428571427,
+        "nearestErrorPercentOfDivision": 6.6666666666665915,
+        "nearestErrorSeconds": -0.014285714285714124,
+        "seconds": 0.20000000000000015
+      }
+    },
+    {
+      "canonicalReadout": "1.00 s",
+      "key": "env1.release",
+      "physicalSeconds": 1.0000000000000009,
+      "tempoLabel": {
+        "accessibleText": "1.0000000000000009 s, nearest 1/1T at 140 BPM, -0.1428571428571419 seconds error",
+        "beats": 2.3333333333333353,
+        "bpm": 140.0,
+        "compactText": "1.00 s",
+        "exactDivisionLabel": null,
+        "exactToleranceSeconds": 1e-12,
+        "freeAccessibleText": "1.0000000000000009 s",
+        "freeCompactText": "1.00 s",
+        "nearestDivisionLabel": "1/1T",
+        "nearestDivisionSeconds": 1.1428571428571428,
+        "nearestErrorPercentOfDivision": 12.499999999999917,
+        "nearestErrorSeconds": -0.1428571428571419,
+        "seconds": 1.0000000000000009
+      }
+    }
+  ],
+  "runeCallSite": {
+    "function": "view lane closure",
+    "integrationPoint": "for envN.attack/decay/release, augment the scalar tile accessibility/help with TempoTimeLabel.accessible_text; compact visual text may use exact division only when exact, otherwise free time; no Rune edit made here",
+    "lineAtLocalRuneSource": 281,
+    "lineAtStudioPin875754": 314,
+    "path": "experimental/rune/src/studio/forge/adsr.rs",
+    "readoutKeyPattern": "forge-tile-{key}"
+  },
+  "schema": 1,
+  "source": "canonical envelope scalar values and canonical division tick table converted by isolated reusable tempo/free-time label helper",
+  "studioConsumerPin": "875754ee96447c7c7c05dc4c56e8f983c33d70ea"
+}
