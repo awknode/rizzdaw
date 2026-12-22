@@ -803,6 +803,181 @@ mod tests {
     use super::*;
     use rune::{Cx, Env, Runtime};
 
+    #[cfg(all(feature = "workspace-experimental", any(unix, windows)))]
+    #[test]
+    fn recovery_review_dirty_prompt_rejects_replacement_before_relink() -> anyhow::Result<()> {
+        use std::{env, fs, process::Command};
+
+        // Both Welcome and Save As touch the profile. Isolate before Studio::new,
+        // with the eligible recent beside (not inside) the child's temp tree.
+        const CASE: &str = "RIZZ_TEST_REVIEW_DIRTY_CHOICE";
+        if let Ok(choice) = env::var(CASE) {
+            let root = env::current_dir()?;
+            anyhow::ensure!(crate::link::AppPaths::local().local == root.join("RizzDAW-Rune"));
+            anyhow::ensure!(env::temp_dir() == root.join("tmp"));
+            reviewed_replacement(&root, &choice)?;
+            fs::write(root.join("passed"), [])?;
+            return Ok(());
+        }
+        for choice in ["review-original", "review-checkpoint"] {
+            let dir = env::temp_dir().join(format!("dirty-review-{}", rizz_core::ProjectId::new()));
+            fs::create_dir(&dir)?;
+            let root = rizz_persist::paths::canonical_path(&dir)?;
+            let tmp = root.join("tmp");
+            fs::create_dir(&tmp)?;
+            let status = Command::new(env::current_exe()?)
+                .args([
+                    "--exact",
+                    "session::tests::recovery_review_dirty_prompt_rejects_replacement_before_relink",
+                ])
+                .current_dir(&root)
+                .env(CASE, choice)
+                .envs(["TMPDIR", "TMP", "TEMP"].map(|k| (k, &tmp)))
+                .envs(
+                    [
+                        "HOME",
+                        "USERPROFILE",
+                        "LOCALAPPDATA",
+                        "APPDATA",
+                        "XDG_DATA_HOME",
+                        "XDG_CONFIG_HOME",
+                    ]
+                    .map(|k| (k, &root)),
+                )
+                .status();
+            let ran = root.join("passed").is_file();
+            let _ = fs::remove_dir_all(dir);
+            anyhow::ensure!(status?.success() && ran, "{choice} failed in isolation");
+        }
+        Ok(())
+    }
+
+    #[cfg(all(feature = "workspace-experimental", any(unix, windows)))]
+    fn reviewed_replacement(root: &Path, choice: &str) -> anyhow::Result<()> {
+        use rizzdaw_rune::controller::{recovery::Recovery, relink::Repair};
+        use std::{
+            fs,
+            time::{Duration, Instant},
+        };
+
+        fn wait(rt: &mut Runtime<Studio>, key: &str) -> anyhow::Result<()> {
+            let limit = Instant::now() + Duration::from_secs(10);
+            loop {
+                rt.frame(0.16);
+                if rt.find(key).is_some() && rt.state.welcome.as_ref().is_some_and(|w| w.idle()) {
+                    return Ok(());
+                }
+                anyhow::ensure!(Instant::now() < limit, "missing {key}: {}", rt.state.notice);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        let audio = root.join("Verse.wav");
+        let wav = include_bytes!("../../../../examples/afterglow/break.wav");
+        fs::write(&audio, wav)?;
+        let song = root.join("Saved.rizz");
+        let substitute = root.join("Different edit.rizz");
+        {
+            let seed = Controller::create(&root.join("Seed.rizz"))?;
+            let mut ctl = Controller::open(&seed, true)?;
+            let track = ctl.project().tracks()[0].id();
+            ctl.import_audio(&audio, track, 0)?;
+            ctl.save_as(&song)?;
+            ctl.set_tempo(173.)?;
+            let mut recovery = Recovery::default();
+            assert!(recovery.snapshot(&ctl)?);
+            let limit = Instant::now() + Duration::from_secs(10);
+            while recovery.next_wake().is_some() {
+                anyhow::ensure!(Instant::now() < limit, "checkpoint did not settle");
+                recovery.tick_result(&ctl)?;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            ctl.set_tempo(151.)?;
+            ctl.save_as(&substitute)?;
+        }
+        // The substitute shares the project ID and offline media. An unguarded
+        // repair inspection would have something real to show, not a parse error.
+        let moved = root.join("Moved.wav");
+        fs::rename(&audio, &moved)?;
+        assert!(Repair::inspect(&substitute)?.is_some());
+        let replacement = fs::read(&substitute)?;
+        let active = Controller::create(&root.join("Rune Backup Active.rizz"))?;
+        let baseline = fs::read(&active)?;
+        let mut studio = Studio::new(Score::load(&active, true)?);
+        assert!(studio.target.is_none());
+        studio.song.ctl.set_tempo(137.)?;
+        let edit = studio.song.doc().clone();
+        let session = studio.session_id;
+        studio.layout.recents.record(&song);
+        studio.welcome = Some(crate::welcome::State::default());
+        let mut rt = Runtime::new(studio, crate::view, (1280., 800.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        wait(&mut rt, "welcome-review-0")?;
+        let offers = rt.state.welcome.as_ref().unwrap().offers();
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].source, song);
+        let checkpoint = offers[0].checkpoint.clone();
+        let save_first = choice == "review-checkpoint";
+        let (selected, other) = if save_first {
+            (&checkpoint, &song)
+        } else {
+            (&song, &checkpoint)
+        };
+        let reviewed = fs::read(selected)?;
+        let untouched = fs::read(other)?;
+        assert_ne!(reviewed, replacement);
+        rt.click("welcome-review-0");
+        wait(&mut rt, choice)?;
+        rt.click(choice);
+        wait(&mut rt, "unsaved")?;
+        assert!(
+            matches!(&rt.state.prompt, Some(Transition::Reviewed(path, hash))
+            if path == selected && *hash == blake3::hash(&reviewed))
+        );
+
+        let saved = root.join("My work.rizz");
+        if save_first {
+            rt.click("save-and-continue");
+        }
+        // Replace only after the real review worker has handed the decision
+        // to the prompt (and, on the checkpoint path, to the Save As chooser).
+        let retained = root.join("Retained.rizz");
+        fs::rename(selected, &retained)?;
+        fs::rename(&substitute, selected)?;
+        if save_first {
+            rt.resolve_file_dialog(Some(saved.clone())).unwrap();
+        } else {
+            rt.click("discard");
+        }
+        rt.frame(0.16);
+        assert!(rt.state.prompt.is_none());
+        assert!(
+            rt.state.notice.contains("changed since review"),
+            "{}",
+            rt.state.notice
+        );
+        assert_eq!(rt.state.session_id, session);
+        assert_eq!(rt.state.song.doc(), &edit);
+        assert!(rt.state.page != Page::Relink);
+        assert!(rt.find("welcome-screen").is_some());
+        assert!(rt.find("relink").is_none() && rt.find("relink-locate").is_none());
+        if save_first {
+            assert_eq!(rt.state.song.ctl.source(), saved);
+            assert!(!rt.state.dirty() && rt.state.target.is_some());
+            assert_eq!(Controller::open(&saved, true)?.project(), &edit);
+        } else {
+            assert_eq!(rt.state.song.ctl.source(), active);
+            assert!(rt.state.dirty() && rt.state.target.is_none());
+            assert!(!saved.exists());
+        }
+        assert_eq!(fs::read(active)?, baseline);
+        assert_eq!(fs::read(retained)?, reviewed);
+        assert_eq!(fs::read(selected)?, replacement);
+        assert_eq!(fs::read(other)?, untouched);
+        assert_eq!(fs::read(moved)?.as_slice(), wav.as_slice());
+        Ok(())
+    }
+
     #[test]
     fn save_choosers_suggest_the_same_project_name() {
         let dir = Path::new("sessions.rizz");

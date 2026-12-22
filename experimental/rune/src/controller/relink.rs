@@ -159,7 +159,7 @@ mod tests {
         fs::write(&source, &original)?;
         let wav = include_bytes!("../../../../examples/afterglow/break.wav");
         let moved = dir.0.join("renamed.wav");
-        let mut repair = Repair::inspect(&source)?.unwrap();
+        let mut repair = Repair::inspect_generation(&source, Some(reviewed))?.unwrap();
         assert!(repair.publish(48000).is_err());
         fs::write(&moved, b"wrong")?;
         assert!(repair.locate(0, &moved).is_err());
@@ -169,6 +169,15 @@ mod tests {
         assert!(repair.publish(48000).is_err());
         assert_eq!(fs::read_dir(&dir.0)?.count(), 2);
         fs::write(&moved, wav)?;
+        // Even after successful location, a new generation of the reviewed
+        // source cannot authorize publishing the retained repair draft.
+        fs::write(&source, &replaced)?;
+        let error = repair.publish(48000).unwrap_err();
+        assert!(error.to_string().contains("Project changed"));
+        assert_eq!(fs::read_dir(&dir.0)?.count(), 2);
+        assert_eq!(fs::read(&source)?, replaced);
+        assert_eq!(fs::read(&moved)?.as_slice(), wav.as_slice());
+        fs::write(&source, &original)?;
         let copy = repair.publish(48000)?;
         assert!(Repair::inspect(&copy)?.is_none());
         let ctl = Controller::open(&copy, true)?;
