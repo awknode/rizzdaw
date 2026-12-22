@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// Maximum recursive group depth, counting each root group as depth one.
 pub const MAX_DEPTH: usize = 8;
 /// Maximum number of panel instances owned by one workspace.
@@ -2678,4 +2680,1075 @@ fn build_grid_arrangement(
         first: Box::new(top),
         second: Box::new(bottom),
     }))
+}
+
+/// Version emitted by the workspace and preset codecs. There is no implicit
+/// migration in the model; unsupported versions are explicit decode failures.
+pub const WORKSPACE_CODEC_VERSION: u16 = 1;
+/// Format tag for one serialized workspace.
+pub const WORKSPACE_CODEC_FORMAT: &str = "rizz-workspace-model";
+/// Format tag for a serialized named-preset library.
+pub const PRESET_LIBRARY_CODEC_FORMAT: &str = "rizz-workspace-presets";
+/// Maximum byte length of one serialized workspace input or output.
+pub const MAX_WORKSPACE_CODEC_BYTES: usize = 64 * 1024;
+/// Maximum byte length of one serialized preset-library input or output.
+pub const MAX_PRESET_LIBRARY_CODEC_BYTES: usize = 1024 * 1024;
+/// Maximum UTF-8 byte length of a serialized host panel kind.
+pub const MAX_KIND_ID_BYTES: usize = 128;
+/// Maximum Unicode scalar count in a preset name.
+pub const MAX_PRESET_NAME_CHARS: usize = 64;
+/// Maximum number of effective named presets in one library.
+pub const MAX_PRESETS: usize = 64;
+
+/// Codec boundary failure. All byte, count, version, format and string limits
+/// are checked before model mutation; decoding never performs file I/O.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CodecError {
+    EmptyInput,
+    InputTooLarge {
+        len: usize,
+        max: usize,
+    },
+    OutputTooLarge {
+        len: usize,
+        max: usize,
+    },
+    UnsupportedFormat,
+    UnsupportedVersion {
+        version: u16,
+    },
+    Malformed {
+        message: String,
+    },
+    Geometry(GeometryError),
+    Validation(ValidationError),
+    KindTooLong {
+        panel: PanelId,
+        len: usize,
+    },
+    DuplicateCodecEntry {
+        field: &'static str,
+    },
+    DuplicatePanelBinding {
+        panel: PanelId,
+    },
+    MissingPanelBinding {
+        panel: PanelId,
+    },
+    ProviderRejected {
+        panel: PanelId,
+        availability: PanelAvailability,
+    },
+    UnavailablePanelKept {
+        panel: PanelId,
+        availability: PanelAvailability,
+    },
+    EmptyAfterSanitization,
+    Preset(PresetError),
+}
+
+impl fmt::Display for CodecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyInput => f.write_str("codec input is empty"),
+            Self::InputTooLarge { len, max } => {
+                write!(f, "codec input is {len} bytes, above {max}")
+            }
+            Self::OutputTooLarge { len, max } => {
+                write!(f, "codec output is {len} bytes, above {max}")
+            }
+            Self::UnsupportedFormat => f.write_str("codec format tag is unsupported"),
+            Self::UnsupportedVersion { version } => {
+                write!(f, "codec version {version} is unsupported")
+            }
+            Self::Malformed { message } => write!(f, "malformed codec input: {message}"),
+            Self::Geometry(error) => write!(f, "invalid serialized geometry: {error}"),
+            Self::Validation(error) => write!(f, "decoded workspace is invalid: {error}"),
+            Self::KindTooLong { panel, len } => write!(
+                f,
+                "panel {} kind is {len} bytes, above {MAX_KIND_ID_BYTES}",
+                panel.0
+            ),
+            Self::DuplicateCodecEntry { field } => {
+                write!(f, "duplicate codec entry in {field}")
+            }
+            Self::DuplicatePanelBinding { panel } => {
+                write!(f, "duplicate serialized binding for panel {}", panel.0)
+            }
+            Self::MissingPanelBinding { panel } => {
+                write!(f, "owned panel {} has no serialized kind binding", panel.0)
+            }
+            Self::ProviderRejected {
+                panel,
+                availability,
+            } => write!(
+                f,
+                "provider rejected panel {} with availability {availability:?}",
+                panel.0
+            ),
+            Self::UnavailablePanelKept {
+                panel,
+                availability,
+            } => write!(f, "panel {} cannot be kept while {availability:?}", panel.0),
+            Self::EmptyAfterSanitization => {
+                f.write_str("sanitization would leave the main workspace empty")
+            }
+            Self::Preset(error) => write!(f, "invalid serialized preset: {error}"),
+        }
+    }
+}
+
+impl Error for CodecError {}
+
+impl From<GeometryError> for CodecError {
+    fn from(error: GeometryError) -> Self {
+        Self::Geometry(error)
+    }
+}
+
+impl From<ValidationError> for CodecError {
+    fn from(error: ValidationError) -> Self {
+        Self::Validation(error)
+    }
+}
+
+impl From<PresetError> for CodecError {
+    fn from(error: PresetError) -> Self {
+        Self::Preset(error)
+    }
+}
+
+/// Relationship between a serialized panel binding and the host catalog at
+/// decode time. Provider policy decides whether missing or mismatched panels
+/// are strict failures or deterministically dropped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum PanelAvailability {
+    Available,
+    MissingSpec,
+    KindMismatch,
+}
+
+/// Fact passed to the host/provider policy for each used serialized panel.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PanelDecodeFact {
+    pub panel: PanelId,
+    pub serialized_kind: KindId,
+    pub catalog_kind: Option<KindId>,
+    pub availability: PanelAvailability,
+}
+
+/// Sanitization decision returned by a provider policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum PanelSanitizeAction {
+    Keep,
+    Drop,
+    Reject,
+}
+
+/// Strict policy: exact host matches restore; anything else is a codec error.
+pub fn strict_panel_policy(fact: &PanelDecodeFact) -> PanelSanitizeAction {
+    if fact.availability == PanelAvailability::Available {
+        PanelSanitizeAction::Keep
+    } else {
+        PanelSanitizeAction::Reject
+    }
+}
+
+/// Repairing policy: exact host matches restore; missing or mismatched panels
+/// are dropped deterministically instead of failing the whole workspace.
+pub fn drop_unavailable_panel_policy(fact: &PanelDecodeFact) -> PanelSanitizeAction {
+    if fact.availability == PanelAvailability::Available {
+        PanelSanitizeAction::Keep
+    } else {
+        PanelSanitizeAction::Drop
+    }
+}
+
+/// Deterministic repair summary produced while decoding.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SanitizationReport {
+    pub dropped_panels: Vec<PanelId>,
+    pub ignored_bindings: Vec<PanelId>,
+}
+
+impl SanitizationReport {
+    pub fn is_clean(&self) -> bool {
+        self.dropped_panels.is_empty() && self.ignored_bindings.is_empty()
+    }
+}
+
+/// Decoded workspace plus its deterministic sanitization report.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedWorkspace {
+    pub workspace: Workspace,
+    pub report: SanitizationReport,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum AxisWire {
+    Horizontal,
+    Vertical,
+}
+
+impl From<Axis> for AxisWire {
+    fn from(axis: Axis) -> Self {
+        match axis {
+            Axis::Horizontal => Self::Horizontal,
+            Axis::Vertical => Self::Vertical,
+        }
+    }
+}
+
+impl From<AxisWire> for Axis {
+    fn from(axis: AxisWire) -> Self {
+        match axis {
+            AxisWire::Horizontal => Self::Horizontal,
+            AxisWire::Vertical => Self::Vertical,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct RectWire {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl From<Rect> for RectWire {
+    fn from(rect: Rect) -> Self {
+        Self {
+            x: rect.x(),
+            y: rect.y(),
+            width: rect.width(),
+            height: rect.height(),
+        }
+    }
+}
+
+impl TryFrom<RectWire> for Rect {
+    type Error = GeometryError;
+
+    fn try_from(rect: RectWire) -> Result<Self, Self::Error> {
+        Self::new(rect.x, rect.y, rect.width, rect.height)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "node", rename_all = "snake_case")]
+enum NodeWire {
+    Tabs {
+        group: u64,
+        members: Vec<u64>,
+        active: u64,
+    },
+    Split {
+        group: u64,
+        axis: AxisWire,
+        ratio_bp: u16,
+        first: Box<NodeWire>,
+        second: Box<NodeWire>,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "item", rename_all = "snake_case")]
+enum ClosedWire {
+    Panel { panel: u64 },
+    Group { node: NodeWire },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct FloatingWire {
+    window: u64,
+    rect: RectWire,
+    root: NodeWire,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct MaximizedWire {
+    window: u64,
+    group: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct PanelBindingWire {
+    panel: u64,
+    kind: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceWire {
+    format: String,
+    version: u16,
+    revision: u64,
+    panels: Vec<PanelBindingWire>,
+    main: NodeWire,
+    floats: Vec<FloatingWire>,
+    closed: Vec<ClosedWire>,
+    collapsed: Vec<u64>,
+    maximized: Vec<MaximizedWire>,
+}
+
+fn node_to_wire(node: &LayoutNode) -> NodeWire {
+    match node {
+        LayoutNode::Tabs(group) => NodeWire::Tabs {
+            group: group.id.0,
+            members: group.members.iter().map(|panel| panel.0).collect(),
+            active: group.active.0,
+        },
+        LayoutNode::Split(group) => NodeWire::Split {
+            group: group.id.0,
+            axis: group.axis.into(),
+            ratio_bp: group.ratio_bp,
+            first: Box::new(node_to_wire(&group.first)),
+            second: Box::new(node_to_wire(&group.second)),
+        },
+    }
+}
+
+fn node_from_wire(node: NodeWire) -> LayoutNode {
+    match node {
+        NodeWire::Tabs {
+            group,
+            members,
+            active,
+        } => LayoutNode::Tabs(TabGroup {
+            id: GroupId(group),
+            members: members.into_iter().map(PanelId).collect(),
+            active: PanelId(active),
+        }),
+        NodeWire::Split {
+            group,
+            axis,
+            ratio_bp,
+            first,
+            second,
+        } => LayoutNode::Split(SplitGroup {
+            id: GroupId(group),
+            axis: axis.into(),
+            ratio_bp,
+            first: Box::new(node_from_wire(*first)),
+            second: Box::new(node_from_wire(*second)),
+        }),
+    }
+}
+
+fn closed_to_wire(item: &ClosedItem) -> ClosedWire {
+    match item {
+        ClosedItem::Panel(panel) => ClosedWire::Panel { panel: panel.0 },
+        ClosedItem::Group(node) => ClosedWire::Group {
+            node: node_to_wire(node),
+        },
+    }
+}
+
+fn closed_from_wire(item: ClosedWire) -> ClosedItem {
+    match item {
+        ClosedWire::Panel { panel } => ClosedItem::Panel(PanelId(panel)),
+        ClosedWire::Group { node } => ClosedItem::Group(node_from_wire(node)),
+    }
+}
+
+fn collect_panels_in_node(node: &LayoutNode, panels: &mut BTreeSet<PanelId>) {
+    match node {
+        LayoutNode::Tabs(group) => {
+            panels.extend(group.members.iter().copied());
+        }
+        LayoutNode::Split(group) => {
+            collect_panels_in_node(&group.first, panels);
+            collect_panels_in_node(&group.second, panels);
+        }
+    }
+}
+
+fn workspace_panel_ids(workspace: &Workspace) -> BTreeSet<PanelId> {
+    let mut panels = BTreeSet::new();
+    collect_panels_in_node(workspace.main(), &mut panels);
+    for floating in workspace.floats() {
+        collect_panels_in_node(&floating.root, &mut panels);
+    }
+    for closed in workspace.closed_items() {
+        if let ClosedItem::Group(node) = closed {
+            collect_panels_in_node(node, &mut panels);
+        } else if let ClosedItem::Panel(panel) = closed {
+            panels.insert(*panel);
+        }
+    }
+    panels
+}
+
+fn workspace_wire(
+    workspace: &Workspace,
+    panels: &PanelCatalog,
+) -> Result<WorkspaceWire, CodecError> {
+    workspace.validate(panels)?;
+    let mut bindings = Vec::new();
+    for panel in workspace_panel_ids(workspace) {
+        let Some(spec) = panels.get(panel) else {
+            return Err(CodecError::Validation(ValidationError::UnknownPanel {
+                panel,
+            }));
+        };
+        if spec.kind.len() > MAX_KIND_ID_BYTES {
+            return Err(CodecError::KindTooLong {
+                panel,
+                len: spec.kind.len(),
+            });
+        }
+        bindings.push(PanelBindingWire {
+            panel: panel.0,
+            kind: spec.kind.clone(),
+        });
+    }
+    Ok(WorkspaceWire {
+        format: WORKSPACE_CODEC_FORMAT.to_owned(),
+        version: WORKSPACE_CODEC_VERSION,
+        revision: workspace.revision(),
+        panels: bindings,
+        main: node_to_wire(workspace.main()),
+        floats: workspace
+            .floats()
+            .iter()
+            .map(|floating| FloatingWire {
+                window: floating.window.0,
+                rect: floating.rect.into(),
+                root: node_to_wire(&floating.root),
+            })
+            .collect(),
+        closed: workspace
+            .closed_items()
+            .iter()
+            .map(closed_to_wire)
+            .collect(),
+        collapsed: workspace
+            .collapsed_groups()
+            .iter()
+            .map(|group| group.0)
+            .collect(),
+        maximized: workspace
+            .maximized_groups()
+            .iter()
+            .map(|(window, group)| MaximizedWire {
+                window: window.0,
+                group: group.0,
+            })
+            .collect(),
+    })
+}
+
+fn workspace_from_wire(wire: WorkspaceWire) -> Result<Workspace, CodecError> {
+    if wire.format != WORKSPACE_CODEC_FORMAT {
+        return Err(CodecError::UnsupportedFormat);
+    }
+    if wire.version != WORKSPACE_CODEC_VERSION {
+        return Err(CodecError::UnsupportedVersion {
+            version: wire.version,
+        });
+    }
+
+    let mut collapsed = BTreeSet::new();
+    for group in wire.collapsed {
+        if !collapsed.insert(GroupId(group)) {
+            return Err(CodecError::DuplicateCodecEntry { field: "collapsed" });
+        }
+    }
+    let mut maximized = BTreeMap::new();
+    for entry in wire.maximized {
+        if maximized
+            .insert(WindowId(entry.window), GroupId(entry.group))
+            .is_some()
+        {
+            return Err(CodecError::DuplicateCodecEntry { field: "maximized" });
+        }
+    }
+
+    let mut floats = Vec::with_capacity(wire.floats.len());
+    for floating in wire.floats {
+        floats.push(FloatingRoot {
+            window: WindowId(floating.window),
+            rect: floating.rect.try_into()?,
+            root: node_from_wire(floating.root),
+        });
+    }
+
+    Ok(Workspace {
+        main: node_from_wire(wire.main),
+        floats,
+        closed: wire.closed.into_iter().map(closed_from_wire).collect(),
+        collapsed,
+        maximized,
+        revision: wire.revision,
+    })
+}
+
+fn encode_wire<T: Serialize>(wire: &T, max: usize) -> Result<Vec<u8>, CodecError> {
+    let bytes = serde_json::to_vec(wire).map_err(|error| CodecError::Malformed {
+        message: error.to_string(),
+    })?;
+    if bytes.len() > max {
+        return Err(CodecError::OutputTooLarge {
+            len: bytes.len(),
+            max,
+        });
+    }
+    Ok(bytes)
+}
+
+fn decode_bytes<T: for<'de> Deserialize<'de>>(bytes: &[u8], max: usize) -> Result<T, CodecError> {
+    if bytes.is_empty() {
+        return Err(CodecError::EmptyInput);
+    }
+    if bytes.len() > max {
+        return Err(CodecError::InputTooLarge {
+            len: bytes.len(),
+            max,
+        });
+    }
+    serde_json::from_slice(bytes).map_err(|error| CodecError::Malformed {
+        message: error.to_string(),
+    })
+}
+
+/// Encode a valid workspace and the kind bindings of only its owned panels as
+/// deterministic versioned JSON bytes. Minimum sizes intentionally remain
+/// host/registry data and are not serialized.
+pub fn encode_workspace(
+    workspace: &Workspace,
+    panels: &PanelCatalog,
+) -> Result<Vec<u8>, CodecError> {
+    encode_wire(
+        &workspace_wire(workspace, panels)?,
+        MAX_WORKSPACE_CODEC_BYTES,
+    )
+}
+
+fn decode_workspace_wire(
+    wire: WorkspaceWire,
+    panels: &PanelCatalog,
+    provider_policy: &dyn Fn(&PanelDecodeFact) -> PanelSanitizeAction,
+) -> Result<DecodedWorkspace, CodecError> {
+    let bindings_wire = wire.panels.clone();
+    let mut workspace = workspace_from_wire(wire)?;
+    let mut bindings = BTreeMap::new();
+    for binding in bindings_wire {
+        let panel = PanelId(binding.panel);
+        if binding.kind.len() > MAX_KIND_ID_BYTES {
+            return Err(CodecError::KindTooLong {
+                panel,
+                len: binding.kind.len(),
+            });
+        }
+        if bindings.insert(panel, binding.kind).is_some() {
+            return Err(CodecError::DuplicatePanelBinding { panel });
+        }
+    }
+
+    let used = workspace_panel_ids(&workspace);
+    let mut dropped = BTreeSet::new();
+    let mut ignored = Vec::new();
+    for panel in bindings.keys().copied() {
+        if !used.contains(&panel) {
+            ignored.push(panel);
+        }
+    }
+
+    for panel in used {
+        let Some(serialized_kind) = bindings.get(&panel) else {
+            return Err(CodecError::MissingPanelBinding { panel });
+        };
+        let catalog_kind = panels.get(panel).map(|spec| spec.kind.clone());
+        let availability = match catalog_kind.as_deref() {
+            Some(kind) if kind == serialized_kind => PanelAvailability::Available,
+            Some(_) => PanelAvailability::KindMismatch,
+            None => PanelAvailability::MissingSpec,
+        };
+        let fact = PanelDecodeFact {
+            panel,
+            serialized_kind: serialized_kind.clone(),
+            catalog_kind,
+            availability,
+        };
+        match provider_policy(&fact) {
+            PanelSanitizeAction::Keep => {
+                if availability != PanelAvailability::Available {
+                    return Err(CodecError::UnavailablePanelKept {
+                        panel,
+                        availability,
+                    });
+                }
+            }
+            PanelSanitizeAction::Drop => {
+                dropped.insert(panel);
+            }
+            PanelSanitizeAction::Reject => {
+                return Err(CodecError::ProviderRejected {
+                    panel,
+                    availability,
+                });
+            }
+        }
+    }
+
+    for panel in dropped.iter().copied() {
+        remove_panel_for_sanitization(&mut workspace, panel)?;
+    }
+    workspace.validate(panels)?;
+
+    Ok(DecodedWorkspace {
+        workspace,
+        report: SanitizationReport {
+            dropped_panels: dropped.into_iter().collect(),
+            ignored_bindings: ignored,
+        },
+    })
+}
+
+/// Decode bounded versioned workspace bytes without file I/O. `provider_policy`
+/// is consulted once for every used panel binding; exact catalog matches can be
+/// kept, while missing/mismatched panels may be dropped or rejected by policy.
+/// Extra unused bindings are ignored and reported rather than failing the load.
+pub fn decode_workspace(
+    bytes: &[u8],
+    panels: &PanelCatalog,
+    provider_policy: &dyn Fn(&PanelDecodeFact) -> PanelSanitizeAction,
+) -> Result<DecodedWorkspace, CodecError> {
+    let wire = decode_bytes::<WorkspaceWire>(bytes, MAX_WORKSPACE_CODEC_BYTES)?;
+    decode_workspace_wire(wire, panels, provider_policy)
+}
+
+fn remove_panel_for_sanitization(
+    workspace: &mut Workspace,
+    panel: PanelId,
+) -> Result<(), CodecError> {
+    let mut detached = detach_workspace(workspace);
+    remove_panel_detached(&mut detached, panel);
+    let mut retained_closed = Vec::with_capacity(detached.closed.len());
+    for item in detached.closed {
+        match item {
+            ClosedItem::Panel(closed_panel) => {
+                if closed_panel != panel {
+                    retained_closed.push(ClosedItem::Panel(closed_panel));
+                }
+            }
+            ClosedItem::Group(node) => {
+                let removal = remove_panel_node(&node, panel);
+                if removal.removed {
+                    if let Some(node) = removal.node {
+                        retained_closed.push(ClosedItem::Group(node));
+                    }
+                } else {
+                    retained_closed.push(ClosedItem::Group(node));
+                }
+            }
+        }
+    }
+    detached.closed = retained_closed;
+    prune_projection_state_to_visible(&mut detached);
+    let candidate =
+        reassemble_workspace(detached).map_err(|_| CodecError::EmptyAfterSanitization)?;
+    *workspace = candidate;
+    Ok(())
+}
+
+/// Named preset validation or CRUD failure. Preset libraries are in-memory
+/// model values; hosts own any file I/O.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PresetError {
+    InvalidName { reason: &'static str },
+    NameAlreadyExists { name: String },
+    NameNotFound { name: String },
+    TooManyPresets { count: usize },
+    Validation(ValidationError),
+}
+
+impl fmt::Display for PresetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidName { reason } => write!(f, "invalid preset name: {reason}"),
+            Self::NameAlreadyExists { name } => {
+                write!(f, "preset name `{name}` already exists")
+            }
+            Self::NameNotFound { name } => write!(f, "preset name `{name}` was not found"),
+            Self::TooManyPresets { count } => {
+                write!(f, "preset library has {count} names, above {MAX_PRESETS}")
+            }
+            Self::Validation(error) => write!(f, "preset workspace is invalid: {error}"),
+        }
+    }
+}
+
+impl Error for PresetError {}
+
+impl From<ValidationError> for PresetError {
+    fn from(error: ValidationError) -> Self {
+        Self::Validation(error)
+    }
+}
+
+fn validate_preset_name(name: &str) -> Result<(), PresetError> {
+    if name.is_empty() {
+        return Err(PresetError::InvalidName { reason: "empty" });
+    }
+    if name.chars().count() > MAX_PRESET_NAME_CHARS {
+        return Err(PresetError::InvalidName {
+            reason: "too many characters",
+        });
+    }
+    if name.trim() != name {
+        return Err(PresetError::InvalidName {
+            reason: "leading or trailing whitespace",
+        });
+    }
+    if name.chars().any(char::is_control) {
+        return Err(PresetError::InvalidName {
+            reason: "control character",
+        });
+    }
+    Ok(())
+}
+
+/// Bounded in-memory library of immutable factory workspaces and personal
+/// overrides/copies. `restore` prefers a personal entry; resetting removes the
+/// personal entry and deterministically reveals any factory entry of the same
+/// name. No serialization or file I/O happens inside these methods.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WorkspacePresetLibrary {
+    factory: BTreeMap<String, Workspace>,
+    personal: BTreeMap<String, Workspace>,
+}
+
+impl WorkspacePresetLibrary {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn factory_len(&self) -> usize {
+        self.factory.len()
+    }
+
+    pub fn personal_len(&self) -> usize {
+        self.personal.len()
+    }
+
+    pub fn effective_len(&self) -> usize {
+        self.factory
+            .keys()
+            .chain(self.personal.keys())
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.effective_len() == 0
+    }
+
+    pub fn factory_names(&self) -> Vec<&str> {
+        self.factory.keys().map(String::as_str).collect()
+    }
+
+    pub fn personal_names(&self) -> Vec<&str> {
+        self.personal.keys().map(String::as_str).collect()
+    }
+
+    pub fn effective_names(&self) -> Vec<&str> {
+        self.factory
+            .keys()
+            .chain(self.personal.keys())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(String::as_str)
+            .collect()
+    }
+
+    pub fn factory_preset(&self, name: &str) -> Option<&Workspace> {
+        self.factory.get(name)
+    }
+
+    pub fn personal_preset(&self, name: &str) -> Option<&Workspace> {
+        self.personal.get(name)
+    }
+
+    /// Restore the effective preset as an owned immutable snapshot. Personal
+    /// overrides shadow factory entries but never mutate them.
+    pub fn restore(&self, name: &str) -> Option<Workspace> {
+        self.personal
+            .get(name)
+            .or_else(|| self.factory.get(name))
+            .cloned()
+    }
+
+    /// Install a bounded factory preset. Factory entries cannot be renamed or
+    /// edited through personal CRUD; personal overrides shadow them instead.
+    pub fn install_factory(
+        &mut self,
+        name: impl Into<String>,
+        workspace: &Workspace,
+        panels: &PanelCatalog,
+    ) -> Result<(), PresetError> {
+        let name = name.into();
+        validate_preset_name(&name)?;
+        workspace.validate(panels)?;
+        if self.factory.contains_key(&name) {
+            return Err(PresetError::NameAlreadyExists { name });
+        }
+        self.ensure_insert_capacity(&name)?;
+        self.factory.insert(name, workspace.clone());
+        Ok(())
+    }
+
+    /// Create a new personal preset. Use `save_personal` for an intentional
+    /// factory override or replacement of an existing personal entry.
+    pub fn create_personal(
+        &mut self,
+        name: impl Into<String>,
+        workspace: &Workspace,
+        panels: &PanelCatalog,
+    ) -> Result<(), PresetError> {
+        let name = name.into();
+        validate_preset_name(&name)?;
+        workspace.validate(panels)?;
+        if self.factory.contains_key(&name) || self.personal.contains_key(&name) {
+            return Err(PresetError::NameAlreadyExists { name });
+        }
+        self.ensure_insert_capacity(&name)?;
+        self.personal.insert(name, workspace.clone());
+        Ok(())
+    }
+
+    /// Save a personal snapshot, replacing an existing personal entry or
+    /// intentionally shadowing a factory entry of the same name.
+    pub fn save_personal(
+        &mut self,
+        name: impl Into<String>,
+        workspace: &Workspace,
+        panels: &PanelCatalog,
+    ) -> Result<(), PresetError> {
+        let name = name.into();
+        validate_preset_name(&name)?;
+        workspace.validate(panels)?;
+        if !self.personal.contains_key(&name) {
+            self.ensure_insert_capacity(&name)?;
+        }
+        self.personal.insert(name, workspace.clone());
+        Ok(())
+    }
+
+    pub fn rename_personal(
+        &mut self,
+        old_name: &str,
+        new_name: impl Into<String>,
+    ) -> Result<(), PresetError> {
+        validate_preset_name(old_name)?;
+        let new_name = new_name.into();
+        validate_preset_name(&new_name)?;
+        if self.factory.contains_key(&new_name) || self.personal.contains_key(&new_name) {
+            return Err(PresetError::NameAlreadyExists { name: new_name });
+        }
+        let Some(workspace) = self.personal.remove(old_name) else {
+            return Err(PresetError::NameNotFound {
+                name: old_name.to_owned(),
+            });
+        };
+        self.personal.insert(new_name, workspace);
+        Ok(())
+    }
+
+    /// Duplicate the effective source preset into a new personal name. The
+    /// factory source remains immutable and unchanged.
+    pub fn duplicate_personal(
+        &mut self,
+        source_name: &str,
+        target_name: impl Into<String>,
+    ) -> Result<(), PresetError> {
+        validate_preset_name(source_name)?;
+        let target_name = target_name.into();
+        validate_preset_name(&target_name)?;
+        if self.factory.contains_key(&target_name) || self.personal.contains_key(&target_name) {
+            return Err(PresetError::NameAlreadyExists { name: target_name });
+        }
+        let Some(workspace) = self.restore(source_name) else {
+            return Err(PresetError::NameNotFound {
+                name: source_name.to_owned(),
+            });
+        };
+        self.ensure_insert_capacity(&target_name)?;
+        self.personal.insert(target_name, workspace);
+        Ok(())
+    }
+
+    /// Remove one personal entry. If it shadowed a factory entry, the factory
+    /// preset becomes effective again; otherwise the preset is removed.
+    pub fn reset_personal(&mut self, name: &str) -> bool {
+        self.personal.remove(name).is_some()
+    }
+
+    /// Remove every personal entry, leaving all factory presets intact.
+    pub fn reset_all_personal(&mut self) {
+        self.personal.clear();
+    }
+
+    fn ensure_insert_capacity(&self, name: &str) -> Result<(), PresetError> {
+        if self.factory.contains_key(name) || self.personal.contains_key(name) {
+            return Ok(());
+        }
+        let count = self.effective_len();
+        if count >= MAX_PRESETS {
+            return Err(PresetError::TooManyPresets { count });
+        }
+        Ok(())
+    }
+}
+
+/// Factory/personal tier of a serialized preset.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum PresetTier {
+    Factory,
+    Personal,
+}
+
+/// Sanitization report for one workspace inside a decoded preset library.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PresetWorkspaceReport {
+    pub tier: PresetTier,
+    pub name: String,
+    pub report: SanitizationReport,
+}
+
+/// Decoded preset library plus per-preset sanitization reports.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedPresetLibrary {
+    pub library: WorkspacePresetLibrary,
+    pub reports: Vec<PresetWorkspaceReport>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct NamedWorkspaceWire {
+    name: String,
+    workspace: WorkspaceWire,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct PresetLibraryWire {
+    format: String,
+    version: u16,
+    factory: Vec<NamedWorkspaceWire>,
+    personal: Vec<NamedWorkspaceWire>,
+}
+
+fn named_workspace_wires(
+    presets: &BTreeMap<String, Workspace>,
+    panels: &PanelCatalog,
+) -> Result<Vec<NamedWorkspaceWire>, CodecError> {
+    let mut wires = Vec::with_capacity(presets.len());
+    for (name, workspace) in presets {
+        validate_preset_name(name).map_err(CodecError::Preset)?;
+        wires.push(NamedWorkspaceWire {
+            name: name.clone(),
+            workspace: workspace_wire(workspace, panels)?,
+        });
+    }
+    Ok(wires)
+}
+
+/// Encode a bounded preset library as deterministic versioned JSON bytes.
+/// Names and workspace topology are serialized; host registry minimum sizes,
+/// live handles, drag state and polling state are not.
+pub fn encode_preset_library(
+    library: &WorkspacePresetLibrary,
+    panels: &PanelCatalog,
+) -> Result<Vec<u8>, CodecError> {
+    if library.effective_len() > MAX_PRESETS {
+        return Err(CodecError::Preset(PresetError::TooManyPresets {
+            count: library.effective_len(),
+        }));
+    }
+    let wire = PresetLibraryWire {
+        format: PRESET_LIBRARY_CODEC_FORMAT.to_owned(),
+        version: WORKSPACE_CODEC_VERSION,
+        factory: named_workspace_wires(&library.factory, panels)?,
+        personal: named_workspace_wires(&library.personal, panels)?,
+    };
+    encode_wire(&wire, MAX_PRESET_LIBRARY_CODEC_BYTES)
+}
+
+fn decode_named_workspaces(
+    wires: Vec<NamedWorkspaceWire>,
+    tier: PresetTier,
+    panels: &PanelCatalog,
+    provider_policy: &dyn Fn(&PanelDecodeFact) -> PanelSanitizeAction,
+    presets: &mut BTreeMap<String, Workspace>,
+    reports: &mut Vec<PresetWorkspaceReport>,
+) -> Result<(), CodecError> {
+    let mut names = BTreeSet::new();
+    for named in wires {
+        validate_preset_name(&named.name).map_err(CodecError::Preset)?;
+        if !names.insert(named.name.clone()) {
+            return Err(CodecError::DuplicateCodecEntry {
+                field: "preset names",
+            });
+        }
+        let decoded = decode_workspace_wire(named.workspace, panels, provider_policy)?;
+        reports.push(PresetWorkspaceReport {
+            tier,
+            name: named.name.clone(),
+            report: decoded.report,
+        });
+        presets.insert(named.name, decoded.workspace);
+    }
+    Ok(())
+}
+
+/// Decode bounded versioned preset-library bytes without file I/O. Each
+/// workspace is sanitized independently through the same provider policy.
+pub fn decode_preset_library(
+    bytes: &[u8],
+    panels: &PanelCatalog,
+    provider_policy: &dyn Fn(&PanelDecodeFact) -> PanelSanitizeAction,
+) -> Result<DecodedPresetLibrary, CodecError> {
+    let wire = decode_bytes::<PresetLibraryWire>(bytes, MAX_PRESET_LIBRARY_CODEC_BYTES)?;
+    if wire.format != PRESET_LIBRARY_CODEC_FORMAT {
+        return Err(CodecError::UnsupportedFormat);
+    }
+    if wire.version != WORKSPACE_CODEC_VERSION {
+        return Err(CodecError::UnsupportedVersion {
+            version: wire.version,
+        });
+    }
+
+    let mut factory = BTreeMap::new();
+    let mut personal = BTreeMap::new();
+    let mut reports = Vec::new();
+    decode_named_workspaces(
+        wire.factory,
+        PresetTier::Factory,
+        panels,
+        provider_policy,
+        &mut factory,
+        &mut reports,
+    )?;
+    decode_named_workspaces(
+        wire.personal,
+        PresetTier::Personal,
+        panels,
+        provider_policy,
+        &mut personal,
+        &mut reports,
+    )?;
+    let library = WorkspacePresetLibrary { factory, personal };
+    if library.effective_len() > MAX_PRESETS {
+        return Err(CodecError::Preset(PresetError::TooManyPresets {
+            count: library.effective_len(),
+        }));
+    }
+    Ok(DecodedPresetLibrary { library, reports })
 }
