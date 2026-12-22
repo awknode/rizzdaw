@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
+pub mod print;
 pub mod score;
 
 const KEY: &str = "org.rizzdaw.experimental.manifold";
@@ -96,6 +97,8 @@ pub struct Instrument {
     lanes: Lanes,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     notes: Vec<score::Note>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backing: Option<print::Backing>,
 }
 
 impl Instrument {
@@ -112,6 +115,7 @@ impl Instrument {
             },
             lanes: Lanes::default(),
             notes: Vec::new(),
+            backing: None,
         }
     }
 
@@ -326,7 +330,7 @@ impl DocumentController {
             .context("Missing instrument track")?;
         rizz_engine::freeze::ensure_editable(track).map_err(anyhow::Error::msg)?;
         ensure!(
-            track.clips().is_empty(),
+            track.clips().is_empty() && state.backing.is_none(),
             "A compatibility print requires coordinated regeneration"
         );
         let previous = state.clone();

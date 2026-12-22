@@ -149,17 +149,22 @@ fn reject_unsafe_drafts_without_touching_original() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn controller_undo_stale_draft_and_save_as() -> Result<()> {
-    struct Folder(std::path::PathBuf);
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+struct Folder(std::path::PathBuf);
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+fn folder() -> Result<Folder> {
     let dir = std::env::temp_dir().join(format!("rizz-man-{}", ProjectId::new()));
     std::fs::create_dir(&dir)?;
-    let dir = Folder(dir);
+    Ok(Folder(dir))
+}
+
+#[test]
+fn controller_undo_stale_draft_and_save_as() -> Result<()> {
+    let dir = folder()?;
     let path = DocumentController::create(&dir.0.join("New.rizz"))?;
     let mut ctl = DocumentController::open(&path, true)?;
     let empty = ctl.project().clone();
@@ -199,5 +204,133 @@ fn controller_undo_stale_draft_and_save_as() -> Result<()> {
     drop(reopened);
     let original = DocumentController::open(&path, true)?;
     assert!(original.project().track(id).is_none());
+    Ok(())
+}
+
+fn part(dir: &Folder) -> Result<(DocumentController, TrackId, DeviceId)> {
+    let path = DocumentController::create(&dir.0.join("Native part.rizz"))?;
+    let mut ctl = DocumentController::open(&path, true)?;
+    let empty = ctl.project().clone();
+    let id = ctl.add_manifold_track(&empty)?;
+    let snapshot = ctl.project().clone();
+    let Source::Native(state) = inspect(&snapshot, id, true)? else {
+        anyhow::bail!("missing native source")
+    };
+    let instance = state.instance();
+    ctl.replace_manifold_notes(
+        &snapshot,
+        id,
+        instance,
+        vec![score::Note {
+            occurrence: -41,
+            channel: 0,
+            key: 60,
+            velocity: 110,
+            start: 0,
+            duration: 480,
+        }],
+    )?;
+    let snapshot = ctl.project().clone();
+    ctl.apply_manifold_edit(
+        &snapshot,
+        id,
+        instance,
+        state.base(),
+        Lanes {
+            brightness: vec![point(0, 0.), point(960, 1.)],
+            ..Default::default()
+        },
+    )?;
+    Ok((ctl, id, instance))
+}
+
+// A dry injection control only. Does not stand in for an adapter audition.
+fn impulse(block: print::Block<'_>) -> Result<()> {
+    block.left.fill(0.);
+    block.right.fill(0.);
+    for edge in block.edges {
+        let i = usize::try_from(edge.frame - block.start)?;
+        assert_eq!(edge.occurrence, -41);
+        if edge.velocity.is_some() {
+            assert_eq!(block.controls[i].brightness, 0.);
+            block.left[i] = 0.25;
+        } else {
+            assert!((block.controls[i].brightness - 0.5).abs() < 0.0001);
+            block.right[i] = -0.125;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn dry_media_keeps_editable_source_after_reopen() -> Result<()> {
+    let dir = folder()?;
+    let (mut ctl, id, instance) = part(&dir)?;
+    let request = ctl.prepare_manifold_print(id, instance, 960)?;
+    let rate = request.rate();
+    let ready = std::thread::spawn(move || request.render(impulse))
+        .join()
+        .unwrap()?;
+    let clip_id = ctl.commit_manifold_print(ready)?;
+    let path = dir.0.join("Printed.rizz");
+    ctl.save_as(&path)?;
+    drop(ctl);
+    let mut reopened = DocumentController::open(&path, true)?;
+    let snapshot = reopened.project().clone();
+    let Source::Native(state) = inspect(&snapshot, id, true)? else {
+        anyhow::bail!("lost print state")
+    };
+    assert!(state.backing_current(&snapshot, rate));
+    assert!(!state.backing_current(&snapshot, rate + 1));
+    let track = snapshot.track(id).unwrap();
+    assert_eq!(track.clips().len(), 1);
+    let clip = &track.clips()[0];
+    assert_eq!(clip.id(), clip_id);
+    assert!(!rizz_engine::freeze::has_pattern(clip));
+    let media = &snapshot.media()[&clip.media()];
+    let samples = hound::WavReader::open(media.path_absolute())?
+        .into_samples::<f32>()
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(samples[0], 0.25);
+    assert_eq!(samples[(rate / 4) as usize * 2 + 1], -0.125);
+    assert_eq!(samples.iter().filter(|v| **v != 0.).count(), 2);
+    reopened.restore_manifold_part(&snapshot, id, instance)?;
+    assert!(reopened.project().track(id).unwrap().clips().is_empty());
+    let Source::Native(restored) = inspect(reopened.project(), id, true)? else {
+        anyhow::bail!("lost notes")
+    };
+    assert_eq!(restored.notes(), state.notes());
+    assert_eq!(restored.lanes(), state.lanes());
+    assert!(reopened.undo()?);
+    assert!(state.backing_current(reopened.project(), rate));
+    Ok(())
+}
+
+#[test]
+fn incomplete_or_stale_worker_never_publishes() -> Result<()> {
+    let dir = folder()?;
+    let (mut ctl, id, instance) = part(&dir)?;
+    assert!(ctl.prepare_manifold_print(id, instance, 480).is_err());
+    let request = ctl.prepare_manifold_print(id, instance, 960)?;
+    assert!(
+        request
+            .render(|block| {
+                block.left.fill(0.);
+                Ok(())
+            })
+            .is_err()
+    );
+    let job = ctl
+        .prepare_manifold_print(id, instance, 960)?
+        .render(impulse)?;
+    ctl.rename_track(id, "Rename during worker")?;
+    assert!(ctl.undo()?); // Restores the same Arc; revision still changed.
+    assert!(ctl.commit_manifold_print(job).is_err());
+    assert!(ctl.project().track(id).unwrap().clips().is_empty());
+    assert!(ctl.project().media().is_empty());
+    for item in std::fs::read_dir(&dir.0)? {
+        let path = item?.path();
+        assert!(!path.extension().is_some_and(|ext| ext == "wav"));
+    }
     Ok(())
 }
