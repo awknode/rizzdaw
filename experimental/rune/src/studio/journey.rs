@@ -426,8 +426,30 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
     assert_eq!(rt.state.song.clips, 0, "{}", rt.state.notice);
     let original = fs::read(&song)?;
     file_menu(&mut rt, "import");
+    #[cfg(target_os = "linux")]
+    {
+        // Linux opens Files first so import also works without a portal.
+        rt.frame(0.016);
+        assert!(rt.file_dialog().is_none());
+        rt.click("import-native");
+    }
     rt.resolve_file_dialog(Some(wav)).unwrap();
     rt.frame(0.016);
+    #[cfg(target_os = "linux")]
+    {
+        // System… from Files decodes asynchronously. Pump the same poll path
+        // as the application, then exercise the original undo/save assertions.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rt.state.song.ctl.browser_import_active() {
+            assert!(Instant::now() < deadline, "{}", rt.state.notice);
+            rt.update(|s, tx| {
+                browser::poll(s, tx);
+            });
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        rt.frame(0.016);
+        assert!(rt.state.page == Page::Arrange, "{}", rt.state.notice);
+    }
     assert_eq!(rt.state.song.clips, 1, "{}", rt.state.notice);
     assert_eq!(rt.state.song.peaks.len(), 1);
     rt.click("Undo");
