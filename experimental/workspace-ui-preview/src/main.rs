@@ -311,10 +311,18 @@ impl Default for Preview {
                 ProgressListModel {
                     key: "prog".to_owned(),
                     jobs: vec![
-                        ProgressJob::new_cancellable("j1".into(), "Export master".into(), Some(0.42)),
+                        { let mut j = ProgressJob::new_cancellable("j1".into(), "Export master".into(), Some(0.42)); j.output_path = Some("mixdown.wav".into()); j.path_editable = true; j },
                         ProgressJob::new_uncancellable("j2".into(), "Build peaks".into(), None),
                         failed,
                     ],
+                    revision: 1,
+                }
+            }, {
+                let mut j = ProgressJob::new_cancellable("d1".into(), "Export stems".into(), Some(0.1));
+                j.output_path = Some("stems/".into());
+                ProgressListModel {
+                    key: "progdock".to_owned(),
+                    jobs: vec![j],
                     revision: 1,
                 }
             }],
@@ -661,7 +669,10 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::preset_switcher::view::<Preview>(s, _cx, t, &s.preset_switchers[0]));
     root = root.child(workspace_ui::automation_list::view::<Preview>(s, _cx, t, &s.automation_lists[0]));
     root = root.child(workspace_ui::arp_lane::view::<Preview>(s, _cx, t, &s.arp_lanes[0]));
-    root = root.child(workspace_ui::progress_list::view::<Preview>(s, _cx, t, &s.progress_lists[0]));
+    root = root.child(workspace_ui::progress_list::view::<Preview>(s, _cx, t, &s.progress_lists[0], workspace_ui::progress_list::ProgressLayout::Sidecar));
+    if s.progress_lists.len() > 1 {
+        root = root.child(workspace_ui::progress_list::view::<Preview>(s, _cx, t, &s.progress_lists[1], workspace_ui::progress_list::ProgressLayout::Dock));
+    }
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }

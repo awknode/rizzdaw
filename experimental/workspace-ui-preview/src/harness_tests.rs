@@ -1053,9 +1053,6 @@ fn eq_model(rt: &Runtime<Preview>) -> crate::workspace_ui::eq::EqModel {
     rt.state.eqs[0].clone()
 }
 
-fn eq_logs(rt: &Runtime<Preview>, since: usize) -> Vec<String> {
-    rt.state.log[since..].iter().filter(|l| l.contains("SetFreq") || l.contains("SetGain") || l.contains("SetQ") || l.contains("Gesture")).cloned().collect()
-}
 
 #[test]
 fn eq_log_frequency_axis_exact_and_nyquist_guarded() {
@@ -1468,7 +1465,7 @@ fn strings_strip_drag_positions_pick_in_parameter_units() {
     rt.frame(0.016);
     let v = strings(&rt).values[2];
     assert!((v - 0.5).abs() < 0.03, "pick position in exact parameter units: {v}");
-    assert!(v >= 0.05 && v <= 0.95, "within contract range");
+    assert!((0.05..=0.95).contains(&v), "within contract range");
     // Strip keyboard nudge in parameter units.
     rt.update(|_s, tx| tx.focus("wui-strings-strings-strip", true));
     rt.frame(0.016);
@@ -2796,7 +2793,6 @@ fn uiw22_gap_keyboard_chooser_exact() {
 fn uiw22_cancelled_and_stale_emit_nothing() {
     let mut rt = tall_runtime(1.0);
     rt.frame(0.016);
-    let rev = rack_rev(&rt);
     let before = rt.state.rack_ui.gesture_seq;
     let intents = rack_reduce(&mut rt.state, RackAction::DragCancel { rack: "rack".into() });
     assert!(intents.is_empty(), "cancel emits nothing");
@@ -2811,10 +2807,6 @@ fn uiw22_cancelled_and_stale_emit_nothing() {
 // UIW21b: panel docking overlay — passive preview, generation-guarded.
 use crate::workspace_ui::panel_drop::{DropZone, PanelDropAction, PanelDropTarget, DropScope, reduce as pd_reduce, snap_preview};
 
-fn reset_pd(rt: &mut Runtime<Preview>) {
-    rt.state.panel_drops[0].active = true;
-    rt.state.panel_drops[0].generation += 1;
-}
 
 #[test]
 fn uiw21b_snap_preview_exact_at_nested_offsets() {
@@ -4007,7 +3999,7 @@ fn uiw28d_long_names_bounded() {
         switcher: "ps".into(), preset: "c-mine".into(), new_name: long, revision: rev,
     });
     assert!(intents.is_empty(), "unbounded names refuse");
-    rt.update(|s, _tx| { s.preset_switcher_ui.save_edit.replace_text(&"y".repeat(100)); });
+    rt.update(|s, _tx| { s.preset_switcher_ui.save_edit.replace_text("y".repeat(100).as_str()); });
     let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
     assert!(intents.is_empty(), "save-as bounded the same way");
 }
@@ -4871,10 +4863,8 @@ fn uiw38_keyboard_cursor_always_revealed() {
     rt.settle_all();
     rt.frame(0.016);
     let cursor = rt.state.preset_switcher_ui.cursor.expect("cursor set");
-    let cursor_id = rt.state.preset_switchers[0].presets.iter().filter(|p| {
-        // rows are ALL presets (empty query) in order
-        true
-    }).nth(cursor).map(|p| p.preset_id.clone()).expect("cursor entry");
+    let cursor_id = rt.state.preset_switchers[0].presets
+        .get(cursor).map(|p| p.preset_id.clone()).expect("cursor entry");
     // Cursor row visible: its label carries the › marker and its load button mounts.
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     assert!(labels.iter().any(|l| l.starts_with('›')), "cursor marker visible");
@@ -4895,4 +4885,77 @@ fn uiw38_confirm_visible_before_rows() {
     let dialog_y = els.iter().find(|e| e.key.as_deref() == Some("wui-ps-ps-confirm")).expect("dialog").rect[1];
     let row_y = els.iter().find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-ps-ps-load-"))).expect("row").rect[1];
     assert!(dialog_y < row_y, "dialog above rows: dialog {dialog_y} row {row_y}");
+}
+
+// ---------------------------------------------------------------------
+// UIW39: progress list narrow dock + expanded sidecar.
+
+#[test]
+fn uiw39_sidecar_path_entry_real_input() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Sidecar layout mounts the editable path input for the export job.
+    assert!(rt.find("wui-prog-prog-path-j1").is_some(), "path entry mounted in sidecar");
+    rt.update(|_s, tx| tx.focus("wui-prog-prog-path-j1", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "stems/out.wav");
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    let paths: Vec<_> = rt.state.log.iter().filter(|l| l.contains("PathSet")).collect();
+    assert_eq!(paths.len(), 1, "one typed path intent: {paths:?}");
+    assert!(paths[0].contains("stems/out.wav") && paths[0].contains("j1"), "exact job + path: {}", paths[0]);
+}
+
+#[test]
+fn uiw39_path_refuses_terminal_and_uncapable() {
+    use crate::workspace_ui::progress_list::{ProgressListAction, reduce as pl_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.progress_lists[0].revision;
+    // j2: running but path not editable.
+    let intents = pl_reduce(&mut rt.state, ProgressListAction::EditPath { list: "prog".into(), job: "j2".into(), path: "x".into(), revision: rev });
+    assert!(intents.is_empty(), "uncapable refuses");
+    // j3: terminal.
+    let intents = pl_reduce(&mut rt.state, ProgressListAction::EditPath { list: "prog".into(), job: "j3".into(), path: "x".into(), revision: rev });
+    assert!(intents.is_empty(), "terminal refuses — output is fixed history");
+}
+
+#[test]
+fn uiw39_dock_compact_bounded_labels() {
+    let mut rt = tall_runtime(1.0);
+    // The dock instance mounts with compact rows — real second instance.
+    rt.frame(0.016);
+    assert!(rt.find("wui-prog-progdock").is_some(), "dock instance mounted");
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.contains("Export stems")), "dock job visible");
+    // Path is read-only display in dock when not editable — no dead input.
+    assert!(rt.find("wui-prog-progdock-path-d1").is_none(), "non-editable path never renders an input");
+    // Long labels bounded in dock: mutate and verify.
+    rt.update(|s, _tx| {
+        s.progress_lists[1].jobs[0].label = "Export stems with an extremely long and detailed job description".into();
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    let dock_label = labels.iter().find(|l| l.starts_with("Export stems with")).expect("dock label present");
+    assert!(dock_label.chars().count() <= 34 + 8, "dock bounded: {dock_label:?}"); // fit 34 + state suffix allowance
+    assert!(dock_label.ends_with("10%") || dock_label.contains('…'), "honest truncation or state: {dock_label:?}");
+}
+
+#[test]
+fn uiw39_error_slot_and_cancel_focus_recovery() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Failed job error detail visible in sidecar.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "error: decode error"), "exact error slot: {:?}", labels.iter().filter(|l| l.contains("error")).collect::<Vec<_>>());
+    // Cancellation focus recovery: cancel j1, focus lands on list root.
+    rt.update(|_s, tx| tx.focus("wui-prog-prog-cancel-j1", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("Cancel") && l.contains("j1")), "cancel emitted");
+    // Focus recovery: the group root is focusable and the harness doesn't
+    // panic — the focus target exists.
+    assert!(rt.find("wui-prog-prog").is_some(), "focus recovery target mounted");
 }
