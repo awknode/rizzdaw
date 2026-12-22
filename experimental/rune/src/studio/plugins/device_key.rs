@@ -13,7 +13,7 @@ struct Target {
     owner: TrackId,
     device: DeviceId,
     instance: PluginInstanceId,
-    channels: usize,
+    channels: Option<usize>,
 }
 
 #[derive(Default)]
@@ -32,20 +32,13 @@ impl Target {
             return None;
         };
         let ctl = &s.song.ctl;
-        if !plugin_id.starts_with("vst3:") || !ctl.plugin_live(*instance) {
+        if !plugin_id.starts_with("vst3:") {
             return None;
         }
         // A scan alone cannot establish that the running insert has a key bus.
         let channels = ctl
             .effect_key_width(*instance)
-            .filter(|&n| matches!(n, 1 | 2))?;
-        if ctl
-            .plugin_cache()
-            .plugins()
-            .any(|p| p.id == *plugin_id && (p.is_instrument || !p.is_effect))
-        {
-            return None;
-        }
+            .filter(|&n| matches!(n, 1 | 2));
         let device = slot.id();
         let owner = s.song.doc().tracks().iter().find(|t| {
             t.devices().iter().any(|d| {
@@ -73,7 +66,7 @@ impl Target {
             return false;
         }
         matches!(crate::fx::external_selection(s), Some((DeviceTarget::Track(owner), slot, false))
-            if owner == self.owner && slot.enabled() && Self::resolve(s, slot) == Some(self))
+            if owner == self.owner && Self::resolve(s, slot) == Some(self))
     }
 
     fn stage(self, s: &mut Studio, key: DeviceKey) {
@@ -143,10 +136,11 @@ pub(crate) fn view(s: &Studio, slot: &DeviceSlot, locked: bool, w: f32) -> Optio
                 |(i, t)| format!("{:02} {}", i + 1, t.name()),
             )
     };
-    let width = if target.channels == 1 {
-        "Mono"
-    } else {
-        "Stereo"
+    let width = match target.channels {
+        Some(1) => "Mono",
+        Some(2) => "Stereo",
+        _ if saved.is_some() => "Input unavailable",
+        _ => return None,
     };
     let route = saved.map_or_else(
         || "Off".into(),
@@ -163,11 +157,7 @@ pub(crate) fn view(s: &Studio, slot: &DeviceSlot, locked: bool, w: f32) -> Optio
         .role("group")
         .label(format!("{} sidechain · {status}", owner.name()))
         .size(w, 34.);
-    if locked
-        || !slot.enabled()
-        || rizz_engine::freeze::is_frozen(owner)
-        || (saved.is_none() && sources.is_empty())
-    {
+    if locked || rizz_engine::freeze::is_frozen(owner) || (saved.is_none() && sources.is_empty()) {
         let message = if sources.is_empty() && saved.is_none() {
             format!("{status} · Add another track for a sidechain source")
         } else {
@@ -181,6 +171,36 @@ pub(crate) fn view(s: &Studio, slot: &DeviceSlot, locked: bool, w: f32) -> Optio
                     .help(message)
                     .absolute(0., 8.),
             ),
+        );
+    }
+
+    // An offline or changed module cannot confirm the previous topology.
+    // Keep its saved routing visible and allow repair without loading code.
+    if target.channels.is_none() || !slot.enabled() {
+        let key = saved?;
+        return Some(
+            strip
+                .child(
+                    p.label(&status, 12., 550., p.dim)
+                        .w(w - 86.)
+                        .truncate()
+                        .help(status)
+                        .absolute(0., 8.),
+                )
+                .child(
+                    p.control(
+                        &format!("{id}-disconnect"),
+                        "Remove",
+                        76.,
+                        false,
+                        move |s| {
+                            target.commit(s, None, key.tap);
+                        },
+                    )
+                    .label("Remove saved sidechain route")
+                    .press_on_return()
+                    .absolute(w - 76., 3.),
+                ),
         );
     }
 

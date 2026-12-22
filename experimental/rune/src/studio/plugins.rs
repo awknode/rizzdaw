@@ -5,6 +5,8 @@ use rizz_plugin::{ChildScanner, ScanService, ScanServiceEvent};
 use rune::{El, FileDialogOptions, Tx, el};
 use std::{path::PathBuf, time::Duration};
 
+#[path = "plugins/device_key.rs"]
+mod device_key;
 #[path = "plugins/inspector.rs"]
 mod inspector;
 
@@ -18,11 +20,13 @@ pub struct State {
     index: usize,
     param: usize,
     inspector: inspector::Inspector,
+    device_key: device_key::State,
 }
 
 impl State {
     pub(super) fn interrupt(&mut self) {
         self.inspector.retire();
+        self.device_key = Default::default();
         self.param = 0;
     }
 }
@@ -473,13 +477,20 @@ pub(super) fn device_panel(
     } else {
         None
     };
+    let mut top = 34.;
+    if h >= 100.
+        && let Some(key) = device_key::view(s, slot, locked, width)
+    {
+        panel = panel.child(key.absolute(12., top));
+        top += 34.;
+    }
     if let Some(message) = hint {
         panel = panel.child(
             p.label(message, 13., 500., p.dim)
                 .w(width)
                 .truncate()
                 .help(message)
-                .absolute(12., 34.),
+                .absolute(12., top),
         );
     } else {
         panel = panel.child(
@@ -487,11 +498,11 @@ pub(super) fn device_panel(
                 s,
                 &p,
                 width,
-                h - 36.,
+                h - top - 2.,
                 plugin_name,
                 !locked && slot.enabled(),
             )
-            .absolute(12., 34.),
+            .absolute(12., top),
         );
     }
     panel
