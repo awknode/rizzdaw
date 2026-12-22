@@ -2689,3 +2689,111 @@ fn uiw21_pointer_release_through_real_input() {
     assert!(delivered, "real pointer release delivers: {:?}", rt.state.log);
     assert!(!rt.state.drop_overlays[0].active, "host truth ends the gesture");
 }
+
+// ---------------------------------------------------------------------
+// UIW22: rack gaps — host slot IDs, honest bypass/locked, typed intents.
+use crate::workspace_ui::rack_gaps::{GAP_WIDTH, RackAction, SLOT_WIDTH, gap_at_x, reduce as rack_reduce};
+
+fn rack_rev(rt: &Runtime<Preview>) -> u64 {
+    rt.state.racks[0].revision
+}
+
+#[test]
+fn uiw22_gap_geometry_exact() {
+    // 3 slots. gap0: x < GAP_WIDTH. slot0 first half → gap 0, second half → gap 1.
+    assert_eq!(gap_at_x(3, 1.0), 0);
+    assert_eq!(gap_at_x(3, GAP_WIDTH + SLOT_WIDTH * 0.25), 0);
+    assert_eq!(gap_at_x(3, GAP_WIDTH + SLOT_WIDTH * 0.75), 1);
+    assert_eq!(gap_at_x(3, 10000.0), 3, "past end clamps to final gap");
+    assert_eq!(gap_at_x(3, -5.0), 0, "negative clamps to zero");
+}
+
+#[test]
+fn uiw22_reorder_intent_typed_and_applied() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Drag slot-eq to far right → gap 3.
+    let rev = rack_rev(&rt);
+    let intents = rack_reduce(&mut rt.state, RackAction::DragEnd {
+        rack: "rack".into(), slot: "slot-eq".into(), x: 460.0, revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("ReorderRequested"));
+    assert!(format!("{:?}", intents[0]).contains("gap: 3"), "exact gap: {:?}", intents[0]);
+}
+
+#[test]
+fn uiw22_locked_refuses_every_path_and_bypassed_reorders() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rack_rev(&rt);
+    let intents = rack_reduce(&mut rt.state, RackAction::DragEnd {
+        rack: "rack".into(), slot: "slot-input".into(), x: 460.0, revision: rev,
+    });
+    assert!(intents.is_empty(), "locked slot never dispatches");
+    // Locked drag-move also inert.
+    let intents = rack_reduce(&mut rt.state, RackAction::DragMove {
+        rack: "rack".into(), slot: "slot-input".into(), x: 10.0, revision: rev,
+    });
+    assert!(intents.is_empty(), "locked slot cannot even autoscroll");
+    // Bypassed slot still reorders — bypass is a display truth not a lock.
+    let intents = rack_reduce(&mut rt.state, RackAction::DragEnd {
+        rack: "rack".into(), slot: "slot-comp".into(), x: 460.0, revision: rev,
+    });
+    assert_eq!(intents.len(), 1, "bypassed reorders honestly");
+}
+
+#[test]
+fn uiw22_autoscroll_is_request_not_mutation() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rack_rev(&rt);
+    let order_before: Vec<String> = rt.state.racks[0].slots.iter().map(|s| s.slot_id.clone()).collect();
+    let intents = rack_reduce(&mut rt.state, RackAction::DragMove {
+        rack: "rack".into(), slot: "slot-eq".into(), x: 5.0, revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("AutoScrollRequested"));
+    assert!(format!("{:?}", intents[0]).contains("direction: -1"), "left edge scrolls left");
+    let order_after: Vec<String> = rt.state.racks[0].slots.iter().map(|s| s.slot_id.clone()).collect();
+    assert_eq!(order_before, order_after, "autoscroll never mutates the chain");
+    // Middle of rail: no autoscroll.
+    let intents = rack_reduce(&mut rt.state, RackAction::DragMove {
+        rack: "rack".into(), slot: "slot-eq".into(), x: 240.0, revision: rev,
+    });
+    assert!(intents.is_empty(), "mid-rail move emits nothing");
+}
+
+#[test]
+fn uiw22_gap_keyboard_chooser_exact() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rack_rev(&rt);
+    // Move right twice, clamp at len.
+    for _ in 0..5 {
+        rack_reduce(&mut rt.state, RackAction::GapKey { rack: "rack".into(), dir: 1, revision: rev });
+    }
+    assert_eq!(rt.state.rack_ui.focused_gap, Some(3), "clamped at final gap");
+    rack_reduce(&mut rt.state, RackAction::GapKey { rack: "rack".into(), dir: -1, revision: rev });
+    assert_eq!(rt.state.rack_ui.focused_gap, Some(2));
+    // Confirm dispatches typed insertion at exact gap.
+    let intents = rack_reduce(&mut rt.state, RackAction::GapConfirm { rack: "rack".into(), revision: rev });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("InsertRequested"));
+    assert!(format!("{:?}", intents[0]).contains("gap: 2"));
+}
+
+#[test]
+fn uiw22_cancelled_and_stale_emit_nothing() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rack_rev(&rt);
+    let before = rt.state.rack_ui.gesture_seq;
+    let intents = rack_reduce(&mut rt.state, RackAction::DragCancel { rack: "rack".into() });
+    assert!(intents.is_empty(), "cancel emits nothing");
+    assert_eq!(rt.state.rack_ui.gesture_seq, before, "no gesture consumed");
+    let intents = rack_reduce(&mut rt.state, RackAction::DragEnd {
+        rack: "rack".into(), slot: "slot-eq".into(), x: 460.0, revision: 99,
+    });
+    assert!(intents.is_empty(), "stale refused");
+}
