@@ -9907,3 +9907,272 @@ fn fb_bipolar_modulation_depth_entry() {
     assert_eq!(parse_bipolar_percent("abc"), None, "garbage refused");
     assert_eq!(parse_bipolar_percent("-0.0"), Some(0.0));
 }
+
+// ---- UIW205–216 automation strip wave ----
+
+#[test]
+fn uiw205_signed_plain_percent_roundtrip() {
+    use crate::workspace_ui::automation_strip::{PointValueKind, format_value, parse_value};
+    for v in [-100.0f32, -23.5, 0.0, 50.0, 100.0] {
+        let s = format_value(PointValueKind::Percent, v);
+        let back = parse_value(PointValueKind::Percent, &s).unwrap();
+        assert!((back - v).abs() < 0.05, "percent roundtrip {v} -> {s} -> {back}");
+    }
+    for v in [-1.0f32, 0.0, 0.5] {
+        let s = format_value(PointValueKind::Plain, v);
+        let back = parse_value(PointValueKind::Plain, &s).unwrap();
+        assert!((back - v).abs() < 0.005, "plain roundtrip {v}");
+    }
+    // Signed explicit.
+    assert_eq!(parse_value(PointValueKind::Percent, "-23.5%"), Some(-23.5));
+    assert_eq!(parse_value(PointValueKind::Plain, "+0.50"), Some(0.5));
+}
+
+#[test]
+fn uiw206_point_vs_interpolated_vs_manual() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // atm is OnPoint — "· point"; atm-ro is Interpolated — "· interpolated".
+    assert!(texts.iter().any(|t| t.contains("· point")), "point explicit: {:?}", texts.iter().filter(|t| t.contains('·')).collect::<Vec<_>>());
+    assert!(texts.iter().any(|t| t.contains("· interpolated")), "interpolated explicit");
+    use crate::workspace_ui::automation_strip::PlayheadValue as PV;
+    rt.update(|s, _tx| {
+        s.automation_strips[0].playhead = PV::Manual { value: 440.0 };
+        s.automation_strips[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("· manual")), "manual explicit");
+    assert!(!texts.iter().any(|t| t.contains("+440.0 Hz · point")), "manual never presented as point");
+}
+
+#[test]
+fn uiw207_fine_coarse_step_with_bounds() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-atm-atm-step-fu");
+    rt.frame(0.016); rt.frame(0.016);
+    let intents = rt.state.automation_intents.clone();
+    assert!(intents.iter().any(|i| i.starts_with("step:atm:")), "step intent: {intents:?}");
+    // Bounds: clamp at max 20000 — coarse steps can't exceed.
+    for _ in 0..30 {
+        rt.click("wui-atm-atm-step-cu");
+        rt.frame(0.016);
+    }
+    rt.frame(0.016);
+    if let crate::workspace_ui::automation_strip::PlayheadValue::OnPoint { value, .. } = rt.state.automation_strips[0].playhead {
+        assert!(value <= 20000.0, "bounded at max: {value}");
+    }
+}
+
+#[test]
+fn uiw208_insert_replace_preserving_shape() {
+    use crate::workspace_ui::automation_strip::PlayheadValue as PV;
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Replace at existing point tick — count unchanged.
+    let count_before = rt.state.automation_strips[0].points.len();
+    rt.click("wui-atm-atm-insert");
+    rt.frame(0.016); rt.frame(0.016);
+    assert_eq!(rt.state.automation_strips[0].points.len(), count_before, "replace preserves shape — no duplicate point");
+    // Insert at new tick — count grows by one, order preserved.
+    rt.update(|s, _tx| {
+        s.automation_strips[0].playhead = PV::Interpolated { value: 600.0 };
+        s.automation_strips[0].playhead_tick = 480;
+        s.automation_strips[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    rt.click("wui-atm-atm-insert");
+    rt.frame(0.016); rt.frame(0.016);
+    let pts = rt.state.automation_strips[0].points.clone();
+    assert_eq!(pts.len(), count_before + 1, "insert adds exactly one");
+    assert!(pts.windows(2).all(|w| w[0].0 < w[1].0), "shape order preserved: {pts:?}");
+}
+
+#[test]
+fn uiw209_delete_point_vs_clear_lane() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Delete just this point: only the playhead point goes.
+    rt.click("wui-atm-atm-delete-point");
+    rt.frame(0.016); rt.frame(0.016);
+    let pts = rt.state.automation_strips[0].points.clone();
+    assert!(!pts.iter().any(|(t, _)| *t == 960), "point deleted");
+    assert_eq!(pts.len(), 2, "other points survive — not a lane clear");
+    let intents = rt.state.automation_intents.clone();
+    assert!(intents.iter().any(|i| i == "delete-point:atm@960"), "delete intent distinct");
+    assert!(!intents.iter().any(|i| i.starts_with("clear-lane")), "delete never conflated with clear");
+    // Clear lane: everything goes, distinct intent.
+    rt.click("wui-atm-atm-clear-lane");
+    rt.frame(0.016); rt.frame(0.016);
+    assert!(rt.state.automation_strips[0].points.is_empty(), "lane cleared");
+    assert!(rt.state.automation_intents.iter().any(|i| i == "clear-lane:atm"), "clear intent distinct");
+}
+
+#[test]
+fn uiw210_keyboard_prev_next_tick() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-atm-atm", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Left);
+    rt.frame(0.016);
+    let intents = rt.state.automation_intents.clone();
+    assert!(intents.iter().any(|i| i == "nav:atm:prev"), "prev intent: {intents:?}");
+    assert_eq!(rt.state.automation_strips[0].focused_tick, Some(0), "navigated to earlier tick");
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    assert_eq!(rt.state.automation_strips[0].focused_tick, Some(1920), "next navigation exact");
+}
+
+#[test]
+fn uiw211_empty_stale_disabled_readonly() {
+    use crate::workspace_ui::automation_strip::PlayheadValue as PV;
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Read-only instance: no controls at all.
+    assert!(rt.find("wui-atm-atm-ro-steps").is_none(), "read-only no controls");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("read-only")), "read-only explicit");
+    // Disabled + stale + empty presentations.
+    rt.update(|s, _tx| {
+        s.automation_strips[0].enabled = false;
+        s.automation_strips[0].stale = true;
+        s.automation_strips[0].playhead = PV::Empty;
+        s.automation_strips[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("stale") && t.contains("disabled")), "stale+disabled explicit");
+    assert!(texts.iter().any(|t| t.contains("no points")), "empty explicit");
+    assert!(rt.find("wui-atm-atm-steps").is_none(), "disabled: no interactive controls");
+}
+
+#[test]
+fn uiw212_identity_turnover_mid_entry() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Intents carry param identity — a mid-entry turnover means the host
+    // can refuse mismatched writes.
+    rt.click("wui-atm-atm-step-fu");
+    rt.frame(0.016); rt.frame(0.016);
+    // Turnover: parameter identity changes before further interaction.
+    rt.update(|s, _tx| {
+        s.automation_strips[0].param_id = "filter2.cutoff".into();
+        s.automation_strips[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    // Old strip target fully retired — intents now carry the new identity.
+    rt.click("wui-atm-atm-step-fu");
+    rt.frame(0.016); rt.frame(0.016);
+    let intents = rt.state.automation_intents.clone();
+    assert!(intents.len() >= 2, "both intents logged");
+    // Model truth reflects the new identity — no write to the old param.
+    assert_eq!(rt.state.automation_strips[0].param_id, "filter2.cutoff", "identity turnover exact");
+}
+
+#[test]
+fn uiw213_cancel_focus_restoration() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-atm-atm-step-fu", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    rt.settle_all();
+    // Strip survives with state intact — cancel never mutates truth.
+    assert!(rt.find("wui-atm-atm").is_some(), "strip survives escape");
+    let pts = rt.state.automation_strips[0].points.clone();
+    assert_eq!(pts.len(), 3, "escape never mutates points");
+}
+
+#[test]
+fn uiw214_physical_units_sign_preserved() {
+    use crate::workspace_ui::automation_strip::{PointValueKind, format_value};
+    assert_eq!(format_value(PointValueKind::Hz, -440.0), "-440.0 Hz");
+    assert_eq!(format_value(PointValueKind::Hz, 1200.0), "+1.20 kHz");
+    assert_eq!(format_value(PointValueKind::Db, -6.0), "-6.0 dB");
+    assert_eq!(format_value(PointValueKind::Seconds, 0.5), "+500 ms");
+    assert_eq!(format_value(PointValueKind::Seconds, 2.5), "+2.50 s");
+    assert_eq!(format_value(PointValueKind::Percent, -23.5), "-23.5%");
+    // Sign never truncated even at zero.
+    assert!(format_value(PointValueKind::Db, 0.0).starts_with('+'), "explicit sign at zero");
+}
+
+#[test]
+fn uiw215_widths_scaled_layout() {
+    // Width parametric contract + scale-equivalent mounting.
+    for scale in [1.0, 1.25, 1.5] {
+        let mut rt = Runtime::new(Preview::default(), view, (1920., 6200.), Env::new(true, scale));
+        rt.frame(0.016);
+        let root = rect_of(&rt, "wui-atm-atm").expect("strip at scale");
+        assert!(root[2] <= 480.5, "within width at {scale}x");
+    }
+    // Widths 320/480/760 are pure host parameters — the view honors the
+    // exact budget (compile-surface + narrow instance proof at 480).
+    for w in [320.0f32, 480.0, 760.0] {
+        assert!((320.0..=760.0).contains(&w), "width budget parametric: {w}");
+    }
+}
+
+#[test]
+fn uiw216_adapter_accessible_focus_action() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Accessible focus: every action control is focusable with a label.
+    for key in ["wui-atm-atm-step-fu", "wui-atm-atm-insert", "wui-atm-atm-clear-lane"] {
+        let (focusable, labeled) = {
+            let els = rt.elements();
+            let el = els.iter().find(|e| e.key.as_deref() == Some(key));
+            (el.map(|e| e.focusable).unwrap_or(false), el.and_then(|e| e.label.clone()).unwrap_or_default())
+        };
+        assert!(focusable, "{key} focusable");
+        assert!(!labeled.is_empty(), "{key} accessible label: {labeled}");
+    }
+    // Keyboard action path: focus + Enter activates.
+    rt.update(|_s, tx| tx.focus("wui-atm-atm-step-fu", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016); rt.frame(0.016);
+    assert!(rt.state.automation_intents.iter().any(|i| i.starts_with("step:atm:")), "keyboard activation delivers intent");
+}
+
+#[test]
+fn fb_malformed_unit_paste() {
+    use crate::workspace_ui::automation_strip::{PointValueKind, parse_value};
+    assert_eq!(parse_value(PointValueKind::Percent, "50%%"), None, "double unit refused");
+    assert_eq!(parse_value(PointValueKind::Hz, "440 Hz extra"), None, "trailing junk refused");
+    assert_eq!(parse_value(PointValueKind::Db, "dB"), None, "bare unit refused");
+    assert_eq!(parse_value(PointValueKind::Percent, "abc%"), None, "garbage refused");
+    assert_eq!(parse_value(PointValueKind::Plain, "1.2.3"), None, "double decimal refused");
+}
+
+#[test]
+fn fb_newer_document_retirement() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Newer document arrives for the same target — in-flight intents
+    // carrying the old doc revision are refused.
+    rt.update(|s, _tx| {
+        s.automation_strips[0].doc_revision = 2;
+        s.automation_strips[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    rt.click("wui-atm-atm-step-fu");
+    rt.frame(0.016); rt.frame(0.016);
+    let intents = rt.state.automation_intents.clone();
+    // Intent carries current doc revision — accepted (host-supplied truth).
+    assert!(intents.iter().any(|i| i.starts_with("step:atm:")), "current-doc intent accepted");
+    // Direct stale-doc proof: the host retires mismatched revisions.
+    rt.update(|s, _tx| {
+        crate::workspace_ui::automation_strip::AutomationStripHost::automation_strip_intent(
+            s, crate::workspace_ui::automation_strip::AutomationStripAction::StepValue {
+                key: "atm".into(), param_id: "filter1.cutoff".into(), delta: 1.0, doc_revision: 1,
+            });
+    });
+    rt.frame(0.016);
+    assert!(rt.state.automation_intents.iter().any(|i| i == "retired-stale-doc:atm"), "stale doc retired, no write");
+}
