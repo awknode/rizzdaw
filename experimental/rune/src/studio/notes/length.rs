@@ -12,6 +12,8 @@ struct Target {
 
 #[derive(Clone, Copy)]
 enum Command {
+    #[cfg(feature = "workspace-experimental")]
+    Compare,
     Length(i64),
     Repeat,
     Ratchet,
@@ -198,6 +200,8 @@ pub(super) fn dismiss(s: &mut Studio, tx: &mut Tx) -> bool {
         return false;
     };
     let (field, back) = match target.command {
+        #[cfg(feature = "workspace-experimental")]
+        Command::Compare => ("notes-ghost-entry", "notes-grid"),
         Command::Length(_) => ("notes-length-entry", "notes-toolbar"),
         Command::Repeat => ("notes-repeat-entry", "notes-grid"),
         Command::Ratchet => ("notes-ratchet-entry", "notes-grid"),
@@ -406,6 +410,32 @@ pub(super) fn onset_entry(s: &mut Studio, tx: &mut Tx) {
     };
     tx.focus("notes-onsets-entry", false);
     tx.select_all_text("notes-onsets-entry");
+}
+
+#[cfg(feature = "workspace-experimental")]
+pub(super) fn comparison_entry(s: &mut Studio, tx: &mut Tx) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(clip) = current(s) else { return };
+    let target = Target {
+        clip: Arc::downgrade(clip),
+        revision: s.song.ctl.document_revision(),
+        group: batch::indices(s, clip),
+        command: Command::Compare,
+    };
+    s.notice = format!(
+        "Ghost MIDI · enter track 1–{} or 0 for off · Enter confirms · Esc cancels",
+        s.song.doc().tracks().len()
+    );
+    s.notes.length = Entry {
+        target: Some(target),
+        message: s.notice.clone(),
+        ..Default::default()
+    };
+    tx.focus("notes-ghost-entry", false);
+    tx.instant();
 }
 
 pub(super) fn pattern_entry(s: &mut Studio, tx: &mut Tx, ratchet: bool) {
@@ -654,6 +684,10 @@ pub(super) fn preview<'a>(
 ) -> Option<std::borrow::Cow<'a, [MidiNote]>> {
     let entry = &s.notes.length;
     let target = entry.target.as_ref()?;
+    #[cfg(feature = "workspace-experimental")]
+    if matches!(target.command, Command::Compare) {
+        return None;
+    }
     if matches!(
         target.command,
         Command::Length(_) | Command::Onsets | Command::Velocity(_)
@@ -761,6 +795,25 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
         s.notice = "Selection changed · reopen the entry".into();
         return;
     };
+    #[cfg(feature = "workspace-experimental")]
+    if let Command::Compare = target.command {
+        let number = s.notes.length.edit.text.trim().parse::<usize>().ok();
+        match comparison::select(s, number) {
+            Ok(message) => {
+                cancel(s);
+                s.notice = message;
+                tx.focus("notes-grid", false);
+            }
+            Err(message) => {
+                s.notice = message.into();
+                s.notes.length.error = true;
+                s.notes.length.message.clone_from(&s.notice);
+                tx.focus("notes-ghost-entry", false);
+            }
+        }
+        tx.instant();
+        return;
+    }
     if let Command::Onsets = target.command {
         let Ok(grid) = Controller::midi_grid(&source) else {
             cancel(s);
@@ -959,6 +1012,13 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
         );
     }
     let (key, label, help, back) = match target.command {
+        #[cfg(feature = "workspace-experimental")]
+        Command::Compare if repeat => (
+            "notes-ghost-entry",
+            "Ghost MIDI track number, zero for off".into(),
+            "Enter another track number to compare its overlapping MIDI notes. Zero turns ghosts off. Escape cancels.",
+            "notes-grid",
+        ),
         Command::Length(max) if !repeat => (
             "notes-length-entry",
             format!("Length for {count} notes, 1 to {max} ticks"),

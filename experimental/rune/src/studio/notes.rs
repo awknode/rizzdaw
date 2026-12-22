@@ -13,6 +13,9 @@ use std::sync::{Arc, Weak};
 
 #[path = "notes/batch.rs"]
 mod batch;
+#[cfg(feature = "workspace-experimental")]
+#[path = "notes/comparison.rs"]
+mod comparison;
 #[path = "notes/expression.rs"]
 mod expression;
 #[cfg(test)]
@@ -203,6 +206,8 @@ fn reveal_note(s: &mut Studio, clip: &Arc<Clip>, start: i64, key: u8) {
 
 #[derive(Default)]
 pub struct State {
+    #[cfg(feature = "workspace-experimental")]
+    comparison: comparison::State,
     #[cfg(feature = "workspace-experimental")]
     playhead: performance::Playhead,
     navigation: navigation::Cache,
@@ -1564,6 +1569,10 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
     if selected.is_some() {
         items.extend(SNAP_ACTIONS.map(|(key, _)| (key.to_owned(), true)));
     }
+    #[cfg(feature = "workspace-experimental")]
+    if !tiers.cramped {
+        items.push((comparison::BUTTON.into(), true));
+    }
     let nav = neighbors(
         grid.notes
             .iter()
@@ -1706,6 +1715,7 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     let items = toolbar_model(s);
     if let Some(
         old @ ("notes-edge"
+        | "notes-ghost-track"
         | "notes-scale-velocity"
         | "notes-ramp-velocity"
         | "notes-length"
@@ -1983,6 +1993,11 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
 }
 
 fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
+    #[cfg(feature = "workspace-experimental")]
+    if key == comparison::BUTTON {
+        length::comparison_entry(s, tx);
+        return true;
+    }
     if let Some((_, mode)) = SHAPES.into_iter().find(|(name, _)| *name == key) {
         length::velocity_entry(s, tx, mode);
         return true;
@@ -3499,6 +3514,25 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 cell = cell.focus_ring_for("notes-grid", 2., 1., p.ink);
             }
             note_grid = note_grid.child(cell.absolute(x - left, y - top));
+        }
+    }
+    // The comparison is paint only. It never contributes hit cells, note
+    // indices, velocities, pitch bounds or clipboard entries.
+    #[cfg(feature = "workspace-experimental")]
+    if !cramped {
+        let (button, overlay) =
+            comparison::view(s, p, clip, vp, span, cell_w * vis_cols as f32, row_h);
+        toolbar = toolbar.child(
+            toolbar_wire(
+                button,
+                comparison::BUTTON,
+                cursor_key.as_deref() == Some(comparison::BUTTON),
+                p.accent,
+            )
+            .absolute(5. * u, top - 23. * u),
+        );
+        if let Some(layer) = overlay {
+            note_grid = note_grid.child(layer.absolute(0., 0.));
         }
     }
     // The step-entry cursor: a vertical marker at the exact insertion tick
