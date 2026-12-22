@@ -386,6 +386,7 @@ pub fn menu_open(s: &Studio) -> bool {
 /// staged split transactions or keyboard focus to a new song.
 pub fn interrupt(s: &mut Studio) {
     notes::interrupt_workspace(s);
+    crate::audio_panel::interrupt(s);
     s.workspace.dragging = None;
     forge::precision::interrupt(s);
     forge::oscillator::interrupt(s);
