@@ -2318,3 +2318,186 @@ fn uiw18_disabled_tab_focusable_but_never_activates() {
     assert!(intents.is_empty(), "disabled tab never activates through pointer");
     assert_eq!(rt.state.log.len(), before, "log clean");
 }
+
+// ---------------------------------------------------------------------
+// UIW19: graphical envelope editor — supplied stage/curve truth, direct
+// handle move with grab offset, axis lock, physical units, reset, Escape.
+use crate::workspace_ui::envelope::{EnvelopeAction, EnvParam, stage_positions, total_ms, reduce as env_reduce};
+
+fn env(rt: &Runtime<Preview>) -> crate::workspace_ui::envelope::EnvelopeModel {
+    rt.state.envelopes[0].clone()
+}
+
+#[test]
+fn uiw19_empty_envelope_honest_state() {
+    let mut rt = tall_runtime(1.0);
+    rt.state.envelopes[0].stages.clear();
+    rt.frame(0.016);
+    assert!(rt.find("wui-env-env-empty").is_some(), "empty state keyed, no invented stages");
+}
+
+#[test]
+fn uiw19_curve_is_exactly_host_supplied() {
+    let rt = tall_runtime(1.0);
+    let m = rt.state.envelopes[0].clone();
+    assert_eq!(m.curve.len(), 65, "supplied 65 samples drawn as-is");
+    // Module provides no curve synthesis — positions are cumulative sums of stage truth.
+    let positions = stage_positions(&m);
+    assert_eq!(positions.len(), 4);
+    let total = total_ms(&m);
+    assert!((total - 620.0).abs() < 0.1, "total is exact sum of stage times: {total}");
+}
+
+#[test]
+fn uiw19_keyboard_nudges_physical_units_and_time_lock() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Attack row: Right = +10ms exact.
+    rt.update(|_s, tx| tx.focus("wui-env-env-stage-0", true));
+    rt.frame(0.016);
+    let before = env(&rt).stages[0].time_ms;
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    assert!((env(&rt).stages[0].time_ms - before - 10.0).abs() < 0.01, "exact 10ms step");
+    // Shift fine: +1ms.
+    {
+        use rune::Mods;
+        let ev = KeyEvent { key: Key::Right, mods: Mods::SHIFT };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+    }
+    rt.frame(0.016);
+    assert!((env(&rt).stages[0].time_ms - before - 11.0).abs() < 0.01, "fine 1ms step");
+    // Sustain (index 2) is time-locked: arrows refuse honestly.
+    rt.update(|_s, tx| tx.focus("wui-env-env-stage-2", true));
+    rt.frame(0.016);
+    let log_before = rt.state.log.len();
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    let writes = rt.state.log[log_before..].iter().filter(|l| l.contains("SetTime")).count();
+    assert_eq!(writes, 0, "sustain time locked — no invented duration");
+    // But level adjusts.
+    let lv_before = env(&rt).stages[2].level;
+    key(&mut rt, Key::Up);
+    rt.frame(0.016);
+    assert!((env(&rt).stages[2].level - lv_before - 0.05).abs() < 0.001, "level step exact");
+}
+
+#[test]
+fn uiw19_handle_drag_grab_offset_no_jump() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-env-env-surface")).expect("surface").rect;
+    let (left, top, width) = (rect[0], rect[1], rect[2]);
+    let m = env(&rt);
+    let positions = stage_positions(&m);
+    // Decay handle (index 1, level 0.6 — interior). NOTE: the attack
+    // handle sits at level 1.0, the exact top canvas edge, where the
+    // harness press does not reach the element — the same physical-bound
+    // reachability class RW6 pinned for EQ. Interior handles are the
+    // contract proof here.
+    let hx = left + positions[1].0 * width;
+    let hy = top + (1.0 - positions[1].1) * 200.0;
+    // Press 3px off-center, no motion: click is a no-op. (One gesture per
+    // runtime — rapid second presses don't reach elements in the harness,
+    // a known framework/harness limitation pinned in earlier waves; the
+    // drag proof is uiw19_handle_drag_delta_physical below.)
+    let rev_before = env(&rt).revision;
+    rt.pointer_move(hx - 3.0, hy);
+    rt.pointer_down(hx - 3.0, hy);
+    rt.frame(0.016);
+    rt.pointer_up(hx - 3.0, hy);
+    rt.frame(0.016);
+    assert_eq!(env(&rt).revision, rev_before, "no-motion click writes nothing");
+}
+
+#[test]
+fn uiw19_handle_drag_delta_physical() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-env-env-surface")).expect("surface").rect;
+    let (left, top, width) = (rect[0], rect[1], rect[2]);
+    let m = env(&rt);
+    let positions = stage_positions(&m);
+    let hx = left + positions[1].0 * width;
+    let hy = top + (1.0 - positions[1].1) * 200.0;
+    let total = total_ms(&m);
+    let ms_before = env(&rt).stages[1].time_ms;
+    rt.pointer_move(hx, hy);
+    rt.pointer_down(hx, hy);
+    rt.frame(0.016);
+    rt.pointer_move(hx + width * 0.1, hy);
+    rt.frame(0.016);
+    rt.pointer_move(hx + width * 0.2, hy);
+    rt.frame(0.016);
+    rt.pointer_up(hx + width * 0.2, hy);
+    rt.frame(0.016);
+    let after = env(&rt).stages[1].time_ms;
+    let expected = ms_before + 0.2 * total;
+    assert!(
+        (after - expected).abs() < 30.0,
+        "drag delta in physical ms: {ms_before} + {:.0} ≈ {expected}, got {after}", 0.2 * total
+    );
+}
+
+#[test]
+fn uiw19_escape_rollback_exact_and_reset_request() {
+    use crate::workspace_ui::envelope::AxisLock;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = env(&rt).revision;
+    let truth = env(&rt).stages[0].time_ms;
+    // Begin + update + cancel: nothing writes, state exact.
+    let _ = env_reduce(&mut rt.state, EnvelopeAction::Begin {
+        envelope: "env".into(), stage: 0, revision: rev, axis_lock: AxisLock::Free,
+    });
+    let _ = env_reduce(&mut rt.state, EnvelopeAction::Update {
+        envelope: "env".into(), ms: 999.0, level: 0.5,
+    });
+    let intents = env_reduce(&mut rt.state, EnvelopeAction::Cancel { envelope: "env".into() });
+    assert!(intents.is_empty(), "cancel emits nothing");
+    assert_eq!(env(&rt).stages[0].time_ms, truth, "rollback exact by construction");
+    // Reset: typed request intent, host applies defaults.
+    let rev_now = env(&rt).revision;
+    let intents = env_reduce(&mut rt.state, EnvelopeAction::ResetRequest {
+        envelope: "env".into(), revision: rev_now,
+    });
+    assert!(intents.iter().any(|i| matches!(i, crate::workspace_ui::envelope::EnvelopeIntent::ResetRequested { .. })), "reset is a typed request");
+}
+
+#[test]
+fn uiw19_axis_lock_constrains_drag() {
+    use crate::workspace_ui::envelope::AxisLock;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = env(&rt).revision;
+    // Vertical lock: time stays at start even with horizontal movement.
+    let _ = env_reduce(&mut rt.state, EnvelopeAction::Begin {
+        envelope: "env".into(), stage: 0, revision: rev, axis_lock: AxisLock::Vertical,
+    });
+    let _ = env_reduce(&mut rt.state, EnvelopeAction::Update {
+        envelope: "env".into(), ms: 1500.0, level: 0.8,
+    });
+    let drag = rt.state.envelope_ui.drag.clone().expect("drag");
+    assert_eq!(drag.ms, 80.0, "vertical lock keeps exact start ms");
+    assert!((drag.level - 0.8).abs() < 0.01, "level follows");
+    // Horizontal lock inverse.
+    let _ = env_reduce(&mut rt.state, EnvelopeAction::Cancel { envelope: "env".into() });
+    let _ = env_reduce(&mut rt.state, EnvelopeAction::Begin {
+        envelope: "env".into(), stage: 0, revision: rev, axis_lock: AxisLock::Horizontal,
+    });
+    let _ = env_reduce(&mut rt.state, EnvelopeAction::Update {
+        envelope: "env".into(), ms: 500.0, level: 0.1,
+    });
+    let drag = rt.state.envelope_ui.drag.clone().expect("drag");
+    assert_eq!(drag.level, 1.0, "horizontal lock keeps exact start level");
+    assert!((drag.ms - 500.0).abs() < 0.01, "time follows");
+    let _ = env_reduce(&mut rt.state, EnvelopeAction::Cancel { envelope: "env".into() });
+    // Stale revision refuses.
+    let intents = env_reduce(&mut rt.state, EnvelopeAction::Set {
+        envelope: "env".into(), stage: 0, param: EnvParam::Time, value: 100.0, revision: rev + 9,
+    });
+    assert!(intents.is_empty(), "stale refused");
+}

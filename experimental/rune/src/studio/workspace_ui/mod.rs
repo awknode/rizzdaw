@@ -12,6 +12,7 @@
 //! menu cursor) belongs to the reducer.
 
 pub mod cloud;
+pub mod envelope;
 pub mod eq;
 pub mod menu;
 pub mod multiband;
