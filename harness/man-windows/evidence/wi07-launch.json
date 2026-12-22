@@ -1,0 +1,51 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-int\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "bc91a596fcae7d73097c179aaf1eae17208960eb7094c7ff266ed9864c4b72e2",
+    "studio_bytes": 67155456,
+    "pipe": "manwi07-17508",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\wi07",
+    "declared_backend": "launch-only",
+    "timestamp": "2026-12-22T03:00:58-0500"
+  },
+  "card": "WI07-launch",
+  "steps": [
+    {
+      "step": "process-running",
+      "ok": true,
+      "detail": "pid=71132 poll=None"
+    },
+    {
+      "step": "window-mapped",
+      "ok": true,
+      "detail": "{\"title\": \"RizzDAW\", \"handle\": \"0x31857550\", \"responding\": true, \"path\": \"C:\\\\Users\\\\kyle\\\\scratch\\\\man-int\\\\experimental\\\\rune\\\\target\\\\release\\\\studio.exe\"}"
+    },
+    {
+      "step": "inspect-live",
+      "ok": true,
+      "detail": "keys=17"
+    },
+    {
+      "step": "welcome-surface",
+      "ok": true,
+      "detail": "['welcome-audio-settings', 'welcome-columns', 'welcome-demo-0', 'welcome-demo-1', 'welcome-enter', 'welcome-learn-0']"
+    },
+    {
+      "step": "survival-10s",
+      "ok": true,
+      "detail": "poll=None"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": [],
+  "pid": 71132,
+  "window": {
+    "title": "RizzDAW",
+    "handle": "0x31857550",
+    "responding": true,
+    "path": "C:\\Users\\kyle\\scratch\\man-int\\experimental\\rune\\target\\release\\studio.exe"
+  },
+  "version_texts": [
+    "0.9.2 \u00b7 Rune"
+  ]
+}
