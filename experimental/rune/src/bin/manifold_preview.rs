@@ -35,6 +35,16 @@ impl Default for Preview {
         // The fixture opens its editor immediately: one Plucked String
         // instance at contract defaults.
         let _ = manifold::reduce(&mut manifold, Action::OpenEditor(manifold::InstanceId(1)));
+        // Generated development-fixture waveform: visibly labeled as such in
+        // the panel, data-only, never audio.
+        let _ = manifold::reduce(
+            &mut manifold,
+            Action::SupplyWaveform {
+                instance: manifold::InstanceId(1),
+                sample_count: 48000,
+                peaks: manifold::state::generated_fixture_peaks(96, 48000),
+            },
+        );
         Self {
             manifold,
             log: Vec::new(),
