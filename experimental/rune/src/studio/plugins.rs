@@ -558,6 +558,8 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                         false,
                         snapshot.page(first, -(count as i32)),
                     )
+                    .press_on_return()
+                    .label("Previous plugin parameters")
                     .disabled(first == 0)
                     .absolute((width - 164.) * u, 0.),
                 )
@@ -569,6 +571,8 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                         false,
                         snapshot.page(first, count as i32),
                     )
+                    .press_on_return()
+                    .label("Next plugin parameters")
                     .disabled(first + count >= len)
                     .absolute((width - 72.) * u, 0.),
                 );
@@ -584,30 +588,52 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                     end -= 110.;
                     panel = panel.child(buttons.absolute(end * u, y - 6. * u));
                 }
-                panel = panel
-                    .child(
-                        p.label(&param.info.name, 13., 550., p.dim)
-                            .w(name_w * u)
-                            .truncate()
-                            .help_when_truncated(param.info.name.clone())
-                            .absolute(0., y),
-                    )
-                    .child(
-                        p.label(&value, 13., 600., p.accent)
-                            .w(((end - 88. - value_x) * u).max(1.))
-                            .truncate()
-                            .help_when_truncated(value.clone())
-                            .absolute(value_x * u, y),
-                    );
+                panel = panel.child(
+                    p.label(&param.info.name, 13., 550., p.dim)
+                        .w(name_w * u)
+                        .truncate()
+                        .help_when_truncated(param.info.name.clone())
+                        .absolute(0., y),
+                );
+                let mut readout = p
+                    .label(&value, 13., 600., p.accent)
+                    .w(((end - 88. - value_x) * u).max(1.))
+                    .truncate()
+                    .help_when_truncated(value.clone());
+                let span = param.info.max - param.info.min;
                 if enabled
                     && param.is_editable()
+                    && span.is_finite()
+                    && span > 0.
+                    && let Some(plain) = param
+                        .value
+                        .filter(|v| (param.info.min..=param.info.max).contains(v))
                     && let Some(v) = param.normalized.filter(|v| (0.0..=1.0).contains(v))
                 {
                     let step = if param.info.is_stepped {
-                        1. / (param.info.max - param.info.min)
+                        1. / span
                     } else {
                         0.01
                     };
+                    // Focus follows the parameter across readbacks. Range semantics
+                    // use plain units; host gestures take normalized positions.
+                    let adjust = snapshot.begin(param);
+                    let limit = adjust.clone();
+                    readout = readout
+                        .key(adjust.focus_key())
+                        .role("slider")
+                        .label(format!("{plugin_name} · {}", param.info.name))
+                        .a11y_value(value.clone())
+                        .range_value(plain, param.info.min, param.info.max)
+                        .range_step(step * span)
+                        .focusable(true)
+                        .focus_ring(2., 1., p.accent)
+                        .on_step(move |s: &mut Studio, delta, _| {
+                            adjust.commit(s, (v + f64::from(delta) * step).clamp(0., 1.));
+                        })
+                        .on_step_limit(move |s: &mut Studio, end, _| {
+                            limit.commit(s, if end { 1. } else { 0. });
+                        });
                     for (k, label, val) in [(0, "−", v - step), (1, "+", v + step)] {
                         let gesture = snapshot.begin(param);
                         panel = panel.child(
@@ -628,6 +654,7 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                         );
                     }
                 }
+                panel = panel.child(readout.absolute(value_x * u, y));
             }
         }
     }

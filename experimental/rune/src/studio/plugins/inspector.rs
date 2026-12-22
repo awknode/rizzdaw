@@ -153,6 +153,36 @@ impl Inspector {
     }
 }
 
+// Match the controller's device + class + ParamID binding. A foreign lane
+// must not appear as either a removable point or a vacant Write target.
+fn point_bank(track: &rizz_core::Track, target: Target) -> Option<Lanes> {
+    let slot = track.devices().iter().find(|d| d.id() == target.device)?;
+    let DeviceKind::Clap {
+        instance,
+        plugin_id,
+        ..
+    } = slot.kind()
+    else {
+        return None;
+    };
+    if *instance != target.instance || target.owner != DeviceTarget::Track(track.id()) {
+        return None;
+    }
+    let mut bank = Lanes::read(track).ok()?;
+    bank.lanes.retain(|lane| lane.device == target.device);
+    let mut seen = std::collections::HashSet::new();
+    for lane in &bank.lanes {
+        match &lane.parameter {
+            Parameter::Plugin {
+                plugin_id: class,
+                id,
+            } if class == plugin_id && seen.insert(*id) => {}
+            _ => return None,
+        }
+    }
+    Some(bank)
+}
+
 pub(super) fn poll(s: &mut Studio) -> bool {
     let target = selected(s);
     let same_instance = target.map(|t| (t.session, t.instance))
@@ -201,12 +231,14 @@ pub(super) fn poll(s: &mut Studio) -> bool {
     if let Some(ids) = eligible
         && (changed || ids != inspector.automation)
     {
-        if let Some(Target {
-            owner: DeviceTarget::Track(track),
-            ..
-        }) = target
+        if let Some(address) = target
+            && let DeviceTarget::Track(track) = address.owner
         {
-            inspector.bank = s.song.doc().track(track).and_then(|t| Lanes::read(t).ok());
+            inspector.bank = s
+                .song
+                .doc()
+                .track(track)
+                .and_then(|t| point_bank(t, address));
         }
         inspector.automation = ids;
         return true;
@@ -355,15 +387,30 @@ impl Snapshot<'_> {
 }
 
 impl Gesture {
+    // Host text can change with tempo or units. Compare both numeric values
+    // at full precision: a normalized position can hide a plain-value change.
+    fn current(&self, inspector: &Inspector) -> bool {
+        self.target.enabled
+            && inspector.target == Some(self.target)
+            && inspector.generation == self.generation
+            && inspector.rows.iter().any(|row| {
+                row.info == self.before.info
+                    && row.value == self.before.value
+                    && row.normalized == self.before.normalized
+            })
+    }
+
     fn point(&self, s: &mut Studio, tick: i64, old: Option<Point>, new: Option<Point>) {
         let DeviceTarget::Track(track) = self.target.owner else {
             return;
         };
+        let inspector = &s.plugins.inspector;
         if selected(s) != Some(self.target)
-            || !self.target.enabled
+            || !self.current(inspector)
             || s.playing
             || s.position.max(0) != tick
-            || self.generation != s.plugins.inspector.generation
+            || !inspector.automation.contains(&self.before.info.id)
+            || inspector.bank.is_none()
         {
             return;
         }
@@ -380,21 +427,29 @@ impl Gesture {
         });
     }
 
+    pub fn focus_key(&self) -> String {
+        format!(
+            "param-value-{}-{}-{}-{}",
+            self.target.session, self.target.device, self.target.instance, self.before.info.id,
+        )
+    }
+
+    // Keep pointer presses bound to the original readback even if the node
+    // under the pointer is rebuilt between press and release.
     pub fn key(&self) -> String {
         format!(
-            "{}-{}-{}-{}-{}",
-            self.target.session,
-            self.target.instance,
+            "{}-{}-{}-{}",
+            self.focus_key(),
             self.generation,
-            self.before.info.id,
+            self.before.value.map_or(0, f64::to_bits),
             self.before.normalized.map_or(0, f64::to_bits)
         )
     }
 
     pub fn commit(&self, s: &mut Studio, normalized: f64) {
-        if selected(s) != Some(self.target)
-            || s.plugins.inspector.generation != self.generation
-            || !self.target.enabled
+        if self.before.normalized == Some(normalized)
+            || selected(s) != Some(self.target)
+            || !self.current(&s.plugins.inspector)
         {
             return;
         }
@@ -425,6 +480,105 @@ mod tests {
             enabled: true,
             library: true,
         }
+    }
+
+    #[test]
+    fn point_bank_requires_same_class_and_instance_on_the_owner() {
+        use rizz_core::{DeviceSlot, Rgb, Track, TrackId};
+        use rizz_engine::automation::Lane;
+
+        let owner = TrackId::new();
+        let address = Target {
+            owner: DeviceTarget::Track(owner),
+            library: false,
+            ..target()
+        };
+        let slot = DeviceSlot::new(
+            address.device,
+            DeviceKind::Clap {
+                instance: address.instance,
+                plugin_id: "org.example.gain".into(),
+                plugin_name: "Gain".into(),
+                state: None,
+            },
+        );
+        let track = Track::new(owner, "Channel", Rgb::new(1, 2, 3)).with_devices(vec![slot.into()]);
+        let point = Point {
+            tick: 120,
+            value: 1.23456789,
+            shape: Shape::Step,
+        };
+        let saved = |class: &str| {
+            let mut bank = Lanes::default();
+            bank.lanes.push(Lane {
+                device: address.device,
+                parameter: Parameter::Plugin {
+                    plugin_id: class.into(),
+                    id: 42,
+                },
+                points: vec![point],
+            });
+            track.clone().with_passthrough(bank.apply(&track).unwrap())
+        };
+        let right = saved("org.example.gain");
+        assert_eq!(
+            point_bank(&right, address).unwrap().lanes[0].points,
+            [point]
+        );
+        assert!(point_bank(&saved("org.example.other"), address).is_none());
+        let other = Target {
+            instance: PluginInstanceId::new(),
+            ..address
+        };
+        assert!(point_bank(&right, other).is_none());
+    }
+
+    #[test]
+    fn focus_survives_readback_but_old_press_cannot_write_after_value_change() {
+        let address = target();
+        let mut inspector = Inspector::default();
+        let now = Instant::now();
+        let mut row = GenericParam {
+            info: rizz_core::plugin_api::PluginParamInfo {
+                id: 42,
+                name: "Gain".into(),
+                module: String::new(),
+                min: -1.,
+                max: 1.,
+                default: 0.,
+                is_stepped: false,
+                is_hidden: false,
+                is_read_only: false,
+            },
+            value: Some(0.),
+            normalized: Some(0.5),
+            value_text: Some("0.000".into()),
+        };
+        inspector.refresh(Some(address), now, |_| Ok(vec![row.clone()]));
+        let press = |state: &Inspector| Gesture {
+            target: address,
+            generation: state.generation,
+            before: state.rows[0].clone(),
+        };
+        let old = press(&inspector);
+        row.value_text = Some("0".into());
+        inspector.refresh(Some(address), now + Duration::from_secs(1), |_| {
+            Ok(vec![row.clone()])
+        });
+        assert!(old.current(&inspector));
+        // Adding this plain value to 1 rounds back to 1: same normalized
+        // position and display text, but a distinct stored point value.
+        row.value = Some(1e-20);
+        inspector.refresh(Some(address), now + Duration::from_secs(2), |_| {
+            Ok(vec![row])
+        });
+        let new = press(&inspector);
+        assert_eq!(old.focus_key(), new.focus_key());
+        assert_ne!(old.key(), new.key());
+        assert!(!old.current(&inspector));
+        assert!(new.current(&inspector));
+        inspector.retire();
+        assert!(!new.current(&inspector));
     }
 
     #[test]
