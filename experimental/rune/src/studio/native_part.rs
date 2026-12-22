@@ -42,7 +42,13 @@ pub struct State {
     octave: i32,
     lane_tick: Option<i64>,
     last_release: Option<i64>,
-    job: Option<mpsc::Receiver<anyhow::Result<Prepared>>>,
+    job: Option<PrintJob>,
+}
+
+struct PrintJob {
+    #[cfg(feature = "workspace-experimental")]
+    target: PrintTarget,
+    result: mpsc::Receiver<anyhow::Result<Prepared>>,
 }
 
 fn selected(s: &Studio) -> Option<(TrackId, Instrument)> {
@@ -603,7 +609,11 @@ fn print(s: &mut Studio, instance: ui::InstanceId, revision: u64) {
             let _ = send.send(request.render_native());
         }) {
         Ok(_) => {
-            s.native.job = Some(rx);
+            s.native.job = Some(PrintJob {
+                #[cfg(feature = "workspace-experimental")]
+                target,
+                result: rx,
+            });
             certify_print(s);
             s.notice = "Rendering Plucked String…".into();
             s.pending = 6;
@@ -614,10 +624,10 @@ fn print(s: &mut Studio, instance: ui::InstanceId, revision: u64) {
 
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     let changed = sync(s);
-    let Some(rx) = &s.native.job else {
+    let Some(job) = &s.native.job else {
         return changed;
     };
-    match rx.try_recv() {
+    match job.result.try_recv() {
         Err(mpsc::TryRecvError::Empty) => {
             tx.wake_after(Duration::from_millis(16));
             return changed;
@@ -632,6 +642,12 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         }
     }
     s.native.job = None;
+    // Workspace polling precedes this worker handoff. Publish the resulting
+    // score or print on this same redraw, including with transport stopped.
+    #[cfg(feature = "workspace-experimental")]
+    if crate::workspace::mounted(s, crate::workspace::Panel::Strings) {
+        workspace_sync(s);
+    }
     certify_print(s);
     true
 }

@@ -36,6 +36,7 @@ pub enum Page {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Transition {
     Open(PathBuf),
+    Reviewed(PathBuf, blake3::Hash),
     Relocate { missing: PathBuf, chosen: PathBuf },
     New(PathBuf, Option<&'static str>),
     Close,
@@ -242,8 +243,13 @@ impl Studio {
         if self.take_pending() {
             return;
         }
+        let mut reviewed = None;
         let (path, relocating, template) = match action {
             Transition::Open(path) => (path, None, None),
+            Transition::Reviewed(path, generation) => {
+                reviewed = Some(generation);
+                (path, None, None)
+            }
             Transition::Relocate { missing, chosen } => (chosen, Some(missing), None),
             Transition::New(path, template) => match Controller::create(&path) {
                 Ok(path) => (path, None, template),
@@ -263,7 +269,7 @@ impl Studio {
                 return;
             }
         };
-        match Score::load(&path, self.null) {
+        match Score::load_generation(&path, self.null, reviewed) {
             Ok(song) => {
                 let style = self.style;
                 let accent = self.layout.accent;
@@ -359,7 +365,7 @@ impl Studio {
                 tx.instant();
             }
             Err(e) => {
-                if !super::relink::offer(self, &path) {
+                if !super::relink::offer_generation(self, &path, reviewed) {
                     self.notice = format!("Open: {e:#}")
                 }
             }

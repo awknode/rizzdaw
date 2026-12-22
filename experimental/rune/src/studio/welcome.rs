@@ -27,14 +27,29 @@ use std::thread::JoinHandle;
 #[path = "welcome/review.rs"]
 mod review;
 
-type ScanWorker = JoinHandle<Vec<RecentOffer>>;
+struct Scan {
+    offers: Vec<RecentOffer>,
+    #[cfg(feature = "workspace-experimental")]
+    pins: Vec<Option<review::Pin>>,
+}
+type ScanWorker = JoinHandle<Scan>;
 #[cfg(test)]
 type ScanSpawn = fn(Vec<PathBuf>) -> std::io::Result<ScanWorker>;
 
 fn spawn_scan(paths: Vec<PathBuf>) -> std::io::Result<ScanWorker> {
     std::thread::Builder::new()
         .name("welcome-recovery-scan".into())
-        .spawn(move || recent_offers(&paths))
+        .spawn(move || {
+            let offers = recent_offers(&paths);
+            Scan {
+                #[cfg(feature = "workspace-experimental")]
+                pins: offers
+                    .iter()
+                    .map(|offer| review::Pin::capture(offer).ok())
+                    .collect(),
+                offers,
+            }
+        })
 }
 
 enum ScanFailure {
@@ -67,6 +82,8 @@ impl ScanFailure {
 pub struct State {
     #[cfg(feature = "workspace-experimental")]
     review: review::State,
+    #[cfg(feature = "workspace-experimental")]
+    pins: Vec<Option<review::Pin>>,
     /// Lazily peeked metadata per project path; `None` means unreadable.
     peeks: BTreeMap<PathBuf, Option<Peek>>,
     queue: VecDeque<PathBuf>,
@@ -169,7 +186,12 @@ impl State {
         }
         if let Some(worker) = self.scan.take() {
             match worker.join() {
-                Ok(offers) => {
+                Ok(scan) => {
+                    let offers = scan.offers;
+                    #[cfg(feature = "workspace-experimental")]
+                    {
+                        self.pins = scan.pins;
+                    }
                     if matches!(self.lookup, Some(Lookup::Checking)) {
                         self.lookup = Some(if offers.is_empty() {
                             Lookup::Empty
@@ -253,10 +275,14 @@ fn card_key(prefix: &str, i: usize) -> String {
 // A dirty confirmation mounts over Welcome; cancelling must return to the
 // same offers. Media Recovery, on the other hand, replaces Welcome.
 fn open_project(s: &mut Studio, tx: &mut Tx, path: PathBuf) {
+    request_open(s, tx, Transition::Open(path));
+}
+
+fn request_open(s: &mut Studio, tx: &mut Tx, action: Transition) {
     if s.prompt.is_some() || s.welcome.is_none() || s.project_path.active() {
         return;
     }
-    s.request(Transition::Open(path), tx);
+    s.request(action, tx);
     if s.page == crate::Page::Relink && s.prompt.is_none() {
         s.welcome = None;
         tx.instant();
@@ -1247,6 +1273,8 @@ pub fn poll(s: &mut Studio) -> bool {
     if s.page == crate::Page::Relink && s.prompt.is_none() && !s.project_path.active() {
         return s.welcome.take().is_some();
     }
+    #[cfg(feature = "workspace-experimental")]
+    let interrupted = review::interrupt_stale(s);
     let Some(welcome) = &mut s.welcome else {
         return false;
     };
@@ -1265,10 +1293,6 @@ pub fn poll(s: &mut Studio) -> bool {
         dirty |= paths.is_empty();
     }
     dirty |= welcome.collect_scan();
-    #[cfg(feature = "workspace-experimental")]
-    {
-        dirty |= welcome.review.poll();
-    }
     if !had_error && let Some(error) = &welcome.scan_error {
         if s.notice.is_empty() {
             s.notice = error.message().into();
@@ -1280,6 +1304,11 @@ pub fn poll(s: &mut Studio) -> bool {
         for entry in &s.layout.recents.entries {
             welcome.queue(entry.path.clone());
         }
+    }
+    // Review only invalidates the view; never enqueue UI-thread peeks for it.
+    #[cfg(feature = "workspace-experimental")]
+    {
+        dirty |= interrupted | welcome.review.poll();
     }
     dirty
 }
@@ -1595,6 +1624,52 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn recovery_review_rejects_same_time_swap_before_inspection() -> anyhow::Result<()> {
+        isolated_scan(
+            "recovery_review_rejects_same_time_swap_before_inspection",
+            |root| {
+                use std::fs;
+                let song = Controller::create(&root.join("Live.rizz"))?;
+                let checkpoint = genuine_checkpoint(&song, 163.)?;
+                let original = fs::read(&song)?;
+                let edits = fs::read(&checkpoint)?;
+                let backdrop = Controller::create(&root.join("Backdrop.rizz"))?;
+                let mut studio = Studio::new(Score::load(&backdrop, true)?);
+                studio.layout.recents.record(&song);
+                studio.welcome = Some(super::State::default());
+                let mut rt = Runtime::new(studio, view, (640., 400.), Env::new(true, 1.));
+                rt.poll = Some(crate::poll);
+                wait_for_review(&mut rt, "welcome-review-0")?;
+                // Preserve the genuine take. Substitute the owner's saved bytes
+                // (same project ID) and replay the observed modification time.
+                let modified = fs::metadata(&checkpoint)?.modified()?;
+                let retained = root.join("retained.rizz");
+                fs::rename(&checkpoint, &retained)?;
+                fs::copy(&song, &checkpoint)?;
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(&checkpoint)?
+                    .set_modified(modified)?;
+                rt.click("welcome-review-0");
+                wait_for_review(&mut rt, "review-status")?;
+                assert!(rt.find("review-checkpoint").is_none());
+                assert!(rt.elements().iter().any(|e| {
+                    e.key.as_deref() == Some("review-status")
+                        && e.text
+                            .as_deref()
+                            .is_some_and(|text| text.contains("checkpoint changed"))
+                }));
+                assert_eq!(rt.state.song.ctl.source(), backdrop);
+                assert_eq!(fs::read(&song)?, original);
+                assert_eq!(fs::read(checkpoint)?, original);
+                assert_eq!(fs::read(retained)?, edits);
+                Ok(())
+            },
+        )
     }
 
     #[cfg(feature = "workspace-experimental")]

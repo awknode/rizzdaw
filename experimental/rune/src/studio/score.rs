@@ -85,11 +85,22 @@ impl Score {
     }
 
     pub fn load(path: &Path, null: bool) -> anyhow::Result<Self> {
+        Self::load_generation(path, null, None)
+    }
+
+    pub(super) fn load_generation(
+        path: &Path,
+        null: bool,
+        reviewed: Option<blake3::Hash>,
+    ) -> anyhow::Result<Self> {
         // Pass the path exactly as selected: canonicalizing here would strip
         // the difference between an alias and its referent before the
         // controller's adoption eligibility check can see it. The controller
         // resolves and verifies the path internally.
-        let ctl = Controller::open_preserving(path, null)?;
+        let ctl = match reviewed {
+            Some(generation) => Controller::open_reviewed(path, null, generation)?,
+            None => Controller::open_preserving(path, null)?,
+        };
         let mut song = Self {
             ctl,
             index: ClipIndex::new(std::iter::empty()),

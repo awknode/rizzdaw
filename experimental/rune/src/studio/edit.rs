@@ -939,6 +939,8 @@ pub fn transport(s: &Studio, p: &Palette) -> El {
             p.control("loop", "Loop", 68., s.song.doc().loop_enabled(), |s| {
                 s.apply_action("loop")
             })
+            .role("switch")
+            .checked(s.song.doc().loop_enabled())
             .label("Toggle loop")
             .absolute(78. * u, 0.),
         )

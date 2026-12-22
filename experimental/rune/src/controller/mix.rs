@@ -1,9 +1,82 @@
 use super::DocumentController;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use rizz_core::edit::{EditCommand, TrackMix};
-use rizz_core::{Db, DeviceKind, Track, TrackId};
+use rizz_core::{Db, DeviceKind, Document, Track, TrackId};
+use std::{collections::HashSet, sync::Arc};
 
 impl DocumentController {
+    /// Offset every selected fader (dB) and pan (linear) from the same snapshot.
+    /// Capture `project().clone()` and `document_revision()` together; even
+    /// undoing back to the same snapshot invalidates a previous selection.
+    /// Pass zero for an unchanged axis. Reject the whole move rather than
+    /// clamping individual strips outside the mixer range (-150..=6 dB,
+    /// -1..=1 pan). A fader at -inf stays silent.
+    pub fn adjust_group_mix(
+        &mut self,
+        snapshot: &Arc<Document>,
+        revision: u64,
+        tracks: &[TrackId],
+        gain_delta_db: f32,
+        pan_delta: f32,
+    ) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(snapshot, self.project()) && revision == self.document_revision(),
+            "Project changed · select the tracks again"
+        );
+        ensure!(
+            self.extensions.newer_schema.is_none(),
+            "Newer project is read-only"
+        );
+        ensure!(
+            !self.history.in_gesture() && !self.plugin_changes_pending(),
+            "Finish the current edit first"
+        );
+        ensure!(
+            gain_delta_db.is_finite() && pan_delta.is_finite(),
+            "Invalid mix offset"
+        );
+        ensure!(!tracks.is_empty(), "Select tracks first");
+        let mut remaining: HashSet<_> = tracks.iter().copied().collect();
+        ensure!(
+            remaining.len() == tracks.len(),
+            "Duplicate track in mix group"
+        );
+
+        let mut staged = snapshot.tracks().to_vec();
+        let mut changed = false;
+        for track in &mut staged {
+            if !remaining.remove(&track.id()) {
+                continue;
+            }
+            ensure!(!self.track_locked(track.id())?, "Unlock the track first");
+            let mut volume = track.volume_db();
+            if gain_delta_db != 0. && volume != Db::NEG_INF {
+                let db = volume.get() + gain_delta_db;
+                ensure!(
+                    db >= rizz_engine::VOLUME_FLOOR_DB,
+                    "Track volume below mixer floor"
+                );
+                volume = Db::new(db).context("Invalid track volume")?;
+            }
+            let pan = track.pan() + pan_delta;
+            if volume != track.volume_db() || pan != track.pan() {
+                *track = Arc::new((**track).clone().with_volume_db(volume)?.with_pan(pan)?);
+                changed = true;
+            }
+        }
+        ensure!(remaining.is_empty(), "Track no longer exists");
+        if !changed {
+            return self.audio.ensure_ready();
+        }
+
+        // Per-strip fast writes would expose a partial group to the callback.
+        // Submit one immutable graph before advancing history or consuming redo.
+        let next = Arc::new(snapshot.as_ref().clone().with_tracks(staged));
+        self.audio.rebuild(&next)?;
+        self.history.push("Adjust group mix", next);
+        Ok(())
+    }
+
     /// Query the submitted plan rather than reconstructing its solo graph in the UI.
     pub fn track_gate_open(&self, track: TrackId) -> Option<bool> {
         self.audio.plan.track_gate_open(track)
@@ -58,6 +131,9 @@ impl DocumentController {
         })
     }
 }
+
+#[cfg(test)]
+mod group_tests;
 
 #[cfg(test)]
 mod tests {

@@ -171,7 +171,7 @@ pub fn dispatch_rack<S: RackGapsHost>(s: &mut S, action: RackAction) {
     }
 }
 
-pub fn view<S: RackGapsHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &RackModel) -> El {
+pub fn view<S: RackGapsHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &RackModel) -> El {
     let key = format!("wui-rack-{}", model.key);
     let revision = model.revision;
     let rkey = model.key.clone();
@@ -253,7 +253,12 @@ pub fn view<S: RackGapsHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model
         .key(format!("{key}-chooser"))
         .focusable(true)
         .role("spinbutton")
-        .label("insertion gap chooser")
+        // 253/263: the spinbutton exposes its current value — the chosen
+        // gap position — not just its name.
+        .label(match s.rack_ui().focused_gap {
+            Some(g) => format!("insertion gap chooser — gap {} of {}", g, model.slots.len()),
+            None => format!("insertion gap chooser — no gap chosen, {} positions", model.slots.len() + 1),
+        })
         .child(
             text("gap")
                 .font(CAPTION)

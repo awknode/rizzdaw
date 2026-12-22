@@ -1,0 +1,168 @@
+//! Compose owns one print/apply row. The shared strip supplies score status
+//! and, for an intact print without a mounted Piano Roll, the inverse action.
+use super::super::{PartTarget, Studio, draft_pending, selected};
+use crate::workspace::{self, Panel};
+use crate::workspace_ui::native_part::{
+    self, NativePartAction, NativePartHost, NativePartModel, PartIdentity, PrintState, SourceState,
+};
+use rizz_core::{Document, PPQ};
+use rune::{Cx, El, col, text};
+use std::sync::{Arc, Weak};
+
+pub(super) struct Binding {
+    target: PartTarget,
+    snapshot: Weak<Document>,
+    model: NativePartModel,
+    rate: u32,
+    backing_current: bool,
+}
+
+fn current(s: &Studio) -> Option<&Binding> {
+    let b = s.native.strings.status.as_ref()?;
+    (b.target.session == s.session_id
+        && b.target.revision == s.song.ctl.document_revision()
+        && b.rate == s.song.ctl.render_rate()
+        && b.target.track == s.song.doc().tracks().get(s.track)?.id()
+        && b.snapshot.as_ptr() == Arc::as_ptr(s.song.doc()))
+    .then_some(b)
+}
+
+// Resolve the persisted instrument once per selection or history revision,
+// not once per meter frame or pick drag. Keep no old document alive.
+pub(super) fn sync(s: &mut Studio) -> bool {
+    if current(s).is_some() {
+        return false;
+    }
+    let previous = s.native.strings.status.take();
+    let Some((id, part)) = selected(s) else {
+        return previous.is_some();
+    };
+    let track = &s.song.doc().tracks()[s.track];
+    let target = PartTarget::capture(s, id, part.instance());
+    let identity = if part.has_backing() {
+        PartIdentity::Printed {
+            source_label: "Strings notes".into(),
+        }
+    } else if track.clips().is_empty() {
+        PartIdentity::Editable
+    } else if matches!(track.clips(), [clip] if crate::Controller::editable_midi_grid(track, clip).is_ok())
+    {
+        PartIdentity::UnrelatedMidi
+    } else {
+        // An arbitrary arrangement clip is neither a print nor proven MIDI.
+        return previous.is_some();
+    };
+    let score = identity != PartIdentity::UnrelatedMidi;
+    let rate = s.song.ctl.render_rate();
+    let backing_current = part.backing_current(s.song.doc(), rate);
+    let model = NativePartModel {
+        key: format!("strings-{}-{id}-{}", target.session, target.instance),
+        label: track.name().to_owned(),
+        identity,
+        source: SourceState::Present,
+        print: PrintState::Idle,
+        // The shared view emits Apply/Discard even when disabled. Only the
+        // native editor has the draft and its replacement/rollback guards.
+        draft: None,
+        note_count: score.then_some(part.notes().len()),
+        extent_beats: score
+            .then(|| part.notes().iter().map(|n| n.start + n.duration).max())
+            .flatten()
+            .map(|end| end as f64 / PPQ as f64),
+        articulation: score
+            .then(|| super::articulation(part.attack(), part.base().bow_pressure).into()),
+        source_path: None,
+        enabled: false,
+        revision: target.revision,
+    };
+    s.native.strings.status = Some(Binding {
+        target,
+        snapshot: Arc::downgrade(s.song.doc()),
+        model,
+        rate,
+        backing_current,
+    });
+    true
+}
+
+pub(super) fn printed(s: &Studio) -> bool {
+    current(s).is_some_and(|b| matches!(b.model.identity, PartIdentity::Printed { .. }))
+}
+
+fn restore_allowed(s: &Studio, b: &Binding) -> bool {
+    let ctl = &s.song.ctl;
+    matches!(b.model.identity, PartIdentity::Printed { .. })
+        && workspace::mounted(s, Panel::Strings)
+        && !workspace::mounted(s, Panel::Notes)
+        && s.native.job.is_none()
+        && !draft_pending(s)
+        && !ctl.undo_stack().in_gesture()
+        && ctl.extensions().newer_schema.is_none()
+        && matches!(ctl.track_locked(b.target.track), Ok(false))
+        && b.backing_current
+        && s.song.doc().track(b.target.track).is_some_and(|t| {
+            matches!(t.clips(), [clip] if ctl.extensions().clips.get(&clip.id()).is_none_or(|m| m.is_empty()))
+        })
+}
+
+impl NativePartHost for Studio {
+    fn native_part_intent(&mut self, action: NativePartAction) {
+        let NativePartAction::Restore { key, revision } = action else {
+            return;
+        };
+        let Some(b) = current(self) else { return };
+        if b.model.key != key || b.target.revision != revision || !restore_allowed(self, b) {
+            return;
+        }
+        let Some(snapshot) = b.snapshot.upgrade() else {
+            return;
+        };
+        b.target.restore(self, &snapshot);
+        super::workspace_sync(self);
+    }
+}
+
+pub(super) fn compact(s: &Studio, cx: &mut Cx<Studio>, width: f32) -> Option<El> {
+    let mut model = current(s)?.model.clone();
+    // Current and proposed articulation are already distinguished alongside.
+    model.articulation = None;
+    Some(native_part::view(s, cx, s.direction().tokens(), &model, width).focusable(false))
+}
+
+pub(super) fn summary(s: &Studio, cx: &mut Cx<Studio>, width: f32) -> Option<El> {
+    let b = current(s)?;
+    let mut model = b.model.clone();
+    let hint = if let Some(job) = &s.native.job {
+        let job = job.target;
+        if (job.track, job.owner, job.revision)
+            == (b.target.track, b.target.instance, b.target.revision)
+        {
+            model.print = PrintState::Busy;
+            None
+        } else {
+            Some("A different Strings score is printing.")
+        }
+    } else if draft_pending(s) {
+        Some("Return to the Strings track to finish its draft.")
+    } else if model.identity == PartIdentity::UnrelatedMidi {
+        Some("Open Piano Roll to move the MIDI clip to a new track.")
+    } else if printed(s) && !b.backing_current {
+        Some("Backing changed. Check the print timing and media in Piano Roll.")
+    } else if printed(s) {
+        model.enabled = restore_allowed(s, b);
+        (!model.enabled).then_some("Open Piano Roll to inspect the print before restoring notes.")
+    } else {
+        return None;
+    };
+    let t = s.direction().tokens();
+    // A held press must not follow the same part across an undo/redo.
+    let mut body = col()
+        .key(format!("strings-status-{}-{}", model.key, model.revision))
+        .w(width)
+        .gap(8.)
+        .child(native_part::view(s, cx, t, &model, width).focusable(false));
+    if let Some(hint) = hint {
+        body = body.child(text(hint).font(crate::design::LABEL).color(t.secondary));
+    }
+    Some(body)
+}

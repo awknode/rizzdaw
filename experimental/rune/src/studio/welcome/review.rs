@@ -1,16 +1,18 @@
 //! Explicit audio preflight of one Welcome offer. No controller, audio device
 //! or plug-in is opened by inspection. Opening still uses the session guards.
-use super::{Palette, RecentOffer, Studio, open_project, recent_offers, recovery_activation_key};
+use super::{Palette, RecentOffer, Studio, Transition, recovery_activation_key, request_open};
+#[path = "review/guard.rs"]
+mod guard;
 use crate::workspace_ui::recovery_review::{self as ui, RecoveryReviewHost};
 use anyhow::{Context, Result, ensure};
+pub(super) use guard::Pin;
 use rizz_core::ProjectId;
-use rizz_persist::paths::{MediaLocation, canonical_path, hash_file, resolve_verified_media};
 use rune::{Cx, El, ScrollSpec, Tx, el};
 use std::{
     collections::BTreeMap,
-    fs,
     sync::{Arc, Weak},
     thread::JoinHandle,
+    time::{Duration, Instant},
 };
 
 #[derive(Default)]
@@ -29,6 +31,7 @@ struct Ticket {
     revision: u64,
     token: ProjectId,
     offer: RecentOffer,
+    pin: Option<Pin>,
     index: usize,
 }
 
@@ -41,13 +44,14 @@ impl Ticket {
             && s.welcome.as_ref().is_some_and(|w| {
                 w.review.active.as_ref() == Some(self)
                     && w.offers().get(self.index) == Some(&self.offer)
+                    && w.pins.get(self.index) == Some(&self.pin)
             })
     }
 }
 
 struct Report {
     model: ui::RecoveryReviewModel,
-    hashes: [String; 2],
+    unchecked: usize,
     comparison: String,
     links: String,
     times: String,
@@ -55,63 +59,74 @@ struct Report {
 
 enum Outcome {
     Report(Box<Report>),
-    Open(bool),
+    Open { original: bool, checked_at: Instant },
     Failed(String),
 }
 
-fn fingerprints(offer: &RecentOffer) -> Result<[String; 2]> {
-    Ok([hash_file(&offer.source)?, hash_file(&offer.checkpoint)?])
-}
-
-fn checked(offer: &RecentOffer, hashes: &[String; 2]) -> Result<()> {
-    ensure!(
-        recent_offers(std::slice::from_ref(&offer.source)).first() == Some(offer)
-            && fingerprints(offer)? == *hashes,
-        "Project or checkpoint changed. Go back, dismiss offers, then use Find recovery."
-    );
-    Ok(())
+pub(super) fn interrupt_stale(s: &mut Studio) -> bool {
+    let Some(ticket) = s.welcome.as_ref().and_then(|w| w.review.active.as_ref()) else {
+        return false;
+    };
+    if ticket.current(s) {
+        return false;
+    }
+    let state = &mut s.welcome.as_mut().unwrap().review;
+    state.clear();
+    true
 }
 
 fn inspect(ticket: Ticket, alive: Weak<()>) -> Result<Outcome> {
     let offer = &ticket.offer;
-    // Display short content IDs, but validate the entire decoded buffers.
-    // Filesystem time alone doesn't identify a take (even on local disks).
-    let read = |path: &std::path::Path| -> Result<_> {
-        let bytes = fs::read(path)?;
-        let doc = rizz_persist::project::decode_any(&bytes, &rizz_persist::NoCodec)?.document;
-        Ok((doc, blake3::hash(&bytes).to_string()))
-    };
-    let (saved, original) = read(&offer.source).context("Cannot read saved project")?;
-    let (doc, checkpoint) = read(&offer.checkpoint).context("Cannot read recovery checkpoint")?;
-    let hashes = [original, checkpoint];
-    checked(offer, &hashes)?;
-    let folder = canonical_path(offer.checkpoint.parent().context("No project folder")?)?;
+    let pin = ticket
+        .pin
+        .context("Cannot review changed, linked or oversized projects (16 MiB limit).")?;
+    let (id, _) =
+        guard::generation(&offer.source, &offer.checkpoint).context("Invalid checkpoint owner")?;
+    pin.checked(offer, &alive)?;
+    let saved = pin.decode(&offer.source, 0)?;
+    ensure!(saved.meta().id == id, "Original project identity changed");
+    let saved_summary = format!(
+        "Saved: {:.1} BPM, {} tracks",
+        saved.tempo().get(),
+        saved.tracks().len()
+    );
+    drop(saved);
+    ensure!(alive.strong_count() != 0, "Review closed");
+    let doc = pin.decode(&offer.checkpoint, 1)?;
+    ensure!(doc.meta().id == id, "Checkpoint project identity changed");
+    ensure!(
+        doc.media().len() <= 4096,
+        "Too many audio references for preview"
+    );
     let mut owners = BTreeMap::new();
     for track in doc.tracks() {
         for clip in track.clips() {
-            owners.entry(clip.media()).or_insert((track.name(), clip));
+            if doc.media().contains_key(&clip.media()) {
+                owners.entry(clip.media()).or_insert((track.name(), clip));
+            }
         }
     }
     let mut issues = Vec::new();
-    let mut external = 0;
+    let mut unchecked = 0;
+    let mut budget = 512 << 20;
     let mut unavailable = 0;
     const LIMIT: usize = 128;
     for media in doc.media().values() {
         ensure!(alive.strong_count() != 0, "Review closed");
-        let reason = match resolve_verified_media(media, Some(&offer.checkpoint)) {
-            Ok(MediaLocation::Relative(path)) => {
-                // Even a relative path can point outside through a symlink.
-                if !canonical_path(&path)?.starts_with(&folder) {
-                    external += 1;
-                }
+        let reason = match guard::audio(
+            &pin.folder,
+            media.path_relative(),
+            media.content_hash().as_str(),
+            &mut budget,
+            &alive,
+        ) {
+            Ok(guard::Link::Verified) => continue,
+            Ok(guard::Link::Missing) => "Missing in folder",
+            Ok(guard::Link::Changed) => "Folder copy changed",
+            Ok(guard::Link::Unchecked) | Err(_) => {
+                unchecked += 1;
                 continue;
             }
-            Ok(MediaLocation::Absolute(_)) => {
-                external += 1;
-                continue;
-            }
-            Ok(MediaLocation::Missing) => "Missing",
-            Err(_) => "Changed or unreadable",
         };
         unavailable += 1;
         if issues.len() == LIMIT {
@@ -144,37 +159,35 @@ fn inspect(ticket: Ticket, alive: Weak<()>) -> Result<Outcome> {
         });
     }
     let mut links = format!(
-        "Checkpoint audio: {unavailable} unavailable · {external} external or absolute · {} total",
+        "Folder audio: {unavailable} unavailable · {unchecked} unchecked · {} total",
         doc.media().len()
     );
     if unavailable > LIMIT {
         links.push_str(&format!(" · first {LIMIT} shown"));
     }
     let comparison = format!(
-        "Saved: {:.1} BPM, {} tracks   →   Checkpoint: {:.1} BPM, {} tracks",
-        saved.tempo().get(),
-        saved.tracks().len(),
+        "{saved_summary}   →   Checkpoint: {:.1} BPM, {} tracks",
         doc.tempo().get(),
         doc.tracks().len()
     );
     let times = format!(
         "Saved file modified {} · Checkpoint {} · Generation IDs from file contents",
-        super::age_label(fs::metadata(&offer.source)?.modified()?),
+        super::age_label(pin.modified),
         super::age_label(offer.modified)
     );
     let model = ui::RecoveryReviewModel {
         key: ticket.token.to_string(),
         project_path: offer.source.display().to_string(),
-        saved_generation: u64::from_str_radix(&hashes[0][..8], 16)?,
-        recovery_generation: u64::from_str_radix(&hashes[1][..8], 16)?,
+        saved_generation: u64::from_str_radix(&pin.hashes[0].to_hex()[..8], 16)?,
+        recovery_generation: u64::from_str_radix(&pin.hashes[1].to_hex()[..8], 16)?,
         unsaved_secs: None,
         issues,
         revision: ticket.revision,
     };
-    checked(offer, &hashes)?;
+    pin.checked(offer, &alive)?;
     Ok(Outcome::Report(Box::new(Report {
         model,
-        hashes,
+        unchecked,
         comparison,
         links,
         times,
@@ -182,6 +195,15 @@ fn inspect(ticket: Ticket, alive: Weak<()>) -> Result<Outcome> {
 }
 
 impl State {
+    fn clear(&mut self) {
+        // Retain the worker slot until the abandoned read has actually stopped.
+        self.active = None;
+        self.lifetime = None;
+        self.outcome = None;
+        self.page = 0;
+        self.ui.cursor = None;
+    }
+
     pub(super) fn active(&self) -> bool {
         self.active.is_some()
     }
@@ -263,6 +285,7 @@ fn action(
 pub(super) fn button(s: &Studio, p: &Palette, index: usize) -> El {
     let welcome = s.welcome.as_ref().expect("mounted recovery offers");
     let offer = welcome.offers()[index].clone();
+    let pin = welcome.pins.get(index).cloned().flatten();
     let session = s.session_id;
     let revision = s.song.ctl.document_revision();
     let label = format!("Review audio for {}", offer.source.display());
@@ -281,6 +304,7 @@ pub(super) fn button(s: &Studio, p: &Palette, index: usize) -> El {
                 || w.review.busy()
                 || w.review.active.is_some()
                 || w.offers().get(index) != Some(&offer)
+                || w.pins.get(index) != Some(&pin)
             {
                 return;
             }
@@ -289,6 +313,7 @@ pub(super) fn button(s: &Studio, p: &Palette, index: usize) -> El {
                 revision,
                 token: ProjectId::new(),
                 offer: offer.clone(),
+                pin: pin.clone(),
                 index,
             };
             w.review.active = Some(ticket.clone());
@@ -307,11 +332,7 @@ fn back(s: &mut Studio, tx: &mut Tx, token: ProjectId) {
     let Some(ticket) = w.review.active.take_if(|ticket| ticket.token == token) else {
         return;
     };
-    // Keep the worker slot occupied until the abandoned read has finished.
-    w.review.lifetime = None;
-    w.review.outcome = None;
-    w.review.page = 0;
-    w.review.ui.cursor = None;
+    w.review.clear();
     if !w.review.busy() {
         tx.focus_when_shown(format!("welcome-review-{}", ticket.index), true);
     }
@@ -323,14 +344,19 @@ fn request(s: &mut Studio, tx: &mut Tx, ticket: &Ticket, original: bool) {
         return;
     }
     let state = &mut s.welcome.as_mut().unwrap().review;
-    let Some(Outcome::Report(report)) = &state.outcome else {
+    let (Some(Outcome::Report(_)), Some(pin), Some(alive)) =
+        (&state.outcome, ticket.pin.clone(), &state.lifetime)
+    else {
         return;
     };
-    let hashes = report.hashes.clone();
+    let alive = Arc::downgrade(alive);
     let offer = ticket.offer.clone();
     state.run(move || {
-        checked(&offer, &hashes)?;
-        Ok(Outcome::Open(original))
+        pin.checked(&offer, &alive)?;
+        Ok(Outcome::Open {
+            original,
+            checked_at: Instant::now(),
+        })
     });
     tx.wake_after(std::time::Duration::from_millis(50));
     tx.instant();
@@ -338,20 +364,36 @@ fn request(s: &mut Studio, tx: &mut Tx, ticket: &Ticket, original: bool) {
 
 fn finish(s: &mut Studio, tx: &mut Tx, ticket: &Ticket) {
     if !ticket.current(s) {
+        interrupt_stale(s);
         return;
     }
     let state = &mut s.welcome.as_mut().unwrap().review;
-    let Some(Outcome::Open(original)) = state.outcome else {
+    let Some(Outcome::Open {
+        original,
+        checked_at,
+    }) = state.outcome
+    else {
         return;
     };
+    // A suspended window can resume long after the worker checked the files.
+    if checked_at.elapsed() > Duration::from_secs(2) {
+        state.outcome = Some(Outcome::Failed(
+            "Open timed out. Go back and review again.".into(),
+        ));
+        tx.instant();
+        return;
+    }
     let path = if original {
         &ticket.offer.source
     } else {
         &ticket.offer.checkpoint
     };
-    // Cancelling the subsequent dirty prompt returns to the offer list.
+    let Some(pin) = &ticket.pin else { return };
+    let generation = pin.hashes[usize::from(!original)];
+    // Keep the reviewed generation across a dirty prompt. Cancel returns to
+    // the offer list; accepting must not substitute a later save at this path.
     *state = State::default();
-    open_project(s, tx, path.clone());
+    request_open(s, tx, Transition::Reviewed(path.clone(), generation));
 }
 
 const PAGE: usize = 2;
@@ -426,12 +468,24 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32, cx: &mut Cx<Studio>)
                 .child(
                     p.label(&report.times, 11., 500., p.dim)
                         .absolute(0., 45. * u),
-                )
-                .child(
+                );
+            // The shared empty state says all references resolved. Never
+            // display it when an external, linked or oversized file was skipped.
+            if total == 0 && report.unchecked != 0 {
+                body = body.child(
+                    p.label(ui::fit_path(&model.project_path, 64), 12., 500., p.dim)
+                        .label(model.project_path.clone())
+                        .absolute(0., 66. * u),
+                );
+            } else {
+                body = body.child(
                     ui::view(s, cx, s.direction().tokens(), &model, inner).absolute(0., 66. * u),
                 );
-            let guidance = if total > 0 {
-                "Open the checkpoint to locate exact audio and save a repaired copy."
+            }
+            let guidance = if report.unchecked != 0 {
+                "External, linked or unreadable files skipped. Open may access external audio."
+            } else if total > 0 {
+                "Open checks external paths and can locate audio for a repaired copy."
             } else {
                 "Use Save As for edits. Collect before moving the song and its audio."
             };
@@ -492,7 +546,7 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32, cx: &mut Cx<Studio>)
                 );
             }
         }
-        Some(Outcome::Open(_)) => {
+        Some(Outcome::Open { .. }) => {
             // Poll never owns a Tx. Dispatch the validated transition once,
             // from a mounted callback, never while building the view.
             let chosen = ticket.clone();

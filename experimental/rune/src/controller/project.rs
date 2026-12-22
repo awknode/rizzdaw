@@ -37,12 +37,28 @@ pub(super) fn read_session(
     source: &Path,
     allow_offline: bool,
 ) -> Result<(LoadedProject, Option<String>)> {
+    let (loaded, digest, _) = read_generation(source, allow_offline, None)?;
+    Ok((loaded, digest))
+}
+
+/// The review may precede an unsaved-work prompt. Authenticate the actual
+/// input buffer before decoding either a session or a repair candidate.
+pub(super) fn read_generation(
+    source: &Path,
+    allow_offline: bool,
+    reviewed: Option<blake3::Hash>,
+) -> Result<(LoadedProject, Option<String>, blake3::Hash)> {
     let codec = Builtins;
     let processors = rizz_engine::DspProcessorFactory::new();
     let forge = rizzdaw_cli::forge::ProjectForge::new(source, &codec, &processors);
     // The path may already name a different file by the time audio starts.
     // Only the buffer actually decoded can identify the opened generation.
     let bytes = fs::read(source).with_context(|| format!("reading {}", source.display()))?;
+    let generation = blake3::hash(&bytes);
+    ensure!(
+        reviewed.is_none_or(|expected| expected == generation),
+        "Project changed since review. Review the file again before opening."
+    );
     let mut loaded = rizz_persist::project::decode_any(&bytes, &forge)
         .with_context(|| format!("opening {}", source.display()))?;
     ensure!(!loaded.read_only, "{}", rizz_persist::READ_ONLY_BANNER);
@@ -58,8 +74,8 @@ pub(super) fn read_session(
     }
     let digest = (rizz_persist::container::has_magic(&bytes)
         && loaded.source_schema_version == rizz_persist::SCHEMA_VERSION)
-        .then(|| blake3::hash(&bytes).to_string());
-    Ok((loaded, digest))
+        .then(|| generation.to_string());
+    Ok((loaded, digest, generation))
 }
 
 fn reject_plugins(doc: &Document) -> Result<()> {

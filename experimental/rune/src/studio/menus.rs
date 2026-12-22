@@ -505,6 +505,7 @@ fn pages(s: &Studio) -> Vec<(&'static str, Page, &'static str, bool)> {
 }
 
 fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
+    use super::commands::{PLAY_PAUSE, PLAY_STOP, playback_name};
     use Entry::Separator as Sep;
     let (item, check, radio) = (Entry::item, Entry::check, Entry::radio);
     match menu {
@@ -664,8 +665,18 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
             list
         }
         Menu::Transport => vec![
-            item("menu-play-stop", "Play / stop", "Space", true),
-            item("menu-play-pause", "Play / pause", "Shift+Space", true),
+            item(
+                "menu-play-stop",
+                playback_name(PLAY_STOP, s.playing),
+                "Space",
+                true,
+            ),
+            item(
+                "menu-play-pause",
+                playback_name(PLAY_PAUSE, s.playing),
+                "Shift+Space",
+                true,
+            ),
             item("menu-return", "Return to start", "Home", true),
             Sep,
             check("menu-loop", "Loop", "L", s.song.doc().loop_enabled()),
@@ -760,6 +771,11 @@ fn execute(s: &mut Studio, tx: &mut Tx, key: &str) {
         let ring = tx.focus_visible();
         open_appearance(s, tx, ring);
         return;
+    }
+    // A transport action removes the focused menu row. Use the same
+    // low-priority hand-back as Escape, respecting pointer modality.
+    if s.menus.open == Some(Menu::Transport) {
+        tx.return_focus(trigger_key(Menu::Transport), tx.focus_visible());
     }
     s.menus.close();
     tx.instant();
@@ -1309,14 +1325,13 @@ pub fn bar(s: &Studio, p: &Palette, w: f32) -> El {
     for ((menu, name), (_, rect)) in MENUS.into_iter().zip(triggers) {
         let shown = s.menus.open == Some(menu);
         let key = format!("menu-{}", name.to_ascii_lowercase());
-        let trigger = el()
+        let mut trigger = el()
             .key(key.clone())
-            .role("button")
+            .role("menuitem")
             .label(format!("{name} menu"))
             .focusable(true)
             .expanded(shown)
             .has_popup(HasPopup::Menu)
-            .controls("menu-popup")
             .size((rect[2] - rect[0]).max(1.), 24. * u)
             .center()
             .radius(4. * u)
@@ -1338,6 +1353,10 @@ pub fn bar(s: &Studio, p: &Palette, w: f32) -> El {
                 }
             })
             .child(p.label(name, 12.5, 650., if shown { p.bg } else { p.ink }));
+        // All menus reuse one popup key. Only its current trigger owns it.
+        if shown {
+            trigger = trigger.controls("menu-popup");
+        }
         let access = match menu {
             Menu::File => "F",
             Menu::Edit => "E",
@@ -1563,6 +1582,9 @@ pub fn overlay(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 Key::Down => {
                     if s.menus.appearance {
                         step_appearance_focus(s, tx, 1);
+                    } else if s.menus.trigger_focus {
+                        // Alt+T focuses the trigger, not the first command.
+                        focus_item(s, tx, menu, 0);
                     } else {
                         step_focus(s, tx, menu, 1);
                     }
@@ -1709,6 +1731,7 @@ pub fn overlay(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::accesskit::{Node, NodeId, Role as AkRole, Toggled, TreeUpdate};
     use rune::{Env, KeyEvent, Modifier, Mods, Runtime};
 
     fn runtime() -> anyhow::Result<Runtime<Studio>> {
@@ -1934,6 +1957,118 @@ mod tests {
         assert!(rt.state.page == Page::Notes);
         assert!(!rt.state.menus.access_keys_active());
         assert_ne!(focused(&rt, "menu-file"), (true, true));
+        Ok(())
+    }
+
+    fn accessible<'a>(tree: &'a TreeUpdate, key: &str) -> (NodeId, &'a Node) {
+        tree.nodes
+            .iter()
+            .find(|(_, node)| node.author_id() == Some(key))
+            .map(|(id, node)| (*id, node))
+            .unwrap_or_else(|| panic!("missing accessible element {key}"))
+    }
+
+    #[test]
+    fn transport_menu_exposes_actions_loop_and_keyboard_focus() -> anyhow::Result<()> {
+        let mut rt = runtime()?;
+        rt.frame(0.);
+        let tree = rt.accessibility_tree();
+        for (key, label) in [("play", "Play"), ("stop", "Stop")] {
+            let (_, button) = accessible(&tree, key);
+            assert_eq!(button.role(), AkRole::Button);
+            assert_eq!(button.label(), Some(label));
+        }
+        let (_, tempo) = accessible(&tree, "tempo");
+        let (_, header_loop) = accessible(&tree, "loop");
+        assert_eq!(header_loop.role(), AkRole::Switch);
+        assert_eq!(header_loop.toggled(), Some(Toggled::True));
+        assert_eq!(tempo.role(), AkRole::Slider);
+        assert_eq!(
+            tempo.numeric_value(),
+            Some(rt.state.song.doc().tempo().get())
+        );
+
+        chord(&mut rt, "t", Mods::ALT);
+        let tree = rt.accessibility_tree();
+        let (id, trigger) = accessible(&tree, "menu-transport");
+        assert_eq!(tree.focus, id);
+        assert_eq!(trigger.role(), AkRole::MenuItem);
+        assert_eq!(trigger.is_expanded(), Some(true));
+        assert_eq!(trigger.controls(), &[accessible(&tree, "menu-popup").0]);
+        assert!(accessible(&tree, "menu-view").1.controls().is_empty());
+        key(&mut rt, Key::Down);
+        let tree = rt.accessibility_tree();
+        let (id, first) = accessible(&tree, "menu-play-stop");
+        assert_eq!(tree.focus, id);
+        assert_eq!(first.role(), AkRole::MenuItem);
+        assert_eq!(first.label(), Some("Play / stop Space"));
+        for _ in 0..3 {
+            key(&mut rt, Key::Down);
+        }
+        let tree = rt.accessibility_tree();
+        let (id, check) = accessible(&tree, "menu-loop");
+        assert_eq!(tree.focus, id);
+        assert_eq!(check.role(), AkRole::MenuItemCheckBox);
+        assert_eq!(check.toggled(), Some(Toggled::True));
+        key(&mut rt, Key::Enter);
+        assert!(!rt.state.song.doc().loop_enabled());
+        let tree = rt.accessibility_tree();
+        assert_eq!(accessible(&tree, "loop").1.toggled(), Some(Toggled::False));
+        let (id, trigger) = accessible(&tree, "menu-transport");
+        assert_eq!(tree.focus, id);
+        assert_eq!(trigger.is_expanded(), Some(false));
+        assert!(trigger.controls().is_empty());
+        chord(&mut rt, "t", Mods::ALT);
+        let tree = rt.accessibility_tree();
+        assert_eq!(
+            accessible(&tree, "menu-loop").1.toggled(),
+            Some(Toggled::False)
+        );
+        key(&mut rt, Key::Escape);
+        key(&mut rt, Key::Command('k'));
+        key(&mut rt, Key::Text("toggle loop".into()));
+        let tree = rt.accessibility_tree();
+        let (_, input) = accessible(&tree, "command-search");
+        assert!(tree.nodes.iter().any(|(id, node)| {
+            Some(*id) == input.active_descendant()
+                && node.label() == Some("Toggle loop (currently off) L")
+        }));
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.song.doc().loop_enabled());
+        Ok(())
+    }
+
+    #[test]
+    fn transport_search_reports_the_enter_target_without_moving_the_caret() -> anyhow::Result<()> {
+        let mut rt = runtime()?;
+        // Render the same playing snapshot the transport header consumes.
+        rt.state.playing = true;
+        rt.frame(0.);
+        key(&mut rt, Key::Command('k'));
+        key(&mut rt, Key::Text("playback".into()));
+        key(&mut rt, Key::Down);
+        let tree = rt.accessibility_tree();
+        let (id, input) = accessible(&tree, "command-search");
+        let (list_id, list) = accessible(&tree, "command-results");
+        assert_eq!(tree.focus, id);
+        assert_eq!(input.role(), AkRole::EditableComboBox);
+        assert_eq!(input.controls(), &[list_id]);
+        assert_eq!(list.role(), AkRole::ListBox);
+        let (_, stop) = accessible(&tree, "command-0");
+        let (pause_id, pause) = accessible(&tree, "command-1");
+        assert_eq!(stop.label(), Some("Stop playback Space"));
+        assert_eq!(stop.is_selected(), Some(false));
+        assert_eq!(pause.role(), AkRole::ListBoxOption);
+        assert_eq!(pause.label(), Some("Pause playback Shift+Space"));
+        assert_eq!(pause.is_selected(), Some(true));
+        assert_eq!(input.active_descendant(), Some(pause_id));
+        key(&mut rt, Key::Text("zzz".into()));
+        let tree = rt.accessibility_tree();
+        let (id, input) = accessible(&tree, "command-search");
+        assert_eq!(tree.focus, id);
+        assert_eq!(input.is_expanded(), Some(false));
+        assert!(input.controls().is_empty());
+        assert_eq!(input.active_descendant(), None);
         Ok(())
     }
 

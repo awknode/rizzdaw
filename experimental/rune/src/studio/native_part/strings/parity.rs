@@ -195,6 +195,93 @@ fn numeric_entry_loses_focus_without_committing_or_discarding_other_controls() -
 }
 
 #[test]
+fn mounted_native_part_status_print_keyboard_restore_and_stale_undo() -> Result<()> {
+    use crate::workspace::{self, Panel};
+    use crate::workspace_ui::native_part::{NativePartAction, NativePartHost};
+    let dir = Staging::new(&std::env::temp_dir())?;
+    let mut s = studio(&dir)?;
+    s.switch(crate::Page::Arrange);
+    s.layout.bottom_open = true;
+    s.layout.bottom_tab = crate::layout::BottomTab::Editor;
+    s.layout.float_editor = false;
+    workspace::open(&mut s);
+    native_part::open_editor(&mut s);
+    assert!(workspace::mounted(&s, Panel::Strings));
+    assert!(!workspace::mounted(&s, Panel::Notes));
+    let (track, part) = selected(&s).unwrap();
+    let doc = s.song.doc().clone();
+    s.song.ctl.replace_manifold_notes(
+        &doc,
+        track,
+        part.instance(),
+        vec![super::super::Note {
+            occurrence: 1,
+            channel: 0,
+            key: 60,
+            velocity: 96,
+            start: 0,
+            duration: 960,
+        }],
+    )?;
+    workspace_sync(&mut s);
+    let score = selected(&s).unwrap().1;
+    let key = format!("strings-{}-{track}-{}", s.session_id, part.instance());
+    let root = format!("wui-np-{key}");
+    let restore = format!("{root}-restore");
+    let mut rt = compose(s);
+    assert_eq!(label(&rt, &format!("{root}-identity")), "editable");
+    assert_eq!(label(&rt, &format!("{root}-notes")), "1 notes · 1.0 beats");
+    for suffix in ["print", "restore", "apply", "discard"] {
+        assert!(rt.find(&format!("{root}-{suffix}")).is_none());
+    }
+    let [x, y, w, h] = rt.presented(&root).unwrap().0;
+    assert!(x >= 0. && y >= 0. && x + w <= 494. && y + h <= 340.);
+    for action in ["strings-cancel", "strings-apply", "strings-print"] {
+        let [x, y, w, h] = rt.presented(action).unwrap().0;
+        assert!(x >= 512. && y >= 0. && x + w <= 760. && y + h <= 340.);
+    }
+    click(&mut rt, "strings-print");
+    assert_eq!(label(&rt, &format!("{root}-printstate")), "printing…");
+    assert!(rt.find(&restore).is_none());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while rt.state.native.job.is_some() {
+        assert!(std::time::Instant::now() < until, "{}", rt.state.notice);
+        rt.update(|s, tx| {
+            native_part::poll(s, tx);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+    rt.frame(0.016);
+    assert_eq!(label(&rt, &format!("{root}-identity")), "printed");
+    assert!(rt.find("strings-print").is_none());
+    assert!(rt.find("part-restore").is_none());
+    let printed = rt.state.song.doc().clone();
+    let revision = rt.state.song.ctl.document_revision();
+    rt.update(|_, tx| tx.focus(restore.clone(), true));
+    rt.frame(0.016);
+    assert_eq!(rt.presented_focus_key(), Some(restore.as_str()));
+    let enter = KeyEvent::from(Key::Enter);
+    rt.key(enter.clone());
+    rt.key_up(enter);
+    rt.frame(0.016);
+    assert_eq!(rt.state.song.ctl.document_revision(), revision + 1);
+    assert_eq!(selected(&rt.state).unwrap().1, score);
+    assert!(rt.find("strings-print").is_some());
+    rt.update(|s, tx| {
+        s.run(|c| c.undo().map(drop));
+        workspace_sync(s);
+        tx.instant();
+    });
+    rt.frame(0.016);
+    assert!(rt.find(&restore).is_some());
+    rt.state
+        .native_part_intent(NativePartAction::Restore { key, revision });
+    assert!(std::sync::Arc::ptr_eq(&printed, rt.state.song.doc()));
+    assert!(rt.state.song.ctl.undo_stack().can_redo());
+    Ok(())
+}
+
+#[test]
 fn print_refusal_tracks_controller_then_click_uses_the_native_job() -> Result<()> {
     let dir = Staging::new(&std::env::temp_dir())?;
     let mut rt = compose(studio(&dir)?);

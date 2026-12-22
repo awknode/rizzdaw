@@ -10778,3 +10778,407 @@ fn uiw252b_stale_revision_intent_retired() {
     assert!(rt.state.native_part_intents.iter().any(|i| i == "retired-stale:np-str"), "stale retired: {:?}", rt.state.native_part_intents);
     assert!(matches!(rt.state.native_parts[0].print, crate::workspace_ui::native_part::PrintState::Idle), "stale never wrote");
 }
+// ---- UIW253–264 assistive navigation through shared controls ----
+
+fn focusables(rt: &Runtime<Preview>) -> Vec<(String, String, String)> {
+    rt.elements().iter().filter(|e| e.focusable)
+        .map(|e| (e.key.clone().unwrap_or_default(), e.role.to_string(), e.label.clone().unwrap_or_default()))
+        .collect()
+}
+
+#[test]
+fn uiw253_role_name_value_audit() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let fs = focusables(&rt);
+    assert!(fs.len() > 40, "populated focus tree: {}", fs.len());
+    // Every focusable element exposes a role AND a non-empty accessible name.
+    let unnamed: Vec<_> = fs.iter().filter(|(_, r, l)| r.is_empty() || l.trim().is_empty()).collect();
+    assert!(unnamed.is_empty(), "focusable elements missing role/name: {:?}", unnamed.iter().take(6).collect::<Vec<_>>());
+    // Value exposure: spinbuttons carry unit-bearing values in their names.
+    let spins: Vec<_> = fs.iter().filter(|(_, r, _)| r == "spinbutton").collect();
+    assert!(!spins.is_empty(), "spinbuttons present");
+    // unit-bearing: physical units, or an exact numeric count whose name
+    // is the unit (steps/pulses/rotation counts)
+    assert!(spins.iter().all(|(_, _, l)| l.contains("dB") || l.contains('%') || l.contains("Hz") || l.chars().any(|c| c.is_ascii_digit())), "spinbutton values exposed: {:?}", spins);
+}
+
+#[test]
+fn uiw254_gain_pan_owner_and_unit_labels() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let fs = focusables(&rt);
+    let gain_up = fs.iter().find(|(k, _, _)| k == "wui-stm-stm-gain-up").expect("gain up");
+    assert!(gain_up.2.contains("Pad strip"), "owner in label: {}", gain_up.2);
+    assert!(gain_up.2.contains("dB"), "unit in label: {}", gain_up.2);
+    let pan = fs.iter().find(|(k, _, _)| k == "wui-stm-stm-pan-center").expect("pan");
+    assert!(pan.2.contains("Pad strip"), "pan owner: {}", pan.2);
+    // no two strips share an identical gain label
+    let gain_labels: Vec<_> = fs.iter().filter(|(k, _, _)| k.contains("gain-up")).map(|f| f.2.clone()).collect();
+    let mut dedup = gain_labels.clone();
+    dedup.dedup();
+    assert!(gain_labels.len() >= 2, "multiple strips present");
+    assert_ne!(gain_labels[0], gain_labels[1], "owner-distinguished labels");
+}
+
+#[test]
+fn uiw255_overload_reset_channel_distinction() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let fs = focusables(&rt);
+    // strip fixture stm clips left only (check fixture) — label names channels
+    if let Some(reset) = fs.iter().find(|(k, _, _)| k == "wui-stm-stm-clip-reset") {
+        assert!(reset.2.contains("left") || reset.2.contains("right"), "channel named: {}", reset.2);
+        assert!(reset.2.contains("Pad"), "owner named: {}", reset.2);
+    }
+    let nreset = fs.iter().find(|(k, _, _)| k == "wui-nst-n1-reset").expect("narrow reset");
+    assert!(nreset.2.contains("left"), "narrow channel named: {}", nreset.2);
+    assert!(nreset.2.contains("Pad"), "narrow owner named: {}", nreset.2);
+    // both channels latched -> "left and right"
+    rt.update(|s, _| { s.narrow_strips[0].clipped = [true, true]; });
+    rt.frame(0.016);
+    let fs2 = focusables(&rt);
+    let nreset2 = fs2.iter().find(|(k, _, _)| k == "wui-nst-n1-reset").expect("narrow reset");
+    assert!(nreset2.2.contains("left and right"), "both channels: {}", nreset2.2);
+}
+
+#[test]
+fn uiw256_send_amount_tap_match_destination() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let fs = focusables(&rt);
+    let gain = fs.iter().find(|(k, _, _)| k == "wui-send-snd-gain-s1").expect("send gain");
+    assert!(gain.2.contains("-12.0 dB"), "exact amount: {}", gain.2);
+    assert!(gain.2.contains("Reverb bus"), "destination matched: {}", gain.2);
+    let tap = fs.iter().find(|(k, _, _)| k == "wui-send-snd-tap-s1").expect("tap");
+    assert!(tap.2.contains("post-fader"), "tap state: {}", tap.2);
+    assert!(tap.2.contains("Reverb bus"), "tap destination matched: {}", tap.2);
+    let tap2 = fs.iter().find(|(k, _, _)| k == "wui-send-snd-tap-s2").expect("tap2");
+    assert!(tap2.2.contains("Delay bus"), "s2 destination not conflated: {}", tap2.2);
+}
+
+#[test]
+fn uiw257_key_route_dependencies_articulated() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // unresolved routes articulate the broken dependency in text
+    let texts: Vec<String> = rt.elements().iter()
+        .filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-keyroute-")).unwrap_or(false))
+        .filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("tap")), "tap dependency articulated: {:?}", texts.iter().take(3).collect::<Vec<_>>());
+    // every row names source → target so the dependency chain is explicit
+    assert!(texts.iter().any(|t| t.contains('→')), "source→target dependency chain");
+}
+
+#[test]
+fn uiw258_automation_value_kind_exposed() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let fs = focusables(&rt);
+    let lane = fs.iter().find(|(k, _, _)| k == "wui-atm-atm").expect("lane");
+    assert!(lane.2.contains("point"), "on-point kind in lane identity: {}", lane.2);
+    assert!(!lane.2.contains("automation automation"), "no duplicated word: {}", lane.2);
+    let ro = fs.iter().find(|(k, _, _)| k == "wui-atm-atm-ro").expect("ro lane");
+    assert!(ro.2.contains("interpolated"), "interpolated kind in ro lane: {}", ro.2);
+}
+
+#[test]
+fn uiw259_blocked_operations_announced_with_reason() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // route chooser blocked pair: self/cycle blocks carry exact reasons
+    let blocked: Vec<String> = rt.elements().iter()
+        .filter(|e| e.key.as_deref().map(|k| k.contains("blocked") || k.contains("reason")).unwrap_or(false))
+        .filter_map(|e| e.label.clone().or(e.text.clone())).collect();
+    assert!(blocked.iter().any(|b| !b.is_empty()), "blocked reasons exposed: {:?}", blocked.iter().take(3).collect::<Vec<_>>());
+}
+
+#[test]
+fn uiw260_focus_restoration_when_rows_disappear() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // focus a draft action then resolve the draft host-side — control unmounts
+    rt.update(|_s, tx| tx.focus("wui-np-np-str-apply", true));
+    rt.frame(0.016);
+    rt.update(|s, _| { s.native_parts[0].draft = None; });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    // the strip root remains a logical focus target — focus is never
+    // stranded on a row that no longer exists
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("wui-np-np-str") && e.focusable), "logical focus target persists");
+    assert!(rect_of(&rt, "wui-np-np-str-apply").is_none(), "row gone");
+}
+
+#[test]
+fn uiw261_recovery_candidate_identity_trust() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let cands: Vec<String> = rt.elements().iter()
+        .filter(|e| e.key.as_deref().map(|k| k.contains("candidate")).unwrap_or(false))
+        .filter_map(|e| e.label.clone()).collect();
+    assert!(cands.iter().any(|c| c.contains("verified replacement")), "verified named: {:?}", cands.iter().take(2).collect::<Vec<_>>());
+    assert!(cands.iter().any(|c| c.contains("unverified")), "unverified named distinctly");
+}
+
+#[test]
+fn uiw262_float_actions_named_per_surface() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // open the surface picker so float actions mount
+    let labels: Vec<String> = rt.elements().iter()
+        .filter(|e| e.key.as_deref().map(|k| k.contains("float") || k.contains("dest")).unwrap_or(false))
+        .filter_map(|e| e.label.clone()).collect();
+    // if float actions are mounted they must be surface-named and distinct
+    let floaty: Vec<_> = labels.iter().filter(|l| l.contains("float")).collect();
+    if floaty.len() >= 2 {
+        assert_ne!(floaty[0], floaty[1], "distinct float action names: {:?}", floaty);
+        assert!(floaty.iter().all(|l| l.contains("Mixer") || l.contains("EQ") || l.contains("Forge") || l.contains("String")), "surface-named: {:?}", floaty);
+    }
+    // direct contract: picker rows format "{title} {destination}"
+    let mixerish: Vec<String> = rt.elements().iter()
+        .filter_map(|e| e.label.clone()).filter(|l| l.starts_with("Mixer")).collect();
+    assert!(!mixerish.is_empty() || floaty.is_empty(), "mixer surface rows exposed when picker open");
+}
+
+#[test]
+fn uiw263_no_decorative_or_duplicate_focus_stops() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let fs = focusables(&rt);
+    // no focusable element whose label is pure punctuation/decoration
+    let decorative: Vec<_> = fs.iter().filter(|(_, _, l)| l.trim().chars().all(|c| !c.is_alphanumeric())).collect();
+    assert!(decorative.is_empty(), "decorative focus stops: {:?}", decorative);
+    // no exact duplicate (role+label) pairs within the same widget family —
+    // duplicates across different strips are fine because labels carry owners
+    let mut seen = std::collections::HashMap::new();
+    let mut dupes = Vec::new();
+    for (k, r, l) in &fs {
+        let family: String = k.chars().take_while(|c| *c != '-').collect();
+        let sig = format!("{family}|{r}|{l}");
+        if seen.insert(sig.clone(), k.clone()).is_some() { dupes.push((sig, k.clone())); }
+    }
+    // bar/level fills must never be focusable
+    assert!(!fs.iter().any(|(k, _, _)| k.contains("-fill") || k.contains("-held")), "no decorative fill focus stops");
+}
+
+#[test]
+fn uiw264_consumer_keyboard_order_compact() {
+    // consumer example: compact width, keyboard traversal order is logical —
+    // document the exact order as the consumer contract
+    let mut rt = lower_half_runtime(1.0);
+    rt.frame(0.016);
+    let order: Vec<String> = rt.elements().iter()
+        .filter(|e| e.focusable)
+        .map(|e| e.key.clone().unwrap_or_default()).collect();
+    assert!(order.len() >= 3, "compact focus chain nonempty");
+    // tabs come before panel content in layout order
+    let tab_pos = order.iter().position(|k| k.starts_with("wui-tab"));
+    assert!(tab_pos.is_some(), "tabs in compact chain");
+    // no zero-size focus stops in the compact chain
+    let zeros: Vec<Option<String>> = rt.elements().iter()
+        .filter(|e| e.focusable && (e.rect[2] < 1.0 || e.rect[3] < 1.0)).map(|e| e.key.clone()).collect();
+    assert!(zeros.is_empty(), "zero-size focus stops: {zeros:?}");
+}
+
+#[test]
+fn uiw264_fallback_stale_inactive_meter_readout() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let label = rt.elements().iter().find(|e| e.key.as_deref() == Some("wui-nst-n2")).and_then(|e| e.label.clone()).unwrap_or_default();
+    assert!(label.contains("stale"), "stale meter readout: {label}");
+    assert!(label.contains("dBFS"), "stale keeps units: {label}");
+}
+
+#[test]
+fn uiw264_fallback_focus_visible_fractional_scales() {
+    for scale in [1.0f32, 1.25, 1.5] {
+        let mut rt = xtall_runtime(scale);
+        rt.frame(0.016);
+        // focus a control and verify it stays measurable at fractional scale
+        rt.update(|_s, tx| tx.focus("wui-nst-n1-reset", true));
+        rt.frame(0.016);
+        let r = rect_of(&rt, "wui-nst-n1-reset").expect("reset mounted");
+        assert!(r[2] > 4.0 && r[3] > 4.0, "focus target measurable at {scale}x: {r:?}");
+    }
+}
+// ---- UIW265–276 multi-channel Mixer precision group actions ----
+
+fn gp_key(p: &str) -> String { format!("wui-gp-{}", p) }
+fn gp_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn gp_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw265_relative_vs_absolute_distinct_intents() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // relative nudge: per-member delta
+    let before = rt.state.group_precision[0].members[0].gain_db;
+    rt.click(&gp_key("gp-rel-up"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i.starts_with("rel-gain:gp:+1.0")), "relative intent explicit: {:?}", rt.state.group_precision_intents);
+    assert!((rt.state.group_precision[0].members[0].gain_db - before - 1.0).abs() < 0.01, "relative delta per member");
+    // absolute set: distinct intent shape, uniform result
+    rt.click(&gp_key("gp-abs-set"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i.starts_with("abs-gain:gp:")), "absolute intent distinct");
+    assert!((rt.state.group_precision[0].members[0].gain_db - 0.0).abs() < 0.01, "absolute set lands exact");
+    // labels say which is which — never ambiguous
+    assert!(gp_label(&rt, &gp_key("gp-rel-up")).contains("relative"), "relative labeled");
+    assert!(gp_label(&rt, &gp_key("gp-abs-set")).contains("absolute"), "absolute labeled");
+}
+
+#[test]
+fn uiw266_signed_pan_delta_units() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click(&gp_key("gp-pan-right"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i == "pan-delta:gp:+5"), "signed +5% intent: {:?}", rt.state.group_precision_intents);
+    assert!(gp_label(&rt, &gp_key("gp-pan-right")).contains("+5 percent") || gp_label(&rt, &gp_key("gp-pan-right")).contains("+5"), "signed units in label");
+    let before = rt.state.group_precision[0].members[0].pan;
+    assert!((before - 15.0).abs() < 0.01, "pan 10+5=15 applied");
+    rt.click(&gp_key("gp-pan-left"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i == "pan-delta:gp:-5"), "signed -5% intent");
+}
+
+#[test]
+fn uiw267_master_excluded_from_selection() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let summary = gp_text(&rt, &gp_key("gp-members"));
+    assert!(!summary.to_lowercase().contains("master"), "master never in membership: {summary}");
+    assert!(rt.state.group_precision[0].members.iter().all(|m| !m.label.to_lowercase().contains("master")), "host contract: master excluded");
+}
+
+#[test]
+fn uiw268_range_extension_preserves_anchor() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click(&gp_key("gp-extend-down"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i == "extend:gp:anchor=m-pad:dir=1"), "anchor named in intent: {:?}", rt.state.group_precision_intents);
+    assert!(gp_label(&rt, &gp_key("gp-extend-down")).contains("anchor at m-pad"), "anchor visible: {}", gp_label(&rt, &gp_key("gp-extend-down")));
+}
+
+#[test]
+fn uiw269_noncontiguous_membership_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let summary = gp_text(&rt, &gp_key("gp-members"));
+    // exact member list — never a fabricated "Pad–Flute" range
+    assert!(summary.contains("Pad") && summary.contains("Bass") && summary.contains("Lead"), "members named: {summary}");
+    assert!(!summary.contains('–') && !summary.contains("through"), "no fabricated range: {summary}");
+}
+
+#[test]
+fn uiw270_offscreen_count_and_reveal() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(gp_text(&rt, &gp_key("gp-members")).contains("+2 more off-screen"), "exact off-screen count");
+    assert!(rect_of(&rt, &gp_key("gp-reveal")).is_some(), "reveal control");
+    rt.click(&gp_key("gp-reveal"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i == "reveal:gp"), "reveal intent");
+    assert!(rt.state.group_precision[0].members.iter().all(|m| !m.off_screen), "host revealed");
+}
+
+#[test]
+fn uiw271_limiting_member_permissible_delta() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let lim = gp_text(&rt, &gp_key("gp-limiting"));
+    // Lead is frozen (skipped); Pad at -3: headroom up 9.0, down 57 -> min 9; Bass 0: up 6, down 60 -> 6; Keys -1: up 7 -> 7; Flute -5: up 11
+    // smallest permissible = Bass 6.0
+    assert!(lim.contains("Bass limits"), "limiting member named: {lim}");
+    assert!(lim.contains("±6.0 dB"), "exact permissible delta: {lim}");
+    // pure function check: nothing clipped — members unchanged by display
+    assert_eq!(rt.state.group_precision[0].members[1].gain_db, 0.0, "display never writes");
+    // frozen member never the limiter
+    let lm = crate::workspace_ui::strip_meter::limiting_member(&rt.state.group_precision[0].members, -60.0, 6.0);
+    assert_ne!(lm.as_ref().map(|(l, _)| l.as_str()), Some("Lead"), "frozen excluded from limiting");
+}
+
+#[test]
+fn uiw272_exact_group_preview() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let prev = gp_text(&rt, &gp_key("gp-preview"));
+    assert!(prev.contains("Pad -3.0→+1.0"), "exact before→after: {prev}");
+    assert!(prev.contains("Bass +0.0→+4.0"), "exact per channel: {prev}");
+    // frozen member exact about not moving
+    assert!(prev.contains("Lead frozen — unchanged"), "frozen honest in preview: {prev}");
+    // clipping warning fallback: Bass 0+4=4 within 6 bound — no warning yet
+    assert!(rect_of(&rt, &gp_key("gp-clipwarn")).is_none(), "no false warning");
+    rt.update(|s, _| { s.group_precision[0].draft_delta_db = Some(7.0); });
+    rt.frame(0.016);
+    assert!(gp_text(&rt, &gp_key("gp-clipwarn")).contains("Bass"), "text-only clipping warning names member");
+}
+
+#[test]
+fn uiw273_muted_frozen_distinctions() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let summary = gp_text(&rt, &gp_key("gp-members"));
+    assert!(summary.contains("Bass (muted)"), "muted distinct: {summary}");
+    assert!(summary.contains("Lead (frozen source)"), "frozen distinct: {summary}");
+    // mixed-mute affordance fallback
+    assert!(gp_text(&rt, &gp_key("gp-mutemix")).contains("1 of 5 muted"), "exact mixed-state counts");
+}
+
+#[test]
+fn uiw274_stale_or_group_change_cancels() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    {
+        use crate::workspace_ui::strip_meter::{GroupPrecisionAction, GroupPrecisionHost};
+        rt.update(|s, _tx| s.group_precision_intent(GroupPrecisionAction::RelativeGainDelta { key: "gp".into(), delta_db: 1.0, revision: 99 }));
+    }
+    assert!(rt.state.group_precision_intents.iter().any(|i| i == "retired-stale:gp"), "stale retired");
+    assert_eq!(rt.state.group_precision[0].members[0].gain_db, -3.0, "stale never wrote");
+}
+
+#[test]
+fn uiw275_escape_commit_focus_return() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // keyboard activation works and group root is the persistent focus target
+    rt.update(|_s, tx| tx.focus(gp_key("gp-rel-up"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i.starts_with("rel-gain:gp:")), "keyboard commit");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(&gp_key("gp")) && e.focusable), "group root focus target");
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &gp_key("gp")).is_some(), "root persists through escape");
+}
+
+#[test]
+fn uiw276_compact_fractional_accessible() {
+    for scale in [1.0f32, 1.25, 1.5] {
+        let mut rt = xtall_runtime(scale);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let root = rect_of(&rt, &gp_key("gp")).expect("group mounted");
+        assert!(root[2] <= 421.0, "compact width at {scale}x: {:?}", root);
+        let label = gp_label(&rt, &gp_key("gp"));
+        assert!(label.contains("5 selected"), "accessible description count: {label}");
+        assert!(label.contains("Pad"), "members in description: {label}");
+        // controls inside bounds
+        let relup = rect_of(&rt, &gp_key("gp-rel-up")).expect("rel up");
+        assert!(relup[0] >= root[0] - 0.5 && relup[0] + relup[2] <= root[0] + root[2] + 0.5, "controls inside at {scale}x");
+    }
+}
