@@ -335,6 +335,55 @@ fn chord_stamp_preflights_capacity_trim_and_pitch_before_publishing() -> Result<
 }
 
 #[test]
+fn staccato_gates_playable_tails_without_reordering_doubles_or_touching_archives() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    ctl.set_tempo(120.)?;
+    ctl.insert_note(&clip(&ctl, id), 240, 60, 1, 77)?;
+    ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 500 - BAR)?;
+    ctl.change_midi(&clip(&ctl, id), "Sparse patch fixture", |grid| {
+        grid.fields[PATTERN]["midi"]["tone"] = json!({"preset":"Silk", "patch":{"attack":137}});
+        grid.fields["future"] = json!({"id":9007199254740993_u64});
+        Ok(true)
+    })?;
+    let source = clip(&ctl, id);
+    let before = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    let group = [3, 0, 4, 2];
+    let grid = DocumentController::midi_grid(&source)?;
+    // The trimmed E sounds for 237 ticks; the two Cs share an onset but
+    // have independent lengths. The unselected C at 720 is archived.
+    assert_eq!(
+        grid.staccato_plan(&group, ctl.midi_window(&source), 50)?,
+        [
+            note(263, 118, 64, 90),
+            note(287, 90, 67, 122),
+            note(240, 1, 60, 77),
+            note(240, 130, 60, 4),
+        ]
+    );
+    for invalid in [&[][..], &[2, 2], &[2, 1], &[2, 5]] {
+        assert!(ctl.staccato_notes(&source, invalid, 50).is_err());
+    }
+    for percent in [0, 100, 255] {
+        assert!(ctl.staccato_notes(&source, &group, percent).is_err());
+    }
+    assert_eq!(ctl.staccato_notes(&source, &[4], 1)?, 0);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    assert_eq!(ctl.staccato_notes(&source, &group, 50)?, 3);
+    let result = clip(&ctl, id);
+    let mut expected = grid.fields;
+    for (index, duration) in [(0usize, 90), (2, 130), (3, 118)] {
+        expected[PATTERN]["midi"]["notes"][index]["duration"] = json!(duration);
+    }
+    assert_eq!(DocumentController::midi_grid(&result)?.fields, expected);
+    assert!(ctl.staccato_notes(&source, &group, 50).is_err());
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+    assert!(ctl.undo()? && Arc::ptr_eq(&before, ctl.project()));
+    assert!(ctl.redo()? && Arc::ptr_eq(&result, &clip(&ctl, id)));
+    Ok(())
+}
+
+#[test]
 fn legato_uses_unselected_attacks_and_keeps_doubles_and_archives() -> Result<()> {
     let (_folder, mut ctl, id) = rolled_chord()?;
     // Existing short C starts at 240; double it with a long overlapping C.

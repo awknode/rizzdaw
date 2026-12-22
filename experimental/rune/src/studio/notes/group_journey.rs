@@ -1287,6 +1287,80 @@ fn split_notes_at_step_keeps_both_halves_and_stationary_selection() -> anyhow::R
 }
 
 #[test]
+fn staccato_period_previews_each_release_and_rebinds_the_selection_once() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let original = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let grid = Controller::midi_grid(current(&rt.state).unwrap())?;
+    let mut expected = published(&rt.state);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text(".".into()));
+    assert!(rt.find("notes-staccato-entry").is_some());
+    assert!(rt.find("roll-repeat-ghost-0").is_some());
+    let preview = super::length::preview(&rt.state, &grid).unwrap();
+    assert_eq!((preview[0].duration, preview[1].duration), (180, 97));
+    for bad in ["0", "100%", "50.5", "-2", "1%%"] {
+        key(&mut rt, rune::Key::Command('a'));
+        rt.paste(bad);
+        rt.frame(0.016);
+        assert!(super::length::preview(&rt.state, &grid).is_none());
+        key(&mut rt, rune::Key::Enter);
+        assert!(rt.find("notes-staccato-entry").is_some());
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    }
+    key(&mut rt, rune::Key::Command('a'));
+    rt.paste("25%");
+    rt.frame(0.016);
+    let preview = super::length::preview(&rt.state, &grid).unwrap();
+    assert_eq!(
+        super::length::preview_caption(&rt.state, &preview)
+            .unwrap()
+            .0,
+        "25% · 48–90t"
+    );
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    key(&mut rt, rune::Key::Enter);
+    expected[0].2 = 90;
+    expected[1].2 = 48;
+    assert_eq!(published(&rt.state), expected);
+    assert_pair_selected(&rt.state);
+    assert_eq!(
+        selected_note_index(&rt.state, current(&rt.state).unwrap()),
+        Some(1)
+    );
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()? && Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn staccato_button_cancels_and_rejects_stale_selection_or_revision() -> anyhow::Result<()> {
+    let mut rt = select_pair_in(super::tests::studio_runtime_sized(1440., 620.)?)?;
+    let original = rt.state.song.doc().clone();
+    let clip = current(&rt.state).unwrap().clone();
+    let open = |rt: &mut Runtime<Studio>| {
+        rt.click("notes-staccato");
+        rt.frame(0.016);
+        assert!(rt.find("notes-staccato-entry").is_some());
+    };
+    open(&mut rt);
+    key(&mut rt, rune::Key::Escape);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    open(&mut rt);
+    rt.state.notes.batch.clear(); // Primary remains, but its partner was deselected.
+    key(&mut rt, rune::Key::Enter);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    open(&mut rt);
+    rt.state.song.ctl.insert_note(&clip, 0, 41, 12, 100)?;
+    assert!(rt.state.song.ctl.undo()?);
+    key(&mut rt, rune::Key::Enter);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    assert_eq!(rt.state.song.ctl.undo_stack().redo_len(), 1);
+    Ok(())
+}
+
+#[test]
 fn legato_shortcut_joins_selected_releases_in_one_undo() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let original = rt.state.song.doc().clone();

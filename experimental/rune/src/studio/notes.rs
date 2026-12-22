@@ -60,6 +60,7 @@ struct NotesTiers {
     /// w < 1050: the quantize/shift-all pattern cluster hides.
     narrow: bool,
     length: bool,
+    staccato: bool,
     /// w < 850: file, grid-step and edit-row controls yield to Snap and append.
     slim: bool,
     /// Default rows: three octaves at full height, two when compact, one
@@ -1368,6 +1369,13 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == "p" => return pick_step(s, tx),
         rune::Key::Text(ref key) if key == "o" => return pick_onset(s, tx),
+        rune::Key::Text(ref key) if key == "." => {
+            if !tx.key_repeat() && !tx.text_focused() {
+                length::staccato_entry(s, tx);
+                tx.instant();
+            }
+            return true;
+        }
         rune::Key::Text(ref key)
             if cfg!(feature = "workspace-experimental") && (key == "v" || key == "m") =>
         {
@@ -1705,10 +1713,11 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
             }
         }
         if tiers.length {
-            items.push((
-                "notes-length".to_owned(),
-                grid.length_limit(&group, window.clone()).is_ok(),
-            ));
+            let editable = grid.length_limit(&group, window.clone()).is_ok();
+            items.push(("notes-length".to_owned(), editable));
+            if tiers.staccato {
+                items.push(("notes-staccato".to_owned(), editable));
+            }
         }
         if tiers.selection_velocity() {
             for delta in VELOCITY_DELTAS {
@@ -1749,6 +1758,7 @@ fn toolbar_cursor_index(s: &Studio, items: &[(String, bool)]) -> Option<usize> {
                         | "notes-clip-prev"
                         | "notes-clip-next"
                         | "notes-length"
+                        | "notes-staccato"
                 ))
                 && Some(key) == s.notes.toolbar_cursor.as_ref()
         })
@@ -1773,6 +1783,7 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         | "notes-scale-velocity"
         | "notes-ramp-velocity"
         | "notes-length"
+        | "notes-staccato"
         | "notes-step-back"
         | "notes-step-insert"
         | "notes-chord"
@@ -2058,6 +2069,11 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
     }
     if key == "notes-length" {
         length::open(s, tx);
+        return true;
+    }
+    if key == "notes-staccato" {
+        length::staccato_entry(s, tx);
+        tx.instant();
         return true;
     }
     let Some(clip) = current(s).cloned() else {
@@ -2460,6 +2476,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         shape,
         // Length spans 690..752; velocity starts at w-344, Remove at w-106.
         length: !cramped && (w >= 1100. * u || (narrow && w >= 860. * u)),
+        // Reserve 84 points after Length and at least 102 for the release.
+        staccato: !cramped && w >= 1360. * u,
         cramped,
         narrow,
         slim,
@@ -3129,7 +3147,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 "Piano roll for {}. {} notes, {} bars. {}Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. {primary}+Shift+Left or Right moves the loop one pass earlier or later. {primary}+Shift+W previews a copy one stored loop earlier in this clip, {primary}+Shift+D one loop later. Enter applies, Escape cancels. {primary}+Shift+P compares with the stored loop. {primary}+Shift+Home reveals its first missed edge without seeking. {primary}+Shift+End extends the loop to cover the selection without toggling playback. {primary}+Shift+Page Up selects attacks in the loop, Page Down with the same modifiers includes held notes. ",
                 "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. Q picks up its written duration as an exact advance and gate. N rests one step. B or C finds the previous or next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
                 "{primary}+Shift+M previews moving the first attack to the step cursor. {primary}+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
-                "{primary}+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
+                "Period previews staccato. Type a percentage of each playable length, Enter applies, Escape cancels. {primary}+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
                 "{primary}+Shift+H accents every nth selected attack, counting chords once. {}",
                 "{primary}+Shift+Up doubles the loop from its start, {primary}+Shift+Down halves an even tick span. Shift+Page Up or Page Down doubles or halves the loop while keeping its end fixed. Shift+Up/Down transposes the selection one semitone. {primary}+Shift+L joins each selected note to the next attack of its pitch. {primary}+Shift+B splits selected sustains at the step cursor. ",
                 "Shift-click toggles notes; Shift-drag empty cells selects a rectangle. {primary}+Shift+U selects all attacks at the primary note's onset. {primary}+Shift+G selects attacks between two source ticks, excluding the end. ",
@@ -4274,7 +4292,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let end = grid.bars * BAR;
         let enabled = |key: &str| items.iter().any(|(name, on)| name == key && *on);
         let (release, detail) = release_readout(s, clip, n);
-        let release_w = w - 1174. * u;
+        let release_x = if tiers.staccato { 844. } else { 760. } * u;
+        let release_w = w - release_x - 414. * u;
         if release_w >= 102. * u && !repeating {
             panel = panel.child(
                 p.label(release, 11., 600., p.dim)
@@ -4283,7 +4302,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .help(detail.clone())
                     .size(release_w, 18. * u)
                     .truncate()
-                    .absolute(760. * u, y + 6. * u),
+                    .absolute(release_x, y + 6. * u),
             );
         }
         let summary = if !use_title
@@ -4403,6 +4422,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 toolbar_wire(
                     p.control("notes-length", &caption, 62., false, |_| {})
                         .label(format!("Exact length in ticks for {count} selected"))
+                        .help("Set one length in ticks. For proportional staccato press period (.) on the grid.")
                         .disabled(!enabled("notes-length"))
                         .on_press(length::open),
                     "notes-length",
@@ -4414,6 +4434,31 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             if let Some(field) = length::field(s, p, false) {
                 panel = panel.child(field.absolute(690. * u, y));
             }
+        }
+        if tiers.staccato {
+            let key = "notes-staccato";
+            let source = clip.clone();
+            let expected = group.clone();
+            let revision = s.song.ctl.document_revision();
+            let help = "Staccato · shorten selected notes by gate percentage. Grid: period (.) previews 50%.";
+            let button = p
+                .control(key, "Staccato", 78., false, |_| {})
+                .label(help)
+                .help(help)
+                .disabled(!enabled(key))
+                .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                    if s.song.ctl.document_revision() == revision
+                        && current(s).is_some_and(|c| Arc::ptr_eq(c, &source))
+                        && batch::indices(s, &source) == expected
+                    {
+                        length::staccato_entry(s, tx);
+                        tx.instant();
+                    }
+                });
+            toolbar = toolbar.child(
+                toolbar_wire(button, key, cursor_key.as_deref() == Some(key), p.accent)
+                    .absolute(760. * u, y),
+            );
         }
         if tiers.selection_velocity() {
             if tiers.slim && lane_visible {

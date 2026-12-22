@@ -18,6 +18,9 @@ enum Command {
     Repeat,
     Ratchet,
     Strum,
+    Staccato {
+        rate: u32,
+    },
     Accent,
     Velocity(expression::Mode),
     Onsets,
@@ -157,6 +160,11 @@ fn repeat_notes_requires_exact_whole_tick_intervals() {
 impl Target {
     fn resolve(&self, s: &Studio) -> Option<Arc<Clip>> {
         let clip = current(s)?;
+        if let Command::Staccato { rate } = self.command
+            && rate != s.song.ctl.render_rate()
+        {
+            return None;
+        }
         if let Command::LoopCopy { rate, primary, .. } = self.command
             && (rate != s.song.ctl.render_rate() || selected_note_index(s, clip) != Some(primary))
         {
@@ -219,6 +227,7 @@ pub(super) fn dismiss(s: &mut Studio, tx: &mut Tx) -> bool {
         Command::Repeat => ("notes-repeat-entry", "notes-grid"),
         Command::Ratchet => ("notes-ratchet-entry", "notes-grid"),
         Command::Strum => ("notes-strum-entry", "notes-grid"),
+        Command::Staccato { .. } => ("notes-staccato-entry", "notes-grid"),
         Command::Accent => ("notes-accent-entry", "notes-grid"),
         Command::Velocity(_) => ("notes-shape-entry", "notes-grid"),
         Command::Onsets => ("notes-onsets-entry", "notes-grid"),
@@ -467,6 +476,17 @@ pub(super) fn strum_entry(s: &mut Studio, tx: &mut Tx) {
     open_pattern(s, tx, Command::Strum);
 }
 
+pub(super) fn staccato_entry(s: &mut Studio, tx: &mut Tx) {
+    let rate = s.song.ctl.render_rate();
+    open_pattern(s, tx, Command::Staccato { rate });
+}
+
+fn gate_percent(text: &str) -> Option<u8> {
+    let text = text.trim();
+    let digits = text.strip_suffix('%').unwrap_or(text);
+    digits.parse().ok().filter(|n| (1..=99).contains(n))
+}
+
 pub(super) fn accent_entry(s: &mut Studio, tx: &mut Tx) {
     open_pattern(s, tx, Command::Accent);
 }
@@ -510,7 +530,9 @@ fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
         return;
     }
     if group.is_empty() {
-        s.notice = if matches!(command, Command::Velocity(_)) {
+        s.notice = if matches!(command, Command::Staccato { .. }) {
+            "Select notes for staccato first"
+        } else if matches!(command, Command::Velocity(_)) {
             "Select notes to shape velocity"
         } else {
             "Select notes to repeat"
@@ -533,6 +555,12 @@ fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
     };
     if group.iter().any(|&i| i >= grid.notes.len()) {
         s.notice = "Selection changed · select notes again".into();
+        return;
+    }
+    if matches!(command, Command::Staccato { .. })
+        && let Err(err) = grid.length_limit(&group, s.song.ctl.midi_window(clip))
+    {
+        s.notice = err.to_string();
         return;
     }
     if matches!(command, Command::Velocity(expression::Mode::Ramp))
@@ -558,6 +586,10 @@ fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
         command,
     };
     let (field, message) = match command {
+        Command::Staccato { .. } => (
+            "notes-staccato-entry",
+            format!("Staccato · {} notes · keep 1–99% of each playable length · Enter applies · Esc cancels", target.group.len()),
+        ),
         Command::Velocity(mode) => ("notes-shape-entry", format!("{} · Enter applies · Esc cancels", mode.hint())),
         Command::Accent => ("notes-accent-entry", "Accent every nth attack · e.g. 2 +10 · chords count once · includes selected trimmed notes".into()),
         Command::Strum => (
@@ -587,6 +619,10 @@ fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
         ..Default::default()
     };
     tx.focus(field, false);
+    if matches!(command, Command::Staccato { .. }) {
+        s.notes.length.edit = TextEdit::new("50".to_owned());
+        tx.select_all_text(field);
+    }
 }
 
 fn levels(notes: &[MidiNote]) -> Option<String> {
@@ -642,6 +678,23 @@ pub(super) fn velocity_hint(s: &Studio, preview: Option<&[u8]>) -> Option<String
 pub(super) fn preview_caption(s: &Studio, notes: &[MidiNote]) -> Option<(String, String)> {
     let target = s.notes.length.target.as_ref()?;
     match target.command {
+        Command::Staccato { .. } => {
+            let percent = gate_percent(&s.notes.length.edit.text)?;
+            let min = notes.iter().map(|n| n.duration).min()?;
+            let max = notes.iter().map(|n| n.duration).max()?;
+            let ticks = if min == max {
+                min.to_string()
+            } else {
+                format!("{min}–{max}")
+            };
+            Some((
+                format!("{percent}% · {ticks}t"),
+                format!(
+                    "Staccato {percent}% · {} notes · {ticks} ticks",
+                    notes.len()
+                ),
+            ))
+        }
         Command::Accent => {
             let range = levels(notes)?;
             let voices = notes.len();
@@ -711,6 +764,13 @@ pub(super) fn preview<'a>(
     s.song.ctl.ensure_midi_batch_ready().ok()?;
     if matches!(target.command, Command::Move(_) | Command::LoopCopy { .. }) {
         return Some(std::borrow::Cow::Borrowed(&entry.moved));
+    }
+    if matches!(target.command, Command::Staccato { .. }) {
+        let percent = gate_percent(&entry.edit.text)?;
+        return grid
+            .staccato_plan(&target.group, s.song.ctl.midi_window(&source), percent)
+            .ok()
+            .map(std::borrow::Cow::Owned);
     }
     if matches!(target.command, Command::Accent) {
         let (every, delta) = parse_accent(&entry.edit.text)?;
@@ -843,6 +903,36 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
             s.notes.length.message.clone_from(&s.notice);
             tx.focus("notes-onsets-entry", false);
         }
+        return;
+    }
+    if let Command::Staccato { .. } = target.command {
+        if tx.key_repeat() {
+            return;
+        }
+        if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+            s.notice = "Finish the note gesture first".into();
+        } else if let Some(percent) = gate_percent(&s.notes.length.edit.text) {
+            let mut changed = 0;
+            batch::edit_selection(s, &source, |ctl, group| {
+                changed = ctl.staccato_notes(&source, group, percent)?;
+                Ok(())
+            });
+            if s.notice.is_empty() {
+                cancel(s);
+                s.notice = if changed == 0 {
+                    "Staccato · already at the one-tick minimum".into()
+                } else {
+                    format!("Staccato {percent}% · {changed} notes shortened")
+                };
+                tx.focus("notes-grid", false);
+                return;
+            }
+        } else {
+            s.notice = "Enter a whole gate percentage from 1 to 99, e.g. 50%".into();
+        }
+        s.notes.length.error = true;
+        s.notes.length.message.clone_from(&s.notice);
+        tx.focus("notes-staccato-entry", false);
         return;
     }
     if let Command::Velocity(mode) = target.command {
@@ -1062,6 +1152,12 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
             "notes-shape-entry",
             format!("Velocity for {count} selected notes. {}", mode.hint()),
             mode.hint(),
+            "notes-grid",
+        ),
+        Command::Staccato { .. } if repeat => (
+            "notes-staccato-entry",
+            format!("Staccato gate for {count} selected notes, 1 to 99 percent"),
+            "Keep a percentage of each playable length. Round down to whole ticks, minimum one. Attacks stay fixed. Enter applies. Escape cancels.",
             "notes-grid",
         ),
         Command::Strum if repeat => (

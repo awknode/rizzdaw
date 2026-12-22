@@ -483,6 +483,28 @@ impl Grid {
         Ok(copies)
     }
 
+    /// Shorten each playable sustain independently. Match the caller's index
+    /// order even for unsorted chords and doubles. Round down so every gate
+    /// below 100% shortens a multi-tick note; retain one tick at minimum.
+    pub fn staccato_plan(
+        &self,
+        indices: &[usize],
+        window: std::ops::Range<i64>,
+        percent: u8,
+    ) -> Result<Vec<Note>> {
+        ensure!((1..=99).contains(&percent), "Gate must be 1–99%");
+        let end = window.end.min(self.bars * BAR);
+        self.length_limit(indices, window)?;
+        let mut notes = Vec::with_capacity(indices.len());
+        for &index in indices {
+            let mut note = self.notes[index];
+            let playable = note.duration.min(end - note.start);
+            note.duration = (playable * i64::from(percent) / 100).max(1);
+            notes.push(note);
+        }
+        Ok(notes)
+    }
+
     /// Largest common duration that preserves every selected onset. A
     /// selected attack hidden before the source slip cannot be resized.
     pub fn length_limit(&self, indices: &[usize], window: std::ops::Range<i64>) -> Result<i64> {
@@ -1309,6 +1331,28 @@ impl DocumentController {
             Ok(true)
         })?;
         Ok(added)
+    }
+
+    pub fn staccato_notes(
+        &mut self,
+        source: &Arc<Clip>,
+        indices: &[usize],
+        percent: u8,
+    ) -> Result<usize> {
+        self.ensure_midi_batch_ready()?;
+        let window = self.midi_window(source);
+        let mut changed = 0;
+        self.change_midi(source, "Staccato notes", |grid| {
+            let notes = grid.staccato_plan(indices, window, percent)?;
+            for (&index, note) in indices.iter().zip(notes) {
+                if grid.notes[index].duration != note.duration {
+                    grid.notes[index].duration = note.duration;
+                    changed += 1;
+                }
+            }
+            Ok(changed > 0)
+        })?;
+        Ok(changed)
     }
 
     /// Join each selected release to the next distinct attack of that pitch
