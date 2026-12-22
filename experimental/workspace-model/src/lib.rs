@@ -344,11 +344,16 @@ pub struct FloatingRoot {
 pub struct Workspace {
     main: LayoutNode,
     floats: Vec<FloatingRoot>,
+    revision: u64,
 }
 
 impl Workspace {
     pub fn new(main: LayoutNode, floats: Vec<FloatingRoot>) -> Self {
-        Self { main, floats }
+        Self {
+            main,
+            floats,
+            revision: 0,
+        }
     }
 
     pub const fn main(&self) -> &LayoutNode {
@@ -357,6 +362,20 @@ impl Workspace {
 
     pub fn floats(&self) -> &[FloatingRoot] {
         &self.floats
+    }
+
+    /// Monotonically increasing committed topology revision.
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Start an owned transaction at the current revision. The transaction is
+    /// a clone, so preview and cancel never mutate this workspace.
+    pub fn begin_transaction(&self) -> WorkspaceTransaction {
+        WorkspaceTransaction {
+            base_revision: self.revision,
+            workspace: self.clone(),
+        }
     }
 
     pub fn validate(&self, panels: &PanelCatalog) -> Result<WorkspaceMetrics, ValidationError> {
@@ -840,4 +859,877 @@ fn partition_length(total: f64, ratio_bp: u16, first_minimum: f64, second_minimu
     } else {
         ideal
     }
+}
+
+/// Which side of a newly created split is occupied by moved content.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum SplitSide {
+    First,
+    Second,
+}
+
+/// Destination for moving one panel in a transaction.
+///
+/// `BesideGroup` preserves the target subtree and creates a new split. The
+/// panel is wrapped in a host-identified tab group. `NewFloatingRoot` creates
+/// a bounded floating root using host-supplied window geometry. Targets may be
+/// in any window, so both forms support cross-window moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PanelMoveTarget {
+    /// Insert into an existing tab group. `index` is interpreted after the
+    /// moving panel has been removed, which makes same-group reordering
+    /// deterministic; `index == len` appends.
+    Tabs {
+        group: GroupId,
+        index: usize,
+        activate: bool,
+    },
+    BesideGroup {
+        target_group: GroupId,
+        new_split_group: GroupId,
+        new_tab_group: GroupId,
+        axis: Axis,
+        ratio_bp: u16,
+        side: SplitSide,
+    },
+    NewFloatingRoot {
+        window: WindowId,
+        rect: Rect,
+        new_tab_group: GroupId,
+    },
+}
+
+/// Destination for moving a whole group subtree in a transaction. The moved
+/// subtree keeps its internal tabs, splits, panel ordering and active state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GroupMoveTarget {
+    BesideGroup {
+        target_group: GroupId,
+        new_split_group: GroupId,
+        axis: Axis,
+        ratio_bp: u16,
+        side: SplitSide,
+    },
+    NewFloatingRoot {
+        window: WindowId,
+        rect: Rect,
+    },
+}
+
+/// Transaction or move failure. Transaction operations transform and validate
+/// a candidate clone first; when any error is returned the staged workspace is
+/// left unchanged.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TransactionError {
+    Validation(ValidationError),
+    StaleRevision {
+        expected: u64,
+        actual: u64,
+    },
+    RevisionOverflow,
+    UnknownPanel {
+        panel: PanelId,
+    },
+    UnknownGroup {
+        group: GroupId,
+    },
+    TargetGroupNotFound {
+        group: GroupId,
+    },
+    TargetNotTabGroup {
+        group: GroupId,
+    },
+    InvalidTabIndex {
+        group: GroupId,
+        index: usize,
+        len: usize,
+    },
+    EmptyMainWorkspace,
+}
+
+impl fmt::Display for TransactionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Validation(error) => write!(f, "transaction validation failed: {error}"),
+            Self::StaleRevision { expected, actual } => write!(
+                f,
+                "transaction expected workspace revision {expected}, found {actual}"
+            ),
+            Self::RevisionOverflow => f.write_str("workspace revision overflow"),
+            Self::UnknownPanel { panel } => {
+                write!(f, "panel {} is not owned by the workspace", panel.0)
+            }
+            Self::UnknownGroup { group } => {
+                write!(f, "group {} is not owned by the workspace", group.0)
+            }
+            Self::TargetGroupNotFound { group } => {
+                write!(f, "target group {} does not exist after removal", group.0)
+            }
+            Self::TargetNotTabGroup { group } => {
+                write!(f, "target group {} is not a tab group", group.0)
+            }
+            Self::InvalidTabIndex { group, index, len } => write!(
+                f,
+                "tab insertion index {} is outside target group {} length {}",
+                index, group.0, len
+            ),
+            Self::EmptyMainWorkspace => f.write_str("move would leave the main workspace empty"),
+        }
+    }
+}
+
+impl Error for TransactionError {}
+
+impl From<ValidationError> for TransactionError {
+    fn from(error: ValidationError) -> Self {
+        Self::Validation(error)
+    }
+}
+
+/// Geometry and metrics for a staged transaction. Constructing this value does
+/// not mutate the committed workspace.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TransactionPreview {
+    pub base_revision: u64,
+    pub metrics: WorkspaceMetrics,
+    pub outcome: SolveOutcome,
+}
+
+/// Owned revision-checked workspace transaction.
+///
+/// A transaction clones the base workspace. `preview` solves the staged clone,
+/// `cancel` drops it, and `commit` validates it before atomically replacing the
+/// target workspace if its revision still equals `base_revision`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkspaceTransaction {
+    base_revision: u64,
+    workspace: Workspace,
+}
+
+impl WorkspaceTransaction {
+    pub const fn base_revision(&self) -> u64 {
+        self.base_revision
+    }
+
+    pub const fn staged_workspace(&self) -> &Workspace {
+        &self.workspace
+    }
+
+    /// Stage a panel move. The candidate is fully validated before it replaces
+    /// the transaction's staged workspace.
+    pub fn move_panel(
+        &mut self,
+        panels: &PanelCatalog,
+        panel: PanelId,
+        target: PanelMoveTarget,
+    ) -> Result<(), TransactionError> {
+        let mut detached = detach_workspace(&self.workspace);
+        if !remove_panel_detached(&mut detached, panel) {
+            return Err(TransactionError::UnknownPanel { panel });
+        }
+
+        match target {
+            PanelMoveTarget::Tabs {
+                group,
+                index,
+                activate,
+            } => {
+                ensure_tab_target(&detached, group)?;
+                let len = tab_len_detached(&detached, group).unwrap_or(0);
+                if index > len {
+                    return Err(TransactionError::InvalidTabIndex { group, index, len });
+                }
+                if !insert_panel_in_tabs_detached(&mut detached, group, panel, index, activate) {
+                    return Err(TransactionError::TargetGroupNotFound { group });
+                }
+            }
+            PanelMoveTarget::BesideGroup {
+                target_group,
+                new_split_group,
+                new_tab_group,
+                axis,
+                ratio_bp,
+                side,
+            } => {
+                ensure_any_group_target(&detached, target_group)?;
+                let moved = LayoutNode::Tabs(TabGroup {
+                    id: new_tab_group,
+                    members: vec![panel],
+                    active: panel,
+                });
+                if !insert_beside_detached(
+                    &mut detached,
+                    target_group,
+                    new_split_group,
+                    &moved,
+                    axis,
+                    ratio_bp,
+                    side,
+                ) {
+                    return Err(TransactionError::TargetGroupNotFound {
+                        group: target_group,
+                    });
+                }
+            }
+            PanelMoveTarget::NewFloatingRoot {
+                window,
+                rect,
+                new_tab_group,
+            } => {
+                let root = LayoutNode::Tabs(TabGroup {
+                    id: new_tab_group,
+                    members: vec![panel],
+                    active: panel,
+                });
+                detached.floats.push(DetachedFloatingRoot {
+                    window,
+                    rect,
+                    root: Some(root),
+                });
+            }
+        }
+
+        self.replace_staged(detached, panels)
+    }
+
+    /// Stage a whole-group move. The detached subtree is reinserted unchanged,
+    /// including for cross-window moves.
+    pub fn move_group(
+        &mut self,
+        panels: &PanelCatalog,
+        group: GroupId,
+        target: GroupMoveTarget,
+    ) -> Result<(), TransactionError> {
+        let mut detached = detach_workspace(&self.workspace);
+        let Some(moved) = remove_group_detached(&mut detached, group) else {
+            return Err(TransactionError::UnknownGroup { group });
+        };
+
+        match target {
+            GroupMoveTarget::BesideGroup {
+                target_group,
+                new_split_group,
+                axis,
+                ratio_bp,
+                side,
+            } => {
+                ensure_any_group_target(&detached, target_group)?;
+                if !insert_beside_detached(
+                    &mut detached,
+                    target_group,
+                    new_split_group,
+                    &moved,
+                    axis,
+                    ratio_bp,
+                    side,
+                ) {
+                    return Err(TransactionError::TargetGroupNotFound {
+                        group: target_group,
+                    });
+                }
+            }
+            GroupMoveTarget::NewFloatingRoot { window, rect } => {
+                detached.floats.push(DetachedFloatingRoot {
+                    window,
+                    rect,
+                    root: Some(moved),
+                });
+            }
+        }
+
+        self.replace_staged(detached, panels)
+    }
+
+    /// Validate and solve the staged workspace without touching the committed
+    /// workspace. `main_rect` is logical main-window content geometry.
+    pub fn preview(
+        &self,
+        panels: &PanelCatalog,
+        main_rect: Rect,
+    ) -> Result<TransactionPreview, TransactionError> {
+        let metrics = self.workspace.validate(panels)?;
+        let outcome = self.workspace.solve(panels, main_rect)?;
+        Ok(TransactionPreview {
+            base_revision: self.base_revision,
+            metrics,
+            outcome,
+        })
+    }
+
+    /// Cancel the transaction. Cancellation is a no-op by ownership and returns
+    /// the base revision for explicit host bookkeeping.
+    pub fn cancel(self) -> u64 {
+        self.base_revision
+    }
+
+    /// Validate and atomically commit the staged workspace if `target` is still
+    /// at the base revision. On success the target revision increments by one.
+    pub fn commit(
+        self,
+        target: &mut Workspace,
+        panels: &PanelCatalog,
+    ) -> Result<u64, TransactionError> {
+        let actual = target.revision();
+        if actual != self.base_revision {
+            return Err(TransactionError::StaleRevision {
+                expected: self.base_revision,
+                actual,
+            });
+        }
+        self.workspace.validate(panels)?;
+        let Some(next_revision) = actual.checked_add(1) else {
+            return Err(TransactionError::RevisionOverflow);
+        };
+        let mut committed = self.workspace;
+        committed.revision = next_revision;
+        *target = committed;
+        Ok(next_revision)
+    }
+
+    fn replace_staged(
+        &mut self,
+        detached: DetachedWorkspace,
+        panels: &PanelCatalog,
+    ) -> Result<(), TransactionError> {
+        let candidate = reassemble_workspace(detached)?;
+        candidate.validate(panels)?;
+        self.workspace = candidate;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct DetachedFloatingRoot {
+    window: WindowId,
+    rect: Rect,
+    root: Option<LayoutNode>,
+}
+
+#[derive(Clone, Debug)]
+struct DetachedWorkspace {
+    main: Option<LayoutNode>,
+    floats: Vec<DetachedFloatingRoot>,
+    revision: u64,
+}
+
+fn detach_workspace(workspace: &Workspace) -> DetachedWorkspace {
+    DetachedWorkspace {
+        main: Some(workspace.main.clone()),
+        floats: workspace
+            .floats
+            .iter()
+            .map(|floating| DetachedFloatingRoot {
+                window: floating.window,
+                rect: floating.rect,
+                root: Some(floating.root.clone()),
+            })
+            .collect(),
+        revision: workspace.revision,
+    }
+}
+
+fn reassemble_workspace(detached: DetachedWorkspace) -> Result<Workspace, TransactionError> {
+    let Some(main) = detached.main else {
+        return Err(TransactionError::EmptyMainWorkspace);
+    };
+    let floats = detached
+        .floats
+        .into_iter()
+        .filter_map(|floating| {
+            floating.root.map(|root| FloatingRoot {
+                window: floating.window,
+                rect: floating.rect,
+                root,
+            })
+        })
+        .collect();
+    Ok(Workspace {
+        main,
+        floats,
+        revision: detached.revision,
+    })
+}
+
+struct PanelRemoval {
+    node: Option<LayoutNode>,
+    removed: bool,
+}
+
+fn unchanged_panel_removal(node: &LayoutNode) -> PanelRemoval {
+    PanelRemoval {
+        node: Some(node.clone()),
+        removed: false,
+    }
+}
+
+fn remove_panel_node(node: &LayoutNode, panel: PanelId) -> PanelRemoval {
+    match node {
+        LayoutNode::Tabs(group) => {
+            if !group.members.contains(&panel) {
+                return unchanged_panel_removal(node);
+            }
+            let members = group
+                .members
+                .iter()
+                .copied()
+                .filter(|member| *member != panel)
+                .collect::<Vec<_>>();
+            if members.is_empty() {
+                return PanelRemoval {
+                    node: None,
+                    removed: true,
+                };
+            }
+            let active = if group.active == panel {
+                let Some(first_active) = members.first().copied() else {
+                    return PanelRemoval {
+                        node: None,
+                        removed: true,
+                    };
+                };
+                first_active
+            } else {
+                group.active
+            };
+            PanelRemoval {
+                node: Some(LayoutNode::Tabs(TabGroup {
+                    id: group.id,
+                    members,
+                    active,
+                })),
+                removed: true,
+            }
+        }
+        LayoutNode::Split(group) => {
+            let first = remove_panel_node(&group.first, panel);
+            if first.removed {
+                let node = match first.node {
+                    Some(new_first) => Some(rebuild_split(
+                        group,
+                        new_first,
+                        group.second.as_ref().clone(),
+                    )),
+                    None => Some(group.second.as_ref().clone()),
+                };
+                return PanelRemoval {
+                    node,
+                    removed: true,
+                };
+            }
+            let second = remove_panel_node(&group.second, panel);
+            if second.removed {
+                let node = match second.node {
+                    Some(new_second) => Some(rebuild_split(
+                        group,
+                        group.first.as_ref().clone(),
+                        new_second,
+                    )),
+                    None => Some(group.first.as_ref().clone()),
+                };
+                return PanelRemoval {
+                    node,
+                    removed: true,
+                };
+            }
+            unchanged_panel_removal(node)
+        }
+    }
+}
+
+fn remove_panel_detached(detached: &mut DetachedWorkspace, panel: PanelId) -> bool {
+    if let Some(main) = detached.main.as_ref() {
+        let removal = remove_panel_node(main, panel);
+        if removal.removed {
+            detached.main = removal.node;
+            return true;
+        }
+    }
+    for floating in &mut detached.floats {
+        if let Some(root) = floating.root.as_ref() {
+            let removal = remove_panel_node(root, panel);
+            if removal.removed {
+                floating.root = removal.node;
+                return true;
+            }
+        }
+    }
+    false
+}
+
+struct GroupRemoval {
+    node: Option<LayoutNode>,
+    removed: Option<LayoutNode>,
+}
+
+fn unchanged_group_removal(node: &LayoutNode) -> GroupRemoval {
+    GroupRemoval {
+        node: Some(node.clone()),
+        removed: None,
+    }
+}
+
+fn remove_group_node(node: &LayoutNode, group_id: GroupId) -> GroupRemoval {
+    if node.group_id() == group_id {
+        return GroupRemoval {
+            node: None,
+            removed: Some(node.clone()),
+        };
+    }
+    match node {
+        LayoutNode::Tabs(_) => unchanged_group_removal(node),
+        LayoutNode::Split(group) => {
+            let first = remove_group_node(&group.first, group_id);
+            if let Some(removed) = first.removed {
+                let node = match first.node {
+                    Some(new_first) => Some(rebuild_split(
+                        group,
+                        new_first,
+                        group.second.as_ref().clone(),
+                    )),
+                    None => Some(group.second.as_ref().clone()),
+                };
+                return GroupRemoval {
+                    node,
+                    removed: Some(removed),
+                };
+            }
+            let second = remove_group_node(&group.second, group_id);
+            if let Some(removed) = second.removed {
+                let node = match second.node {
+                    Some(new_second) => Some(rebuild_split(
+                        group,
+                        group.first.as_ref().clone(),
+                        new_second,
+                    )),
+                    None => Some(group.first.as_ref().clone()),
+                };
+                return GroupRemoval {
+                    node,
+                    removed: Some(removed),
+                };
+            }
+            unchanged_group_removal(node)
+        }
+    }
+}
+
+fn remove_group_detached(detached: &mut DetachedWorkspace, group: GroupId) -> Option<LayoutNode> {
+    if let Some(main) = detached.main.as_ref() {
+        let removal = remove_group_node(main, group);
+        if let Some(removed) = removal.removed {
+            detached.main = removal.node;
+            return Some(removed);
+        }
+    }
+    for floating in &mut detached.floats {
+        if let Some(root) = floating.root.as_ref() {
+            let removal = remove_group_node(root, group);
+            if let Some(removed) = removal.removed {
+                floating.root = removal.node;
+                return Some(removed);
+            }
+        }
+    }
+    None
+}
+
+fn rebuild_split(group: &SplitGroup, first: LayoutNode, second: LayoutNode) -> LayoutNode {
+    LayoutNode::Split(SplitGroup {
+        id: group.id,
+        axis: group.axis,
+        ratio_bp: group.ratio_bp,
+        first: Box::new(first),
+        second: Box::new(second),
+    })
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GroupKind {
+    Tabs,
+    Split,
+}
+
+fn find_group_kind_node(node: &LayoutNode, group_id: GroupId) -> Option<GroupKind> {
+    if node.group_id() == group_id {
+        return Some(match node {
+            LayoutNode::Tabs(_) => GroupKind::Tabs,
+            LayoutNode::Split(_) => GroupKind::Split,
+        });
+    }
+    match node {
+        LayoutNode::Tabs(_) => None,
+        LayoutNode::Split(group) => find_group_kind_node(&group.first, group_id)
+            .or_else(|| find_group_kind_node(&group.second, group_id)),
+    }
+}
+
+fn find_group_kind_detached(detached: &DetachedWorkspace, group: GroupId) -> Option<GroupKind> {
+    if let Some(kind) = detached
+        .main
+        .as_ref()
+        .and_then(|root| find_group_kind_node(root, group))
+    {
+        return Some(kind);
+    }
+    detached.floats.iter().find_map(|floating| {
+        floating
+            .root
+            .as_ref()
+            .and_then(|root| find_group_kind_node(root, group))
+    })
+}
+
+fn ensure_any_group_target(
+    detached: &DetachedWorkspace,
+    group: GroupId,
+) -> Result<(), TransactionError> {
+    if find_group_kind_detached(detached, group).is_some() {
+        Ok(())
+    } else {
+        Err(TransactionError::TargetGroupNotFound { group })
+    }
+}
+
+fn ensure_tab_target(detached: &DetachedWorkspace, group: GroupId) -> Result<(), TransactionError> {
+    match find_group_kind_detached(detached, group) {
+        Some(GroupKind::Tabs) => Ok(()),
+        Some(GroupKind::Split) => Err(TransactionError::TargetNotTabGroup { group }),
+        None => Err(TransactionError::TargetGroupNotFound { group }),
+    }
+}
+
+fn tab_len_node(node: &LayoutNode, group_id: GroupId) -> Option<usize> {
+    match node {
+        LayoutNode::Tabs(group) if group.id == group_id => Some(group.members.len()),
+        LayoutNode::Tabs(_) => None,
+        LayoutNode::Split(group) => {
+            tab_len_node(&group.first, group_id).or_else(|| tab_len_node(&group.second, group_id))
+        }
+    }
+}
+
+fn tab_len_detached(detached: &DetachedWorkspace, group_id: GroupId) -> Option<usize> {
+    if let Some(len) = detached
+        .main
+        .as_ref()
+        .and_then(|root| tab_len_node(root, group_id))
+    {
+        return Some(len);
+    }
+    detached.floats.iter().find_map(|floating| {
+        floating
+            .root
+            .as_ref()
+            .and_then(|root| tab_len_node(root, group_id))
+    })
+}
+
+fn insert_panel_in_tabs_node(
+    node: &LayoutNode,
+    target: GroupId,
+    panel: PanelId,
+    index: usize,
+    activate: bool,
+) -> (LayoutNode, bool) {
+    match node {
+        LayoutNode::Tabs(group) => {
+            if group.id != target || index > group.members.len() {
+                return (node.clone(), false);
+            }
+            let mut members = group.members.clone();
+            members.insert(index, panel);
+            (
+                LayoutNode::Tabs(TabGroup {
+                    id: group.id,
+                    members,
+                    active: if activate { panel } else { group.active },
+                }),
+                true,
+            )
+        }
+        LayoutNode::Split(group) => {
+            let (new_first, inserted_first) =
+                insert_panel_in_tabs_node(&group.first, target, panel, index, activate);
+            if inserted_first {
+                return (
+                    rebuild_split(group, new_first, group.second.as_ref().clone()),
+                    true,
+                );
+            }
+            let (new_second, inserted_second) =
+                insert_panel_in_tabs_node(&group.second, target, panel, index, activate);
+            if inserted_second {
+                return (
+                    rebuild_split(group, group.first.as_ref().clone(), new_second),
+                    true,
+                );
+            }
+            (node.clone(), false)
+        }
+    }
+}
+
+fn insert_panel_in_slot(
+    slot: &mut Option<LayoutNode>,
+    target: GroupId,
+    panel: PanelId,
+    index: usize,
+    activate: bool,
+) -> bool {
+    let Some(root) = slot.as_ref() else {
+        return false;
+    };
+    let (new_root, inserted) = insert_panel_in_tabs_node(root, target, panel, index, activate);
+    if inserted {
+        *slot = Some(new_root);
+    }
+    inserted
+}
+
+fn insert_panel_in_tabs_detached(
+    detached: &mut DetachedWorkspace,
+    target: GroupId,
+    panel: PanelId,
+    index: usize,
+    activate: bool,
+) -> bool {
+    if insert_panel_in_slot(&mut detached.main, target, panel, index, activate) {
+        return true;
+    }
+    for floating in &mut detached.floats {
+        if insert_panel_in_slot(&mut floating.root, target, panel, index, activate) {
+            return true;
+        }
+    }
+    false
+}
+
+fn make_beside_split(
+    new_split_group: GroupId,
+    target_node: &LayoutNode,
+    moved: &LayoutNode,
+    axis: Axis,
+    ratio_bp: u16,
+    side: SplitSide,
+) -> LayoutNode {
+    let (first, second) = match side {
+        SplitSide::First => (moved.clone(), target_node.clone()),
+        SplitSide::Second => (target_node.clone(), moved.clone()),
+    };
+    LayoutNode::Split(SplitGroup {
+        id: new_split_group,
+        axis,
+        ratio_bp,
+        first: Box::new(first),
+        second: Box::new(second),
+    })
+}
+
+fn insert_beside_node(
+    node: &LayoutNode,
+    target: GroupId,
+    new_split_group: GroupId,
+    moved: &LayoutNode,
+    axis: Axis,
+    ratio_bp: u16,
+    side: SplitSide,
+) -> (LayoutNode, bool) {
+    if node.group_id() == target {
+        return (
+            make_beside_split(new_split_group, node, moved, axis, ratio_bp, side),
+            true,
+        );
+    }
+    match node {
+        LayoutNode::Tabs(_) => (node.clone(), false),
+        LayoutNode::Split(group) => {
+            let (new_first, inserted_first) = insert_beside_node(
+                &group.first,
+                target,
+                new_split_group,
+                moved,
+                axis,
+                ratio_bp,
+                side,
+            );
+            if inserted_first {
+                return (
+                    rebuild_split(group, new_first, group.second.as_ref().clone()),
+                    true,
+                );
+            }
+            let (new_second, inserted_second) = insert_beside_node(
+                &group.second,
+                target,
+                new_split_group,
+                moved,
+                axis,
+                ratio_bp,
+                side,
+            );
+            if inserted_second {
+                return (
+                    rebuild_split(group, group.first.as_ref().clone(), new_second),
+                    true,
+                );
+            }
+            (node.clone(), false)
+        }
+    }
+}
+
+fn insert_beside_slot(
+    slot: &mut Option<LayoutNode>,
+    target: GroupId,
+    new_split_group: GroupId,
+    moved: &LayoutNode,
+    axis: Axis,
+    ratio_bp: u16,
+    side: SplitSide,
+) -> bool {
+    let Some(root) = slot.as_ref() else {
+        return false;
+    };
+    let (new_root, inserted) =
+        insert_beside_node(root, target, new_split_group, moved, axis, ratio_bp, side);
+    if inserted {
+        *slot = Some(new_root);
+    }
+    inserted
+}
+
+fn insert_beside_detached(
+    detached: &mut DetachedWorkspace,
+    target: GroupId,
+    new_split_group: GroupId,
+    moved: &LayoutNode,
+    axis: Axis,
+    ratio_bp: u16,
+    side: SplitSide,
+) -> bool {
+    if insert_beside_slot(
+        &mut detached.main,
+        target,
+        new_split_group,
+        moved,
+        axis,
+        ratio_bp,
+        side,
+    ) {
+        return true;
+    }
+    for floating in &mut detached.floats {
+        if insert_beside_slot(
+            &mut floating.root,
+            target,
+            new_split_group,
+            moved,
+            axis,
+            ratio_bp,
+            side,
+        ) {
+            return true;
+        }
+    }
+    false
 }
