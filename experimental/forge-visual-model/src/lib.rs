@@ -3349,3 +3349,209 @@ pub fn navigate_changed_control(
         section_visual_title: change.section_visual_title.clone(),
     }))
 }
+
+/// Physical unit family for a continuous before/after comparison readout.
+/// Values are supplied in the named base unit: seconds for time, hertz for
+/// frequency, or the custom unit itself for plain descriptor values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComparisonReadoutUnit<'a> {
+    TimeSeconds,
+    FrequencyHz,
+    Custom(&'a str),
+}
+
+/// Presentation budget for compact before→after comparison rows.
+pub const COMPARISON_PAIR_BUDGET: PhysicalFormatBudget = PhysicalFormatBudget {
+    max_unicode_scalars: 32,
+    precision_policy: "continuous rows use the shortest shared truthful unit candidate with canonical base decimals, increasing decimals only until distinct values remain distinct; exact accessible text uses shortest-round-trip scaled values and base-unit delta",
+};
+
+/// Compact/accessibility before→after comparison text. Compact text may use a
+/// shared truthful unit even when the individual canonical readouts would use
+/// different unit scaling; exact accessible text always preserves the scaled
+/// values and base-unit delta.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonPairReadout {
+    pub compact_text: String,
+    pub accessible_text: String,
+    pub shared_unit: Option<String>,
+    pub exact_before_text: String,
+    pub exact_after_text: String,
+    pub exact_delta_text: String,
+    pub decimals_used: usize,
+    pub tiny_delta_preserved: bool,
+    pub compact_within_budget: bool,
+    pub budget: PhysicalFormatBudget,
+}
+
+fn comparison_unit_candidates<'a>(
+    unit: ComparisonReadoutUnit<'a>,
+) -> Vec<(&'a str, f64, usize, &'a str)> {
+    match unit {
+        ComparisonReadoutUnit::TimeSeconds => vec![("ms", 1000.0, 1, "s"), ("s", 1.0, 2, "s")],
+        ComparisonReadoutUnit::FrequencyHz => vec![("Hz", 1.0, 2, "Hz"), ("kHz", 0.001, 3, "Hz")],
+        ComparisonReadoutUnit::Custom(unit) => vec![(unit, 1.0, 3, unit)],
+    }
+}
+
+fn rounded_pair(before: f64, after: f64, scale: f64, decimals: usize) -> (String, String) {
+    (
+        format!("{:.*}", decimals, before * scale),
+        format!("{:.*}", decimals, after * scale),
+    )
+}
+
+fn unit_suffix(unit: &str) -> String {
+    if unit.is_empty() {
+        String::new()
+    } else {
+        format!(" {unit}")
+    }
+}
+
+/// Fit a continuous before→after readout using a shared truthful unit
+/// candidate. The compact row chooses the shortest candidate within the budget
+/// where possible, increasing precision only enough to keep distinct values
+/// distinct. It never mutates values or hides a tiny delta in accessibility
+/// text. Nonfinite input is rejected for preflight rather than rendered.
+pub fn continuous_comparison_readout(
+    control_label: &str,
+    before: f64,
+    after: f64,
+    unit: ComparisonReadoutUnit<'_>,
+) -> Result<ComparisonPairReadout, String> {
+    if control_label.is_empty() {
+        return Err("Comparison readout requires a nonempty control label".into());
+    }
+    if !before.is_finite() || !after.is_finite() {
+        return Err("Comparison readout values must be finite".into());
+    }
+    let candidates = comparison_unit_candidates(unit);
+    if candidates.is_empty() {
+        return Err("Comparison readout requires a unit candidate".into());
+    }
+    let mut best: Option<(String, String, String, usize, usize, bool)> = None;
+    let mut best_key: Option<(bool, usize, usize)> = None;
+    for (unit_name, scale, base_decimals, base_unit) in candidates {
+        let mut decimals = base_decimals;
+        let (mut before_rounded, mut after_rounded) = rounded_pair(before, after, scale, decimals);
+        let canonical_collapsed = before_rounded == after_rounded && before != after;
+        while before_rounded == after_rounded && before != after && decimals < 9 {
+            decimals += 1;
+            (before_rounded, after_rounded) = rounded_pair(before, after, scale, decimals);
+        }
+        let suffix = unit_suffix(unit_name);
+        let compact = format!("{before_rounded} → {after_rounded}{suffix}");
+        let len = compact.chars().count();
+        let within = len <= COMPARISON_PAIR_BUDGET.max_unicode_scalars;
+        let key = (!within, len, decimals);
+        if best_key.is_none_or(|current| key < current) {
+            best_key = Some(key);
+            best = Some((
+                compact,
+                unit_name.to_owned(),
+                base_unit.to_owned(),
+                decimals,
+                len,
+                canonical_collapsed,
+            ));
+        }
+    }
+    let (compact_text, shared_unit, base_unit, decimals_used, _, tiny_delta_preserved) =
+        best.ok_or("Comparison readout requires a unit candidate")?;
+    let scale = match unit {
+        ComparisonReadoutUnit::TimeSeconds => {
+            if shared_unit == "ms" {
+                1000.0
+            } else {
+                1.0
+            }
+        }
+        ComparisonReadoutUnit::FrequencyHz => {
+            if shared_unit == "kHz" {
+                0.001
+            } else {
+                1.0
+            }
+        }
+        ComparisonReadoutUnit::Custom(_) => 1.0,
+    };
+    let exact_before_scaled = exact_number_text(before * scale);
+    let exact_after_scaled = exact_number_text(after * scale);
+    let suffix = unit_suffix(&shared_unit);
+    let exact_before_text = format!("{exact_before_scaled}{suffix}");
+    let exact_after_text = format!("{exact_after_scaled}{suffix}");
+    let exact_delta_text = format!(
+        "{}{}",
+        signed_exact_number(after - before),
+        unit_suffix(base_unit.as_str())
+    );
+    let accessible_text = format!(
+        "{control_label} changed from {exact_before_text} to {exact_after_text}; exact change {exact_delta_text}."
+    );
+    let compact_within_budget =
+        compact_text.chars().count() <= COMPARISON_PAIR_BUDGET.max_unicode_scalars;
+    Ok(ComparisonPairReadout {
+        compact_text,
+        accessible_text,
+        shared_unit: if shared_unit.is_empty() {
+            None
+        } else {
+            Some(shared_unit)
+        },
+        exact_before_text,
+        exact_after_text,
+        exact_delta_text,
+        decimals_used,
+        tiny_delta_preserved,
+        compact_within_budget,
+        budget: COMPARISON_PAIR_BUDGET,
+    })
+}
+
+/// Exact enumerated before→after comparison text. Labels are display facts;
+/// no numeric unit or interpolation is invented.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnumeratedComparisonReadout {
+    pub compact_text: String,
+    pub accessible_text: String,
+    pub exact_before_text: String,
+    pub exact_after_text: String,
+    pub compact_within_budget: bool,
+    pub budget: PhysicalFormatBudget,
+}
+
+/// Fit an enumerated before→after readout while retaining exact labels in
+/// accessibility text. Empty or multiline labels are rejected for preflight.
+pub fn enumerated_comparison_readout(
+    control_label: &str,
+    before_label: &str,
+    after_label: &str,
+) -> Result<EnumeratedComparisonReadout, String> {
+    for (name, text) in [
+        ("control label", control_label),
+        ("before label", before_label),
+        ("after label", after_label),
+    ] {
+        if text.is_empty() {
+            return Err(format!("Enumerated comparison requires nonempty {name}"));
+        }
+        if text.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+            return Err(format!(
+                "Enumerated comparison {name} cannot contain a line break"
+            ));
+        }
+    }
+    let compact_text = format!("{before_label} → {after_label}");
+    Ok(EnumeratedComparisonReadout {
+        compact_within_budget: compact_text.chars().count()
+            <= COMPARISON_PAIR_BUDGET.max_unicode_scalars,
+        compact_text,
+        accessible_text: format!(
+            "{control_label} changed from exact choice {before_label} to exact choice {after_label}."
+        ),
+        exact_before_text: before_label.to_owned(),
+        exact_after_text: after_label.to_owned(),
+        budget: COMPARISON_PAIR_BUDGET,
+    })
+}

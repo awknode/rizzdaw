@@ -5400,3 +5400,55 @@ fn comparison_grouping_uses_exact_sections_and_navigation_is_deterministic() {
     let duplicate = vec![changes[0].clone(), changes[0].clone()];
     assert!(group_changed_parameters_by_section(&sections, &duplicate).is_err());
 }
+
+#[test]
+fn comparison_pair_readouts_share_units_and_preserve_tiny_or_enumerated_precision() {
+    use crate::{
+        ComparisonReadoutUnit, continuous_comparison_readout, enumerated_comparison_readout,
+    };
+    let frequency = continuous_comparison_readout(
+        "filter1.cutoff",
+        3098.0,
+        799.89,
+        ComparisonReadoutUnit::FrequencyHz,
+    )
+    .unwrap();
+    assert_eq!(frequency.shared_unit.as_deref(), Some("kHz"));
+    assert!(frequency.compact_text.contains("→"));
+    assert!(frequency.compact_within_budget);
+    assert!(
+        frequency
+            .accessible_text
+            .contains("exact change -2298.11 Hz")
+    );
+
+    let tiny =
+        continuous_comparison_readout("osc1.pos", 0.5, 0.500001, ComparisonReadoutUnit::Custom(""))
+            .unwrap();
+    assert!(tiny.tiny_delta_preserved);
+    assert!(tiny.decimals_used > 3);
+    assert_ne!(
+        tiny.compact_text.split('→').next(),
+        tiny.compact_text.split('→').nth(1)
+    );
+    assert!(tiny.accessible_text.contains("+0.000001"));
+
+    let time =
+        continuous_comparison_readout("env1.decay", 0.2, 2.0, ComparisonReadoutUnit::TimeSeconds)
+            .unwrap();
+    assert_eq!(time.shared_unit.as_deref(), Some("s"));
+    assert!(time.compact_within_budget);
+
+    let enumerated = enumerated_comparison_readout("osc1.table", "Clay Whistle", "Basic").unwrap();
+    assert_eq!(enumerated.compact_text, "Clay Whistle → Basic");
+    assert!(
+        enumerated
+            .accessible_text
+            .contains("exact choice Clay Whistle")
+    );
+    assert!(
+        continuous_comparison_readout("x", f64::NAN, 1.0, ComparisonReadoutUnit::Custom(""))
+            .is_err()
+    );
+    assert!(enumerated_comparison_readout("x", "", "Basic").is_err());
+}

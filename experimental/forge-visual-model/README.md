@@ -1315,3 +1315,21 @@ slots in slot order. It is stdout evidence only, not a new fixture bundle.
 Direct Rune join site: `experimental/rune/src/studio/forge/editor.rs`
 `compare_surface`, key pattern `forge-compare-row-{key}`. No browser UI, patch
 parsing duplication or Rune mutation.
+
+## FW55–56 before/after comparison readout fitting
+
+`continuous_comparison_readout` fits compact before→after rows with one shared,
+truthfully scaled unit within a physical family (seconds, hertz or a plain
+custom descriptor unit). It chooses the shortest candidate under a 32-scalar
+presentation budget, increasing decimal precision only enough that distinct
+continuous values remain distinct. Exact accessible text preserves shortest-
+round-trip scaled values plus the exact base-unit delta, so tiny deltas are not
+hidden even when compact text is rounded. `enumerated_comparison_readout` keeps
+exact choice labels without inventing numeric units or interpolation.
+Nonfinite values and empty/multiline enum labels are rejected for preflight.
+The stdout example `fw55_56_comparison_readout_fit` uses real descriptor values
+for filter cutoff, envelope decay, a tiny oscillator-position delta and a table
+choice change. Direct Rune join site:
+`experimental/rune/src/studio/forge/editor.rs` `compare_surface`, key pattern
+`forge-compare-row-{key}`. No stored-value rounding, fixture bundle or Rune
+mutation.
