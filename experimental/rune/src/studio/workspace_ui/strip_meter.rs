@@ -380,3 +380,297 @@ pub fn view<S: StripMeterHost + 'static>(
 //
 // Numeric entry: compose exact_entry beside the gain row — Begin on gain
 // tap, host parse "±dB", submit delivers the gain write (UIW199/200).
+
+// ---- UIW229–240 narrow mixer strip meter (48–96pt) ----
+
+/// Narrow passive stereo pair for strips beneath the full-detail width
+/// threshold. Passive except for the explicit keyboard/pointer reset intent
+/// — no new state models. Truth is five-valued in the same space: missing
+/// vs stale vs silence vs clipped vs held, NONE of them relying on color
+/// (UIW232): each state carries a distinct text mark.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NarrowStripModel {
+    pub key: String,
+    pub label: String,
+    pub levels: CueLevels,
+    /// Host-supplied held peaks — marks only when supplied (UIW230).
+    pub held_peaks: Option<[f32; 2]>,
+    pub clipped: [bool; 2],
+    /// Optional pre/post tap labels — rendered ONLY for supplied
+    /// measurements, never fabricated (UIW231).
+    pub tap_label: Option<String>,
+    /// Key/source and send summary for narrow mode (UIW238).
+    pub source_summary: Option<String>,
+    /// Mono/phase caveat — non-color label (fallback).
+    pub mono_phase_caveat: bool,
+    /// Folded return bank membership, e.g. "RTN A" (fallback).
+    pub folded_return: Option<String>,
+    pub gain_db: f32,
+    pub pan: f32,
+    pub enabled: bool,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum NarrowStripAction {
+    ResetClip { key: String, revision: u64 },
+}
+
+pub trait NarrowStripHost {
+    fn narrow_strip_intent(&mut self, _action: NarrowStripAction) {}
+}
+
+/// Multi-selection group summary (UIW236/237): mixed values are explicit,
+/// never averaged into fabricated means. `values` are the per-strip gains
+/// supplied by the host; the group delta intent carries host-supplied
+/// bounds and every member clamps individually host-side.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GroupValue {
+    /// All selected strips share exactly this value.
+    Uniform(f32),
+    /// Values differ — the exact spread is shown, never a fabricated mean.
+    Mixed { min: f32, max: f32 },
+    /// Selection empty or unsupplied.
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NarrowGroupModel {
+    pub key: String,
+    pub count: usize,
+    pub gain: GroupValue,
+    pub pan: GroupValue,
+    /// Host-supplied bounds for relative delta intents.
+    pub min_db: f32,
+    pub max_db: f32,
+    pub revision: u64,
+}
+
+pub fn narrow<S: NarrowStripHost + 'static>(
+    s: &S,
+    _cx: &mut Cx<S>,
+    t: Tokens,
+    model: &NarrowStripModel,
+    width: f32,
+) -> El {
+    let _ = s;
+    debug_assert!((48.0..=96.0).contains(&width), "narrow strip is for 48–96pt budgets");
+    let key = format!("wui-nst-{}", model.key);
+    let revision = model.revision;
+
+    // Five-valued truth — text marks, never color alone (UIW232).
+    let (state_mark, levels, live) = match &model.levels {
+        CueLevels::Live(lv) => ("live", Some(*lv), true),
+        CueLevels::MeasuredSilence => ("silence", Some([0.0, 0.0]), true),
+        CueLevels::Unavailable => ("missing", None, false),
+        CueLevels::Stale(lv) => ("stale", Some(*lv), false),
+    };
+    let clipped_any = model.clipped.iter().any(|c| *c);
+    let held_any = model.held_peaks.is_some();
+
+    // Accessible combined readout suitable for a channel bank (UIW234).
+    let readout = match levels {
+        Some([l, r]) => format!(
+            "{}: {state_mark}, left {}, right {}{}{}",
+            model.label,
+            dbfs(l),
+            dbfs(r),
+            if clipped_any { ", clipped" } else { "" },
+            if held_any { ", peak held" } else { "" },
+        ),
+        None => format!("{}: missing measurement", model.label),
+    };
+
+    let mut root = col()
+        .key(key.clone())
+        .role("meter")
+        .w(width)
+        .focusable(true)
+        .label(readout);
+
+    // Stereo pair bars — vertical, side by side, exact proportional heights.
+    if let Some([l, r]) = levels {
+        let lane_h = 48.0;
+        let lane_w = ((width - 8.0) / 2.0).max(8.0);
+        let mut pair = row().key(format!("{key}-pair")).gap(4.0).h(lane_h + 12.0);
+        for (ch, v, idx) in [("l", l, 0usize), ("r", r, 1)] {
+            let frac = bar_frac(v);
+            let fill_h = frac * lane_h;
+            let mut lane = col()
+                .key(format!("{key}-{ch}"))
+                .w(lane_w)
+                .h(lane_h)
+                .label(format!("{} channel {}%", ch.to_uppercase(), (frac * 100.0).round() as u32));
+            if fill_h > 0.0 {
+                lane = lane.child(
+                    col()
+                        .key(format!("{key}-{ch}-fill"))
+                        .fill(if live { t.accent } else { t.secondary })
+                        .w(lane_w)
+                        .h(fill_h)
+                        .absolute_frac(0.0, ((lane_h - fill_h) / lane_h).clamp(0.0, 1.0)),
+                );
+            } else {
+                lane = lane.child(col().key(format!("{key}-{ch}-fill")).w(0.0).h(0.0));
+            }
+            // Held peak mark — exact supplied position (UIW230), a thin
+            // full-width line, distinct from the fill itself.
+            if let Some(hp) = model.held_peaks.map(|h| h[idx]) {
+                let hy = bar_frac(hp).min(1.0);
+                lane = lane.child(
+                    col()
+                        .key(format!("{key}-{ch}-held"))
+                        .fill(t.text)
+                        .w(lane_w)
+                        .h(1.5)
+                        .absolute_frac(0.0, (1.0 - hy).clamp(0.0, 1.0)),
+                );
+            }
+            pair = pair.child(lane);
+        }
+        root = root.child(pair);
+    }
+
+    // Non-color state marks — text always (UIW232).
+    let mut marks = row().key(format!("{key}-marks")).gap(3.0);
+    if state_mark != "live" {
+        marks = marks.child(
+            text(state_mark.to_owned())
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-state")),
+        );
+    }
+    if clipped_any {
+        marks = marks.child(
+            text("CLIP".to_owned())
+                .font(CAPTION)
+                .color(t.danger)
+                .key(format!("{key}-clipmark")),
+        );
+    }
+    if held_any {
+        marks = marks.child(
+            text("H".to_owned())
+                .font(CAPTION)
+                .color(t.secondary)
+                .label("peak hold active".to_owned())
+                .key(format!("{key}-holdmark")),
+        );
+    }
+    if model.mono_phase_caveat {
+        marks = marks.child(
+            text("mono/phase".to_owned())
+                .font(CAPTION)
+                .color(t.danger)
+                .key(format!("{key}-monophase")),
+        );
+    }
+    if let Some(rtn) = &model.folded_return {
+        marks = marks.child(
+            text(format!("↩{rtn}"))
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-return")),
+        );
+    }
+    root = root.child(marks);
+
+    // Optional pre/post tap label — only for supplied measurements (UIW231).
+    if let Some(tap) = &model.tap_label {
+        if levels.is_some() {
+            root = root.child(
+                text(tap.clone())
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .key(format!("{key}-tap")),
+            );
+        }
+    }
+    // Key/source + send summary in narrow mode (UIW238).
+    if let Some(src) = &model.source_summary {
+        root = root.child(
+            text(src.clone())
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-source")),
+        );
+    }
+
+    // Keyboard + pointer reset intent — coexists with selection focus:
+    // the reset is on a distinct child control so focusing the strip for
+    // selection never triggers it and vice versa (UIW233).
+    if clipped_any && model.enabled {
+        let keyr = model.key.clone();
+        let keyr2 = model.key.clone();
+        root = root.child(
+            row()
+                .key(format!("{key}-reset"))
+                .role("button")
+                .focusable(true)
+                .label("reset clip indicators")
+                .child(text("rst".to_owned()).font(CAPTION).color(t.danger))
+                .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                    s.narrow_strip_intent(NarrowStripAction::ResetClip { key: keyr.clone(), revision });
+                })
+                .on_key(move |s: &mut S, ev, _tx| {
+                    if ev.key == Key::Enter {
+                        s.narrow_strip_intent(NarrowStripAction::ResetClip { key: keyr2.clone(), revision });
+                        true
+                    } else {
+                        false
+                    }
+                }),
+        );
+    }
+    root
+}
+
+/// Group summary view — mixed values explicit, never averaged (UIW236).
+pub fn group_view<S>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: &NarrowGroupModel, width: f32) -> El
+where
+    S: NarrowStripHost + 'static,
+{
+    let _ = s;
+    let key = format!("wui-ngr-{}", model.key);
+    let fmt = |v: &GroupValue, unit: &str| -> String {
+        match v {
+            GroupValue::Uniform(x) => format!("{x:+.1}{unit}"),
+            GroupValue::Mixed { min, max } => format!("mixed {min:+.1}…{max:+.1}{unit}"),
+            GroupValue::None => "—".to_owned(),
+        }
+    };
+    col()
+        .key(key.clone())
+        .w(width)
+        .role("group")
+        .label(format!("{} strips selected", model.count))
+        .child(
+            text(format!("{} strips · gain {} · pan {}", model.count, fmt(&model.gain, " dB"), fmt(&model.pan, "%")))
+                .font(CAPTION)
+                .color(t.text)
+                .key(format!("{key}-summary")),
+        )
+        .child(
+            text(format!("bounds {:+.1}…{:+.1} dB", model.min_db, model.max_db))
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-bounds")),
+        )
+}
+
+// Measured adapter example (UIW240) — Studio Mixer narrow strips:
+//
+//   narrow(s, cx, tokens, &NarrowStripModel {
+//       key: format!("nst-{track}"), label: track.name.clone(),
+//       levels: meter_truth(track),           // same four-valued CueLevels
+//       held_peaks: track.held,               // None when hold unsupplied
+//       clipped: track.clip_latched,
+//       tap_label: track.tap.map(|t| t.name()), // pre/post, only when measured
+//       source_summary: Some(format!("{} · {} sends", src, n)),
+//       mono_phase_caveat: track.mono_phase_issue(),
+//       folded_return: track.folded_return_name(),
+//       enabled: track.armed, revision: track.revision,
+//   }, 64.0)  // 48/64/96 budgets; 100/125/150% scale-safe — all geometry in
+//   // points, proportional heights, no bitmap assets. 1080p: the narrow
+//   // strip is 64pt wide × ~84pt tall — a 24-wide bank fits in 1920×1080.

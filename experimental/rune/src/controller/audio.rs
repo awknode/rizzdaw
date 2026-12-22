@@ -220,6 +220,8 @@ pub(super) struct Audio {
     pub(super) monitor: super::monitor::Control,
     prepared: mpsc::Receiver<Result<Prepared>>,
     lost: bool,
+    // The callback's playing flag lags accepted commands until the next block.
+    play_requested: bool,
     pub(super) handle: EngineHandle,
     pub(super) plan: Arc<RenderPlan>,
     _collector: Collector,
@@ -395,6 +397,7 @@ impl Audio {
             monitor,
             prepared: rx,
             lost: false,
+            play_requested: false,
             handle,
             plan,
             _collector: collector,
@@ -412,7 +415,7 @@ impl Audio {
     // poll() can synchronously reopen the device and prepare a different engine.
     // The plan, media rate and handle all belong to the original engine. Tear
     // down the stream instead of accepting edits against those stale objects.
-    pub(super) fn ensure_ready(&mut self) -> Result<()> {
+    fn poll_connected(&mut self) -> bool {
         if let Some(io) = &mut self.io {
             io.poll();
             self.lost = matches!(io.state(), IoState::Lost { .. });
@@ -421,9 +424,17 @@ impl Audio {
                 && !self.handle.status().snapshot().fault_reset
                 && !self.backend.snapshot().fault_reset
             {
-                return Ok(());
+                return true;
             }
             self.io = None;
+            self.play_requested = false;
+        }
+        false
+    }
+
+    pub(super) fn ensure_ready(&mut self) -> Result<()> {
+        if self.poll_connected() {
+            return Ok(());
         }
         if self.lost {
             bail!("audio device lost; reopen project");
@@ -443,6 +454,12 @@ impl Audio {
     pub fn send(&mut self, command: TransportCmd) -> Result<()> {
         self.ensure_ready()?;
         self.handle.transport(command)?;
+        // Only a successfully queued Stop can cancel a queued Play.
+        match command {
+            TransportCmd::Play => self.play_requested = true,
+            TransportCmd::Stop => self.play_requested = false,
+            TransportCmd::Seek(_) | TransportCmd::SetLoop(..) => {}
+        }
         Ok(())
     }
 
@@ -600,10 +617,13 @@ impl super::DocumentController {
             "Reopen with effects offline to change output"
         );
         anyhow::ensure!(!self.history.in_gesture(), "Finish the current edit first");
-        anyhow::ensure!(
-            self.audio.io.is_none() || !self.audio.handle.status().snapshot().playing,
-            "Stop playback to change output"
-        );
+        // Play can still be queued when the device fails. Retry may precede
+        // the next telemetry poll; only a live engine can finish a stop fade.
+        if (self.audio.play_requested || self.audio.handle.status().snapshot().playing)
+            && self.audio.poll_connected()
+        {
+            bail!("Stop playback to change output");
+        }
         // Stage the stream, engine, and immutable render plan before touching
         // the existing output. At the same rate, retain media from undo too.
         let mut warnings = Vec::new();

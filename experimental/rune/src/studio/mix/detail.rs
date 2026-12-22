@@ -10,6 +10,9 @@ use rizz_core::engine_api::MeterTarget;
 #[path = "detail/strip.rs"]
 mod strip;
 pub(super) use strip::strip_card;
+#[path = "detail/narrow.rs"]
+mod narrow;
+pub(super) use narrow::{overview, pair};
 
 #[cfg(test)]
 #[path = "detail/tests.rs"]
@@ -20,6 +23,7 @@ pub(super) struct State {
     pub(super) open: bool,
     ui: MeterDetailUi,
     strip: rune::RetainedRegion,
+    pairs: RefCell<HashMap<TrackId, rune::RetainedRegion>>,
 }
 
 fn toggle(s: &mut Studio, tx: &mut Tx) {
@@ -50,7 +54,7 @@ pub(super) fn trigger(t: Tokens, open: bool) -> El {
         "Meters  D",
         open,
         [70., 22.],
-        "Show the active strip’s latest stereo peak and RMS readings in dBFS.".into(),
+        "Stereo peak and RMS in dBFS. In compact mixers, Select and Peak show channel pairs. Move to another control or press D to return to faders.".into(),
         t,
     )
     .focusable(false)

@@ -55,6 +55,18 @@ impl State {
         }
     }
 
+    // A redraw can precede the next service poll (e.g. after a long hold).
+    // Never extend the life of the last block just because its timer is late.
+    fn cue_at(&self, now: Instant) -> Option<CueLevels> {
+        let running = self.gate.is_some_and(|(_, end)| now < end);
+        match self.peaks {
+            Some((_, at)) if now >= at + FORGET => running.then_some(CueLevels::Unavailable),
+            Some((pair, at)) if now >= at + FRESH => Some(CueLevels::Stale(pair)),
+            _ if running || self.peaks.is_some() => Some(self.levels(true)),
+            _ => None,
+        }
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -354,7 +366,12 @@ fn report(s: &mut Studio, err: anyhow::Error) {
 
 pub(super) fn wake(s: &Studio, tx: &mut Tx) {
     let state = &s.grain_panel.instrument;
-    if state.busy() || state.gate.is_some() {
+    if let Some((_, end)) = state.gate {
+        tx.wake_after(
+            end.saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(12)),
+        );
+    } else if state.busy() {
         tx.wake_after(Duration::from_millis(12));
     }
 }
@@ -365,11 +382,23 @@ pub(super) fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         interrupt(s);
         changed = true;
     }
-    // Read once for all presentations. Stop sampling when the gate closes,
-    // even if the device has stopped delivering callbacks.
-    let state = &mut s.grain_panel.instrument;
     let now = Instant::now();
-    if let (Some(next), Some(cue), Some((_, end))) = (state.next_read, &state.cue, state.gate)
+    // Release before reading: the mailbox has no capture timestamp. A late
+    // poll must not present an unread block from an expired gate as fresh.
+    if s.grain_panel
+        .instrument
+        .gate
+        .is_some_and(|(_, end)| now >= end)
+    {
+        s.grain_panel.instrument.next_read = None;
+        if let Err(err) = release(s) {
+            interrupt(s);
+            report(s, err);
+        }
+        changed = true;
+    }
+    let state = &mut s.grain_panel.instrument;
+    if let (Some(next), Some(cue), Some(_)) = (state.next_read, &state.cue, state.gate)
         && now >= next
     {
         if let Some(pair) = cue.take() {
@@ -378,9 +407,6 @@ pub(super) fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
             changed = true;
         }
         state.next_read = Some(now + Duration::from_millis(33));
-        if now >= end {
-            state.next_read = None;
-        }
     }
     if let Some((_, sampled)) = state.peaks {
         if now >= sampled + FORGET {
@@ -394,17 +420,6 @@ pub(super) fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
             let expires = sampled + if state.stale { FORGET } else { FRESH };
             tx.wake_after(expires - now);
         }
-    }
-    if s.grain_panel
-        .instrument
-        .gate
-        .is_some_and(|(_, end)| Instant::now() >= end)
-    {
-        if let Err(err) = release(s) {
-            interrupt(s);
-            report(s, err);
-        }
-        changed = true;
     }
     if s.grain_panel
         .instrument
@@ -425,6 +440,7 @@ pub(super) fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
 
 pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Texture) -> El {
     let state = &s.grain_panel.instrument;
+    let now = Instant::now();
     let armed = ready(s);
     let editing = s.grain_panel.editing() || s.grain_panel.ui.drag.is_some();
     let wide = width >= 480.;
@@ -487,9 +503,12 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
             "Fresh gate: first grain after about {:.1} ms ({} grains/s). Gate 450 ms. MIDI note − 60 + trim is limited to ±24 st.",
             texture.onset_ms(), texture.density,
         ))
+        // One activation path for pointer, keyboard and accessibility. The
+        // 450 ms gate owns release; pointer-up must not trigger another tap.
+        .press_on_down()
         .press_on_return()
         .disabled(!armed || editing);
-        if state.gate.is_some_and(|(p, _)| p == pitch) {
+        if state.gate.is_some_and(|(p, end)| p == pitch && now < end) {
             key = key.fill(t.accent.alpha(0.4));
         }
         piano = piano.child(key);
@@ -523,10 +542,8 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
     // Reuse the status slot: arming a key must never move the piano under
     // the pointer. Printing uses a separate voice; its button shows progress
     // while the installed monitor continues to play and report its own cue.
-    let meter = armed
-        && !editing
-        && entry_hint.is_none()
-        && (state.gate.is_some() || state.peaks.is_some());
+    let levels = state.cue_at(now);
+    let meter = armed && !editing && entry_hint.is_none() && levels.is_some();
     let second_row = width < 338.;
     let status_w = width
         - if wide && (!meter || width >= 494.) {
@@ -540,7 +557,7 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
             &CueMeterModel {
                 key: "grain".into(),
                 label: "Cue".into(),
-                levels: state.levels(armed),
+                levels: levels.clone().unwrap_or(CueLevels::Unavailable),
                 revision,
             },
             w,

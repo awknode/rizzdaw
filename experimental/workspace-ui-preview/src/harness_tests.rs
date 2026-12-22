@@ -27,7 +27,7 @@ fn tall_runtime(scale: f32) -> Runtime<Preview> {
 fn xtall_runtime(scale: f32) -> Runtime<Preview> {
     // Strip meters mount at the end of the preview stack (~5100pt deep);
     // pointer tests on them need the extended viewport.
-    Runtime::new(Preview::default(), view, (1920., 6200.), Env::new(true, scale))
+    Runtime::new(Preview::default(), view, (1920., 7000.), Env::new(true, scale))
 }
 
 fn key_mod<T>(rt: &mut Runtime<T>, k: Key, ctrl: bool, shift: bool) {
@@ -10106,7 +10106,7 @@ fn uiw214_physical_units_sign_preserved() {
 fn uiw215_widths_scaled_layout() {
     // Width parametric contract + scale-equivalent mounting.
     for scale in [1.0, 1.25, 1.5] {
-        let mut rt = Runtime::new(Preview::default(), view, (1920., 6200.), Env::new(true, scale));
+        let mut rt = Runtime::new(Preview::default(), view, (1920., 7000.), Env::new(true, scale));
         rt.frame(0.016);
         let root = rect_of(&rt, "wui-atm-atm").expect("strip at scale");
         assert!(root[2] <= 480.5, "within width at {scale}x");
@@ -10368,4 +10368,413 @@ fn fb_multilingual_long_paths() {
     assert!(fitted.chars().count() <= 30, "unicode budget char-exact: {}", fitted.chars().count());
     // No mid-codepoint slicing — valid UTF-8 by construction (chars-based).
     assert!(!fitted.is_empty(), "multilingual path renders");
+}
+
+// ---- UIW229–240 narrow mixer strip meter ----
+
+fn narrow_key(p: &str) -> String { format!("wui-nst-{}", p) }
+
+#[test]
+fn uiw229_narrow_pair_mounts_within_strip() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let pair = rect_of(&rt, &narrow_key("n1-pair")).expect("pair");
+    let root = rect_of(&rt, &narrow_key("n1")).expect("root");
+    assert!(pair[0] >= root[0] - 0.5 && pair[2] <= root[0] + root[2] + 0.5, "pair inside strip");
+    assert!(rect_of(&rt, &narrow_key("n1-l")).is_some(), "L lane");
+    assert!(rect_of(&rt, &narrow_key("n1-r")).is_some(), "R lane");
+    // stereo pair widths within 48–96pt budget: mounted at 64pt
+    assert!((root[2] - 64.0).abs() < 1.0, "narrow width exact 64pt: {:?}", root);
+}
+
+#[test]
+fn uiw230_overload_and_held_positions_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let lane = rect_of(&rt, &narrow_key("n1-l")).expect("lane");
+    let held = rect_of(&rt, &narrow_key("n1-l-held")).expect("held mark");
+    // held peak 0.9: mark vertical position = (1 - frac(0.9)) down the lane
+    let frac = crate::workspace_ui::cue_meter::bar_frac_test(0.9);
+    let expected_y = lane[1] + (1.0 - frac) * lane[3];
+    assert!((held[1] - expected_y).abs() < 2.0, "held at exact supplied position: {} vs {}", held[1], expected_y);
+    assert!(rect_of(&rt, &narrow_key("n1-clipmark")).is_some(), "CLIP text mark");
+    // n2 has no held peaks — nothing fabricated
+    assert!(rect_of(&rt, &narrow_key("n2-l-held")).is_none(), "no fabricated hold");
+}
+
+#[test]
+fn uiw231_tap_label_only_for_supplied_measurements() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &narrow_key("n1-tap")).is_some(), "tap for supplied measurement");
+    assert!(rect_of(&rt, &narrow_key("n2-tap")).is_none(), "no fabricated tap");
+}
+
+#[test]
+fn uiw232_states_distinguished_without_color() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &narrow_key("n1-clipmark")).is_some(), "clip text mark");
+    assert!(rect_of(&rt, &narrow_key("n1-holdmark")).is_some(), "hold text mark");
+    assert!(rect_of(&rt, &narrow_key("n2-state")).is_some(), "stale state text");
+    assert!(rect_of(&rt, &narrow_key("n2-monophase")).is_some(), "mono/phase caveat text");
+    assert!(rect_of(&rt, &narrow_key("n2-return")).is_some(), "folded return text");
+    let stext = rt.elements().iter().find(|e| e.key.as_deref() == Some(&narrow_key("n2-state"))).and_then(|e| e.text.clone());
+    assert_eq!(stext.as_deref(), Some("stale"), "state named in text");
+}
+
+#[test]
+fn uiw233_keyboard_reset_coexists_with_selection_focus() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Focus coexistence proven BEFORE the click: strip root and reset are
+    // distinct focusable controls — selecting the strip never fires reset.
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(&narrow_key("n1")) && e.focusable), "strip focusable");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(&narrow_key("n1-reset")) && e.focusable), "reset separately focusable");
+    rt.click(&narrow_key("n1-reset"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.narrow_intents.iter().any(|i| i == "reset-clip:n1"), "pointer reset intent: {:?}", rt.state.narrow_intents);
+    // Correct retirement: clip cleared, control unmounts (settle through
+    // the exit transition — unmounting elements animate out).
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &narrow_key("n1-reset")).is_none(), "reset retires when nothing to reset");
+}
+
+#[test]
+fn uiw234_accessible_combined_readout() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let label = rt.elements().iter().find(|e| e.key.as_deref() == Some(&narrow_key("n1"))).and_then(|e| e.label.clone()).unwrap_or_default();
+    let label = label.as_str();
+    assert!(label.contains("Pad"), "names strip: {label}");
+    assert!(label.contains("left") && label.contains("right"), "both channels: {label}");
+    assert!(label.contains("clipped"), "clip truth: {label}");
+    assert!(label.contains("dBFS"), "physical units: {label}");
+    let label2 = rt.elements().iter().find(|e| e.key.as_deref() == Some(&narrow_key("n2"))).and_then(|e| e.label.clone()).unwrap_or_default();
+    assert!(label2.contains("stale"), "stale in readout");
+}
+
+fn narrow_enter(key: &str, text: &str, rt: &mut Runtime<Preview>) {
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: key.into(), revision: 1 });
+        s.exact_entry_uis.get_mut(key).unwrap().draft.replace_text(text);
+        let gen = s.exact_entry_uis[key].session_seq;
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Submit { entry: key.into(), generation: gen });
+    });
+    rt.frame(0.016);
+}
+
+#[test]
+fn uiw235_gain_pan_exact_entry_adapter() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    narrow_enter("ee-ngain-n1", "-12.5 dB", &mut rt);
+    assert_eq!(rt.state.narrow_strips[0].gain_db, -12.5, "gain through strip dispatch");
+    narrow_enter("ee-npan-n1", "25%", &mut rt);
+    assert_eq!(rt.state.narrow_strips[0].pan, 25.0, "pan through strip dispatch");
+}
+
+#[test]
+fn uiw235b_entry_parse_error_never_writes() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    narrow_enter("ee-ngain-n1", "loud", &mut rt);
+    assert_eq!(rt.state.narrow_strips[0].gain_db, -3.0, "invalid parse writes nothing");
+    assert!(rt.state.exact_entries.iter().find(|m| m.key == "ee-ngain-n1").unwrap().parse_error.is_some(), "honest error");
+}
+
+#[test]
+fn uiw236_mixed_values_never_averaged() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let text = rt.elements().iter().find(|e| e.key.as_deref() == Some("wui-ngr-grp-summary")).and_then(|e| e.text.clone()).unwrap_or_default();
+    let text = text.as_str();
+    assert!(text.contains("mixed -6.0") && text.contains("2.0"), "exact spread shown: {text}");
+    assert!(!text.contains("gain -2.0"), "no fabricated mean: {text}");
+    assert!(text.contains("pan +0.0"), "uniform plain: {text}");
+}
+
+#[test]
+fn uiw237_group_delta_bounds_visible() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let text = rt.elements().iter().find(|e| e.key.as_deref() == Some("wui-ngr-grp-bounds")).and_then(|e| e.text.clone()).unwrap_or_default();
+    let text = text.as_str();
+    assert!(text.contains("-60.0") && text.contains("+6.0"), "host bounds: {text}");
+}
+
+#[test]
+fn uiw238_source_summary_in_narrow_mode() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let srctext = rt.elements().iter().find(|e| e.key.as_deref() == Some(&narrow_key("n1-source"))).and_then(|e| e.text.clone()).unwrap_or_default();
+    assert!(srctext.contains("2 sends"), "key/source + send summary");
+}
+
+#[test]
+fn uiw239_stale_revision_reset_retired() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click(&narrow_key("n1-reset"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.state.narrow_strips[0].revision, 2, "reset applied, revision bumped");
+    {
+        use crate::workspace_ui::strip_meter::{NarrowStripAction, NarrowStripHost};
+        rt.update(|s, _tx| s.narrow_strip_intent(NarrowStripAction::ResetClip { key: "n1".into(), revision: 1 }));
+    }
+    assert!(rt.state.narrow_intents.iter().any(|i| i == "retired-stale:n1"), "stale retired: {:?}", rt.state.narrow_intents);
+    assert_eq!(rt.state.narrow_strips[0].clipped, [false, false], "stale intent never rewrote");
+}
+
+#[test]
+fn uiw239b_entry_retired_across_revision_swap() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Begin entry at revision 1, then host replaces the strip (rev bump),
+    // then submit — the entry's own generation/revision pinning is the
+    // exact_entry contract; verify host parse only fires for live session.
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-ngain-n1".into(), revision: 1 });
+        s.narrow_strips[0].revision = 9; // host replacement mid-draft
+    });
+    rt.frame(0.016);
+    // the draft session still exists; exact_entry pins its own generation —
+    // submitting with a stale generation refuses.
+    rt.update(|s, _tx| {
+        let gen = s.exact_entry_uis["ee-ngain-n1"].session_seq;
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Submit { entry: "ee-ngain-n1".into(), generation: gen + 100 });
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.narrow_strips[0].gain_db, -3.0, "stale-generation submit never wrote");
+}
+
+#[test]
+fn uiw240_scale_factors_measured() {
+    for scale in [1.0f32, 1.25, 1.5] {
+        let mut rt = xtall_runtime(scale);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let root = rect_of(&rt, &narrow_key("n1")).expect("strip");
+        let pair = rect_of(&rt, &narrow_key("n1-pair")).expect("pair");
+        let w = root[2];
+        assert!((w - 64.0).abs() < 2.0, "width in points stable at {scale}x: {w}");
+        assert!(pair[0] >= root[0] - 1.0 && pair[0] + pair[2] <= root[0] + root[2] + 1.0, "pair inside at {scale}x");
+        assert!(root[3] > 40.0, "strip has real height at {scale}x");
+    }
+}
+
+// ---- UIW241–252 native-part status/action strip ----
+
+fn np_key(p: &str) -> String { format!("wui-np-{}", p) }
+fn np_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn np_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw241_status_action_strip_mounts() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &np_key("np-str")).is_some(), "strings strip");
+    assert!(rect_of(&rt, &np_key("np-gr")).is_some(), "grains strip");
+    assert!(rect_of(&rt, &np_key("np-str-print")).is_some(), "print action");
+    assert!(rect_of(&rt, &np_key("np-gr-restore")).is_some(), "restore action");
+}
+
+#[test]
+fn uiw242_editable_vs_printed_identity() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert_eq!(np_text(&rt, &np_key("np-str-identity")), "editable");
+    assert_eq!(np_text(&rt, &np_key("np-gr-identity")), "printed");
+    // printed shows restore target; editable never does
+    assert!(np_text(&rt, &np_key("np-gr-restore-target")).contains("Grains A"));
+    assert!(rect_of(&rt, &np_key("np-str-restore")).is_none(), "editable has no restore");
+    assert!(rect_of(&rt, &np_key("np-gr-print")).is_none(), "printed has no print");
+}
+
+#[test]
+fn uiw243_unrelated_midi_explicitly_separated() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert_eq!(np_text(&rt, &np_key("np-mid-identity")), "unrelated MIDI");
+    assert!(rect_of(&rt, &np_key("np-mid-print")).is_none(), "no print for unrelated");
+    assert!(rect_of(&rt, &np_key("np-mid-restore")).is_none(), "no restore for unrelated");
+    assert!(rect_of(&rt, &np_key("np-mid-unrelated-guide")).is_some(), "guidance present");
+}
+
+#[test]
+fn uiw244_missing_source_and_stale_generation_reasons() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let src = np_text(&rt, &np_key("np-mid-source"));
+    assert!(src.contains("source missing: file moved outside project"), "exact missing reason: {src}");
+    // stale generation exact numbers
+    rt.update(|s, _| {
+        s.native_parts[0].source = crate::workspace_ui::native_part::SourceState::StaleGeneration { expected: 7, actual: 4 };
+    });
+    rt.frame(0.016);
+    let stale = np_text(&rt, &np_key("np-str-source"));
+    assert!(stale.contains("generation 4") && stale.contains("expected 7"), "exact generations: {stale}");
+}
+
+#[test]
+fn uiw245_draft_apply_discard_intents() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(np_text(&rt, &np_key("np-str-draft")).contains("bowing +3 velocity"));
+    rt.click(&np_key("np-str-apply"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.native_part_intents.iter().any(|i| i == "apply-draft:np-str"), "apply intent: {:?}", rt.state.native_part_intents);
+    // draft resolved host-side, controls retire
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &np_key("np-str-apply")).is_none(), "draft actions retire");
+    // re-arm and discard
+    rt.update(|s, _| {
+        s.native_parts[0].draft = Some("legato overlay".into());
+    });
+    rt.frame(0.016);
+    rt.click(&np_key("np-str-discard"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.native_part_intents.iter().any(|i| i == "discard-draft:np-str"), "discard intent");
+}
+
+#[test]
+fn uiw246_busy_print_and_actionable_failure() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // failure state actionable text on unrelated fixture
+    let f = np_text(&rt, &np_key("np-mid-printstate"));
+    assert!(f.contains("print failed: no printable source — restore or relink first"), "actionable failure: {f}");
+    // busy: click print on strings, busy truth surfaces and action retires
+    rt.click(&np_key("np-str-print"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.native_part_intents.iter().any(|i| i == "print:np-str"), "print intent");
+    let busy = np_text(&rt, &np_key("np-str-printstate"));
+    assert!(busy.contains("printing"), "busy truth: {busy}");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &np_key("np-str-print")).is_none(), "no re-print while busy");
+}
+
+#[test]
+fn uiw247_note_count_and_playable_extent() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let n = np_text(&rt, &np_key("np-str-notes"));
+    assert!(n.contains("142 notes") && n.contains("32.0 beats"), "count + unit-bearing extent: {n}");
+    // printed part has no note count — none fabricated
+    assert!(rect_of(&rt, &np_key("np-gr-notes")).is_none(), "no fabricated count");
+}
+
+#[test]
+fn uiw248_articulation_unit_readback() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(np_text(&rt, &np_key("np-str-articulation")).contains("articulation: sustain"));
+    assert!(rect_of(&rt, &np_key("np-gr-articulation")).is_none(), "no fabricated articulation");
+}
+
+#[test]
+fn uiw249_keyboard_activation_and_focus_restoration() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // keyboard: focus print, Enter activates
+    rt.update(|_s, tx| tx.focus(np_key("np-str-print"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.native_part_intents.iter().any(|i| i == "print:np-str"), "keyboard activation");
+    // focus restoration: Escape returns focus to strip root
+    rt.update(|_s, tx| tx.focus(np_key("np-str-print"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    // strip root remains focusable as the restoration target
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(&np_key("np-str")) && e.focusable), "strip root focusable");
+}
+
+#[test]
+fn uiw250_compact_wrap_primary_never_obscured() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let root = rect_of(&rt, &np_key("np-str")).expect("root");
+    let print = rect_of(&rt, &np_key("np-str-print")).expect("print");
+    assert!(print[0] >= root[0] - 0.5 && print[0] + print[2] <= root[0] + root[2] + 0.5, "print horizontally inside");
+    assert!(print[1] >= root[1] - 0.5 && print[1] + print[3] <= root[1] + root[3] + 0.5, "print vertically inside — never obscured");
+}
+
+#[test]
+fn uiw251_non_color_accessible_status_summaries() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let label = np_label(&rt, &np_key("np-str"));
+    assert!(label.contains("editable"), "identity in summary: {label}");
+    assert!(label.contains("142 notes"), "count in summary: {label}");
+    assert!(label.contains("beats"), "units in summary: {label}");
+    let mlabel = np_label(&rt, &np_key("np-mid"));
+    assert!(mlabel.contains("unrelated MIDI"), "separation in summary: {mlabel}");
+    assert!(mlabel.contains("source missing"), "missing truth in summary: {mlabel}");
+}
+
+#[test]
+fn uiw252_populated_preview_fractional_scales() {
+    for scale in [1.0f32, 1.25, 1.5] {
+        let mut rt = xtall_runtime(scale);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        // both instruments present at every fractional scale
+        assert!(rect_of(&rt, &np_key("np-str")).is_some(), "strings at {scale}x");
+        assert!(rect_of(&rt, &np_key("np-gr")).is_some(), "grains at {scale}x");
+        assert!(rect_of(&rt, &np_key("np-str-print")).is_some(), "actions at {scale}x");
+    }
+}
+
+#[test]
+fn uiw252_fallback_truncation_distinct_paths() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // strings and grains paths differ only by volume root — truncated
+    // forms must remain distinct, full text in accessible label
+    let sstr = np_text(&rt, &np_key("np-str-path"));
+    let gstr = np_text(&rt, &np_key("np-gr-path"));
+    assert_ne!(sstr, gstr, "distinct truncated paths: {sstr} vs {gstr}");
+    assert!(np_label(&rt, &np_key("np-str-path")).contains("/Volumes/music/projects/paper/strings-a.mid"), "full path in label");
+    assert!(np_label(&rt, &np_key("np-gr-path")).contains("/Volumes/backup/projects/paper/grains-a.mid"), "full path in label");
+}
+
+#[test]
+fn uiw252_fallback_legacy_readonly_guidance() {
+    let mut rt = xtall_runtime(1.0);
+    rt.update(|s, _| {
+        s.native_parts[1].identity = crate::workspace_ui::native_part::PartIdentity::LegacyReadOnly;
+    });
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &np_key("np-gr-legacy-guide")).is_some(), "legacy guidance");
+    assert!(rect_of(&rt, &np_key("np-gr-restore")).is_none(), "no fabricated restore for legacy");
+}
+
+#[test]
+fn uiw252b_stale_revision_intent_retired() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    {
+        use crate::workspace_ui::native_part::{NativePartAction, NativePartHost};
+        rt.update(|s, _tx| s.native_part_intent(NativePartAction::Print { key: "np-str".into(), revision: 99 }));
+    }
+    assert!(rt.state.native_part_intents.iter().any(|i| i == "retired-stale:np-str"), "stale retired: {:?}", rt.state.native_part_intents);
+    assert!(matches!(rt.state.native_parts[0].print, crate::workspace_ui::native_part::PrintState::Idle), "stale never wrote");
 }

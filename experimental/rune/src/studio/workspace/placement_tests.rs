@@ -247,6 +247,46 @@ fn menu_cancel_preserves_maximized_editor_and_returns_to_menu_button() -> anyhow
 }
 
 #[test]
+fn compact_move_reveals_last_destination_and_returns_to_a_live_trigger() -> anyhow::Result<()> {
+    let mut rt = mounted((960., 840.))?;
+    rt.update(|s, _| {
+        s.layout
+            .set_bottom_tab_height(crate::layout::BottomTab::Editor, 150.);
+    });
+    settle(&mut rt);
+    let original = rt.state.workspace.lower.current().clone();
+    click(&mut rt, "compose-move");
+    // Shrink past the toolbar breakpoint while the dialog owns keyboard focus.
+    rt.set_viewport((640., 840.), 1.);
+    settle(&mut rt);
+    settle(&mut rt);
+    assert!(rt.find("compose-move").is_none());
+    key(&mut rt, Key::End, false);
+    assert_eq!(rt.presented_focus_key(), Some("compose-drop-3-Right"));
+    let elements = rt.elements();
+    let bounds = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect
+    };
+    let [_, top, _, height] = bounds("bottom-slot");
+    let [_, y, _, h] = bounds(DIALOG);
+    assert!(y >= top + 54. && y + h <= top + height);
+    let [_, list_y, _, list_h] = bounds("compose-destinations");
+    let [_, row_y, _, row_h] = bounds("compose-drop-3-Right");
+    assert!(row_h > 0. && row_y >= list_y && row_y + row_h <= list_y + list_h);
+
+    key(&mut rt, Key::Escape, false);
+    assert_eq!(rt.presented_focus_key(), Some("wui-menu-compose"));
+    assert_eq!(rt.state.workspace.lower.current(), &original);
+    key(&mut rt, Key::Enter, false);
+    assert!(rt.find("wui-item-compose-move").is_some());
+    Ok(())
+}
+
+#[test]
 fn pointer_can_split_and_rejoin_beyond_the_visible_surface() -> anyhow::Result<()> {
     let mut rt = mounted((960., 840.))?;
     let first = rt.state.workspace.lower.current().clone();

@@ -133,7 +133,16 @@ impl Chooser {
         s.workspace.docking = None;
         match self.origin {
             Origin::Tab(panel) => tx.focus_when_shown(format!("wui-tab-{}", panel.key()), true),
-            Origin::Toolbar => tx.focus_when_shown("compose-move", true),
+            // Resizing while the chooser is open can remove the toolbar
+            // trigger. Return to the other Move entry point in that case.
+            Origin::Toolbar => tx.read_layout("compose-move", |_: &mut Studio, rect, tx| {
+                let trigger = if rect.is_some() {
+                    "compose-move"
+                } else {
+                    "wui-menu-compose"
+                };
+                tx.focus_when_shown(trigger, true);
+            }),
             Origin::Menu => tx.focus_when_shown("wui-menu-compose", true),
         }
         tx.instant();
@@ -255,7 +264,11 @@ impl Chooser {
         let list_h = (36. * u * count as f32).min((size[1] - 86. * u).max(36. * u));
         let map = w >= 616. * u;
         let width = if map { 602. * u } else { (460. * u).min(w) };
-        let height = list_h + 76. * u;
+        // A 150-point bottom slot leaves 96 below the strip. Keep one full
+        // destination row and both text rows; yield the vertical margins first.
+        let content_h = list_h + (32. + 24.) * u;
+        let padding_y = ((size[1] - content_h) * 0.5).clamp(0., 10. * u);
+        let height = content_h + 2. * padding_y;
         let list = col()
             .key("compose-destinations")
             .size(436. * u, list_h)
@@ -308,7 +321,8 @@ impl Chooser {
             .modal_tx(true, move |s: &mut Studio, tx| self.cancel(s, tx))
             .size(width, height)
             .absolute((w - width) * 0.5, bar + ((size[1] - height) * 0.5).max(0.))
-            .padding(10. * u)
+            .px(10. * u)
+            .py(padding_y)
             .fill(p.panel)
             .border(1., p.accent)
             .radius(6.)

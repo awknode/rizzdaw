@@ -54,6 +54,10 @@ pub struct Preview {
     pub recovery_reviews: Vec<workspace_ui::recovery_review::RecoveryReviewModel>,
     pub recovery_review_ui: workspace_ui::recovery_review::RecoveryReviewUi,
     pub recovery_intents: Vec<String>,
+    pub narrow_strips: Vec<workspace_ui::strip_meter::NarrowStripModel>,
+    pub narrow_intents: Vec<String>,
+    pub native_parts: Vec<workspace_ui::native_part::NativePartModel>,
+    pub native_part_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -390,6 +394,14 @@ impl Default for Preview {
                     key: "ee-stmgain-stm".into(), label: "strip gain".into(), current_text: "-6.0 dB".into(),
                     parse_error: None, revision: 1,
                 },
+                workspace_ui::exact_entry::ExactEntryModel {
+                    key: "ee-ngain-n1".into(), label: "narrow gain".into(), current_text: "-3.0 dB".into(),
+                    parse_error: None, revision: 1,
+                },
+                workspace_ui::exact_entry::ExactEntryModel {
+                    key: "ee-npan-n1".into(), label: "narrow pan".into(), current_text: "+10%".into(),
+                    parse_error: None, revision: 1,
+                },
             ],
             exact_entry_uis: std::collections::HashMap::new(),
             send_strips: vec![workspace_ui::send_strip::SendStripModel {
@@ -407,6 +419,65 @@ impl Default for Preview {
             automation_intents: Vec::new(),
             recovery_review_ui: workspace_ui::recovery_review::RecoveryReviewUi::default(),
             recovery_intents: Vec::new(),
+            narrow_intents: Vec::new(),
+            native_part_intents: Vec::new(),
+            native_parts: vec![
+                workspace_ui::native_part::NativePartModel {
+                    key: "np-str".into(), label: "Strings A".into(),
+                    identity: workspace_ui::native_part::PartIdentity::Editable,
+                    source: workspace_ui::native_part::SourceState::Present,
+                    print: workspace_ui::native_part::PrintState::Idle,
+                    draft: Some("bowing +3 velocity".into()),
+                    note_count: Some(142), extent_beats: Some(32.0),
+                    articulation: Some("sustain".into()),
+                    source_path: Some("/Volumes/music/projects/paper/strings-a.mid".into()),
+                    enabled: true, revision: 1,
+                },
+                workspace_ui::native_part::NativePartModel {
+                    key: "np-gr".into(), label: "Grains print".into(),
+                    identity: workspace_ui::native_part::PartIdentity::Printed { source_label: "Grains A".into() },
+                    source: workspace_ui::native_part::SourceState::Present,
+                    print: workspace_ui::native_part::PrintState::Idle,
+                    draft: None,
+                    note_count: None, extent_beats: Some(16.0),
+                    articulation: None,
+                    source_path: Some("/Volumes/backup/projects/paper/grains-a.mid".into()),
+                    enabled: true, revision: 1,
+                },
+                workspace_ui::native_part::NativePartModel {
+                    key: "np-mid".into(), label: "Unknown clip".into(),
+                    identity: workspace_ui::native_part::PartIdentity::UnrelatedMidi,
+                    source: workspace_ui::native_part::SourceState::Missing { reason: "file moved outside project".into() },
+                    print: workspace_ui::native_part::PrintState::Failed { reason: "no printable source — restore or relink first".into() },
+                    draft: None,
+                    note_count: Some(8), extent_beats: None,
+                    articulation: None,
+                    source_path: None,
+                    enabled: true, revision: 1,
+                },
+            ],
+            narrow_strips: vec![
+                workspace_ui::strip_meter::NarrowStripModel {
+                    key: "n1".into(), label: "Pad".into(),
+                    levels: workspace_ui::cue_meter::CueLevels::Live([0.7, 0.5]),
+                    held_peaks: Some([0.9, 0.6]),
+                    clipped: [true, false],
+                    tap_label: Some("pre-fader".into()),
+                    source_summary: Some("keys · 2 sends".into()),
+                    mono_phase_caveat: false, folded_return: None,
+                    gain_db: -3.0, pan: 10.0, enabled: true, revision: 1,
+                },
+                workspace_ui::strip_meter::NarrowStripModel {
+                    key: "n2".into(), label: "Bass".into(),
+                    levels: workspace_ui::cue_meter::CueLevels::Stale([0.4, 0.4]),
+                    held_peaks: None,
+                    clipped: [false, false],
+                    tap_label: None,
+                    source_summary: Some("mic in".into()),
+                    mono_phase_caveat: true, folded_return: Some("RTN A".into()),
+                    gain_db: 0.0, pan: 0.0, enabled: true, revision: 1,
+                },
+            ],
             recovery_reviews: vec![
                 workspace_ui::recovery_review::RecoveryReviewModel {
                     key: "rec".into(),
@@ -914,6 +985,23 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     for m in s.automation_strips.iter() {
         root = root.child(workspace_ui::automation_strip::view::<Preview>(s, _cx, t, m, 480.0));
+    }
+    for m in s.narrow_strips.iter() {
+        root = root.child(workspace_ui::strip_meter::narrow::<Preview>(s, _cx, t, m, 64.0));
+    }
+    {
+        let group = workspace_ui::strip_meter::NarrowGroupModel {
+            key: "grp".into(), count: 3,
+            gain: workspace_ui::strip_meter::GroupValue::Mixed { min: -6.0, max: 2.0 },
+            pan: workspace_ui::strip_meter::GroupValue::Uniform(0.0),
+            min_db: -60.0, max_db: 6.0, revision: 1,
+        };
+        root = root.child(workspace_ui::strip_meter::group_view::<Preview>(s, _cx, t, &group, 480.0));
+    }
+    root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[3]));
+    root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[4]));
+    for m in s.native_parts.iter() {
+        root = root.child(workspace_ui::native_part::view::<Preview>(s, _cx, t, m, 420.0));
     }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
@@ -1574,6 +1662,40 @@ impl workspace_ui::exact_entry::ExactEntryHost for Preview {
                 } else if let Some(m) = self.exact_entries.iter_mut().find(|m| m.key == *entry) {
                     m.parse_error = Some(format!("not a decibel value: {:?}", text));
                 }
+            } else if let Some(nk) = entry.strip_prefix("ee-ngain-") {
+                let body = text.trim().trim_end_matches("dB").trim();
+                if let Ok(db) = body.parse::<f32>() {
+                    if let Some(m) = self.narrow_strips.iter_mut().find(|m| m.key == nk) {
+                        m.gain_db = db;
+                        m.revision += 1;
+                    }
+                    if let Some(m) = self.exact_entries.iter_mut().find(|m| m.key == *entry) {
+                        m.current_text = format!("{:+.1} dB", db);
+                        m.parse_error = None;
+                        m.revision += 1;
+                    }
+                } else if let Some(m) = self.exact_entries.iter_mut().find(|m| m.key == *entry) {
+                    m.parse_error = Some(format!("not a decibel value: {:?}", text));
+                }
+            } else if let Some(nk) = entry.strip_prefix("ee-npan-") {
+                let body = text.trim().trim_end_matches('%').trim();
+                if let Ok(p) = body.parse::<f32>() {
+                    if p.abs() <= 100.0 {
+                        if let Some(m) = self.narrow_strips.iter_mut().find(|m| m.key == nk) {
+                            m.pan = p;
+                            m.revision += 1;
+                        }
+                        if let Some(m) = self.exact_entries.iter_mut().find(|m| m.key == *entry) {
+                            m.current_text = format!("{:+.0}%", p);
+                            m.parse_error = None;
+                            m.revision += 1;
+                        }
+                    } else if let Some(m) = self.exact_entries.iter_mut().find(|m| m.key == *entry) {
+                        m.parse_error = Some("pan out of range ±100%".into());
+                    }
+                } else if let Some(m) = self.exact_entries.iter_mut().find(|m| m.key == *entry) {
+                    m.parse_error = Some(format!("not a pan value: {:?}", text));
+                }
             } else if let Some(strip_key) = entry.strip_prefix("ee-stmgain-") {
                 let body = text.trim().trim_end_matches("dB").trim();
                 if let Ok(db) = body.parse::<f32>() {
@@ -1754,6 +1876,54 @@ impl workspace_ui::recovery_review::RecoveryReviewHost for Preview {
                 };
                 self.recovery_intents.push(format!("{tag}:{row_id}"));
             }
+        }
+    }
+}
+
+impl workspace_ui::strip_meter::NarrowStripHost for Preview {
+    fn narrow_strip_intent(&mut self, action: workspace_ui::strip_meter::NarrowStripAction) {
+        use workspace_ui::strip_meter::NarrowStripAction as A;
+        match action {
+            A::ResetClip { key, revision } => {
+                // Revision retirement: stale intent refused (UIW239).
+                if let Some(m) = self.narrow_strips.iter_mut().find(|m| m.key == key) {
+                    if m.revision != revision {
+                        self.narrow_intents.push(format!("retired-stale:{key}"));
+                        return;
+                    }
+                    self.narrow_intents.push(format!("reset-clip:{key}"));
+                    m.clipped = [false, false];
+                    m.revision += 1;
+                }
+            }
+        }
+    }
+}
+
+impl workspace_ui::native_part::NativePartHost for Preview {
+    fn native_part_intent(&mut self, action: workspace_ui::native_part::NativePartAction) {
+        use workspace_ui::native_part::NativePartAction as A;
+        let (kind, key, revision) = match &action {
+            A::Print { key, revision } => ("print", key, revision),
+            A::Restore { key, revision } => ("restore", key, revision),
+            A::ApplyDraft { key, revision } => ("apply-draft", key, revision),
+            A::DiscardDraft { key, revision } => ("discard-draft", key, revision),
+        };
+        let key = key.clone();
+        let revision = *revision;
+        if let Some(m) = self.native_parts.iter_mut().find(|m| m.key == key) {
+            if m.revision != revision {
+                self.native_part_intents.push(format!("retired-stale:{key}"));
+                return;
+            }
+            self.native_part_intents.push(format!("{kind}:{key}"));
+            match kind {
+                "print" => { m.print = workspace_ui::native_part::PrintState::Busy; }
+                "restore" => { m.identity = workspace_ui::native_part::PartIdentity::Editable; }
+                "apply-draft" | "discard-draft" => { m.draft = None; }
+                _ => {}
+            }
+            m.revision += 1;
         }
     }
 }

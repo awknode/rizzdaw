@@ -117,6 +117,133 @@ fn unrelated_midi_on_strings_offers_explicit_separation_not_restore() -> anyhow:
 }
 
 #[test]
+fn strings_retained_grid_press_cannot_delete_another_score_or_fork_redo() -> anyhow::Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = Controller::create(&dir.path().join("Scores.rizz"))?;
+    let mut s = Studio::new(Score::load(&path, true)?);
+    s.switch(Page::Tracks);
+    add(&mut s);
+    let bowed = s.track;
+    let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+    rt.frame(0.016);
+    for key in ["part-bow", "part-12-0", "part-14-4"] {
+        rt.click(key);
+        rt.frame(0.016);
+    }
+    let (id, score) = selected(&rt.state).unwrap();
+    assert_eq!(score.attack(), Attack::Bow);
+    assert_eq!(score.notes()[0].key, 60);
+    assert_eq!(score.lanes().decay.len(), 1);
+    rt.update(|s, tx| {
+        s.switch(Page::Tracks);
+        add(s);
+        tx.instant();
+    });
+    rt.frame(0.016);
+    let (other, empty) = selected(&rt.state).unwrap();
+    assert_ne!(id, other);
+    assert!(empty.notes().is_empty());
+    let old = PartTarget::capture(&rt.state, other, empty.instance());
+    let before = rt.state.song.doc().clone();
+
+    // Down on an empty C4 cell. Rebind the same grid coordinates to an
+    // occupied C4 before release, without changing the document revision.
+    let (x, y) = rt.find("part-12-0").unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    rt.update(|s, tx| {
+        s.select_track(bowed);
+        sync(s);
+        tx.instant();
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.find("part-12-0"), Some((x, y)));
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+    // Also exercise callbacks already queued against the previous view.
+    toggle(&mut rt.state, old, 0, 60);
+    lane(&mut rt.state, old, true, 960);
+    choose_attack(&mut rt.state, old, Attack::Pluck);
+    assert_eq!(selected(&rt.state), Some((id, score.clone())));
+    assert_eq!(rt.state.song.ctl.document_revision(), old.revision);
+
+    let fresh = PartTarget::capture(&rt.state, id, score.instance());
+    rt.click("part-12-0");
+    rt.frame(0.016);
+    assert!(selected(&rt.state).unwrap().1.notes().is_empty());
+    rt.update(|s, tx| {
+        s.run(|c| c.undo().map(drop));
+        tx.instant();
+    });
+    rt.frame(0.016);
+    assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+    toggle(&mut rt.state, fresh, 0, 60);
+    assert_eq!(selected(&rt.state), Some((id, score)));
+    assert!(rt.state.song.ctl.undo_stack().can_redo());
+    Ok(())
+}
+
+#[test]
+fn strings_retained_restore_preserves_print_and_redo_after_undo() -> anyhow::Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = Controller::create(&dir.path().join("Restore.rizz"))?;
+    let mut s = Studio::new(Score::load(&path, true)?);
+    s.switch(Page::Tracks);
+    add(&mut s);
+    let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+    rt.frame(0.016);
+    for key in ["part-12-0", "part-13-0", "part-bow"] {
+        rt.click(key);
+        rt.frame(0.016);
+    }
+    let (id, score) = selected(&rt.state).unwrap();
+    let owner = score.instance();
+    rt.click("part-print");
+    assert!(rt.state.native.job.is_some(), "{}", rt.state.notice);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while rt.state.native.job.is_some() {
+        assert!(Instant::now() < deadline, "{}", rt.state.notice);
+        rt.update(|s, tx| {
+            poll(s, tx);
+        });
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    rt.frame(0.016);
+    assert!(rt.find("part-restore").is_some(), "{}", rt.state.notice);
+    let printed = rt.state.song.doc().clone();
+    let old = PartTarget::capture(&rt.state, id, owner);
+    let index = rt.state.track;
+    rt.state.select_track(0);
+    old.restore(&mut rt.state, &printed);
+    assert!(std::sync::Arc::ptr_eq(&printed, rt.state.song.doc()));
+    rt.state.select_track(index);
+    rt.click("part-restore");
+    rt.frame(0.016);
+    assert_eq!(selected(&rt.state), Some((id, score.clone())));
+    let restored = rt.state.song.doc().clone();
+    rt.update(|s, tx| {
+        s.run(|c| c.undo().map(drop));
+        tx.instant();
+    });
+    rt.frame(0.016);
+    assert!(rt.find("part-restore").is_some());
+    assert!(std::sync::Arc::ptr_eq(&printed, rt.state.song.doc()));
+    old.restore(&mut rt.state, &printed);
+    assert!(std::sync::Arc::ptr_eq(&printed, rt.state.song.doc()));
+    assert!(rt.state.song.ctl.undo_stack().can_redo());
+    rt.update(|s, tx| {
+        s.run(|c| c.redo().map(drop));
+        tx.instant();
+    });
+    rt.frame(0.016);
+    assert!(std::sync::Arc::ptr_eq(&restored, rt.state.song.doc()));
+    assert_eq!(selected(&rt.state), Some((id, score)));
+    assert!(rt.find("part-restore").is_none());
+    Ok(())
+}
+
+#[test]
 fn strings_bow_presets_keep_notes_lanes_and_saved_attack() -> anyhow::Result<()> {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
     let path = Controller::create(&dir.path().join("Bows.rizz"))?;

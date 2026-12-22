@@ -554,13 +554,11 @@ fn reference_is_inert_and_superseded_preparation_never_installs() -> Result<()> 
     Ok(())
 }
 
-#[test]
-fn mounted_grain_cue_follows_null_callback_across_repeated_pad_presses() -> Result<()> {
+fn prepared_panel(root: &Path) -> Result<rune::Runtime<Studio>> {
     use rune::{Cx, Env, Runtime};
-    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
     // Real stereo PCM: a swapped, summed or duplicated channel cannot pass.
-    let mut s = fixture_frames(folder.path(), |_| [16_384, -8_192])?;
-    s.paths.local = folder.path().join("profile");
+    let mut s = fixture_frames(root, |_| [16_384, -8_192])?;
+    s.paths.local = root.join("profile");
     let mut rt = Runtime::new(
         s,
         |s, cx: &mut Cx<Studio>| {
@@ -589,6 +587,152 @@ fn mounted_grain_cue_follows_null_callback_across_repeated_pad_presses() -> Resu
     }
     assert!(rt.find("wui-cuec-grain").is_none());
     assert!(!rt.state.playing);
+    Ok(rt)
+}
+
+#[test]
+fn mounted_grain_pad_down_sounds_and_expires_while_held_without_up_retrigger() -> Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut rt = prepared_panel(folder.path())?;
+    let position = rt.state.position;
+    let (x, y) = rt.find("grain-note-60").unwrap();
+    rt.pointer_move(x, y);
+    let down = Instant::now();
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    let (pitch, end) = rt
+        .state
+        .grain_panel
+        .instrument
+        .gate
+        .context("pointer-down did not start C4")?;
+    assert_eq!(pitch, 60);
+    assert!((down..=Instant::now()).contains(&(end - Duration::from_millis(450))));
+    assert!(
+        rt.next_wake()
+            .is_some_and(|d| d <= Duration::from_millis(33)),
+        "a stationary pointer must not leave the monitor waiting for input"
+    );
+
+    // No pointer movement or forced redraw: the main poll must bring a real
+    // callback to the screen, release the key and age out the last reading.
+    let mut heard = false;
+    let mut stale = false;
+    loop {
+        rt.frame(0.016);
+        let state = &rt.state.grain_panel.instrument;
+        if let Some((_, deadline)) = state.gate {
+            assert_eq!(deadline, end, "holding the pad extended its gate");
+            if let CueLevels::Live([l, r]) = state.levels(true)
+                && l > 0.005
+            {
+                assert!((r - 0.5 * l).abs() < 1e-6);
+                assert!(rt.find("wui-cuec-grain-bar-l").is_some());
+                assert!(rt.find("wui-cuec-grain-bar-r").is_some());
+                heard = true;
+            }
+        } else if let Some((_, at)) = state.peaks {
+            assert!(at < end, "post-gate read renewed the cue");
+            if state.stale {
+                assert!(rt.elements().iter().any(|e| !e.exiting
+                    && e.key.as_deref() == Some("wui-cuec-grain-state")
+                    && e.text.as_deref() == Some("stale")));
+                stale = true;
+            }
+        } else {
+            break;
+        }
+        assert!(
+            Instant::now() < end + Duration::from_secs(1),
+            "cue failed to expire"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        heard && stale,
+        "missing held cue transition: live={heard}, stale={stale}"
+    );
+    assert!(rt.find("wui-cuec-grain").is_none());
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(rt.state.grain_panel.instrument.gate.is_none());
+    assert!(rt.find("wui-cuec-grain").is_none());
+    assert!(ready(&rt.state));
+    assert!(!rt.state.playing);
+    assert_eq!(rt.state.position, position);
+    Ok(())
+}
+
+#[test]
+fn mounted_grain_pad_down_late_poll_does_not_revive_an_unread_block() -> Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut rt = prepared_panel(folder.path())?;
+    // Suspend the UI service only. The real null driver continues rendering
+    // into the mailbox until the UI sends note-off on its overdue poll.
+    rt.poll = None;
+    let (x, y) = rt.find("grain-note-60").unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    let (_, end) = rt
+        .state
+        .grain_panel
+        .instrument
+        .gate
+        .context("no gate on down")?;
+    std::thread::sleep(end.saturating_duration_since(Instant::now()));
+    rt.poll = Some(crate::poll);
+    rt.frame(0.016);
+    let state = &rt.state.grain_panel.instrument;
+    assert!(state.gate.is_none());
+    assert!(state.peaks.is_none(), "late poll renewed an expired gate");
+    assert!(rt.find("wui-cuec-grain").is_none());
+    assert!(
+        state.cue.as_ref().unwrap().take().is_some(),
+        "no callback block arrived"
+    );
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(rt.state.grain_panel.instrument.gate.is_none());
+    Ok(())
+}
+
+#[test]
+fn mounted_grain_pad_down_short_click_keeps_deadline_and_enter_retriggers() -> Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut rt = prepared_panel(folder.path())?;
+    let (x, y) = rt.find("grain-note-60").unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    let gate = rt
+        .state
+        .grain_panel
+        .instrument
+        .gate
+        .context("no gate on down")?;
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert_eq!(rt.state.grain_panel.instrument.gate, Some(gate));
+
+    rt.update(|_, tx| tx.focus("grain-note-67", true));
+    rt.frame(0.016);
+    assert_eq!(rt.presented_focus_key(), Some("grain-note-67"));
+    let enter = rune::KeyEvent::from(rune::Key::Enter);
+    rt.key(enter.clone());
+    rt.key_up(enter);
+    rt.frame(0.016);
+    assert_eq!(rt.state.grain_panel.instrument.gate.unwrap().0, 67);
+    rt.click("grain-prepare");
+    rt.frame(0.016);
+    assert!(rt.state.grain_panel.instrument.gate.is_none());
+    assert!(rt.find("wui-cuec-grain").is_none());
+    assert!(!rt.state.playing);
+    Ok(())
+}
+
+#[test]
+fn mounted_grain_cue_follows_null_callback_across_repeated_pad_presses() -> Result<()> {
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let mut rt = prepared_panel(folder.path())?;
     let pad = rt.presented("grain-note-60").unwrap().0;
     rt.click("grain-note-60");
     // Drive the normal Studio poll and invalidation, without injecting a
@@ -613,6 +757,18 @@ fn mounted_grain_cue_follows_null_callback_across_repeated_pad_presses() -> Resu
         std::thread::sleep(Duration::from_millis(4));
     };
     assert!((pair[1] - 0.5 * pair[0]).abs() < 1e-6, "{pair:?}");
+    // A redraw before a delayed poll must respect the last real reading's
+    // age even if neither the gate nor the stale flag has been serviced.
+    let state = &rt.state.grain_panel.instrument;
+    assert_eq!(
+        state.cue_at(measured + Duration::from_millis(119)),
+        Some(CueLevels::Live(pair))
+    );
+    assert_eq!(
+        state.cue_at(measured + Duration::from_millis(120)),
+        Some(CueLevels::Stale(pair))
+    );
+    assert_eq!(state.cue_at(measured + Duration::from_millis(500)), None);
     assert_eq!(rt.presented("grain-note-60").unwrap().0, pad);
     let line = rt
         .elements()

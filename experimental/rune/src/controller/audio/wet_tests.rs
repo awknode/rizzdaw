@@ -11,6 +11,8 @@ use serde_json::json;
 
 const FRAMES: usize = 2048;
 
+mod retire;
+
 #[test]
 fn meter_window_retains_short_overs_on_each_channel_only_until_the_next_drain() {
     let mut window = MeterWindow::default();
