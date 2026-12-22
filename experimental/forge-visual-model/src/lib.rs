@@ -2498,3 +2498,218 @@ pub fn tempo_time_label(
         exact_tolerance_seconds,
     })
 }
+
+fn cents_text(value: f64) -> String {
+    format!("{value:+.2} ct")
+}
+
+fn stereo_text(value: f64) -> String {
+    if value.abs() < 0.005 {
+        "centre".into()
+    } else if value < 0.0 {
+        format!("L {:.0}%", -value * 100.0)
+    } else {
+        format!("R {:.0}%", value * 100.0)
+    }
+}
+
+/// Concise explanatory summary of canonical per-lane unison tuning and stereo
+/// positions. Inputs are already canonical lane values; this helper performs
+/// no oscillator DSP and does not redefine detune, curve, blend or pan laws.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnisonSpreadSummary {
+    pub lane_count: usize,
+    pub min_detune_cents: f64,
+    pub max_detune_cents: f64,
+    pub detune_span_cents: f64,
+    pub min_pan: f64,
+    pub max_pan: f64,
+    pub symmetric_detune: bool,
+    pub all_centered_pitch: bool,
+    pub all_centered_stereo: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+/// Summarize canonical unison lane detunes/pans for compact and accessible
+/// readouts. Values are static base-patch presentation state, not live
+/// modulation playback. Text rounds cents to 0.01 ct and stereo to whole
+/// percent; exact numeric inputs remain in the struct fields.
+pub fn unison_spread_summary(
+    lane_detunes_cents: &[f64],
+    lane_pans: &[f64],
+) -> Result<UnisonSpreadSummary, String> {
+    if lane_detunes_cents.is_empty() || lane_detunes_cents.len() != lane_pans.len() {
+        return Err("Unison summary requires equal nonempty detune and pan lane lists".into());
+    }
+    if lane_detunes_cents.len() > 16 {
+        return Err("Forge unison summary supports at most 16 lanes".into());
+    }
+    for (index, (&detune, &pan)) in lane_detunes_cents.iter().zip(lane_pans).enumerate() {
+        if !detune.is_finite() || !(-100.0..=100.0).contains(&detune) {
+            return Err(format!(
+                "Unison lane {} detune must be finite within ±100 cents",
+                index + 1
+            ));
+        }
+        if !pan.is_finite() || !(-1.0..=1.0).contains(&pan) {
+            return Err(format!(
+                "Unison lane {} pan must be finite within ±1",
+                index + 1
+            ));
+        }
+    }
+    let min_detune = lane_detunes_cents
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min);
+    let max_detune = lane_detunes_cents
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max);
+    let min_pan = lane_pans.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_pan = lane_pans.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let lane_count = lane_detunes_cents.len();
+    let symmetric_detune = (min_detune + max_detune).abs() < 0.005;
+    let all_centered_pitch = min_detune.abs() < 0.005 && max_detune.abs() < 0.005;
+    let all_centered_stereo = min_pan.abs() < 0.005 && max_pan.abs() < 0.005;
+    let lane_word = if lane_count == 1 { "lane" } else { "lanes" };
+    let pitch_compact = if all_centered_pitch {
+        "0.00 ct".to_owned()
+    } else if symmetric_detune {
+        format!("±{:.2} ct", max_detune.abs())
+    } else {
+        format!("{}..{}", cents_text(min_detune), cents_text(max_detune))
+    };
+    let stereo_compact = if all_centered_stereo {
+        "centre".to_owned()
+    } else if (min_pan + max_pan).abs() < 0.005 {
+        format!("±{:.0}%", max_pan.abs() * 100.0)
+    } else {
+        format!("{}..{}", stereo_text(min_pan), stereo_text(max_pan))
+    };
+    let compact_text = format!("{lane_count} {lane_word} · {pitch_compact} · {stereo_compact}");
+    let accessible_text = if lane_count == 1 {
+        format!(
+            "1 unison lane at {}, pan {}. Static base patch geometry, not live modulation.",
+            cents_text(max_detune),
+            stereo_text(max_pan)
+        )
+    } else {
+        format!(
+            "{lane_count} unison lanes span {} to {} ({:.2} cents total). Stereo positions span {} to {}. Static base patch geometry, not live modulation.",
+            cents_text(min_detune),
+            cents_text(max_detune),
+            max_detune - min_detune,
+            stereo_text(min_pan),
+            stereo_text(max_pan)
+        )
+    };
+    Ok(UnisonSpreadSummary {
+        lane_count,
+        min_detune_cents: min_detune,
+        max_detune_cents: max_detune,
+        detune_span_cents: max_detune - min_detune,
+        min_pan,
+        max_pan,
+        symmetric_detune,
+        all_centered_pitch,
+        all_centered_stereo,
+        compact_text,
+        accessible_text,
+    })
+}
+
+/// Explanation of oscillator phase-warp semantics for compact/accessibility
+/// readouts. This is copy/metadata only; no waveform is synthesized or animated.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WarpPhaseExplanation {
+    pub warp_mode: String,
+    pub amount: f64,
+    /// Exact sync phase-read multiplier `1 + 7 × amount` for sync modes.
+    pub sync_phase_scale: Option<f64>,
+    pub amount_zero_identity: bool,
+    pub anti_aliased_variant: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+    pub static_preview_disclosure: OscillatorPreviewDisclosure,
+}
+
+/// Build truthful explanatory copy for a canonical Forge warp mode. Sync is
+/// self-warp phase multiplication, not external hard-sync input. The returned
+/// disclosure preserves that the current table-cycle preview is static and not
+/// an invented animated time waveform.
+pub fn warp_phase_explanation(
+    warp_mode: &str,
+    amount: f64,
+) -> Result<WarpPhaseExplanation, String> {
+    if !amount.is_finite() || !(0.0..=1.0).contains(&amount) {
+        return Err("Warp amount must be finite within 0..=1".into());
+    }
+    let amount_text = exact_number_text(amount);
+    let (family, anti_aliased_variant, behavior) = match warp_mode {
+        "none" => ("none", false, "does not deform oscillator phase"),
+        "bend" => ("bend", false, "bends phase nonlinearly around the cycle"),
+        "sync" => (
+            "sync",
+            false,
+            "multiplies phase read position before table lookup",
+        ),
+        "sync-aa" => (
+            "sync",
+            true,
+            "multiplies phase read position before table lookup with anti-aliased seam handling",
+        ),
+        "mirror" => (
+            "mirror",
+            false,
+            "mirrors phase increasingly around the cycle centre",
+        ),
+        "mirror-aa" => (
+            "mirror",
+            true,
+            "mirrors phase increasingly around the cycle centre with anti-aliased seam handling",
+        ),
+        "pulse-width" => (
+            "pulse-width",
+            false,
+            "remaps phase into a variable-duty pulse-width shape",
+        ),
+        _ => return Err(format!("Unknown Forge warp mode {warp_mode}")),
+    };
+    let sync_phase_scale = (family == "sync").then_some(1.0 + 7.0 * amount);
+    let amount_zero_identity = amount == 0.0;
+    let compact_text = if let Some(scale) = sync_phase_scale {
+        if amount_zero_identity {
+            format!("{warp_mode} ×1.00 phase · amount zero identity")
+        } else {
+            format!("{warp_mode} ×{scale:.2} phase · static table preview")
+        }
+    } else if warp_mode == "none" {
+        "no phase warp · static table preview".into()
+    } else {
+        format!("{warp_mode} phase warp · static table preview")
+    };
+    let accessible_text = if let Some(scale) = sync_phase_scale {
+        format!(
+            "Warp mode {warp_mode} {behavior}: phase read position is multiplied by {} (1 + 7 × {amount_text}). This is time-varying self-warp, not external hard-sync input, and not an animated waveform. The current static table-cycle preview shows morph shape only; it omits warp phase scaling, seeded random phase, unison/detune and voice history.",
+            exact_number_text(scale)
+        )
+    } else {
+        format!(
+            "Warp mode {warp_mode} {behavior}. Amount {amount_text} affects the canonical phase warp but no simple constant phase-scale readout applies. This is not an animated waveform. The current static table-cycle preview shows morph shape only; it omits warp phase deformation, seeded random phase, unison/detune and voice history."
+        )
+    };
+    Ok(WarpPhaseExplanation {
+        warp_mode: warp_mode.to_owned(),
+        amount,
+        sync_phase_scale,
+        amount_zero_identity,
+        anti_aliased_variant,
+        compact_text,
+        accessible_text,
+        static_preview_disclosure: oscillator_preview_disclosure(
+            OscillatorPreviewSemantics::StaticTableCycle,
+        ),
+    })
+}

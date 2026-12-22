@@ -1,0 +1,160 @@
+{
+  "boundaries": [
+    "input lane values are canonical static base-patch values before time-varying modulation",
+    "detune is signed per-lane tuning in cents; spread remains stereo panning and is not relabeled as pitch width",
+    "the helper does not calculate detune curve, blend, gain, phase scatter or audible output",
+    "single-lane and zero-detune cases must remain explicit rather than disappearing as empty modulation/spread state"
+  ],
+  "existingImplementationAssessment": "canonical oscillator stack already exposes per-lane signed cents, pan text, axis explanation and accessibility help; the new helper only adds a concise aggregate spread/range summary for hosts",
+  "fixture": "fw49-unison-spread-cents-summary",
+  "helper": {
+    "function": "unison_spread_summary(lane_detunes_cents, lane_pans)",
+    "repositoryPath": "experimental/forge-visual-model/src/lib.rs",
+    "semantics": "summarizes canonical per-lane static base-patch tuning/stereo values in cents and stereo percent; not live modulation or oscillator DSP",
+    "textPrecision": "cents text rounds to0.01 ct and stereo text to whole percent; exact numeric inputs remain in struct fields"
+  },
+  "rows": [
+    {
+      "canonicalAccessibilityHelp": "Per-lane unison tuning and stereo spread from base patch values before time-varying modulation. Positive tuning is upward; left and right show stereo position. lane 1: -25.00 ct, L 100%; lane 2: -11.11 ct, L 67%; lane 3: -2.78 ct, L 33%; lane 4: +0.00 ct, centre; lane 5: +2.78 ct, R 33%; lane 6: +11.11 ct, R 67%; lane 7: +25.00 ct, R 100%.",
+      "canonicalAxisText": "vertical ±100 ct · horizontal stereo spread",
+      "canonicalLaneCountText": "7 lanes",
+      "canonicalTuningText": "detune 25.00 cents · curve 2.000 r · spread 1.000",
+      "laneDetunesCents": [
+        -25.0,
+        -11.111111640930176,
+        -2.777777910232544,
+        0.0,
+        2.777777910232544,
+        11.111111640930176,
+        25.0
+      ],
+      "lanePans": [
+        -1.0,
+        -0.6666666865348816,
+        -0.3333333432674408,
+        0.0,
+        0.3333333432674408,
+        0.6666666865348816,
+        1.0
+      ],
+      "name": "seven-wide-curved",
+      "patch": {
+        "preset": "FW49",
+        "set": {
+          "osc1.blend": 0.7,
+          "osc1.curve": 0.75,
+          "osc1.detune": 0.25,
+          "osc1.spread": 1.0,
+          "osc1.unison": 7
+        },
+        "version": 1
+      },
+      "summary": {
+        "accessibleText": "7 unison lanes span -25.00 ct to +25.00 ct (50.00 cents total). Stereo positions span L 100% to R 100%. Static base patch geometry, not live modulation.",
+        "allCenteredPitch": false,
+        "allCenteredStereo": false,
+        "compactText": "7 lanes · ±25.00 ct · ±100%",
+        "detuneSpanCents": 50.0,
+        "laneCount": 7,
+        "maxDetuneCents": 25.0,
+        "maxPan": 1.0,
+        "minDetuneCents": -25.0,
+        "minPan": -1.0,
+        "symmetricDetune": true
+      }
+    },
+    {
+      "canonicalAccessibilityHelp": "Per-lane unison tuning and stereo spread from base patch values before time-varying modulation. Positive tuning is upward; left and right show stereo position. lane 1: +0.00 ct, L 100%; lane 2: +0.00 ct, L 50%; lane 3: +0.00 ct, centre; lane 4: +0.00 ct, R 50%; lane 5: +0.00 ct, R 100%.",
+      "canonicalAxisText": "vertical ±100 ct · horizontal stereo spread",
+      "canonicalLaneCountText": "5 lanes",
+      "canonicalTuningText": "detune 0.00 cents · curve 1.000 r · spread 1.000",
+      "laneDetunesCents": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "lanePans": [
+        -1.0,
+        -0.5,
+        0.0,
+        0.5,
+        1.0
+      ],
+      "name": "five-zero-detune-full-stereo",
+      "patch": {
+        "preset": "FW49",
+        "set": {
+          "osc1.blend": 0.5,
+          "osc1.curve": 0.5,
+          "osc1.detune": 0.0,
+          "osc1.spread": 1.0,
+          "osc1.unison": 5
+        },
+        "version": 1
+      },
+      "summary": {
+        "accessibleText": "5 unison lanes span +0.00 ct to +0.00 ct (0.00 cents total). Stereo positions span L 100% to R 100%. Static base patch geometry, not live modulation.",
+        "allCenteredPitch": true,
+        "allCenteredStereo": false,
+        "compactText": "5 lanes · 0.00 ct · ±100%",
+        "detuneSpanCents": 0.0,
+        "laneCount": 5,
+        "maxDetuneCents": 0.0,
+        "maxPan": 1.0,
+        "minDetuneCents": 0.0,
+        "minPan": -1.0,
+        "symmetricDetune": true
+      }
+    },
+    {
+      "canonicalAccessibilityHelp": "Per-lane unison tuning and stereo spread from base patch values before time-varying modulation. Positive tuning is upward; left and right show stereo position. lane 1: +0.00 ct, centre.",
+      "canonicalAxisText": "vertical ±100 ct · horizontal stereo spread",
+      "canonicalLaneCountText": "1 lane",
+      "canonicalTuningText": "detune 10.00 cents · curve 1.000 r · spread 0.500",
+      "laneDetunesCents": [
+        0.0
+      ],
+      "lanePans": [
+        0.0
+      ],
+      "name": "single-default",
+      "patch": {
+        "preset": "FW49",
+        "set": {
+          "osc1.blend": 0.5,
+          "osc1.curve": 0.5,
+          "osc1.detune": 0.1,
+          "osc1.spread": 0.5,
+          "osc1.unison": 1
+        },
+        "version": 1
+      },
+      "summary": {
+        "accessibleText": "1 unison lane at +0.00 ct, pan centre. Static base patch geometry, not live modulation.",
+        "allCenteredPitch": true,
+        "allCenteredStereo": true,
+        "compactText": "1 lane · 0.00 ct · centre",
+        "detuneSpanCents": 0.0,
+        "laneCount": 1,
+        "maxDetuneCents": 0.0,
+        "maxPan": 0.0,
+        "minDetuneCents": 0.0,
+        "minPan": 0.0,
+        "symmetricDetune": true
+      }
+    }
+  ],
+  "runeCallSite": {
+    "function": "stack_display",
+    "integrationPoint": "augment the existing stack accessibility help/caption with UnisonSpreadSummary.compact_text or accessible_text; no Rune edit made here",
+    "lineAtLocalRuneSource": 152,
+    "lineAtStudioPin875754": 152,
+    "path": "experimental/rune/src/studio/forge/osection.rs",
+    "readoutKeyPattern": "forge-osc{n}-stack"
+  },
+  "schema": 1,
+  "source": "canonical rizz-vm oscillator stack lane values plus isolated reusable summary helper; detune/curve/spread laws are not duplicated",
+  "studioConsumerPin": "875754ee96447c7c7c05dc4c56e8f983c33d70ea"
+}

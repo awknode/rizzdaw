@@ -1,0 +1,119 @@
+{
+  "boundaries": [
+    "sync is self-warp phase multiplication, not external hard-sync input",
+    "sync-aa uses the same phase scale with anti-aliased seam handling; it is not a different musical ratio",
+    "explanatory text does not synthesize or animate a waveform and does not claim the static morph frame is time-varying output",
+    "random phase scatter, unison/detune and voice history remain explicitly omitted from the static preview",
+    "no parsing, DSP, Studio or Rune mutation"
+  ],
+  "existingImplementationAssessment": "canonical oscillator preview accurately shows the interpolated table frame and direct position sweep, but its accessibility help does not explain that warp/sync phase scaling and seeded voice history are omitted",
+  "fixture": "fw50-phase-sync-explanatory-readout",
+  "helper": {
+    "function": "warp_phase_explanation(warp_mode, amount)",
+    "repositoryPath": "experimental/forge-visual-model/src/lib.rs",
+    "semantics": "textual phase/sync explanation only; no waveform is synthesized, animated or claimed to represent time-varying oscillator output",
+    "syncRule": "sync/sync-aa report exact phase-read multiplier 1 + 7 × amount; amount zero remains identity"
+  },
+  "invalidExamples": {
+    "outOfRangeAmount": "Warp amount must be finite within 0..=1",
+    "unknownMode": "Unknown Forge warp mode hard-sync"
+  },
+  "rows": [
+    {
+      "actualAmount": 0.5,
+      "canonicalPreviewAccessibilityHelp": "A clean sine opens to a saw, then sheds its even harmonics for a square. Canonical interpolated wavetable frame at position 0.000. Drag horizontally to sweep the oscillator position; use the Position scalar for keyboard precision.",
+      "canonicalWarpAmountReadout": "0.500",
+      "doesNotInventAnimatedWave": true,
+      "explanation": {
+        "accessibleText": "Warp mode sync multiplies phase read position before table lookup: phase read position is multiplied by 4.5 (1 + 7 × 0.5). This is time-varying self-warp, not external hard-sync input, and not an animated waveform. The current static table-cycle preview shows morph shape only; it omits warp phase scaling, seeded random phase, unison/detune and voice history.",
+        "amountZeroIdentity": false,
+        "antiAliasedVariant": false,
+        "compactText": "sync ×4.50 phase · static table preview",
+        "staticPreviewOmits": "warp/sync phase scaling, seeded random phase, unison/detune, curve/spread/blend, pitch/sample-rate timebase and voice retrigger history",
+        "staticPreviewVisualLabel": "Static table cycle · morph position only",
+        "syncPhaseScale": 4.5
+      },
+      "requestedAmount": 0.5,
+      "wireMode": "sync"
+    },
+    {
+      "actualAmount": 0.0,
+      "canonicalPreviewAccessibilityHelp": "A clean sine opens to a saw, then sheds its even harmonics for a square. Canonical interpolated wavetable frame at position 0.000. Drag horizontally to sweep the oscillator position; use the Position scalar for keyboard precision.",
+      "canonicalWarpAmountReadout": "0.000",
+      "doesNotInventAnimatedWave": true,
+      "explanation": {
+        "accessibleText": "Warp mode sync multiplies phase read position before table lookup: phase read position is multiplied by 1 (1 + 7 × 0). This is time-varying self-warp, not external hard-sync input, and not an animated waveform. The current static table-cycle preview shows morph shape only; it omits warp phase scaling, seeded random phase, unison/detune and voice history.",
+        "amountZeroIdentity": true,
+        "antiAliasedVariant": false,
+        "compactText": "sync ×1.00 phase · amount zero identity",
+        "staticPreviewOmits": "warp/sync phase scaling, seeded random phase, unison/detune, curve/spread/blend, pitch/sample-rate timebase and voice retrigger history",
+        "staticPreviewVisualLabel": "Static table cycle · morph position only",
+        "syncPhaseScale": 1.0
+      },
+      "requestedAmount": 0.0,
+      "wireMode": "sync"
+    },
+    {
+      "actualAmount": 0.25,
+      "canonicalPreviewAccessibilityHelp": "A clean sine opens to a saw, then sheds its even harmonics for a square. Canonical interpolated wavetable frame at position 0.000. Drag horizontally to sweep the oscillator position; use the Position scalar for keyboard precision.",
+      "canonicalWarpAmountReadout": "0.250",
+      "doesNotInventAnimatedWave": true,
+      "explanation": {
+        "accessibleText": "Warp mode sync-aa multiplies phase read position before table lookup with anti-aliased seam handling: phase read position is multiplied by 2.75 (1 + 7 × 0.25). This is time-varying self-warp, not external hard-sync input, and not an animated waveform. The current static table-cycle preview shows morph shape only; it omits warp phase scaling, seeded random phase, unison/detune and voice history.",
+        "amountZeroIdentity": false,
+        "antiAliasedVariant": true,
+        "compactText": "sync-aa ×2.75 phase · static table preview",
+        "staticPreviewOmits": "warp/sync phase scaling, seeded random phase, unison/detune, curve/spread/blend, pitch/sample-rate timebase and voice retrigger history",
+        "staticPreviewVisualLabel": "Static table cycle · morph position only",
+        "syncPhaseScale": 2.75
+      },
+      "requestedAmount": 0.25,
+      "wireMode": "sync-aa"
+    },
+    {
+      "actualAmount": 0.3,
+      "canonicalPreviewAccessibilityHelp": "A clean sine opens to a saw, then sheds its even harmonics for a square. Canonical interpolated wavetable frame at position 0.000. Drag horizontally to sweep the oscillator position; use the Position scalar for keyboard precision.",
+      "canonicalWarpAmountReadout": "0.300",
+      "doesNotInventAnimatedWave": true,
+      "explanation": {
+        "accessibleText": "Warp mode none does not deform oscillator phase. Amount 0.3 affects the canonical phase warp but no simple constant phase-scale readout applies. This is not an animated waveform. The current static table-cycle preview shows morph shape only; it omits warp phase deformation, seeded random phase, unison/detune and voice history.",
+        "amountZeroIdentity": false,
+        "antiAliasedVariant": false,
+        "compactText": "no phase warp · static table preview",
+        "staticPreviewOmits": "warp/sync phase scaling, seeded random phase, unison/detune, curve/spread/blend, pitch/sample-rate timebase and voice retrigger history",
+        "staticPreviewVisualLabel": "Static table cycle · morph position only",
+        "syncPhaseScale": null
+      },
+      "requestedAmount": 0.3,
+      "wireMode": "none"
+    },
+    {
+      "actualAmount": 0.4,
+      "canonicalPreviewAccessibilityHelp": "A clean sine opens to a saw, then sheds its even harmonics for a square. Canonical interpolated wavetable frame at position 0.000. Drag horizontally to sweep the oscillator position; use the Position scalar for keyboard precision.",
+      "canonicalWarpAmountReadout": "0.400",
+      "doesNotInventAnimatedWave": true,
+      "explanation": {
+        "accessibleText": "Warp mode pulse-width remaps phase into a variable-duty pulse-width shape. Amount 0.4 affects the canonical phase warp but no simple constant phase-scale readout applies. This is not an animated waveform. The current static table-cycle preview shows morph shape only; it omits warp phase deformation, seeded random phase, unison/detune and voice history.",
+        "amountZeroIdentity": false,
+        "antiAliasedVariant": false,
+        "compactText": "pulse-width phase warp · static table preview",
+        "staticPreviewOmits": "warp/sync phase scaling, seeded random phase, unison/detune, curve/spread/blend, pitch/sample-rate timebase and voice retrigger history",
+        "staticPreviewVisualLabel": "Static table cycle · morph position only",
+        "syncPhaseScale": null
+      },
+      "requestedAmount": 0.4,
+      "wireMode": "pulse-width"
+    }
+  ],
+  "runeCallSite": {
+    "function": "waveform_strip",
+    "integrationPoint": "augment waveform accessibility/help with WarpPhaseExplanation.accessible_text while retaining the static table-cycle disclosure; no Rune edit made here",
+    "lineAtLocalRuneSource": 53,
+    "lineAtStudioPin875754": 53,
+    "path": "experimental/rune/src/studio/forge/osection.rs",
+    "readoutKeyPattern": "forge-osc{n}-waveform"
+  },
+  "schema": 1,
+  "source": "canonical warp mode/amount patch values and existing static-preview disclosure plus isolated reusable explanatory-copy helper",
+  "studioConsumerPin": "875754ee96447c7c7c05dc4c56e8f983c33d70ea"
+}

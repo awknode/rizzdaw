@@ -1239,3 +1239,25 @@ actual mode-driven copy. Direct Rune call site:
 `experimental/rune/src/studio/forge/adsr.rs` `view`, which already exposes
 `view.retrigger_text`; consumers should preserve that canonical copy rather
 than inventing parallel wording. No parsing, DSP, Studio or Rune mutation.
+
+## FW49–50 unison and phase/sync explanatory readouts
+
+`unison_spread_summary` consumes canonical per-lane detune/pan values and
+returns compact plus accessible aggregate summaries. It keeps pitch detune in
+cents distinct from stereo spread, handles single-lane and zero-detune states
+explicitly, and does not duplicate oscillator curve/blend/DSP laws. Text rounds
+cents to0.01ct and stereo to whole percent while exact numeric fields remain
+available. `fixtures/fw49-unison-spread-cents-summary.json` uses canonical
+rizz-vm oscillator stack lanes. Direct Rune call site:
+`experimental/rune/src/studio/forge/osection.rs` `stack_display`,
+`forge-osc{n}-stack`.
+
+`warp_phase_explanation` returns textual phase-warp/sync copy without creating
+or claiming an animated waveform. Sync and sync-aa expose the exact self-warp
+phase-read multiplier `1 + 7 × amount`; amount zero remains identity. The copy
+explicitly preserves static table-cycle disclosure and omissions (warp phase,
+seeded random phase, unison/detune, voice history).
+`fixtures/fw50-phase-sync-explanatory-readout.json` uses canonical warp mode
+and amount patch values. Direct Rune call site:
+`experimental/rune/src/studio/forge/osection.rs` `waveform_strip`,
+`forge-osc{n}-waveform`. No parsing, DSP, Studio or Rune mutation.

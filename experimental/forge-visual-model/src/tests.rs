@@ -4998,3 +4998,102 @@ fn fw48_fixture_preserves_existing_retrigger_mode_cue() {
             .contains("snap to zero")
     }));
 }
+
+#[test]
+fn unison_spread_summary_preserves_pitch_stereo_distinction_and_edge_states() {
+    use crate::unison_spread_summary;
+    let summary = unison_spread_summary(
+        &[-25.0, -2.777777910232544, 0.0, 2.777777910232544, 25.0],
+        &[-1.0, -0.5, 0.0, 0.5, 1.0],
+    )
+    .unwrap();
+    assert_eq!(summary.lane_count, 5);
+    assert_eq!(summary.detune_span_cents, 50.0);
+    assert!(summary.symmetric_detune);
+    assert_eq!(summary.compact_text, "5 lanes · ±25.00 ct · ±100%");
+    assert!(summary.accessible_text.contains("-25.00 ct to +25.00 ct"));
+    assert!(summary.accessible_text.contains("not live modulation"));
+
+    let zero = unison_spread_summary(&[0.0, 0.0], &[-1.0, 1.0]).unwrap();
+    assert!(zero.all_centered_pitch);
+    assert_eq!(zero.compact_text, "2 lanes · 0.00 ct · ±100%");
+    let single = unison_spread_summary(&[0.0], &[0.0]).unwrap();
+    assert_eq!(single.compact_text, "1 lane · 0.00 ct · centre");
+    assert!(unison_spread_summary(&[], &[]).is_err());
+    assert!(unison_spread_summary(&[101.0], &[0.0]).is_err());
+    assert!(unison_spread_summary(&[0.0], &[1.1]).is_err());
+}
+
+#[test]
+fn warp_phase_explanation_reports_sync_scale_without_animated_wave_claim() {
+    use crate::warp_phase_explanation;
+    let sync = warp_phase_explanation("sync", 0.5).unwrap();
+    assert_eq!(sync.sync_phase_scale, Some(4.5));
+    assert_eq!(sync.compact_text, "sync ×4.50 phase · static table preview");
+    assert!(sync.accessible_text.contains("time-varying self-warp"));
+    assert!(
+        sync.accessible_text
+            .contains("not external hard-sync input")
+    );
+    assert!(sync.accessible_text.contains("not an animated waveform"));
+    let zero = warp_phase_explanation("sync", 0.0).unwrap();
+    assert!(zero.amount_zero_identity);
+    assert_eq!(zero.compact_text, "sync ×1.00 phase · amount zero identity");
+    let aa = warp_phase_explanation("sync-aa", 0.25).unwrap();
+    assert_eq!(aa.sync_phase_scale, Some(2.75));
+    assert!(aa.anti_aliased_variant);
+    assert!(warp_phase_explanation("hard-sync", 0.5).is_err());
+    assert!(warp_phase_explanation("sync", 1.1).is_err());
+}
+
+#[test]
+fn fw49_fixture_preserves_unison_spread_cents_contract() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw49-unison-spread-cents-summary.json"
+    ))
+    .expect("valid FW49 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["runeCallSite"]["path"],
+        "experimental/rune/src/studio/forge/osection.rs"
+    );
+    let rows = fixture["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows[0]["summary"]["compactText"],
+        "7 lanes · ±25.00 ct · ±100%"
+    );
+    assert_eq!(rows[0]["summary"]["detuneSpanCents"], 50.0);
+    assert_eq!(rows[1]["summary"]["allCenteredPitch"], true);
+    assert_eq!(
+        rows[2]["summary"]["compactText"],
+        "1 lane · 0.00 ct · centre"
+    );
+}
+
+#[test]
+fn fw50_fixture_preserves_phase_sync_explanatory_contract() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw50-phase-sync-explanatory-readout.json"
+    ))
+    .expect("valid FW50 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["runeCallSite"]["path"],
+        "experimental/rune/src/studio/forge/osection.rs"
+    );
+    let rows = fixture["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0]["explanation"]["syncPhaseScale"], 4.5);
+    assert_eq!(rows[1]["explanation"]["amountZeroIdentity"], true);
+    assert!(
+        rows.iter()
+            .all(|row| row["doesNotInventAnimatedWave"] == true)
+    );
+    assert!(
+        fixture["invalidExamples"]["unknownMode"]
+            .as_str()
+            .unwrap()
+            .contains("Unknown Forge warp mode")
+    );
+}
