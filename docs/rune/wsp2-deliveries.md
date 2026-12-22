@@ -2,6 +2,8 @@
 
 ## Forge integrity `d39538b44` — qualification pending
 
+20:57 UTC refresh: 454 heads after adding isolated `task/astra093-wsp2-staccato-check` at `784e97bfa` for a failing Classic tone test fixture. 673 local branches, 295 worktrees. [Qualification boundary](wsp2-qualification-d39538b44.md#test-only-discrepancy). No further contributor changes.
+
 [Current matrix](wsp2-qualification-d39538b44.md). Dec 22 20:48 UTC: 453 remote heads; still 450 unchanged, two advanced, one added, none removed against the original 452. Since `459ec3496`, Windows verification only through `cb6aebe76`, excluded. No other contributor changes. One local correction checkout and branch added to the prior counts. The only product delta after `5f112d239` is Rune controller test and guard work in `8fb07a548` and `d39538b44`. [Custody stop](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7967042036) remains mandatory. Keep all verification artifacts off Git.
 
 ## Previous corrective successor `5f112d239`

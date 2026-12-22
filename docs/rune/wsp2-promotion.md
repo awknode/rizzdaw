@@ -37,6 +37,8 @@ Review documentation successors manually for executable harness changes. Promote
 
 ## Verification and authorization
 
+**Current stop:** C includes the [invalid Classic tone test fixture](wsp2-qualification-d39538b44.md#test-only-discrepancy). The isolated harness check cannot confer a green suite on C. Resolve the test gate before recommending any promotion; a different commit requires renewed exact-source review and verification.
+
 1. **Supervised owner session:** verified local executable and direct launch, output, editable collected Tidemarks and blank Forge with edit/history/persistence. Use [the card](wsp2-owner-session.md). No installer necessary.
 2. **Engineering and integration:** full candidate matrix and independent acceptance. From clean C, pre/post guards per stage. Use fixed `1.100.1`, Rune `be411453add75cc6c9fae62d627a54d7a4e9a8a3`, Manifold `cc42fb663b94811eea403b369a63cc8c53659d03`, reference renderer and Windows accessibility. Run serially on capable hosts:
 
