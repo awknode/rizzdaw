@@ -23,6 +23,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 
+#[cfg(feature = "workspace-experimental")]
+#[path = "welcome/review.rs"]
+mod review;
+
 type ScanWorker = JoinHandle<Vec<RecentOffer>>;
 #[cfg(test)]
 type ScanSpawn = fn(Vec<PathBuf>) -> std::io::Result<ScanWorker>;
@@ -61,6 +65,8 @@ impl ScanFailure {
 
 #[derive(Default)]
 pub struct State {
+    #[cfg(feature = "workspace-experimental")]
+    review: review::State,
     /// Lazily peeked metadata per project path; `None` means unreadable.
     peeks: BTreeMap<PathBuf, Option<Peek>>,
     queue: VecDeque<PathBuf>,
@@ -95,6 +101,10 @@ impl State {
     /// No metadata or recovery scan outstanding — captures and tests can rely on this
     /// rather than guessing how many frames the queue needs.
     pub fn idle(&self) -> bool {
+        #[cfg(feature = "workspace-experimental")]
+        if self.review.busy() {
+            return false;
+        }
         self.queue.is_empty() && self.scan.is_none()
     }
 
@@ -240,6 +250,33 @@ fn card_key(prefix: &str, i: usize) -> String {
     format!("{prefix}-{i}")
 }
 
+// A dirty confirmation mounts over Welcome; cancelling must return to the
+// same offers. Media Recovery, on the other hand, replaces Welcome.
+fn open_project(s: &mut Studio, tx: &mut Tx, path: PathBuf) {
+    if s.prompt.is_some() || s.welcome.is_none() || s.project_path.active() {
+        return;
+    }
+    s.request(Transition::Open(path), tx);
+    if s.page == crate::Page::Relink && s.prompt.is_none() {
+        s.welcome = None;
+        tx.instant();
+    }
+}
+
+fn recover(s: &mut Studio, tx: &mut Tx, index: usize, checkpoint: &Path) {
+    let Some(w) = &s.welcome else { return };
+    #[cfg(feature = "workspace-experimental")]
+    if w.review.active() {
+        return;
+    }
+    if w.offers()
+        .get(index)
+        .is_some_and(|o| o.checkpoint == checkpoint)
+    {
+        open_project(s, tx, checkpoint.to_owned());
+    }
+}
+
 /// Render the recents list rows into `parent`, returning the updated parent.
 /// Rows show genuine peeked metadata when available, the path otherwise.
 #[allow(clippy::too_many_arguments)]
@@ -330,7 +367,7 @@ fn recent_rows(
         let path = entry.path.clone();
         row = row.on_press(move |s: &mut Studio, tx: &mut Tx| {
             if path.is_file() {
-                s.request(Transition::Open(path.clone()), tx);
+                open_project(s, tx, path.clone());
             } else {
                 crate::session::locate(s, tx, path.clone());
             }
@@ -593,6 +630,10 @@ const BUILD_LABEL: &str = if cfg!(any(
 };
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El {
+    #[cfg(feature = "workspace-experimental")]
+    if let Some(review) = review::view(s, p, w, h, _cx) {
+        return review;
+    }
     let u = p.scale;
     let margin = 56. * u;
     let col_w = (w - margin * 3.) / 2.;
@@ -791,7 +832,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
             .hover_fill(p.bg)
             .on_press(move |s: &mut Studio, tx: &mut Tx| {
                 if path.is_file() {
-                    s.request(Transition::Open(path.clone()), tx);
+                    open_project(s, tx, path.clone());
                 }
             })
             .child(
@@ -1093,18 +1134,22 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                     .fill(p.accent)
                     .hover_fill(p.accent)
                     .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                        s.request(Transition::Open(checkpoint.clone()), tx);
+                        recover(s, tx, 0, &checkpoint);
                     })
                     .on_key(move |s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx| {
                         if !recovery_activation_key(event, tx) {
                             return false;
                         }
-                        s.request(Transition::Open(key_checkpoint.clone()), tx);
+                        recover(s, tx, 0, &key_checkpoint);
                         true
                     })
                     .child(p.label("Recover", 13., 650., p.bg))
                     .absolute(0., body_y + 24. * u),
             );
+            #[cfg(feature = "workspace-experimental")]
+            {
+                body = body.child(review::button(s, p, 0).absolute(182. * u, body_y + 26. * u));
+            }
         } else {
             let row_pitch = RECOVERY_ROW_PITCH_U * u;
             let name_width = (body_w - 220. * u).max(120. * u);
@@ -1125,13 +1170,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                     .radius(4. * u)
                     .fill(p.accent)
                     .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                        s.request(Transition::Open(checkpoint.clone()), tx);
+                        recover(s, tx, i, &checkpoint);
                     })
                     .on_key(move |s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx| {
                         if !recovery_activation_key(event, tx) {
                             return false;
                         }
-                        s.request(Transition::Open(key_checkpoint.clone()), tx);
+                        recover(s, tx, i, &key_checkpoint);
                         true
                     })
                     .child(p.label("Recover", 12., 650., p.bg));
@@ -1164,6 +1209,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                 );
             }
             body = body.child(list.absolute(0., body_y));
+            // Keep all direct Recover actions consecutive in the Tab ring.
+            #[cfg(feature = "workspace-experimental")]
+            for i in 0..count {
+                body = body.child(
+                    review::button(s, p, i)
+                        .absolute(body_w - 210. * u, body_y + i as f32 * row_pitch + 2. * u),
+                );
+            }
         }
         dialog = dialog.child(body.absolute(pad, content_top));
 
@@ -1189,6 +1242,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
 
 /// Poll hook: incrementally fill metadata and drive the recovery scan worker.
 pub fn poll(s: &mut Studio) -> bool {
+    // Native chooser, manual path and confirmed dirty transitions complete
+    // outside Welcome callbacks. Reveal the same repair page in those cases.
+    if s.page == crate::Page::Relink && s.prompt.is_none() && !s.project_path.active() {
+        return s.welcome.take().is_some();
+    }
     let Some(welcome) = &mut s.welcome else {
         return false;
     };
@@ -1207,6 +1265,10 @@ pub fn poll(s: &mut Studio) -> bool {
         dirty |= paths.is_empty();
     }
     dirty |= welcome.collect_scan();
+    #[cfg(feature = "workspace-experimental")]
+    {
+        dirty |= welcome.review.poll();
+    }
     if !had_error && let Some(error) = &welcome.scan_error {
         if s.notice.is_empty() {
             s.notice = error.message().into();
@@ -1515,6 +1577,165 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    fn wait_for_review(rt: &mut Runtime<Studio>, key: &str) -> anyhow::Result<()> {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            rt.frame(0.16);
+            if rt.find(key).is_some() && rt.state.welcome.as_ref().is_none_or(|w| w.idle()) {
+                return Ok(());
+            }
+            anyhow::ensure!(
+                Instant::now() < deadline,
+                "{key} never mounted: {}",
+                rt.state.notice
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn recovery_review_offline_take_repairs_only_a_copy() -> anyhow::Result<()> {
+        isolated_scan("recovery_review_offline_take_repairs_only_a_copy", |root| {
+            use std::fs;
+            let audio = root.join("Verse.wav");
+            let moved = root.join("Moved.wav");
+            fs::write(
+                &audio,
+                include_bytes!("../../../../examples/afterglow/break.wav"),
+            )?;
+            let song = root.join("Live.rizz");
+            let seed = Controller::create(&root.join("Seed.rizz"))?;
+            let media = {
+                let mut ctl = Controller::open(&seed, true)?;
+                let track = ctl.project().tracks()[0].id();
+                ctl.import_audio(&audio, track, 0)?;
+                ctl.save_as(&song)?;
+                ctl.project().tracks()[0].clips()[0].media()
+            };
+            let checkpoint = genuine_checkpoint(&song, 173.)?;
+            let original = fs::read(&song)?;
+            let edits = fs::read(&checkpoint)?;
+            fs::rename(audio, &moved)?;
+            let backdrop = Controller::create(&root.join("Backdrop.rizz"))?;
+            let mut studio = Studio::new(Score::load(&backdrop, true)?);
+            studio.layout.recents.record(&song);
+            studio.welcome = Some(super::State::default());
+            let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+            rt.poll = Some(crate::poll);
+            wait_for_review(&mut rt, "welcome-review-0")?;
+            rt.click("welcome-review-0");
+            wait_for_review(&mut rt, "review-checkpoint")?;
+            let elements = rt.elements();
+            assert!(elements.iter().any(|e| {
+                e.key.as_deref().is_some_and(|key| {
+                    key.starts_with("wui-rec-") && key.ends_with(&format!("-row-{media}-path"))
+                }) && e
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("Verse.wav"))
+            }));
+            assert!(elements.iter().any(|e| {
+                e.key.as_deref() == Some("review-links")
+                    && e.text
+                        .as_deref()
+                        .is_some_and(|text| text.contains("1 unavailable"))
+            }));
+            assert_eq!(rt.state.song.ctl.source(), backdrop);
+            rt.click("review-checkpoint");
+            wait_for_review(&mut rt, "relink-locate")?;
+            assert!(rt.state.welcome.is_none());
+            assert_eq!(rt.state.song.ctl.source(), backdrop);
+            rt.click("relink-locate");
+            rt.resolve_file_dialog(Some(seed)).unwrap();
+            rt.frame(0.016);
+            assert!(rt.find("relink-publish").is_none(), "reject wrong audio");
+            rt.click("relink-locate");
+            rt.resolve_file_dialog(Some(moved)).unwrap();
+            rt.frame(0.016);
+            rt.click("relink-publish");
+            rt.frame(0.016);
+            assert_ne!(rt.state.song.ctl.source(), checkpoint);
+            assert_ne!(rt.state.song.ctl.source(), song);
+            assert_eq!(rt.state.song.doc().tempo().get(), 173.);
+            assert!(rt.state.song.ctl.native_audio(media).is_some());
+            assert_eq!(fs::read(song)?, original);
+            assert_eq!(fs::read(checkpoint)?, edits);
+            Ok(())
+        })
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn recovery_review_compact_keyboard_rejects_superseded_take() -> anyhow::Result<()> {
+        isolated_scan(
+            "recovery_review_compact_keyboard_rejects_superseded_take",
+            |root| {
+                use std::fs;
+                let song = Controller::create(&root.join("Live.rizz"))?;
+                let first = genuine_checkpoint(&song, 163.)?;
+                let original = fs::read(&song)?;
+                let edits = fs::read(&first)?;
+                let backdrop = Controller::create(&root.join("Backdrop.rizz"))?;
+                let mut studio = Studio::new(Score::load(&backdrop, true)?);
+                studio.layout.recents.record(&song);
+                studio.welcome = Some(super::State::default());
+                let mut rt = Runtime::new(studio, view, (640., 400.), Env::new(true, 1.));
+                rt.poll = Some(crate::poll);
+                wait_for_review(&mut rt, "welcome-review-0")?;
+                let press = |rt: &mut Runtime<Studio>, key| {
+                    let ev = rune::KeyEvent {
+                        key,
+                        mods: rune::Mods::NONE,
+                    };
+                    rt.key(ev.clone());
+                    rt.key_up(ev);
+                    rt.frame(0.016);
+                };
+                press(&mut rt, rune::Key::Tab);
+                assert_eq!(rt.presented_focus_key(), Some("welcome-review-0"));
+                press(&mut rt, rune::Key::Enter);
+                wait_for_review(&mut rt, "review-checkpoint")?;
+                for key in ["review-back", "review-original", "review-checkpoint"] {
+                    let (x, y) = rt.find(key).unwrap();
+                    assert!(x > 0. && x < 640. && y > 0. && y < 400.);
+                }
+                assert!(rt.elements().iter().any(|e| {
+                    e.key.as_deref() == Some("review-comparison")
+                        && e.text
+                            .as_deref()
+                            .is_some_and(|text| text.contains("163.0 BPM"))
+                }));
+                let latest = genuine_checkpoint(&song, 179.)?;
+                let latest_bytes = fs::read(&latest)?;
+                for _ in 0..6 {
+                    if rt.presented_focus_key() == Some("review-checkpoint") {
+                        break;
+                    }
+                    press(&mut rt, rune::Key::Tab);
+                }
+                assert_eq!(rt.presented_focus_key(), Some("review-checkpoint"));
+                press(&mut rt, rune::Key::Text(" ".into()));
+                wait_for_review(&mut rt, "review-status")?;
+                assert!(rt.elements().iter().any(|e| {
+                    e.key.as_deref() == Some("review-status")
+                        && e.text
+                            .as_deref()
+                            .is_some_and(|text| text.contains("checkpoint changed"))
+                }));
+                assert_eq!(rt.state.song.ctl.source(), backdrop);
+                rt.click("review-back");
+                wait_for_review(&mut rt, "welcome-review-0")?;
+                assert_eq!(fs::read(song)?, original);
+                assert_eq!(fs::read(first)?, edits);
+                assert_eq!(fs::read(latest)?, latest_bytes);
+                Ok(())
+            },
+        )
     }
 
     #[test]
