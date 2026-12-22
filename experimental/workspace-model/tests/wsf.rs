@@ -9,6 +9,7 @@ const MAIN_A: PanelId = PanelId(1);
 const TARGET: PanelId = PanelId(2);
 const FLOAT_A: PanelId = PanelId(11);
 const FLOAT_B: PanelId = PanelId(12);
+const FLOAT_C: PanelId = PanelId(13);
 
 fn size(width: f64, height: f64) -> Size {
     Size::new(width, height).expect("valid size")
@@ -32,6 +33,7 @@ fn catalog() -> PanelCatalog {
         spec(TARGET),
         spec(FLOAT_A),
         spec(FLOAT_B),
+        spec(FLOAT_C),
     ])
     .expect("catalog")
 }
@@ -306,4 +308,100 @@ fn wsf_monitor_identity_vectors_pin_duplicate_and_missing_display_identity() {
         assert_flag!(moved);
         assert_flag!(fallback_monitor_used);
     }
+}
+
+#[test]
+fn wsf_nested_collapsed_branch_retains_last_float_until_branch_moves_out() {
+    let panels = catalog();
+    let mut workspace = Workspace::new(
+        split(100, Axis::Horizontal, 5_000, tab(1, MAIN_A), tab(2, TARGET)),
+        vec![FloatingRoot {
+            window: WindowId(1),
+            rect: rect(10.0, 20.0, 500.0, 300.0),
+            root: split(
+                201,
+                Axis::Horizontal,
+                5_000,
+                tab(202, FLOAT_A),
+                split(
+                    210,
+                    Axis::Vertical,
+                    6_000,
+                    tab(211, FLOAT_B),
+                    tab(212, FLOAT_C),
+                ),
+            ),
+        }],
+    );
+
+    let mut collapse = workspace.begin_transaction();
+    collapse
+        .collapse_group(&panels, GroupId(210))
+        .expect("collapse nested floating branch");
+    collapse
+        .commit(&mut workspace, &panels)
+        .expect("commit collapse");
+
+    let mut move_visible = workspace.begin_transaction();
+    move_visible
+        .move_group(
+            &panels,
+            GroupId(202),
+            GroupMoveTarget::BesideGroup {
+                target_group: GroupId(2),
+                new_split_group: GroupId(901),
+                axis: Axis::Vertical,
+                ratio_bp: 5_000,
+                side: SplitSide::Second,
+            },
+        )
+        .expect("move last visible floating leaf to main");
+    move_visible
+        .commit(&mut workspace, &panels)
+        .expect("commit visible move");
+
+    assert_eq!(
+        workspace.floats().len(),
+        1,
+        "collapsed branch retains floating host"
+    );
+    assert_eq!(workspace.floats()[0].window, WindowId(1));
+    assert_eq!(workspace.floats()[0].root.group_id(), GroupId(210));
+    assert!(workspace.collapsed_groups().contains(&GroupId(210)));
+    assert!(!node_has_panel(workspace.main(), FLOAT_B));
+    assert!(!node_has_panel(workspace.main(), FLOAT_C));
+
+    let mut expand = workspace.begin_transaction();
+    expand
+        .expand_group(&panels, GroupId(210))
+        .expect("expand retained branch");
+    expand
+        .commit(&mut workspace, &panels)
+        .expect("commit expand");
+
+    let mut move_branch = workspace.begin_transaction();
+    move_branch
+        .move_group(
+            &panels,
+            GroupId(210),
+            GroupMoveTarget::BesideGroup {
+                target_group: GroupId(1),
+                new_split_group: GroupId(902),
+                axis: Axis::Horizontal,
+                ratio_bp: 5_000,
+                side: SplitSide::Second,
+            },
+        )
+        .expect("move retained nested branch to main");
+    move_branch
+        .commit(&mut workspace, &panels)
+        .expect("commit branch move");
+
+    assert!(
+        workspace.floats().is_empty(),
+        "last float retires only when the hidden branch also leaves"
+    );
+    assert!(node_has_panel(workspace.main(), FLOAT_A));
+    assert!(node_has_panel(workspace.main(), FLOAT_B));
+    assert!(node_has_panel(workspace.main(), FLOAT_C));
 }
