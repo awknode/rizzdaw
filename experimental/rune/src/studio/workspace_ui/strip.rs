@@ -217,14 +217,12 @@ pub fn visible_window_width(tabs: &[Tab], focus: usize, budget: f32) -> (usize, 
     (start, end)
 }
 
-/// The strip. Tabs left, active-tab state controls right.
-pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
-    let state = s.workspace_ui();
-    let count = state.tabs.len();
-    let focus = state.focus.min(count.saturating_sub(1));
-    let (win_start, win_end) = visible_window_width(&state.tabs, focus, state.strip_width);
-    let overflowed = (win_end - win_start) < count;
-
+/// Just the shared tab row for hosts that anchor overflow outside a clipped header.
+pub(crate) fn faces<S: Host + 'static>(
+    state: &State,
+    t: Tokens,
+    (win_start, win_end): (usize, usize),
+) -> El {
     let mut strip = row()
         .key("wui-strip")
         .role("tablist")
@@ -237,6 +235,17 @@ pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
     for (index, tab) in state.tabs.iter().enumerate().take(win_end).skip(win_start) {
         strip = strip.child(tab_face::<S>(state, t, index, tab));
     }
+    strip
+}
+
+/// The strip. Tabs left, active-tab state controls right.
+pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
+    let state = s.workspace_ui();
+    let count = state.tabs.len();
+    let focus = state.focus.min(count.saturating_sub(1));
+    let (win_start, win_end) = visible_window_width(&state.tabs, focus, state.strip_width);
+    let overflowed = (win_end - win_start) < count;
+    let mut strip = faces::<S>(state, t, (win_start, win_end));
     // Overflow selector: honest count, pointer + keyboard toggle. Rows
     // inside the selector are pointer-accessible with stable per-tab keys.
     if overflowed {
