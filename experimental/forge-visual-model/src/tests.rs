@@ -820,3 +820,92 @@ fn invalidating_geometry_cache_hits_only_exact_input_keys() {
     assert_eq!(nan_cache.counters().hits, 0);
     assert_eq!(f64_input_bits(0.5), 0.5f64.to_bits());
 }
+
+#[test]
+fn fwa_fixture_preserves_macro_default_unit_golden_vectors() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fwa-macro-default-unit-vectors.json"
+    ))
+    .expect("valid FW fallback A fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["descriptorCatalog"]["count"], 394);
+    assert_eq!(
+        fixture["descriptorCatalog"]["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        394
+    );
+    let macro_rows = fixture["macroGolden"]["rows"].as_array().unwrap();
+    assert_eq!(macro_rows.len(), 8);
+    for (index, row) in macro_rows.iter().enumerate() {
+        assert_eq!(row["key"], format!("macro{}", index + 1));
+        assert_eq!(row["unit"], "r");
+        assert_eq!(row["minimum"], 0.0);
+        assert_eq!(row["maximum"], 1.0);
+        assert_eq!(row["default"], 0.0);
+        assert_eq!(row["defaultNormalized"], 0.0);
+        assert_eq!(row["defaultRoundtrip"], 0.0);
+        assert_eq!(row["continuous"], true);
+    }
+    let strip = &fixture["macroGolden"]["strip"];
+    assert_eq!(strip["compact_required_height"], 578.0);
+    assert_eq!(strip["expanded_required_height"], 286.0);
+    assert_eq!(strip["empty_unmapped_count"], 8);
+    assert_eq!(strip["macro1_normalized"], 0.625);
+    assert_eq!(strip["macro1_first_start_normalized"], 0.5);
+    assert_eq!(strip["macro1_first_end_normalized"], 0.9);
+    assert_eq!(strip["macro1_second_reversed"], true);
+    assert_eq!(strip["macro1_second_end_normalized"], 0.04999999999999999);
+    assert_eq!(strip["macro2_via_scaled_endpoint_min"], 0.5);
+    assert_eq!(strip["macro2_via_scaled_endpoint_max"], 1.0);
+    assert_eq!(strip["typed_macro_normalized"], 0.75);
+    assert_eq!(strip["keyboard_macro_step_normalized"], 0.76);
+    assert_eq!(strip["reset_macro_normalized"], 0.0);
+    assert_eq!(strip["malformed_macro_entry_nonmutating"], true);
+    assert_eq!(strip["macro_cancel_restored_opening_patch"], true);
+    assert_eq!(strip["committed_macro_edit_reverted_by_draft_cancel"], true);
+}
+
+#[test]
+fn fwa_canonical_macro_strip_oracle_matches_golden_vectors() {
+    let target = rizz_vm::forge::Target {
+        track: rizz_core::TrackId::new(),
+        slot: rizz_core::DeviceId::new(),
+        revision: 19,
+    };
+    let report = rizz_vm::forge::vectors::validate_macro_strip_vectors(target)
+        .expect("canonical macro strip vectors");
+    assert_eq!(report.focus_keys.len(), 8);
+    assert_eq!(report.empty_unmapped_count, 8);
+    assert!((report.macro1_normalized - 0.625).abs() < 1e-12);
+    assert_eq!(report.macro1_first_destination, "filter1.cutoff");
+    assert!((report.macro1_first_start_normalized - 0.5).abs() < 1e-12);
+    assert!((report.macro1_first_end_normalized - 0.9).abs() < 1e-12);
+    assert!(report.macro1_second_reversed);
+    assert!((report.macro1_second_end_normalized - 0.05).abs() < 1e-12);
+    assert!((report.macro2_via_scaled_endpoint_min - 0.5).abs() < 1e-12);
+    assert_eq!(report.macro2_via_scaled_endpoint_max, 1.0);
+    assert_eq!(report.macro2_via_use_count, 1);
+    assert!(report.macro3_unmapped);
+    assert!(report.macro3_unmapped_help_visible);
+    assert_eq!(report.typed_macro_normalized, 0.75);
+    assert!((report.keyboard_macro_step_normalized - 0.76).abs() < 1e-12);
+    assert!(report.malformed_macro_entry_nonmutating);
+    assert!(report.macro_cancel_restored_opening_patch);
+    assert!(report.committed_macro_edit_reverted_by_draft_cancel);
+    assert_eq!(report.reset_macro_normalized, 0.0);
+    assert!(report.compact_hit_geometry_valid);
+    assert!(report.expanded_hit_geometry_valid);
+
+    for (index, key) in report.focus_keys.iter().enumerate() {
+        let descriptor = rizz_dsp::forge::params::V1::get(key).expect("macro descriptor");
+        assert_eq!(key, &format!("macro{}", index + 1));
+        assert_eq!(descriptor.unit, "r");
+        assert_eq!(
+            (descriptor.min, descriptor.max, descriptor.default),
+            (0.0, 1.0, 0.0)
+        );
+        assert_eq!(descriptor.normalize(0.0), Some(0.0));
+    }
+}
