@@ -165,6 +165,39 @@ def pack(folder, facts_path, output, spec):
     return dict(bytes=output.stat().st_size, sha256=v.sha(output.read_bytes()), pcm_files=len(files)-2)
 
 
+def compare_state(left, right, spec):
+    def load(path):
+        rows = json.loads(path.read_bytes())
+        seen = {}
+        for row in rows:
+            key = row['index'], row['end']
+            v.require(key not in seen and 0 <= key[0] < len(spec['cases']), 'duplicate or invalid state')
+            v.require(0 < key[1] <= spec['cases'][key[0]]['frames'] and row['frame'] == key[1], 'clock')
+            for k, n in [('cutoff_hz', 32), ('parameters', 14), ('keys', 32), ('notes', 32)]:
+                v.require(len(row[k]) == n and all(map(math.isfinite, row[k])), 'invalid ' + k)
+            for field in ('events', 'tail', 'sustain', 'serial'):
+                v.require(field in row, 'missing ' + field)
+            seen[key] = row
+        for case in spec['cases']:
+            for end in (1, 2, 256, 1024, case['frames']):
+                v.require((case['index'], end) in seen, 'incomplete trace')
+        v.require(len(seen) > 5 * len(spec['cases']), 'missing hook transitions')
+        return seen
+
+    a, b = load(left), load(right)
+    changed = []
+    maximum = 0.
+    for key in sorted(a.keys() & b.keys()):
+        fields = [field for field in ('events', 'tail', 'sustain', 'keys', 'notes', 'serial', 'parameters')
+                  if a[key][field] != b[key][field]]
+        delta = max(abs(x-y) for x, y in zip(a[key]['cutoff_hz'], b[key]['cutoff_hz']))
+        maximum = max(maximum, delta)
+        if fields or delta:
+            changed.append(dict(index=key[0], end=key[1], changed_fields=fields, max_cutoff_error_hz=delta))
+    return dict(compared=len(a.keys() & b.keys()), unmatched_checkpoints=sorted(a.keys() ^ b.keys()),
+                maximum_cutoff_error_hz=maximum, changes=changed)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest='action', required=True)
@@ -175,11 +208,18 @@ def main():
     send.add_argument('output', type=Path)
     diff.add_argument('candidate', type=Path)
     diff.add_argument('--repeat', type=Path)
+    state = sub.add_parser('state')
+    state.add_argument('linux_trace', type=Path)
+    state.add_argument('candidate_trace', type=Path)
     args = cli.parse_args()
     try:
         spec = v.plan()
-        result = (pack(args.linux, args.facts, args.output, spec) if args.action == 'pack'
-                  else analyze(args.linux, args.candidate, args.repeat, spec))
+        if args.action == 'state':
+            result = compare_state(args.linux_trace, args.candidate_trace, spec)
+        elif args.action == 'pack':
+            result = pack(args.linux, args.facts, args.output, spec)
+        else:
+            result = analyze(args.linux, args.candidate, args.repeat, spec)
         print(json.dumps(result, allow_nan=False, indent=2))
     except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
         print(f'Invalid evidence: {exc}', file=sys.stderr)
