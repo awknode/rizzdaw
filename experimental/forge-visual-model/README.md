@@ -1354,3 +1354,24 @@ removal cases. Direct Rune join site:
 `experimental/rune/src/studio/forge/editor.rs` `compare_surface`, key pattern
 `forge-compare-row-{key}`. No host undo execution, live modulation/audio claim,
 fixture bundle or Rune mutation.
+
+## FW59–60 inactive-path distinction and comparison presentation
+
+`oscillator_control_activity` and `filter_control_activity` classify changed
+controls using only real static enable rules. Oscillator non-level controls are
+active when static effective level is nonzero, inactive when it is zero and
+external level modulation is known absent, and unknown when a route or unknown
+host automation can reactivate the silent oscillator. `oscN.level` itself is
+always active-path relevant because it is the enable/mix control. Filter
+non-mode controls are inactive only for canonical `mode=off`; `mode` itself is
+active-path relevant because it is the enable control. Invalid levels or
+unrecognized modes yield `unknown activity` rather than false certainty.
+
+`annotate_comparison_change_activity` preserves the exact before/after values
+and adds bounded compact plus precise accessible badges. The stdout example
+`fw59_60_active_path_activity` uses real Gold Finch defaults and a real
+canonical matrix route to `osc2.level` to demonstrate active, inactive,
+enable-control and unknown rows. Direct Rune join site remains
+`experimental/rune/src/studio/forge/editor.rs` `compare_surface`, key pattern
+`forge-compare-row-{key}`. No live-audio/audition claim, fixture bundle or
+Rune mutation.

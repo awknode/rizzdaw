@@ -3799,3 +3799,272 @@ pub fn compare_modulation_route(
         accessible_text,
     })
 }
+
+/// Honest knowledge of whether an oscillator level can be driven externally.
+/// Static patch data cannot prove the absence of host automation; callers must
+/// choose `Unknown` unless their projection scope really excludes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternalLevelModulation {
+    Absent,
+    Present,
+    Unknown,
+}
+
+/// Static active-path classification for one changed control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivePathActivity {
+    /// The control is either the enable control itself or the target module is
+    /// statically enabled in the active path.
+    Active,
+    /// The control is statically bypassed and no supplied external modulation
+    /// knowledge makes that conclusion uncertain.
+    Inactive,
+    /// The control may affect the path, but static inputs are insufficient or
+    /// invalid for a truthful active/inactive classification.
+    Unknown,
+}
+impl ActivePathActivity {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Active => "active path",
+            Self::Inactive => "inactive",
+            Self::Unknown => "unknown activity",
+        }
+    }
+}
+
+/// One control's active-path classification with the exact enable-rule reason.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControlPathActivity {
+    pub key: String,
+    pub activity: ActivePathActivity,
+    pub enable_control: bool,
+    pub reason: String,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+fn nonempty_control_key(key: &str) -> Result<(), String> {
+    if key.trim().is_empty() {
+        return Err("Active-path comparison requires a nonempty control key".into());
+    }
+    Ok(())
+}
+
+fn oscillator_key_parts(key: &str) -> Result<(u8, &str), String> {
+    nonempty_control_key(key)?;
+    let (module, field) = key
+        .split_once('.')
+        .ok_or_else(|| format!("Unknown oscillator control key: {key}"))?;
+    let number = match module {
+        "osc1" => 1,
+        "osc2" => 2,
+        _ => return Err(format!("Unknown oscillator control key: {key}")),
+    };
+    if !matches!(
+        field,
+        "table"
+            | "pos"
+            | "level"
+            | "warp.amount"
+            | "warp.mode"
+            | "unison"
+            | "detune"
+            | "curve"
+            | "spread"
+            | "blend"
+            | "random"
+    ) {
+        return Err(format!("Unknown oscillator control key: {key}"));
+    }
+    Ok((number, field))
+}
+
+/// Classify oscillator-control activity using only the real render enable
+/// rule: oscillator DSP still advances silently when effective level is zero,
+/// and non-level oscillator controls are bypassed until the level can become
+/// nonzero. `oscN.level` itself is always active-path relevant because it is
+/// the enable/mix control. A zero static level is inactive only when external
+/// modulation is known absent; otherwise activity is honestly unknown.
+pub fn oscillator_control_activity(
+    key: &str,
+    static_level: f64,
+    external_level_modulation: ExternalLevelModulation,
+) -> Result<ControlPathActivity, String> {
+    let (_, field) = oscillator_key_parts(key)?;
+    let enable_control = field == "level";
+    let (activity, reason) = if enable_control {
+        (
+            ActivePathActivity::Active,
+            "level is the oscillator enable/mix control itself".to_owned(),
+        )
+    } else if !static_level.is_finite() || !(0.0..=1.0).contains(&static_level) {
+        (
+            ActivePathActivity::Unknown,
+            format!("static level {static_level} is outside normalized 0..1"),
+        )
+    } else if static_level > 0.0 {
+        (
+            ActivePathActivity::Active,
+            format!("static oscillator level {static_level} is nonzero"),
+        )
+    } else {
+        match external_level_modulation {
+            ExternalLevelModulation::Absent => (
+                ActivePathActivity::Inactive,
+                "static oscillator level is zero and no external level modulation is present"
+                    .to_owned(),
+            ),
+            ExternalLevelModulation::Present => (
+                ActivePathActivity::Unknown,
+                "static oscillator level is zero but external level modulation can reactivate it"
+                    .to_owned(),
+            ),
+            ExternalLevelModulation::Unknown => (
+                ActivePathActivity::Unknown,
+                "static oscillator level is zero and external level modulation is unknown"
+                    .to_owned(),
+            ),
+        }
+    };
+    let compact = format!("{} · {}", key, activity.label());
+    let accessible = format!(
+        "{key}: {}. {}.{}",
+        activity.label(),
+        reason,
+        if enable_control {
+            " This control can activate or mute the oscillator path."
+        } else {
+            ""
+        }
+    );
+    Ok(ControlPathActivity {
+        key: key.to_owned(),
+        activity,
+        enable_control,
+        reason,
+        compact_text: compact,
+        accessible_text: accessible,
+    })
+}
+
+fn filter_key_parts(key: &str) -> Result<(u8, &str), String> {
+    nonempty_control_key(key)?;
+    let (module, field) = key
+        .split_once('.')
+        .ok_or_else(|| format!("Unknown filter control key: {key}"))?;
+    let number = match module {
+        "filter1" => 1,
+        "filter2" => 2,
+        _ => return Err(format!("Unknown filter control key: {key}")),
+    };
+    if !matches!(
+        field,
+        "cutoff" | "resonance" | "drive" | "vowel" | "cascade" | "negative" | "mode"
+    ) {
+        return Err(format!("Unknown filter control key: {key}"));
+    }
+    Ok((number, field))
+}
+
+/// Classify filter-control activity using the real render rule: `mode=off`
+/// bypasses that filter; all other canonical modes participate in the active
+/// filter topology. `mode` itself remains active-path relevant because it is
+/// the enable control. An unrecognized persisted mode yields unknown activity
+/// rather than a false inactive/active claim.
+pub fn filter_control_activity(key: &str, mode: &str) -> Result<ControlPathActivity, String> {
+    let (_, field) = filter_key_parts(key)?;
+    if mode.trim().is_empty() {
+        return Err("Filter mode must be nonempty".into());
+    }
+    let enable_control = field == "mode";
+    let canonical_mode = matches!(
+        mode,
+        "off" | "low" | "band" | "high" | "notch" | "peak" | "ladder" | "comb" | "formant"
+    );
+    let (activity, reason) = if enable_control {
+        (
+            ActivePathActivity::Active,
+            "mode is the filter enable control itself".to_owned(),
+        )
+    } else if !canonical_mode {
+        (
+            ActivePathActivity::Unknown,
+            format!("filter mode `{mode}` is not a canonical Forge mode"),
+        )
+    } else if mode == "off" {
+        (
+            ActivePathActivity::Inactive,
+            "filter mode is off, so the filter stage is bypassed".to_owned(),
+        )
+    } else {
+        (
+            ActivePathActivity::Active,
+            format!("filter mode `{mode}` enables the filter stage"),
+        )
+    };
+    let compact = format!("{} · {}", key, activity.label());
+    let accessible = format!(
+        "{key}: {}. {}.{}",
+        activity.label(),
+        reason,
+        if enable_control {
+            " This control can enable or bypass the filter stage."
+        } else {
+            ""
+        }
+    );
+    Ok(ControlPathActivity {
+        key: key.to_owned(),
+        activity,
+        enable_control,
+        reason,
+        compact_text: compact,
+        accessible_text: accessible,
+    })
+}
+
+/// FW60 comparison-facing annotation. The original difference remains intact;
+/// this adds bounded compact and precise accessible active-path presentation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivityAnnotatedComparisonChange {
+    pub key: String,
+    pub before: String,
+    pub after: String,
+    pub activity: ActivePathActivity,
+    pub enable_control: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+pub fn annotate_comparison_change_activity(
+    change: &PatchComparisonChangedParameter,
+    activity: &ControlPathActivity,
+) -> Result<ActivityAnnotatedComparisonChange, String> {
+    if change.key.trim().is_empty() || change.before.is_empty() || change.after.is_empty() {
+        return Err("Comparison change requires nonempty key, before and after".into());
+    }
+    if change.key != activity.key {
+        return Err(format!(
+            "Activity key {} does not match comparison key {}",
+            activity.key, change.key
+        ));
+    }
+    let compact = format!(
+        "{} · {} → {}",
+        activity.compact_text, change.before, change.after
+    );
+    let accessible = format!(
+        "{} Comparison change: before {}; after {}.",
+        activity.accessible_text, change.before, change.after
+    );
+    Ok(ActivityAnnotatedComparisonChange {
+        key: change.key.clone(),
+        before: change.before.clone(),
+        after: change.after.clone(),
+        activity: activity.activity,
+        enable_control: activity.enable_control,
+        compact_text: compact,
+        accessible_text: accessible,
+    })
+}

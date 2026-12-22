@@ -5538,3 +5538,64 @@ fn modulation_route_comparison_distinguishes_connection_mute_depth_and_polarity(
     assert!(!removed.mute_state_changed);
     assert!(compare_modulation_route(None, None).is_err());
 }
+
+#[test]
+fn oscillator_filter_activity_uses_real_enable_rules_honestly() {
+    let active_pos =
+        oscillator_control_activity("osc1.pos", 0.45, ExternalLevelModulation::Absent).unwrap();
+    assert_eq!(active_pos.activity, ActivePathActivity::Active);
+    assert!(!active_pos.enable_control);
+
+    let inactive_pos =
+        oscillator_control_activity("osc2.pos", 0.0, ExternalLevelModulation::Absent).unwrap();
+    assert_eq!(inactive_pos.activity, ActivePathActivity::Inactive);
+    assert!(inactive_pos.accessible_text.contains("level is zero"));
+
+    let unknown_pos =
+        oscillator_control_activity("osc2.pos", 0.0, ExternalLevelModulation::Present).unwrap();
+    assert_eq!(unknown_pos.activity, ActivePathActivity::Unknown);
+    assert!(unknown_pos.reason.contains("reactivate"));
+
+    let enable_level =
+        oscillator_control_activity("osc2.level", 0.0, ExternalLevelModulation::Absent).unwrap();
+    assert_eq!(enable_level.activity, ActivePathActivity::Active);
+    assert!(enable_level.enable_control);
+
+    let invalid_level =
+        oscillator_control_activity("osc1.pos", 1.1, ExternalLevelModulation::Absent).unwrap();
+    assert_eq!(invalid_level.activity, ActivePathActivity::Unknown);
+
+    let inactive_cutoff = filter_control_activity("filter2.cutoff", "off").unwrap();
+    assert_eq!(inactive_cutoff.activity, ActivePathActivity::Inactive);
+    let active_cutoff = filter_control_activity("filter1.cutoff", "low").unwrap();
+    assert_eq!(active_cutoff.activity, ActivePathActivity::Active);
+    let enable_mode = filter_control_activity("filter2.mode", "off").unwrap();
+    assert_eq!(enable_mode.activity, ActivePathActivity::Active);
+    assert!(enable_mode.enable_control);
+    let unknown_mode = filter_control_activity("filter1.resonance", "surprise").unwrap();
+    assert_eq!(unknown_mode.activity, ActivePathActivity::Unknown);
+
+    assert!(oscillator_control_activity("osc3.pos", 0.5, ExternalLevelModulation::Absent).is_err());
+    assert!(filter_control_activity("filter1.weight", "low").is_err());
+}
+
+#[test]
+fn comparison_activity_annotation_preserves_change_and_honest_badge() {
+    let change = PatchComparisonChangedParameter {
+        key: "osc2.pos".into(),
+        before: "0.25".into(),
+        after: "0.75".into(),
+    };
+    let activity =
+        oscillator_control_activity("osc2.pos", 0.0, ExternalLevelModulation::Unknown).unwrap();
+    let annotated = annotate_comparison_change_activity(&change, &activity).unwrap();
+    assert_eq!(annotated.before, "0.25");
+    assert_eq!(annotated.after, "0.75");
+    assert_eq!(annotated.activity, ActivePathActivity::Unknown);
+    assert!(annotated.compact_text.contains("unknown activity"));
+    assert!(annotated.accessible_text.contains("before 0.25"));
+
+    let mismatched =
+        oscillator_control_activity("osc1.pos", 0.5, ExternalLevelModulation::Absent).unwrap();
+    assert!(annotate_comparison_change_activity(&change, &mismatched).is_err());
+}
