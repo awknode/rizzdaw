@@ -8090,3 +8090,195 @@ fn fb_stale_update_vs_active_keyboard_navigation() {
     rt.frame(0.016);
     assert_eq!(rt.state.param_list_ui.focus.row_id.as_deref(), Some("p3"), "continues from retained position");
 }
+
+#[test]
+fn uiw115_before_after_readout_physical_units() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Begin the send-gain entry — readout appears with physical units.
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+    });
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("dB") && (t.contains("unapplied") || t.contains("no unapplied"))), "compact readout with units: {:?}", texts.iter().filter(|t| t.contains("unapplied")).collect::<Vec<_>>());
+    // Current vs applied shown — unchanged draft reads as no residue.
+    assert!(texts.iter().any(|t| t.contains("no unapplied changes")), "unchanged draft: no residue");
+}
+
+#[test]
+fn uiw116_explicit_settings_residue_on_edit() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+        s.exact_entry_uis.get_mut("ee-gain-s1").unwrap().draft.replace_text("-3.0 dB");
+    });
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("unapplied: -12.0 dB → -3.0 dB")), "explicit residue current vs draft: {:?}", texts.iter().filter(|t| t.contains("unapplied")).collect::<Vec<_>>());
+}
+
+#[test]
+fn uiw117_keyboard_restore_focus_return() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Activate compare, then keyboard-restore; focus must return/remain operable.
+    rt.update(|s, _tx| { s.compares[0].active = true; });
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-cmp-cmp-toggle", true));
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("RestoreOriginal")), "keyboard-only restore: {:?}", &rt.state.log[before..]);
+    // Focus target still exists — keyboard flow can continue.
+    assert!(rt.find("wui-cmp-cmp-toggle").is_some(), "focus source retained after restore");
+}
+
+#[test]
+fn uiw118_held_restore_across_same_key_target_replacement() {
+    use crate::workspace_ui::compare::{reduce as cmpr, CompareAction};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| { s.compares[0].active = true; s.compares[0].revision = 1; });
+    // Target replaced underneath — same key, new generation.
+    rt.update(|s, _tx| { s.compares[0].revision = 2; });
+    let r = { let s = &mut rt.state; cmpr(s, CompareAction::Restore { compare: "cmp".into(), revision: 1 }) };
+    assert!(r.is_empty(), "stale restore refuses across replacement");
+    let r2 = { let s = &mut rt.state; cmpr(s, CompareAction::Restore { compare: "cmp".into(), revision: 2 }) };
+    assert_eq!(r2.len(), 1, "current-generation restore passes");
+}
+
+#[test]
+fn uiw119_large_plugin_list_unicode_duplicate_labels() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.param_lists[0].rows = (0..60).map(|i| crate::workspace_ui::param_list::ParamRow {
+            param_id: format!("u{i}"),
+            label: "Résonance é".into(), // duplicate labels, different ids
+            value_text: format!("{i} "),
+            unavailable_reason: None,
+        }).collect();
+        s.param_lists[0].revision = 10;
+    });
+    rt.frame(0.016);
+    use crate::workspace_ui::param_list::MAX_VISIBLE_ROWS;
+    let mounted = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-pl-pl-row-u")).unwrap_or(false)).count();
+    assert!(mounted <= MAX_VISIBLE_ROWS, "bounded with unicode: {mounted}");
+    // Unicode value text survives exactly.
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("")), "unicode value text rendered");
+}
+
+#[test]
+fn uiw120_narrow_numeric_cells_while_typing() {
+    // Typing in narrow cells — draft state stable, no crash/clipping loss.
+    let mut rt = Runtime::new(Preview::default(), view, (480.0, 4500.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+    });
+    rt.frame(0.016);
+    assert!(rt.find("wui-ee-ee-gain-s1-draft").is_some(), "draft input mounted narrow");
+    rt.update(|s, _tx| { s.exact_entry_uis.get_mut("ee-gain-s1").unwrap().draft.replace_text("-120.5 dB"); });
+    rt.frame(0.016);
+    assert_eq!(rt.state.exact_entry_uis["ee-gain-s1"].draft.text, "-120.5 dB", "draft exact in narrow cells");
+}
+
+#[test]
+fn uiw121_popover_320px_long_names_zero_matches() {
+    let mut rt = Runtime::new(Preview::default(), view, (320.0, 4500.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    assert!(rt.find("wui-rc-rc").is_some(), "chooser mounts in 320px");
+    // Zero matches — honest empty result, not a crash or phantom rows.
+    rt.update(|s, _tx| { s.route_chooser_ui.search.replace_text("zzzznone"); });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let mounted = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-rc-rc-destination-dst-")).unwrap_or(false)).count();
+    assert_eq!(mounted, 0, "zero matches mount zero rows");
+}
+
+#[test]
+fn uiw122_popover_focus_escape_preserved() {
+    let mut rt = Runtime::new(Preview::default(), view, (320.0, 4500.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        crate::workspace_ui::route_chooser::dispatch_route_chooser(s, crate::workspace_ui::route_chooser::RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
+    });
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-rc-rc", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(rt.state.route_chooser_ui.pending_source.is_none(), "escape works in narrow popover");
+    assert!(rt.find("wui-rc-rc").is_some(), "panel preserved after escape");
+}
+
+#[test]
+fn uiw123_send_gain_entry_across_siblings_meter_refresh() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Enter/Escape on s1 entry while meter refreshes — independent states.
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+        // Meter refresh mid-entry — unrelated model revisions move.
+        s.key_routes[0].revision = 5;
+        s.key_routes[0].routes[0].meter = crate::workspace_ui::key_routes::KeyMeter::Level(0.9);
+    });
+    rt.frame(0.016);
+    assert!(rt.state.exact_entry_uis["ee-gain-s1"].active, "entry survives meter refresh");
+    let gen = rt.state.exact_entry_uis["ee-gain-s1"].session_seq;
+    rt.update(move |s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Cancel { entry: "ee-gain-s1".into(), generation: gen });
+    });
+    rt.frame(0.016);
+    assert!(!rt.state.exact_entry_uis["ee-gain-s1"].active, "escape cancel exact across sibling refresh");
+}
+
+#[test]
+fn uiw124_scale_125_150_targets() {
+    for scale in [1.25, 1.5] {
+        let mut rt = Runtime::new(Preview::default(), view, (1920.0, 4500.0), Env::new(true, scale));
+        rt.frame(0.016);
+        assert!(rt.find("wui-send-snd-tap-s1").is_some(), "tap target at scale {scale}");
+        assert!(rt.find("wui-cmp-cmp-toggle").is_some(), "compare at scale {scale}");
+        // Disabled/unavailable explanations still visible at scale.
+        let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+        assert!(texts.iter().any(|t| t.contains("unsupported") || t.contains("unavailable") || t.contains("no reading")), "explanations at scale {scale}");
+    }
+}
+
+#[test]
+fn fb_replay_stale_blocked_route_refresh_mid_entry() {
+    // Mid-entry, a stale blocked-route refresh replays — entry state and
+    // pair blocks stay coherent, no phantom pairing.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        crate::workspace_ui::exact_entry::dispatch_exact_entry(s, crate::workspace_ui::exact_entry::ExactEntryAction::Begin { entry: "ee-gain-s1".into(), revision: 1 });
+        s.exact_entry_uis.get_mut("ee-gain-s1").unwrap().draft.replace_text("-3.0 dB");
+        // Stale blocked-route refresh replays mid-entry.
+        s.route_choosers[0].pair_blocks.push(("src-a".into(), "dst-5".into(), "would create a feedback cycle".into()));
+        s.route_choosers[0].revision = 2;
+    });
+    rt.frame(0.016);
+    assert!(rt.state.exact_entry_uis["ee-gain-s1"].active, "entry survives blocked-route refresh");
+    assert_eq!(rt.state.exact_entry_uis["ee-gain-s1"].draft.text, "-3.0 dB", "draft intact");
+    // Blocked pair still refuses through the reducer.
+    use crate::workspace_ui::route_chooser::{reduce as rcr, RouteChooserAction};
+    let r = { let s = &mut rt.state; rcr(s, RouteChooserAction::Pair { chooser: "rc".into(), source: "src-a".into(), destination: "dst-5".into(), revision: 2 }) };
+    assert!(r.is_empty(), "replayed block still refuses pairing");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().filter(|t| t.contains("feedback cycle")).count() >= 2, "both blocked paths visible");
+}
+
+#[test]
+fn fb_db_label_fit_floor_ceiling() {
+    use crate::workspace_ui::label_fit::fit;
+    // Physical dB labels at extremes — fit never drops the unit.
+    assert!(fit("-inf dB", 24).contains("dB"), "floor keeps unit");
+    assert!(fit("+96.0 dB", 24).contains("dB"), "ceiling keeps unit");
+    assert!(fit("-120.5 dB", 8).chars().count() <= 8, "narrow fit bounded");
+}
