@@ -1,0 +1,134 @@
+{
+  "actualStudioPreview": {
+    "actualDisplayedBehaviorBoundary": "source exposes recipe description as the hover/accessibility help text; no static-cycle limitation is disclosed by that text",
+    "cacheIdentity": "recipe name",
+    "description": "A clean sine opens to a saw, then sheds its even harmonics for a square.",
+    "descriptionDisclosesStatic": false,
+    "descriptionDisclosesTimeVarying": false,
+    "liveInput": "morph position only",
+    "semantics": "StaticTableCycle",
+    "transform": "Frames::build(recipe); frames.samples(d.plain(oscN.pos) as f32); describe(plot, recipe.description)"
+  },
+  "boundaries": [
+    "structural source evidence is exact, but no rendered egui/font/accessibility-tree measurement was run",
+    "the reference disclosure helper is isolated experimental code and not joined to Studio",
+    "waveform metrics are normalized-cycle oracle comparisons, not audible quality measurements",
+    "time-varying disclosure is availability for a future accurate preview; this row does not implement a production time-history renderer"
+  ],
+  "consumerPathsReadOnly": [
+    "crates/rizz-ui/src/views/forge/sound.rs",
+    "crates/rizz-vm/src/forge/analysis.rs",
+    "crates/rizz-dsp/src/forge/recipes.rs"
+  ],
+  "correctedDisclosureReference": {
+    "function": "oscillator_preview_disclosure",
+    "repositoryPath": "experimental/forge-visual-model/src/lib.rs",
+    "staticTableCycle": {
+      "accessibilityLabel": "Static wavetable cycle preview. Shows table morph shape only, not time-varying oscillator output.",
+      "omits": "warp/sync phase scaling, seeded random phase, unison/detune, curve/spread/blend, pitch/sample-rate timebase and voice retrigger history",
+      "represents": "table recipe identity and interpolated morph position",
+      "visualLabel": "Static table cycle · morph position only"
+    },
+    "timeVaryingHistory": {
+      "accessibilityLabel": "Time-varying oscillator history preview rendered from explicit seed and parameter state.",
+      "omits": "host transport motion, automation after the captured state and audio-thread voice stealing",
+      "represents": "canonical oscillator output over an explicit seeded time history",
+      "visualLabel": "Time-varying oscillator history · seeded voice render"
+    }
+  },
+  "fixture": "fw37-sync-preview-disclosure",
+  "integrationExpectedData": {
+    "consumerChangeScope": "disclosure text/key adapter only; no DSP or Studio mutation in this lane",
+    "mustNotClaim": "current Frames preview is not time-varying oscillator history",
+    "whenShowingCurrentFramesPreview": "Static table cycle · morph position only",
+    "whenShowingSeededOscillatorRender": "Time-varying oscillator history · seeded voice render"
+  },
+  "schema": 1,
+  "source": "actual canonical Frames/oscillator oracle execution plus read-only Studio source inspection; no rendered UI and no Studio mutation",
+  "studioConsumerPin": "6e060c47522d7256beadd22bcf2902cd1a1f2d08",
+  "whySyncNeedsDisclosure": {
+    "interpretation": "sync amount0.5 is time-varying self-warp phase multiplication and is not represented by the static morph table cycle; sync amount0 remains identity",
+    "measurementSetup": {
+      "pos": 0.0,
+      "sampleCount": 2048,
+      "seed": {
+        "key": 60,
+        "noteTick": 960
+      },
+      "stepCyclesPerSample": 0.00048828125,
+      "table": "Basic"
+    },
+    "staticPreviewFirst16": [
+      0.0,
+      0.0030679567717015743,
+      0.006135884672403336,
+      0.009203754365444183,
+      0.012271538376808167,
+      0.015339205972850323,
+      0.018406730145215988,
+      0.0214740801602602,
+      0.024541229009628296,
+      0.027608145028352737,
+      0.030674804002046585,
+      0.03374117240309715,
+      0.03680722415447235,
+      0.039872925728559494,
+      0.04293825849890709,
+      0.046003181487321854
+    ],
+    "syncAmountHalfFirst16": [
+      -1.3928739486569763e-16,
+      0.013805387541651726,
+      0.027608146890997887,
+      0.04140564426779747,
+      0.055195245891809464,
+      0.0689743310213089,
+      0.08274026960134506,
+      0.09649043530225754,
+      0.11022220551967621,
+      0.12393297255039215,
+      0.13762012124061584,
+      0.15128104388713837,
+      0.1649131178855896,
+      0.178513765335083,
+      0.19208039343357086,
+      0.20561040937900543
+    ],
+    "syncAmountHalfVsStaticPreview": {
+      "bitEqualCount": 0,
+      "firstDifferentIndex": 0,
+      "maxAbsError": 1.9855128526687622,
+      "sampleCount": 2048
+    },
+    "syncAmountZeroVsUnwarped": {
+      "bitEqualCount": 2048,
+      "firstDifferentIndex": null,
+      "maxAbsError": 0.0,
+      "sampleCount": 2048
+    },
+    "unwarpedFirst16": [
+      -6.722144790149753e-17,
+      0.003067956306040287,
+      0.006135884672403336,
+      0.009203755296766758,
+      0.012271538376808167,
+      0.015339205972850323,
+      0.018406730145215988,
+      0.0214740801602602,
+      0.024541229009628296,
+      0.027608145028352737,
+      0.030674804002046585,
+      0.03374117240309715,
+      0.03680722415447235,
+      0.039872925728559494,
+      0.04293825849890709,
+      0.046003181487321854
+    ],
+    "unwarpedVsStaticPreview": {
+      "bitEqualCount": 2026,
+      "firstDifferentIndex": 0,
+      "maxAbsError": 5.960464477539063e-8,
+      "sampleCount": 2048
+    }
+  }
+}

@@ -4360,3 +4360,137 @@ fn continuous_step_conversion_validates_and_preserves_precision() {
     assert!(continuous_step_conversion(0.5, 0.0, 1.0).is_err());
     assert!(continuous_step_conversion(0.5, 0.01, f64::INFINITY).is_err());
 }
+
+#[test]
+fn fw37_fixture_preserves_sync_preview_disclosure() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw37-sync-preview-disclosure.json"
+    ))
+    .expect("valid FW37 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["actualStudioPreview"]["semantics"],
+        "StaticTableCycle"
+    );
+    assert_eq!(
+        fixture["actualStudioPreview"]["descriptionDisclosesStatic"],
+        false
+    );
+    assert_eq!(
+        fixture["actualStudioPreview"]["descriptionDisclosesTimeVarying"],
+        false
+    );
+    let corrected = &fixture["correctedDisclosureReference"];
+    assert_eq!(
+        corrected["staticTableCycle"]["visualLabel"],
+        "Static table cycle · morph position only"
+    );
+    assert_eq!(
+        corrected["timeVaryingHistory"]["visualLabel"],
+        "Time-varying oscillator history · seeded voice render"
+    );
+    assert!(
+        corrected["staticTableCycle"]["omits"]
+            .as_str()
+            .unwrap()
+            .contains("warp/sync phase scaling")
+    );
+    let why = &fixture["whySyncNeedsDisclosure"];
+    assert_eq!(why["syncAmountHalfVsStaticPreview"]["bitEqualCount"], 0);
+    assert_eq!(
+        why["syncAmountHalfVsStaticPreview"]["firstDifferentIndex"],
+        0
+    );
+    assert!(
+        (why["syncAmountHalfVsStaticPreview"]["maxAbsError"]
+            .as_f64()
+            .unwrap()
+            - 1.9855128526687622)
+            .abs()
+            < 1e-12
+    );
+    assert_eq!(why["syncAmountZeroVsUnwarped"]["bitEqualCount"], 2048);
+    assert_eq!(why["unwarpedVsStaticPreview"]["bitEqualCount"], 2026);
+    assert_eq!(
+        fixture["integrationExpectedData"]["mustNotClaim"],
+        "current Frames preview is not time-varying oscillator history"
+    );
+}
+
+#[test]
+fn fw38_fixture_preserves_sync_preview_invalidation_keys() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw38-sync-preview-invalidation-keys.json"
+    ))
+    .expect("valid FW38 fixture");
+    assert_eq!(fixture["schema"], 1);
+    let static_evidence = &fixture["staticKeyEvidence"];
+    assert_eq!(static_evidence["basicEqualsRepeatedConstruction"], true);
+    assert_eq!(static_evidence["basicEqualsFeltTooth"], false);
+    assert_eq!(static_evidence["positionIncluded"], false);
+    assert_eq!(static_evidence["retriggerIncluded"], false);
+    assert_eq!(static_evidence["visibilityIncluded"], false);
+    assert_eq!(static_evidence["counts"], static_evidence["expected"]);
+
+    let time = &fixture["timeVaryingKeyEvidence"];
+    assert_eq!(time["sameInputRepeatedConstructionEqual"], true);
+    assert_eq!(time["sameSeedRetriggerStable"], true);
+    assert_eq!(time["altSeedEqualsBase"], false);
+    assert_eq!(time["randomZeroAltSeedEqualsRandomZeroBase"], true);
+    assert_eq!(time["randomZeroKeySeedFieldsZeroed"], true);
+    assert_eq!(time["tinyWarpAmountChangeEqualsBase"], false);
+    assert_eq!(time["posChangeEqualsBase"], false);
+    assert_eq!(time["syncAaEqualsSync"], false);
+    assert_eq!(time["visibilityIncluded"], false);
+    assert_eq!(time["timeCursorIncluded"], false);
+    assert_eq!(time["retriggerCountIncluded"], false);
+    assert_eq!(time["counts"], time["expected"]);
+    assert_eq!(fixture["validationErrors"].as_array().unwrap().len(), 6);
+}
+
+#[test]
+fn oscillator_preview_invalidation_keys_are_deterministic_and_zero_canonical() {
+    use crate::{
+        TimeVaryingOscillatorPreviewInputs, static_oscillator_preview_key,
+        time_varying_oscillator_preview_key,
+    };
+    assert_eq!(
+        static_oscillator_preview_key("Basic"),
+        static_oscillator_preview_key("Basic")
+    );
+    let input = TimeVaryingOscillatorPreviewInputs {
+        pos: -0.0,
+        warp_amount: 0.5,
+        random: 0.0,
+        detune_cents: 0.0,
+        curve: 1.0,
+        spread: 0.0,
+        blend: 0.5,
+        unison: 1,
+        note_tick: 960,
+        key: 60,
+        cycles_per_sample: 1.0 / 2048.0,
+    };
+    let key = time_varying_oscillator_preview_key("Basic", "sync", input).unwrap();
+    assert_eq!(key.pos_bits, 0.0f32.to_bits());
+    assert_eq!(key.note_tick, 0);
+    assert_eq!(key.key, 0);
+    let random_input = TimeVaryingOscillatorPreviewInputs {
+        random: 0.5,
+        ..input
+    };
+    let random_key = time_varying_oscillator_preview_key("Basic", "sync", random_input).unwrap();
+    assert_eq!(random_key.note_tick, 960);
+    assert_eq!(random_key.key, 60);
+    assert!(
+        time_varying_oscillator_preview_key(
+            "Basic",
+            "sync",
+            TimeVaryingOscillatorPreviewInputs {
+                unison: 17,
+                ..input
+            }
+        )
+        .is_err()
+    );
+}

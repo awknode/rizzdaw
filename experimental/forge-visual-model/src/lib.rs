@@ -1802,3 +1802,166 @@ pub fn continuous_step_conversion(
         clamp,
     })
 }
+
+/// Whether an oscillator preview is a static table shape or a seeded render
+/// over time. This distinction is user-visible semantics, not an implementation detail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OscillatorPreviewSemantics {
+    StaticTableCycle,
+    TimeVaryingHistory,
+}
+
+/// Exact concise disclosure strings a consumer can use for oscillator previews.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OscillatorPreviewDisclosure {
+    pub semantics: OscillatorPreviewSemantics,
+    pub visual_label: &'static str,
+    pub accessibility_label: &'static str,
+    pub represents: &'static str,
+    pub omits: &'static str,
+}
+
+/// Consumer-side disclosure for oscillator preview semantics. The current
+/// Studio `Frames` preview is `StaticTableCycle`; it must not be presented as
+/// time-varying oscillator output. A future time-history preview may use the
+/// second variant only when it really renders explicit seeded oscillator state.
+pub fn oscillator_preview_disclosure(
+    semantics: OscillatorPreviewSemantics,
+) -> OscillatorPreviewDisclosure {
+    match semantics {
+        OscillatorPreviewSemantics::StaticTableCycle => OscillatorPreviewDisclosure {
+            semantics,
+            visual_label: "Static table cycle · morph position only",
+            accessibility_label: "Static wavetable cycle preview. Shows table morph shape only, not time-varying oscillator output.",
+            represents: "table recipe identity and interpolated morph position",
+            omits: "warp/sync phase scaling, seeded random phase, unison/detune, curve/spread/blend, pitch/sample-rate timebase and voice retrigger history",
+        },
+        OscillatorPreviewSemantics::TimeVaryingHistory => OscillatorPreviewDisclosure {
+            semantics,
+            visual_label: "Time-varying oscillator history · seeded voice render",
+            accessibility_label: "Time-varying oscillator history preview rendered from explicit seed and parameter state.",
+            represents: "canonical oscillator output over an explicit seeded time history",
+            omits: "host transport motion, automation after the captured state and audio-thread voice stealing",
+        },
+    }
+}
+
+/// Invalidation key for the current static table-cycle preview. Position is
+/// deliberately absent because all morph frames are baked and position is
+/// interpolated live; retrigger and visibility are absent because neither is represented.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StaticOscillatorPreviewKey {
+    pub recipe: String,
+}
+
+pub fn static_oscillator_preview_key(recipe: &str) -> StaticOscillatorPreviewKey {
+    StaticOscillatorPreviewKey {
+        recipe: recipe.to_owned(),
+    }
+}
+
+/// Inputs that determine a seeded time-varying oscillator history preview.
+/// Floating-point values are keyed by exact bits after validation. Visibility
+/// and retrigger count are intentionally absent: a repeated note-on with the
+/// same seed and parameters is bit-identical, while the visible time cursor is
+/// live playback state rather than cache identity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimeVaryingOscillatorPreviewInputs {
+    pub pos: f32,
+    pub warp_amount: f32,
+    pub random: f32,
+    pub detune_cents: f32,
+    pub curve: f32,
+    pub spread: f32,
+    pub blend: f32,
+    pub unison: u8,
+    pub note_tick: u64,
+    pub key: u8,
+    pub cycles_per_sample: f64,
+}
+
+/// Bit-stable invalidation key for a time-varying oscillator history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimeVaryingOscillatorPreviewKey {
+    pub recipe: String,
+    pub warp_mode: String,
+    pub pos_bits: u32,
+    pub warp_amount_bits: u32,
+    pub random_bits: u32,
+    pub detune_cents_bits: u32,
+    pub curve_bits: u32,
+    pub spread_bits: u32,
+    pub blend_bits: u32,
+    pub unison: u8,
+    pub note_tick: u64,
+    pub key: u8,
+    pub cycles_per_sample_bits: u64,
+}
+
+fn nonzero_key_bits32(x: f32) -> u32 {
+    if x == 0.0 {
+        0.0f32.to_bits()
+    } else {
+        x.to_bits()
+    }
+}
+
+fn nonzero_key_bits64(x: f64) -> u64 {
+    if x == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        x.to_bits()
+    }
+}
+
+/// Build a deterministic key for a seeded time-varying oscillator preview.
+/// The key is shape-scoped: host gain staging, visibility, focus and pointer
+/// state do not belong in it. Seed fields participate only when nonzero random
+/// phase makes them affect the deterministic render.
+pub fn time_varying_oscillator_preview_key(
+    recipe: &str,
+    warp_mode: &str,
+    input: TimeVaryingOscillatorPreviewInputs,
+) -> Result<TimeVaryingOscillatorPreviewKey, String> {
+    let finite = [
+        input.pos,
+        input.warp_amount,
+        input.random,
+        input.detune_cents,
+        input.curve,
+        input.spread,
+        input.blend,
+    ]
+    .into_iter()
+    .all(f32::is_finite);
+    if recipe.is_empty()
+        || warp_mode.is_empty()
+        || input.unison == 0
+        || input.unison > 16
+        || input.key > 127
+        || !finite
+        || !input.cycles_per_sample.is_finite()
+        || input.cycles_per_sample <= 0.0
+    {
+        return Err("Unsupported time-varying oscillator preview key".into());
+    }
+    Ok(TimeVaryingOscillatorPreviewKey {
+        recipe: recipe.to_owned(),
+        warp_mode: warp_mode.to_owned(),
+        pos_bits: nonzero_key_bits32(input.pos),
+        warp_amount_bits: nonzero_key_bits32(input.warp_amount),
+        random_bits: nonzero_key_bits32(input.random),
+        detune_cents_bits: nonzero_key_bits32(input.detune_cents),
+        curve_bits: nonzero_key_bits32(input.curve),
+        spread_bits: nonzero_key_bits32(input.spread),
+        blend_bits: nonzero_key_bits32(input.blend),
+        unison: input.unison,
+        note_tick: if input.random == 0.0 {
+            0
+        } else {
+            input.note_tick
+        },
+        key: if input.random == 0.0 { 0 } else { input.key },
+        cycles_per_sample_bits: nonzero_key_bits64(input.cycles_per_sample),
+    })
+}

@@ -1,0 +1,90 @@
+{
+  "actualStudioStaticRule": {
+    "cacheIdentity": "Frames.name == recipe.name",
+    "morphPosition": "live interpolation input, not a rebuild key",
+    "retriggerOrVisibility": "not represented and not part of static key",
+    "workerReplacement": "changing table recipe replaces the async Frames worker/cache identity"
+  },
+  "boundaries": [
+    "time-varying key is reference data for an accurate future preview; this row does not implement a production renderer",
+    "cache counts are deterministic model accesses, not wall-clock measurements",
+    "no audio-thread state is shared; keys are control/UI-thread data",
+    "actual Studio currently has only the static Frames preview rule"
+  ],
+  "fixture": "fw38-sync-preview-invalidation-keys",
+  "integrationExpectedData": {
+    "newSeedOrShapeInput": "rebuilds exactly once, then repeated same-key reveal hits",
+    "sameSeedRetrigger": "does not rebuild because deterministic history is bit-identical",
+    "staticPreviewKey": "recipe only; morph position is evaluated live and visibility/retrigger are excluded",
+    "timeVaryingPreviewKey": "recipe, warp mode and exact bit keys for shape/seed/timebase inputs; visibility, focus, pointer state, time cursor and retrigger count excluded"
+  },
+  "schema": 1,
+  "source": "isolated deterministic invalidation-key reference model compared with the actual Studio Frames recipe-name cache rule; no rendered UI or Studio mutation",
+  "staticKeyEvidence": {
+    "basicEqualsFeltTooth": false,
+    "basicEqualsRepeatedConstruction": true,
+    "counts": {
+      "accesses": 4,
+      "builds": 2,
+      "hits": 2
+    },
+    "expected": {
+      "accesses": 4,
+      "builds": 2,
+      "hits": 2
+    },
+    "positionIncluded": false,
+    "retriggerIncluded": false,
+    "sequence": "reveal build; same-recipe retrigger/position hit; hidden no access; reveal hit; recipe change build",
+    "visibilityIncluded": false
+  },
+  "studioConsumerPin": "6e060c47522d7256beadd22bcf2902cd1a1f2d08",
+  "timeVaryingKeyEvidence": {
+    "altSeedEqualsBase": false,
+    "baseKey": {
+      "blendBits": 1056964608,
+      "curveBits": 1065353216,
+      "cyclesPerSampleBits": 4557642822898941952,
+      "detuneCentsBits": 0,
+      "key": 60,
+      "noteTick": 960,
+      "posBits": 0,
+      "randomBits": 1056964608,
+      "recipe": "Basic",
+      "spreadBits": 0,
+      "unison": 1,
+      "warpAmountBits": 1056964608,
+      "warpMode": "sync"
+    },
+    "counts": {
+      "accesses": 7,
+      "builds": 4,
+      "hits": 3
+    },
+    "expected": {
+      "accesses": 7,
+      "builds": 4,
+      "hits": 3
+    },
+    "posChangeEqualsBase": false,
+    "randomZeroAltSeedEqualsRandomZeroBase": true,
+    "randomZeroKeySeedFieldsZeroed": true,
+    "retriggerCountIncluded": false,
+    "revealStable": true,
+    "sameInputRepeatedConstructionEqual": true,
+    "sameSeedRetriggerStable": true,
+    "sequence": "reveal build; same-seed retrigger hit; hidden no access; reveal hit; alternate seed build; repeated alternate seed hit; warp amount build; position build",
+    "syncAaEqualsSync": false,
+    "timeCursorIncluded": false,
+    "tinyWarpAmountChangeEqualsBase": false,
+    "visibilityIncluded": false
+  },
+  "validationErrors": [
+    "Unsupported time-varying oscillator preview key",
+    "Unsupported time-varying oscillator preview key",
+    "Unsupported time-varying oscillator preview key",
+    "Unsupported time-varying oscillator preview key",
+    "Unsupported time-varying oscillator preview key",
+    "Unsupported time-varying oscillator preview key"
+  ]
+}
