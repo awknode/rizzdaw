@@ -25,6 +25,9 @@ use std::{
 mod bank;
 #[path = "mix/console.rs"]
 mod console;
+#[cfg(feature = "workspace-experimental")]
+#[path = "mix/history.rs"]
+mod history;
 
 const WORKSPACE: bool = cfg!(feature = "workspace-experimental");
 
@@ -112,6 +115,8 @@ pub struct State {
     controls: RefCell<HashMap<Target, Control>>,
     routing_controls: RefCell<HashMap<RoutingTarget, Control>>,
     meters: RefCell<Meters>,
+    #[cfg(feature = "workspace-experimental")]
+    history: history::History,
     entry: Option<Entry>,
     routing_entry: Option<RoutingEntry>,
     expanded_sends: HashSet<TrackId>,
@@ -479,6 +484,8 @@ fn roving_item(
 /// cancels the keybed, so waiting for a strip redraw can miss the whole note.
 pub(super) fn measure(s: &mut Studio, frame: Option<&Telemetry>) {
     s.mix.meters.get_mut().update(frame);
+    #[cfg(feature = "workspace-experimental")]
+    history::measure(s, frame);
 }
 
 #[derive(Default)]
@@ -945,6 +952,8 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     for target in routing_active {
         dispatch_routing_input(s, target, Input::Poll(now), tx);
     }
+    #[cfg(feature = "workspace-experimental")]
+    let had_active = s.mix.history.take_repaint() || had_active;
     had_active
 }
 
@@ -3488,6 +3497,10 @@ fn strip(
             ("DEVICE", "MASTER")
         };
         let compact = !g.sections.pan_visible;
+        #[cfg(feature = "workspace-experimental")]
+        if let Some(trend) = s.mix.history.view(width, compact, t) {
+            body = body.child(trend);
+        }
         body = body
             .child(
                 text(if compact { compact_title } else { "MASTER" })
@@ -3739,6 +3752,10 @@ fn strip(
             roving_item(
                 s,
                 t.interactive_roving(clear).on_press(move |s: &mut Studio| {
+                    #[cfg(feature = "workspace-experimental")]
+                    if id.is_none() {
+                        s.mix.history.reset();
+                    }
                     if let Some(meter) = s.mix.meters.get_mut().buses.get_mut(&id) {
                         meter.reset();
                     }
@@ -3946,6 +3963,10 @@ fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx, stri
             open_routing_popup(s, RoutingPopup::Duck { track }, tx);
         }
         MixerControlItem::Peak { bus } => {
+            #[cfg(feature = "workspace-experimental")]
+            if bus.is_none() {
+                s.mix.history.reset();
+            }
             s.mix.meters.get_mut().buses.remove(&bus);
         }
     }
