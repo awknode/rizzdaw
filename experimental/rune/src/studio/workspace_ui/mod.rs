@@ -16,6 +16,7 @@ pub mod envelope;
 pub mod eq;
 pub mod menu;
 pub mod multiband;
+pub mod oscillator;
 pub mod patterns;
 pub mod precision;
 pub mod strings;

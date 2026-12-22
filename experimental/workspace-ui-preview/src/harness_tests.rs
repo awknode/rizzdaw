@@ -2501,3 +2501,88 @@ fn uiw19_axis_lock_constrains_drag() {
     });
     assert!(intents.is_empty(), "stale refused");
 }
+
+// ---------------------------------------------------------------------
+// UIW20: oscillator morph stack + position scrub — supplied slices only.
+use crate::workspace_ui::oscillator::{OscillatorAction, reduce as osc_reduce};
+
+fn osc(rt: &Runtime<Preview>) -> crate::workspace_ui::oscillator::OscillatorModel {
+    rt.state.oscillators[0].clone()
+}
+
+#[test]
+fn uiw20_no_data_state_honest_and_inert() {
+    let mut rt = tall_runtime(1.0);
+    rt.state.oscillators[0].slice.clear();
+    rt.frame(0.016);
+    assert!(rt.find("wui-osc-osc-nodata").is_some(), "no-data keyed");
+    // Position cannot dispatch with no data.
+    let rev = rt.state.oscillators[0].revision;
+    let intents = osc_reduce(&mut rt.state, OscillatorAction::SetPosition {
+        oscillator: "osc".into(), position: 0.5, revision: rev,
+    });
+    assert!(intents.is_empty(), "empty data cannot dispatch");
+}
+
+#[test]
+fn uiw20_position_scrub_exact_units() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Keyboard exact: 1/64 steps.
+    rt.update(|_s, tx| tx.focus("wui-osc-osc-surface", true));
+    rt.frame(0.016);
+    let before = osc(&rt).position;
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    assert!((osc(&rt).position - before - 1.0 / 64.0).abs() < 1e-4, "exact 1/64 step");
+    // Fine: 1/1024.
+    {
+        use rune::Mods;
+        let ev = KeyEvent { key: Key::Right, mods: Mods::SHIFT };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+    }
+    rt.frame(0.016);
+    assert!((osc(&rt).position - before - 1.0 / 64.0 - 1.0 / 1024.0).abs() < 1e-4, "fine exact");
+    // Clamped at 1.0.
+    for _ in 0..200 {
+        key(&mut rt, Key::Right);
+    }
+    rt.frame(0.016);
+    assert_eq!(osc(&rt).position, 1.0, "clamps exactly");
+}
+
+#[test]
+fn uiw20_drag_positions_exactly() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-osc-osc-surface")).expect("surface").rect;
+    let (left, top, width) = (rect[0], rect[1], rect[2]);
+    let x = left + 0.75 * width;
+    let y = top + 80.0;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    let pos = osc(&rt).position;
+    assert!((pos - 0.75).abs() < 0.03, "absolute position in exact units: {pos}");
+}
+
+#[test]
+fn uiw20_stack_is_exactly_supplied_and_stale_refused() {
+    let rt = tall_runtime(1.0);
+    let m = rt.state.oscillators[0].clone();
+    assert_eq!(m.stack.len(), 3, "three supplied stack slices at supplied positions");
+    assert_eq!(m.stack[0].0, 0.0);
+    assert_eq!(m.stack[2].0, 1.0);
+    assert_eq!(m.slice.len(), 128, "current slice as supplied");
+    // Stale revision refuses.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let intents = osc_reduce(&mut rt.state, OscillatorAction::SetPosition {
+        oscillator: "osc".into(), position: 0.5, revision: 99,
+    });
+    assert!(intents.is_empty(), "stale refused");
+}
