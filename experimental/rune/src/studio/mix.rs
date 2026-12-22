@@ -5877,8 +5877,23 @@ mod tests {
         rt.click(&format!("mix-nav-fold-{group}"));
         rt.frame(0.016);
         assert!(!rt.state.mix.folded_groups.contains(&group));
-        rt.click("mix-nav-select-master");
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-navigator"));
+        for id in &originals[..2] {
+            assert!(rt.find(&format!("mix-nav-row-{id}")).is_some());
+        }
+        // Also exercise a press held across a frame in the pinned section.
+        let (x, y) = rt.find("mix-nav-select-master").unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
         rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-navigator"));
+        assert_eq!(
+            bank_active_descendant(&rt),
+            Some(format!("mix-select-{bus}"))
+        );
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
         assert_eq!(
             bank_active_descendant(&rt).as_deref(),
             Some("mix-volume-master")
@@ -5943,8 +5958,25 @@ mod tests {
                 .rect;
             assert!(x >= 0. && y >= 0. && x + w <= 320.5 && y + h <= 132.5 && h >= 24.);
         }
-        rt.state.song.ctl.add_track("Changed while browsing")?;
+        // This mount has no Studio poll. Deliver the edit through Rune so
+        // the next frame actually asks the mixer for a fresh projection.
+        rt.update(|s, _| {
+            s.song.ctl.add_track("Changed while browsing").unwrap();
+        });
         rt.frame(0.016);
+        assert!(rt.find("mix-navigator").is_none());
+
+        // Reopen against the new bank. Undo within one turn restores the
+        // same document Arc but must not revive a stale navigator revision.
+        rt.click("mix-nav-open");
+        assert!(rt.find("mix-navigator").is_some());
+        let before = rt.state.song.doc().clone();
+        rt.update(|s, _| {
+            s.song.ctl.add_track("Transient").unwrap();
+            assert!(s.song.ctl.undo().unwrap());
+        });
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
         assert!(rt.find("mix-navigator").is_none());
         Ok(())
     }

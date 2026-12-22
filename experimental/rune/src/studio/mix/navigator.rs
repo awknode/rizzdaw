@@ -450,6 +450,10 @@ pub(super) fn overlay(
         .label("Mixer bank. Up and Down browse, Left and Right fold groups, Enter reveals, Escape closes.")
         .size(width, height).fill(t.panel).border(1., t.stroke).radius(6.)
         .focusable(true).focus_ring(1., 1., t.accent).active_descendant(row_key(data.channel(cursor)))
+        // Preview-only key handling doesn't make this a Rune press-focus
+        // ancestor. Keep the listbox focused on row down so blur doesn't
+        // dismiss its snapshot before the fold/select handler runs on up.
+        .preserve_focus_on_press(true)
         .on_key_preview(move |s: &mut Studio, ev, tx| key(s, ev, tx, revision))
         .on_focus_change(|s: &mut Studio, focused, _| {
             if !focused { s.mix.navigator.dismiss(); }
