@@ -158,6 +158,12 @@ impl Instrument {
         &self.notes
     }
 
+    /// A clip on this track is not evidence of a Strings print. A recorded
+    /// backing can also outlive its clip after an arrangement edit.
+    pub fn has_backing(&self) -> bool {
+        self.backing.is_some()
+    }
+
     /// UI readback uses the engine's existing interpolation semantics. Never write
     /// an automated value into the manual base or the preset snapshot.
     pub fn at_tick(&self, tick: i64) -> Values {
@@ -208,6 +214,16 @@ fn fields(track: &Track) -> Result<Map<String, Value>> {
     Ok(serde_json::from_str(
         track.passthrough().as_json().unwrap_or("{}"),
     )?)
+}
+
+/// A generic synth phrase would occupy the dry print slot without becoming
+/// part of the Strings score. Protect unsupported versions of the slot too.
+pub(super) fn ensure_phrase_target(track: &Track) -> Result<()> {
+    ensure!(
+        !fields(track)?.contains_key(KEY),
+        "Use the Strings step grid in Notes or choose another track for MIDI clips"
+    );
+    Ok(())
 }
 
 #[derive(Debug, PartialEq)]
@@ -346,6 +362,66 @@ impl DocumentController {
     ) -> Result<()> {
         score::validate(&notes)?;
         self.change_manifold(snapshot, owner, instance, |state| state.notes = notes)
+    }
+
+    /// Older editors could append a synth pattern to the Strings track. Keep
+    /// the entire clip (including edits, identity and media) on its own track.
+    /// The caller explicitly requests this move; opening a part never repairs it.
+    pub fn separate_manifold_midi(
+        &mut self,
+        snapshot: &Arc<Document>,
+        owner: TrackId,
+        instance: DeviceId,
+    ) -> Result<()> {
+        use rizz_core::{
+            Ticks,
+            edit::{EditCommand, apply},
+        };
+        self.ensure_midi_batch_ready()?;
+        ensure!(
+            Arc::ptr_eq(snapshot, self.project()),
+            "Strings selection changed"
+        );
+        ensure!(!self.track_locked(owner)?, "Unlock the track first");
+        let Source::Native(part) = inspect(snapshot, owner, true)? else {
+            anyhow::bail!("Unsupported instrument")
+        };
+        ensure!(
+            part.instance() == instance && !part.has_backing(),
+            "Strings source changed"
+        );
+        let track = snapshot.track(owner).context("Missing track")?;
+        let [clip] = track.clips() else {
+            anyhow::bail!("Move the clips in Arrange first")
+        };
+        Self::editable_midi_grid(track, clip)?;
+        // Reuse the arrangement membership checks for pairs, locks, links and
+        // metadata outside the snapshot. Nothing enters the system clipboard.
+        self.copy_clip(clip.id())?;
+        let id = TrackId::new();
+        let staged = apply(
+            snapshot,
+            &EditCommand::AddTrack {
+                id,
+                name: "MIDI pattern".into(),
+                color: Rgb::new(84, 196, 180),
+                index: None,
+            },
+        )?;
+        let next = apply(
+            &staged,
+            &EditCommand::MoveClip {
+                clip: clip.id(),
+                dx: Ticks(0),
+                to_track: Some(id),
+            },
+        )?;
+        self.manifold_admit(
+            snapshot,
+            (*next).clone(),
+            owner,
+            "Separate MIDI from Strings",
+        )
     }
 
     fn change_manifold(

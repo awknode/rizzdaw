@@ -136,6 +136,16 @@ fn supply_lanes(panel: &mut ui::State, instance: ui::InstanceId, part: &Instrume
 
 fn sync(s: &mut Studio) -> bool {
     if s.page != Page::Notes {
+        #[cfg(feature = "workspace-experimental")]
+        if crate::workspace::mounted(s, crate::workspace::Panel::Notes)
+            && s.song.doc().tracks().get(s.track).is_some_and(|track| {
+                crate::typing::native_candidate(track)
+                    && (!draft_pending(s)
+                        || s.native.bound.is_some_and(|(id, _, _)| id == track.id()))
+            })
+        {
+            return sync_panel(s, false);
+        }
         return false;
     }
     let show_lanes = s.native.tone;
@@ -588,9 +598,23 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
 }
 
 pub fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32) -> Option<El> {
-    if s.page != Page::Notes
-        || !crate::typing::native_candidate(s.song.doc().tracks().get(s.track)?)
-    {
+    if s.page != Page::Notes {
+        return None;
+    }
+    notes_view(s, Some(cx), p, w, h)
+}
+
+/// Compose's Piano Roll and the standalone Notes page edit the same native
+/// score. Only the standalone page embeds the full instrument panel.
+pub(super) fn notes_view(
+    s: &Studio,
+    cx: Option<&mut Cx<Studio>>,
+    p: &Palette,
+    w: f32,
+    h: f32,
+) -> Option<El> {
+    let track = s.song.doc().tracks().get(s.track)?;
+    if !crate::typing::native_candidate(track) {
         return None;
     }
     let u = p.scale;
@@ -609,22 +633,70 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32) -> Opt
         )));
     };
     let owner = state.instance();
-    let printed = !s.song.doc().track(id)?.clips().is_empty();
+    let printed = state.has_backing();
     let snapshot = s.song.doc().clone();
-    let mut actions = row()
-        .gap(6. * u)
-        .center_y()
-        .child(p.control("part-grid", "Notes", 84., !s.native.tone, |s| {
-            s.native.tone = false
-        }))
-        .child(
-            p.control("part-tone", "Instrument", 114., s.native.tone, |s| {
-                s.native.tone = true;
-                // Grid gestures can advance the revision between timer ticks.
-                // Resolve the editor on this press, before drawing its controls.
+    if !printed && !track.clips().is_empty() {
+        // Generic MIDI, imports and arrangement moves are never dry prints.
+        // Do not send any of them to restore_manifold_part or drop their edits.
+        let mut conflict = root.key("part-occupied").child(p.label(
+            "Strings needs a clear track to print. Move the existing clips in Arrange.",
+            13.,
+            600.,
+            p.accent,
+        ));
+        if let [clip] = track.clips()
+            && let Ok(grid) = crate::Controller::editable_midi_grid(track, clip)
+        {
+            conflict = conflict.child(p.label(
+                format!("MIDI clip · {} notes. Moving preserves the clip and timing. Mix and effects stay on Strings.", grid.notes.len()),
+                12., 550., p.dim,
+            )).child(p.control("part-separate-midi", "Move MIDI to new track", 196., false, move |s| {
+                if !crate::tracks::can_create(s) {
+                    return;
+                }
+                if s.native.job.is_some() || draft_pending(s) {
+                    s.notice = "Finish the Strings edit or print first".into();
+                    return;
+                }
+                if s.song.doc().tracks().get(s.track).is_none_or(|t| t.id() != id) {
+                    s.notice = "Strings selection changed".into();
+                    return;
+                }
+                let lane = s.track;
+                s.run(|ctl| ctl.separate_manifold_midi(&snapshot, id, owner));
+                if !s.notice.is_empty() {
+                    return;
+                }
+                // Studio normally follows a moved clip. Here the musician is
+                // repairing the instrument and should land on its step grid.
+                crate::forge::track_added(s);
+                s.select_track(lane);
+                s.native.tone = false;
+                s.notice = "MIDI moved to a new track · Strings ready to edit".into();
                 sync(s);
-            }),
+            }));
+        }
+        return Some(
+            conflict.child(p.control("part-arrange", "Arrange", 94., false, |s| {
+                s.switch(Page::Arrange)
+            })),
         );
+    }
+    let mut actions = row().gap(6. * u).center_y();
+    if cx.is_some() {
+        actions = actions
+            .child(p.control("part-grid", "Notes", 84., !s.native.tone, |s| {
+                s.native.tone = false
+            }))
+            .child(
+                p.control("part-tone", "Instrument", 114., s.native.tone, |s| {
+                    s.native.tone = true;
+                    // Grid gestures can advance the revision between timer ticks.
+                    // Resolve the editor on this press, before drawing its controls.
+                    sync(s);
+                }),
+            );
+    }
     actions = actions.child(if printed {
         p.control("part-restore", "Restore notes", 148., false, move |s| {
             s.run(|c| c.restore_manifold_part(&snapshot, id, owner));
@@ -685,6 +757,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32) -> Opt
     root = root.child(p.label(status, 13., 600., p.accent));
     if s.native.tone
         && !printed
+        && let Some(cx) = cx
         && s.native.bound == Some((id, owner, s.song.ctl.document_revision()))
         && s.native.panel.is_some()
     {

@@ -5,6 +5,92 @@ use rizzdaw_rune::controller::export::{WavDepth, WavRange};
 use rune::{Env, Key, KeyEvent, Runtime};
 use std::{path::Path, time::Instant};
 
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn compose_piano_roll_edits_the_new_strings_score_without_a_synth_clip() -> anyhow::Result<()> {
+    use crate::{layout::BottomTab, tracks, workspace};
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = Controller::create(&dir.path().join("Blank.rizz"))?;
+    let mut s = Studio::new(Score::load(&path, true)?);
+    s.switch(Page::Arrange);
+    s.layout.bottom_open = true;
+    s.layout.bottom_tab = BottomTab::Editor;
+    s.layout.float_editor = false;
+    workspace::open(&mut s);
+    tracks::create(&mut s, tracks::Create::Strings);
+    assert!(workspace::mounted(&s, workspace::Panel::Strings));
+    let (id, initial) = selected(&s).unwrap();
+    let depth = s.song.ctl.undo_stack().undo_len();
+    s.switch(Page::Notes);
+    assert!(workspace::mounted(&s, workspace::Panel::Notes));
+    let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+    rt.frame(0.016);
+    assert!(rt.find("notes-new").is_none());
+    assert!(rt.find("part-restore").is_none());
+    rt.click("part-0-0");
+    rt.frame(0.016);
+    let (_, part) = selected(&rt.state).unwrap();
+    assert_eq!(part.instance(), initial.instance());
+    assert_eq!(part.notes().len(), 1, "{}", rt.state.notice);
+    assert_eq!(part.notes()[0].key, 72);
+    assert!(!part.has_backing());
+    assert!(rt.state.song.doc().track(id).unwrap().clips().is_empty());
+    assert!(rt.state.song.doc().media().is_empty());
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    rt.click("part-print");
+    assert!(rt.state.native.job.is_some(), "{}", rt.state.notice);
+    let until = Instant::now() + Duration::from_secs(15);
+    while rt.state.native.job.is_some() && Instant::now() < until {
+        rt.update(|s, tx| {
+            poll(s, tx);
+        });
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    rt.frame(0.016);
+    assert!(
+        selected(&rt.state).unwrap().1.has_backing(),
+        "{}",
+        rt.state.notice
+    );
+    rt.click("part-restore");
+    rt.frame(0.016);
+    assert_eq!(selected(&rt.state).unwrap().1, part);
+    Ok(())
+}
+
+#[test]
+fn unrelated_midi_on_strings_offers_explicit_separation_not_restore() -> anyhow::Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = Controller::create(&dir.path().join("Occupied.rizz"))?;
+    let mut s = Studio::new(Score::load(&path, true)?);
+    let audio = s.song.doc().tracks()[0].id();
+    s.switch(Page::Tracks);
+    add(&mut s);
+    let (id, part) = selected(&s).unwrap();
+    // Recreate a legacy generic starter via an ordinary arrangement move.
+    s.run(|ctl| {
+        let clip = ctl.append_midi(audio)?;
+        ctl.move_clip_to(clip, 0, Some(id))
+    });
+    let mixed = s.song.doc().clone();
+    let clip = mixed.track(id).unwrap().clips()[0].clone();
+    let mut rt = Runtime::new(s, crate::view, (1280., 800.), Env::new(true, 1.));
+    rt.frame(0.016);
+    assert!(rt.find("part-restore").is_none());
+    assert!(std::sync::Arc::ptr_eq(&mixed, rt.state.song.doc()));
+    rt.click("part-separate-midi");
+    rt.frame(0.016);
+    assert_eq!(selected(&rt.state), Some((id, part)));
+    assert_eq!(
+        rt.state.song.doc().tracks().last().unwrap().clips()[0],
+        clip
+    );
+    rt.click("part-0-0");
+    rt.frame(0.016);
+    assert_eq!(selected(&rt.state).unwrap().1.notes().len(), 1);
+    Ok(())
+}
+
 #[test]
 fn strings_bow_presets_keep_notes_lanes_and_saved_attack() -> anyhow::Result<()> {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
