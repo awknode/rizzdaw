@@ -1,0 +1,38 @@
+{
+ "card": "WW28-packaging-readiness-review",
+ "verdict": "REVIEWED \u2014 findings",
+ "pin": "0c8c38715fc7984f355f88d05300876d849eb2f5",
+ "scope": "review only - no packaging executed, no distribution",
+ "strengths": [
+  "scripts/package.ps1 stages into clean temp dir and fails closed: any build/license step failure aborts before output",
+  "SHA256SUMS.txt covers every shipped file with lowercase sha256 - receiver-verifiable exact contents (rollback/tamper manifest satisfied)",
+  "independent license verification gate (docs/handoff/check_rune_notices.py --desktop-092) runs TWICE: pre-build on notices and post-staging on the final tree; BSL-1.0 full text + Anomaly MIT attribution enforced",
+  "provenance stamping: READ-ME-FIRST.md rendered with git revision/tree/commit-date and placeholder-completeness guard",
+  "rollback user story documented in package readme: keep previous install, sibling backup before save-replace, open untouched backup with previous installation",
+  "cargo-about 0.9.3 pinned for notices; -Offline and -NoticesOnly modes exist; dedicated target dir prevents caller CARGO_TARGET_DIR contamination"
+ ],
+ "findings": [
+  {
+   "severity": "HIGH",
+   "item": "feature-set mismatch",
+   "detail": "package.ps1 line ~118 builds studio with --locked --target --release but WITHOUT '--features workspace-experimental,manifold-experimental'. These are non-default opt-in features in experimental/rune/Cargo.toml. The entire WSP2-qualified surface (workspace UI, Strings/Grains/manifold instruments) is absent from a script-built package. The qualification evidence in this wave therefore does not cover the binary the packaging script currently produces. When WSP2 content ships, the script needs the feature flags (or a WSP2 variant), and the packaged binary should be re-smoked."
+  },
+  {
+   "severity": "medium",
+   "item": "no post-package smoke gate",
+   "detail": "nothing launches the staged studio.exe or validates SHA256SUMS self-consistency before the folder leaves the machine; a README instruction drift or missing runtime asset would only surface at the receiver"
+  },
+  {
+   "severity": "low",
+   "item": "target-triple coverage",
+   "detail": "script handles windows-msvc and linux-gnu x64; no arm64. Fine for current private evaluation scope"
+  },
+  {
+   "severity": "info",
+   "item": "rollback completeness",
+   "detail": "rollback relies on user-kept backups plus sibling .rizz backups; there is no machine-verified downgrade path test. Acceptable for private alpha; worth a documented manual checklist"
+  }
+ ],
+ "recommendation": "before any private WSP2 shipment: add the experimental feature flags (or deliberate variant decision) to package.ps1, build, and re-run the pin qualification smoke (cold launch + first sound + one instrument + one render) against the STAGED binary",
+ "timestamp": "2026-12-22T15:35:34"
+}
