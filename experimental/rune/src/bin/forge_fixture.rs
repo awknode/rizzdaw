@@ -43,7 +43,7 @@ fn main() -> Result<()> {
     fs::create_dir_all(&dir)?;
     #[cfg(feature = "workspace-experimental")]
     if std::env::args().nth(3).as_deref() == Some("--compose") {
-        return compose(dir, &out, &preset);
+        return compose(&dir, &out, &preset);
     }
     let seed = Controller::create(&dir.join("Seed.rizz"))?;
     let mut ctl = Controller::open(&seed, true)?;
