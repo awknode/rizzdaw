@@ -2296,3 +2296,139 @@ fn fw15_fixture_preserves_retrigger_and_bipolar_bend_invariants() {
     );
     assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn fw16_fixture_preserves_precision_roundtrip_automation_and_locale_bounds() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw16-precision-text-roundtrip.json"
+    ))
+    .expect("valid FW16 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["descriptorCount"], 394);
+    assert_eq!(fixture["roundtripRows"].as_array().unwrap().len(), 394);
+
+    let summary = &fixture["roundtripSummary"];
+    assert_eq!(summary["parseAccepted"], 394);
+    assert_eq!(summary["parseRejected"], 0);
+    assert_eq!(summary["exactWireRoundtrip"], 382);
+    assert_eq!(summary["inexactWireRoundtrip"], 12);
+    assert_eq!(summary["taperCounts"]["linear"]["count"], 332);
+    assert_eq!(summary["taperCounts"]["linear"]["exactWireRoundtrip"], 326);
+    assert_eq!(summary["taperCounts"]["log"]["count"], 18);
+    assert_eq!(summary["taperCounts"]["log"]["exactWireRoundtrip"], 12);
+    assert_eq!(summary["taperCounts"]["integer"]["exactWireRoundtrip"], 7);
+    assert_eq!(summary["taperCounts"]["choice"]["exactWireRoundtrip"], 37);
+    let worst = summary["worstInexactContinuous"].as_array().unwrap();
+    assert_eq!(worst.len(), 12);
+    assert_eq!(worst[0]["key"], "env1.sustain");
+    assert_eq!(worst[0]["readout"], "0.800");
+    assert_eq!(worst[0]["normalizedError"], 1.1920928910669204e-8);
+    assert_eq!(worst[3]["key"], "env1.decay");
+    assert_eq!(worst[3]["readout"], "200.0 ms");
+    assert_eq!(worst[9]["key"], "env1.attack");
+    assert_eq!(worst[9]["readout"], "5.0 ms");
+
+    let rows = fixture["roundtripRows"].as_array().unwrap();
+    assert_eq!(rows[0]["key"], "filter1.cutoff");
+    assert_eq!(rows[0]["readout"], "1.000 kHz");
+    assert_eq!(rows[0]["exactWireRoundtrip"], true);
+    assert_eq!(rows[8]["key"], "polyphony");
+    assert_eq!(rows[8]["readout"], "32");
+    assert_eq!(rows[8]["exactWireRoundtrip"], true);
+
+    let automation = &fixture["automationVisibilityBoundary"];
+    assert_eq!(automation["exposedLiveDestinationCount"], 7);
+    assert_eq!(automation["editingDiscoveryOnlyCount"], 387);
+    assert_eq!(
+        automation["liveV1DestinationKeys"],
+        serde_json::json!([
+            "filter1.cutoff",
+            "filter2.cutoff",
+            "osc1.pos",
+            "osc2.pos",
+            "osc1.level",
+            "osc2.level",
+            "glide.time"
+        ])
+    );
+    let live_rows = automation["liveV1DestinationRows"].as_array().unwrap();
+    assert_eq!(live_rows.len(), 7);
+    for (index, row) in live_rows.iter().enumerate() {
+        assert_eq!(row["descriptorIndex"], index);
+        assert_eq!(row["liveDestination"], true);
+    }
+    assert!(automation["boundary"].as_str().unwrap().contains("hidden"));
+
+    let probes = fixture["textProbes"].as_array().unwrap();
+    let probe = |key: &str, text: &str| {
+        probes
+            .iter()
+            .find(|row| row["key"] == key && row["text"] == text)
+            .unwrap()
+    };
+    assert_eq!(probe("osc1.pos", "0,5")["accepted"], true);
+    assert_eq!(probe("osc1.pos", "0,5")["wire"], 0.5);
+    assert_eq!(probe("osc1.pos", "0,625")["wire"], 0.625);
+    assert_eq!(probe("filter1.cutoff", "112,47 Hz")["accepted"], true);
+    assert_eq!(
+        probe("filter1.cutoff", "8,800 Hz")["wire"],
+        0.8811508921620624
+    );
+    assert_eq!(probe("filter1.cutoff", "20,000 Hz")["accepted"], false);
+    assert_eq!(
+        probe("filter1.cutoff", "20,000 Hz")["error"],
+        "Ambiguous comma grouping for filter1.cutoff; use a decimal point or remove grouping"
+    );
+    assert_eq!(probe("filter1.cutoff", "1.234,56 Hz")["accepted"], false);
+    assert_eq!(probe("filter1.cutoff", "1,2,3 Hz")["accepted"], false);
+    assert_eq!(
+        probe("filter1.cutoff", "8.8 kHz")["wire"],
+        0.8811508921620624
+    );
+    assert_eq!(probe("filter1.cutoff", "8.8k")["wire"], 0.8811508921620624);
+    assert_eq!(
+        probe("filter1.cutoff", "8800 Hz")["wire"],
+        0.8811508921620624
+    );
+    assert_eq!(probe("env1.attack", "250 ms")["wire"], 0.025);
+    assert_eq!(probe("env1.attack", "0.25 s")["wire"], 0.025);
+    assert_eq!(probe("env1.attack_curve", "−20 %")["wire"], 0.4);
+    assert_eq!(probe("env1.attack_curve", "-20 %")["wire"], 0.4);
+    assert_eq!(probe("filter1.cutoff", "20000 Hz")["wire"], 1.0);
+    assert_eq!(probe("filter1.cutoff", "20000.001 Hz")["accepted"], true);
+    assert_eq!(probe("filter1.cutoff", "20000.001 Hz")["wire"], 1.0);
+    assert_eq!(probe("filter1.cutoff", "20000.01 Hz")["accepted"], false);
+    assert_eq!(probe("filter1.cutoff", "20 Hz")["wire"], 0.0);
+    assert_eq!(probe("filter1.cutoff", "19.999999 Hz")["wire"], 0.0);
+    assert_eq!(probe("filter1.cutoff", "19.99999 Hz")["accepted"], false);
+    assert_eq!(probe("filter1.cutoff", "19.9 Hz")["accepted"], false);
+    assert_eq!(probe("filter1.cutoff", "NaN Hz")["accepted"], false);
+    assert_eq!(probe("filter1.cutoff", "inf Hz")["accepted"], false);
+    assert_eq!(probe("polyphony", "16")["wire"], 16);
+    assert_eq!(probe("polyphony", "16.0")["accepted"], false);
+    assert_eq!(probe("polyphony", "17")["wire"], 17);
+    assert_eq!(probe("polyphony", "33")["accepted"], false);
+    assert_eq!(probe("mode", "poly")["wire"], "poly");
+    assert_eq!(probe("mode", "Poly")["accepted"], false);
+    assert_eq!(probe("lfo1.sync", "1/8T")["wire"], "1/8T");
+    assert_eq!(probe("lfo1.bipolar", "On")["wire"], true);
+    assert_eq!(probe("lfo1.bipolar", "off")["wire"], false);
+    assert_eq!(probe("lfo1.bipolar", "2")["accepted"], false);
+
+    let stress = fixture["displayPrecisionStress"].as_array().unwrap();
+    assert_eq!(stress.len(), 6);
+    assert_eq!(stress[0]["displayText"], "0.123");
+    assert_eq!(stress[0]["exactWireRoundtrip"], false);
+    assert_eq!(stress[0]["normalizedError"], 0.0004559999999999981);
+    assert_eq!(stress[1]["displayText"], "0.333");
+    assert_eq!(stress[1]["normalizedError"], 0.0003329999999999722);
+    assert_eq!(stress[2]["displayText"], "1.235 kHz");
+    assert_eq!(stress[2]["physicalError"], 0.4399999999998272);
+    assert_eq!(stress[3]["displayText"], "123.5 ms");
+    assert_eq!(stress[3]["physicalError"], 4.400000000000237e-5);
+    assert_eq!(stress[4]["displayText"], "12.34 %");
+    assert_eq!(stress[4]["exactWireRoundtrip"], true);
+    assert_eq!(stress[5]["displayText"], "1.23 s");
+    assert_eq!(stress[5]["physicalError"], 0.0045600000000001195);
+    assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 3);
+}
