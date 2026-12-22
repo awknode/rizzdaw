@@ -1,0 +1,28 @@
+{
+  "provenance": {
+    "rev": "0baab77ecffe394c8d6ac7697ab7958d112ef2d9",
+    "tree": "963200dd65c4210f7fc637d6cffc4ebb202ad229",
+    "branch": "task/man-windows-checks",
+    "dirty": "?? harness/",
+    "expected_S": "0baab77ecffe394c8d6ac7697ab7958d112ef2d9",
+    "expected_tree": "963200dd65c4210f7fc637d6cffc4ebb202ad229"
+  },
+  "toolchain": {
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "python": "Python 3.13.7"
+  },
+  "exact_build_command": [
+    "cargo",
+    "build",
+    "--locked",
+    "--release",
+    "--manifest-path",
+    "C:\\Users\\kyle\\scratch\\man-wt\\experimental\\rune\\Cargo.toml",
+    "-p",
+    "rizzdaw-rune",
+    "--bin",
+    "studio"
+  ],
+  "provenance_match": true
+}
