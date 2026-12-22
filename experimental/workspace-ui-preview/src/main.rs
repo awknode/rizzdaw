@@ -78,6 +78,8 @@ pub struct Preview {
     pub notes_toolbar_intents: Vec<String>,
     pub matrix_exts: Vec<workspace_ui::matrix_ext::MatrixExtModel>,
     pub matrix_ext_intents: Vec<String>,
+    pub musician_flows: Vec<workspace_ui::musician_flow::MusicianFlowModel>,
+    pub musician_flow_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -466,6 +468,43 @@ impl Default for Preview {
             stereo_report_intents: Vec::new(),
             notes_toolbar_intents: Vec::new(),
             matrix_ext_intents: Vec::new(),
+            musician_flow_intents: Vec::new(),
+            musician_flows: {
+                use workspace_ui::musician_flow::*;
+                vec![
+                    MusicianFlowModel {
+                        key: "mfl".into(),
+                        compare: Some(PresetCompare {
+                            a: "Paper Pad".into(), b: "Night Pad".into(),
+                            differences: vec![
+                                "cutoff 2400 Hz vs 980 Hz".into(),
+                                "attack 120 ms vs 450 ms".into(),
+                            ],
+                        }),
+                        favorites: vec!["Paper Pad".into(), "Soft Keys".into()],
+                        recents: vec!["Night Pad".into()],
+                        templates: vec![
+                            ("empty".into(), "one MIDI track, master only".into()),
+                            ("songwriter".into(), "keys, bass, drums, two audio tracks".into()),
+                        ],
+                        readiness: RecordReadiness::NotReady { reasons: vec![
+                            "no input armed on any track".into(),
+                            "driver input device unavailable".into(),
+                        ] },
+                        loop_region: Some(LoopRegion { start_tick: 1920, end_tick: 5760, enabled: true }),
+                        session: 10, revision: 1,
+                    },
+                    MusicianFlowModel {
+                        key: "mfl-id".into(),
+                        compare: Some(PresetCompare { a: "A".into(), b: "B".into(), differences: vec![] }),
+                        favorites: vec![], recents: vec![],
+                        templates: vec![],
+                        readiness: RecordReadiness::Ready,
+                        loop_region: Some(LoopRegion { start_tick: 0, end_tick: 960, enabled: false }),
+                        session: 10, revision: 1,
+                    },
+                ]
+            },
             matrix_exts: {
                 use workspace_ui::matrix_ext::*;
                 vec![
@@ -1356,6 +1395,9 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     for m in s.matrix_exts.iter() {
         root = root.child(workspace_ui::matrix_ext::view::<Preview>(s, _cx, t, m, 420.0));
+    }
+    for m in s.musician_flows.iter() {
+        root = root.child(workspace_ui::musician_flow::view::<Preview>(s, _cx, t, m, 420.0));
     }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
@@ -2572,6 +2614,35 @@ impl workspace_ui::matrix_ext::MatrixExtHost for Preview {
                     }
                     self.matrix_ext_intents.push(format!("dismiss:{key}"));
                     m.feedback = None;
+                    m.revision += 1;
+                }
+            }
+        }
+    }
+}
+
+impl workspace_ui::musician_flow::MusicianFlowHost for Preview {
+    fn musician_flow_intent(&mut self, action: workspace_ui::musician_flow::MusicianFlowAction) {
+        use workspace_ui::musician_flow::MusicianFlowAction as A;
+        match action {
+            A::LoadTemplate { key, template, session, revision } => {
+                if let Some(m) = self.musician_flows.iter_mut().find(|m| m.key == key) {
+                    if m.session != session || m.revision != revision {
+                        self.musician_flow_intents.push(format!("retired-stale:{key}"));
+                        return;
+                    }
+                    self.musician_flow_intents.push(format!("loadtemplate:{key}:{template}"));
+                    m.revision += 1;
+                }
+            }
+            A::ToggleLoop { key, session, revision } => {
+                if let Some(m) = self.musician_flows.iter_mut().find(|m| m.key == key) {
+                    if m.session != session || m.revision != revision {
+                        self.musician_flow_intents.push(format!("retired-stale:{key}"));
+                        return;
+                    }
+                    self.musician_flow_intents.push(format!("toggleloop:{key}"));
+                    if let Some(lr) = m.loop_region.as_mut() { lr.enabled = !lr.enabled; }
                     m.revision += 1;
                 }
             }

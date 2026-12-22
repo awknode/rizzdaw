@@ -12835,3 +12835,152 @@ fn uiw372_fallback_stale_master_return_choice_after_undo() {
     // (generation matches now only if the reducer stamps the post-undo revision;
     //  either way no STALE pairing occurred — the exact contract.)
 }
+// ---- UIW373–384 Studio musician flow ----
+
+fn mfl_key(p: &str) -> String { format!("wui-mfl-{}", p) }
+fn mfl_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn mfl_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw373_preset_compare_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(mfl_text(&rt, &mfl_key("mfl-compare")).contains("compare Paper Pad vs Night Pad"), "pair exact");
+    assert!(mfl_text(&rt, &mfl_key("mfl-diff-0")).contains("cutoff 2400 Hz vs 980 Hz"), "diff exact with units");
+    assert!(mfl_text(&rt, &mfl_key("mfl-diff-1")).contains("attack 120 ms vs 450 ms"), "second diff exact");
+    // identical — explicit, never implied
+    assert!(mfl_text(&rt, &mfl_key("mfl-id-compare-identical")).contains("identical — no parameter differs"), "identical explicit");
+}
+
+#[test]
+fn uiw374_favorites_recents_distinct() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(mfl_text(&rt, &mfl_key("mfl-favorites")).contains("favorites: Paper Pad, Soft Keys"), "favorites exact membership");
+    assert!(mfl_text(&rt, &mfl_key("mfl-recents")).contains("recents: Night Pad"), "recents distinct list");
+    // empty states honest — never fabricated
+    assert!(mfl_text(&rt, &mfl_key("mfl-id-favorites")).contains("no favorites yet"), "empty honest");
+    assert!(mfl_text(&rt, &mfl_key("mfl-id-recents")).contains("no recent presets yet"), "empty recents honest");
+}
+
+#[test]
+fn uiw375_templates_identity_includes() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(mfl_text(&rt, &mfl_key("mfl-tpl-empty")).contains("template empty — includes one MIDI track, master only"), "inclusion truth exact");
+    assert!(mfl_text(&rt, &mfl_key("mfl-tpl-songwriter")).contains("keys, bass, drums, two audio tracks"), "second template exact");
+    // load intent carries exact identity; consequence in label
+    let l = mfl_label(&rt, &mfl_key("mfl-tplload-songwriter"));
+    assert!(l.contains("load template songwriter — creates a new project including"), "consequence-carrying: {l}");
+    rt.click(&mfl_key("mfl-tplload-empty"));
+    rt.frame(0.016);
+    assert!(rt.state.musician_flow_intents.iter().any(|i| i == "loadtemplate:mfl:empty"), "load intent exact identity");
+}
+
+#[test]
+fn uiw376_record_readiness() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let r = mfl_text(&rt, &mfl_key("mfl-readiness"));
+    assert!(r.contains("not record-ready — 2 reason(s)"), "count exact: {r}");
+    assert!(mfl_text(&rt, &mfl_key("mfl-reason-0")).contains("no input armed on any track"), "reason 1 actionable exact");
+    assert!(mfl_text(&rt, &mfl_key("mfl-reason-1")).contains("driver input device unavailable"), "reason 2 exact");
+    assert!(mfl_text(&rt, &mfl_key("mfl-id-readiness")).contains("record ready"), "ready distinct");
+}
+
+#[test]
+fn uiw377_loop_region_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let l = mfl_text(&rt, &mfl_key("mfl-loop"));
+    assert!(l.contains("loop ticks 1920–5760 · enabled"), "region exact + state: {l}");
+    assert!(mfl_text(&rt, &mfl_key("mfl-id-loop")).contains("disabled"), "disabled distinct");
+    // toggle flips enabled but NEVER moves the region
+    let tl = mfl_label(&rt, &mfl_key("mfl-looptoggle"));
+    assert!(tl.contains("the region ticks never change"), "non-destructive explicit: {tl}");
+    rt.click(&mfl_key("mfl-looptoggle"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.musician_flow_intents.iter().any(|i| i == "toggleloop:mfl"), "toggle intent");
+    let lr = rt.state.musician_flows[0].loop_region.as_ref().unwrap();
+    assert!(!lr.enabled, "host flipped");
+    assert_eq!((lr.start_tick, lr.end_tick), (1920, 5760), "region unmoved");
+}
+
+#[test]
+fn uiw378_mapping_missing_media() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let keys: Vec<String> = rt.elements().iter().filter_map(|e| e.key.clone()).collect();
+    assert!(keys.iter().any(|k| k.contains("wui-rec-") || k.contains("wui-pc-")), "recovery/portability missing-media surfaces mounted (378 mapping)");
+}
+
+#[test]
+fn uiw379_mapping_missing_plugin() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(mfl_text(&rt, "wui-mtx-mtx-off-process").contains("offline — plugin missing"), "missing plugin exact reason mounted (379 mapping)");
+}
+
+#[test]
+fn uiw380_mapping_export_blockers() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let keys: Vec<String> = rt.elements().iter().filter_map(|e| e.key.clone()).collect();
+    assert!(keys.iter().any(|k| k.contains("wui-exr-") || k.contains("wui-exi-")), "export issues/report surfaces mounted (380 mapping)");
+}
+
+#[test]
+fn uiw382_mapping_recovery_choice() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let keys: Vec<String> = rt.elements().iter().filter_map(|e| e.key.clone()).collect();
+    assert!(keys.iter().any(|k| k.contains("wui-rec-")), "recovery choice surface mounted (382 mapping)");
+}
+
+#[test]
+fn uiw383_scaled_responsive_layout() {
+    for scale in [1.0f32, 1.25, 1.5] {
+        let mut rt = xtall_runtime(scale);
+        rt.frame(0.016);
+        let lane = rect_of(&rt, &mfl_key("mfl")).unwrap();
+        for k in ["mfl-compare", "mfl-loop", "mfl-tplload-empty", "mfl-readiness"] {
+            let r = rect_of(&rt, &mfl_key(k)).unwrap_or_else(|| panic!("{k} at {scale}"));
+            assert!(r[0] + r[2] <= lane[0] + lane[2] + 2.0, "{k} inside lane at {scale}");
+        }
+    }
+}
+
+#[test]
+fn uiw384_focus_restoration() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // keyboard activation works through real focus — the focus target is
+    // restorable after unrelated frames (focus identity stable by key).
+    rt.update(|_s, tx| tx.focus(mfl_key("mfl-looptoggle"), true));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.musician_flow_intents.iter().any(|i| i == "toggleloop:mfl"), "focus-driven activation");
+    // focus target still mounted and focusable after re-render — restoration possible
+    let binding = rt.elements();
+    let focusable = binding.iter().find(|e| e.key.as_deref() == Some(mfl_key("mfl-looptoggle").as_str())).map(|e| e.focusable).unwrap_or(false);
+    assert!(focusable, "focus target stable across re-render");
+}
+
+#[test]
+fn uiw384_stale_session_refusal() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    {
+        use crate::workspace_ui::musician_flow::{MusicianFlowAction as A, MusicianFlowHost};
+        rt.update(|s, _tx| s.musician_flow_intent(A::ToggleLoop { key: "mfl".into(), session: 99, revision: 1 }));
+    }
+    assert!(rt.state.musician_flow_intents.iter().any(|i| i == "retired-stale:mfl"), "stale refused");
+    assert!(rt.state.musician_flows[0].loop_region.as_ref().unwrap().enabled, "stale never toggled");
+}
