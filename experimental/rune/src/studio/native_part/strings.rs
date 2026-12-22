@@ -7,6 +7,9 @@ use crate::workspace_ui::strings::{
 use rizzdaw_rune::design::{CAPTION, LABEL, Tokens};
 use rune::{Cx, El, Phase, el, text};
 
+#[path = "strings/hints.rs"]
+mod hints;
+
 #[derive(Default)]
 pub(super) struct State {
     ui: StringsUi,
@@ -247,20 +250,24 @@ fn button(
         .child(text(caption.to_owned()).font(CAPTION).color(t.text))
 }
 
-fn pressure(t: Tokens, m: &StringsModel, width: f32) -> El {
+fn pressure(t: Tokens, m: &StringsModel, width: f32, hint: Option<&hints::Hint>) -> El {
     let strings = m.key.clone();
     let revision = m.revision;
     let value = m.values[4];
+    let label = hint.map_or("Bow pressure", |h| h.label.as_str());
+    // The factory's zero-pressure description assumes a pluck. Preserve the
+    // host-specific silence warning even when presentation data is available.
+    let help = "Drag to set bow pressure. At zero, notes with a Bow attack are silent.";
     el().key("strings-pressure")
         .role("slider")
-        .label("Bow pressure")
+        .label(label.to_owned())
         .range_value(value as f64, 0., 1.)
         .range_step(0.01)
         .size(width, 28.)
         .radius(4.)
         .fill(t.background)
         .hover_border(t.accent)
-        .help("Drag to set bow pressure. At zero, notes with a Bow attack are silent.")
+        .help(help)
         .child(
             el().size(width * value, 28.)
                 .fill(t.accent.alpha(0.22))
@@ -268,7 +275,7 @@ fn pressure(t: Tokens, m: &StringsModel, width: f32) -> El {
                 .a11y_hidden(),
         )
         .child(
-            text(format!("Bow pressure   {value:.3}"))
+            text(format!("{label}   {value:.3}"))
                 .font(LABEL)
                 .color(t.text)
                 .absolute(8., 6.),
@@ -322,17 +329,21 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
     let x = strip::STRIP_WIDTH + 32.;
     let width = (w - x - 16.).max(200.);
     let mut side = el().size(width, h).absolute(x, 0.);
-    root = root.child(
-        text(format!(
-            "Strings   /   {}   ·   Pressure response",
-            instance.name
-        ))
-        .font(LABEL)
-        .color(t.accent)
-        .w(strip::STRIP_WIDTH)
-        .truncate_fade()
-        .absolute(14., 10.),
-    );
+    let hints = hints::load();
+    let title = hints.map_or("Strings", |h| h.title.as_str());
+    let mut heading = text(format!(
+        "{title}   /   {}   ·   Pressure response",
+        instance.name
+    ))
+    .font(LABEL)
+    .color(t.accent)
+    .w(strip::STRIP_WIDTH)
+    .truncate_fade()
+    .absolute(14., 10.);
+    if let Some(h) = hints {
+        heading = heading.help(h.summary.clone());
+    }
+    root = root.child(heading);
     if !editable(editor) {
         let (message, caption, action) = if editor.stale {
             (
@@ -423,6 +434,11 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
         }
     } else {
         let silent = proposed == Attack::Bow && model.values[4] == 0.;
+        let pick = match hints {
+            Some(h) => text(format!("{} · drag the strip", h.params[2].label))
+                .help(h.params[2].help.clone()),
+            None => text("Drag the strip to move the pick."),
+        };
         side = side
             .child(
                 text(if dirty {
@@ -441,13 +457,8 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
                     .color(if silent { t.warning } else { t.accent })
                     .absolute(0., 88.),
             )
-            .child(pressure(t, model, width).absolute(0., 118.))
-            .child(
-                text("Drag the strip to move the pick.")
-                    .font(CAPTION)
-                    .color(t.secondary)
-                    .absolute(0., 168.),
-            )
+            .child(pressure(t, model, width, hints.map(|h| &h.params[4])).absolute(0., 118.))
+            .child(pick.font(CAPTION).color(t.secondary).absolute(0., 168.))
             .child(
                 text("Arrows step · Shift for fine steps")
                     .font(CAPTION)
@@ -462,9 +473,13 @@ pub(crate) fn workspace_view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) ->
             );
         for (i, key) in ["decay", "brightness"].into_iter().enumerate() {
             if let Some(value) = editor.lanes.get(key).and_then(|lane| lane.supplied_value) {
+                let lane = match hints {
+                    Some(h) => text(format!("Lane · {}   {value:.3}", h.params[i].label))
+                        .help(h.params[i].help.clone()),
+                    None => text(format!("Lane · {key}   {value:.3}")),
+                };
                 side = side.child(
-                    text(format!("Lane · {key}   {value:.3}"))
-                        .font(CAPTION)
+                    lane.font(CAPTION)
                         .color(t.warning)
                         .absolute(0., 236. + i as f32 * 18.),
                 );

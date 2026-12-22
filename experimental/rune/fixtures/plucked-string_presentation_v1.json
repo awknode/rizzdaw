@@ -1,0 +1,543 @@
+{
+  "descriptor": {
+    "displayName": "Plucked String",
+    "inputs": [
+      {
+        "name": "exciter",
+        "signal": "audio"
+      },
+      {
+        "name": "gate",
+        "signal": "control"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "signal": "audio"
+      }
+    ],
+    "parameters": [
+      {
+        "default": 220.0,
+        "discrete": false,
+        "id": 0,
+        "label": "freqHz",
+        "max": 8000.0,
+        "min": 20.0,
+        "name": "freqHz",
+        "unit": ""
+      },
+      {
+        "default": 2.5,
+        "discrete": false,
+        "id": 1,
+        "label": "decay",
+        "max": 20.0,
+        "min": 0.05000000074505806,
+        "name": "decay",
+        "unit": ""
+      },
+      {
+        "default": 0.7200000286102295,
+        "discrete": false,
+        "id": 2,
+        "label": "brightness",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "brightness",
+        "unit": ""
+      },
+      {
+        "default": 0.2199999988079071,
+        "discrete": false,
+        "id": 3,
+        "label": "pickPosition",
+        "max": 0.949999988079071,
+        "min": 0.05000000074505806,
+        "name": "pickPosition",
+        "unit": ""
+      },
+      {
+        "default": 0.11999999731779099,
+        "discrete": false,
+        "id": 4,
+        "label": "stiffness",
+        "max": 0.949999988079071,
+        "min": 0.0,
+        "name": "stiffness",
+        "unit": ""
+      },
+      {
+        "default": 0.0,
+        "discrete": false,
+        "id": 5,
+        "label": "bowPressure",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "bowPressure",
+        "unit": ""
+      },
+      {
+        "default": 0.3499999940395355,
+        "discrete": false,
+        "id": 6,
+        "label": "stereoWidth",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "stereoWidth",
+        "unit": ""
+      },
+      {
+        "default": 0.8500000238418579,
+        "discrete": false,
+        "id": 7,
+        "label": "level",
+        "max": 2.0,
+        "min": 0.0,
+        "name": "level",
+        "unit": ""
+      },
+      {
+        "default": 0.0,
+        "discrete": true,
+        "id": 8,
+        "label": "trigger",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "trigger",
+        "unit": ""
+      }
+    ],
+    "schemaVersion": 1,
+    "typeId": "manifold/plucked-string",
+    "version": "0.1.0"
+  },
+  "fixture_kind": "manifold_device_presentation_golden_v1",
+  "host_ownership_notes": {
+    "host_attack_ids_in_spec": [],
+    "level_f21_note": "In Studio / polyphonic hosts owning voice-mix gain, kernel level (id 7) may be held at 1.0 to avoid zero-level idle-cleanup tail erasure while voice mix owns portable level.",
+    "poly_voice_exposed_ids": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "poly_voice_internal_ids": [
+      0,
+      8
+    ]
+  },
+  "license": "MIT",
+  "mode_examples": {
+    "default_standalone": {
+      "0": {
+        "matched_mode": false,
+        "name": "freqHz",
+        "reason": null,
+        "role": "user"
+      },
+      "1": {
+        "matched_mode": false,
+        "name": "decay",
+        "reason": null,
+        "role": "user"
+      },
+      "2": {
+        "matched_mode": false,
+        "name": "brightness",
+        "reason": null,
+        "role": "user"
+      },
+      "3": {
+        "matched_mode": false,
+        "name": "pickPosition",
+        "reason": null,
+        "role": "user"
+      },
+      "4": {
+        "matched_mode": false,
+        "name": "stiffness",
+        "reason": null,
+        "role": "user"
+      },
+      "5": {
+        "matched_mode": false,
+        "name": "bowPressure",
+        "reason": null,
+        "role": "user"
+      },
+      "6": {
+        "matched_mode": false,
+        "name": "stereoWidth",
+        "reason": null,
+        "role": "user"
+      },
+      "7": {
+        "matched_mode": false,
+        "name": "level",
+        "reason": null,
+        "role": "user"
+      },
+      "8": {
+        "matched_mode": false,
+        "name": "trigger",
+        "reason": null,
+        "role": "user"
+      }
+    },
+    "poly-voice": {
+      "0": {
+        "matched_mode": true,
+        "name": "freqHz",
+        "reason": "per-voice fundamental frequency driven by host MIDI note/pitch-bend",
+        "role": "internal"
+      },
+      "1": {
+        "matched_mode": false,
+        "name": "decay",
+        "reason": null,
+        "role": "user"
+      },
+      "2": {
+        "matched_mode": false,
+        "name": "brightness",
+        "reason": null,
+        "role": "user"
+      },
+      "3": {
+        "matched_mode": false,
+        "name": "pickPosition",
+        "reason": null,
+        "role": "user"
+      },
+      "4": {
+        "matched_mode": false,
+        "name": "stiffness",
+        "reason": null,
+        "role": "user"
+      },
+      "5": {
+        "matched_mode": false,
+        "name": "bowPressure",
+        "reason": null,
+        "role": "user"
+      },
+      "6": {
+        "matched_mode": false,
+        "name": "stereoWidth",
+        "reason": null,
+        "role": "user"
+      },
+      "7": {
+        "matched_mode": false,
+        "name": "level",
+        "reason": null,
+        "role": "user"
+      },
+      "8": {
+        "matched_mode": true,
+        "name": "trigger",
+        "reason": "per-voice rising-edge pluck input driven by host note-on; never saved patch state",
+        "role": "internal"
+      }
+    },
+    "unknown_future_mode": {
+      "0": {
+        "matched_mode": false,
+        "name": "freqHz",
+        "reason": null,
+        "role": "user"
+      },
+      "1": {
+        "matched_mode": false,
+        "name": "decay",
+        "reason": null,
+        "role": "user"
+      },
+      "2": {
+        "matched_mode": false,
+        "name": "brightness",
+        "reason": null,
+        "role": "user"
+      },
+      "3": {
+        "matched_mode": false,
+        "name": "pickPosition",
+        "reason": null,
+        "role": "user"
+      },
+      "4": {
+        "matched_mode": false,
+        "name": "stiffness",
+        "reason": null,
+        "role": "user"
+      },
+      "5": {
+        "matched_mode": false,
+        "name": "bowPressure",
+        "reason": null,
+        "role": "user"
+      },
+      "6": {
+        "matched_mode": false,
+        "name": "stereoWidth",
+        "reason": null,
+        "role": "user"
+      },
+      "7": {
+        "matched_mode": false,
+        "name": "level",
+        "reason": null,
+        "role": "user"
+      },
+      "8": {
+        "matched_mode": false,
+        "name": "trigger",
+        "reason": null,
+        "role": "user"
+      }
+    }
+  },
+  "presentation": {
+    "device_type_id": "manifold/plucked-string",
+    "device_version": "0.1.0",
+    "groups": [
+      {
+        "id": "voice",
+        "label": "Voice Input",
+        "tier": "advanced"
+      },
+      {
+        "id": "string",
+        "label": "String Body",
+        "tier": "primary"
+      },
+      {
+        "id": "output",
+        "label": "Space & Output",
+        "tier": "secondary"
+      }
+    ],
+    "parameters": [
+      {
+        "choices": [],
+        "display_scale": 1.0,
+        "group_id": "voice",
+        "help": "Waveguide fundamental frequency in Hz (unclamped floor max(20 Hz, sr / 8184)).",
+        "label": "Frequency",
+        "mode_roles": [
+          {
+            "mode": "poly-voice",
+            "reason": "per-voice fundamental frequency driven by host MIDI note/pitch-bend",
+            "role": "internal"
+          }
+        ],
+        "param_id": 0,
+        "role": "user",
+        "scale": {
+          "kind": "logarithmic"
+        },
+        "step": {
+          "coarse": 10.0,
+          "fine": 0.5,
+          "units": "raw_factory"
+        },
+        "tier": "advanced",
+        "unit": "Hz",
+        "widget": "knob"
+      },
+      {
+        "choices": [],
+        "display_scale": 1.0,
+        "group_id": "string",
+        "help": "Waveguide T60 loop decay duration in seconds.",
+        "label": "Decay",
+        "mode_roles": [],
+        "param_id": 1,
+        "role": "user",
+        "scale": {
+          "kind": "logarithmic"
+        },
+        "step": {
+          "coarse": 0.25,
+          "fine": 0.02,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "s",
+        "widget": "knob"
+      },
+      {
+        "choices": [],
+        "display_scale": 100.0,
+        "group_id": "string",
+        "help": "Loop damping filter openness (higher values preserve upper harmonics).",
+        "label": "Brightness",
+        "mode_roles": [],
+        "param_id": 2,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": 0.05,
+          "fine": 0.005,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "%",
+        "widget": "knob"
+      },
+      {
+        "choices": [],
+        "display_scale": 100.0,
+        "group_id": "string",
+        "help": "Normalized pluck excitation point along the string (comb-notch placement).",
+        "label": "Pick Position",
+        "mode_roles": [],
+        "param_id": 3,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": 0.05,
+          "fine": 0.005,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "%",
+        "widget": "slider"
+      },
+      {
+        "choices": [],
+        "display_scale": 100.0,
+        "group_id": "string",
+        "help": "Allpass waveguide dispersion amount (metallic inharmonicity).",
+        "label": "Stiffness",
+        "mode_roles": [],
+        "param_id": 4,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": 0.05,
+          "fine": 0.005,
+          "units": "raw_factory"
+        },
+        "tier": "secondary",
+        "unit": "%",
+        "widget": "knob"
+      },
+      {
+        "choices": [],
+        "display_scale": 100.0,
+        "group_id": "string",
+        "help": "Continuous stick-slip bow excitation pressure (0 = pluck-only).",
+        "label": "Bow Pressure",
+        "mode_roles": [],
+        "param_id": 5,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": 0.05,
+          "fine": 0.005,
+          "units": "raw_factory"
+        },
+        "tier": "primary",
+        "unit": "%",
+        "widget": "knob"
+      },
+      {
+        "choices": [],
+        "display_scale": 100.0,
+        "group_id": "output",
+        "help": "Right-channel secondary pickup tap offset for stereo spread.",
+        "label": "Stereo Width",
+        "mode_roles": [],
+        "param_id": 6,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": 0.05,
+          "fine": 0.005,
+          "units": "raw_factory"
+        },
+        "tier": "secondary",
+        "unit": "%",
+        "widget": "knob"
+      },
+      {
+        "choices": [],
+        "display_scale": 1.0,
+        "group_id": "output",
+        "help": "Linear output multiplier (hosts owning voice-mix gain may hold kernel level at 1.0 to avoid zero-level idle-cleanup tail erasure).",
+        "label": "Level",
+        "mode_roles": [],
+        "param_id": 7,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": 0.05,
+          "fine": 0.01,
+          "units": "raw_factory"
+        },
+        "tier": "secondary",
+        "unit": "x",
+        "widget": "slider"
+      },
+      {
+        "choices": [
+          {
+            "label": "Idle",
+            "value": 0
+          },
+          {
+            "label": "Pluck",
+            "value": 1
+          }
+        ],
+        "display_scale": 1.0,
+        "group_id": "voice",
+        "help": "Rising-edge pluck trigger for standalone node mode.",
+        "label": "Trigger",
+        "mode_roles": [
+          {
+            "mode": "poly-voice",
+            "reason": "per-voice rising-edge pluck input driven by host note-on; never saved patch state",
+            "role": "internal"
+          }
+        ],
+        "param_id": 8,
+        "role": "user",
+        "scale": {
+          "kind": "linear"
+        },
+        "step": {
+          "coarse": null,
+          "fine": null,
+          "units": "raw_factory"
+        },
+        "tier": "advanced",
+        "unit": "",
+        "widget": "toggle"
+      }
+    ],
+    "schema_version": 1,
+    "summary": "Physical-modeling digital waveguide plucked and continuously bowed string voice.",
+    "title": "Plucked String",
+    "visuals": []
+  },
+  "step_units": "raw_factory"
+}
