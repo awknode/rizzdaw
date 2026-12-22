@@ -1,6 +1,6 @@
 //! Rack macro lane editor. Offline graph edits and live write passes stay
 //! local until the controller can commit them as one undoable document edit.
-use super::{Page, Palette, Studio, automation};
+use super::{Palette, Studio, automation};
 use rizz_core::{Document, PPQ, TrackId};
 use rizz_engine::{
     automation::{Point, Shape},
@@ -143,6 +143,7 @@ fn finish(s: &mut Studio) {
 }
 
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    let visible = s.automation_visible();
     let Some(pass) = &mut s.automation.macro_lanes.pass else {
         return false;
     };
@@ -151,7 +152,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     if pass.failure.is_some() {
         return false;
     }
-    if s.page != Page::Automation
+    if !visible
         || !s.automation.rack
         || s.lost
         || !Arc::ptr_eq(&pass.doc, s.song.doc())

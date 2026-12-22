@@ -9,10 +9,13 @@
 //! panel is floated the main window skips its poll (meters, preview import
 //! machinery) and the float window runs it instead, so nothing is consumed
 //! twice and closing the float hands polling back to the main window.
-use super::layout::BottomTab;
+use super::layout::{BottomTab, Layout, SavedPlacement};
 use super::{Palette, Studio, browser, fx, mix};
 use rizzdaw_rune::design::tooltip;
 use rune::{Cx, El, SharedWindowSpec, Tx};
+
+// Studio overrides Rune's default "main" key with App::window_key in bin/studio.rs.
+const PRIMARY_KEY: &str = "studio-main";
 
 /// Which panel a float window hosts. Keys double as shared-window keys.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,7 +72,7 @@ impl Panel {
     pub fn all() -> [Panel; 4] {
         [Panel::Mixer, Panel::Devices, Panel::Editor, Panel::Browser]
     }
-    fn placement(self, s: &Studio) -> Option<super::layout::SavedPlacement> {
+    fn placement(self, s: &Studio) -> Option<SavedPlacement> {
         match self {
             Panel::Mixer => s.layout.placement_mixer,
             Panel::Devices => s.layout.placement_devices,
@@ -77,21 +80,13 @@ impl Panel {
             Panel::Browser => s.layout.placement_browser,
         }
     }
-    fn set_placement(self, s: &mut Studio, placement: Option<super::layout::SavedPlacement>) {
-        match self {
-            Panel::Mixer => s.layout.placement_mixer = placement,
-            Panel::Devices => s.layout.placement_devices = placement,
-            Panel::Editor => s.layout.placement_editor = placement,
-            Panel::Browser => s.layout.placement_browser = placement,
-        }
-    }
     pub(crate) fn from_window_key(key: Option<&str>) -> Option<Panel> {
         Panel::all().into_iter().find(|p| Some(p.key()) == key)
     }
 }
 
-pub fn encode_placement(p: rune::WindowPlacement) -> super::layout::SavedPlacement {
-    super::layout::SavedPlacement {
+pub fn encode_placement(p: rune::WindowPlacement) -> SavedPlacement {
+    SavedPlacement {
         position: p.position,
         content_size: p.content_size,
         scale: p.scale,
@@ -102,11 +97,11 @@ pub fn encode_placement(p: rune::WindowPlacement) -> super::layout::SavedPlaceme
 }
 
 /// Pub wrapper for startup restoration in main; see [`decode_placement`].
-pub fn decode_placement_pub(s: super::layout::SavedPlacement) -> rune::WindowPlacement {
+pub fn decode_placement_pub(s: SavedPlacement) -> rune::WindowPlacement {
     decode_placement(s)
 }
 
-fn decode_placement(s: super::layout::SavedPlacement) -> rune::WindowPlacement {
+fn decode_placement(s: SavedPlacement) -> rune::WindowPlacement {
     rune::WindowPlacement {
         position: s.position,
         content_size: s.content_size,
@@ -118,17 +113,29 @@ fn decode_placement(s: super::layout::SavedPlacement) -> rune::WindowPlacement {
     }
 }
 
-/// `on_placement` for every window of the app: remembers where each window was,
-/// keyed by the shared-window key (the main window is anything without one).
-pub fn record_placement(s: &mut Studio, placement: rune::WindowPlacement, tx: &mut Tx) -> bool {
-    super::fit::on_placement(s, &placement, tx);
-    let saved = encode_placement(placement);
-    if let Some(panel) = Panel::from_window_key(tx.window_key()) {
-        panel.set_placement(s, Some(saved));
+/// An unbound Tx or an unrelated shared window owns no Studio placement slot.
+fn store_placement(layout: &mut Layout, key: Option<&str>, saved: SavedPlacement) {
+    let slot = if key == Some(PRIMARY_KEY) {
+        &mut layout.placement_main
     } else {
-        s.layout.placement_main = Some(saved);
+        match Panel::from_window_key(key) {
+            Some(Panel::Mixer) => &mut layout.placement_mixer,
+            Some(Panel::Devices) => &mut layout.placement_devices,
+            Some(Panel::Editor) => &mut layout.placement_editor,
+            Some(Panel::Browser) => &mut layout.placement_browser,
+            None => return,
+        }
+    };
+    *slot = Some(saved);
+    layout.mark();
+}
+
+/// Only the primary window can consume the one-shot startup fit.
+pub fn record_placement(s: &mut Studio, placement: rune::WindowPlacement, tx: &mut Tx) -> bool {
+    if tx.window_key() == Some(PRIMARY_KEY) {
+        super::fit::on_placement(s, &placement, tx);
     }
-    s.layout.mark();
+    store_placement(&mut s.layout, tx.window_key(), encode_placement(placement));
     false
 }
 
@@ -305,12 +312,21 @@ pub fn float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
         tx.focus_window(panel.key());
         return;
     }
+    #[cfg(feature = "workspace-experimental")]
+    if panel == Panel::Editor && crate::workspace::active(s) && !crate::workspace::can_leave(s) {
+        return;
+    }
     panel.set_floated(s, true);
     s.layout.mark();
     let mut spec = SharedWindowSpec::new(panel.key(), panel.title(), (920., 640.), view_for(panel))
         .poll(poll_for(panel))
         .on_key(crate::studio_key)
         .on_key_capture(crate::studio_key_capture)
+        .on_key_up_capture(|s, event, tx| {
+            crate::forge::keybed::physical_up(s, event, tx) || crate::typing::up(s, event, tx)
+        })
+        .on_focus(|s, focused, _| crate::typing::focus(s, focused))
+        .on_placement(record_placement)
         .on_close(close_for(panel));
     if let Some(saved) = panel.placement(s) {
         spec = spec.window_placement(decode_placement(saved));
@@ -331,5 +347,61 @@ pub fn toggle_float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
         }
     } else {
         float(s, panel, tx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn positions(layout: &Layout) -> [Option<(i32, i32)>; 5] {
+        [
+            layout.placement_main,
+            layout.placement_mixer,
+            layout.placement_devices,
+            layout.placement_editor,
+            layout.placement_browser,
+        ]
+        .map(|slot| slot.map(|saved| saved.position))
+    }
+
+    #[test]
+    fn primary_and_float_keys_write_only_their_own_slot() {
+        for (index, key) in [
+            "studio-main",
+            "float-mixer",
+            "float-devices",
+            "float-editor",
+            "float-browser",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut layout = Layout::default();
+            let saved = SavedPlacement {
+                position: (-920, 100),
+                ..Default::default()
+            };
+            store_placement(&mut layout, Some(key), saved);
+            let mut expected = [None; 5];
+            expected[index] = Some(saved.position);
+            assert_eq!(positions(&layout), expected, "{key}");
+            assert!(layout.dirty, "{key}");
+        }
+    }
+
+    #[test]
+    fn unbound_and_unknown_keys_leave_saved_placements_clean() {
+        let mut layout = Layout::default();
+        layout.placement_main = Some(SavedPlacement {
+            position: (40, 80),
+            ..Default::default()
+        });
+        let before = positions(&layout);
+        for key in [None, Some("main"), Some("float-unknown"), Some("inspector")] {
+            store_placement(&mut layout, key, SavedPlacement::default());
+            assert_eq!(positions(&layout), before, "{key:?}");
+            assert!(!layout.dirty, "{key:?}");
+        }
     }
 }

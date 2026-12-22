@@ -1,6 +1,8 @@
 //! Mix Map offsets and low-pass automation. The graph uses physical values,
 //! including Hz, so selecting, nudging or deleting preserves the exact point.
-use super::{El, GraphControl, MixAutomationLane, Page, Palette, Point, Shape, Studio};
+#[cfg(test)]
+use super::Page;
+use super::{El, GraphControl, MixAutomationLane, Palette, Point, Shape, Studio};
 use rizz_core::TrackId;
 use rizz_engine::mix::{Point as MixPoint, v2::Patch};
 
@@ -32,7 +34,7 @@ impl Control {
     }
 
     pub(super) fn matches_lane(self, s: &Studio) -> bool {
-        s.page == Page::Automation
+        s.automation_visible()
             && !s.lost
             && !s.automation.active()
             && !s.automation.rack

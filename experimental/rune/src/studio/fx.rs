@@ -460,7 +460,11 @@ struct Rack<'a> {
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
     // A bound editor uses the whole Devices surface, even if its track was
     // removed, so the draft can always be inspected and cancelled.
-    if super::forge::editing(s) {
+    #[cfg(feature = "workspace-experimental")]
+    let separate_forge = crate::workspace::mounted(s, crate::workspace::Panel::Forge);
+    #[cfg(not(feature = "workspace-experimental"))]
+    let separate_forge = false;
+    if !separate_forge && super::forge::editing(s) {
         return super::forge::view(s, w, h);
     }
     let t = match s.style {
@@ -483,7 +487,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .iter()
         .position(|d| Some(d.id()) == s.fx.device)
         .unwrap_or(0);
-    let forge = !s.fx.master
+    let forge = !separate_forge
+        && !s.fx.master
         && s.forge.open
         && track.is_some_and(|track| rizzdaw_rune::controller::forge::has_forge(track));
     let rack = Rack {
@@ -496,8 +501,9 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         forge,
     };
     let master = target == DeviceTarget::Master;
-    let forge_available =
-        !master && track.is_some_and(|track| rizzdaw_rune::controller::forge::has_forge(track));
+    let forge_available = !separate_forge
+        && !master
+        && track.is_some_and(|track| rizzdaw_rune::controller::forge::has_forge(track));
     let instrument = track
         .filter(|_| !master)
         .and_then(|tr| rizzdaw_rune::controller::forge::instrument_name(tr));

@@ -1,5 +1,7 @@
 //! Automation editor. Graph drags and recorded passes stay local until commit.
-use super::{Page, Palette, Studio};
+#[cfg(test)]
+use super::Page;
+use super::{Palette, Studio};
 use rizz_core::edit::DeviceTarget;
 use rizz_core::params::{ParamDesc, ParamUnit};
 use rizz_core::{BuiltinKind, DeviceId, DeviceKind, Document, PPQ};
@@ -143,6 +145,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
 }
 
 fn poll_effect(s: &mut Studio, tx: &mut Tx) -> bool {
+    let visible = s.automation_visible();
     let Some(pass) = &mut s.automation.pass else {
         return false;
     };
@@ -151,7 +154,7 @@ fn poll_effect(s: &mut Studio, tx: &mut Tx) -> bool {
     if pass.failure.is_some() {
         return false;
     }
-    if s.page != Page::Automation
+    if !visible
         || s.lost
         || !Arc::ptr_eq(&pass.doc, s.song.doc())
         || s.automation.selected != Some(pass.control)
@@ -1038,7 +1041,7 @@ impl Graph {
                 if d.cancelled()
                     || s.lost
                     || s.automation.active()
-                    || s.page != Page::Automation
+                    || !s.automation_visible()
                     || matches!(self.control, GraphControl::Mix(c) if !c.current(s))
                 {
                     s.automation.drag = None;

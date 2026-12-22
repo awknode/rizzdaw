@@ -9,6 +9,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [features]
+workspace-experimental = []
 # Private native-instrument experiment. No runtime or script discovery on open.
 manifold-experimental = ["dep:rizz-manifold-instrument", "dep:manifold-pack-compose"]
 # The capture worker is shared with the desktop app through #[path] modules.

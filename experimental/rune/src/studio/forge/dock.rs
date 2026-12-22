@@ -8,9 +8,7 @@ use std::{cell::RefCell, rc::Rc};
 pub(super) const ROOT: &str = "forge-editor";
 
 fn docked(s: &Studio) -> bool {
-    s.bottom_tab_visible(crate::layout::BottomTab::Devices)
-        && !s.layout.float_devices
-        && s.forge.editor.is_some()
+    s.forge_docked() && s.forge.editor.is_some()
 }
 
 pub(super) fn focus(s: &mut Studio, tx: &mut Tx, key: impl Into<String>) {

@@ -33,6 +33,9 @@ mod tour;
 mod typing;
 #[path = "../studio/welcome.rs"]
 mod welcome;
+#[cfg(feature = "workspace-experimental")]
+#[path = "../studio/workspace.rs"]
+mod workspace;
 use link::AppPaths;
 type Session = Studio;
 
@@ -181,6 +184,8 @@ pub struct Studio {
     /// Roving cursor of the bottom-tab group; `None` follows the active tab.
     /// Runtime-only — never persisted.
     bottom_tab_cursor: Option<layout::BottomTab>,
+    #[cfg(feature = "workspace-experimental")]
+    workspace: workspace::State,
     /// Live handles of open floating windows, keyed by panel; runtime-only.
     float_handles: std::collections::HashMap<&'static str, rune::WindowHandle>,
     /// Startup work-area fit; runtime-only, evaluated once.
@@ -479,6 +484,8 @@ impl Studio {
             zoom: 1,
             layout,
             bottom_tab_cursor: None,
+            #[cfg(feature = "workspace-experimental")]
+            workspace: Default::default(),
             float_handles: std::collections::HashMap::new(),
             fit: fit::State::default(),
             cursor: Live::new([0., 0.]),
@@ -650,6 +657,22 @@ impl Studio {
 
     fn bottom_tab_visible(&self, tab: layout::BottomTab) -> bool {
         self.page == Page::Arrange && self.layout.bottom_open && self.layout.bottom_tab == tab
+    }
+
+    fn automation_visible(&self) -> bool {
+        #[cfg(feature = "workspace-experimental")]
+        if workspace::mounted(self, workspace::Panel::Automation) {
+            return true;
+        }
+        self.page == Page::Automation
+    }
+
+    fn forge_docked(&self) -> bool {
+        #[cfg(feature = "workspace-experimental")]
+        if workspace::mounted(self, workspace::Panel::Forge) {
+            return true;
+        }
+        self.bottom_tab_visible(layout::BottomTab::Devices) && !self.layout.float_devices
     }
 
     fn select_clip(&mut self, track: usize, clip: usize) {

@@ -1133,6 +1133,58 @@ mod tests {
         Ok((folder, s, track))
     }
 
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn compose_split_keeps_arrangement_and_draft_across_resize_and_tabs() -> anyhow::Result<()> {
+        let (_folder, mut s, _) = instrument()?;
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        let doc = s.song.doc().clone();
+        let depth = s.song.ctl.undo_stack().undo_len();
+        let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+        rt.frame(0.016);
+        rt.click("workspace-compose");
+        rt.settle_all();
+        for key in [
+            "arrangement",
+            "notes-editor",
+            "forge-edit",
+            "compose-divider",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        rt.click("forge-edit");
+        rt.settle_all();
+        assert!(rt.find("forge-editor").is_some());
+        let (x, y) = rt.find("compose-divider").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 64., y);
+        rt.frame(0.016);
+        rt.pointer_up(x + 64., y);
+        rt.settle_all();
+        assert!(rt.find("compose-divider").unwrap().0 > x + 30.);
+        rt.click("compose-auto");
+        rt.settle_all();
+        assert!(rt.state.automation_visible());
+        assert!(rt.find("automation-panel").is_some());
+        assert!(rt.find("notes-editor").is_none());
+        rt.click("compose-left");
+        rt.settle_all();
+        assert!(rt.find("forge-editor").is_none());
+        assert!(rt.state.forge.editor.is_some());
+        rt.click("compose-left");
+        rt.settle_all();
+        rt.click("compose-notes");
+        rt.settle_all();
+        assert!(!rt.state.automation_visible());
+        for key in ["arrangement", "notes-editor", "forge-editor"] {
+            assert!(rt.find(key).is_some(), "not restored: {key}");
+        }
+        assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        Ok(())
+    }
+
     fn key(rt: &mut Runtime<Studio>, key: rune::Key) {
         let event = rune::KeyEvent::from(key);
         rt.key(event.clone());

@@ -7,6 +7,8 @@
 //! shared windows for dual-monitor work.
 use rizzdaw_rune::design::{Accent, Direction};
 use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{self, Write};
 use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -183,7 +185,7 @@ impl Default for Layout {
 impl Layout {
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("layout.json");
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = fs::read_to_string(&path) else {
             return Self::default();
         };
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -218,9 +220,7 @@ impl Layout {
         {
             return;
         }
-        self.dirty = false;
-        self.last_save = Some(std::time::Instant::now());
-        self.write(dir);
+        self.flush(dir);
     }
 
     /// Unthrottled flush for teardown paths: a musician who closes or quits
@@ -231,20 +231,26 @@ impl Layout {
         if !self.dirty {
             return;
         }
-        self.dirty = false;
+        // Throttle failed attempts too, but keep the changes pending for retry.
         self.last_save = Some(std::time::Instant::now());
-        self.write(dir);
+        if self.write(dir).is_ok() {
+            self.dirty = false;
+        }
     }
 
-    fn write(&self, dir: &Path) {
-        let _ = std::fs::create_dir_all(dir);
-        if let Ok(text) = serde_json::to_string_pretty(self) {
-            let path = dir.join("layout.json");
-            let tmp = dir.join("layout.json.tmp");
-            if std::fs::write(&tmp, &text).is_ok() {
-                let _ = std::fs::rename(&tmp, &path);
-            }
-        }
+    fn write(&self, dir: &Path) -> io::Result<()> {
+        fs::create_dir_all(dir)?;
+        let bytes = serde_json::to_vec_pretty(self)?;
+        // Only rename or clean up a staging file owned by this attempt.
+        let tmp = dir.join(format!("layout.json.{}.tmp", uuid::Uuid::new_v4()));
+        let mut file = fs::File::create_new(&tmp)?;
+        let written = file.write_all(&bytes);
+        drop(file);
+        written
+            .and_then(|()| fs::rename(&tmp, dir.join("layout.json")))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&tmp);
+            })
     }
 
     pub fn mark(&mut self) {
@@ -287,6 +293,57 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_save_stays_dirty_and_retries_after_throttle() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("rune-layout-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        let config = dir.join("config");
+        fs::write(&config, b"not a directory")?;
+        let mut layout = Layout::default();
+        layout.mark();
+        layout.save(&config);
+        assert!(layout.dirty);
+        assert!(layout.last_save.is_some());
+
+        fs::remove_file(&config)?;
+        layout.browser_open = true;
+        layout.save(&config);
+        assert!(layout.dirty);
+        assert!(!config.exists());
+
+        // Simulate the next eligible poll without sleeping.
+        layout.last_save =
+            std::time::Instant::now().checked_sub(std::time::Duration::from_millis(1500));
+        layout.save(&config);
+        assert!(!layout.dirty);
+        assert!(Layout::load(&config).browser_open);
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn failed_rename_allows_immediate_flush_without_touching_other_temp() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("rune-layout-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        let target = dir.join("layout.json");
+        fs::create_dir(&target)?;
+        let other = dir.join("layout.json.tmp");
+        fs::write(&other, b"other writer")?;
+        let mut layout = Layout::default();
+        layout.set_bottom_tab_height(BottomTab::Mixer, 417.0);
+        layout.mark();
+        layout.flush(&dir);
+        assert!(layout.dirty);
+        assert_eq!(fs::read(&other)?, b"other writer");
+        assert_eq!(fs::read_dir(&dir)?.count(), 2, "leaked staging file");
+
+        fs::remove_dir(target)?;
+        layout.flush(&dir);
+        assert!(!layout.dirty);
+        assert_eq!(Layout::load(&dir).bottom_height_mixer, 417.0);
+        assert_eq!(fs::read(&other)?, b"other writer");
+        fs::remove_dir_all(dir)
+    }
 
     #[test]
     fn remembered_audio_output_round_trips() {

@@ -93,9 +93,7 @@ impl State {
 pub(crate) fn eligible(s: &Studio) -> bool {
     s.forge.playable
         && s.forge.picker.is_none()
-        && (s.page == Page::Devices
-            || s.bottom_tab_visible(crate::layout::BottomTab::Devices)
-            || s.layout.float_devices)
+        && (s.page == Page::Devices || s.forge_docked() || s.layout.float_devices)
         && s.forge.editor.as_ref().is_some_and(|e| {
             let target = e.draft.target();
             e.writable(s, target)

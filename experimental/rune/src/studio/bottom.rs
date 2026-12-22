@@ -13,12 +13,27 @@ use rune::{El, Tx, el};
 /// Tab strip height in points at scale 1.0.
 pub const TAB_STRIP: f32 = 36.0;
 
+fn can_leave(s: &mut Studio) -> bool {
+    #[cfg(feature = "workspace-experimental")]
+    if crate::workspace::active(s) {
+        return crate::workspace::can_leave(s);
+    }
+    let _ = s;
+    true
+}
+
 pub fn toggle(s: &mut Studio) {
+    if !can_leave(s) {
+        return;
+    }
     s.layout.bottom_open = !s.layout.bottom_open;
     s.layout.mark();
 }
 
 pub fn select(s: &mut Studio, tab: BottomTab) {
+    if !can_leave(s) {
+        return;
+    }
     let was = s.layout.bottom_open && s.layout.bottom_tab == tab;
     s.layout.bottom_tab = tab;
     s.bottom_tab_cursor = None;
@@ -42,6 +57,10 @@ pub fn zoom(s: &mut Studio, tab: BottomTab) {
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    #[cfg(feature = "workspace-experimental")]
+    if crate::workspace::active(s) {
+        return crate::workspace::view(s, p, w, h);
+    }
     let u = p.scale;
     let strip_h = TAB_STRIP * u;
     let content_h = (h - strip_h).max(1.0);
@@ -104,6 +123,20 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     }
     let panel = super::float::Panel::from_bottom_tab(tab);
     let floated = panel.floated(s);
+    #[cfg(feature = "workspace-experimental")]
+    if tab == BottomTab::Editor && !floated && w >= 630. * u {
+        tree = tree.child(
+            p.control(
+                "workspace-compose",
+                "Compose",
+                82.,
+                false,
+                crate::workspace::open,
+            )
+            .help("Edit Piano Roll and Forge side by side below the arrangement")
+            .absolute(w - 246. * u, 5. * u),
+        );
+    }
     let float_keys = match panel {
         super::float::Panel::Mixer => ["Ctrl", "Shift", "2"],
         super::float::Panel::Devices => ["Ctrl", "Shift", "3"],
@@ -169,6 +202,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 /// Toggle the editor tab specifically: close the slot when it is already
 /// showing the editor, otherwise open the slot on the editor tab.
 pub fn select_keep_editor(s: &mut Studio) {
+    if !can_leave(s) {
+        return;
+    }
     if s.layout.bottom_open && s.layout.bottom_tab == BottomTab::Editor {
         s.layout.bottom_open = false;
     } else {
@@ -268,8 +304,10 @@ pub fn splitter(p: &Palette, w: f32, y: f32, avail: f32) -> El {
                 s.layout.mark();
             })
             .on_double_press(|s: &mut Studio, _tx: &mut rune::Tx| {
-                s.layout.bottom_open = false;
-                s.layout.mark();
+                if can_leave(s) {
+                    s.layout.bottom_open = false;
+                    s.layout.mark();
+                }
             })
             .on_drag(move |s: &mut Studio, d, tx| {
                 let tab = s.layout.bottom_tab;
