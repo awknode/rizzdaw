@@ -1,0 +1,1 @@
+running: cargo build --locked --release --manifest-path C:\Users\kyle\scratch\man-wt\experimental\rune\Cargo.toml -p rizzdaw-rune --bin studio jobs= 1

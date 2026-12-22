@@ -1,0 +1,25 @@
+{
+  "card": "W07",
+  "timestamp": "2026-12-22T01:20:15-0500",
+  "host_scan": {
+    "fl_studio": {
+      "present": true,
+      "editions": [
+        "FL Studio 2026",
+        "FL Studio 2026-2"
+      ],
+      "path": "C:/Program Files/Image-Line/FL Studio 2026",
+      "executables": [
+        "FL64.exe",
+        "FL64 (scaled).exe"
+      ],
+      "licensing": "unverified \u2014 presence of installation does not prove license state"
+    },
+    "other_hosts": "no Steinberg/Ableton/Reaper/Bitwig/Studio One installations found in Program Files"
+  },
+  "notes": [
+    "Commercial-host VST3 test requires the Forge VST3 artifact from the integration build (not present in base 0.9.2)",
+    "Driving a commercial host GUI is outside the rune-inspect harness; manual or assisted flow required",
+    "Assessment recorded per READY queue: host exists, pending Astra-pinned artifact"
+  ]
+}
