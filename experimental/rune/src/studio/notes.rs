@@ -20,6 +20,11 @@ mod group_journey;
 mod length;
 #[path = "notes/navigation.rs"]
 mod navigation;
+#[cfg(feature = "workspace-experimental")]
+#[path = "notes/performance.rs"]
+mod performance;
+#[cfg(feature = "workspace-experimental")]
+pub(super) use performance::sync_playhead;
 #[cfg(test)]
 #[path = "notes/viewport_tests.rs"]
 mod viewport_tests;
@@ -47,6 +52,14 @@ struct NotesTiers {
     pitch_controls: Option<f32>,
     key_controls: bool,
     octave_controls: bool,
+}
+
+impl NotesTiers {
+    fn selection_velocity(self) -> bool {
+        // The slim row has no timing buttons and can fit the same velocity
+        // actions (including keyboard roving) as the expanded editor.
+        !self.cramped && (!self.narrow || (cfg!(feature = "workspace-experimental") && self.slim))
+    }
 }
 
 /// Visible slice of the roll: `zoom` bars starting at `bar`, pitches
@@ -165,6 +178,8 @@ fn reveal_note(s: &mut Studio, clip: &Arc<Clip>, start: i64, key: u8) {
 
 #[derive(Default)]
 pub struct State {
+    #[cfg(feature = "workspace-experimental")]
+    playhead: performance::Playhead,
     navigation: navigation::Cache,
     window: Option<Viewport>,
     pitch_rows: Option<u8>,
@@ -239,6 +254,8 @@ struct Stroke {
     view: (i64, u8, i64),
     last: (usize, u8),
     values: Vec<Option<u8>>,
+    #[cfg(feature = "workspace-experimental")]
+    trim: Option<performance::Trim>,
 }
 
 impl Stroke {
@@ -1573,7 +1590,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
                 grid.length_limit(&group, window.clone()).is_ok(),
             ));
         }
-        if !tiers.narrow && !tiers.cramped {
+        if tiers.selection_velocity() {
             for delta in VELOCITY_DELTAS {
                 let change = MidiTransform {
                     velocity: delta.into(),
@@ -2721,7 +2738,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let top = if cramped { 80. } else { 102. } * u;
     let strip_y = h - if compact { 38. } else { 43. } * u;
     let strip_top = strip_y - 36. * u;
-    let lane_h = if compact { 30. } else { 46. } * u;
+    let lane_h = if cfg!(feature = "workspace-experimental") {
+        // Keep the brush at the 260pt split minimum, then give it a
+        // proportional share without taking the last two points per key.
+        let available = strip_top - top - (6. + 2. * f32::from(rows)) * u;
+        (h * 0.14).min(available).clamp(30. * u, 80. * u)
+    } else if compact {
+        30. * u
+    } else {
+        46. * u
+    };
     let lane_y = strip_top - 4. * u - lane_h;
     let lane_visible = !cramped && lane_y - 2. * u - top >= f32::from(rows) * 2. * u;
     let grid_bottom = if cramped {
@@ -2745,6 +2771,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let mut attacks = Vec::new();
     let base = bar * BAR;
     let span = vis_cols * grid.step;
+    let stroke = s
+        .notes
+        .stroke
+        .as_ref()
+        .filter(|v| v.matches(clip, (bar, low, zoom)) && v.values.len() == vis_cols as usize);
     let at_clip_end = playable.end <= base + span;
     let sounded = s
         .song
@@ -2922,6 +2953,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // out past the width a beat label needs, only bar starts are labelled —
     // the bar lines below keep the subdivision readable without overlap.
     let beat_w = cell_w * (cols / 4) as f32;
+    #[cfg(feature = "workspace-experimental")]
+    {
+        panel = performance::keybed(panel, p, low, rows, top, row_h);
+    }
     // Keep the playback ribbon outside the hit grid. It describes sample
     // coverage; a partially sounding cell can still reject a new attack.
     if let Some(range) = &sounded
@@ -2950,6 +2985,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // Reserve a full line box plus breathing room, including when the
     // first/last C is nudged inside the grid. Rows run bottom to top.
     let label_h = 18. * u;
+    let pitch_width = if cfg!(feature = "workspace-experimental") {
+        31.
+    } else {
+        42.
+    } * u;
     let mut label_bottom = top + row_h * f32::from(rows);
     let highlighted: [bool; 12] = std::array::from_fn(|class| {
         grid.scale != Scale::Chromatic && scale::contains(class as u8, grid.root, grid.scale.into())
@@ -2968,12 +3008,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             ((end - start) / grid.step as f64).clamp(0., 1.) as f32
         });
         if !cramped && beat && (beat_w >= 40. * u || bar_start) {
+            let strong = bar_start || !cfg!(feature = "workspace-experimental");
             panel = panel.child(
                 p.label(
                     format!("{}.{}", bar + col / cols + 1, 1 + in_bar / (cols / 4)),
                     12.,
-                    650.,
-                    p.accent,
+                    if strong { 650. } else { 550. },
+                    if strong { p.accent } else { p.dim },
                 )
                 .absolute(x + 3., top - 22. * u),
             );
@@ -3012,7 +3053,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             },
                         )
                         .key(format!("roll-row-label-{key}"))
-                        .size(42. * u, label_h)
+                        .size(pitch_width, label_h)
                         .truncate()
                         .absolute(23. * u, label_y),
                     );
@@ -3021,6 +3062,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let slot = (i64::from(row) * vis_cols + col) as usize;
             let hit = hits[slot];
             let active = hit.is_some_and(|i| s.notes.batch.contains(selected, i));
+            let velocity_at = |i: usize| {
+                let value = grid.notes[i].velocity;
+                #[cfg(feature = "workspace-experimental")]
+                if let Some(stroke) = stroke {
+                    return stroke.preview(i, col as usize, value);
+                }
+                value
+            };
             let preview = preview_cells[slot]
                 || create.is_some_and(|c| {
                     let last = c.marquee_to.unwrap_or(c.key);
@@ -3034,7 +3083,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 p.accent
             } else if let Some(i) = hit {
                 p.panel
-                    .mix(p.accent, 0.38 + f32::from(grid.notes[i].velocity) / 230.)
+                    .mix(p.accent, 0.38 + f32::from(velocity_at(i)) / 230.)
             } else if insertion == Some(tick) {
                 p.panel.mix(p.accent, 0.32)
             } else if tails[slot] {
@@ -3218,9 +3267,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 let step = grid.step;
                 let length = grid.bars * BAR;
                 if cell_height >= 13. * u && cell_width >= 23. * u {
-                    cell = cell
-                        .center()
-                        .child(p.label(n.velocity.to_string(), 11., 750., p.bg));
+                    cell =
+                        cell.center()
+                            .child(p.label(velocity_at(i).to_string(), 11., 750., p.bg));
                 }
                 cell = cell.on_drag(move |s: &mut Studio, d, tx| {
                     tx.instant();
@@ -3409,100 +3458,165 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // The preview lives only in Studio; publish once at pointer-up. The lane
     // yields its space to the rows first at low heights.
     let source = clip.clone();
-    let stroke = s
-        .notes
-        .stroke
-        .as_ref()
-        .filter(|v| v.matches(clip, (bar, low, zoom)));
-    let mut shape = rune::Shape::new();
-    for col in 0..vis_cols as usize {
-        let x = col as f32 * cell_w;
-        let preview = stroke.and_then(|v| v.values[col]);
-        shape = shape.rect(
-            [x, 0., cell_width, lane_h],
-            if preview.is_some() {
-                p.panel.mix(p.accent, 0.18)
-            } else {
-                p.panel
-            },
-        );
-    }
-    for &(i, col, v) in &attacks {
-        let value = stroke.and_then(|s| s.values[col]).unwrap_or(v);
-        let height = (lane_h * f32::from(value) / 127.).max(2.);
-        let inset = (cell_width * 0.15).min(2.);
-        let x = col as f32 * cell_w + inset;
-        let width = cell_width - 2. * inset;
-        shape = shape
-            .rect([x, lane_h - height, width, height], p.accent.alpha(0.32))
-            .rect(
-                [x, lane_h - height, width, 2.],
-                if s.notes.batch.contains(selected, i) {
-                    p.accent
-                } else {
-                    p.dim
-                },
-            );
-    }
     let lane_w = cell_w * vis_cols as f32;
     if lane_visible {
-        panel = panel
-            .child(
-                p.label("Drag", 12., 550., p.dim)
-                    .absolute(16. * u, lane_y + if compact { 0. } else { 6. * u }),
-            )
-            .child(
-                p.label("Vel", 12., 650., p.accent)
-                    .absolute(16. * u, lane_y + if compact { 14. * u } else { 23. * u }),
-            )
-            .child(
-                el().key("notes-velocity-lane")
-                    .size(lane_w, lane_h)
-                    .label("Drag to paint velocities for visible notes by column")
-                    .child(rune::canvas(shape.view_box(lane_w, lane_h)).size(lane_w, lane_h))
-                    .on_drag(move |s: &mut Studio, d, tx| {
-                        tx.instant();
-                        if d.cancelled() || current(s).is_none_or(|c| !Arc::ptr_eq(c, &source)) {
-                            s.notes.stroke = None;
-                            return;
-                        }
-                        let col = ((d.x / cell_w) as usize).min(vis_cols as usize - 1);
-                        let v = ((1. - d.y / lane_h) * 127.).round().clamp(1., 127.) as u8;
-                        let point = (col, v);
-                        if d.phase == rune::Phase::Down {
-                            s.notes.stroke = Some(Stroke {
-                                source: Arc::downgrade(&source),
-                                view: (bar, low, zoom),
-                                last: point,
-                                values: vec![None; vis_cols as usize],
-                            });
-                        }
-                        let Some(mut stroke) = s
-                            .notes
-                            .stroke
-                            .take()
-                            .filter(|v| v.matches(&source, (bar, low, zoom)))
-                        else {
-                            return;
-                        };
-                        paint(&mut stroke.values, stroke.last, point);
-                        stroke.last = point;
-                        if d.phase == rune::Phase::Up {
-                            let changes: Vec<_> = attacks
-                                .iter()
-                                .filter_map(|&(i, col, _)| stroke.values[col].map(|v| (i, v)))
-                                .collect();
-                            if !changes.is_empty() {
-                                batch::edit_selection(s, &source, |ctl, _| {
-                                    ctl.set_note_velocities(&source, &changes)
-                                });
+        let mut shape = rune::Shape::new();
+        for col in 0..vis_cols as usize {
+            let x = col as f32 * cell_w;
+            let preview = stroke.and_then(|v| v.values[col]);
+            shape = shape.rect(
+                [x, 0., cell_width, lane_h],
+                if preview.is_some() {
+                    p.panel.mix(p.accent, 0.18)
+                } else {
+                    p.panel
+                },
+            );
+        }
+        #[cfg(not(feature = "workspace-experimental"))]
+        for &(i, col, v) in &attacks {
+            let value = stroke.and_then(|s| s.values[col]).unwrap_or(v);
+            let height = (lane_h * f32::from(value) / 127.).max(2.);
+            let inset = (cell_width * 0.15).min(2.);
+            let x = col as f32 * cell_w + inset;
+            let width = cell_width - 2. * inset;
+            shape = shape
+                .rect([x, lane_h - height, width, height], p.accent.alpha(0.32))
+                .rect(
+                    [x, lane_h - height, width, 2.],
+                    if s.notes.batch.contains(selected, i) {
+                        p.accent
+                    } else {
+                        p.dim
+                    },
+                );
+        }
+        #[cfg(feature = "workspace-experimental")]
+        {
+            shape = performance::stems(
+                shape,
+                p,
+                [cell_w, cell_width, lane_h],
+                &mut attacks,
+                stroke,
+                |i| s.notes.batch.contains(selected, i),
+            );
+            panel = performance::readout(
+                panel,
+                p,
+                lane_y,
+                lane_h,
+                stroke,
+                selected.map(|i| grid.notes[i].velocity),
+            );
+        }
+        #[cfg(not(feature = "workspace-experimental"))]
+        {
+            panel = panel
+                .child(
+                    p.label("Drag", 12., 550., p.dim)
+                        .absolute(16. * u, lane_y + if compact { 0. } else { 6. * u }),
+                )
+                .child(
+                    p.label("Vel", 12., 650., p.accent)
+                        .absolute(16. * u, lane_y + if compact { 14. * u } else { 23. * u }),
+                );
+        }
+        let lane = el().key("notes-velocity-lane").size(lane_w, lane_h);
+        let lane = if cfg!(feature = "workspace-experimental") {
+            let hint = "Drag to paint visible attacks by column. Shift-drag vertically to adjust the entire selection, including offscreen notes.";
+            lane.label(format!("Velocity. {hint}")).help(hint)
+        } else {
+            lane.label("Drag to paint velocities for visible notes by column")
+        };
+        panel = panel.child(
+            lane.child(rune::canvas(shape.view_box(lane_w, lane_h)).size(lane_w, lane_h))
+                .on_drag(move |s: &mut Studio, d, tx| {
+                    tx.instant();
+                    if d.cancelled() || current(s).is_none_or(|c| !Arc::ptr_eq(c, &source)) {
+                        s.notes.stroke = None;
+                        return;
+                    }
+                    let col = ((d.x / cell_w) as usize).min(vis_cols as usize - 1);
+                    let v = ((1. - d.y / lane_h) * 127.).round().clamp(1., 127.) as u8;
+                    let point = (col, v);
+                    if d.phase == rune::Phase::Down {
+                        #[cfg(feature = "workspace-experimental")]
+                        let trim = if d.press_mods().shift {
+                            let group = batch::indices(s, &source);
+                            if group.is_empty() {
+                                s.notice = "Select notes before adjusting their velocities".into();
+                                return;
                             }
+                            Some(performance::Trim::new(group))
+                        } else {
+                            None
+                        };
+                        #[cfg(feature = "workspace-experimental")]
+                        tx.focus("notes-grid", false);
+                        s.notes.stroke = Some(Stroke {
+                            source: Arc::downgrade(&source),
+                            view: (bar, low, zoom),
+                            last: point,
+                            values: vec![None; vis_cols as usize],
+                            #[cfg(feature = "workspace-experimental")]
+                            trim,
+                        });
+                    }
+                    let Some(mut stroke) = s
+                        .notes
+                        .stroke
+                        .take()
+                        .filter(|v| v.matches(&source, (bar, low, zoom)))
+                    else {
+                        return;
+                    };
+                    #[cfg(feature = "workspace-experimental")]
+                    if let Some(trim) = &mut stroke.trim {
+                        trim.update(d.dy, lane_h);
+                        if d.phase == rune::Phase::Up {
+                            trim.commit(s, &source);
                         } else {
                             s.notes.stroke = Some(stroke);
                         }
-                    })
-                    .absolute(left, lane_y),
-            );
+                        return;
+                    }
+                    paint(&mut stroke.values, stroke.last, point);
+                    stroke.last = point;
+                    if d.phase == rune::Phase::Up {
+                        let changes: Vec<_> = attacks
+                            .iter()
+                            .filter_map(|&(i, col, _)| stroke.values[col].map(|v| (i, v)))
+                            .collect();
+                        if !changes.is_empty() {
+                            batch::edit_selection(s, &source, |ctl, _| {
+                                ctl.set_note_velocities(&source, &changes)
+                            });
+                        }
+                    } else {
+                        s.notes.stroke = Some(stroke);
+                    }
+                })
+                .absolute(left, lane_y),
+        );
+    }
+    #[cfg(feature = "workspace-experimental")]
+    {
+        let bottom = if lane_visible {
+            lane_y + lane_h
+        } else {
+            grid_bottom
+        };
+        let bounds = [left, top, lane_w, bottom - top];
+        panel = performance::guides(
+            panel,
+            s,
+            p,
+            clip,
+            bounds,
+            base..base + span,
+            grid.bars * BAR,
+        );
     }
     let y = strip_y;
     let nav = neighbors(
@@ -3946,8 +4060,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 panel = panel.child(field.absolute(690. * u, y));
             }
         }
-        if !tiers.narrow {
-            if w >= 1164. * u {
+        if tiers.selection_velocity() {
+            if tiers.slim && lane_visible {
+                panel = panel.child(
+                    p.label("Shift-drag Vel to adjust selection", 12., 600., p.dim)
+                        .size((w - 370. * u).max(0.), 18. * u)
+                        .truncate()
+                        .absolute(16. * u, y + 6. * u),
+                );
+            } else if w >= 1164. * u {
                 panel = panel.child(
                     p.label("Velocity", 12., 600., p.dim)
                         .absolute(w - 406. * u, y + 6. * u),

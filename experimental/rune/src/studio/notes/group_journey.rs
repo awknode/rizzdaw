@@ -42,6 +42,72 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
         .collect()
 }
 
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn split_velocity_trim_previews_selection_and_commits_once_on_release() -> anyhow::Result<()> {
+    let mut rt = select_pair_in(super::tests::studio_runtime_sized(760., 260.)?)?;
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    let rect = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect
+    };
+    let [left, top, width, height] = rect("notes-velocity-lane");
+    let grid = rect("notes-grid");
+    assert!(grid[1] + grid[3] <= top && height >= 30.);
+    assert!(top + height < rect("notes-new-velocity-1")[1]);
+    let x = left + width * 0.5;
+    let y = top + height * 0.75;
+    rt.physical_input(PhysicalInput::Modifiers(Mods {
+        shift: true,
+        ..Default::default()
+    }));
+    rt.frame(0.016);
+    // Start away from both attacks and release Shift mid-drag. Return from
+    // saturation: the preview must still use the original pair's dynamics.
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    rt.pointer_move(x, top);
+    rt.frame(0.016);
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    rt.pointer_move(x, y - height * 20. / 127.);
+    rt.frame(0.016);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    assert!(rt.elements().iter().any(
+        |e| e.key.as_deref() == Some("roll-velocity-value") && e.text.as_deref() == Some("+20")
+    ));
+    rt.pointer_up(x, y - height * 10. / 127.);
+    rt.frame(0.016);
+    expected[0].3 = 97;
+    expected[1].3 = 106;
+    assert_eq!(published(&rt.state), expected);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn split_velocity_buttons_target_selected_notes_not_step_entry() -> anyhow::Result<()> {
+    let mut rt = select_pair_in(super::tests::studio_runtime_sized(760., 300.)?)?;
+    let mut expected = published(&rt.state);
+    rt.click("notes-velocity--1");
+    rt.frame(0.016);
+    expected[0].3 = 86;
+    expected[1].3 = 95;
+    assert_eq!(published(&rt.state), expected);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.notes.new_velocity, None);
+    Ok(())
+}
+
 #[test]
 fn notes_gather_keeps_primary_and_doubles_through_group_velocity_and_undo() -> anyhow::Result<()> {
     let mut rt = studio_runtime()?;
