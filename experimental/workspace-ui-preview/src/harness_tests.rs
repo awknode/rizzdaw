@@ -2894,3 +2894,105 @@ fn uiw21b_escape_typed_cancel() {
     assert_eq!(intents.len(), 1);
     assert!(format!("{:?}", intents[0]).contains("CancelRequested"));
 }
+
+// ---------------------------------------------------------------------
+// UIW23: console navigator — host truth, pinned separation, fold honesty.
+use crate::workspace_ui::console_nav::{ConsoleNavAction, hidden_count, pinned_rows, reduce as nav_reduce, visible_rows};
+
+fn nav_rev(rt: &Runtime<Preview>) -> u64 {
+    rt.state.console_navs[0].revision
+}
+
+fn nav_sizes(channels: usize) -> usize {
+    channels
+}
+
+#[test]
+fn uiw23_visible_rows_exclude_folded_and_pinned() {
+    let rt = tall_runtime(1.0);
+    let m = &rt.state.console_navs[0];
+    let visible = visible_rows(m);
+    // 32 channels, 8 in folded drums → 24 visible.
+    assert_eq!(visible.len(), 24, "folded drums hide exactly 8");
+    assert!(!visible.iter().any(|c| c.group.as_deref() == Some("drums")), "no folded members");
+    assert!(!visible.iter().any(|c| c.kind != crate::workspace_ui::console_nav::NavKind::Channel), "returns/master never in bank");
+    // Pinned separate: 2 returns + master.
+    let pinned = pinned_rows(m);
+    assert_eq!(pinned.len(), 3);
+    assert_eq!(pinned[2].id, "master", "master last in supplied order");
+    assert_eq!(hidden_count(m, "drums"), 8, "exact hidden count");
+    let _ = nav_sizes(0);
+}
+
+#[test]
+fn uiw23_folded_hidden_count_rendered_and_hidden_unselectable() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l == "drums — 8 hidden"), "exact count rendered: {:?}", labels);
+    // Hidden member refuses selection.
+    let rev = nav_rev(&rt);
+    let intents = nav_reduce(&mut rt.state, ConsoleNavAction::Select {
+        nav: "nav".into(), channel: "ch3".into(), revision: rev,
+    });
+    assert!(intents.is_empty(), "hidden folded member cannot be selected");
+    // Visible member selects: typed select + reveal pair, same gesture id.
+    let intents = nav_reduce(&mut rt.state, ConsoleNavAction::Select {
+        nav: "nav".into(), channel: "ch20".into(), revision: rev,
+    });
+    assert_eq!(intents.len(), 2, "select + reveal pair");
+    let dbg = format!("{:?}", intents);
+    assert!(dbg.contains("SelectRequested") && dbg.contains("RevealRequested"));
+    // Master is pinned-selectable.
+    let intents = nav_reduce(&mut rt.state, ConsoleNavAction::Select {
+        nav: "nav".into(), channel: "master".into(), revision: rev,
+    });
+    assert_eq!(intents.len(), 2, "pinned master selectable");
+}
+
+#[test]
+fn uiw23_keyboard_cursor_visible_order_only() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = nav_rev(&rt);
+    // Cursor moves clamp within visible rows (24).
+    for _ in 0..40 {
+        nav_reduce(&mut rt.state, ConsoleNavAction::CursorKey { nav: "nav".into(), dir: 1, revision: rev });
+    }
+    assert_eq!(rt.state.console_nav_ui.cursor, Some(23), "clamped at last visible row");
+    let intents = nav_reduce(&mut rt.state, ConsoleNavAction::CursorConfirm { nav: "nav".into(), revision: rev });
+    assert_eq!(intents.len(), 2);
+    // Row 23 in visible order = ch40? visible order: ch9..ch16 (keys) then ch17..ch32 — keys not folded.
+    let m = &rt.state.console_navs[0];
+    let rows = visible_rows(m);
+    assert!(format!("{:?}", intents[0]).contains(&rows[23].id), "confirm selects exact visible row {}", rows[23].id);
+}
+
+#[test]
+fn uiw23_toggle_group_typed_and_reveal_roundtrip() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = nav_rev(&rt);
+    // Unfold drums: typed intent carries folded=false.
+    let intents = nav_reduce(&mut rt.state, ConsoleNavAction::ToggleGroup {
+        nav: "nav".into(), group: "drums".into(), revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    let dbg = format!("{:?}", intents[0]);
+    assert!(dbg.contains("GroupFoldRequested") && dbg.contains("folded: false"), "reveal intent: {dbg}");
+    // Unknown/empty group refuses.
+    let intents = nav_reduce(&mut rt.state, ConsoleNavAction::ToggleGroup {
+        nav: "nav".into(), group: "no-such".into(), revision: rev,
+    });
+    assert!(intents.is_empty(), "group with no members is not foldable truth");
+}
+
+#[test]
+fn uiw23_stale_refused() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let intents = nav_reduce(&mut rt.state, ConsoleNavAction::Select {
+        nav: "nav".into(), channel: "ch20".into(), revision: 99,
+    });
+    assert!(intents.is_empty(), "stale refused");
+}

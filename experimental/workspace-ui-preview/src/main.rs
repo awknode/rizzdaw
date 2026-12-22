@@ -30,6 +30,7 @@ use workspace_ui::oscillator::{OscillatorHost, OscillatorIntent, OscillatorModel
 use workspace_ui::drop_overlay::{DropOverlayHost, DropOverlayIntent, DropOverlayModel, DropOverlayUi, DropTarget};
 use workspace_ui::rack_gaps::{RackGapsHost, RackIntent, RackModel, RackSlot, RackUi};
 use workspace_ui::panel_drop::{DropScope, DropZone, PanelDropHost, PanelDropIntent, PanelDropModel, PanelDropTarget, PanelDropUi};
+use workspace_ui::console_nav::{ConsoleNavHost, ConsoleNavIntent, ConsoleNavModel, ConsoleNavUi, NavChannel, NavKind};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -56,6 +57,8 @@ pub struct Preview {
     racks: Vec<RackModel>,
     panel_drop_ui: PanelDropUi,
     panel_drops: Vec<PanelDropModel>,
+    console_nav_ui: ConsoleNavUi,
+    console_navs: Vec<ConsoleNavModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -272,6 +275,25 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            console_nav_ui: ConsoleNavUi::default(),
+            console_navs: vec![{
+                // 32 synthetic bank channels: 8 in group "drums", 8 in
+                // group "keys", 16 ungrouped; plus 2 returns + master.
+                let mut channels: Vec<NavChannel> = (1..=32u32).map(|i| {
+                    let group = if i <= 8 { Some("drums".to_owned()) } else if i <= 16 { Some("keys".to_owned()) } else { None };
+                    NavChannel { id: format!("ch{i}"), label: format!("Channel {i}"), kind: NavKind::Channel, group }
+                }).collect();
+                channels.push(NavChannel { id: "ret-a".into(), label: "Reverb".into(), kind: NavKind::Return, group: None });
+                channels.push(NavChannel { id: "ret-b".into(), label: "Delay".into(), kind: NavKind::Return, group: None });
+                channels.push(NavChannel { id: "master".into(), label: "Master".into(), kind: NavKind::Master, group: None });
+                ConsoleNavModel {
+                    key: "nav".to_owned(),
+                    channels,
+                    folded: vec!["drums".to_owned()],
+                    selected: None,
+                    revision: 1,
+                }
+            }],
             panel_drop_ui: PanelDropUi::default(),
             panel_drops: vec![PanelDropModel {
                 key: "pd".to_owned(),
@@ -482,6 +504,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::drop_overlay::view::<Preview>(s, _cx, t, &s.drop_overlays[0]));
     root = root.child(workspace_ui::rack_gaps::view::<Preview>(s, _cx, t, &s.racks[0]));
     root = root.child(workspace_ui::panel_drop::view::<Preview>(s, _cx, t, &s.panel_drops[0]));
+    root = root.child(workspace_ui::console_nav::view::<Preview>(s, _cx, t, &s.console_navs[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -855,5 +878,39 @@ impl PanelDropHost for Preview {
         // Host truth: commit or cancel ends the drag and bumps generation.
         self.panel_drops[0].active = false;
         self.panel_drops[0].generation += 1;
+    }
+}
+
+impl ConsoleNavHost for Preview {
+    fn console_nav_ui(&self) -> &ConsoleNavUi {
+        &self.console_nav_ui
+    }
+    fn console_nav_ui_mut(&mut self) -> &mut ConsoleNavUi {
+        &mut self.console_nav_ui
+    }
+    fn console_nav_model(&self, key: &str) -> Option<&ConsoleNavModel> {
+        self.console_navs.iter().find(|m| m.key == key)
+    }
+    fn emit_console_nav(&mut self, intent: ConsoleNavIntent) {
+        self.log.push(format!("{intent:?}"));
+        match intent {
+            ConsoleNavIntent::SelectRequested { channel, .. } => {
+                self.console_navs[0].selected = Some(channel);
+                self.console_navs[0].revision += 1;
+            }
+            ConsoleNavIntent::GroupFoldRequested { group, folded, .. } => {
+                if folded {
+                    if !self.console_navs[0].folded.contains(&group) {
+                        self.console_navs[0].folded.push(group);
+                    }
+                } else {
+                    self.console_navs[0].folded.retain(|x| x != &group);
+                }
+                self.console_navs[0].revision += 1;
+            }
+            ConsoleNavIntent::RevealRequested { .. } => {
+                // Scrolling is host-external; the fixture records only.
+            }
+        }
     }
 }
