@@ -1,5 +1,5 @@
-//! ENV1 precision shelf. UIW08 owns the transient pointer/text state. A
-//! completed gesture makes one scalar edit to the open Forge draft; ordinary
+//! ENV1 precision shelf. UIW08 and UIW19 own transient pointer/text state. A
+//! completed gesture makes one edit to the open Forge draft; ordinary
 //! Forge polling publishes the revision to audition, and Apply owns history.
 use super::{Studio, Style};
 use crate::workspace_ui::precision::{
@@ -11,6 +11,10 @@ use rizz_vm::forge::{
 };
 use rizzdaw_rune::design::{CAPTION, Direction, LABEL};
 use rune::{Cx, El, el, row, text};
+use std::sync::{Arc, Weak};
+
+#[path = "precision/graph.rs"]
+mod graph;
 
 const LANES: [(&str, &str); 4] = [
     ("env1.attack", "Attack"),
@@ -56,6 +60,11 @@ fn binding(s: &Studio) -> Option<Binding> {
     let target = editor.draft.target();
     let other = &s.forge.controls;
     if !editor.writable(s, target)
+        || s.song
+            .doc()
+            .tracks()
+            .get(s.track)
+            .is_none_or(|track| track.id() != target.track)
         || editor.compare.comparing()
         || s.forge.picker.is_some()
         || other.entry.is_some()
@@ -75,7 +84,9 @@ fn binding(s: &Studio) -> Option<Binding> {
 #[derive(Default)]
 pub(crate) struct State {
     ui: PrecisionUi,
+    graph: graph::State,
     bound: Option<Binding>,
+    source: Weak<rizz_core::Document>,
     revision: u64,
     models: Vec<PrecisionControl>,
     begun: Option<(String, u64)>,
@@ -84,7 +95,13 @@ pub(crate) struct State {
 impl State {
     /// Include in the host's unfinished-control guard, alongside deep entry.
     pub(crate) fn active(&self) -> bool {
-        self.ui.drag.is_some() || self.ui.entry.is_some()
+        self.ui.drag.is_some() || self.ui.entry.is_some() || self.graph.ui.drag.is_some()
+    }
+
+    fn current(&self, s: &Studio) -> bool {
+        self.bound.is_some()
+            && self.bound == binding(s)
+            && std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(s.song.doc()))
     }
 }
 
@@ -127,8 +144,28 @@ pub(crate) fn interrupt(s: &mut Studio) {
         ..Default::default()
     };
     state.begun = None;
+    state.graph.interrupt();
     state.bound = None;
+    state.source = Weak::new();
     state.models.clear();
+}
+
+/// Give the active control first refusal before Studio restores the split
+/// or returns focus to Arrange. Keep the editor and its prior draft intact.
+pub(crate) fn escape(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    if !s.forge.precision.active() {
+        return false;
+    }
+    let entry = s.forge.precision.ui.entry.clone();
+    interrupt(s);
+    sync(s);
+    if let Some(key) = entry {
+        tx.focus(format!("wui-prec-{key}"), true);
+    } else {
+        tx.cancel_pointer();
+    }
+    tx.instant();
+    true
 }
 
 /// Poll before displaying the shelf. Exact entry in UIW08 has no revision
@@ -136,7 +173,12 @@ pub(crate) fn interrupt(s: &mut Studio) {
 pub(crate) fn sync(s: &mut Studio) -> bool {
     let current = binding(s);
     let state = &s.forge.precision;
-    if state.bound == current && (current.is_some() || !state.active()) {
+    if state.bound == current
+        && match current {
+            Some(_) => std::ptr::eq(state.source.as_ptr(), Arc::as_ptr(s.song.doc())),
+            None => !state.active(),
+        }
+    {
         return false;
     }
     interrupt(s);
@@ -144,11 +186,15 @@ pub(crate) fn sync(s: &mut Studio) -> bool {
         let state = &mut s.forge.precision;
         state.revision = state.revision.wrapping_add(1);
         state.bound = Some(bound);
+        state.source = Arc::downgrade(s.song.doc());
         for (key, label) in LANES {
             if let Some(control) = model(&editor.draft, key, label, state.revision) {
                 state.models.push(control);
             }
         }
+        state
+            .graph
+            .bind(&editor.draft, &state.models, state.revision);
     }
     true
 }
@@ -166,7 +212,7 @@ impl PrecisionHost for Studio {
         // Re-check at event time too. A print, comparison or another draft
         // edit can arrive between pointer-down and the next host poll.
         let state = &self.forge.precision;
-        if state.bound? != binding(self)? {
+        if !state.current(self) || state.graph.ui.drag.is_some() {
             return None;
         }
         state.models.iter().find(|m| m.key == key)
@@ -216,7 +262,12 @@ impl PrecisionHost for Studio {
                     let gesture = if reset {
                         Gesture::Reset
                     } else {
-                        Gesture::SetPlain(f64::from(value) / factor)
+                        // Displayed 1 ms is slightly below the f32 descriptor
+                        // minimum after division in f64.
+                        let d = scalar.descriptor();
+                        Gesture::SetPlain(
+                            (f64::from(value) / factor).clamp(f64::from(d.min), f64::from(d.max)),
+                        )
                     };
                     scalar.apply(draft, gesture).map(|_| ())
                 });
@@ -241,10 +292,19 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         .size(w, h)
         .fill(t.panel);
     let state = &s.forge.precision;
-    if state.bound.is_none() || state.bound != binding(s) || state.models.len() != LANES.len() {
+    if !state.current(s) || state.models.len() != LANES.len() {
         let message = match &s.forge.editor {
             None => "Open a Forge patch to edit ENV1.",
             Some(e) if e.compare.comparing() => "Restore the draft to edit ENV1.",
+            Some(e)
+                if s.song
+                    .doc()
+                    .tracks()
+                    .get(s.track)
+                    .is_none_or(|track| track.id() != e.draft.target().track) =>
+            {
+                "Select the track with the open Forge draft to edit ENV1."
+            }
             _ => "ENV1 unavailable while the patch is busy or out of date.",
         };
         return root.child(
@@ -254,6 +314,9 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 .w(w)
                 .truncate_fade(),
         );
+    }
+    if w >= 760. && h >= 300. {
+        return graph::view(s, cx, root, w, h, t);
     }
     // UIW08's rotary row is fixed width. Wrap at two or four controls when
     // there is vertical room; a short shelf scrolls horizontally instead.
@@ -315,6 +378,9 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace_ui::envelope::{
+        EnvParam, EnvelopeAction, EnvelopeHost, dispatch_envelope,
+    };
     use crate::{Score, forge::editor};
     use rune::{Env, Runtime};
     use std::{path::Path, sync::Arc};
@@ -341,6 +407,14 @@ mod tests {
             revision: song.ctl.document_revision(),
         });
         let mut s = Studio::new(song);
+        s.select_track(
+            s.song
+                .doc()
+                .tracks()
+                .iter()
+                .position(|t| t.id() == first.track)
+                .unwrap(),
+        );
         editor::open(&mut s, first, None);
         assert!(sync(&mut s));
         Ok((s, second))
@@ -359,6 +433,167 @@ mod tests {
             },
         );
         send(s, Action::CommitEntry);
+    }
+
+    fn mounted_graph() -> anyhow::Result<Runtime<Studio>> {
+        let (mut s, _) = fixture()?;
+        // 200 + 300 + 250 preview hold + 250 = 1000 ms. Decay ends
+        // halfway across the plot, at half amplitude.
+        enter(&mut s, "env1.attack", "200 ms");
+        enter(&mut s, "env1.decay", "300 ms");
+        enter(&mut s, "env1.sustain", "50 %");
+        enter(&mut s, "env1.release", "250 ms");
+        s.forge
+            .editor
+            .as_mut()
+            .unwrap()
+            .draft
+            .set_plain("env1.attack_curve", 100.)
+            .map_err(anyhow::Error::msg)?;
+        sync(&mut s);
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| view(s, cx, 760., 300.),
+            (760., 300.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        Ok(rt)
+    }
+
+    #[test]
+    fn curved_graph_fits_compact_and_dual_axis_release_is_one_edit_until_apply()
+    -> anyhow::Result<()> {
+        let mut rt = mounted_graph()?;
+        let model = rt.state.envelope_model("env1").unwrap();
+        // Halfway through a +100% attack the rational curve is 0.2.
+        // The VM reduces each sample interval by its peak.
+        let (progress, level) = model.curve[24];
+        assert!((progress - 0.1).abs() < 1e-6 && (0.19..0.23).contains(&level));
+        assert_eq!(model.stages[2].time_ms, 250.);
+        assert!(!model.stages[2].time_capable);
+        let [x, y, w, h] = rt.presented("wui-env-env1-surface").unwrap().0;
+        assert_eq!([w, h], [480., 200.]);
+        let mut bottom = 0.;
+        for (key, _) in LANES {
+            let [a, b, c, d] = rt.presented(&format!("wui-prec-{key}")).unwrap().0;
+            assert!(a >= x + w && b >= bottom && a + c <= 760. && b + d <= 300.);
+            bottom = b + d;
+        }
+        let rect = rt.presented("wui-env-env1-reset").unwrap().0;
+        assert!(rect[1] >= y + h && rect[1] + rect[3] <= 300.);
+        assert!(rt.find("forge-apply").is_none());
+        let doc = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let before = draft(&rt.state).edit_revision();
+        let (x, y) = (x + 240., y + 100.);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 24., y - 20.);
+        rt.frame(0.016);
+        rt.pointer_move(x + 48., y - 40.);
+        rt.frame(0.016);
+        assert!(rt.state.forge.precision.active());
+        assert_eq!(draft(&rt.state).edit_revision(), before);
+        rt.pointer_up(x + 48., y - 40.);
+        rt.frame(0.016);
+        let d = draft(&rt.state);
+        assert_eq!(d.edit_revision(), before + 1);
+        assert!((d.plain("env1.decay").unwrap() - 0.4).abs() < 1e-6);
+        assert!((d.plain("env1.sustain").unwrap() - 0.7).abs() < 1e-6);
+        assert_eq!(d.plain("env1.attack_curve"), Some(100.));
+        let target = d.target();
+        dispatch_envelope(
+            &mut rt.state,
+            EnvelopeAction::End {
+                envelope: "env1".into(),
+            },
+        );
+        assert_eq!(draft(&rt.state).edit_revision(), before + 1);
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        editor::apply(&mut rt.state, target);
+        editor::apply(&mut rt.state, target);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn escape_axis_lock_fine_numeric_and_stale_release_share_one_draft() -> anyhow::Result<()> {
+        use rune::{Key, KeyEvent, Mods, PhysicalInput};
+        let mut rt = mounted_graph()?;
+        let (x, y) = rt.find("wui-env-env1-surface").unwrap();
+        let revision = rt.state.envelope_model("env1").unwrap().revision;
+        let before = draft(&rt.state).edit_revision();
+        rt.update(|_, tx| tx.focus("wui-env-env1-surface", true));
+        rt.frame(0.016);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 64., y + 16.);
+        rt.frame(0.016);
+        assert!(rt.state.forge.precision.active());
+        let esc = KeyEvent::from(Key::Escape);
+        rt.key(esc.clone());
+        rt.key_up(esc);
+        rt.frame(0.016);
+        assert!(!rt.state.forge.precision.active());
+        rt.pointer_up(x + 64., y + 16.);
+        rt.frame(0.016);
+        assert_eq!(draft(&rt.state).edit_revision(), before);
+        let decay = draft(&rt.state).value("env1.decay");
+        rt.physical_input(PhysicalInput::Modifiers(Mods {
+            shift: true,
+            ..Default::default()
+        }));
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 48., y + 50.);
+        rt.frame(0.016);
+        rt.pointer_up(x + 48., y + 50.);
+        rt.frame(0.016);
+        rt.physical_input(PhysicalInput::Modifiers(Default::default()));
+        assert_eq!(draft(&rt.state).value("env1.decay"), decay);
+        assert!((draft(&rt.state).plain("env1.sustain").unwrap() - 0.25).abs() < 1e-6);
+        rt.update(|_, tx| tx.focus("wui-prec-env1.release", true));
+        rt.frame(0.016);
+        let mut fine = KeyEvent::from(Key::Right);
+        fine.mods.shift = true;
+        rt.key(fine.clone());
+        rt.key_up(fine);
+        rt.frame(0.016);
+        assert!((draft(&rt.state).plain("env1.release").unwrap() - 0.2501).abs() < 1e-6);
+        let after = draft(&rt.state).edit_revision();
+        dispatch_envelope(
+            &mut rt.state,
+            EnvelopeAction::Set {
+                envelope: "env1".into(),
+                stage: 1,
+                param: EnvParam::Level,
+                value: 0.9,
+                revision,
+            },
+        );
+        assert_eq!(draft(&rt.state).edit_revision(), after);
+
+        rt.pointer_down(x, y + 50.);
+        rt.pointer_move(x + 48., y);
+        rt.frame(0.016);
+        assert!(rt.state.forge.precision.active());
+        rt.state
+            .forge
+            .editor
+            .as_mut()
+            .unwrap()
+            .draft
+            .set_plain("env1.decay", 0.75)
+            .unwrap();
+        rt.pointer_up(x + 48., y);
+        rt.frame(0.016);
+        assert!(sync(&mut rt.state));
+        assert!(!rt.state.forge.precision.active());
+        assert_eq!(draft(&rt.state).edit_revision(), after + 1);
+        assert!((draft(&rt.state).plain("env1.decay").unwrap() - 0.75).abs() < 1e-6);
+        assert!((draft(&rt.state).plain("env1.sustain").unwrap() - 0.25).abs() < 1e-6);
+        Ok(())
     }
 
     #[test]
@@ -383,6 +618,8 @@ mod tests {
         s.precision_ui_mut().entry_edit.replace_text("125.5 ms");
         send(s, Action::CommitEntry);
         assert!((draft(s).plain("env1.decay").unwrap() - 0.1255).abs() < 1e-8);
+        enter(s, "env1.decay", "1 ms");
+        assert!((draft(s).plain("env1.decay").unwrap() - 0.001).abs() < 1e-8);
         enter(s, "env1.sustain", "37.5 %");
         assert_eq!(draft(s).plain("env1.sustain"), Some(0.375));
         enter(s, "env1.attack", "500 ms");
@@ -457,6 +694,14 @@ mod tests {
             },
         );
         s.forge.editor = None;
+        s.select_track(
+            s.song
+                .doc()
+                .tracks()
+                .iter()
+                .position(|t| t.id() == second.track)
+                .unwrap(),
+        );
         editor::open(&mut s, second, None);
         let initial = draft(&s).edit_revision();
         send(&mut s, Action::CommitEntry);
