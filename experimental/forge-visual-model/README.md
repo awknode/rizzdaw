@@ -2120,3 +2120,35 @@ FW192 preserves four executable editing boundaries: empty selection, atomic
 collision protection, single-onset velocity-ramp rejection and missing
 inversion/retrograde support. No DSP/product/CLI/Studio/Rune or hosted
 implementation changed; no media/project/binary artifacts are committed.
+## FW193–204 tick-precision phrase study
+
+`cargo run --locked --release --example fw193_204_tick_precision_phrase`
+validates the consumable tick-precision arrangement/evidence for “Half-Light
+Answer — tick-shifted modal call and response”. The walkthrough and regeneration
+commands are in `song-sketch/FW193-204-TICK-PRECISION-PHRASE.md`; row-level
+hashes, exits, mappings, comparisons and limitations are in
+`song-sketch/fw193-204-evidence.json`.
+
+The arrangement uses four live-Forge voices, one shared reverb return, 16
+independently editable two-bar clips and 117 final notes at 112 BPM. FW193 uses
+the newly supported direct-Forge clip rename to call every opening clip `Intro`.
+FW194 moves all four Echo sections +22 ticks, shifting the first kick pickup
+from project tick 12960 to 12982 without changing note data. FW195 verifies
+tail preservation across deliberate gaps, FW196 places independent Answer
+copies at off-grid tick 20160, FW197 transforms only clip-local late attacks,
+and FW198 explicitly realigns project-tick automation after movement.
+
+FW199 restores reordered Answer sections by UUID to the exact pre-reorder
+revision. FW200 demonstrates a compact inverse transpose/velocity batch with
+`changed:false`. FW201 preserves actual-arrangement overlap and tail-clipping
+refusals. FW202 shows grouped multi-stage Northbound application and the
+original blank+11 single-file-per-stage chain are semantically equal and
+bit-identical in render. FW203 shows exact release CLI `44d70c05` reproduces
+the FW167 Northbound master hash
+`0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b` with both
+`--block 127` and `--block 512`; the owner-reported debug hash remains separate
+debug-build evidence. Final new-arrangement render SHA-256 is
+`a30876d53d3506cdd16338f0a37b703f46cf32107ae174daaa0c9e4afe7d850c`.
+
+No DSP/product/CLI/Studio/Rune or hosted implementation changed; no
+media/project/binary artifacts are committed.

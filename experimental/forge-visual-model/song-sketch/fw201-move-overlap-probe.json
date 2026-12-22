@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "clip",
+      "track": "Lead",
+      "clip": "Answer",
+      "start_ticks": 0
+    }
+  ]
+}

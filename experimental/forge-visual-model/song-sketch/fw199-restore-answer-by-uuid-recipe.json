@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "clip",
+      "track": "Lead",
+      "clip": "fc46b645-e96c-4522-bd26-d36879583d2e",
+      "start_ticks": 20160
+    },
+    {
+      "op": "clip",
+      "track": "Harmony",
+      "clip": "e62b432a-5b5a-4725-aea0-a174a699c877",
+      "start_ticks": 20160
+    },
+    {
+      "op": "clip",
+      "track": "Bass",
+      "clip": "675054a8-29f0-48f2-ac6b-2ba2dd440d41",
+      "start_ticks": 20160
+    },
+    {
+      "op": "clip",
+      "track": "Drums",
+      "clip": "5fb19553-3b8d-4221-b0b8-ad262286321f",
+      "start_ticks": 20160
+    }
+  ]
+}

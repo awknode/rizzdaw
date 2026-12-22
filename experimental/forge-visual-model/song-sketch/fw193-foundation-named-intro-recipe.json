@@ -1,0 +1,229 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "live_forge",
+      "name": "Lead",
+      "bars": 2,
+      "patch": {
+        "version": 1,
+        "set": {},
+        "route": []
+      }
+    },
+    {
+      "op": "live_forge",
+      "name": "Harmony",
+      "bars": 2,
+      "patch": {
+        "version": 1,
+        "set": {},
+        "route": []
+      }
+    },
+    {
+      "op": "live_forge",
+      "name": "Bass",
+      "bars": 2,
+      "patch": {
+        "version": 1,
+        "set": {},
+        "route": []
+      }
+    },
+    {
+      "op": "live_forge",
+      "name": "Drums",
+      "bars": 2,
+      "patch": {
+        "version": 1,
+        "set": {},
+        "route": []
+      }
+    },
+    {
+      "op": "tempo",
+      "bpm": 112
+    },
+    {
+      "op": "master",
+      "volume_db": -3.0
+    },
+    {
+      "op": "forge",
+      "track": "Lead",
+      "set": {
+        "env1.attack": 0.0003,
+        "env1.decay": 0.42,
+        "env1.release": 0.28,
+        "env1.sustain": 0.34,
+        "filter1.cutoff": 0.66,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.18,
+        "glide.time": 0.0,
+        "glide.trigger": "always",
+        "glide.type": "time",
+        "mode": "poly",
+        "osc1.detune": 0.03,
+        "osc1.level": 0.52,
+        "osc1.pos": 0.42,
+        "osc1.spread": 0.16,
+        "osc1.table": "Glass Pennant",
+        "osc1.unison": 1,
+        "osc2.level": 0.14,
+        "osc2.pos": 0.25,
+        "osc2.table": "Basic",
+        "polyphony": 6
+      },
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.18
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Harmony",
+      "set": {
+        "env1.attack": 0.045,
+        "env1.decay": 0.62,
+        "env1.release": 0.52,
+        "env1.sustain": 0.7,
+        "env2.attack": 0.07,
+        "env2.decay": 0.54,
+        "env2.release": 0.46,
+        "env2.sustain": 0.48,
+        "filter1.cutoff": 0.44,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.14,
+        "lfo1.bipolar": true,
+        "lfo1.global": true,
+        "lfo1.origin": "transport",
+        "lfo1.shape": "triangle",
+        "lfo1.sync": "1/1",
+        "mode": "poly",
+        "osc1.detune": 0.08,
+        "osc1.level": 0.42,
+        "osc1.pos": 0.3,
+        "osc1.spread": 0.4,
+        "osc1.table": "Quiet Nave",
+        "osc1.unison": 2,
+        "osc2.detune": 0.06,
+        "osc2.level": 0.18,
+        "osc2.pos": 0.5,
+        "osc2.spread": 0.34,
+        "osc2.table": "Slow Braid",
+        "osc2.unison": 2,
+        "polyphony": 8
+      },
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": -0.14
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Bass",
+      "set": {
+        "env1.attack": 0.0004,
+        "env1.decay": 0.44,
+        "env1.release": 0.28,
+        "env1.sustain": 0.62,
+        "filter1.cutoff": 0.34,
+        "filter1.drive": 0.13,
+        "filter1.mode": "low",
+        "filter1.resonance": 0.14,
+        "glide.time": 0.01,
+        "glide.trigger": "legato",
+        "glide.type": "time",
+        "mode": "legato",
+        "osc1.detune": 0.04,
+        "osc1.level": 0.58,
+        "osc1.pos": 0.26,
+        "osc1.spread": 0.14,
+        "osc1.table": "Low Voltage",
+        "osc1.unison": 1,
+        "osc2.level": 0.1,
+        "osc2.pos": 0.08,
+        "osc2.table": "Basic",
+        "polyphony": 5
+      },
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.18
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Drums",
+      "set": {
+        "env1.attack": 0.0001,
+        "env1.decay": 0.17,
+        "env1.release": 0.13,
+        "env1.sustain": 0.0,
+        "filter1.cutoff": 0.6,
+        "filter1.drive": 0.16,
+        "filter1.mode": "band",
+        "filter1.resonance": 0.23,
+        "glide.time": 0.0,
+        "glide.trigger": "always",
+        "glide.type": "time",
+        "mode": "poly",
+        "osc1.detune": 0.03,
+        "osc1.level": 0.62,
+        "osc1.pos": 0.5,
+        "osc1.random": 0.15,
+        "osc1.spread": 0.1,
+        "osc1.table": "Sand Tray",
+        "osc1.unison": 1,
+        "osc2.level": 0.12,
+        "osc2.pos": 0.34,
+        "osc2.table": "Basic",
+        "polyphony": 8
+      },
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.18
+        }
+      ]
+    },
+    {
+      "op": "clip",
+      "track": "Lead",
+      "clip": "Lead",
+      "name": "Intro"
+    },
+    {
+      "op": "clip",
+      "track": "Harmony",
+      "clip": "Harmony",
+      "name": "Intro"
+    },
+    {
+      "op": "clip",
+      "track": "Bass",
+      "clip": "Bass",
+      "name": "Intro"
+    },
+    {
+      "op": "clip",
+      "track": "Drums",
+      "clip": "Drums",
+      "name": "Intro"
+    }
+  ]
+}

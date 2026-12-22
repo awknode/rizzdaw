@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "clip": "Echo",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 7680,
+        "low_key": 64,
+        "transpose": 2
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Harmony",
+      "clip": "Echo",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 7680,
+        "velocity_ramp": [
+          50,
+          78
+        ]
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Bass",
+      "clip": "Echo",
+      "edit": {
+        "from_tick": 3840,
+        "to_tick": 7680,
+        "transpose": -2
+      }
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 9600,
+          "value": 0.1
+        },
+        {
+          "tick": 17280,
+          "value": 0.2
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Harmony",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 9600,
+          "value": -0.06
+        },
+        {
+          "tick": 17280,
+          "value": -0.12
+        }
+      ]
+    }
+  ]
+}

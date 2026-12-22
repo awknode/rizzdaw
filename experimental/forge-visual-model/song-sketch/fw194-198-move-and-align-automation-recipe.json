@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "clip",
+      "track": "Lead",
+      "clip": "Echo",
+      "start_ticks": 9622
+    },
+    {
+      "op": "clip",
+      "track": "Harmony",
+      "clip": "Echo",
+      "start_ticks": 9622
+    },
+    {
+      "op": "clip",
+      "track": "Bass",
+      "clip": "Echo",
+      "start_ticks": 9622
+    },
+    {
+      "op": "clip",
+      "track": "Drums",
+      "clip": "Echo",
+      "start_ticks": 9622
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 9622,
+          "value": 0.1
+        },
+        {
+          "tick": 17302,
+          "value": 0.2
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Harmony",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 9622,
+          "value": -0.06
+        },
+        {
+          "tick": 17302,
+          "value": -0.12
+        }
+      ]
+    }
+  ]
+}

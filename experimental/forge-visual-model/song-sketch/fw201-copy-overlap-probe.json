@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Overlap Copy",
+      "at_tick": 0,
+      "copy_from": "Intro"
+    }
+  ]
+}

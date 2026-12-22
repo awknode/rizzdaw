@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "clip",
+      "track": "Lead",
+      "clip": "Answer",
+      "start_ticks": 20280
+    },
+    {
+      "op": "clip",
+      "track": "Harmony",
+      "clip": "Answer",
+      "start_ticks": 20280
+    },
+    {
+      "op": "clip",
+      "track": "Bass",
+      "clip": "Answer",
+      "start_ticks": 20280
+    },
+    {
+      "op": "clip",
+      "track": "Drums",
+      "clip": "Answer",
+      "start_ticks": 20280
+    }
+  ]
+}

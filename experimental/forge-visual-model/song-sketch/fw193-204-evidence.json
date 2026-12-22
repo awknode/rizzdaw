@@ -1,0 +1,550 @@
+{
+  "arrangement": {
+    "clipLengthTicks": 7680,
+    "clipRows": [
+      {
+        "clip": "Intro",
+        "lengthTicks": 7680,
+        "maxEnd": 7560,
+        "notes": 5,
+        "startTick": 0,
+        "track": "Lead",
+        "uuidAtEvidenceTime": "b03c7e2d-1040-4b13-b61a-ecc88dac34ca"
+      },
+      {
+        "clip": "Echo",
+        "lengthTicks": 7680,
+        "maxEnd": 7560,
+        "notes": 5,
+        "startTick": 9622,
+        "track": "Lead",
+        "uuidAtEvidenceTime": "12cdb624-bc74-4c42-812d-e35567fbe910"
+      },
+      {
+        "clip": "Answer",
+        "lengthTicks": 7680,
+        "maxEnd": 7560,
+        "notes": 5,
+        "startTick": 20160,
+        "track": "Lead",
+        "uuidAtEvidenceTime": "fc46b645-e96c-4522-bd26-d36879583d2e"
+      },
+      {
+        "clip": "Reprise",
+        "lengthTicks": 7680,
+        "maxEnd": 7560,
+        "notes": 5,
+        "startTick": 32640,
+        "track": "Lead",
+        "uuidAtEvidenceTime": "01a2bfdc-e128-48da-85cf-fb609bac2537"
+      },
+      {
+        "clip": "Intro",
+        "lengthTicks": 7680,
+        "maxEnd": 7680,
+        "notes": 9,
+        "startTick": 0,
+        "track": "Harmony",
+        "uuidAtEvidenceTime": "1eca2563-95b8-4394-8f06-b32af057a45c"
+      },
+      {
+        "clip": "Echo",
+        "lengthTicks": 7680,
+        "maxEnd": 7680,
+        "notes": 9,
+        "startTick": 9622,
+        "track": "Harmony",
+        "uuidAtEvidenceTime": "db70e2b6-ec81-4515-a6b4-8c5bf65163db"
+      },
+      {
+        "clip": "Answer",
+        "lengthTicks": 7680,
+        "maxEnd": 7680,
+        "notes": 9,
+        "startTick": 20160,
+        "track": "Harmony",
+        "uuidAtEvidenceTime": "e62b432a-5b5a-4725-aea0-a174a699c877"
+      },
+      {
+        "clip": "Reprise",
+        "lengthTicks": 7680,
+        "maxEnd": 7680,
+        "notes": 9,
+        "startTick": 32640,
+        "track": "Harmony",
+        "uuidAtEvidenceTime": "aa9f06bb-3950-47f7-a5ad-d328f89274ec"
+      },
+      {
+        "clip": "Intro",
+        "lengthTicks": 7680,
+        "maxEnd": 6960,
+        "notes": 4,
+        "startTick": 0,
+        "track": "Bass",
+        "uuidAtEvidenceTime": "d122c4bc-c5ea-48d2-a354-e712afd39437"
+      },
+      {
+        "clip": "Echo",
+        "lengthTicks": 7680,
+        "maxEnd": 6960,
+        "notes": 4,
+        "startTick": 9622,
+        "track": "Bass",
+        "uuidAtEvidenceTime": "f4c0bede-8817-4fc1-b4ac-5edfb84121df"
+      },
+      {
+        "clip": "Answer",
+        "lengthTicks": 7680,
+        "maxEnd": 6960,
+        "notes": 4,
+        "startTick": 20160,
+        "track": "Bass",
+        "uuidAtEvidenceTime": "675054a8-29f0-48f2-ac6b-2ba2dd440d41"
+      },
+      {
+        "clip": "Reprise",
+        "lengthTicks": 7680,
+        "maxEnd": 6960,
+        "notes": 4,
+        "startTick": 32640,
+        "track": "Bass",
+        "uuidAtEvidenceTime": "07001b46-b117-42c5-8236-15ec90da8ae6"
+      },
+      {
+        "clip": "Intro",
+        "lengthTicks": 7680,
+        "maxEnd": 7370,
+        "notes": 10,
+        "startTick": 0,
+        "track": "Drums",
+        "uuidAtEvidenceTime": "ed79d251-7511-4c52-a851-2d809df96f22"
+      },
+      {
+        "clip": "Echo",
+        "lengthTicks": 7680,
+        "maxEnd": 7370,
+        "notes": 10,
+        "startTick": 9622,
+        "track": "Drums",
+        "uuidAtEvidenceTime": "b46d0f61-e994-46e8-9cd0-7bba994b1ee5"
+      },
+      {
+        "clip": "Answer",
+        "lengthTicks": 7680,
+        "maxEnd": 7394,
+        "notes": 15,
+        "startTick": 20160,
+        "track": "Drums",
+        "uuidAtEvidenceTime": "5fb19553-3b8d-4221-b0b8-ad262286321f"
+      },
+      {
+        "clip": "Reprise",
+        "lengthTicks": 7680,
+        "maxEnd": 7370,
+        "notes": 10,
+        "startTick": 32640,
+        "track": "Drums",
+        "uuidAtEvidenceTime": "0c56e440-7a8f-4c34-97b1-1482cc036d96"
+      }
+    ],
+    "clips": 16,
+    "finalProjectRevision": "9dfeffbc15c3e64ed8bdb372c3b75f275017bdd447ef89b6c2bf21aaec055a62",
+    "notes": 117,
+    "returns": [
+      "Shared Verb"
+    ],
+    "tempoBpm": 112,
+    "ticksPerBar": 3840,
+    "tracks": 4
+  },
+  "assignment": "FW193-204 tick-precision reversible sections",
+  "backingMedia": {
+    "bytes": 52664960,
+    "nonzeroRows": 0,
+    "note": "rows include original and independent rebuild scratch trees",
+    "rows": 32
+  },
+  "cli": {
+    "actionsCount": 29,
+    "actionsSchemaSha256": "042bcc23738d1a7ba31880e9626b4af16bbb27ee45c60d7e8a4cf919890f9cf7",
+    "binary": "/tmp/rizzdaw-astra-44d70c05/target/release/rizzdaw-cli",
+    "binarySha256": "ccacb537ac14fee950b1460e4a51160356262dc51380f095c8d4a8a93cb5062c",
+    "buildElapsedSeconds": 51.3,
+    "buildExit": 0,
+    "commit": "44d70c0514092133c04913683cf70446d73d1bab",
+    "parent": "0165918925f2c148979d2c3eaf24901a5ef4307d",
+    "tree": "006ac021b60cb30afc0a967078e36435984f5db5",
+    "version": "rizzdaw-cli 0.9.2"
+  },
+  "commands": {
+    "actualRate": 48000,
+    "evidenceCliInvocationsExcludingBuildVersion": 64,
+    "exactPositiveChain": [
+      "blank",
+      "apply fw193-foundation-named-intro-recipe.json",
+      "apply fw193-intro-notes-recipe.json",
+      "apply fw193-echo-tick-copies-recipe.json",
+      "apply fw194-echo-development-preautomation-recipe.json",
+      "apply fw194-198-move-and-align-automation-recipe.json",
+      "apply fw196-offgrid-answer-copies-recipe.json",
+      "apply fw197-late-answer-transforms-recipe.json",
+      "apply fw198-reprise-shared-return-recipe.json",
+      "inspect",
+      "validate"
+    ],
+    "exit0": 61,
+    "intentionalExit64": 3,
+    "renderFlags": "--rate 48000 --range 11 --block 127 and --block 512 for the new arrangement; --rate 48000 --range 32 --block 127 and --block 512 for Northbound",
+    "unexpectedNonzero": 0
+  },
+  "fw193NamedIntro": {
+    "allFourVoicesUseIntro": true,
+    "clipRenameActions": 4,
+    "initialTrackNamesNoLongerRequired": true
+  },
+  "fw194TickSectionMovement": {
+    "deltaTicks": 22,
+    "echoFinalStartTick": 9622,
+    "echoOriginalStartTick": 9600,
+    "kickPickupProjectTickAfter": 12982,
+    "kickPickupProjectTickBefore": 12960,
+    "patternsExactlyPreserved": {
+      "Bass": true,
+      "Drums": true,
+      "Harmony": true,
+      "Lead": true
+    },
+    "wholeSectionTracks": [
+      "Lead",
+      "Harmony",
+      "Bass",
+      "Drums"
+    ]
+  },
+  "fw195TailsPreservedWithGaps": {
+    "allClipNoteEndsWithinPattern": true,
+    "answerStartTicks": 20160,
+    "clipLengthTicks": 7680,
+    "echoEndAfterMoveTicks": 17302,
+    "gapTicks": 2858,
+    "harmonyLongTailLocalEnd": 7680,
+    "notesExactlyPreservedByMove": true
+  },
+  "fw196OffGridCallAnswerCopy": {
+    "answerStartTick": 20160,
+    "copiedClipLengthTicks": 7680,
+    "copyFrom": "Intro",
+    "divisibleByBar": false,
+    "voices": [
+      "Lead",
+      "Harmony",
+      "Bass",
+      "Drums"
+    ]
+  },
+  "fw197LateAttackTransforms": {
+    "drumsAnswerFinalNotes": 15,
+    "drumsLateQuantizeShiftCopy": {
+      "copy": true,
+      "quantize": true,
+      "shiftTicks": 24,
+      "velocityDelta": -7
+    },
+    "harmonyLateVelocityDelta": 6,
+    "leadFirstHalfExactlyUnchanged": true,
+    "leadLateTransposed": 2,
+    "selection": "clip-local [3840,7680)"
+  },
+  "fw198AutomationAlignAfterMovement": {
+    "alignedHarmonyTicks": [
+      9622,
+      17302
+    ],
+    "alignedHarmonyValues": [
+      -0.06,
+      -0.12
+    ],
+    "alignedLeadTicks": [
+      9622,
+      17302
+    ],
+    "alignedLeadValues": [
+      0.1,
+      0.2
+    ],
+    "automationStaysAtProjectTicks": true,
+    "observedFinalLanes": {
+      "Harmony": [
+        {
+          "points": [
+            {
+              "shape": "linear",
+              "tick": 9622,
+              "value": -0.06
+            },
+            {
+              "shape": "linear",
+              "tick": 17302,
+              "value": -0.12
+            }
+          ],
+          "target": "forge.matrix.1.depth"
+        }
+      ],
+      "Lead": [
+        {
+          "points": [
+            {
+              "shape": "linear",
+              "tick": 9622,
+              "value": 0.1
+            },
+            {
+              "shape": "linear",
+              "tick": 17302,
+              "value": 0.2
+            }
+          ],
+          "target": "forge.matrix.1.depth"
+        }
+      ]
+    },
+    "preMoveHarmonyTicks": [
+      9600,
+      17280
+    ],
+    "preMoveLeadTicks": [
+      9600,
+      17280
+    ]
+  },
+  "fw199RestoreByUuidAfterReordering": {
+    "answerPatternExactRestored": true,
+    "note": "UUID recipes are instance-specific evidence because fresh rebuilds generate fresh UUIDs",
+    "reorderStartTick": 20280,
+    "restoreStartTick": 20160,
+    "restoreUsesUuids": {
+      "Bass": "675054a8-29f0-48f2-ac6b-2ba2dd440d41",
+      "Drums": "5fb19553-3b8d-4221-b0b8-ad262286321f",
+      "Harmony": "e62b432a-5b5a-4725-aea0-a174a699c877",
+      "Lead": "fc46b645-e96c-4522-bd26-d36879583d2e"
+    },
+    "restoredRevisionEqualsFinalRevision": true,
+    "uuidCount": 4
+  },
+  "fw200CompactInverseEditBatch": {
+    "actions": 4,
+    "applyExit": 0,
+    "changed": false,
+    "operations": [
+      "transpose +2",
+      "transpose -2",
+      "velocity_delta +6",
+      "velocity_delta -6"
+    ],
+    "sourceRevisionEqualsOutputRevision": true,
+    "target": "Lead Answer late attacks keys >=64"
+  },
+  "fw201ClippingOverlapRefusals": [
+    {
+      "code": "invalid_action",
+      "exit": 64,
+      "index": 0,
+      "message": "midi_clip: overlaps clip \"Intro\" (b03c7e2d-1040-4b13-b61a-ecc88dac34ca)",
+      "probe": "fw201-copy-overlap-probe.json"
+    },
+    {
+      "code": "invalid_action",
+      "exit": 64,
+      "index": 0,
+      "message": "clip: direct Forge MIDI overlaps \"Intro\" (b03c7e2d-1040-4b13-b61a-ecc88dac34ca)",
+      "probe": "fw201-move-overlap-probe.json"
+    },
+    {
+      "code": "invalid_action",
+      "exit": 64,
+      "index": 0,
+      "message": "edit: notes[4] would exceed pattern, pitch or velocity bounds",
+      "probe": "fw201-tail-clipping-probe.json"
+    }
+  ],
+  "fw202MultiStageVsSingleFileChain": {
+    "bitExact": true,
+    "inspectSemanticEqualIgnoringGeneratedIdsPathsMetadata": true,
+    "multiStageRenderSha256": "0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b",
+    "multiStageRunner": "examples/agent-northbound grouped positive recipes into Foundation/Sections/Reprise/Northbound Static stages",
+    "singleChainExits": "blank+11 applies+inspect+validate all exit0",
+    "singleChainRenderSha256": "0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b",
+    "singleFilePerStageChain": "blank plus 11 individual FW recipe applies"
+  },
+  "fw203CompleteMasterReferenceComparison": {
+    "answerTotalProjectNotes": 977,
+    "block127Equals512": true,
+    "exactCombinedCliMasterSha256": "0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b",
+    "exactMatchesFw167Reference": true,
+    "exactMatchesOwnerReportedDebugHash": false,
+    "explicitRenderFlags": "--rate 48000 --range 32 --block 127 / --block 512",
+    "firstDivergentSection": "none for the exact 44d70c05 release CLI because the complete render is byte-identical to FW167; the owner-reported debug hash remains a separate debug-build divergence and was not treated as release evidence",
+    "fw167ReleaseReferenceSha256": "0235dcffa297151fdb61484796f31debf254bb49f5415fb835a93e7fe9a3c46b",
+    "independentAnswerNotes": 32,
+    "notes": 945,
+    "ownerReportedDebugMasterSha256": "e5785021b8e644797f2f459865d68f09b6f06398185bd87cce2496f7ffe462f3",
+    "sectionMeasurements": {
+      "Breakdown": "peak 0.060593 RMS 0.011369",
+      "Chorus A": "peak 0.097563 RMS 0.017461",
+      "Chorus B": "peak 0.088008 RMS 0.018081",
+      "Intro": "peak 0.026346 RMS 0.002929",
+      "Outro": "peak 0.057527 RMS 0.012080",
+      "Verse": "peak 0.068627 RMS 0.015753"
+    }
+  },
+  "fw204RemainingBlockers": [
+    "inversion/retrograde/delete-style performance edits remain unavailable in note_edit",
+    "collision protection is atomic but offers no assisted resolution policy",
+    "clip movement does not automatically move project-tick automation; explicit realignment is required",
+    "UUID recipes are necessarily instance-specific rather than portable fresh-rebuild recipes",
+    "direct clip move cannot overlap another direct Forge MIDI clip, so rearrangements may need temporary positions or sufficient gaps",
+    "exact note tails still cannot cross clip ends"
+  ],
+  "limitations": [
+    "render is deterministic offline evidence, not acoustic listening or realtime CPU evidence",
+    "silent generated backing WAV/project artifacts remain local and uncommitted",
+    "owner-reported debug-build divergence was not reproduced or treated as release evidence because the exact release CLI matches FW167 bit-exactly"
+  ],
+  "recipes": [
+    {
+      "actions": 14,
+      "bytes": 4996,
+      "file": "fw193-foundation-named-intro-recipe.json",
+      "sha256": "4c54447ff614711411ff6194d4e6ce1d3272a817dbd5f5313b8a61513a37c6be"
+    },
+    {
+      "actions": 4,
+      "bytes": 3787,
+      "file": "fw193-intro-notes-recipe.json",
+      "sha256": "346eafa6b25c8134262f4e971d9ab2ec0e52004098348a59923cd6ae1bdaf27d"
+    },
+    {
+      "actions": 4,
+      "bytes": 574,
+      "file": "fw193-echo-tick-copies-recipe.json",
+      "sha256": "20ed2fc2cba10cd82b5751eb166ffe25280b9c777a2333d861b2b644fd114a5d"
+    },
+    {
+      "actions": 5,
+      "bytes": 1177,
+      "file": "fw194-echo-development-preautomation-recipe.json",
+      "sha256": "f4fc2ab8f97c345f143602ff1294da77a24ecda2c4e448829ecbe7d731f4810a"
+    },
+    {
+      "actions": 6,
+      "bytes": 989,
+      "file": "fw194-198-move-and-align-automation-recipe.json",
+      "sha256": "6f247b86c9d74e53ec4a57240c2c57b4e1a34f552332720fd6c63e65acc5c237"
+    },
+    {
+      "actions": 4,
+      "bytes": 586,
+      "file": "fw196-offgrid-answer-copies-recipe.json",
+      "sha256": "86bb7985b070f7070597caa90d3b81def6b566d28da0ad38f0e91c8dff52dfb1"
+    },
+    {
+      "actions": 3,
+      "bytes": 703,
+      "file": "fw197-late-answer-transforms-recipe.json",
+      "sha256": "777bcc6cd989e9d4ee6a2d096412d46d54b88060d75e3d38ba59a0ccd26000b4"
+    },
+    {
+      "actions": 12,
+      "bytes": 1540,
+      "file": "fw198-reprise-shared-return-recipe.json",
+      "sha256": "e68685b164337983c32933c4894018e37ad9f3b62a20e5edac9860bf95e0ee17"
+    },
+    {
+      "actions": 4,
+      "bytes": 470,
+      "file": "fw199-reorder-answer-sections-recipe.json",
+      "sha256": "a65bcacaf81c84b0770be6e6957b58865641addef67d39aaf7b5428936ee873a"
+    },
+    {
+      "actions": 4,
+      "bytes": 590,
+      "file": "fw199-restore-answer-by-uuid-recipe.json",
+      "sha256": "343e3d6a5fd3515e2a71b6d515611b8924f0790c70eff868cff5cc9f8f922663"
+    },
+    {
+      "actions": 4,
+      "bytes": 878,
+      "file": "fw200-compact-inverse-edit-batch.json",
+      "sha256": "de878afd4d0890fd02b701bc9ae8facff5a26b92cdba9c0261225d3d8949e332"
+    },
+    {
+      "actions": 1,
+      "bytes": 176,
+      "file": "fw201-copy-overlap-probe.json",
+      "sha256": "e95fe3044fb4a95d959811921c350a66bd31bae1cee5694a3f0670cba9f00794"
+    },
+    {
+      "actions": 1,
+      "bytes": 141,
+      "file": "fw201-move-overlap-probe.json",
+      "sha256": "1133067a18e81ed6e77497a3d9fec37ee17a14a4b4513e59be0ef79efb0830fc"
+    },
+    {
+      "actions": 1,
+      "bytes": 230,
+      "file": "fw201-tail-clipping-probe.json",
+      "sha256": "5176dfb4389405a21c26d102b8ebbf46918e163de45d2e9fd54777741789664c"
+    }
+  ],
+  "render": {
+    "block127ElapsedSeconds": 1.51,
+    "block127Equals512": true,
+    "block512ElapsedSeconds": 1.49,
+    "bytes": 9051500,
+    "channels": 2,
+    "finalSha256": "a30876d53d3506cdd16338f0a37b703f46cf32107ae174daaa0c9e4afe7d850c",
+    "frames": 1131429,
+    "freshRebuildSemanticEqualIgnoringGeneratedIdsMetadata": true,
+    "peak": 0.044500481337308884,
+    "rate": 48000,
+    "rebuildBitExact": true,
+    "rms": 0.009125026592797793,
+    "seconds": 23.5714375,
+    "sectionLandmarks": {
+      "Echo +22 ticks": {
+        "peak": 0.044500481337308884,
+        "rms": 0.010946354074309567,
+        "seconds": [
+          5.369,
+          9.655
+        ]
+      },
+      "Intro": {
+        "peak": 0.03805786743760109,
+        "rms": 0.010398940578094875,
+        "seconds": [
+          0.0,
+          4.286
+        ]
+      },
+      "Reprise": {
+        "peak": 0.04255494475364685,
+        "rms": 0.01085503653546349,
+        "seconds": [
+          18.214,
+          22.5
+        ]
+      },
+      "off-grid Answer": {
+        "peak": 0.044240206480026245,
+        "rms": 0.010571167624811842,
+        "seconds": [
+          11.25,
+          15.536
+        ]
+      }
+    }
+  },
+  "schema": 1
+}

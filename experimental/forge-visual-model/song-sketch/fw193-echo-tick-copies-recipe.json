@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Echo",
+      "at_tick": 9600,
+      "copy_from": "Intro"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Harmony",
+      "name": "Echo",
+      "at_tick": 9600,
+      "copy_from": "Intro"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Bass",
+      "name": "Echo",
+      "at_tick": 9600,
+      "copy_from": "Intro"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Echo",
+      "at_tick": 9600,
+      "copy_from": "Intro"
+    }
+  ]
+}

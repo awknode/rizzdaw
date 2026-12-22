@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "clip": "Answer",
+      "edit": {
+        "from_tick": 3840,
+        "to_tick": 7680,
+        "low_key": 64,
+        "transpose": 2
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "clip": "Answer",
+      "edit": {
+        "from_tick": 3840,
+        "to_tick": 7680,
+        "low_key": 64,
+        "transpose": -2
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "clip": "Answer",
+      "edit": {
+        "from_tick": 3840,
+        "to_tick": 7680,
+        "low_key": 64,
+        "velocity_delta": 6
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "clip": "Answer",
+      "edit": {
+        "from_tick": 3840,
+        "to_tick": 7680,
+        "low_key": 64,
+        "velocity_delta": -6
+      }
+    }
+  ]
+}

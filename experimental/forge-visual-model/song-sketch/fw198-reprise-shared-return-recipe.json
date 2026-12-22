@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Reprise",
+      "at_tick": 32640,
+      "copy_from": "Echo"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Harmony",
+      "name": "Reprise",
+      "at_tick": 32640,
+      "copy_from": "Echo"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Bass",
+      "name": "Reprise",
+      "at_tick": 32640,
+      "copy_from": "Echo"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Reprise",
+      "at_tick": 32640,
+      "copy_from": "Echo"
+    },
+    {
+      "op": "add_return",
+      "name": "Shared Verb",
+      "effect": "reverb"
+    },
+    {
+      "op": "route",
+      "track": "Lead",
+      "sends": [
+        {
+          "to": "Shared Verb",
+          "db": -13.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "route",
+      "track": "Harmony",
+      "sends": [
+        {
+          "to": "Shared Verb",
+          "db": -15.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "mix",
+      "track": "Shared Verb",
+      "volume_db": -9.0,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Lead",
+      "volume_db": -4.5,
+      "pan": 0.12
+    },
+    {
+      "op": "mix",
+      "track": "Harmony",
+      "volume_db": -6.0,
+      "pan": -0.1
+    },
+    {
+      "op": "mix",
+      "track": "Bass",
+      "volume_db": -2.5,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Drums",
+      "volume_db": -4.0,
+      "pan": 0.0
+    }
+  ]
+}

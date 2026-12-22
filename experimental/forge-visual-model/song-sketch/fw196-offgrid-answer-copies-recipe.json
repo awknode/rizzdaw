@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Answer",
+      "at_tick": 20160,
+      "copy_from": "Intro"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Harmony",
+      "name": "Answer",
+      "at_tick": 20160,
+      "copy_from": "Intro"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Bass",
+      "name": "Answer",
+      "at_tick": 20160,
+      "copy_from": "Intro"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Answer",
+      "at_tick": 20160,
+      "copy_from": "Intro"
+    }
+  ]
+}
