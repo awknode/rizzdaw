@@ -3253,6 +3253,15 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert!(rt.find("browser-row-0").is_some(), "filesystem rows render");
+        // Other tests may have created sibling directories. Files is
+        // virtualized, so the WAV need not exist in the initial element tree.
+        let target = (0..rt.state.browser.row_count.get())
+            .find(|&i| row_at(&rt.state, i).is_some_and(|r| r.path == folder.join("break.wav")))
+            .expect("fixture listing includes break.wav");
+        rt.update(|s, tx| move_row_focus(s, tx, target));
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(rt.find(&format!("browser-row-{target}")).is_some());
     }
 
     fn drain_import(rt: &mut Runtime<Studio>) {
@@ -3370,11 +3379,6 @@ mod tests {
             })
             .and_then(|e| e.key)
             .expect("fixture WAV");
-        // The real list includes folders before the fixture WAV. A mounted
-        // row may still be wholly outside the scrollport at this height.
-        rt.update(|_, tx| tx.scroll_into_view(row.clone()));
-        rt.settle_all();
-        rt.frame(0.016);
         rt.click(&row);
         rt.frame(0.016);
         assert!(!rt.state.song.ctl.browser_import_active());
@@ -3612,25 +3616,7 @@ mod tests {
         // Import execution needs a real absolute filesystem path. Project media
         // rows expose the document's stored path verbatim (relative in the
         // example fixture), so use the Files mode against the fixture folder.
-        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/afterglow")
-            .canonicalize()?;
-        rt.state.browser.mode = Mode::Files;
-        rt.state.browser.core.navigate_to(folder);
-        rt.state.page = crate::Page::Browser;
-        for _ in 0..120 {
-            // Runtime::new drives the view tree directly, without AppSpec's
-            // application-level poll hook, so drain the isolated listing worker
-            // explicitly in this test.
-            if rt.state.browser.core.poll() {
-                rt.invalidate();
-            }
-            rt.frame(0.016);
-            if rt.find("browser-row-0").is_some() {
-                break;
-            }
-        }
-        assert!(rt.find("browser-row-0").is_some(), "filesystem rows render");
+        pump_files(&mut rt);
         let row_key = rt
             .elements()
             .into_iter()
@@ -3667,6 +3653,7 @@ mod tests {
 
         rt.click("ctx-browser-import-selected");
         rt.frame(0.016);
+        drain_import(&mut rt);
         assert!(
             rt.find("ctx-menu-popup").is_none(),
             "activation closes the menu"

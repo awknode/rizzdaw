@@ -431,7 +431,10 @@ impl Capture {
             !frame.null_audio && !frame.device_lost && !frame.status.fault_reset,
             "Recording requires a live audio device"
         );
-        ensure!(!frame.status.playing, "Stop playback before recording");
+        ensure!(
+            !frame.status.playing && !ctl.audio.playback_pending_or_active(),
+            "Stop playback before recording"
+        );
         let tick = plan.punch.map_or(frame.position_ticks.max(0), |(a, _)| a);
         if let Some(duration) = plan.duration {
             check_end(ctl, tick, duration)?;

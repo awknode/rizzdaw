@@ -451,6 +451,12 @@ impl Audio {
         }
     }
 
+    /// An accepted Play precedes device telemetry; an accepted Stop can
+    /// precede the end of the stop fade. Guard both intervals.
+    pub(super) fn playback_pending_or_active(&self) -> bool {
+        self.play_requested || self.handle.status().snapshot().playing
+    }
+
     pub fn send(&mut self, command: TransportCmd) -> Result<()> {
         self.ensure_ready()?;
         self.handle.transport(command)?;
@@ -619,9 +625,7 @@ impl super::DocumentController {
         anyhow::ensure!(!self.history.in_gesture(), "Finish the current edit first");
         // Play can still be queued when the device fails. Retry may precede
         // the next telemetry poll; only a live engine can finish a stop fade.
-        if (self.audio.play_requested || self.audio.handle.status().snapshot().playing)
-            && self.audio.poll_connected()
-        {
+        if self.audio.playback_pending_or_active() && self.audio.poll_connected() {
             bail!("Stop playback to change output");
         }
         // Stage the stream, engine, and immutable render plan before touching

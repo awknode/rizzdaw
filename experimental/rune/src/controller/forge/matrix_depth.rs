@@ -187,7 +187,7 @@ impl DocumentController {
     ) -> Result<()> {
         self.ensure_forge_editable(target.track)?;
         ensure!(
-            !self.audio.handle.status().snapshot().playing,
+            !self.audio.playback_pending_or_active(),
             "Stop playback to edit depth points"
         );
         ensure!(

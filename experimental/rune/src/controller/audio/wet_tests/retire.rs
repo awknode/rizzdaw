@@ -180,14 +180,17 @@ fn queued_play_survives_rejected_output_switch_and_device_loss_allows_recovery()
     ctl.play()?;
     // No callback yet. A status-only check discards both Play and the key.
     assert!(!ctl.telemetry().status.playing);
+    assert!(ctl.audio.playback_pending_or_active());
     assert!(switch(&mut ctl).is_err());
     assert_eq!(next.open_count(), 0);
     assert!(render(&cb).iter().any(|x| x.abs() > 1e-5));
     assert_eq!(ctl.telemetry().status.position_samples, 512);
     ctl.stop()?;
     assert!(switch(&mut ctl).is_err(), "stop fade still outstanding");
+    assert!(ctl.audio.playback_pending_or_active());
     render(&cb);
     assert!(!ctl.telemetry().status.playing);
+    assert!(!ctl.audio.playback_pending_or_active());
     switch(&mut ctl)?;
     assert_eq!(render(&cb), [0.; 1024]);
     let old = next.callbacks().unwrap();
