@@ -91,7 +91,7 @@ fn view(s: &Preview, cx: &mut Cx<Preview>) -> El {
 }
 
 fn open_add_button(t: Tokens) -> El {
-    row()
+    let face = row()
         .key("manifold-open-addflow")
         .role("button")
         .label("Add instrument")
@@ -101,8 +101,9 @@ fn open_add_button(t: Tokens) -> El {
         .radius(5.0)
         .border(1.0, t.stroke)
         .fill(t.raised)
-        .child(text("Add instrument").font(LABEL).color(t.text))
-        .focusable(true)
+        .child(text("Add instrument").font(LABEL).color(t.text));
+    t.interactive(face)
+        .press_on_return()
         .on_press(|s: &mut Preview| dispatch(s, Action::OpenAddFlow))
 }
 
