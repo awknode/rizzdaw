@@ -25,6 +25,49 @@ const CONTROL: u32 = BusInfo_::BusFlags_::kIsControlVoltage as _;
 const SIDES: [(Direction, BusDirection); 2] =
     [(Direction::Input, INPUT), (Direction::Output, OUTPUT)];
 
+/// Physical slot, not an index in a filtered list. An implicit selection is
+/// safe only for a single unambiguous audio aux. Never route into a CV bus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct KeyBus {
+    pub index: usize,
+    pub width: usize,
+}
+
+fn select_key(
+    count: usize,
+    mut inspect: impl FnMut(usize) -> Result<(BusInfo, SpeakerArrangement), PluginError>,
+) -> Result<KeyBus, PluginError> {
+    let mut key = None;
+    for index in 1..count {
+        let (bus, arrangement) = inspect(index)?;
+        if bus.mediaType != AUDIO
+            || bus.direction != INPUT
+            || bus.busType != AUX
+            || bus.flags & CONTROL != 0
+        {
+            continue;
+        }
+        if key.is_some() {
+            return Err(PluginError::Unsupported(
+                "Multiple auxiliary inputs; choose a specific bus before connecting a key".into(),
+            ));
+        }
+        if !matches!(
+            (bus.channelCount, arrangement),
+            (1, SpeakerArr::kMono) | (2, SpeakerArr::kStereo)
+        ) {
+            return Err(PluginError::Unsupported(
+                "The VST3 key input must be mono or stereo".into(),
+            ));
+        }
+        key = Some(KeyBus {
+            index,
+            width: bus.channelCount as usize,
+        });
+    }
+    key.ok_or_else(|| PluginError::Unsupported("No VST3 auxiliary audio input".into()))
+}
+
 fn unsupported(reason: Unsupported) -> PluginError {
     PluginError::Unsupported(format!("VST3 layout: {reason:?}"))
 }
@@ -493,6 +536,52 @@ impl Component {
         Ok(events)
     }
 
+    pub(super) fn key_input(&self) -> Result<KeyBus, PluginError> {
+        if self.policy.is_some() {
+            return Err(PluginError::Unsupported(
+                "VST3 main-only policy excludes auxiliary inputs".into(),
+            ));
+        }
+        let [inputs, outputs] = self.audio_counts()?;
+        let arrangement = |dir, index| {
+            let mut mask = 0;
+            // SAFETY: control-thread query of a bounded physical slot; never
+            // hand an SDK pointer or any reference to this local to the RT side.
+            if unsafe { self.processor.getBusArrangement(dir, index, &mut mask) } != kResultOk {
+                return Err(PluginError::Unsupported(
+                    "Cannot verify VST3 bus arrangement".into(),
+                ));
+            }
+            Ok(mask)
+        };
+        for (count, dir) in [(inputs, INPUT), (outputs, OUTPUT)] {
+            if count == 0 {
+                return Err(PluginError::Unsupported("Missing VST3 main bus".into()));
+            }
+            let main = self.bus(AUDIO, dir, 0)?;
+            if main.mediaType != AUDIO
+                || main.direction != dir
+                || main.busType != MAIN
+                || main.channelCount != 2
+                || main.flags & CONTROL != 0
+                || arrangement(dir, 0)? != SpeakerArr::kStereo
+            {
+                return Err(PluginError::Unsupported(
+                    "VST3 sidechain requires stereo main input and output".into(),
+                ));
+            }
+        }
+        select_key(inputs, |i| {
+            let bus = self.bus(AUDIO, INPUT, i as i32)?;
+            let mask = if bus.busType == AUX && bus.flags & CONTROL == 0 {
+                arrangement(INPUT, i as i32)?
+            } else {
+                0
+            };
+            Ok((bus, mask))
+        })
+    }
+
     fn propose(
         &self,
         masks: &mut [[SpeakerArrangement; MAX_PORTS]; 2],
@@ -577,8 +666,15 @@ impl Component {
         sample_rate: u32,
         block: i32,
         instrument: bool,
+        keyed: bool,
     ) -> Result<(u32, u32, super::audio::Tables), PluginError> {
         let negotiated = self.validate(instrument, block as usize)?;
+        if keyed && instrument {
+            return Err(PluginError::Unsupported(
+                "A key requires an effect insert".into(),
+            ));
+        }
+        let key = keyed.then(|| self.key_input()).transpose()?;
         let mut setup = ProcessSetup {
             processMode: ProcessModes_::kRealtime as _,
             symbolicSampleSize: match self.precision {
@@ -596,7 +692,7 @@ impl Component {
                     "VST3 setupProcessing failed".into(),
                 ));
             }
-            let (tables, events, inspected) = if let Some(policy) = self.policy {
+            let (mut tables, events, inspected) = if let Some(policy) = self.policy {
                 let layout = self.inspect()?;
                 let plan = layout.plan(instrument, policy, block as usize)?;
                 (
@@ -616,6 +712,13 @@ impl Component {
                     None,
                 )
             };
+            if let Some(bus) = key {
+                if self.key_input()? != bus || !tables.enable_key(bus) {
+                    return Err(PluginError::ActivateFailed(
+                        "VST3 key changed during setup".into(),
+                    ));
+                }
+            }
             if instrument && events[0] == 0 {
                 return Err(unsupported(Unsupported::MissingNotes));
             }
@@ -623,7 +726,8 @@ impl Component {
             // All physical slots, including disabled ones, get a decision.
             for (side, (_, native)) in SIDES.into_iter().enumerate() {
                 for index in 0..tables.counts()[side] {
-                    let enabled = index == 0 && (native == OUTPUT || !instrument);
+                    let enabled = (index == 0 && (native == OUTPUT || !instrument))
+                        || (native == INPUT && key.is_some_and(|bus| bus.index == index));
                     self.set_bus(AUDIO, native, index as i32, enabled)?;
                 }
             }
@@ -643,7 +747,7 @@ impl Component {
                 Some(before) => self.inspect().is_ok_and(|after| after == before),
                 None => self.verify_production(&negotiated, instrument).ok() == Some(events),
             };
-            if !unchanged {
+            if !unchanged || key.is_some_and(|bus| self.key_input().ok() != Some(bus)) {
                 self.deactivate();
                 return Err(PluginError::ActivateFailed(
                     "VST3 bus topology changed or unreadable during activation".into(),
@@ -708,6 +812,32 @@ impl Drop for Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidechain_selects_only_one_physical_audio_aux() {
+        let choose = |ports: &[(i32, u32, SpeakerArrangement)]| {
+            select_key(ports.len() + 1, |i| {
+                let (width, flags, mask) = ports[i - 1];
+                // SAFETY: BusInfo is an SDK integer record, including its UTF-16 name.
+                let mut bus: BusInfo = unsafe { std::mem::zeroed() };
+                bus.mediaType = AUDIO;
+                bus.direction = INPUT;
+                bus.busType = AUX;
+                bus.channelCount = width;
+                bus.flags = flags;
+                Ok((bus, mask))
+            })
+        };
+        let cv = (1, CONTROL, SpeakerArr::kMono);
+        let mono = (1, 0, SpeakerArr::kMono);
+        let stereo = (2, DEFAULT_ACTIVE, SpeakerArr::kStereo);
+        assert_eq!(choose(&[cv, mono]).unwrap(), KeyBus { index: 2, width: 1 });
+        assert_eq!(choose(&[stereo]).unwrap(), KeyBus { index: 1, width: 2 });
+        assert!(choose(&[]).is_err());
+        assert!(choose(&[cv]).is_err());
+        assert!(choose(&[mono, stereo]).is_err());
+        assert!(choose(&[(2, 0, SpeakerArr::kMono)]).is_err());
+    }
     use std::cell::Cell;
     use vst3::{Class, ComWrapper};
 

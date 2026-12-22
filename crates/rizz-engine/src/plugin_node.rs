@@ -151,7 +151,27 @@ pub fn without_plugin_instances(
             if devices.len() == track.devices().len() {
                 Arc::clone(track)
             } else {
-                Arc::new(track.as_ref().clone().with_devices(devices))
+                // A retirement plan temporarily hides the insert. Remove its
+                // edge from this private projection before dropping the slot;
+                // an orphan key would invalidate the plan. The project keeps
+                // the original route for the replacement processor.
+                let cleaned = crate::mix::v2::Patch::read(track)
+                    .ok()
+                    .and_then(|mut patch| {
+                        let count = patch.device_keys.len();
+                        patch
+                            .device_keys
+                            .retain(|k| devices.iter().any(|slot| slot.id() == k.device));
+                        if patch.device_keys.len() == count {
+                            return None;
+                        }
+                        patch.apply(track).ok()
+                    });
+                Arc::new(
+                    cleaned
+                        .unwrap_or_else(|| track.as_ref().clone())
+                        .with_devices(devices),
+                )
             }
         })
         .collect();

@@ -325,6 +325,57 @@ impl DocumentController {
         self.change_route(id, output, |p| p.output = output)
     }
 
+    /// The existing v2 device edge carries the source and the tap through
+    /// undo, project saves, graph validation, delay compensation and bounce.
+    /// A stale picker must never replace a newer route, even after undo.
+    pub fn set_effect_key(
+        &mut self,
+        revision: u64,
+        owner: TrackId,
+        device: rizz_core::DeviceId,
+        instance: rizz_core::PluginInstanceId,
+        source: Option<TrackId>,
+        tap: v2::Tap,
+    ) -> Result<()> {
+        ensure!(
+            revision == self.document_revision(),
+            "Routing changed · select the insert again"
+        );
+        ensure!(
+            !self.plugin_changes_pending() && !self.history.in_gesture(),
+            "Finish the current edit before changing the key"
+        );
+        let chain = self.editable_chain(rizz_core::edit::DeviceTarget::Track(owner))?;
+        ensure!(chain.iter().any(|slot| slot.id() == device && matches!(slot.kind(), DeviceKind::Clap { instance: live, plugin_id, .. } if *live == instance && plugin_id.starts_with("vst3:"))), "Select the same VST3 effect on this track");
+        if let Some(id) = source {
+            ensure!(id != owner, "A track cannot key its own insert");
+            ensure!(
+                self.effect_key_width(instance).is_some(),
+                "Activate an effect with one mono or stereo auxiliary input"
+            );
+        }
+        self.change_route(owner, source, |patch| {
+            if let Some(source) = source {
+                let route = v2::DeviceKey {
+                    device,
+                    source,
+                    tap,
+                };
+                if let Some(old) = patch
+                    .device_keys
+                    .iter_mut()
+                    .find(|key| key.device == device)
+                {
+                    *old = route;
+                } else {
+                    patch.device_keys.push(route);
+                }
+            } else {
+                patch.device_keys.retain(|key| key.device != device);
+            }
+        })
+    }
+
     pub fn set_mix_send(&mut self, id: TrackId, send: Option<TrackId>, db: f32) -> Result<()> {
         // This is the legacy Mix Map editor: keep its v1 range even though
         // routing v2 strip rows may raise a send to +6 dB.

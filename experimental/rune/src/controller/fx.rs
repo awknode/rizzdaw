@@ -129,7 +129,7 @@ impl DocumentController {
     /// pair this produces one history entry: undo and redo atomically restore
     /// or remove both the device and the binding, and a validation/audio-plan
     /// failure leaves the current document untouched.
-    fn edit_device_with_key_unbind(
+    pub(super) fn edit_device_with_key_unbind(
         &mut self,
         command: EditCommand,
         device: DeviceId,

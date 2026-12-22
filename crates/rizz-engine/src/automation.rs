@@ -255,6 +255,7 @@ pub(crate) fn bind(
                 DeviceSig::Plugin {
                     plugin_id: actual,
                     instance,
+                    ..
                 },
             ) if actual == plugin_id => {
                 match host {
@@ -465,6 +466,7 @@ pub(crate) fn plugin<'a>(
     proc: &mut crate::plan::Effect,
     curves: &[Curve],
     inputs: [&[f32]; 2],
+    key: Option<(&[f32], &[f32])>,
     [left, right]: [&mut [f32]; 2],
     mut positions: impl Iterator<Item = &'a i64>,
     time: rizz_plugin_clap::PluginTransport,
@@ -495,6 +497,7 @@ pub(crate) fn plugin<'a>(
         }
         proc.process(
             &[&inputs[0][start..end], &inputs[1][start..end]],
+            key.map(|(l, r)| (&l[start..end], &r[start..end])),
             &mut [&mut left[start..end], &mut right[start..end]],
             end - start,
             &events[..count],

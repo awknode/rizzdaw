@@ -5,6 +5,8 @@ use rizz_plugin::{ChildScanner, ScanService, ScanServiceEvent};
 use rune::{El, FileDialogOptions, Tx, el};
 use std::{path::PathBuf, time::Duration};
 
+#[path = "plugins/device_key.rs"]
+mod device_key;
 #[path = "plugins/inspector.rs"]
 mod inspector;
 
@@ -18,11 +20,13 @@ pub struct State {
     index: usize,
     param: usize,
     inspector: inspector::Inspector,
+    device_key: device_key::State,
 }
 
 impl State {
     pub(super) fn interrupt(&mut self) {
         self.inspector.retire();
+        self.device_key = Default::default();
         self.param = 0;
     }
 }
@@ -473,13 +477,20 @@ pub(super) fn device_panel(
     } else {
         None
     };
+    let mut top = 34.;
+    if h >= 100.
+        && let Some(key) = device_key::view(s, slot, locked, width)
+    {
+        panel = panel.child(key.absolute(12., top));
+        top += 34.;
+    }
     if let Some(message) = hint {
         panel = panel.child(
             p.label(message, 13., 500., p.dim)
                 .w(width)
                 .truncate()
                 .help(message)
-                .absolute(12., 34.),
+                .absolute(12., top),
         );
     } else {
         panel = panel.child(
@@ -487,11 +498,11 @@ pub(super) fn device_panel(
                 s,
                 &p,
                 width,
-                h - 36.,
+                h - top - 2.,
                 plugin_name,
                 !locked && slot.enabled(),
             )
-            .absolute(12., 34.),
+            .absolute(12., top),
         );
     }
     panel
@@ -525,7 +536,9 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
             if len == 0 {
                 return panel.child(p.label("No visible plugin parameters", 13., 550., p.dim));
             }
-            let name_w = (width - 96.) * 0.58;
+            let show_points =
+                enabled && width >= 445. && s.page != crate::Page::Plugins && !s.playing;
+            let name_w = (width - if show_points { 206. } else { 96. }) * 0.58;
             let value_x = name_w + 10.;
             panel = panel
                 .child(
@@ -560,6 +573,11 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                     .clone()
                     .or_else(|| param.value.map(|v| format!("{v:.3}")))
                     .unwrap_or_else(|| "—".into());
+                let mut end = width;
+                if show_points && let Some(buttons) = snapshot.point_controls(s, param, p, u) {
+                    end -= 110.;
+                    panel = panel.child(buttons.absolute(end * u, y - 6. * u));
+                }
                 panel = panel
                     .child(
                         p.label(&param.info.name, 13., 550., p.dim)
@@ -570,7 +588,7 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                     )
                     .child(
                         p.label(&value, 13., 600., p.accent)
-                            .w(((width - 88. - value_x) * u).max(1.))
+                            .w(((end - 88. - value_x) * u).max(1.))
                             .truncate()
                             .help_when_truncated(value.clone())
                             .absolute(value_x * u, y),
@@ -600,7 +618,7 @@ fn parameter_rows(s: &Studio, p: &Palette, w: f32, h: f32, plugin_name: &str, en
                             ))
                             .press_on_return()
                             .disabled(v == val.clamp(0., 1.))
-                            .absolute((width - 82. + 44. * k as f32) * u, y - 6. * u),
+                            .absolute((end - 82. + 44. * k as f32) * u, y - 6. * u),
                         );
                     }
                 }

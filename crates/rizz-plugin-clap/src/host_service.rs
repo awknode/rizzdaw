@@ -410,7 +410,7 @@ struct HostedInstance {
     plugin_name: String,
     state: HostedState,
     checkout: Option<u64>,
-    active_config: Option<(u32, usize)>,
+    active_config: Option<(u32, usize, bool)>,
     remove_when_free: bool,
     restart_when_free: bool,
     deactivate_when_free: bool,
@@ -989,6 +989,20 @@ impl PluginHostService {
         })
     }
 
+    /// Cached, verified physical key width on the current native effect.
+    /// Never enters the plug-in on a UI redraw or queries an audio processor.
+    #[must_use]
+    pub fn key_input_width(&self, id: PluginInstanceId) -> Option<usize> {
+        self.instances.borrow().get(&id)?.real()?.key_width()
+    }
+
+    /// Whether an active checkout was negotiated for a key input. A change
+    /// requires a retirement pass before a new processor can be checked out.
+    #[must_use]
+    pub fn keyed_activation(&self, id: PluginInstanceId) -> Option<bool> {
+        self.instances.borrow().get(&id)?.active_config.map(|c| c.2)
+    }
+
     /// Typed checkout retains the native event interface for instrument nodes.
     ///
     /// # Errors
@@ -998,6 +1012,21 @@ impl PluginHostService {
         instance_id: PluginInstanceId,
         sample_rate: u32,
         max_block: usize,
+    ) -> Result<(Box<ManagedProcessor>, u32), PluginHostError> {
+        self.checkout_with_key(instance_id, sample_rate, max_block, false)
+    }
+
+    /// Opt in to a dedicated auxiliary bus for a routed effect. Only a typed
+    /// checkout accepts the extra key planes, following stereo main L/R.
+    ///
+    /// # Errors
+    /// As for `checkout_processor`, or an unsupported/ambiguous key topology.
+    pub fn checkout_with_key(
+        &self,
+        instance_id: PluginInstanceId,
+        sample_rate: u32,
+        max_block: usize,
+        keyed: bool,
     ) -> Result<(Box<ManagedProcessor>, u32), PluginHostError> {
         if sample_rate == 0 || max_block == 0 || max_block > u32::MAX as usize {
             return Err(PluginHostError::InvalidActivationConfig {
@@ -1028,7 +1057,7 @@ impl PluginHostService {
         let HostedState::Real(instance) = state else {
             unreachable!("missing state handled above");
         };
-        let wanted = (sample_rate, max_block);
+        let wanted = (sample_rate, max_block, keyed);
         if *active_config != Some(wanted) {
             if instance.is_active() {
                 instance.deactivate();
@@ -1036,6 +1065,10 @@ impl PluginHostService {
             if instance.is_active() {
                 return Err(PluginHostError::ProcessorBusy(instance_id));
             }
+            // Failed reconfiguration leaves no cached layout. A subsequent
+            // retry of the old routing must perform a fresh activation.
+            *active_config = None;
+            instance.set_keyed(keyed)?;
             instance.activate(sample_rate, max_block as u32)?;
             *active_config = Some(wanted);
         }

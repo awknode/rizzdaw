@@ -272,6 +272,45 @@ struct Side {
     buses: Vec<AudioBusBuffers>,
     channels: Vec<Vec<*mut f32>>,
     main: bool,
+    key: Option<KeyInput>,
+}
+
+// Copy the predecessor into private writable storage. VST3 hands native code
+// mutable pointers; the original graph planes can still feed other consumers.
+struct KeyInput {
+    index: usize,
+    planes: [Vec<f32>; 2],
+    silent: u64,
+}
+
+impl KeyInput {
+    fn load(&mut self, inputs: &[&[f32]], offset: usize, end: usize) {
+        let n = end - offset;
+        let [left, right] = &mut self.planes;
+        let pair = inputs
+            .get(2)
+            .and_then(|x| x.get(offset..end))
+            .zip(inputs.get(3).and_then(|x| x.get(offset..end)));
+        if let Some((l, r)) = pair {
+            if right.is_empty() {
+                for ((dst, a), b) in left[..n].iter_mut().zip(l).zip(r) {
+                    *dst = *a * 0.5 + *b * 0.5;
+                }
+            } else {
+                left[..n].copy_from_slice(l);
+                right[..n].copy_from_slice(r);
+            }
+            self.silent = 0;
+        } else {
+            left[..n].fill(0.);
+            self.silent = if right.is_empty() {
+                1
+            } else {
+                right[..n].fill(0.);
+                3
+            };
+        }
+    }
 }
 
 impl Side {
@@ -317,6 +356,7 @@ impl Side {
             buses,
             channels,
             main,
+            key: None,
         }
     }
 
@@ -335,6 +375,11 @@ impl Side {
                     *channel = buffer.as_mut_ptr();
                 }
                 bus.silenceFlags = 0;
+            } else if let Some(key) = self.key.as_mut().filter(|k| k.index == i) {
+                for (channel, buffer) in ptrs.iter_mut().zip(&mut key.planes) {
+                    *channel = buffer.as_mut_ptr();
+                }
+                bus.silenceFlags = key.silent;
             } else {
                 // ivstaudioprocessor.h: only inactive sample addresses may
                 // be null. The array itself still has numChannels entries.
@@ -357,6 +402,22 @@ pub(super) struct Tables {
 }
 
 impl Tables {
+    pub(super) fn enable_key(&mut self, key: super::component::KeyBus) -> bool {
+        if key.index == 0 || !self.inputs.main || self.block == 0 || !(1..=2).contains(&key.width) {
+            return false;
+        }
+        let Some(ptrs) = self.inputs.channels.get_mut(key.index) else {
+            return false;
+        };
+        ptrs.resize(key.width, null_mut());
+        self.inputs.key = Some(KeyInput {
+            index: key.index,
+            planes: std::array::from_fn(|i| vec![0.; if i < key.width { self.block } else { 0 }]),
+            silent: (1 << key.width) - 1,
+        });
+        true
+    }
+
     /// Counts include every inactive bus, including instrument inputs.
     pub(super) fn production(counts: [usize; 2], instrument: bool, block: usize) -> Self {
         Self {
@@ -559,6 +620,9 @@ impl VstProcessor {
             }
 
             if !self.instrument {
+                if let Some(key) = &mut self.tables.inputs.key {
+                    key.load(inputs, offset, end);
+                }
                 for (ch, buf) in self.input.iter_mut().enumerate() {
                     match inputs.get(ch).and_then(|src| src.get(offset..end)) {
                         Some(src) => buf[..n].copy_from_slice(src),

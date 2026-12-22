@@ -137,7 +137,10 @@ impl IAudioProcessorTrait for Plugin {
     }
 
     unsafe fn getLatencySamples(&self) -> u32 {
-        u32::from(self.class.case == Case::Key && self.layout.active.load(Relaxed))
+        u32::from(
+            matches!(self.class.case, Case::Key | Case::Detector(_))
+                && self.layout.active.load(Relaxed),
+        )
     }
     unsafe fn getTailSamples(&self) -> u32 {
         0
@@ -232,6 +235,20 @@ impl IAudioProcessorTrait for Plugin {
         let mut events = notes(list, frames).peekable();
         let mut voice = self.voice.load(Relaxed);
         let mut silent = 3u64;
+        // Detector-only sidechain: attenuation follows the larger absolute
+        // input. Anti-phase stereo distinguishes a genuine pair from mono.
+        let detector = if let Case::Detector(width) = self.class.case
+            && self.audio_in[1].load(Relaxed)
+        {
+            // SAFETY: check_tables verified the physical slot, exact width
+            // and non-null buffers before the synchronous SDK processing call.
+            unsafe {
+                let ptrs = (*data.inputs.add(1)).__field0.channelBuffers32;
+                Some([*ptrs, *ptrs.add(width as usize - 1)])
+            }
+        } else {
+            None
+        };
         // VST linear segments start at the previous block's final sample (-1).
         let mut previous = (-1, self.value());
         let mut next = automation.next();
@@ -262,7 +279,13 @@ impl IAudioProcessorTrait for Plugin {
                 let sample = f32::from_bits(voice as u32) * gain;
                 (sample, sample)
             };
-            if self.class.case == Case::Key {
+            if let Some([a, b]) = detector {
+                let amount = unsafe { (*a.add(j)).abs().max((*b.add(j)).abs()) };
+                let multiplier = 1. - amount.min(1.);
+                l *= multiplier;
+                r *= multiplier;
+            }
+            if matches!(self.class.case, Case::Key | Case::Detector(_)) {
                 let packed = u64::from(l.to_bits()) | (u64::from(r.to_bits()) << 32);
                 let old = self.layout.pending.swap(packed, Relaxed);
                 l = f32::from_bits(old as u32);
