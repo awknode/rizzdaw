@@ -76,7 +76,10 @@ fn pointer_anchor_reverse_range_one_frame_fit_and_cancel() -> anyhow::Result<()>
     assert_eq!(source.visible.len(), 2);
     source.fit();
     source.fit();
+    assert_eq!(source.visible, source.selection.span());
+    assert!(source.key(&Key::Enter, true));
     assert_eq!(source.visible, full);
+    assert!(Arc::ptr_eq(&source.overview, &source.detail));
     let before = source.selection;
     source.begin_drag(1, full.end, true);
     assert!(source.key(&Key::Escape, false));
@@ -168,6 +171,38 @@ fn interrupted_drag_preserves_zoom_and_rejects_late_up_even_during_next_drag() -
 }
 
 #[test]
+fn panning_preserves_the_range_and_rejects_a_retired_overview_release() -> anyhow::Result<()> {
+    let mut s = loaded()?;
+    let source = s.audio_panel.source.as_mut().unwrap();
+    let full = source.visible;
+    let overview = source.overview.clone();
+    source.move_head(full.at(0.6), false);
+    source.move_head(full.at(0.4), true);
+    let accepted = source.selection;
+    assert!(source.key(&Key::Enter, false));
+    let view = source.visible;
+    let grab = view.at(0.8);
+    assert!(source.pan(7, grab, Phase::Down, false));
+    assert_eq!(source.visible, view);
+    assert!(source.pan(7, grab + 3, Phase::Move, false));
+    assert_eq!(source.visible.start, view.start + 3);
+    assert!(!source.continue_drag(7, full.start, Phase::Up, false));
+    interrupt(&mut s);
+    let source = s.audio_panel.source.as_mut().unwrap();
+    assert_eq!(source.visible, view);
+    assert!(source.pan(8, full.end, Phase::Down, false));
+    assert!(!source.pan(7, full.start, Phase::Up, false));
+    assert!(source.pan(8, full.end, Phase::Up, false));
+    assert_eq!(source.visible.end, full.end);
+    assert!(source.key(&Key::PageUp, false));
+    assert!(source.visible.end < full.end);
+    assert_eq!(source.visible.len(), view.len());
+    assert_eq!(source.selection, accepted);
+    assert!(Arc::ptr_eq(&source.overview, &overview));
+    Ok(())
+}
+
+#[test]
 fn runtime_drag_is_local_and_missing_peaks_retire_the_waveform() -> anyhow::Result<()> {
     let s = loaded()?;
     let doc = s.song.doc().clone();
@@ -186,6 +221,36 @@ fn runtime_drag_is_local_and_missing_peaks_retire_the_waveform() -> anyhow::Resu
     rt.frame(0.016);
     let source = rt.state.audio_panel.source.as_ref().unwrap();
     assert!(source.selection.span().len() > 0);
+    let selected = source.selection;
+    let (fit_x, fit_y) = rt.find("audio-fit").unwrap();
+    rt.pointer_down(fit_x, fit_y);
+    rt.pointer_up(fit_x, fit_y);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.audio_panel.source.as_ref().unwrap().visible,
+        selected.span()
+    );
+    let (ox, oy) = rt.find("audio-overview").unwrap();
+    rt.pointer_down(ox - 211., oy);
+    rt.pointer_up(ox - 211., oy);
+    rt.frame(0.016);
+    let source = rt.state.audio_panel.source.as_ref().unwrap();
+    assert_eq!(
+        source.visible.start,
+        source.mapping.source.at(0.25) - selected.span().len() / 2
+    );
+    assert_eq!(source.selection, selected);
+    let (reset_x, reset_y) = rt.find("audio-reset").unwrap();
+    rt.pointer_down(reset_x, reset_y);
+    rt.pointer_up(reset_x, reset_y);
+    rt.frame(0.016);
+    let source = rt.state.audio_panel.source.as_ref().unwrap();
+    assert_eq!(source.visible, source.mapping.source);
+    assert_eq!(source.selection, selected);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    let source = rt.state.audio_panel.source.as_ref().unwrap();
     let previous = source.selection.head;
     let key = rune::KeyEvent::from(Key::Left);
     rt.key(key.clone());
@@ -203,7 +268,9 @@ fn runtime_drag_is_local_and_missing_peaks_retire_the_waveform() -> anyhow::Resu
     assert_eq!(rt.state.anchor, anchor);
     assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
     let id = source.stamp.media;
+    let stamp = source.stamp;
     let peaks = rt.state.song.peaks.remove(&id).unwrap();
+    assert!(active(&mut rt.state, stamp).is_none());
     assert!(sync(&mut rt.state));
     rt.invalidate();
     rt.frame(0.016);

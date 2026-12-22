@@ -11,6 +11,9 @@ use std::sync::{Arc, Weak};
 
 #[path = "audio_panel/crossing.rs"]
 mod crossing;
+#[path = "audio_panel/navigation.rs"]
+mod navigation;
+use navigation::Span;
 #[path = "audio_panel/wave.rs"]
 mod wave;
 
@@ -33,34 +36,6 @@ fn stamp(s: &Studio) -> Option<Stamp> {
         media: clip.media(),
         revision: s.song.ctl.document_revision(),
     })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Span {
-    start: usize,
-    end: usize,
-}
-
-impl Span {
-    fn len(self) -> usize {
-        self.end - self.start
-    }
-
-    fn at(self, fraction: f64) -> usize {
-        self.start + ((self.len() as f64 * fraction.clamp(0., 1.)).round() as usize).min(self.len())
-    }
-
-    fn fraction(self, frame: usize) -> f64 {
-        (frame.clamp(self.start, self.end) - self.start) as f64 / self.len() as f64
-    }
-
-    fn window(self, start: usize, len: usize) -> Self {
-        let start = start.clamp(self.start, self.end - len);
-        Self {
-            start,
-            end: start + len,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -125,6 +100,8 @@ struct Assistance {
 struct Drag {
     ticket: u32,
     accepted: Selection,
+    view: Span,
+    grab: Option<usize>,
 }
 
 struct Source {
@@ -132,6 +109,8 @@ struct Source {
     mapping: Mapping,
     pcm: Weak<DecodedBuffer>,
     peaks: Weak<PeakPyramid>,
+    overview: Arc<wave::Envelope>,
+    detail: Arc<wave::Envelope>,
     visible: Span,
     selection: Selection,
     drag: Option<Drag>,
@@ -201,7 +180,52 @@ impl Source {
     fn cancel_drag(&mut self) {
         if let Some(drag) = self.drag.take() {
             self.selection = drag.accepted;
+            self.show(drag.view);
         }
+    }
+
+    fn show(&mut self, view: Span) {
+        if self.visible == view {
+            return;
+        }
+        if view == self.mapping.source {
+            self.detail = self.overview.clone();
+        } else {
+            let (Some(pcm), Some(peaks)) = (self.pcm.upgrade(), self.peaks.upgrade()) else {
+                return;
+            };
+            self.detail = wave::Envelope::project(&pcm, &peaks, view);
+        }
+        self.visible = view;
+    }
+
+    fn pan(&mut self, ticket: u32, frame: usize, phase: Phase, cancelled: bool) -> bool {
+        if phase == Phase::Down {
+            self.cancel_drag();
+            self.drag = Some(Drag {
+                ticket,
+                accepted: self.selection,
+                view: self.visible,
+                grab: Some(self.visible.grab(frame)),
+            });
+        }
+        let Some(drag) = self.drag.as_ref().filter(|d| d.ticket == ticket) else {
+            return false;
+        };
+        let Some(grab) = drag.grab else { return false };
+        if cancelled {
+            self.cancel_drag();
+        } else {
+            let view = self
+                .mapping
+                .source
+                .window(frame.saturating_sub(grab), drag.view.len());
+            self.show(view);
+            if phase == Phase::Up {
+                self.drag = None;
+            }
+        }
+        true
     }
 
     fn begin_drag(&mut self, ticket: u32, frame: usize, extend: bool) {
@@ -209,12 +233,18 @@ impl Source {
         self.drag = Some(Drag {
             ticket,
             accepted: self.selection,
+            view: self.visible,
+            grab: None,
         });
         self.move_head(frame, extend);
     }
 
     fn continue_drag(&mut self, ticket: u32, frame: usize, phase: Phase, cancelled: bool) -> bool {
-        if self.drag.as_ref().is_none_or(|drag| drag.ticket != ticket) {
+        if self
+            .drag
+            .as_ref()
+            .is_none_or(|drag| drag.ticket != ticket || drag.grab.is_some())
+        {
             return false;
         }
         if cancelled {
@@ -229,21 +259,9 @@ impl Source {
     }
 
     fn zoom(&mut self, fraction: f64, factor: f64) {
-        if !factor.is_finite() || !fraction.is_finite() || self.drag.is_some() {
-            return;
+        if self.drag.is_none() {
+            self.show(self.mapping.source.zoom(self.visible, fraction, factor));
         }
-        let full = self.mapping.source;
-        // Even a small wheel notch must be able to leave one-frame zoom.
-        let scaled = self.visible.len() as f64 * factor;
-        let len = if factor > 1. {
-            scaled.ceil()
-        } else {
-            scaled.floor()
-        };
-        let len = (len as usize).clamp(1, full.len());
-        let anchor = self.visible.at(fraction);
-        let before = Span { start: 0, end: len }.at(fraction);
-        self.visible = full.window(anchor.saturating_sub(before), len);
     }
 
     fn move_head(&mut self, frame: usize, extend: bool) {
@@ -258,7 +276,7 @@ impl Source {
         }
         if head < self.visible.start || head > self.visible.end {
             let len = self.visible.len();
-            self.visible = full.window(head.saturating_sub(len / 2), len);
+            self.show(full.window(head.saturating_sub(len / 2), len));
         }
     }
 
@@ -276,6 +294,12 @@ impl Source {
                 let at = self.visible.fraction(head);
                 self.zoom(at, if matches!(key, Key::Up) { 0.5 } else { 2. });
             }
+            Key::PageUp | Key::PageDown => self.show(
+                self.mapping
+                    .source
+                    .page(self.visible, matches!(key, Key::PageDown)),
+            ),
+            Key::Enter if shift => self.show(self.mapping.source),
             Key::Enter => self.fit(),
             Key::Escape => {
                 if self.drag.is_some() {
@@ -292,11 +316,9 @@ impl Source {
 
     fn fit(&mut self) {
         let span = self.selection.span();
-        self.visible = if span.len() == 0 || self.visible == span {
-            self.mapping.source
-        } else {
-            span
-        };
+        if span.len() > 0 {
+            self.show(span);
+        }
     }
 }
 
@@ -359,11 +381,14 @@ fn resolve(s: &Studio) -> Result<Source, &'static str> {
         usize::try_from(clip.source_offset().get()).map_err(|_| "Invalid source offset.")?;
     let mapping = Mapping::new(map, clip.start(), clip.end(), offset, pcm.frames())
         .ok_or("The clip lies outside the available source audio.")?;
+    let overview = wave::Envelope::project(&pcm, peaks, mapping.source);
     Ok(Source {
         stamp,
         mapping,
         pcm: Arc::downgrade(&pcm),
         peaks: Arc::downgrade(peaks),
+        detail: overview.clone(),
+        overview,
         visible: mapping.source,
         selection: Selection {
             anchor: offset,
@@ -406,7 +431,7 @@ pub(crate) fn sync(s: &mut Studio) -> bool {
                 if old.stamp == next.stamp {
                     return false;
                 }
-                next.visible = old.visible;
+                next.show(old.drag.as_ref().map_or(old.visible, |drag| drag.view));
                 next.selection = old
                     .drag
                     .as_ref()
@@ -424,13 +449,13 @@ fn active(s: &mut Studio, expected: Stamp) -> Option<&mut Source> {
     if stamp(s)? != expected {
         return None;
     }
-    s.audio_panel
-        .source
-        .as_mut()
-        .filter(|source| source.stamp == expected)
+    let peaks = Arc::as_ptr(s.song.peaks.get(&expected.media)?);
+    s.audio_panel.source.as_mut().filter(|source| {
+        source.stamp == expected && source.peaks.as_ptr() == peaks && source.pcm.strong_count() > 0
+    })
 }
 
-fn controls(face: El, expected: Stamp, width: f32) -> El {
+fn controls(face: El, expected: Stamp, width: f32, overview: bool) -> El {
     face.focusable(true)
         .on_drag(move |s: &mut Studio, d: &mut rune::Drag, tx| {
             if d.phase == Phase::Down {
@@ -442,11 +467,25 @@ fn controls(face: El, expected: Stamp, width: f32) -> El {
             let Some(source) = active(s, expected) else {
                 return;
             };
-            let frame = source.visible.at(f64::from(d.x / width));
-            if d.phase == Phase::Down {
+            let fraction = f64::from(d.x) / f64::from(width);
+            if overview {
+                let frame = source.mapping.source.at(fraction);
+                if !source.pan(d.data as u32, frame, d.phase, d.cancelled()) {
+                    return;
+                }
+                if d.phase == Phase::Down {
+                    tx.focus("audio-overview", false);
+                }
+            } else if d.phase == Phase::Down {
+                let frame = source.visible.at(fraction);
                 source.begin_drag(d.data as u32, frame, d.press_mods().shift);
                 tx.focus("audio-wave", false);
-            } else if !source.continue_drag(d.data as u32, frame, d.phase, d.cancelled()) {
+            } else if !source.continue_drag(
+                d.data as u32,
+                source.visible.at(fraction),
+                d.phase,
+                d.cancelled(),
+            ) {
                 return;
             }
             tx.instant();
@@ -464,16 +503,30 @@ fn controls(face: El, expected: Stamp, width: f32) -> El {
             if ev.mods.shift || ev.dx.abs() > ev.dy.abs() {
                 let delta = if ev.dx != 0. { ev.dx } else { ev.dy };
                 let span = source.visible;
-                let offset = (f64::from(-delta / width) * span.len() as f64).round() as isize;
-                source.visible = source
-                    .mapping
-                    .source
-                    .window(span.start.saturating_add_signed(offset), span.len());
-            } else if ev.dy != 0. {
-                source.zoom(
-                    f64::from(ev.x / width),
-                    2f64.powf(f64::from((-ev.dy / 100.).clamp(-2., 2.))),
+                let distance =
+                    (f64::from(delta.abs()) / f64::from(width) * span.len() as f64).ceil() as isize;
+                let offset = if delta > 0. { -distance } else { distance };
+                source.show(
+                    source
+                        .mapping
+                        .source
+                        .window(span.start.saturating_add_signed(offset), span.len()),
                 );
+            } else if ev.dy != 0. {
+                let f = f64::from(ev.x) / f64::from(width);
+                if overview {
+                    let full = source.mapping.source;
+                    let len = source.visible.len();
+                    let before = Span { start: 0, end: len }.at(f);
+                    let view = full.window(full.at(f).saturating_sub(before), len);
+                    source.show(full.zoom(
+                        view,
+                        f,
+                        2f64.powf(f64::from((-ev.dy / 100.).clamp(-2., 2.))),
+                    ));
+                } else {
+                    source.zoom(f, 2f64.powf(f64::from((-ev.dy / 100.).clamp(-2., 2.))));
+                }
             } else {
                 return false;
             }
@@ -487,7 +540,25 @@ fn controls(face: El, expected: Stamp, width: f32) -> El {
             let Some(source) = active(s, expected) else {
                 return false;
             };
-            if !source.key(&ev.key, ev.mods.shift) {
+            if overview
+                && source.drag.is_none()
+                && matches!(ev.key, Key::Left | Key::Right | Key::Home | Key::End)
+            {
+                let full = source.mapping.source;
+                let view = source.visible;
+                let step = if ev.mods.shift {
+                    1
+                } else {
+                    view.len().div_ceil(8)
+                };
+                let start = match ev.key {
+                    Key::Left => view.start.saturating_sub(step),
+                    Key::Right => view.start.saturating_add(step),
+                    Key::Home => full.start,
+                    _ => full.end,
+                };
+                source.show(full.window(start, view.len()));
+            } else if !source.key(&ev.key, ev.mods.shift) {
                 return false;
             }
             tx.instant();
@@ -516,12 +587,15 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         .size(w, h)
         .fill(t.panel);
     let state = &s.audio_panel;
-    let loaded = state
-        .source
-        .as_ref()
-        .filter(|source| Some(source.stamp) == stamp(s))
-        .and_then(|source| Some((source, source.pcm.upgrade()?, source.peaks.upgrade()?)));
-    let Some((source, pcm, peaks)) = loaded else {
+    let loaded = state.source.as_ref().filter(|source| {
+        Some(source.stamp) == stamp(s)
+            && source.pcm.strong_count() > 0
+            && s.song
+                .peaks
+                .get(&source.stamp.media)
+                .is_some_and(|peaks| Arc::as_ptr(peaks) == source.peaks.as_ptr())
+    });
+    let Some(source) = loaded else {
         return panel
             .child(
                 text("Audio clip")
@@ -545,7 +619,7 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
     };
     let clip = &s.song.doc().tracks()[s.track].clips()[s.clip];
     let width = (w - 56.).max(8.);
-    let height = (h - 132.).max(24.);
+    let height = (h - 170.).max(24.);
     let expected = source.stamp;
     let mapping = source.mapping;
     let rate = mapping.map.sample_rate();
@@ -572,13 +646,18 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
         format!("{start} → {}", musical(mapping.tick(selection.end)))
     };
     let assistance = source.assistance.as_ref().filter(|_| source.drag.is_none());
-    let hint = assistance.map_or("Drag selects · Wheel zooms · Shift+wheel pans · ←/→ one frame · Shift extends · ↑/↓ zoom · Enter fits", |a| a.message.as_str());
+    let hint = assistance.map_or("Drag to select · ←/→ one frame · Shift extends · PgUp/PgDn pan · Enter fits · Shift+Enter resets", |a| a.message.as_str());
     let action = if assistance.is_some() {
         "Restore"
     } else {
         "Zero cross"
     };
-    let wave = canvas(wave::paint(source, &pcm, &peaks, width, height, t))
+    let overview = canvas(wave::overview(source, width, 30., t))
+        .key("audio-overview").role("group")
+        .label(format!("Full clip overview. Showing frames {} to {} of {} to {}. Arrows pan, Shift for one frame, Home and End jump to edges.", source.visible.start, source.visible.end, mapping.source.start, mapping.source.end))
+        .help("Click to center or drag the window to pan. Wheel zooms at the pointer. Home and End jump to clip edges.")
+        .size(width, 30.).focus_ring(2., 1., t.accent);
+    let wave = canvas(wave::paint(source, width, height, t))
         .key("audio-wave").role("group").label(format!("{} waveform. {range}. {location}. {hint}", clip.name()))
         .help("Source audio before gain and fades. Ranges exclude the ending frame. Escape cancels a drag or clears the range.")
         .size(width, height).focus_ring(2., 1., t.accent);
@@ -587,18 +666,18 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
             text(format!("Audio   /   {}", clip.name()))
                 .font(LABEL)
                 .color(t.text)
-                .w((w - 480.).max(1.))
+                .w((w - 546.).max(1.))
                 .truncate_fade()
                 .absolute(14., 12.),
         )
         .child(
             text(format!(
                 "{rate} Hz  ·  {} ch  ·  Pre-gain",
-                pcm.num_channels()
+                source.detail.channels()
             ))
             .font(CAPTION)
             .color(t.secondary)
-            .absolute(w - 448., 12.),
+            .absolute(w - 520., 12.),
         )
         .child(el().key("audio-zero").role("button").label(if assistance.is_some() {"Restore original endpoints"} else {"Find nearest zero crossings"})
             .help(format!("Search ±{} native samples once. Both stereo channels must cross at the same boundary. Restore before changing the selection.", crossing::RADIUS))
@@ -611,17 +690,30 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 }
             })
             .child(text(action).font(LABEL).color(if assistance.is_some() { t.accent } else { t.text }))
-            .absolute(w - 240., 7.))
-        .child(controls(wave, expected, width).absolute(38., 62.));
-    for (i, (caption, key)) in [("Fit", "audio-fit"), ("−", "audio-out"), ("+", "audio-in")]
-        .into_iter()
-        .enumerate()
+            .absolute(w - 310., 7.))
+        .child(controls(wave, expected, width, false).absolute(38., 62.))
+        .child(controls(overview, expected, width, true).absolute(38., 70. + height));
+    for (i, (caption, key)) in [
+        ("Range", "audio-fit"),
+        ("All", "audio-reset"),
+        ("−", "audio-out"),
+        ("+", "audio-in"),
+    ]
+    .into_iter()
+    .enumerate()
     {
         panel = panel.child(
             el().key(key)
                 .role("button")
-                .label(["Fit selection or full clip", "Zoom out", "Zoom in"][i])
-                .size(40., 26.)
+                .label(
+                    [
+                        "Zoom to selected range",
+                        "Show full clip",
+                        "Zoom out",
+                        "Zoom in",
+                    ][i],
+                )
+                .size(if i == 0 { 62. } else { 42. }, 26.)
                 .center()
                 .radius(4.)
                 .fill(t.raised)
@@ -635,18 +727,26 @@ pub(crate) fn view(s: &Studio, _cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                     if source.drag.is_some() {
                         return;
                     }
-                    if i == 0 {
-                        source.fit();
-                    } else {
-                        source.zoom(0.5, if i == 1 { 2. } else { 0.5 });
+                    match i {
+                        0 => source.fit(),
+                        1 => source.show(source.mapping.source),
+                        _ => source.zoom(0.5, if i == 2 { 2. } else { 0.5 }),
                     }
                     tx.instant();
                 })
-                .child(text(caption).font(LABEL).color(t.text))
-                .absolute(w - 146. + 44. * i as f32, 7.),
+                .child(
+                    text(caption)
+                        .font(LABEL)
+                        .color(if i == 0 && selection.len() == 0 {
+                            t.secondary
+                        } else {
+                            t.text
+                        }),
+                )
+                .absolute(w - [216., 150., 104., 58.][i], 7.),
         );
     }
-    let lanes = pcm.num_channels().min(2);
+    let lanes = source.detail.channels();
     for i in 0..lanes {
         let label = if lanes == 1 { "M" } else { ["L", "R"][i] };
         panel = panel.child(

@@ -3,6 +3,52 @@
 use super::{DecodedBuffer, PeakPyramid, Source, Span};
 use rizzdaw_rune::design::Tokens;
 use rune::Shape;
+use std::sync::Arc;
+
+/// Only rebuilt on binding or changing the window. Keep up to 4096 pairs
+/// per channel, independent of file length and the current dock width.
+pub(super) struct Envelope {
+    lanes: Vec<Vec<(f32, f32)>>,
+}
+
+impl Envelope {
+    pub(super) fn project(pcm: &DecodedBuffer, peaks: &PeakPyramid, span: Span) -> Arc<Self> {
+        let count = span.len().min(4096);
+        let edge =
+            |i: usize| span.start + (i as u128 * span.len() as u128 / count as u128) as usize;
+        let lanes = (0..pcm.num_channels())
+            .map(|ch| {
+                let samples = pcm.channel(ch);
+                (0..count)
+                    .map(|i| {
+                        let part = Span {
+                            start: edge(i),
+                            end: edge(i + 1),
+                        };
+                        extrema(samples, peaks, ch, part).unwrap_or((f32::NAN, f32::NAN))
+                    })
+                    .collect()
+            })
+            .collect();
+        Arc::new(Self { lanes })
+    }
+
+    pub(super) fn channels(&self) -> usize {
+        self.lanes.len()
+    }
+
+    // Merge adjacent cached bins, never subsample away a transient.
+    fn column(&self, channel: usize, i: usize, columns: usize) -> Option<(f32, f32)> {
+        let lane = &self.lanes[channel];
+        let range = i * lane.len() / columns..(i + 1) * lane.len() / columns;
+        let (lo, hi) = lane[range]
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &(a, b)| {
+                (lo.min(a), hi.max(b))
+            });
+        (lo <= hi).then_some((lo, hi))
+    }
+}
 
 fn extrema(pcm: &[f32], peaks: &PeakPyramid, channel: usize, span: Span) -> Option<(f32, f32)> {
     let mut lo = f32::INFINITY;
@@ -65,14 +111,7 @@ pub(super) fn divisions(span: Span, width: f32) -> usize {
     ((width / 185.).floor().clamp(2., 8.) as usize).min(span.len())
 }
 
-pub(super) fn paint(
-    source: &Source,
-    pcm: &DecodedBuffer,
-    peaks: &PeakPyramid,
-    width: f32,
-    height: f32,
-    t: Tokens,
-) -> Shape {
+pub(super) fn paint(source: &Source, width: f32, height: f32, t: Tokens) -> Shape {
     let span = source.visible;
     let x = |frame| span.fraction(frame) as f32 * width;
     let selected = source.selection.span();
@@ -97,19 +136,19 @@ pub(super) fn paint(
     if right > left {
         shape = shape.rect([left, 0., right - left, height], t.accent.alpha(0.16));
     }
-    let channels = pcm.num_channels().min(2);
+    let envelope = &source.detail;
+    let channels = envelope.channels();
     let lane = height / channels as f32;
     for channel in 0..channels {
         let mid = (channel as f32 + 0.5) * lane;
         let y = |v: f32| mid - v.clamp(-1., 1.) * lane * 0.46;
         shape = shape.rect([0., mid, width, 1.], t.secondary.alpha(0.48));
-        let samples = pcm.channel(channel);
         let ink = if channel == 0 { t.accent } else { t.tracks[1] };
         if span.len() < columns {
             // Resolve individual sample centers, not a stretched peak bin.
             let pitch = width / span.len() as f32;
             let mut line = Vec::with_capacity(span.len());
-            for (i, &v) in samples[span.start..span.end].iter().enumerate() {
+            for (i, &(v, _)) in envelope.lanes[channel].iter().enumerate() {
                 if !v.is_finite() {
                     continue;
                 }
@@ -131,7 +170,7 @@ pub(super) fn paint(
                     start: edge(i),
                     end: edge(i + 1),
                 };
-                if let Some((lo, hi)) = extrema(samples, peaks, channel, part) {
+                if let Some((lo, hi)) = envelope.column(channel, i, columns) {
                     let color = if selected.len() > 0
                         && part.start < selected.end
                         && part.end > selected.start
@@ -164,9 +203,77 @@ pub(super) fn paint(
     shape
 }
 
+pub(super) fn overview(source: &Source, width: f32, height: f32, t: Tokens) -> Shape {
+    let full = source.mapping.source;
+    let x = |frame| full.fraction(frame) as f32 * width;
+    let envelope = &source.overview;
+    let columns = (width.ceil() as usize).clamp(1, envelope.lanes[0].len());
+    let step = width / columns as f32;
+    let mut shape =
+        Shape::with_capacity(columns * 2 + 8).rect([0., 0., width, height], t.background);
+    let lane = height / envelope.channels() as f32;
+    for ch in 0..envelope.channels() {
+        let y = |v: f32| (ch as f32 + 0.5 - v.clamp(-1., 1.) * 0.43) * lane;
+        for i in 0..columns {
+            if let Some((lo, hi)) = envelope.column(ch, i, columns) {
+                shape = shape.rect(
+                    [i as f32 * step, y(hi), step, (y(lo) - y(hi)).max(1.)],
+                    t.secondary,
+                );
+            }
+        }
+    }
+    let left = x(source.visible.start);
+    let right = x(source.visible.end);
+    let selected = source.selection.span();
+    shape = shape.rect(
+        [
+            x(selected.start).min(width - 1.),
+            0.,
+            (x(selected.end) - x(selected.start)).max(1.),
+            height,
+        ],
+        t.accent.alpha(0.48),
+    );
+    shape = shape.rect(
+        [left.min(width - 1.), 0., (right - left).max(1.), height],
+        t.accent.alpha(0.18),
+    );
+    for edge in [left, right] {
+        shape = shape.rect([edge.min(width - 2.), 0., 2., height], t.text);
+    }
+    shape.rect(
+        [left.min(width - 1.), 0., (right - left).max(1.), 2.],
+        t.text,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_overview_preserves_each_channel_and_the_last_trimmed_frame_at_any_width() {
+        let span = Span {
+            start: 67,
+            end: 530_001,
+        };
+        let mut left = vec![0.; span.end + 1];
+        let mut right = left.clone();
+        left[span.start - 1] = -1.;
+        left[span.start] = 0.9;
+        right[span.end - 1] = -0.025;
+        right[span.end] = 1.;
+        let pcm = DecodedBuffer::new(vec![left, right], 48_000).unwrap();
+        let peaks = PeakPyramid::from_buffer(&pcm);
+        let overview = Envelope::project(&pcm, &peaks, span);
+        drop((pcm, peaks));
+        assert_eq!(overview.lanes[0].len(), 4096);
+        for width in [1, 624, 1281, 4096] {
+            assert_eq!(overview.column(0, 0, width), Some((0., 0.9)));
+            assert_eq!(overview.column(1, width - 1, width), Some((-0.025, 0.)));
+        }
+    }
 
     #[test]
     fn unaligned_trims_exclude_adjacent_transients_across_peak_levels() {
