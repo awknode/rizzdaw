@@ -2,6 +2,8 @@
 
 **Preparation only.** The Windows Integrator fills in the local card below after testing the [exact build](wsp2-qualification-0c8c38715.md). Paths and listening notes stay on the laptop. Start with the trusted default output at Kyle's existing settings. If muted, output is unavailable or volume is unsuitable, stop and ask Kyle. No microphone, physical MIDI or external effects needed for this session.
 
+**First play, once verified:** run the single local command on the card to open the **Tidemarks working copy** directly. Press **Space**. To play your own part, stop, open **View → Tracks → + Forge instrument**, then hold **A** on the full Notes page. Save your edits to the working project.
+
 ## 15 minutes · make something and hear it again
 
 1. **0–2 min — first impression.** Launch the verified `studio.exe` from the local card. Notice what opens, what you can find and time to first sound. If Welcome appears, choose **Enter Studio**. Use **Ctrl+O** to open the prepared Tidemarks working copy. Press **Space** to play, then stop. Is the opening clear and dynamic? If meters move but you hear nothing, report that separately.
@@ -22,6 +24,8 @@
 
 ## Integrator's local card
 
+Put the tested one-line launch command first. Use the absolute Studio executable and the absolute path to the editable copy, each individually quoted. For Tidemarks use **Ctrl+K → Collect project and media…** into a separate working parent. **Collect leaves the reference open.** Close it and launch the collected `.rizz` from a fresh PowerShell window. Verify the working path, sound and an edit across cold reopen. Leave a fresh, launch-tested copy for Kyle. Confirm the original digest is unchanged and a separate blank Forge project saves and reopens. Complete this first-play check before waiting for the rest of the library.
+
 Fill in and verify locally: Studio path / SHA-256 / bytes, CLI and delivery paths / hashes, working directory, approved default output, blank-project folder, working copies, native demos, export parent and any blockers. Use Cargo's actual `compiler-artifact.executable` with `profile.test=false` on `0c8c38715fc7984f355f88d05300876d849eb2f5`. `--version` alone does not identify this build. In a clean process ensure no `RIZZ_AUDIO=0`, `RIZZ_AUTOPLAY` (even `0`) or `RIZZ_PROJECT` overrides. Do not reset user preferences. Check the startup preference before no-argument launch; avoid unrelated recent files. Verify the checkout's Night Market assets for Welcome. In PowerShell, with the verified path strings assigned, use `& $Studio` or `& $Studio $WorkingProject` (one positional path bypasses Welcome). Close the prior process before cold reopen.
 
 From the verified full checkout use existing Python 3.10+ only, a new private parent `$Music` on a hard-link capable volume, and the same-pin `$Cli`. Each child must be absent. Check the source guards and exit status at each step; preserve partial runs and stop on failure. Omit Linux `--sparse` on Windows.
@@ -38,4 +42,4 @@ python -B examples/forge-performance/replay.py $Cli "$Music\Forge"
 if ($LASTEXITCODE) { throw 'Forge replay failed' }
 ```
 
-Open and verify `Tide\Tidemarks.rizz`, `North\Northbound Static.rizz`, `Lantern\Low Lantern.rizz`, `Lantern\Control.rizz` and `Forge\fw289-{low-end,pad-keys}-duet.rizz` (two files). Preserve originals and backing folders. Prepare separate working copies using Save As. Create the native demos in Studio: a few editable Plucked String notes and a short locally rendered, audible C4 audio clip for Grains. Verify print, reopen and export before marking them ready. Record actual paths locally only. Keep the [native two-delivery comparison](../../examples/agent-tidemarks/delivery.md) separate from this musician exercise.
+Open and verify `Tide\Tidemarks.rizz`, `North\Northbound Static.rizz`, `Lantern\Low Lantern.rizz`, `Lantern\Control.rizz` and `Forge\fw289-{low-end,pad-keys}-duet.rizz` (two files). Preserve originals and backing folders. Collect the editable demos separately; Save As alone may share backing media. Create the native demos in Studio: a few editable Plucked String notes and a short locally rendered, audible C4 audio clip for Grains. Verify print, reopen and export before marking them ready. Record actual paths locally only. Keep the [native two-delivery comparison](../../examples/agent-tidemarks/delivery.md) separate from this musician exercise.
