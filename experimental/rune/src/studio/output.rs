@@ -211,6 +211,12 @@ fn choose(s: &mut Studio, tx: &mut Tx, product: Product, manual: bool) {
         }
         return;
     }
+    // Once a new request is admitted, its preflight failure must not be
+    // paired with a previous job's measurements. Keep Show last export.
+    #[cfg(feature = "workspace-experimental")]
+    {
+        s.output.tasks.model = None;
+    }
     let Some(requested) = range(s) else {
         report(s, "Select a clip to define the render range");
         return;
@@ -262,10 +268,6 @@ fn choose(s: &mut Studio, tx: &mut Tx, product: Product, manual: bool) {
     };
     s.output.product = product;
     s.output.message.clear();
-    #[cfg(feature = "workspace-experimental")]
-    {
-        s.output.tasks.model = None;
-    }
     if manual {
         s.output.manual = Some(entry);
         tx.instant();
