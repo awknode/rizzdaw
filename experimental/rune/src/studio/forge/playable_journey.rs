@@ -1037,6 +1037,59 @@ fn playable_exact_entry() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// WI-RETRYFOCUS-104: rejection must not send the next space to transport.
+#[test]
+fn playable_retry_keeps_focus_and_never_leaks_to_transport() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("retryfocus", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+    rt.state.switch(crate::Page::Devices);
+    for _ in 0..3 {
+        rt.frame(0.03);
+    }
+    let entry = "forge-entry-filter1.cutoff";
+    rt.click("forge-play-filter1.cutoff");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.find(entry).is_some());
+    key(&mut rt, rune::Key::Text("1.2 s".into()));
+    key(&mut rt, rune::Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.find(entry).is_some());
+    assert!(!rt.state.notice.is_empty());
+    assert_eq!(rt.presented_focus_key(), Some(entry));
+    assert!(!rt.state.playing);
+    for _ in 0..5 {
+        key(&mut rt, rune::Key::Backspace);
+    }
+    for ch in ["1.5", " ", "kHz"] {
+        key(&mut rt, rune::Key::Text(ch.into()));
+        assert!(!rt.state.playing, "transport started during correction");
+    }
+    assert_eq!(
+        rt.state.forge.controls.entry.as_ref().unwrap().1.text,
+        "1.5 kHz"
+    );
+    key(&mut rt, rune::Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.find(entry).is_none());
+    assert!(rt.state.forge.editor.as_ref().unwrap().draft.dirty());
+
+    rt.click("forge-play-filter1.cutoff");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("9".into()));
+    assert!(rt.state.forge.controls.entry.is_some());
+    rt.click("forge-play-osc1.level");
+    rt.frame(0.016);
+    assert!(rt.state.forge.controls.entry.is_none());
+    assert!(rt.find(entry).is_none());
+    Ok(())
+}
+
 /// The docked ring's keyboard model: Left/Right choose the control, Up/Down
 /// adjust the chosen one — the composite surface is one keyboard stop.
 #[test]

@@ -3,6 +3,7 @@
 mod common;
 
 use common::*;
+use rizz_core::engine_api::EngineCommandSink;
 use rizz_core::{BuiltinKind, DeviceKind, DeviceSlot, Document, TrackId};
 use rizz_engine::mix::v2::{DeviceKey, Patch, Role, Send, Tap};
 use rizz_engine::mix::validate_graph;
@@ -93,6 +94,60 @@ fn unavailable_vst3_keeps_the_aligned_key_but_passes_only_main_audio() {
             assert_eq!(l, expected);
             assert_eq!(r, [0.; 128]);
         }
+    }
+}
+
+#[test]
+fn compensated_program_survives_detector_replacement() {
+    // R7 handover, through the live plan-swap path. Both sources have the
+    // same latency. The marker only exists in the insert delay at the swap.
+    for (replace, bypass) in [(false, false), (true, false), (true, true)] {
+        let mut p = Proj::new();
+        let mut source = || {
+            let delay = builtin(BuiltinKind::Compressor);
+            p.add_track(track(vec![]).with_devices(vec![delay.into()]))
+        };
+        let first = source();
+        let second = source();
+        let mut marker = dc(0., 24000);
+        marker[93] = 0.25;
+        let media = p.add_media(vec![marker, dc(0., 24000)]);
+        let effect = builtin(BuiltinKind::Compressor).with_enabled(!bypass);
+        let owner =
+            hard_left(track(vec![clip(media, 0, BEAT)])).with_devices(vec![effect.clone().into()]);
+        let route = |source, tap| {
+            Patch {
+                device_keys: vec![key(&effect, source, tap)],
+                ..Patch::default()
+            }
+            .apply(&owner)
+            .unwrap()
+        };
+        p.add_track(route(first, Tap::PreFader));
+        let before = p.compile(64);
+        let latency = before.output_latency();
+        assert!(latency >= 64);
+        let reference = render(p.compile(64), 64, 320);
+        assert_eq!(reference.0[93 + latency], 0.25);
+        let mut player = OfflineRenderer::new(Arc::new(before), 64).unwrap();
+        let (mut left, mut right) = ([0.; 320], [0.; 320]);
+        assert_no_alloc(|| player.render_into(&mut left[..128], &mut right[..128]));
+        p.replace_track(if replace {
+            route(second, Tap::PreFader)
+        } else {
+            route(first, Tap::PostFader)
+        });
+        let next = p.compile(64);
+        assert_eq!(next.output_latency(), latency);
+        player.handle_mut().submit_plan(Arc::new(next)).unwrap();
+        assert_no_alloc(|| player.render_into(&mut left[128..], &mut right[128..]));
+        assert_eq!(
+            left[93 + latency],
+            0.25,
+            "replace={replace} bypass={bypass}"
+        );
+        assert_eq!(left.as_slice(), reference.0);
+        assert_eq!(right.as_slice(), reference.1);
     }
 }
 
