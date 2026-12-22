@@ -8,9 +8,12 @@ use crate::workspace_ui::route_chooser::{
 };
 
 const SEARCH: &str = "mix-send-search";
+const FEEDBACK: &str = "Feedback cycle";
 const ROW: f32 = 25.;
 const TOP: f32 = 47.;
-pub(super) const HEIGHT: f32 = TOP + ROW * 4.;
+pub(super) fn height(available: f32) -> f32 {
+    TOP + ROW * ((available - TOP) / ROW).floor().clamp(1., 4.)
+}
 
 #[derive(Default)]
 pub(super) struct State {
@@ -23,6 +26,27 @@ pub(super) struct State {
 }
 
 impl State {
+    // Opening an existing send must never prime Enter to silently reroute it
+    // to the first bus. A filtered list starts at the first actual match.
+    fn reset_cursor(&mut self, tx: &mut Tx) {
+        let Some(model) = &self.model else { return };
+        self.cursor = model
+            .active
+            .as_ref()
+            .filter(|_| self.ui.search.text.trim().is_empty())
+            .and_then(|(_, id)| {
+                model
+                    .destinations
+                    .iter()
+                    .position(|ep| &ep.endpoint_id == id)
+            })
+            .unwrap_or(0);
+        tx.scroll_to_y(
+            scroll_key(model),
+            (self.cursor % MAX_MOUNTED_ROWS) as f32 * ROW,
+        );
+    }
+
     pub fn dismiss(&mut self) {
         self.model = None;
         self.requested = None;
@@ -105,6 +129,7 @@ pub(super) fn open(s: &mut Studio, strip: &RoutingStrip, index: usize, tx: &mut 
     s.mix.chooser.dismiss();
     refresh(s, strip, index);
     s.mix.chooser.pick_source();
+    s.mix.chooser.reset_cursor(tx);
     tx.focus(SEARCH, false);
 }
 
@@ -120,30 +145,30 @@ pub(super) fn refresh(s: &mut Studio, strip: &RoutingStrip, index: usize) {
         .iter()
         .map(|(id, name)| {
             let reason = if *id == strip.track {
-                Some("Cannot send to self")
+                Some("Cannot send to self".into())
             } else if strip.output == Some(*id) {
-                Some("Already the main output")
-            } else if strip
+                Some("Already the main output".into())
+            } else if let Some((other, _)) = strip
                 .sends
                 .iter()
                 .enumerate()
-                .any(|(i, send)| i != index && send.target == *id)
+                .find(|(i, send)| *i != index && send.target == *id)
             {
-                Some("Already used by another send")
+                Some(format!("Already on send {}", other + 1))
             } else {
                 match &ancestors {
-                    Ok(ids) if ids.contains(id) => Some("Feedback cycle"),
-                    Err(_) => Some("Invalid routing graph"),
+                    Ok(ids) if ids.contains(id) => Some(FEEDBACK.into()),
+                    Err(_) => Some("Invalid routing graph".into()),
                     _ => None,
                 }
             };
-            if let Some(reason) = reason {
-                pair_blocks.push((source.clone(), id.to_string(), reason.to_owned()));
+            if let Some(reason) = &reason {
+                pair_blocks.push((source.clone(), id.to_string(), reason.clone()));
             }
             RouteEndpoint {
                 endpoint_id: id.to_string(),
                 label: name.clone(),
-                unsupported_reason: reason.map(str::to_owned),
+                unsupported_reason: reason,
                 connection: RouteConnection::Connected,
             }
         })
@@ -184,7 +209,7 @@ pub(super) fn escape(s: &mut Studio, tx: &mut Tx) -> bool {
         dispatch_route_chooser(state, Action::CancelPending { chooser });
     } else if !state.ui.search.text.is_empty() {
         state.ui.search.replace_text("");
-        state.cursor = 0;
+        state.reset_cursor(tx);
     } else {
         return false;
     }
@@ -225,11 +250,29 @@ pub(super) fn choose(
         return;
     };
     let destination = destination.to_string();
-    if !matching(model, &state.ui.search.text)
-        .skip(state.cursor / MAX_MOUNTED_ROWS * MAX_MOUNTED_ROWS)
+    let start = state.cursor / MAX_MOUNTED_ROWS * MAX_MOUNTED_ROWS;
+    let Some((row, endpoint)) = matching(model, &state.ui.search.text)
+        .skip(start)
         .take(MAX_MOUNTED_ROWS)
-        .any(|ep| ep.endpoint_id == destination && ep.unsupported_reason.is_none())
+        .enumerate()
+        .find(|(_, ep)| ep.endpoint_id == destination)
+    else {
+        return;
+    };
+    // Pointer users should see the same explanation as keyboard users. A
+    // blocked choice never consumes a pending pick or emits a route gesture.
+    if endpoint.unsupported_reason.is_some() {
+        state.cursor = start + row;
+        tx.focus(SEARCH, false);
+        tx.instant();
+        return;
+    }
+    if model
+        .active
+        .as_ref()
+        .is_some_and(|(_, id)| id == &destination)
     {
+        close_routing_popup(s, tx, true);
         return;
     }
     let chooser = model.key.clone();
@@ -255,6 +298,13 @@ pub(super) fn choose(
 
 fn row_key(track: TrackId, index: usize, id: &str) -> String {
     format!("mix-send-choice-{track}-{index}-{id}")
+}
+
+fn scroll_key(model: &RouteChooserModel) -> String {
+    format!(
+        "mix-send-choice-scroll-{}",
+        model.key.trim_start_matches("send-")
+    )
 }
 
 fn key(
@@ -297,13 +347,20 @@ fn key(
     };
     state.cursor = next;
     if let Some(ep) = matching(model, &state.ui.search.text).nth(next) {
-        tx.scroll_into_view(row_key(track, index, &ep.endpoint_id));
+        tx.scroll_into_view_in(scroll_key(model), row_key(track, index, &ep.endpoint_id));
     }
     tx.instant();
     true
 }
 
-pub(super) fn view(s: &Studio, strip: &RoutingStrip, index: usize, width: f32, t: Tokens) -> El {
+pub(super) fn view(
+    s: &Studio,
+    strip: &RoutingStrip,
+    index: usize,
+    width: f32,
+    height: f32,
+    t: Tokens,
+) -> El {
     let state = &s.mix.chooser;
     let Some(model) = &state.model else {
         return el();
@@ -331,7 +388,14 @@ pub(super) fn view(s: &Studio, strip: &RoutingStrip, index: usize, width: f32, t
         RouteConnection::Disconnected => ("Disconnected", t.secondary),
         RouteConnection::Connected => ("Connected", t.accent),
     };
-    let summary = if model
+    let selected_reason = matching(model, query)
+        .nth(cursor)
+        .and_then(|ep| ep.unsupported_reason.as_deref());
+    let summary = if selected_reason == Some(FEEDBACK) {
+        "Feeds this track · pick another".into()
+    } else if let Some(reason) = selected_reason {
+        format!("{reason} · pick another")
+    } else if model
         .destinations
         .iter()
         .all(|ep| ep.unsupported_reason.is_some())
@@ -367,15 +431,18 @@ pub(super) fn view(s: &Studio, strip: &RoutingStrip, index: usize, width: f32, t
             }
             &mut state.ui.search
         })
-        .on_input_change(move |s: &mut Studio, _| {
+        .on_input_change(move |s: &mut Studio, tx| {
             let state = &mut s.mix.chooser;
             if state.model.is_some() && state.generation == generation {
-                state.cursor = 0;
+                state.reset_cursor(tx);
             }
         })
         .on_key_preview(move |s: &mut Studio, ev, tx| key(s, ev, address, generation, tx));
+    let viewport = height - TOP;
     let mut rows = el()
-        .key(format!("mix-send-choices-{track}-{index}"))
+        .key(format!(
+            "mix-send-choices-{track}-{index}-{viewport}-{start}"
+        ))
         .role("listbox")
         .label("Send destinations");
     for (row, ep) in matching(model, query)
@@ -396,11 +463,14 @@ pub(super) fn view(s: &Studio, strip: &RoutingStrip, index: usize, width: f32, t
             search = search.active_descendant(id.clone());
         }
         let reason = ep.unsupported_reason.as_deref();
-        let suffix = reason.unwrap_or(if active { "Current" } else { "" });
+        let suffix = reason.unwrap_or(if active { "Routed" } else { "" });
         let mut full = format!("{} → {}", model.sources[0].label, ep.label);
         if !suffix.is_empty() {
             full.push_str(" · ");
             full.push_str(suffix);
+            if reason == Some(FEEDBACK) {
+                full.push_str(" · This bus already feeds the source. Choose another bus or remove the return path first.");
+            }
         }
         let mut face = el()
             .key(id)
@@ -431,14 +501,15 @@ pub(super) fn view(s: &Studio, strip: &RoutingStrip, index: usize, width: f32, t
                     } else {
                         t.text
                     })
-                    .w(width
+                    .w((width
                         - if reason.is_some() {
-                            164.
+                            140.
                         } else if active {
                             58.
                         } else {
                             12.
                         })
+                    .max(1.))
                     .truncate_fade()
                     .absolute(6., 4.),
             );
@@ -446,17 +517,23 @@ pub(super) fn view(s: &Studio, strip: &RoutingStrip, index: usize, width: f32, t
             face = face.child(
                 text(suffix.to_owned())
                     .font(MICRO)
-                    .color(if active { t.accent } else { t.secondary })
-                    .absolute(width - if active { 49. } else { 155. }, 6.),
+                    .color(if reason.is_some() {
+                        t.warning
+                    } else {
+                        t.accent
+                    })
+                    .absolute(width - if reason.is_some() { 131. } else { 49. }, 6.),
             );
         }
-        if reason.is_none() {
-            face = face.hover_fill(t.accent.alpha(0.22)).on_press(
-                move |s: &mut Studio, tx: &mut Tx| {
-                    choose(s, address, generation, target, tx);
-                },
-            );
-        }
+        face = face
+            .hover_fill(if reason.is_some() {
+                t.warning.alpha(0.12)
+            } else {
+                t.accent.alpha(0.22)
+            })
+            .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                choose(s, address, generation, target, tx);
+            });
         rows = rows.child(face.absolute(0., row as f32 * ROW));
     }
     if count == 0 {
@@ -472,9 +549,15 @@ pub(super) fn view(s: &Studio, strip: &RoutingStrip, index: usize, width: f32, t
             .absolute(4., 6.),
         );
     }
-    let height = (count - start).clamp(1, MAX_MOUNTED_ROWS) as f32 * ROW;
+    let content = (count - start).clamp(1, MAX_MOUNTED_ROWS) as f32 * ROW;
+    let scroll = scroll_key(model);
+    // A dock resize can reduce the viewport without a navigation event.
+    // Re-reveal once per size/page change, never on ordinary meter frames.
+    rows = rows.on_mount(move |_: &mut Studio, tx| {
+        tx.scroll_to_y(scroll.clone(), (cursor - start) as f32 * ROW);
+    });
     el().key(format!("wui-rc-{}", model.key))
-        .size(width, HEIGHT)
+        .size(width, height)
         .child(
             text(label)
                 .key("mix-send-connection")
@@ -486,18 +569,17 @@ pub(super) fn view(s: &Studio, strip: &RoutingStrip, index: usize, width: f32, t
             text(summary)
                 .key("mix-send-count")
                 .font(MICRO)
-                .color(t.secondary)
-                .absolute(98., 1.),
+                .color(if selected_reason.is_some() {
+                    t.warning
+                } else {
+                    t.secondary
+                })
+                .w((width - 86.).max(1.))
+                .truncate_fade()
+                .absolute(86., 1.),
         )
         .child(search.absolute(0., 16.))
         .child(
-            popup_row_scroll(
-                format!("mix-send-choice-scroll-{track}-{index}"),
-                width,
-                HEIGHT - TOP,
-                height,
-                rows,
-            )
-            .absolute(0., TOP),
+            popup_row_scroll(scroll_key(model), width, viewport, content, rows).absolute(0., TOP),
         )
 }
