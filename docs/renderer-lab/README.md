@@ -8,6 +8,7 @@
 | G2, G3 | [Parameter transactions and downstream auto-trait impact](transactions-and-sync.md) |
 | G3, G5 | [Plugin ownership, activation, retirement, Forge voice and event identity](plugin-voices.md) |
 | G2, G4–6 | [Automation, PDC, sidechains, plan publication, paging, stems and realtime budgets](render-graph.md) |
+| G7 | [Device authoring, Rune presentation, deterministic execution and human approval](device-authoring.md) |
 
 Run from this checkout with Python 3.10+ and full Git history. `0baab77ecffe394c8d6ac7697ab7958d112ef2d9` is the Studio source reference. External Forge `58928671b545c8c96e45cdf6520fa29d80f4881e` is separate. Use `git fetch origin task/macos-forge task/forge-dsp-lab task/forge-plugin` if those histories are absent. Preserve every baseline by digest. Commands in the contract notes specify the appropriate checkout and test target. Empty filters never count as passing tests.
 
