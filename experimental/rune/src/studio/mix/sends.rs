@@ -57,6 +57,14 @@ impl Binding {
 
 pub(super) const STALE: &str = "Routing changed · reopen the send to edit it";
 
+pub(super) fn gain_label(strip: &RoutingStrip, slot: SendSlot) -> String {
+    let source = track_label(&strip.sources, strip.track).unwrap_or("Channel");
+    let destination =
+        track_label(&strip.destinations, slot.target).unwrap_or("Missing destination");
+    let tap = if slot.pre { "Pre-fader" } else { "Post-fader" };
+    format!("{tap} send (dB) · {source} → {destination}")
+}
+
 pub(super) fn gain_row(
     strip: &RoutingStrip,
     address: Address,
@@ -65,12 +73,13 @@ pub(super) fn gain_row(
     t: Tokens,
 ) -> El {
     let key = format!("wui-send-{}-gain-{}", strip.track, slot.target);
-    let destination =
-        track_label(&strip.destinations, slot.target).unwrap_or("Missing destination");
-    let mut row = el()
-        .size(width, 26.)
-        .role("group")
-        .label(format!("Gain to {destination}"));
+    let route = gain_label(strip, slot);
+    let tap = if slot.pre {
+        "Before source fader, mute and pan"
+    } else {
+        "Follows source fader, mute and pan"
+    };
+    let mut row = el().size(width, 26.).role("group").label(route.clone());
     for (id, label, x, w, edit, help) in [
         (
             format!("{key}-down"),
@@ -100,11 +109,11 @@ pub(super) fn gain_row(
         row = row.child(
             route_text_button(
                 id,
-                format!("{help} · {destination} · {:+.2} dB", slot.db),
+                format!("{help} · {route} · {:+.2} dB", slot.db),
                 label,
                 matches!(edit, Edit::Exact),
                 [w, 26.],
-                help.into(),
+                format!("{help} · {tap}"),
                 t,
             )
             .on_press(move |s: &mut Studio, tx: &mut Tx| picker_edit(s, address, edit, tx))
@@ -224,6 +233,10 @@ pub(super) fn apply(s: &mut Studio, strip: &RoutingStrip, index: usize, edit: Ed
         return false;
     };
     if strip.revision != s.song.ctl.document_revision() {
+        return false;
+    }
+    if !matches!(edit, Edit::Remove) && !strip.permits_send(index, slot.target) {
+        s.notice = "Choose a valid send destination first".into();
         return false;
     }
     let value = match edit {

@@ -44,10 +44,7 @@ pub(super) fn begin(s: &mut Studio, strip: &RoutingStrip, index: usize, seed: &s
     let state = &mut s.mix.send_entry;
     state.model = Some(ExactEntryModel {
         key: entry.clone(),
-        label: format!(
-            "Send gain to {} in dB",
-            track_label(&strip.destinations, slot.target).unwrap_or("missing destination")
-        ),
+        label: sends::gain_label(strip, *slot),
         current_text: seed.to_owned(),
         parse_error: None,
         revision: strip.revision,
@@ -140,11 +137,7 @@ pub(super) fn finish(
             Err(EntryError::Busy) => Some("Finish the active adjustment first".to_owned()),
             Ok(db) => {
                 let slot = strip.sends[index];
-                if slot.db == db {
-                    None
-                } else if !strip.permits_send(index, slot.target) {
-                    Some("Choose a valid send destination first".to_owned())
-                } else if sends::apply(s, &strip, index, sends::Edit::Gain(db)) {
+                if slot.db == db || sends::apply(s, &strip, index, sends::Edit::Gain(db)) {
                     None
                 } else {
                     Some(s.notice.clone())

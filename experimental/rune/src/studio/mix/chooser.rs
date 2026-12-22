@@ -20,7 +20,7 @@ pub(super) struct State {
     pub ui: RouteChooserUi,
     model: Option<RouteChooserModel>,
     pub(super) generation: u64,
-    cursor: usize,
+    cursor: Option<usize>,
     retired: TextEdit,
     requested: Option<TrackId>,
 }
@@ -30,20 +30,18 @@ impl State {
     // to the first bus. A filtered list starts at the first actual match.
     fn reset_cursor(&mut self, tx: &mut Tx) {
         let Some(model) = &self.model else { return };
-        self.cursor = model
-            .active
-            .as_ref()
-            .filter(|_| self.ui.search.text.trim().is_empty())
-            .and_then(|(_, id)| {
-                model
-                    .destinations
-                    .iter()
-                    .position(|ep| &ep.endpoint_id == id)
-            })
-            .unwrap_or(0);
+        self.cursor = match &model.active {
+            // Imported projects can retain a dangling send. Keep it unselected
+            // until an arrow, search or pointer explicitly picks a replacement.
+            Some((_, id)) if self.ui.search.text.trim().is_empty() => model
+                .destinations
+                .iter()
+                .position(|ep| &ep.endpoint_id == id),
+            _ => Some(0),
+        };
         tx.scroll_to_y(
             scroll_key(model),
-            (self.cursor % MAX_MOUNTED_ROWS) as f32 * ROW,
+            (self.cursor.unwrap_or(0) % MAX_MOUNTED_ROWS) as f32 * ROW,
         );
     }
 
@@ -52,7 +50,7 @@ impl State {
         self.requested = None;
         self.ui.pending_source = None;
         self.ui.search.replace_text("");
-        self.cursor = 0;
+        self.cursor = None;
     }
 
     fn pick_source(&mut self) {
@@ -250,7 +248,7 @@ pub(super) fn choose(
         return;
     };
     let destination = destination.to_string();
-    let start = state.cursor / MAX_MOUNTED_ROWS * MAX_MOUNTED_ROWS;
+    let start = state.cursor.unwrap_or(0) / MAX_MOUNTED_ROWS * MAX_MOUNTED_ROWS;
     let Some((row, endpoint)) = matching(model, &state.ui.search.text)
         .skip(start)
         .take(MAX_MOUNTED_ROWS)
@@ -262,7 +260,7 @@ pub(super) fn choose(
     // Pointer users should see the same explanation as keyboard users. A
     // blocked choice never consumes a pending pick or emits a route gesture.
     if endpoint.unsupported_reason.is_some() {
-        state.cursor = start + row;
+        state.cursor = Some(start + row);
         tx.focus(SEARCH, false);
         tx.instant();
         return;
@@ -324,13 +322,16 @@ fn key(
     let count = matching(model, &state.ui.search.text).count();
     let last = count.saturating_sub(1);
     let next = match event.key {
-        Key::Up => state.cursor.saturating_sub(1),
-        Key::Down => (state.cursor + 1).min(last),
-        Key::PageUp => state.cursor.saturating_sub(MAX_MOUNTED_ROWS),
-        Key::PageDown => (state.cursor + MAX_MOUNTED_ROWS).min(last),
+        Key::Up => state.cursor.map_or(last, |i| i.saturating_sub(1)),
+        Key::Down => state.cursor.map_or(0, |i| (i + 1).min(last)),
+        Key::PageUp => state.cursor.unwrap_or(0).saturating_sub(MAX_MOUNTED_ROWS),
+        Key::PageDown => state.cursor.map_or(0, |i| (i + MAX_MOUNTED_ROWS).min(last)),
         Key::Enter => {
+            let Some(cursor) = state.cursor else {
+                return true;
+            };
             let target = matching(model, &state.ui.search.text)
-                .nth(state.cursor)
+                .nth(cursor)
                 .and_then(|ep| ep.endpoint_id.parse().ok());
             if let Some(target) = target {
                 choose(s, address, generation, target, tx);
@@ -345,7 +346,7 @@ fn key(
         }
         _ => return false,
     };
-    state.cursor = next;
+    state.cursor = Some(next);
     if let Some(ep) = matching(model, &state.ui.search.text).nth(next) {
         tx.scroll_into_view_in(scroll_key(model), row_key(track, index, &ep.endpoint_id));
     }
@@ -370,7 +371,7 @@ pub(super) fn view(
     let track = strip.track;
     let query = &state.ui.search.text;
     let count = matching(model, query).count();
-    let cursor = state.cursor.min(count.saturating_sub(1));
+    let cursor = state.cursor.unwrap_or(0).min(count.saturating_sub(1));
     let start = cursor / MAX_MOUNTED_ROWS * MAX_MOUNTED_ROWS;
     let status = if connection(s) == RouteConnection::Offline {
         RouteConnection::Offline
@@ -388,10 +389,13 @@ pub(super) fn view(
         RouteConnection::Disconnected => ("Disconnected", t.secondary),
         RouteConnection::Connected => ("Connected", t.accent),
     };
-    let selected_reason = matching(model, query)
-        .nth(cursor)
+    let selected_reason = state
+        .cursor
+        .and_then(|i| matching(model, query).nth(i))
         .and_then(|ep| ep.unsupported_reason.as_deref());
-    let summary = if selected_reason == Some(FEEDBACK) {
+    let summary = if state.cursor.is_none() {
+        "Missing bus · choose or remove".into()
+    } else if selected_reason == Some(FEEDBACK) {
         "Feeds this track · pick another".into()
     } else if let Some(reason) = selected_reason {
         format!("{reason} · pick another")
@@ -457,7 +461,7 @@ pub(super) fn view(
             .active
             .as_ref()
             .is_some_and(|(_, id)| id == &ep.endpoint_id);
-        let selected = start + row == cursor;
+        let selected = state.cursor == Some(start + row);
         let id = row_key(track, index, &ep.endpoint_id);
         if selected {
             search = search.active_descendant(id.clone());
@@ -569,7 +573,7 @@ pub(super) fn view(
             text(summary)
                 .key("mix-send-count")
                 .font(MICRO)
-                .color(if selected_reason.is_some() {
+                .color(if state.cursor.is_none() || selected_reason.is_some() {
                     t.warning
                 } else {
                     t.secondary
@@ -582,4 +586,59 @@ pub(super) fn view(
         .child(
             popup_row_scroll(scroll_key(model), width, viewport, content, rows).absolute(0., TOP),
         )
+}
+
+#[test]
+fn missing_bus_needs_an_explicit_replacement_before_enter() -> anyhow::Result<()> {
+    use rune::{Env, KeyEvent, Runtime};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow.rizz.json");
+    let mut song = crate::score::Score::load(&path, true)?;
+    let source = song.doc().tracks()[0].id();
+    let replacement = song.ctl.add_return(ReturnKind::Empty)?;
+    let saved = song.ctl.add_return(ReturnKind::Empty)?;
+    song.ctl.set_mix_send(source, Some(saved), -8.)?;
+    let before = song.doc().clone();
+    let mut rt = Runtime::new(
+        Studio::new(song),
+        |s, _| super::view(s, 1100., 430.),
+        (1100., 430.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    rt.update(move |s, tx| {
+        // Simulate the projection of an imported send whose target is absent.
+        let mut strip = routing_strip(s, source).unwrap();
+        strip.destinations = vec![(replacement, "Replacement".into())].into();
+        sends::open(s, &strip, 0, tx);
+    });
+    rt.frame(0.016);
+    let press = |rt: &mut Runtime<Studio>, key: Key| {
+        let event = KeyEvent::from(key);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    };
+    press(&mut rt, Key::Enter);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(rt.state.mix.chooser.ui.gesture_seq, 0);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some(SEARCH))
+    );
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Enter);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("mix-bank"))
+    );
+    assert_eq!(
+        routing_strip(&rt.state, source).unwrap().sends[0].target,
+        replacement
+    );
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
 }
