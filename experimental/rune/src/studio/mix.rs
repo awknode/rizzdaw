@@ -37,6 +37,8 @@ mod history;
 #[cfg(feature = "workspace-experimental")]
 #[path = "mix/navigator.rs"]
 mod navigator;
+#[path = "mix/precision.rs"]
+mod precision;
 #[cfg(feature = "workspace-experimental")]
 #[path = "mix/send_entry.rs"]
 mod send_entry;
@@ -153,6 +155,7 @@ pub struct State {
 
 struct Entry {
     target: Target,
+    binding: precision::Binding,
     edit: TextEdit,
     error: Option<EntryError>,
 }
@@ -892,11 +895,15 @@ fn display_control(s: &Studio, target: Target, current: f32) -> Control {
 }
 
 fn open_entry(s: &mut Studio, target: Target, seed: String, tx: &mut Tx) {
+    if s.mix.routing_entry.is_some() || s.mix.popup.is_some() || target.value(s).is_none() {
+        return;
+    }
     let mut edit = TextEdit::new(seed);
     edit.anchor = 0;
     edit.focus = edit.text.len();
     s.mix.entry = Some(Entry {
         target,
+        binding: precision::Binding::capture(s, target),
         edit,
         error: None,
     });
@@ -989,6 +996,14 @@ pub fn cancel_gestures(s: &mut Studio) {
 
 /// Finish idle wheel bursts. Rune wakes this poll from the control adapter.
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    let stale_entry = s
+        .mix
+        .entry
+        .as_ref()
+        .is_some_and(|entry| !entry.binding.current(s));
+    if stale_entry {
+        precision::discard_stale(s, tx);
+    }
     if matches!(s.mix.popup, Some(RoutingPopup::Send { .. }))
         && s.mix
             .sends
@@ -1028,7 +1043,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         .iter()
         .filter_map(|(&target, control)| control.active().then_some(target))
         .collect();
-    let had_active = !active.is_empty() || !routing_active.is_empty();
+    let had_active = stale_entry || !active.is_empty() || !routing_active.is_empty();
     for target in active {
         dispatch_input(s, target, Input::Poll(now), tx);
     }
@@ -1050,6 +1065,10 @@ fn submit_entry(s: &mut Studio, target: Target, tx: &mut Tx) {
     };
     if entry.target != target {
         s.mix.entry = Some(entry);
+        return;
+    }
+    if !entry.binding.current(s) {
+        precision::discard_stale(s, tx);
         return;
     }
     let mut control = input_control(s, target);
@@ -4057,7 +4076,7 @@ fn set_group_fold(s: &mut Studio, track: TrackId, folded: bool) {
     }
 }
 
-fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx, strip_height: f32) {
+fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx) {
     match item {
         MixerControlItem::AddReturn => open_routing_popup(s, RoutingPopup::AddReturn, tx),
         MixerControlItem::Select(track) => {
@@ -4076,23 +4095,8 @@ fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx, stri
             set_group_fold(s, track, !folded);
         }
         MixerControlItem::Pan { target, .. } | MixerControlItem::Volume { target, .. } => {
-            // Exact entry replaces the readout in place, so it can only open
-            // where that readout is actually mounted: the pan row hides below
-            // 240 pt and the volume readout below 123 pt. Opening anyway
-            // would seed an entry no field ever hosts — focus stranded on the
-            // bank with every bank key swallowed by the entry guard. Arrows
-            // still adjust the control blindly, which is the honest compact
-            // interaction; typing a value is not.
-            let sections = Sections::for_height(strip_height);
-            let mountable = match target {
-                Target::Pan(_) => sections.pan_visible,
-                Target::Volume(_) => sections.readout_visible,
-            };
-            if mountable {
-                dispatch_input(s, target, Input::Enter, tx);
-            } else {
-                s.notice = "Exact entry needs a taller mixer strip".into();
-            }
+            // The bank header owns the field whenever its strip row is hidden.
+            dispatch_input(s, target, Input::Enter, tx);
         }
         MixerControlItem::Mute(track) => {
             if let Some(track) = s.song.doc().track(track) {
@@ -4251,7 +4255,7 @@ fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, strip_height: f
             true
         }
         Key::Enter => {
-            activate_mixer_item(s, active.item, tx, strip_height);
+            activate_mixer_item(s, active.item, tx);
             true
         }
         Key::PageUp | Key::PageDown => {
@@ -4392,7 +4396,16 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         s.mix.control_column,
         strip_h,
     );
-    let active_key = active_control.as_ref().map(|control| control.item.key());
+    let precision = precision::target(s, active_control.as_ref(), strip_h);
+    let active_key = if let Some(target) = precision {
+        Some(if s.mix.entry.is_some() {
+            entry_key(target)
+        } else {
+            precision::key(target)
+        })
+    } else {
+        active_control.as_ref().map(|control| control.item.key())
+    };
     let row_count = projection.row_count(strip_h);
     // Each visual strip occupies a sparse pair of grid columns so two-item
     // rows (pan/readout, mute/solo, send target/level) have distinct cells.
@@ -4542,11 +4555,29 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         &add_roving,
         t,
     );
-    let show_nav = WORKSPACE && strip_h >= 88.0 && w >= 240.0;
+    let show_nav = WORKSPACE
+        && strip_h >= 88.0
+        && w >= 240.0
+        && (precision.is_none() || w - 2. * t.inset >= 166. + 108.);
     // The optional readout replaces the title and hint, never a strip. Reserve
     // separate header slots for Meters, Bank and + Return, left to right.
     let detail_w = w - 2.0 * t.inset - 244.0;
     let offer_detail = show_nav && detail_w >= 308.0;
+    #[cfg(feature = "workspace-experimental")]
+    let show_detail = offer_detail && s.mix.detail.open;
+    #[cfg(not(feature = "workspace-experimental"))]
+    let show_detail = false;
+    // When possible, keep the stereo header next to the compact editor.
+    // The smallest useful stereo readout needs 308 points on its own.
+    let meter_width = if !show_detail {
+        0.
+    } else if precision.is_none() {
+        detail_w
+    } else if detail_w >= 436. {
+        detail_w - 128.
+    } else {
+        0.
+    };
     let mut bank = row()
         .key("mix-bank")
         .role("grid")
@@ -4579,6 +4610,15 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     } else {
         92.0
     };
+    if let Some(target) = precision {
+        let x = if meter_width > 0. {
+            meter_width + 12.
+        } else {
+            0.
+        };
+        let width = (w - 2. * t.inset - header_space - x).clamp(1., 340.);
+        bank = bank.child(precision::header(s, target, width, t).absolute(x, -(top + 24.) / 2.));
+    }
     let bank = bank
         .child(master_strip.absolute(master_x - t.inset, 0.0))
         .child(add_return.absolute(add_x, if compact { -29.0 } else { -42.0 }));
@@ -4602,11 +4642,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 .fill(t.stroke)
                 .a11y_hidden(),
         );
-    #[cfg(feature = "workspace-experimental")]
-    let show_detail = offer_detail && s.mix.detail.open;
-    #[cfg(not(feature = "workspace-experimental"))]
-    let show_detail = false;
-    if !show_detail {
+    if !show_detail && precision.is_none() {
         let title = text(format!("Mixer   /   {} channels", tracks.len()))
             .font(SECTION)
             .color(t.text);
@@ -4634,10 +4670,12 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             detail::trigger(t, show_detail)
                 .absolute(t.inset + add_x - 156.0, if compact { 7.0 } else { 14.0 }),
         );
-        if show_detail {
+        if meter_width > 0. {
             root = root.child(
-                detail::view(s, active_strip, detail_w, t).absolute(t.inset, (top - 32.0) * 0.5),
+                detail::view(s, active_strip, meter_width, t).absolute(t.inset, (top - 32.0) * 0.5),
             );
+        }
+        if show_detail {
             // Only occupy unused bank surface. The virtual strip pitch, pinned
             // returns/master and every existing control retain their bounds.
             let used = channel_count as f32 * strip_w;
@@ -5531,12 +5569,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_enter_on_a_hidden_row_is_refused_without_trapping_keys() -> anyhow::Result<()> {
-        // A 220-tall strip hides the pan row entirely. Enter there used to
-        // seed an exact entry no field ever hosted: focus stayed on the bank
-        // while the entry guard swallowed every bank key — a silent keyboard
-        // trap with no way out. The refusal must be explained and the keys
-        // must keep roving.
+    fn compact_precision_pan_is_mounted_validated_and_undoable() -> anyhow::Result<()> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow.rizz.json");
         let song = super::super::score::Score::load(&path, true)?;
@@ -5556,20 +5589,40 @@ mod tests {
         rt.frame(0.016);
         key(&mut rt, Key::Down);
         assert_eq!(rt.state.mix.control_row, MixerControlRow::Pan);
+        let before = rt.state.song.doc().clone();
+        let readout = format!("mix-precision-pan-{first}");
+        assert_eq!(bank_active_descendant(&rt), Some(readout.clone()));
+        let field = format!("mix-entry-pan-{first}");
         key(&mut rt, Key::Enter);
-        assert!(
-            rt.state.mix.entry.is_none(),
-            "no phantom entry opens for a row that cannot host it"
-        );
-        assert!(
-            !rt.state.notice.is_empty(),
-            "the refusal is explained rather than silent"
-        );
+        assert_eq!(focused_key(&rt).as_deref(), Some(field.as_str()));
+        assert!(accessibility_node(&rt.accessibility_json(), &field).is_some());
+        rt.paste("125L");
+        key(&mut rt, Key::Enter);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(focused_key(&rt).as_deref(), Some(field.as_str()));
+        key(&mut rt, Key::Command('a'));
+        rt.paste("37.5R");
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.song.doc().track(first).unwrap().pan(), 0.375);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        let changed = rt.state.song.doc().clone();
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert!(rt.state.song.ctl.redo()?);
+        assert!(Arc::ptr_eq(&changed, rt.state.song.doc()));
+        rt.update(|_, tx| tx.instant());
+        rt.frame(0.016);
+        rt.click(&readout);
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some(field.as_str()));
+        rt.paste("C");
+        key(&mut rt, Key::Escape);
+        assert!(Arc::ptr_eq(&changed, rt.state.song.doc()));
         key(&mut rt, Key::Down);
         assert_eq!(
             rt.state.mix.control_row,
             MixerControlRow::Switches,
-            "bank keys keep roving after the refusal"
+            "bank keys keep roving after cancellation"
         );
         key(&mut rt, Key::Up);
         assert_eq!(rt.state.mix.control_row, MixerControlRow::Pan);
@@ -5578,8 +5631,61 @@ mod tests {
         assert_ne!(
             rt.state.song.doc().tracks()[0].pan(),
             pan_before,
-            "keys still adjust the hidden control blindly — the honest compact interaction"
+            "fine and coarse adjustments remain available"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn compact_precision_gain_follows_bank_and_rejects_undo_aba() -> anyhow::Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = super::super::score::Score::load(&path, true)?;
+        let mut rt = Runtime::new(
+            Studio::new(song),
+            |s, _| view(s, 500., 150.),
+            (500., 150.),
+            Env::new(true, 1.),
+        );
+        let before = rt.state.song.doc().clone();
+        let id = before.tracks()[1].id();
+        rt.frame(0.);
+        assert!(rt.find(&format!("mix-readout-volume-{id}")).is_none());
+        rt.update(|s, tx| {
+            s.mix.cursor = Some(MixerStrip::Track(id));
+            s.mix.control_row = MixerControlRow::Volume;
+            tx.focus("mix-bank", false);
+            tx.instant();
+        });
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        assert_eq!(focused_key(&rt), Some(format!("mix-entry-volume-{id}")));
+        rt.paste("-3.125 dB");
+        rt.frame(0.016);
+        rt.state
+            .song
+            .ctl
+            .set_mute(id, !before.track(id).unwrap().mute())?;
+        assert!(rt.state.song.ctl.undo()?);
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.mix.entry.is_none());
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert!(rt.state.song.ctl.redo()?);
+        assert!(rt.state.song.ctl.undo()?);
+        key(&mut rt, Key::Enter);
+        rt.paste("-3.125 dB");
+        key(&mut rt, Key::Enter);
+        assert_eq!(
+            rt.state.song.doc().track(id).unwrap().volume_db().get(),
+            -3.125
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].volume_db(),
+            before.tracks()[0].volume_db()
+        );
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
         Ok(())
     }
     #[test]
