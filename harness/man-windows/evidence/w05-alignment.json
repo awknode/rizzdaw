@@ -1,0 +1,173 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-wt\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "c472a2170c7b60dd53628934c1d3092948ce5961b90afcaa935f79bcdfc1cf58",
+    "studio_bytes": 66554368,
+    "pipe": "manw05-72132",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\w05",
+    "declared_backend": "Realtek out / Stereo Mix in digital loopback",
+    "timestamp": "2026-12-22T02:38:22-0500"
+  },
+  "card": "W05",
+  "steps": [
+    {
+      "step": "project-open",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "route-realtek",
+      "ok": true,
+      "detail": "['System default, current output request', 'Speakers (Realtek(R) Audio)', 'ASUS VP28U (NVIDIA High Definition Audio)']"
+    },
+    {
+      "step": "import-clicks",
+      "ok": true,
+      "detail": "['Audio 1: clicks-src, bar 1.00, 4.00 bars']"
+    },
+    {
+      "step": "second-track-added",
+      "ok": true,
+      "detail": "['Audio 1', 'Audio 2']"
+    },
+    {
+      "step": "phaseA-click-routing-documented",
+      "ok": true,
+      "detail": "click renders to system default, not app output (code+empirical)"
+    },
+    {
+      "step": "phaseB-recording-completed",
+      "ok": true,
+      "detail": "rec-commit appeared=True"
+    },
+    {
+      "step": "phaseB-take-wav",
+      "ok": true,
+      "detail": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\work-w05\\Take-38092121-c117-4dc0-b698-aaf8c2f36c8c.wav"
+    },
+    {
+      "step": "phaseB-playback-capture",
+      "ok": true,
+      "detail": "impulses=14 interval_err_max=1 samples (0.02 ms)"
+    }
+  ],
+  "verdict": "PASS",
+  "source": {
+    "wav": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\work-w05\\clicks-src.wav",
+    "impulse_positions": [
+      48000,
+      72000,
+      96000,
+      120000,
+      144000,
+      168000,
+      192000,
+      216000,
+      240000,
+      264000,
+      288000,
+      312000,
+      336000,
+      360000
+    ],
+    "rate": 48000
+  },
+  "phases": {
+    "A_finding": {
+      "finding": "recording-worker click renders to system default output device, ignoring the app's configured output device",
+      "code_evidence": "apps/rizzdaw/src/capture/device.rs output() -> host().default_output_device()",
+      "empirical_evidence": "2026-12-22 run: 16.0 s take (8 bars, count-in 1, click On 50%) digital silence; simultaneous external Stereo Mix capture no click energy",
+      "consequence": "metronome round-trip latency measurement requires the system default output to be the looped-back device; not measurable in this environment"
+    },
+    "B_config": {
+      "device": "2 \u00b7 Stereo Mix (Realtek(R) A  \u203a",
+      "length": "Length: 8 bars  \u203a",
+      "count": "Count-in: Off",
+      "click": "Take click: Off"
+    },
+    "B_play_tap_offset": 4.71,
+    "B_analysis": {
+      "impulse_count": 14,
+      "first_position": 183120,
+      "beat_samples": 24000,
+      "residual_min": -1,
+      "residual_max": 0,
+      "residual_spread": 1,
+      "residuals_wrapped": [
+        0,
+        0,
+        -1,
+        -1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        -1,
+        0,
+        0,
+        0
+      ],
+      "intervals": [
+        24000,
+        23999,
+        24000,
+        24001,
+        24000,
+        24000,
+        24000,
+        24000,
+        24000,
+        23999,
+        24001,
+        24000,
+        24000
+      ],
+      "interval_errors": [
+        0,
+        -1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        -1,
+        1,
+        0,
+        0
+      ],
+      "interval_err_max_abs": 1,
+      "positions": [
+        183120,
+        207120,
+        231119,
+        255119,
+        279120,
+        303120,
+        327120,
+        351120,
+        375120,
+        399120,
+        423119,
+        447120,
+        471120,
+        495120
+      ],
+      "take_rate": 48000,
+      "take_path": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\work-w05\\Take-38092121-c117-4dc0-b698-aaf8c2f36c8c.wav",
+      "take_seconds": 16.0
+    },
+    "B_preserved": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\evidence\\w05-takes\\takeB-Take-38092121-c117-4dc0-b698-aaf8c2f36c8c.wav"
+  },
+  "notes": [],
+  "arrangement_clips": [
+    "Audio 2: Take-38092121-c117-4dc0-b698-aaf8c2f36c8c, bar 1.00, 8.00 bars",
+    "Trim start of Audio 2: Take-38092121-c117-4dc0-b698-aaf8c2f36c8c, bar 1.00. Drag horizontally to resize the clip edge.",
+    "Trim end of Audio 2: Take-38092121-c117-4dc0-b698-aaf8c2f36c8c, bar 1.00. Drag horizontally to resize the clip edge.",
+    "Fade in of Audio 2: Take-38092121-c117-4dc0-b698-aaf8c2f36c8c, bar 1.00. Drag horizontally to adjust the fade length.",
+    "Fade out of Audio 2: Take-38092121-c117-4dc0-b698-aaf8c2f36c8c, bar 1.00. Drag horizontally to adjust the fade length."
+  ]
+}
