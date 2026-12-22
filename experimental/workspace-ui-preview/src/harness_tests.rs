@@ -3593,6 +3593,16 @@ fn ufa_stale_jobs_refuse() {
     assert!(intents.is_empty(), "stale revision refuses");
 }
 
+fn confirm_exact(rt: &Runtime<Preview>, rev: u64) -> PresetAction {
+    let p = rt.state.preset_switcher_ui.pending_confirm.clone().expect("armed");
+    PresetAction::ConfirmDestructive {
+        switcher: p.switcher,
+        revision: rev,
+        token: p.token,
+        preset: p.preset,
+    }
+}
+
 // ---------------------------------------------------------------------
 // UIW28b/28c: preset switcher — real mounted pointer/keyboard evidence.
 use crate::workspace_ui::preset_switcher::{DestructiveAction, PendingConfirm, PresetAction, reduce as ps_reduce};
@@ -3679,9 +3689,8 @@ fn uiw28b_revision_binding_defeats_id_reuse() {
         s.preset_switchers[0].revision += 1; // host replacement happened
     });
     let new_rev = ps_rev(&rt);
-    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive {
-        switcher: "ps".into(), revision: new_rev,
-    });
+    let action = confirm_exact(&rt, new_rev);
+    let intents = ps_reduce(&mut rt.state, action);
     assert!(intents.is_empty(), "armed revision binding refuses after model change — id reuse defeated");
     assert_eq!(rt.state.preset_switcher_ui.pending_confirm, None, "stale arm dropped");
 }
@@ -3719,22 +3728,27 @@ fn uiw28b_enum_actions_no_fallthrough_and_exact_once() {
     });
     assert_eq!(
         rt.state.preset_switcher_ui.pending_confirm,
-        Some(PendingConfirm { action: DestructiveAction::Reset, preset: "c-mine".into(), revision: rev }),
+        Some(PendingConfirm { switcher: "ps".into(), action: DestructiveAction::Reset, preset: "c-mine".into(), revision: rev, token: 1 }),
         "typed arm exact",
     );
-    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive { switcher: "ps".into(), revision: rev });
+    // Capture the retained handler binding BEFORE the first confirm — a
+    // delayed duplicate click replays exactly this action.
+    let action = confirm_exact(&rt, rev);
+    let action2 = action.clone();
+    let intents = ps_reduce(&mut rt.state, action);
     assert_eq!(intents.len(), 1);
     let dbg = format!("{:?}", intents[0]);
     assert!(dbg.contains("Reset"), "reset action resets: {dbg}");
     assert!(!dbg.contains("Delete"), "never falls through to delete");
-    // Duplicate confirm: consumed exactly once.
-    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive { switcher: "ps".into(), revision: rev });
+    // Duplicate confirm replaying the stale retained binding: exactly once.
+    let intents = ps_reduce(&mut rt.state, action2);
     assert!(intents.is_empty(), "duplicate click inert — consumed exactly once");
     // Delete arm produces Delete.
     ps_reduce(&mut rt.state, PresetAction::RequestDelete {
         switcher: "ps".into(), preset: "c-mine".into(), revision: rev,
     });
-    let intents = ps_reduce(&mut rt.state, PresetAction::ConfirmDestructive { switcher: "ps".into(), revision: rev });
+    let action = confirm_exact(&rt, rev);
+    let intents = ps_reduce(&mut rt.state, action);
     assert!(format!("{:?}", intents[0]).contains("Delete"), "delete action deletes");
 }
 
@@ -3906,4 +3920,101 @@ fn uiw29b_bounded_rows_honest_overflow() {
     // 3 fixture lanes + 97 added = 100 total; overflow is exact.
     let expected = format!("{} more lanes not shown — narrow the search", 100 - MAX_ROWS);
     assert!(labels.iter().any(|l| l == &expected), "honest overflow count: {:?}", labels.iter().filter(|l| l.contains("not shown")).collect::<Vec<_>>());
+}
+
+// ---------------------------------------------------------------------
+// UIW28d: token-bound confirms, per-button activation, rename, bounded names.
+
+#[test]
+fn uiw28d_stale_token_refuses_after_rearm() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = ps_rev(&rt);
+    // Arm delete on c-mine, capture the binding.
+    ps_reduce(&mut rt.state, PresetAction::RequestDelete {
+        switcher: "ps".into(), preset: "c-mine".into(), revision: rev,
+    });
+    let stale = confirm_exact(&rt, rev);
+    // Host gains a second custom preset; cancel, re-arm THAT preset at the
+    // same revision — the coordinator's exact re-arm scenario.
+    rt.update(|s, _tx| {
+        s.preset_switchers[0].presets.push(crate::workspace_ui::preset_switcher::PresetEntry {
+            preset_id: "c-tiny".into(), name: "Tiny".into(), kind: crate::workspace_ui::preset_switcher::PresetKind::Custom,
+        });
+    });
+    ps_reduce(&mut rt.state, PresetAction::AbortDestructive { switcher: "ps".into() });
+    ps_reduce(&mut rt.state, PresetAction::RequestDelete {
+        switcher: "ps".into(), preset: "c-tiny".into(), revision: rev,
+    });
+    assert_eq!(rt.state.preset_switcher_ui.pending_confirm.as_ref().map(|p| p.preset.as_str()), Some("c-tiny"), "re-arm landed");
+    // Delayed click replaying the stale binding must confirm NOTHING.
+    let intents = ps_reduce(&mut rt.state, stale);
+    assert!(intents.is_empty(), "stale token/preset binding refuses — wrong-preset confirm impossible");
+    // The live arm is untouched and still pending.
+    assert_eq!(rt.state.preset_switcher_ui.pending_confirm.as_ref().map(|p| p.preset.as_str()), Some("c-tiny"));
+}
+
+#[test]
+fn uiw28d_enter_on_cancel_cancels_never_deletes() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-ps-ps-del-c-mine");
+    rt.frame(0.016);
+    assert!(rt.state.preset_switcher_ui.pending_confirm.is_some());
+    // Focus the CANCEL button and press Enter — must abort, not delete.
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-confirm-no", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, None, "Enter on cancel aborts");
+    assert!(!rt.state.log.iter().any(|l| l.contains("Delete {") || l.contains("Reset {")), "never destructive: {:?}", rt.state.log);
+}
+
+#[test]
+fn uiw28d_enter_on_confirm_yes_confirms() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-ps-ps-del-c-mine");
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-confirm-yes", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("Delete {") && l.contains("c-mine")), "Enter on yes confirms exact target: {:?}", rt.state.log);
+    assert_eq!(rt.state.preset_switcher_ui.pending_confirm, None, "consumed");
+}
+
+#[test]
+fn uiw28d_rename_button_uses_save_edit() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Type the new name into the save-as field.
+    rt.update(|_s, tx| tx.focus("wui-ps-ps-saveas", true));
+    rt.frame(0.016);
+    type_text(&mut rt, "renamed glass");
+    rt.frame(0.016);
+    // Click the per-row rename button for the custom preset.
+    rt.click("wui-ps-ps-ren-c-mine");
+    rt.frame(0.016);
+    assert!(
+        rt.state.log.iter().any(|l| l.contains("Rename") && l.contains("c-mine") && l.contains("renamed glass")),
+        "rename carries exact target + typed name: {:?}", rt.state.log,
+    );
+    // Factory rows honestly lack the button.
+    assert!(rt.find("wui-ps-ps-ren-f-glass").is_none(), "factory rows have no rename");
+}
+
+#[test]
+fn uiw28d_long_names_bounded() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = ps_rev(&rt);
+    let long = "x".repeat(200);
+    let intents = ps_reduce(&mut rt.state, PresetAction::Rename {
+        switcher: "ps".into(), preset: "c-mine".into(), new_name: long, revision: rev,
+    });
+    assert!(intents.is_empty(), "unbounded names refuse");
+    rt.update(|s, _tx| { s.preset_switcher_ui.save_edit.replace_text(&"y".repeat(100)); });
+    let intents = ps_reduce(&mut rt.state, PresetAction::SaveAs { switcher: "ps".into(), revision: rev });
+    assert!(intents.is_empty(), "save-as bounded the same way");
 }
