@@ -1,0 +1,1081 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Bass",
+      "set": {
+        "polyphony": 4
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Pad",
+      "set": {
+        "osc1.unison": 1,
+        "osc2.unison": 1,
+        "polyphony": 4
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Pluck",
+      "set": {
+        "polyphony": 4
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Lead",
+      "set": {
+        "polyphony": 4
+      }
+    },
+    {
+      "op": "notes",
+      "track": "Drums",
+      "clip": "Drums",
+      "notes": [
+        {
+          "start": 0,
+          "key": 36,
+          "velocity": 92,
+          "duration": 180
+        },
+        {
+          "start": 1920,
+          "key": 42,
+          "velocity": 45,
+          "duration": 90
+        },
+        {
+          "start": 5760,
+          "key": 38,
+          "velocity": 72,
+          "duration": 150
+        },
+        {
+          "start": 7680,
+          "key": 36,
+          "velocity": 92,
+          "duration": 180
+        },
+        {
+          "start": 9600,
+          "key": 42,
+          "velocity": 45,
+          "duration": 90
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Drums",
+      "clip": "Drums Bridge B",
+      "notes": [
+        {
+          "start": 0,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 1920,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 960,
+          "key": 38,
+          "velocity": 82,
+          "duration": 150
+        },
+        {
+          "start": 2880,
+          "key": 38,
+          "velocity": 82,
+          "duration": 150
+        },
+        {
+          "start": 0,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 960,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 1920,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 2880,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 3840,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 5760,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 4800,
+          "key": 38,
+          "velocity": 82,
+          "duration": 150
+        },
+        {
+          "start": 6720,
+          "key": 38,
+          "velocity": 82,
+          "duration": 150
+        },
+        {
+          "start": 3840,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 4800,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 5760,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 6720,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 7680,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 9600,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 8640,
+          "key": 38,
+          "velocity": 82,
+          "duration": 150
+        },
+        {
+          "start": 10560,
+          "key": 38,
+          "velocity": 82,
+          "duration": 150
+        },
+        {
+          "start": 7680,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 8640,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 9600,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 10560,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 11520,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 13440,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 12480,
+          "key": 38,
+          "velocity": 82,
+          "duration": 150
+        },
+        {
+          "start": 14400,
+          "key": 38,
+          "velocity": 82,
+          "duration": 150
+        },
+        {
+          "start": 11520,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 12480,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 13440,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        },
+        {
+          "start": 14400,
+          "key": 42,
+          "velocity": 42,
+          "duration": 80
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Drums",
+      "clip": "Drums Bridge C",
+      "notes": [
+        {
+          "start": 0,
+          "key": 36,
+          "velocity": 86,
+          "duration": 160
+        },
+        {
+          "start": 1920,
+          "key": 36,
+          "velocity": 86,
+          "duration": 160
+        },
+        {
+          "start": 960,
+          "key": 38,
+          "velocity": 74,
+          "duration": 140
+        },
+        {
+          "start": 2880,
+          "key": 38,
+          "velocity": 74,
+          "duration": 140
+        },
+        {
+          "start": 0,
+          "key": 42,
+          "velocity": 38,
+          "duration": 70
+        },
+        {
+          "start": 960,
+          "key": 42,
+          "velocity": 38,
+          "duration": 70
+        },
+        {
+          "start": 1920,
+          "key": 42,
+          "velocity": 38,
+          "duration": 70
+        },
+        {
+          "start": 2880,
+          "key": 42,
+          "velocity": 38,
+          "duration": 70
+        },
+        {
+          "start": 3840,
+          "key": 36,
+          "velocity": 86,
+          "duration": 160
+        },
+        {
+          "start": 5760,
+          "key": 36,
+          "velocity": 86,
+          "duration": 160
+        },
+        {
+          "start": 4800,
+          "key": 38,
+          "velocity": 74,
+          "duration": 140
+        },
+        {
+          "start": 6720,
+          "key": 38,
+          "velocity": 74,
+          "duration": 140
+        },
+        {
+          "start": 3840,
+          "key": 42,
+          "velocity": 38,
+          "duration": 70
+        },
+        {
+          "start": 4800,
+          "key": 42,
+          "velocity": 38,
+          "duration": 70
+        },
+        {
+          "start": 5760,
+          "key": 42,
+          "velocity": 38,
+          "duration": 70
+        },
+        {
+          "start": 6720,
+          "key": 42,
+          "velocity": 38,
+          "duration": 70
+        },
+        {
+          "start": 7680,
+          "key": 42,
+          "velocity": 34,
+          "duration": 70
+        },
+        {
+          "start": 8640,
+          "key": 42,
+          "velocity": 34,
+          "duration": 70
+        },
+        {
+          "start": 9600,
+          "key": 42,
+          "velocity": 34,
+          "duration": 70
+        },
+        {
+          "start": 10560,
+          "key": 42,
+          "velocity": 34,
+          "duration": 70
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Drums",
+      "clip": "Drums Reprise Return",
+      "notes": [
+        {
+          "start": 0,
+          "key": 49,
+          "velocity": 96,
+          "duration": 420
+        },
+        {
+          "start": 0,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 960,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 1920,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 2880,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 960,
+          "key": 38,
+          "velocity": 86,
+          "duration": 150
+        },
+        {
+          "start": 2880,
+          "key": 38,
+          "velocity": 86,
+          "duration": 150
+        },
+        {
+          "start": 0,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 960,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 1920,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 2880,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 3840,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 4800,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 5760,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 6720,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 4800,
+          "key": 38,
+          "velocity": 86,
+          "duration": 150
+        },
+        {
+          "start": 6720,
+          "key": 38,
+          "velocity": 86,
+          "duration": 150
+        },
+        {
+          "start": 3840,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 4800,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 5760,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 6720,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 7680,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 8640,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 9600,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 10560,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 8640,
+          "key": 38,
+          "velocity": 86,
+          "duration": 150
+        },
+        {
+          "start": 10560,
+          "key": 38,
+          "velocity": 86,
+          "duration": 150
+        },
+        {
+          "start": 7680,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 8640,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 9600,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 10560,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 11520,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 12480,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 13440,
+          "key": 36,
+          "velocity": 96,
+          "duration": 170
+        },
+        {
+          "start": 14400,
+          "key": 36,
+          "velocity": 88,
+          "duration": 170
+        },
+        {
+          "start": 12480,
+          "key": 38,
+          "velocity": 86,
+          "duration": 150
+        },
+        {
+          "start": 14400,
+          "key": 38,
+          "velocity": 86,
+          "duration": 150
+        },
+        {
+          "start": 11520,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 12480,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 13440,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        },
+        {
+          "start": 14400,
+          "key": 42,
+          "velocity": 46,
+          "duration": 85
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Pluck",
+      "clip": "Pluck",
+      "notes": [
+        {
+          "start": 4800,
+          "key": 69,
+          "velocity": 58,
+          "duration": 260
+        },
+        {
+          "start": 5280,
+          "key": 72,
+          "velocity": 62,
+          "duration": 260
+        },
+        {
+          "start": 5760,
+          "key": 76,
+          "velocity": 66,
+          "duration": 260
+        },
+        {
+          "start": 12960,
+          "key": 69,
+          "velocity": 62,
+          "duration": 260
+        },
+        {
+          "start": 13440,
+          "key": 72,
+          "velocity": 66,
+          "duration": 260
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Pluck",
+      "clip": "Pluck Bridge B",
+      "notes": [
+        {
+          "start": 0,
+          "key": 60,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 480,
+          "key": 64,
+          "velocity": 78,
+          "duration": 250
+        },
+        {
+          "start": 960,
+          "key": 67,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 1920,
+          "key": 60,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 2400,
+          "key": 67,
+          "velocity": 78,
+          "duration": 250
+        },
+        {
+          "start": 2880,
+          "key": 64,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 3840,
+          "key": 60,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 4320,
+          "key": 64,
+          "velocity": 78,
+          "duration": 250
+        },
+        {
+          "start": 4800,
+          "key": 67,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 5760,
+          "key": 60,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 6240,
+          "key": 67,
+          "velocity": 78,
+          "duration": 250
+        },
+        {
+          "start": 6720,
+          "key": 64,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 7680,
+          "key": 67,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 8160,
+          "key": 71,
+          "velocity": 78,
+          "duration": 250
+        },
+        {
+          "start": 8640,
+          "key": 74,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 9600,
+          "key": 67,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 10080,
+          "key": 74,
+          "velocity": 78,
+          "duration": 250
+        },
+        {
+          "start": 10560,
+          "key": 71,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 11520,
+          "key": 67,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 12000,
+          "key": 71,
+          "velocity": 78,
+          "duration": 250
+        },
+        {
+          "start": 12480,
+          "key": 74,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 13440,
+          "key": 67,
+          "velocity": 70,
+          "duration": 250
+        },
+        {
+          "start": 13920,
+          "key": 74,
+          "velocity": 78,
+          "duration": 250
+        },
+        {
+          "start": 14400,
+          "key": 71,
+          "velocity": 70,
+          "duration": 250
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Pluck",
+      "clip": "Pluck Bridge C",
+      "notes": [
+        {
+          "start": 0,
+          "key": 69,
+          "velocity": 64,
+          "duration": 300
+        },
+        {
+          "start": 960,
+          "key": 76,
+          "velocity": 64,
+          "duration": 300
+        },
+        {
+          "start": 1920,
+          "key": 72,
+          "velocity": 64,
+          "duration": 300
+        },
+        {
+          "start": 2880,
+          "key": 76,
+          "velocity": 64,
+          "duration": 300
+        },
+        {
+          "start": 3840,
+          "key": 65,
+          "velocity": 68,
+          "duration": 300
+        },
+        {
+          "start": 4800,
+          "key": 72,
+          "velocity": 68,
+          "duration": 300
+        },
+        {
+          "start": 5760,
+          "key": 69,
+          "velocity": 68,
+          "duration": 300
+        },
+        {
+          "start": 6720,
+          "key": 72,
+          "velocity": 68,
+          "duration": 300
+        },
+        {
+          "start": 7680,
+          "key": 62,
+          "velocity": 72,
+          "duration": 300
+        },
+        {
+          "start": 8640,
+          "key": 69,
+          "velocity": 72,
+          "duration": 300
+        },
+        {
+          "start": 9600,
+          "key": 65,
+          "velocity": 72,
+          "duration": 300
+        },
+        {
+          "start": 10560,
+          "key": 69,
+          "velocity": 72,
+          "duration": 300
+        },
+        {
+          "start": 14400,
+          "key": 64,
+          "velocity": 72,
+          "duration": 240
+        },
+        {
+          "start": 14880,
+          "key": 71,
+          "velocity": 78,
+          "duration": 240
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Pluck",
+      "clip": "Pluck Reprise Return",
+      "notes": [
+        {
+          "start": 0,
+          "key": 65,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 480,
+          "key": 69,
+          "velocity": 84,
+          "duration": 240
+        },
+        {
+          "start": 960,
+          "key": 72,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 1920,
+          "key": 65,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 2400,
+          "key": 72,
+          "velocity": 84,
+          "duration": 240
+        },
+        {
+          "start": 2880,
+          "key": 69,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 3840,
+          "key": 67,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 4320,
+          "key": 71,
+          "velocity": 84,
+          "duration": 240
+        },
+        {
+          "start": 4800,
+          "key": 74,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 5760,
+          "key": 67,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 6240,
+          "key": 74,
+          "velocity": 84,
+          "duration": 240
+        },
+        {
+          "start": 6720,
+          "key": 71,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 7680,
+          "key": 60,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 8160,
+          "key": 64,
+          "velocity": 84,
+          "duration": 240
+        },
+        {
+          "start": 8640,
+          "key": 67,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 9600,
+          "key": 60,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 10080,
+          "key": 67,
+          "velocity": 84,
+          "duration": 240
+        },
+        {
+          "start": 10560,
+          "key": 64,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 11520,
+          "key": 69,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 12000,
+          "key": 72,
+          "velocity": 84,
+          "duration": 240
+        },
+        {
+          "start": 12480,
+          "key": 76,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 13440,
+          "key": 69,
+          "velocity": 78,
+          "duration": 240
+        },
+        {
+          "start": 13920,
+          "key": 76,
+          "velocity": 84,
+          "duration": 240
+        },
+        {
+          "start": 14400,
+          "key": 72,
+          "velocity": 78,
+          "duration": 240
+        }
+      ]
+    }
+  ]
+}

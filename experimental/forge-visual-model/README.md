@@ -2060,3 +2060,34 @@ Forge clips cannot be renamed; `midi_clip` placement is integer-bar only; and
 exact note tails cannot cross clip ends. No Studio/Rune ingestion, hosted VST3
 playback, realtime CPU benchmark, acoustic listening or commercial-host behavior
 is claimed. WAV/project artifacts remain local and are not committed.
+## FW169–180 three-part bridge study
+
+`cargo run --locked --release --example fw169_180_bridge_production` validates
+the consumable bridge arrangement/evidence for “Northbound Static — three-part
+bridge study”. The walkthrough and regeneration commands are in
+`song-sketch/FW169-180-BRIDGE-PRODUCTION.md`; row-level hashes, exits, mappings,
+comparisons and limitations are in `song-sketch/fw169-180-evidence.json`.
+
+The arrangement is a 16-bar A-minor bridge at 124 BPM: sparse dry breakdown,
+rhythmic lift, tension/gap, then a wet reprise return. It uses five editable
+live-Forge voices (Bass, Drums, Pad, Pluck, Lead), 20 independently editable
+four-bar clips and 362 final notes. Pad expression is pressure-free and uses
+signed Matrix depth; Pluck uses only canonical factory tables `Wire Chime` and
+`Basic`; Lead has both legato and detached alternatives. FW174 maps reusable
+patch controls into physical units and exercises host-backed automation in Hz,
+ratio and seconds.
+
+The wet transition uses automated Verb/Echo return volume offsets, while the
+pre-wet project remains the no-return alternate. FW177 supplies a lower-density
+arrangement whose retained notes are exact timing subsets; FW178 changes only
+`Pluck Bridge C`; FW179 verifies both staged replay and a single 75-action
+complete recipe. The complete recipe applies from blank with exit0/no warnings,
+reopen/validate pass, rebuild is semantically equal after canonicalizing random
+IDs/paths, and block127/block512/rebuild/complete renders are bit-identical.
+Final render SHA-256 is
+`694f41c0e75868bff331ad5c61a44ddbfd5024a20c647a6c53aab13e1be111d4`.
+
+FW180 preserves four executable expressive blockers: direct-Forge clip rename,
+integer-bar-only `midi_clip`, no exact cross-boundary tails, and no copy/duplicate
+section transaction (`unknown op "copy_clip"`). No DSP/product/CLI/Studio/Rune
+or hosted implementation changed; no media/project/binary artifacts are committed.

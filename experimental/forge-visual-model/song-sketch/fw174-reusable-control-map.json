@@ -1,0 +1,674 @@
+{
+  "schema": 1,
+  "fw": "FW174",
+  "meaning": "Continuous Forge patch set values are normalized recipe values; this map denormalizes them with canonical descriptor taper/min/max. Choice/integer controls are already physical labels/counts and are listed separately. Lead includes the FW173 legato patch overlay used by the main arrangement.",
+  "voices": {
+    "Bass": {
+      "continuous": [
+        {
+          "key": "env1.attack",
+          "recipeNormalized": 0.0004,
+          "physical": 0.004,
+          "unit": "s",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 10.0
+        },
+        {
+          "key": "env1.decay",
+          "recipeNormalized": 0.42,
+          "physical": 0.0640372406709591,
+          "unit": "s",
+          "taper": "log",
+          "minimum": 0.0010000000474974513,
+          "maximum": 20.0
+        },
+        {
+          "key": "env1.release",
+          "recipeNormalized": 0.28,
+          "physical": 0.01600620643012775,
+          "unit": "s",
+          "taper": "log",
+          "minimum": 0.0010000000474974513,
+          "maximum": 20.0
+        },
+        {
+          "key": "env1.sustain",
+          "recipeNormalized": 0.62,
+          "physical": 0.62,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "filter1.cutoff",
+          "recipeNormalized": 0.34,
+          "physical": 209.42570961017995,
+          "unit": "Hz",
+          "taper": "log",
+          "minimum": 20.0,
+          "maximum": 20000.0
+        },
+        {
+          "key": "filter1.resonance",
+          "recipeNormalized": 0.16,
+          "physical": 0.16,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "filter1.drive",
+          "recipeNormalized": 0.15,
+          "physical": 5.3999999999999995,
+          "unit": "dB",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 36.0
+        },
+        {
+          "key": "glide.time",
+          "recipeNormalized": 0.014,
+          "physical": 0.028,
+          "unit": "s",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 2.0
+        },
+        {
+          "key": "osc1.pos",
+          "recipeNormalized": 0.28,
+          "physical": 0.28,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc1.level",
+          "recipeNormalized": 0.58,
+          "physical": 0.58,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc1.detune",
+          "recipeNormalized": 0.06,
+          "physical": 6.0,
+          "unit": "cents",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 100.0
+        },
+        {
+          "key": "osc1.spread",
+          "recipeNormalized": 0.18,
+          "physical": 0.18,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc2.pos",
+          "recipeNormalized": 0.08,
+          "physical": 0.08,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc2.level",
+          "recipeNormalized": 0.12,
+          "physical": 0.12,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        }
+      ],
+      "directPhysicalOrChoice": {
+        "mode": "legato",
+        "glide.trigger": "legato",
+        "glide.type": "time",
+        "osc1.table": "Low Voltage",
+        "osc2.table": "Basic",
+        "osc1.unison": 1,
+        "polyphony": 6
+      }
+    },
+    "Drums": {
+      "continuous": [
+        {
+          "key": "env1.attack",
+          "recipeNormalized": 0.0001,
+          "physical": 0.001,
+          "unit": "s",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 10.0
+        },
+        {
+          "key": "env1.decay",
+          "recipeNormalized": 0.18,
+          "physical": 0.005945459377563034,
+          "unit": "s",
+          "taper": "log",
+          "minimum": 0.0010000000474974513,
+          "maximum": 20.0
+        },
+        {
+          "key": "env1.release",
+          "recipeNormalized": 0.14,
+          "physical": 0.004000775823559946,
+          "unit": "s",
+          "taper": "log",
+          "minimum": 0.0010000000474974513,
+          "maximum": 20.0
+        },
+        {
+          "key": "env1.sustain",
+          "recipeNormalized": 0.0,
+          "physical": 0.0,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "filter1.cutoff",
+          "recipeNormalized": 0.62,
+          "physical": 1448.8719201499803,
+          "unit": "Hz",
+          "taper": "log",
+          "minimum": 20.0,
+          "maximum": 20000.0
+        },
+        {
+          "key": "filter1.resonance",
+          "recipeNormalized": 0.25,
+          "physical": 0.25,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "filter1.drive",
+          "recipeNormalized": 0.18,
+          "physical": 6.4799999999999995,
+          "unit": "dB",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 36.0
+        },
+        {
+          "key": "glide.time",
+          "recipeNormalized": 0.0,
+          "physical": 0.0,
+          "unit": "s",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 2.0
+        },
+        {
+          "key": "osc1.pos",
+          "recipeNormalized": 0.5,
+          "physical": 0.5,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc1.level",
+          "recipeNormalized": 0.64,
+          "physical": 0.64,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc1.detune",
+          "recipeNormalized": 0.03,
+          "physical": 3.0,
+          "unit": "cents",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 100.0
+        },
+        {
+          "key": "osc1.spread",
+          "recipeNormalized": 0.1,
+          "physical": 0.1,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc2.pos",
+          "recipeNormalized": 0.34,
+          "physical": 0.34,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc2.level",
+          "recipeNormalized": 0.14,
+          "physical": 0.14,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        }
+      ],
+      "directPhysicalOrChoice": {
+        "mode": "poly",
+        "glide.trigger": "always",
+        "glide.type": "time",
+        "osc1.table": "Sand Tray",
+        "osc2.table": "Basic",
+        "osc1.unison": 1,
+        "polyphony": 8
+      }
+    },
+    "Pad": {
+      "continuous": [
+        {
+          "key": "env1.attack",
+          "recipeNormalized": 0.18,
+          "physical": 1.7999999999999998,
+          "unit": "s",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 10.0
+        },
+        {
+          "key": "env1.decay",
+          "recipeNormalized": 0.7,
+          "physical": 1.0249932447105765,
+          "unit": "s",
+          "taper": "log",
+          "minimum": 0.0010000000474974513,
+          "maximum": 20.0
+        },
+        {
+          "key": "env1.release",
+          "recipeNormalized": 0.62,
+          "physical": 0.46412889315446604,
+          "unit": "s",
+          "taper": "log",
+          "minimum": 0.0010000000474974513,
+          "maximum": 20.0
+        },
+        {
+          "key": "env1.sustain",
+          "recipeNormalized": 0.74,
+          "physical": 0.74,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "filter1.cutoff",
+          "recipeNormalized": 0.44,
+          "physical": 417.8592261708079,
+          "unit": "Hz",
+          "taper": "log",
+          "minimum": 20.0,
+          "maximum": 20000.0
+        },
+        {
+          "key": "filter1.resonance",
+          "recipeNormalized": 0.14,
+          "physical": 0.14,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc1.pos",
+          "recipeNormalized": 0.24,
+          "physical": 0.24,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc1.level",
+          "recipeNormalized": 0.38,
+          "physical": 0.38,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc1.detune",
+          "recipeNormalized": 0.12,
+          "physical": 12.0,
+          "unit": "cents",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 100.0
+        },
+        {
+          "key": "osc1.spread",
+          "recipeNormalized": 0.58,
+          "physical": 0.58,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc2.pos",
+          "recipeNormalized": 0.54,
+          "physical": 0.54,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc2.level",
+          "recipeNormalized": 0.22,
+          "physical": 0.22,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        }
+      ],
+      "directPhysicalOrChoice": {
+        "mode": "poly",
+        "osc1.table": "Underpass Choir",
+        "osc2.table": "Slow Braid",
+        "osc1.unison": 2,
+        "osc2.unison": 2,
+        "polyphony": 6
+      }
+    },
+    "Pluck": {
+      "continuous": [
+        {
+          "key": "env1.attack",
+          "recipeNormalized": 0.0001,
+          "physical": 0.001,
+          "unit": "s",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 10.0
+        },
+        {
+          "key": "env1.decay",
+          "recipeNormalized": 0.24,
+          "physical": 0.01077078147303949,
+          "unit": "s",
+          "taper": "log",
+          "minimum": 0.0010000000474974513,
+          "maximum": 20.0
+        },
+        {
+          "key": "env1.release",
+          "recipeNormalized": 0.18,
+          "physical": 0.005945459377563034,
+          "unit": "s",
+          "taper": "log",
+          "minimum": 0.0010000000474974513,
+          "maximum": 20.0
+        },
+        {
+          "key": "env1.sustain",
+          "recipeNormalized": 0.0,
+          "physical": 0.0,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "filter1.cutoff",
+          "recipeNormalized": 0.72,
+          "physical": 2890.8795414918545,
+          "unit": "Hz",
+          "taper": "log",
+          "minimum": 20.0,
+          "maximum": 20000.0
+        },
+        {
+          "key": "filter1.resonance",
+          "recipeNormalized": 0.2,
+          "physical": 0.2,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "filter1.drive",
+          "recipeNormalized": 0.12,
+          "physical": 4.32,
+          "unit": "dB",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 36.0
+        },
+        {
+          "key": "glide.time",
+          "recipeNormalized": 0.0,
+          "physical": 0.0,
+          "unit": "s",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 2.0
+        },
+        {
+          "key": "osc1.pos",
+          "recipeNormalized": 0.38,
+          "physical": 0.38,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc1.level",
+          "recipeNormalized": 0.48,
+          "physical": 0.48,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc1.detune",
+          "recipeNormalized": 0.04,
+          "physical": 4.0,
+          "unit": "cents",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 100.0
+        },
+        {
+          "key": "osc1.spread",
+          "recipeNormalized": 0.22,
+          "physical": 0.22,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc2.pos",
+          "recipeNormalized": 0.2,
+          "physical": 0.2,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc2.level",
+          "recipeNormalized": 0.1,
+          "physical": 0.1,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        }
+      ],
+      "directPhysicalOrChoice": {
+        "mode": "poly",
+        "glide.trigger": "always",
+        "glide.type": "time",
+        "osc1.table": "Wire Chime",
+        "osc2.table": "Basic",
+        "osc1.unison": 1,
+        "polyphony": 8
+      }
+    },
+    "Lead": {
+      "continuous": [
+        {
+          "key": "env1.attack",
+          "recipeNormalized": 0.0002,
+          "physical": 0.002,
+          "unit": "s",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 10.0
+        },
+        {
+          "key": "env1.decay",
+          "recipeNormalized": 0.52,
+          "physical": 0.17239934348273608,
+          "unit": "s",
+          "taper": "log",
+          "minimum": 0.0010000000474974513,
+          "maximum": 20.0
+        },
+        {
+          "key": "env1.release",
+          "recipeNormalized": 0.38,
+          "physical": 0.043091480071448286,
+          "unit": "s",
+          "taper": "log",
+          "minimum": 0.0010000000474974513,
+          "maximum": 20.0
+        },
+        {
+          "key": "env1.sustain",
+          "recipeNormalized": 0.34,
+          "physical": 0.34,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "filter1.cutoff",
+          "recipeNormalized": 0.62,
+          "physical": 1448.8719201499803,
+          "unit": "Hz",
+          "taper": "log",
+          "minimum": 20.0,
+          "maximum": 20000.0
+        },
+        {
+          "key": "filter1.resonance",
+          "recipeNormalized": 0.13,
+          "physical": 0.13,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "glide.time",
+          "recipeNormalized": 0.028,
+          "physical": 0.056,
+          "unit": "s",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 2.0
+        },
+        {
+          "key": "osc1.pos",
+          "recipeNormalized": 0.4,
+          "physical": 0.4,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc1.level",
+          "recipeNormalized": 0.46,
+          "physical": 0.46,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc1.detune",
+          "recipeNormalized": 0.05,
+          "physical": 5.0,
+          "unit": "cents",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 100.0
+        },
+        {
+          "key": "osc1.spread",
+          "recipeNormalized": 0.22,
+          "physical": 0.22,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc2.pos",
+          "recipeNormalized": 0.34,
+          "physical": 0.34,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        {
+          "key": "osc2.level",
+          "recipeNormalized": 0.11,
+          "physical": 0.11,
+          "unit": "r",
+          "taper": "linear",
+          "minimum": 0.0,
+          "maximum": 1.0
+        }
+      ],
+      "directPhysicalOrChoice": {
+        "mode": "legato",
+        "glide.trigger": "legato",
+        "glide.type": "time",
+        "osc1.table": "Gold Keys",
+        "osc2.table": "Wire Chime",
+        "osc1.unison": 1,
+        "polyphony": 6
+      }
+    }
+  }
+}

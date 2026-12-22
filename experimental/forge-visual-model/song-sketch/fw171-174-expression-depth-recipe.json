@@ -1,0 +1,266 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Pad",
+      "route": [
+        {
+          "slot": 1,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "depth": -0.18
+        },
+        {
+          "slot": 2,
+          "source": "env2",
+          "dest": "osc1.pos",
+          "depth": 0.12
+        },
+        {
+          "slot": 3,
+          "source": "velocity",
+          "dest": "osc1.level",
+          "depth": 0.14
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Bass",
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.22
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Pluck",
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.26
+        },
+        {
+          "slot": 2,
+          "source": "env2",
+          "dest": "osc1.pos",
+          "depth": -0.1
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Lead",
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.3
+        },
+        {
+          "slot": 2,
+          "source": "key",
+          "dest": "osc1.pos",
+          "depth": 0.08
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Bass",
+      "target": "forge:filter1.cutoff",
+      "points": [
+        {
+          "tick": 0,
+          "value": 400
+        },
+        {
+          "tick": 15360,
+          "value": 700
+        },
+        {
+          "tick": 30720,
+          "value": 450
+        },
+        {
+          "tick": 46080,
+          "value": 900
+        },
+        {
+          "tick": 61440,
+          "value": 650
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Pluck",
+      "target": "forge:osc1.pos",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.3
+        },
+        {
+          "tick": 15360,
+          "value": 0.44
+        },
+        {
+          "tick": 30720,
+          "value": 0.36
+        },
+        {
+          "tick": 46080,
+          "value": 0.55
+        },
+        {
+          "tick": 61440,
+          "value": 0.42
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:glide.time",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.012
+        },
+        {
+          "tick": 15360,
+          "value": 0.02
+        },
+        {
+          "tick": 30720,
+          "value": 0.016
+        },
+        {
+          "tick": 46080,
+          "value": 0.04
+        },
+        {
+          "tick": 61440,
+          "value": 0.028
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Pad",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": -0.22
+        },
+        {
+          "tick": 15360,
+          "value": -0.18
+        },
+        {
+          "tick": 30720,
+          "value": -0.1
+        },
+        {
+          "tick": 46080,
+          "value": 0.04
+        },
+        {
+          "tick": 61440,
+          "value": 0.12
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Bass",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.08
+        },
+        {
+          "tick": 15360,
+          "value": 0.18
+        },
+        {
+          "tick": 30720,
+          "value": 0.12
+        },
+        {
+          "tick": 46080,
+          "value": 0.22
+        },
+        {
+          "tick": 61440,
+          "value": 0.18
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Pluck",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.12
+        },
+        {
+          "tick": 15360,
+          "value": 0.2
+        },
+        {
+          "tick": 30720,
+          "value": 0.16
+        },
+        {
+          "tick": 46080,
+          "value": 0.26
+        },
+        {
+          "tick": 61440,
+          "value": 0.22
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.16
+        },
+        {
+          "tick": 15360,
+          "value": 0.22
+        },
+        {
+          "tick": 30720,
+          "value": 0.18
+        },
+        {
+          "tick": 46080,
+          "value": 0.3
+        },
+        {
+          "tick": 61440,
+          "value": 0.24
+        }
+      ]
+    }
+  ]
+}

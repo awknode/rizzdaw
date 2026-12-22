@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "add_return",
+      "name": "Verb",
+      "effect": "reverb"
+    },
+    {
+      "op": "add_return",
+      "name": "Echo",
+      "effect": "delay"
+    },
+    {
+      "op": "route",
+      "track": "Pad",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -16.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "route",
+      "track": "Pluck",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -14.0,
+          "tap": "post"
+        },
+        {
+          "to": "Echo",
+          "db": -20.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "route",
+      "track": "Lead",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -13.0,
+          "tap": "post"
+        },
+        {
+          "to": "Echo",
+          "db": -19.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "route",
+      "track": "Drums",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -26.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "mix",
+      "track": "Verb",
+      "volume_db": -8.0,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Echo",
+      "volume_db": -12.0,
+      "pan": 0.1
+    },
+    {
+      "op": "automate",
+      "track": "Verb",
+      "lane": "volume",
+      "points": [
+        {
+          "tick": 0,
+          "value": -60
+        },
+        {
+          "tick": 30720,
+          "value": -60
+        },
+        {
+          "tick": 42240,
+          "value": -36
+        },
+        {
+          "tick": 46080,
+          "value": -12
+        },
+        {
+          "tick": 48000,
+          "value": 0
+        },
+        {
+          "tick": 61440,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Echo",
+      "lane": "volume",
+      "points": [
+        {
+          "tick": 0,
+          "value": -60
+        },
+        {
+          "tick": 30720,
+          "value": -60
+        },
+        {
+          "tick": 42240,
+          "value": -30
+        },
+        {
+          "tick": 46080,
+          "value": -10
+        },
+        {
+          "tick": 48000,
+          "value": 0
+        },
+        {
+          "tick": 61440,
+          "value": 0
+        }
+      ]
+    }
+  ]
+}

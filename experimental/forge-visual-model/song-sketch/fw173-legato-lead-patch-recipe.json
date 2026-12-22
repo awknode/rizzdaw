@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Lead",
+      "set": {
+        "mode": "legato",
+        "glide.time": 0.028,
+        "glide.trigger": "legato",
+        "env1.release": 0.38,
+        "env1.sustain": 0.34
+      }
+    }
+  ]
+}

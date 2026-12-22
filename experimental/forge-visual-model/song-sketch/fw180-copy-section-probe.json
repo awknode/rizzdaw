@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "copy_clip",
+      "track": "Pluck",
+      "clip": "Pluck Bridge B",
+      "name": "Pluck Bridge B Copy",
+      "at_bar": 17
+    }
+  ]
+}

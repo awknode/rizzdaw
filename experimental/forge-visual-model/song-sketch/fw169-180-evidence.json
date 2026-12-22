@@ -1,0 +1,1282 @@
+{
+  "schema": 1,
+  "fwRange": "FW169-180",
+  "title": "Northbound Static \u2014 three-part bridge study",
+  "basePin": "f4354db306f6b132f69308050e889b0ed813ed51",
+  "cliImplementation": {
+    "commit": "a253de22f1eec1fdfa648440d84bdce49eac0694",
+    "binarySha256": "cb344b63115aac168c061b5950fdff1e444a489a3387e8982cba8a19117f1bf2",
+    "binaryVersion": "rizzdaw-cli 0.9.2"
+  },
+  "boundary": "Consumable recipes/evidence only in experimental/forge-visual-model. No DSP/product/CLI/Studio/Rune/host/package/root/pin mutation. WAV/project outputs stayed local and are not committed.",
+  "recipes": [
+    {
+      "file": "song-sketch/fw169-foundation-bridge-recipe.json",
+      "sha256": "a52b3176daa6cd718917538b122177a5efa9baf2017efa2a6012a231ce2755c8",
+      "bytes": 5315,
+      "actions": 12
+    },
+    {
+      "file": "song-sketch/fw169-section-clips-recipe.json",
+      "sha256": "f5895ef02dc615d43a69d57dd85f419c776fafedeb38491e403f3d2cc115cb46",
+      "bytes": 1984,
+      "actions": 15
+    },
+    {
+      "file": "song-sketch/fw169-176-bridge-notes-recipe.json",
+      "sha256": "806289dd48dd68d7ecc0c4da475f385ca7bc8283b4da46ee49aa92087259a831",
+      "bytes": 45004,
+      "actions": 20
+    },
+    {
+      "file": "song-sketch/fw171-174-expression-depth-recipe.json",
+      "sha256": "63fdcf00fc588129b9692d5a8e1d4d619abb1dc6488d6bc7f7bc9e33d603dbca",
+      "bytes": 4680,
+      "actions": 11
+    },
+    {
+      "file": "song-sketch/fw173-legato-lead-patch-recipe.json",
+      "sha256": "4f648544f7101ec837e63cf547d7db132d303e4490d2281502096fa3140c4b91",
+      "bytes": 267,
+      "actions": 1
+    },
+    {
+      "file": "song-sketch/fw173-detached-lead-alternative-recipe.json",
+      "sha256": "5d4b1b499876061d1cf4cec169737c2b6f03fb2ac4c67575d65e209b12c7bcfc",
+      "bytes": 4829,
+      "actions": 5
+    },
+    {
+      "file": "song-sketch/fw175-wet-reprise-transition-recipe.json",
+      "sha256": "2abf9e071725892d6974ead010c9eb1401ceaa046459592a9c692eca6363d69b",
+      "bytes": 2311,
+      "actions": 10
+    },
+    {
+      "file": "song-sketch/fw176-bridge-mix-recipe.json",
+      "sha256": "c9c00b346979bb66a491b6f55588ec4e0b36f4004abcfb1eea10d772840830ec",
+      "bytes": 528,
+      "actions": 5
+    },
+    {
+      "file": "song-sketch/fw177-low-cost-arrangement-recipe.json",
+      "sha256": "dc1d44b468c194767f88dff9d9a3867f9f175699bf52829c23355a8b7c0f3c88",
+      "bytes": 20997,
+      "actions": 12
+    },
+    {
+      "file": "song-sketch/fw178-pluck-bridge-c-revision-recipe.json",
+      "sha256": "ccea2284b62357513c12de401e58c50302d693cce83ebf5deead18c6ea6ed96b",
+      "bytes": 2174,
+      "actions": 1
+    },
+    {
+      "file": "song-sketch/fw179-complete-bridge-recipe.json",
+      "sha256": "73f0c8e7344346a2303056e09c9ef200b05ab07b455ad46fcdd4efc043aa1624",
+      "bytes": 61997,
+      "actions": 75
+    },
+    {
+      "file": "song-sketch/fw180-copy-section-probe.json",
+      "sha256": "dc9258ccd05b5ed86fe115e96111dbdcbd941904bc4a964bbfd0282ce56108eb",
+      "bytes": 188,
+      "actions": 1
+    }
+  ],
+  "controlMap": {
+    "file": "song-sketch/fw174-reusable-control-map.json",
+    "sha256": "2acf0737869b9ed066b8165ba702fe4db957127f7f0474556a5e0e0285de524d",
+    "bytes": 17054,
+    "examples": {
+      "Bass filter cutoff": {
+        "key": "filter1.cutoff",
+        "recipeNormalized": 0.34,
+        "physical": 209.42570961017995,
+        "unit": "Hz",
+        "taper": "log",
+        "minimum": 20.0,
+        "maximum": 20000.0
+      },
+      "Pad attack": {
+        "key": "env1.attack",
+        "recipeNormalized": 0.18,
+        "physical": 1.7999999999999998,
+        "unit": "s",
+        "taper": "linear",
+        "minimum": 0.0,
+        "maximum": 10.0
+      },
+      "Pluck cutoff": {
+        "key": "filter1.cutoff",
+        "recipeNormalized": 0.72,
+        "physical": 2890.8795414918545,
+        "unit": "Hz",
+        "taper": "log",
+        "minimum": 20.0,
+        "maximum": 20000.0
+      },
+      "Lead glide": {
+        "key": "glide.time",
+        "recipeNormalized": 0.028,
+        "physical": 0.056,
+        "unit": "s",
+        "taper": "linear",
+        "minimum": 0.0,
+        "maximum": 2.0
+      }
+    }
+  },
+  "chain": {
+    "blank": {
+      "exit": 0,
+      "revision": "39ffa87aea3eef9ae011df3098652a4d613987f2c96ac18dcd076e490d8e5618",
+      "warnings": null,
+      "noteCount": null
+    },
+    "apply-01-foundation": {
+      "exit": 0,
+      "revision": "6d98247fd4a07a32c8df85a8e2a1127d8c9983df55ce4113b9fd626e780ee7d6",
+      "warnings": [],
+      "noteCount": 0
+    },
+    "apply-02-clips": {
+      "exit": 0,
+      "revision": "93c2c92edc769b19faa2d052f395f102bee990d31417a9d9d98c20e1bcba9d5c",
+      "warnings": [],
+      "noteCount": 0
+    },
+    "apply-03-notes": {
+      "exit": 0,
+      "revision": "709b0d4cee0c759156d59b172a8520991ca5c61bd12353f998aeea4c45376d91",
+      "warnings": [],
+      "noteCount": 359
+    },
+    "apply-04-expression": {
+      "exit": 0,
+      "revision": "a8a33a2d974fe34b2a9b757232084100ab0074335ccc551834d4f6e0cde63087",
+      "warnings": [],
+      "noteCount": 359
+    },
+    "apply-05-legato": {
+      "exit": 0,
+      "revision": "85b4631d4ef8e0386f7e9e78898f507a6caa042976f6dde72664c4a27460ced1",
+      "warnings": [],
+      "noteCount": 359
+    },
+    "apply-06-mix": {
+      "exit": 0,
+      "revision": "d9ce0fe8c8caa51c5005f3622288a4056bdd602a72df02c9864986903202dc27",
+      "warnings": [],
+      "noteCount": 359
+    },
+    "apply-07-revision": {
+      "exit": 0,
+      "revision": "d88b81c6ebe393b5db4ffda1b5670791f971bc50649e4db38687dcdcec1ff573",
+      "warnings": [],
+      "noteCount": 362
+    },
+    "apply-08-wet": {
+      "exit": 0,
+      "revision": "2ef2fbf85376de8a2bf82218d7c2bfa65932ef5165c8db0f50c5ca5071070310",
+      "warnings": [],
+      "noteCount": 362
+    },
+    "apply-complete": {
+      "exit": 0,
+      "revision": "d17cc53153b46693717b1af6178911799a49143a7c0868ce4ead8457c23f696e",
+      "warnings": [],
+      "noteCount": 362
+    },
+    "apply-detached": {
+      "exit": 0,
+      "revision": "b432a4ff9ab68f1698d9bd4338bda0f0fc1a62f7c9b7efc2a4fe1d094ac8bb94",
+      "warnings": [],
+      "noteCount": 362
+    },
+    "apply-lowcost": {
+      "exit": 0,
+      "revision": "417a3dd8aa66b02c0c5bf197e3e2fec56fdc6ae50ab794dc6571a9f0cdf836d3",
+      "warnings": [],
+      "noteCount": 310
+    }
+  },
+  "project": {
+    "finalSha256": "94660131b74a3b85526907a05eb51754b521a5c3231ad1f8a39a35661d8934b6",
+    "drySha256": "9340a7c1b1f09c66caeab5003a8aab9a6d1a8617926497bc46b2d5e0e88d4038",
+    "detachedSha256": "2e2fac9e3265940e8faedc0d01d080539c3804c3a9ccb7e65da0d2b7b99ca21a",
+    "lowcostSha256": "0ecb73986b0ae6ce63292725ac847e59a79e4c89784225f1d75c3ebcfe145453",
+    "completeSha256": "24fc73c943c5692ac0834025f7dc44b9a3c8a5bca522982d03f5d584ed42b64f",
+    "tracks": 7,
+    "clips": 20,
+    "noteCounts": {
+      "Bass": 62,
+      "Drums": 130,
+      "Pad": 48,
+      "Pluck": 87,
+      "Lead": 35
+    },
+    "totalNotes": 362,
+    "clipMap": {
+      "Bass": [
+        {
+          "name": "Bass",
+          "startTicks": 0,
+          "lengthTicks": 15360,
+          "notes": 8
+        },
+        {
+          "name": "Bass Bridge B",
+          "startTicks": 15360,
+          "lengthTicks": 15360,
+          "notes": 16
+        },
+        {
+          "name": "Bass Bridge C",
+          "startTicks": 30720,
+          "lengthTicks": 15360,
+          "notes": 6
+        },
+        {
+          "name": "Bass Reprise Return",
+          "startTicks": 46080,
+          "lengthTicks": 15360,
+          "notes": 32
+        }
+      ],
+      "Drums": [
+        {
+          "name": "Drums",
+          "startTicks": 0,
+          "lengthTicks": 15360,
+          "notes": 5
+        },
+        {
+          "name": "Drums Bridge B",
+          "startTicks": 15360,
+          "lengthTicks": 15360,
+          "notes": 48
+        },
+        {
+          "name": "Drums Bridge C",
+          "startTicks": 30720,
+          "lengthTicks": 15360,
+          "notes": 20
+        },
+        {
+          "name": "Drums Reprise Return",
+          "startTicks": 46080,
+          "lengthTicks": 15360,
+          "notes": 57
+        }
+      ],
+      "Pad": [
+        {
+          "name": "Pad",
+          "startTicks": 0,
+          "lengthTicks": 15360,
+          "notes": 12
+        },
+        {
+          "name": "Pad Bridge B",
+          "startTicks": 15360,
+          "lengthTicks": 15360,
+          "notes": 12
+        },
+        {
+          "name": "Pad Bridge C",
+          "startTicks": 30720,
+          "lengthTicks": 15360,
+          "notes": 12
+        },
+        {
+          "name": "Pad Reprise Return",
+          "startTicks": 46080,
+          "lengthTicks": 15360,
+          "notes": 12
+        }
+      ],
+      "Pluck": [
+        {
+          "name": "Pluck",
+          "startTicks": 0,
+          "lengthTicks": 15360,
+          "notes": 6
+        },
+        {
+          "name": "Pluck Bridge B",
+          "startTicks": 15360,
+          "lengthTicks": 15360,
+          "notes": 32
+        },
+        {
+          "name": "Pluck Bridge C",
+          "startTicks": 30720,
+          "lengthTicks": 15360,
+          "notes": 17
+        },
+        {
+          "name": "Pluck Reprise Return",
+          "startTicks": 46080,
+          "lengthTicks": 15360,
+          "notes": 32
+        }
+      ],
+      "Lead": [
+        {
+          "name": "Lead",
+          "startTicks": 0,
+          "lengthTicks": 15360,
+          "notes": 0
+        },
+        {
+          "name": "Lead Bridge B",
+          "startTicks": 15360,
+          "lengthTicks": 15360,
+          "notes": 12
+        },
+        {
+          "name": "Lead Bridge C",
+          "startTicks": 30720,
+          "lengthTicks": 15360,
+          "notes": 12
+        },
+        {
+          "name": "Lead Reprise Return",
+          "startTicks": 46080,
+          "lengthTicks": 15360,
+          "notes": 11
+        }
+      ]
+    },
+    "media": {
+      "count": 20,
+      "framesSum": 7432260,
+      "backingDataBytes": 59458080,
+      "backingMiB": 56.703643798828125,
+      "allBackingDataZero": true
+    }
+  },
+  "fw169Bridge": {
+    "form": "16 bars at 124 BPM: three contrasting four-bar bridge parts (A sparse/dry, B lift, C tension/gap) followed by a four-bar wet reprise return",
+    "progression": [
+      "Am",
+      "Am",
+      "F",
+      "F",
+      "C",
+      "C",
+      "G",
+      "G",
+      "Am",
+      "F",
+      "Dm",
+      "E",
+      "F",
+      "G",
+      "C",
+      "Am"
+    ],
+    "clipMap": {
+      "Bass": [
+        {
+          "name": "Bass",
+          "startTicks": 0,
+          "lengthTicks": 15360,
+          "notes": 8
+        },
+        {
+          "name": "Bass Bridge B",
+          "startTicks": 15360,
+          "lengthTicks": 15360,
+          "notes": 16
+        },
+        {
+          "name": "Bass Bridge C",
+          "startTicks": 30720,
+          "lengthTicks": 15360,
+          "notes": 6
+        },
+        {
+          "name": "Bass Reprise Return",
+          "startTicks": 46080,
+          "lengthTicks": 15360,
+          "notes": 32
+        }
+      ],
+      "Drums": [
+        {
+          "name": "Drums",
+          "startTicks": 0,
+          "lengthTicks": 15360,
+          "notes": 5
+        },
+        {
+          "name": "Drums Bridge B",
+          "startTicks": 15360,
+          "lengthTicks": 15360,
+          "notes": 48
+        },
+        {
+          "name": "Drums Bridge C",
+          "startTicks": 30720,
+          "lengthTicks": 15360,
+          "notes": 20
+        },
+        {
+          "name": "Drums Reprise Return",
+          "startTicks": 46080,
+          "lengthTicks": 15360,
+          "notes": 57
+        }
+      ],
+      "Pad": [
+        {
+          "name": "Pad",
+          "startTicks": 0,
+          "lengthTicks": 15360,
+          "notes": 12
+        },
+        {
+          "name": "Pad Bridge B",
+          "startTicks": 15360,
+          "lengthTicks": 15360,
+          "notes": 12
+        },
+        {
+          "name": "Pad Bridge C",
+          "startTicks": 30720,
+          "lengthTicks": 15360,
+          "notes": 12
+        },
+        {
+          "name": "Pad Reprise Return",
+          "startTicks": 46080,
+          "lengthTicks": 15360,
+          "notes": 12
+        }
+      ],
+      "Pluck": [
+        {
+          "name": "Pluck",
+          "startTicks": 0,
+          "lengthTicks": 15360,
+          "notes": 6
+        },
+        {
+          "name": "Pluck Bridge B",
+          "startTicks": 15360,
+          "lengthTicks": 15360,
+          "notes": 32
+        },
+        {
+          "name": "Pluck Bridge C",
+          "startTicks": 30720,
+          "lengthTicks": 15360,
+          "notes": 17
+        },
+        {
+          "name": "Pluck Reprise Return",
+          "startTicks": 46080,
+          "lengthTicks": 15360,
+          "notes": 32
+        }
+      ],
+      "Lead": [
+        {
+          "name": "Lead",
+          "startTicks": 0,
+          "lengthTicks": 15360,
+          "notes": 0
+        },
+        {
+          "name": "Lead Bridge B",
+          "startTicks": 15360,
+          "lengthTicks": 15360,
+          "notes": 12
+        },
+        {
+          "name": "Lead Bridge C",
+          "startTicks": 30720,
+          "lengthTicks": 15360,
+          "notes": 12
+        },
+        {
+          "name": "Lead Reprise Return",
+          "startTicks": 46080,
+          "lengthTicks": 15360,
+          "notes": 11
+        }
+      ]
+    }
+  },
+  "fw170BassAroundDrums": {
+    "design": "Bass attacks are offset from primary kick attacks in bridge A/B/C, use fifth/octave revoicings, then align into a driving reprise.",
+    "bassClipVelocity": [
+      {
+        "clip": "Bass",
+        "count": 8,
+        "velocityRange": [
+          62,
+          68
+        ]
+      },
+      {
+        "clip": "Bass Bridge B",
+        "count": 16,
+        "velocityRange": [
+          70,
+          78
+        ]
+      },
+      {
+        "clip": "Bass Bridge C",
+        "count": 6,
+        "velocityRange": [
+          58,
+          64
+        ]
+      },
+      {
+        "clip": "Bass Reprise Return",
+        "count": 32,
+        "velocityRange": [
+          74,
+          82
+        ]
+      }
+    ],
+    "drumsClipVelocity": [
+      {
+        "clip": "Drums",
+        "count": 5,
+        "velocityRange": [
+          45,
+          92
+        ]
+      },
+      {
+        "clip": "Drums Bridge B",
+        "count": 48,
+        "velocityRange": [
+          42,
+          96
+        ]
+      },
+      {
+        "clip": "Drums Bridge C",
+        "count": 20,
+        "velocityRange": [
+          34,
+          86
+        ]
+      },
+      {
+        "clip": "Drums Reprise Return",
+        "count": 57,
+        "velocityRange": [
+          46,
+          96
+        ]
+      }
+    ]
+  },
+  "fw171PressureFreePad": {
+    "routes": [
+      {
+        "slot": 1,
+        "source": "lfo1",
+        "dest": "filter1.cutoff",
+        "depth": -0.18
+      },
+      {
+        "slot": 2,
+        "source": "env2",
+        "dest": "osc1.pos",
+        "depth": 0.12
+      },
+      {
+        "slot": 3,
+        "source": "velocity",
+        "dest": "osc1.level",
+        "depth": 0.14
+      }
+    ],
+    "pressureFree": "No pressure/aftertouch source appears in pad routes; expression uses transport lfo1, voice-local env2 and velocity. Slot1 automated signed depth ranges -0.22..0.12."
+  },
+  "fw172FactoryPluck": {
+    "tables": [
+      "Wire Chime",
+      "Basic"
+    ],
+    "factoryCatalogEvidence": "Both names occur in the 48-entry canonical fw2 oscillator catalog; Wire Chime family Metal, Basic family Basic.",
+    "editableNotes": 87
+  },
+  "fw173LeadAlternatives": {
+    "main": "legato patch recipe establishes mode legato, glide.trigger legato, normalized glide.time 0.028 (0.056s)",
+    "detachedAlternative": {
+      "sameStartsKeysVelocities": true,
+      "shortenedNotes": 35,
+      "totalLeadNotes": 35,
+      "renderSha256": "f46e1a4c00d93b3af4130229a5040297e8deccc6f0ee01abfae7193e35690156",
+      "sampleDeltaVsFinal": {
+        "maxAbsDelta": 0.01797603163868189,
+        "rmsDelta": 0.00113239155560947,
+        "nonidenticalSamples": 2229291,
+        "bitExact": false
+      }
+    }
+  },
+  "fw174PhysicalUnits": {
+    "automationExamples": {
+      "Bass filter1.cutoff": "400/700/450/900/650 Hz at section boundaries",
+      "Pluck osc1.pos": "0.30/0.44/0.36/0.55/0.42 ratio",
+      "Lead glide.time": "0.012/0.020/0.016/0.040/0.028 seconds"
+    },
+    "mapFile": "song-sketch/fw174-reusable-control-map.json"
+  },
+  "fw175WetTransition": {
+    "design": "Verb/Echo returns exist only in the wet stage; their volume lanes are offset -60dB through the bridge, rise during bar12, and reach 0dB offset in the reprise. The pre-wet project/render is the no-return alternate fallback.",
+    "wetDryBySection": {
+      "bridge A dry breakdown": {
+        "seconds": [
+          0.0,
+          7.742
+        ],
+        "wetPeak": 0.028144467622041702,
+        "wetRms": 0.008698402600362854,
+        "dryPeak": 0.028144477866590023,
+        "dryRms": 0.008698401913358054,
+        "rmsDelta": 6.870048002705076e-10
+      },
+      "bridge B lift": {
+        "seconds": [
+          7.742,
+          15.484
+        ],
+        "wetPeak": 0.041881147772073746,
+        "wetRms": 0.009218519563202333,
+        "dryPeak": 0.041881270706653595,
+        "dryRms": 0.009218515964305648,
+        "rmsDelta": 3.5988966858718774e-09
+      },
+      "bridge C tension/gap": {
+        "seconds": [
+          15.484,
+          23.226
+        ],
+        "wetPeak": 0.0401961337774992,
+        "wetRms": 0.0057879594068073244,
+        "dryPeak": 0.04019615426659584,
+        "dryRms": 0.005787813323544694,
+        "rmsDelta": 1.4608326263064464e-07
+      },
+      "wet reprise return": {
+        "seconds": [
+          23.226,
+          30.968
+        ],
+        "wetPeak": 0.058582084253430367,
+        "wetRms": 0.012617455752229872,
+        "dryPeak": 0.05810451693832874,
+        "dryRms": 0.012614404449639289,
+        "rmsDelta": 3.051302590583241e-06
+      }
+    },
+    "sampleDeltaVsFinal": {
+      "maxAbsDelta": 0.0016471687704324722,
+      "rmsDelta": 0.0001242225731929919,
+      "nonidenticalSamples": 2966379,
+      "bitExact": false
+    },
+    "dryRenderSha256": "c596cd6a367e0d06016c822f48b79ce7ba4669b6a84e94bf0bdc0b5119966296",
+    "finalRenderSha256": "694f41c0e75868bff331ad5c61a44ddbfd5024a20c647a6c53aab13e1be111d4"
+  },
+  "fw176DynamicsAndGaps": {
+    "velocityByTrack": {
+      "Bass": [
+        {
+          "clip": "Bass",
+          "count": 8,
+          "velocityRange": [
+            62,
+            68
+          ]
+        },
+        {
+          "clip": "Bass Bridge B",
+          "count": 16,
+          "velocityRange": [
+            70,
+            78
+          ]
+        },
+        {
+          "clip": "Bass Bridge C",
+          "count": 6,
+          "velocityRange": [
+            58,
+            64
+          ]
+        },
+        {
+          "clip": "Bass Reprise Return",
+          "count": 32,
+          "velocityRange": [
+            74,
+            82
+          ]
+        }
+      ],
+      "Drums": [
+        {
+          "clip": "Drums",
+          "count": 5,
+          "velocityRange": [
+            45,
+            92
+          ]
+        },
+        {
+          "clip": "Drums Bridge B",
+          "count": 48,
+          "velocityRange": [
+            42,
+            96
+          ]
+        },
+        {
+          "clip": "Drums Bridge C",
+          "count": 20,
+          "velocityRange": [
+            34,
+            86
+          ]
+        },
+        {
+          "clip": "Drums Reprise Return",
+          "count": 57,
+          "velocityRange": [
+            46,
+            96
+          ]
+        }
+      ],
+      "Pad": [
+        {
+          "clip": "Pad",
+          "count": 12,
+          "velocityRange": [
+            50,
+            54
+          ]
+        },
+        {
+          "clip": "Pad Bridge B",
+          "count": 12,
+          "velocityRange": [
+            62,
+            66
+          ]
+        },
+        {
+          "clip": "Pad Bridge C",
+          "count": 12,
+          "velocityRange": [
+            46,
+            50
+          ]
+        },
+        {
+          "clip": "Pad Reprise Return",
+          "count": 12,
+          "velocityRange": [
+            78,
+            82
+          ]
+        }
+      ],
+      "Pluck": [
+        {
+          "clip": "Pluck",
+          "count": 6,
+          "velocityRange": [
+            58,
+            66
+          ]
+        },
+        {
+          "clip": "Pluck Bridge B",
+          "count": 32,
+          "velocityRange": [
+            70,
+            78
+          ]
+        },
+        {
+          "clip": "Pluck Bridge C",
+          "count": 17,
+          "velocityRange": [
+            64,
+            78
+          ]
+        },
+        {
+          "clip": "Pluck Reprise Return",
+          "count": 32,
+          "velocityRange": [
+            78,
+            84
+          ]
+        }
+      ],
+      "Lead": [
+        {
+          "clip": "Lead",
+          "count": 0,
+          "velocityRange": [
+            0,
+            0
+          ]
+        },
+        {
+          "clip": "Lead Bridge B",
+          "count": 12,
+          "velocityRange": [
+            72,
+            80
+          ]
+        },
+        {
+          "clip": "Lead Bridge C",
+          "count": 12,
+          "velocityRange": [
+            66,
+            82
+          ]
+        },
+        {
+          "clip": "Lead Reprise Return",
+          "count": 11,
+          "velocityRange": [
+            72,
+            86
+          ]
+        }
+      ]
+    },
+    "silentPickupGaps": [
+      "Drums Bridge C has no notes in local ticks 11520..15360 (the full fourth bar).",
+      "Pluck Bridge C has no notes in local ticks 11520..14400 (beats 1-3 of the fourth bar), then pickup notes at 14400 and 14880.",
+      "Lead intro clip is intentionally empty; the lead enters only in Bridge B."
+    ]
+  },
+  "fw177LowCost": {
+    "recipe": {
+      "file": "song-sketch/fw177-low-cost-arrangement-recipe.json",
+      "sha256": "dc1d44b468c194767f88dff9d9a3867f9f175699bf52829c23355a8b7c0f3c88",
+      "bytes": 20997,
+      "actions": 12
+    },
+    "design": "retained notes are an exact subset of the full arrangement; offbeat hats and selected pluck notes are removed and unison/polyphony reduced",
+    "keptExactSubsetNotes": 165,
+    "removedNotes": 52,
+    "finalLowcostNotes": 310,
+    "renderSha256": "c79e46aa92475024f0250e2f1847f3a2314676df1248233fa89acfd09238046d",
+    "sampleDeltaVsFinal": {
+      "maxAbsDelta": 0.02647307887673378,
+      "rmsDelta": 0.0034642142823279954,
+      "nonidenticalSamples": 2967098,
+      "bitExact": false
+    },
+    "caution": "No realtime CPU or benchmark claim; low-cost here means lower note/voice density with preserved timing."
+  },
+  "fw178SingleClipRevision": {
+    "changedOnly": [
+      {
+        "track": "Pluck",
+        "clip": "Pluck Bridge C",
+        "beforeNotes": 14,
+        "afterNotes": 17
+      }
+    ],
+    "untouched": "All other clips in all tracks are exactly unchanged."
+  },
+  "fw179CompleteRecipeAndExport": {
+    "completeRecipe": {
+      "file": "song-sketch/fw179-complete-bridge-recipe.json",
+      "sha256": "73f0c8e7344346a2303056e09c9ef200b05ab07b455ad46fcdd4efc043aa1624",
+      "bytes": 61997,
+      "actions": 75
+    },
+    "applyExit": 0,
+    "applyRevision": "d17cc53153b46693717b1af6178911799a49143a7c0868ce4ead8457c23f696e",
+    "applyWarnings": [],
+    "renderExit": 0,
+    "renderSha256": "694f41c0e75868bff331ad5c61a44ddbfd5024a20c647a6c53aab13e1be111d4",
+    "completeRenderBitExactFinal": true,
+    "freshReplay": "blank plus eight staged applies all exit0; canonical project comparison after random-ID/path normalization is semantically equal; independent rebuild render is bit-exact",
+    "rebuildRenderBitExact": true,
+    "block127Equals512": true,
+    "inspectValidate": "inspect exit0 with no warnings; validate exit0"
+  },
+  "renders": {
+    "fw169-dry-b512": {
+      "sha256": "c596cd6a367e0d06016c822f48b79ce7ba4669b6a84e94bf0bdc0b5119966296",
+      "bytes": 11891684,
+      "rate": 48000,
+      "channels": 2,
+      "frames": 1486452,
+      "seconds": 30.96775,
+      "all": {
+        "peak": 0.05810451693832874,
+        "rms": 0.009397675445526074
+      },
+      "sections": {
+        "bridge A dry breakdown": {
+          "peak": 0.028144477866590023,
+          "rms": 0.008698401913358054,
+          "seconds": [
+            0.0,
+            7.742
+          ]
+        },
+        "bridge B lift": {
+          "peak": 0.041881270706653595,
+          "rms": 0.009218515964305648,
+          "seconds": [
+            7.742,
+            15.484
+          ]
+        },
+        "bridge C tension/gap": {
+          "peak": 0.04019615426659584,
+          "rms": 0.005787813323544694,
+          "seconds": [
+            15.484,
+            23.226
+          ]
+        },
+        "wet reprise return": {
+          "peak": 0.05810451693832874,
+          "rms": 0.012614404449639289,
+          "seconds": [
+            23.226,
+            30.968
+          ]
+        }
+      }
+    },
+    "fw169-final-b512": {
+      "sha256": "694f41c0e75868bff331ad5c61a44ddbfd5024a20c647a6c53aab13e1be111d4",
+      "bytes": 11891684,
+      "rate": 48000,
+      "channels": 2,
+      "frames": 1486452,
+      "seconds": 30.96775,
+      "all": {
+        "peak": 0.058582084253430367,
+        "rms": 0.009398722978275868
+      },
+      "sections": {
+        "bridge A dry breakdown": {
+          "peak": 0.028144467622041702,
+          "rms": 0.008698402600362854,
+          "seconds": [
+            0.0,
+            7.742
+          ]
+        },
+        "bridge B lift": {
+          "peak": 0.041881147772073746,
+          "rms": 0.009218519563202333,
+          "seconds": [
+            7.742,
+            15.484
+          ]
+        },
+        "bridge C tension/gap": {
+          "peak": 0.0401961337774992,
+          "rms": 0.0057879594068073244,
+          "seconds": [
+            15.484,
+            23.226
+          ]
+        },
+        "wet reprise return": {
+          "peak": 0.058582084253430367,
+          "rms": 0.012617455752229872,
+          "seconds": [
+            23.226,
+            30.968
+          ]
+        }
+      }
+    },
+    "fw169-final-b127": {
+      "sha256": "694f41c0e75868bff331ad5c61a44ddbfd5024a20c647a6c53aab13e1be111d4",
+      "bytes": 11891684,
+      "rate": 48000,
+      "channels": 2,
+      "frames": 1486452,
+      "seconds": 30.96775,
+      "all": {
+        "peak": 0.058582084253430367,
+        "rms": 0.009398722978275868
+      },
+      "sections": {
+        "bridge A dry breakdown": {
+          "peak": 0.028144467622041702,
+          "rms": 0.008698402600362854,
+          "seconds": [
+            0.0,
+            7.742
+          ]
+        },
+        "bridge B lift": {
+          "peak": 0.041881147772073746,
+          "rms": 0.009218519563202333,
+          "seconds": [
+            7.742,
+            15.484
+          ]
+        },
+        "bridge C tension/gap": {
+          "peak": 0.0401961337774992,
+          "rms": 0.0057879594068073244,
+          "seconds": [
+            15.484,
+            23.226
+          ]
+        },
+        "wet reprise return": {
+          "peak": 0.058582084253430367,
+          "rms": 0.012617455752229872,
+          "seconds": [
+            23.226,
+            30.968
+          ]
+        }
+      }
+    },
+    "fw169-detached-b512": {
+      "sha256": "f46e1a4c00d93b3af4130229a5040297e8deccc6f0ee01abfae7193e35690156",
+      "bytes": 11891684,
+      "rate": 48000,
+      "channels": 2,
+      "frames": 1486452,
+      "seconds": 30.96775,
+      "all": {
+        "peak": 0.05920684523880482,
+        "rms": 0.00931867271161578
+      },
+      "sections": {
+        "bridge A dry breakdown": {
+          "peak": 0.028144467622041702,
+          "rms": 0.008698402600362854,
+          "seconds": [
+            0.0,
+            7.742
+          ]
+        },
+        "bridge B lift": {
+          "peak": 0.04186788201332092,
+          "rms": 0.009105173225546223,
+          "seconds": [
+            7.742,
+            15.484
+          ]
+        },
+        "bridge C tension/gap": {
+          "peak": 0.040196146816015244,
+          "rms": 0.005647275250769332,
+          "seconds": [
+            15.484,
+            23.226
+          ]
+        },
+        "wet reprise return": {
+          "peak": 0.05920684523880482,
+          "rms": 0.012525675207415673,
+          "seconds": [
+            23.226,
+            30.968
+          ]
+        }
+      }
+    },
+    "fw169-lowcost-b512": {
+      "sha256": "c79e46aa92475024f0250e2f1847f3a2314676df1248233fa89acfd09238046d",
+      "bytes": 11891684,
+      "rate": 48000,
+      "channels": 2,
+      "frames": 1486452,
+      "seconds": 30.96775,
+      "all": {
+        "peak": 0.04973512701690197,
+        "rms": 0.009547348993568539
+      },
+      "sections": {
+        "bridge A dry breakdown": {
+          "peak": 0.02852698229253292,
+          "rms": 0.0086816303608227,
+          "seconds": [
+            0.0,
+            7.742
+          ]
+        },
+        "bridge B lift": {
+          "peak": 0.04488523304462433,
+          "rms": 0.009592085796344903,
+          "seconds": [
+            7.742,
+            15.484
+          ]
+        },
+        "bridge C tension/gap": {
+          "peak": 0.04124719835817814,
+          "rms": 0.0058724382242697805,
+          "seconds": [
+            15.484,
+            23.226
+          ]
+        },
+        "wet reprise return": {
+          "peak": 0.04973512701690197,
+          "rms": 0.01275708214583943,
+          "seconds": [
+            23.226,
+            30.968
+          ]
+        }
+      }
+    }
+  },
+  "fw180LandmarksAndGaps": {
+    "musicalLandmarks": {
+      "bridge A dry breakdown": {
+        "seconds": [
+          0.0,
+          7.742
+        ],
+        "wetPeak": 0.028144467622041702,
+        "wetRms": 0.008698402600362854,
+        "dryPeak": 0.028144477866590023,
+        "dryRms": 0.008698401913358054,
+        "rmsDelta": 6.870048002705076e-10
+      },
+      "bridge B lift": {
+        "seconds": [
+          7.742,
+          15.484
+        ],
+        "wetPeak": 0.041881147772073746,
+        "wetRms": 0.009218519563202333,
+        "dryPeak": 0.041881270706653595,
+        "dryRms": 0.009218515964305648,
+        "rmsDelta": 3.5988966858718774e-09
+      },
+      "bridge C tension/gap": {
+        "seconds": [
+          15.484,
+          23.226
+        ],
+        "wetPeak": 0.0401961337774992,
+        "wetRms": 0.0057879594068073244,
+        "dryPeak": 0.04019615426659584,
+        "dryRms": 0.005787813323544694,
+        "rmsDelta": 1.4608326263064464e-07
+      },
+      "wet reprise return": {
+        "seconds": [
+          23.226,
+          30.968
+        ],
+        "wetPeak": 0.058582084253430367,
+        "wetRms": 0.012617455752229872,
+        "dryPeak": 0.05810451693832874,
+        "dryRms": 0.012614404449639289,
+        "rmsDelta": 3.051302590583241e-06
+      }
+    },
+    "smallestExpressiveBlockers": [
+      {
+        "gap": "initial direct Forge clip cannot be renamed",
+        "recipe": "song-sketch/fw168-rename-intro-clip-probe.json",
+        "exit": 64,
+        "error": {
+          "code": "invalid_action",
+          "index": 0,
+          "message": "clip: use notes or compose to edit a direct Forge MIDI pattern"
+        }
+      },
+      {
+        "gap": "midi_clip placement remains integer-bar only",
+        "recipe": "song-sketch/fw168-tick-cut-probe.json",
+        "exit": 64,
+        "error": {
+          "code": "invalid_action",
+          "index": 0,
+          "message": "at_bar: expected {\"maximum\":260416,\"minimum\":1,\"type\":\"integer\"}"
+        }
+      },
+      {
+        "gap": "exact note tails cannot cross clip ends",
+        "recipe": "song-sketch/fw160-exact-tail-crossing-probe.json",
+        "exit": 64,
+        "error": {
+          "code": "invalid_action",
+          "index": 0,
+          "message": "notes[0] needs positive duration within 0..3840 ticks"
+        }
+      },
+      {
+        "gap": "no copy_clip/section duplicate transaction exists in this CLI",
+        "recipe": {
+          "file": "song-sketch/fw180-copy-section-probe.json",
+          "sha256": "dc9258ccd05b5ed86fe115e96111dbdcbd941904bc4a964bbfd0282ce56108eb",
+          "bytes": 188,
+          "actions": 1
+        },
+        "exit": 64,
+        "error": {
+          "code": "invalid_action",
+          "index": 0,
+          "message": "unknown op \"copy_clip\"; see actions"
+        }
+      }
+    ]
+  },
+  "counts": {
+    "directCliInvocations": 35,
+    "exit0": 31,
+    "intentionalExit64": 4,
+    "positiveStagedApplyCommands": 8,
+    "completeRecipeActions": 75,
+    "notes": 362,
+    "clips": 20,
+    "mediaRows": 20
+  },
+  "limitations": [
+    "No Studio/Rune ingestion, hosted plugin playback, acoustic listening or commercial-host claim.",
+    "The wet return is verified structurally and by nonidentical output, but no loudness-matched perceptual evaluation is claimed.",
+    "Low-cost means reduced note/voice density only; no CPU benchmark claim.",
+    "Intro/first clips remain track-named because direct-Forge clip rename is still blocked."
+  ],
+  "supportFiles": {
+    "walkthrough": {
+      "path": "song-sketch/FW169-180-BRIDGE-PRODUCTION.md",
+      "sha256": "21ddbec36ac12d1b252c7a71fd81cf5ac50568998fb0a891a2257c27d46a1b5d",
+      "bytes": 7751
+    },
+    "example": {
+      "path": "examples/fw169_180_bridge_production.rs",
+      "sha256": "7ac0a20a199a4eb973ae30280e87a4aba278ec7449c1456cd444805a3b3b5e82",
+      "bytes": 7405
+    },
+    "readme": {
+      "path": "README.md",
+      "sha256": "791993e391b7faa8e6e6f8b41d4fe452edd116a7b798da08f4f30ecb94411e3c",
+      "bytes": 121433
+    }
+  }
+}

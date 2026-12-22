@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "mix",
+      "track": "Bass",
+      "volume_db": -2.5,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Drums",
+      "volume_db": -4.0,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Pad",
+      "volume_db": -6.5,
+      "pan": -0.16
+    },
+    {
+      "op": "mix",
+      "track": "Pluck",
+      "volume_db": -5.0,
+      "pan": 0.12
+    },
+    {
+      "op": "mix",
+      "track": "Lead",
+      "volume_db": -5.0,
+      "pan": 0.18
+    }
+  ]
+}

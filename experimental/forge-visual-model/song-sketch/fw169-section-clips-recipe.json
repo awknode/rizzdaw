@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "midi_clip",
+      "track": "Bass",
+      "name": "Bass Bridge B",
+      "at_bar": 5,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Bass",
+      "name": "Bass Bridge C",
+      "at_bar": 9,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Bass",
+      "name": "Bass Reprise Return",
+      "at_bar": 13,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Drums Bridge B",
+      "at_bar": 5,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Drums Bridge C",
+      "at_bar": 9,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Drums Reprise Return",
+      "at_bar": 13,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Pad",
+      "name": "Pad Bridge B",
+      "at_bar": 5,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Pad",
+      "name": "Pad Bridge C",
+      "at_bar": 9,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Pad",
+      "name": "Pad Reprise Return",
+      "at_bar": 13,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Pluck",
+      "name": "Pluck Bridge B",
+      "at_bar": 5,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Pluck",
+      "name": "Pluck Bridge C",
+      "at_bar": 9,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Pluck",
+      "name": "Pluck Reprise Return",
+      "at_bar": 13,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Lead Bridge B",
+      "at_bar": 5,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Lead Bridge C",
+      "at_bar": 9,
+      "bars": 4
+    },
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Lead Reprise Return",
+      "at_bar": 13,
+      "bars": 4
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Pluck",
+      "clip": "Pluck Bridge C",
+      "notes": [
+        {
+          "start": 0,
+          "key": 69,
+          "velocity": 64,
+          "duration": 300
+        },
+        {
+          "start": 960,
+          "key": 76,
+          "velocity": 64,
+          "duration": 300
+        },
+        {
+          "start": 1440,
+          "key": 74,
+          "velocity": 66,
+          "duration": 240
+        },
+        {
+          "start": 1920,
+          "key": 72,
+          "velocity": 64,
+          "duration": 300
+        },
+        {
+          "start": 2880,
+          "key": 76,
+          "velocity": 64,
+          "duration": 300
+        },
+        {
+          "start": 3840,
+          "key": 65,
+          "velocity": 68,
+          "duration": 300
+        },
+        {
+          "start": 4800,
+          "key": 72,
+          "velocity": 68,
+          "duration": 300
+        },
+        {
+          "start": 5280,
+          "key": 77,
+          "velocity": 68,
+          "duration": 240
+        },
+        {
+          "start": 5760,
+          "key": 69,
+          "velocity": 68,
+          "duration": 300
+        },
+        {
+          "start": 6720,
+          "key": 72,
+          "velocity": 68,
+          "duration": 300
+        },
+        {
+          "start": 7680,
+          "key": 62,
+          "velocity": 72,
+          "duration": 300
+        },
+        {
+          "start": 8640,
+          "key": 69,
+          "velocity": 72,
+          "duration": 300
+        },
+        {
+          "start": 9120,
+          "key": 81,
+          "velocity": 70,
+          "duration": 240
+        },
+        {
+          "start": 9600,
+          "key": 65,
+          "velocity": 72,
+          "duration": 300
+        },
+        {
+          "start": 10560,
+          "key": 69,
+          "velocity": 72,
+          "duration": 300
+        },
+        {
+          "start": 14400,
+          "key": 64,
+          "velocity": 72,
+          "duration": 240
+        },
+        {
+          "start": 14880,
+          "key": 71,
+          "velocity": 78,
+          "duration": 240
+        }
+      ]
+    }
+  ]
+}
