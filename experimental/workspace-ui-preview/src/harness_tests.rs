@@ -2586,3 +2586,106 @@ fn uiw20_stack_is_exactly_supplied_and_stale_refused() {
     });
     assert!(intents.is_empty(), "stale refused");
 }
+
+// ---------------------------------------------------------------------
+// UIW21: drop overlay — active-only rendering, honest accepts.
+use crate::workspace_ui::drop_overlay::{DropOverlayAction, ROW_HEIGHT, target_at};
+
+fn reset_drop(rt: &mut Runtime<Preview>) {
+    rt.state.drop_overlays[0].active = true;
+    rt.state.drop_overlays[0].revision += 1;
+}
+
+#[test]
+fn uiw21_inactive_renders_nothing() {
+    let mut rt = tall_runtime(1.0);
+    rt.state.drop_overlays[0].active = false;
+    rt.frame(0.016);
+    assert!(rt.find("wui-drop-drop-inactive").is_some(), "inactive keyed");
+    assert!(rt.find("wui-drop-drop-target-new-track").is_none(), "no targets when inactive");
+}
+
+#[test]
+fn uiw21_target_geometry_shared() {
+    let rt = tall_runtime(1.0);
+    let m = &rt.state.drop_overlays[0];
+    assert_eq!(target_at(m, 10.0, 1.0), Some(0));
+    assert_eq!(target_at(m, 10.0, ROW_HEIGHT + 1.0), Some(1));
+    assert_eq!(target_at(m, 10.0, ROW_HEIGHT * 2.0 + 1.0), Some(2));
+    assert_eq!(target_at(m, 10.0, ROW_HEIGHT * 3.0 + 1.0), None, "past last row is empty");
+    assert_eq!(target_at(m, -1.0, 5.0), None, "outside width is empty");
+}
+
+#[test]
+fn uiw21_release_dispatches_only_accepting_targets() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Accepting target row 0.
+    let rev = rt.state.drop_overlays[0].revision;
+    let intents = crate::workspace_ui::drop_overlay::reduce(&mut rt.state, DropOverlayAction::Release {
+        overlay: "drop".into(), x: 20.0, y: 10.0, revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("target: \"new-track\""), "correct target key: {:?}", intents[0]);
+    reset_drop(&mut rt);
+    // Non-accepting row 2 dispatches nothing.
+    let rev = rt.state.drop_overlays[0].revision;
+    let intents = crate::workspace_ui::drop_overlay::reduce(&mut rt.state, DropOverlayAction::Release {
+        overlay: "drop".into(), x: 20.0, y: ROW_HEIGHT * 2.0 + 5.0, revision: rev,
+    });
+    assert!(intents.is_empty(), "non-accepting target never dispatches");
+    reset_drop(&mut rt);
+    // Empty space below targets.
+    let rev = rt.state.drop_overlays[0].revision;
+    let intents = crate::workspace_ui::drop_overlay::reduce(&mut rt.state, DropOverlayAction::Release {
+        overlay: "drop".into(), x: 20.0, y: ROW_HEIGHT * 3.0 + 20.0, revision: rev,
+    });
+    assert!(intents.is_empty(), "empty space never dispatches");
+}
+
+#[test]
+fn uiw21_escape_and_inactive_and_stale_refuse() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Escape while active → typed CancelRequested.
+    let rev = rt.state.drop_overlays[0].revision;
+    let intents = crate::workspace_ui::drop_overlay::reduce(&mut rt.state, DropOverlayAction::CancelRequest {
+        overlay: "drop".into(), revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("CancelRequested"));
+    reset_drop(&mut rt);
+    // Stale revision refuses.
+    let intents = crate::workspace_ui::drop_overlay::reduce(&mut rt.state, DropOverlayAction::Release {
+        overlay: "drop".into(), x: 20.0, y: 5.0, revision: 99,
+    });
+    assert!(intents.is_empty(), "stale refused");
+    // Inactive overlay refuses everything.
+    rt.state.drop_overlays[0].active = false;
+    let rev = rt.state.drop_overlays[0].revision;
+    let intents = crate::workspace_ui::drop_overlay::reduce(&mut rt.state, DropOverlayAction::Release {
+        overlay: "drop".into(), x: 20.0, y: 5.0, revision: rev,
+    });
+    assert!(intents.is_empty(), "inactive never dispatches");
+}
+
+#[test]
+fn uiw21_pointer_release_through_real_input() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // The overlay element itself is the drag surface; press+release inside
+    // row 0 region of the overlay. Find the overlay element rect.
+    let el = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-drop-drop"))
+        .expect("overlay").rect;
+    let x = el[0] + 20.0;
+    let y = el[1] + 10.0; // within first row
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    let delivered = rt.state.log.iter().any(|l| l.contains("DropDelivered"));
+    assert!(delivered, "real pointer release delivers: {:?}", rt.state.log);
+    assert!(!rt.state.drop_overlays[0].active, "host truth ends the gesture");
+}

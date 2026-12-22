@@ -27,6 +27,7 @@ use workspace_ui::strings::{StringsHost, StringsIntent, StringsModel, StringsUi}
 use workspace_ui::multiband::{MultibandHost, MultibandIntent, MultibandModel, MultibandUi};
 use workspace_ui::envelope::{EnvelopeHost, EnvelopeIntent, EnvelopeModel, EnvelopeStage, EnvelopeUi};
 use workspace_ui::oscillator::{OscillatorHost, OscillatorIntent, OscillatorModel, OscillatorUi};
+use workspace_ui::drop_overlay::{DropOverlayHost, DropOverlayIntent, DropOverlayModel, DropOverlayUi, DropTarget};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -47,6 +48,8 @@ pub struct Preview {
     envelopes: Vec<EnvelopeModel>,
     oscillator_ui: OscillatorUi,
     oscillators: Vec<OscillatorModel>,
+    drop_overlay_ui: DropOverlayUi,
+    drop_overlays: Vec<DropOverlayModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -263,6 +266,18 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            drop_overlay_ui: DropOverlayUi::default(),
+            drop_overlays: vec![DropOverlayModel {
+                key: "drop".to_owned(),
+                active: true,
+                payload_label: Some("bass.wav".to_owned()),
+                targets: vec![
+                    DropTarget { key: "new-track".into(), label: "New track".into(), accepts: true },
+                    DropTarget { key: "replacer".into(), label: "Replace selection".into(), accepts: true },
+                    DropTarget { key: "frozen-lane".into(), label: "Frozen lane".into(), accepts: false },
+                ],
+                revision: 1,
+            }],
             oscillator_ui: OscillatorUi::default(),
             oscillators: vec![{
                 // Supplied-slice fixture: a saw-ish and sine-ish stack,
@@ -434,6 +449,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::multiband::view::<Preview>(s, _cx, t, &s.multibands[0]));
     root = root.child(workspace_ui::envelope::view::<Preview>(s, _cx, t, &s.envelopes[0]));
     root = root.child(workspace_ui::oscillator::view::<Preview>(s, _cx, t, &s.oscillators[0]));
+    root = root.child(workspace_ui::drop_overlay::view::<Preview>(s, _cx, t, &s.drop_overlays[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -745,5 +761,23 @@ impl OscillatorHost for Preview {
         let OscillatorIntent::SetPosition { position, .. } = intent;
         self.oscillators[0].position = position;
         self.oscillators[0].revision += 1;
+    }
+}
+
+impl DropOverlayHost for Preview {
+    fn drop_overlay_ui(&self) -> &DropOverlayUi {
+        &self.drop_overlay_ui
+    }
+    fn drop_overlay_ui_mut(&mut self) -> &mut DropOverlayUi {
+        &mut self.drop_overlay_ui
+    }
+    fn drop_overlay_model(&self, key: &str) -> Option<&DropOverlayModel> {
+        self.drop_overlays.iter().find(|m| m.key == key)
+    }
+    fn emit_drop_overlay(&mut self, intent: DropOverlayIntent) {
+        self.log.push(format!("{intent:?}"));
+        // Host truth: a delivered drop or cancel ends the gesture.
+        self.drop_overlays[0].active = false;
+        self.drop_overlays[0].revision += 1;
     }
 }

@@ -17,6 +17,7 @@ pub mod eq;
 pub mod menu;
 pub mod multiband;
 pub mod oscillator;
+pub mod drop_overlay;
 pub mod patterns;
 pub mod precision;
 pub mod strings;
