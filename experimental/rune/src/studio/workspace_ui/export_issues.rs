@@ -133,10 +133,25 @@ pub fn view(t: Tokens, model: &ExportIssueModel, width: f32) -> El {
                     );
                 }
                 if count > MAX_MOUNTED {
+                    // Bounded overflow help: first few hidden names plus the
+                    // exact remaining count — never the full unbounded list.
+                    let hidden: Vec<&str> = names
+                        .iter()
+                        .skip(MAX_MOUNTED)
+                        .take(4)
+                        .map(String::as_str)
+                        .collect();
+                    let rest = count - MAX_MOUNTED - hidden.len();
+                    let help = if rest > 0 {
+                        format!("hidden: {} … and {rest} more", hidden.join(", "))
+                    } else {
+                        format!("hidden: {}", hidden.join(", "))
+                    };
                     root = root.child(
                         text(format!("+{} more", count - MAX_MOUNTED))
                             .font(CAPTION)
                             .color(t.secondary)
+                            .help(help)
                             .key(format!("{key}-overflow")),
                     );
                 }

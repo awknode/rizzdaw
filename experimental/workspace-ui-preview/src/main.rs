@@ -46,6 +46,7 @@ pub struct Preview {
     pub cue_meters: Vec<workspace_ui::cue_meter::CueMeterModel>,
     pub cue_compact_width: f32,
     pub export_issues: Vec<workspace_ui::export_issues::ExportIssueModel>,
+    pub export_issues_width: f32,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -390,6 +391,7 @@ impl Default for Preview {
             }],
             send_strip_ui: workspace_ui::send_strip::SendStripUi::default(),
             cue_compact_width: 300.0,
+            export_issues_width: 480.0,
             export_issues: vec![
                 workspace_ui::export_issues::ExportIssueModel {
                     key: "ex".into(), job: 1,
@@ -792,7 +794,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
         root = root.child(workspace_ui::cue_meter::compact(t, m, s.cue_compact_width));
     }
     for m in s.export_issues.iter() {
-        root = root.child(workspace_ui::export_issues::view(t, m, 480.0));
+        root = root.child(workspace_ui::export_issues::view(t, m, s.export_issues_width));
     }
     root = root.child(workspace_ui::cue_meter::view::<Preview>(s, _cx, t, &s.cue_meters[0]));
     root = root.child(workspace_ui::cue_meter::view::<Preview>(s, _cx, t, &s.cue_meters[1]));
