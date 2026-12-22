@@ -2067,6 +2067,10 @@ pub enum TransactionError {
     InvalidProviderRestoration {
         reason: &'static str,
     },
+    ReopenFallbackFailed {
+        preferred: Box<TransactionError>,
+        fallback: Box<TransactionError>,
+    },
 }
 
 impl fmt::Display for TransactionError {
@@ -2133,6 +2137,13 @@ impl fmt::Display for TransactionError {
             Self::InvalidProviderRestoration { reason } => {
                 write!(f, "invalid provider restoration: {reason}")
             }
+            Self::ReopenFallbackFailed {
+                preferred,
+                fallback,
+            } => write!(
+                f,
+                "reopen failed at preferred destination ({preferred}) and fallback ({fallback})"
+            ),
         }
     }
 }
@@ -2413,6 +2424,45 @@ impl WorkspaceTransaction {
             detached.closed.remove(closed_index);
         }
         self.replace_staged(detached, panels)
+    }
+
+    /// Reopen a closed panel at its prior host destination, falling back to a
+    /// host-supplied default when the prior destination or its complete
+    /// validated result is invalid. Each destination is tried independently in
+    /// a fresh candidate; failure of both candidates is atomic and reports both
+    /// precise errors.
+    pub fn reopen_panel_with_fallback(
+        &mut self,
+        panels: &PanelCatalog,
+        request: ReopenPanelWithFallbackRequest,
+    ) -> Result<ReopenPanelWithFallbackReport, TransactionError> {
+        if !closed_contains_panel(&self.workspace.closed, request.panel) {
+            return Err(TransactionError::PanelNotClosed {
+                panel: request.panel,
+            });
+        }
+        let preferred_error =
+            match self.try_reopen_panel_target(panels, request.panel, request.preferred) {
+                Ok(()) => {
+                    return Ok(ReopenPanelWithFallbackReport {
+                        used: ReopenDestinationUsed::Preferred,
+                    });
+                }
+                Err(error) => error,
+            };
+        let fallback_error =
+            match self.try_reopen_panel_target(panels, request.panel, request.fallback) {
+                Ok(()) => {
+                    return Ok(ReopenPanelWithFallbackReport {
+                        used: ReopenDestinationUsed::Fallback,
+                    });
+                }
+                Err(error) => error,
+            };
+        Err(TransactionError::ReopenFallbackFailed {
+            preferred: Box::new(preferred_error),
+            fallback: Box::new(fallback_error),
+        })
     }
 
     /// Collapse a visible group out of the solved content projection without
@@ -3109,6 +3159,21 @@ impl WorkspaceTransaction {
         committed.revision = next_revision;
         *target = committed;
         Ok(next_revision)
+    }
+
+    fn try_reopen_panel_target(
+        &mut self,
+        panels: &PanelCatalog,
+        panel: PanelId,
+        target: PanelMoveTarget,
+    ) -> Result<(), TransactionError> {
+        let mut detached = detach_workspace(&self.workspace);
+        insert_panel_target_detached(&mut detached, panel, target)?;
+        let Some(closed_index) = closed_panel_index(&detached.closed, panel) else {
+            return Err(TransactionError::PanelNotClosed { panel });
+        };
+        detached.closed.remove(closed_index);
+        self.replace_staged(detached, panels)
     }
 
     fn replace_staged(
@@ -4377,6 +4442,29 @@ pub struct ProviderRestorationReport {
     pub deferred_panels: Vec<PanelId>,
 }
 
+/// Request to reopen a closed panel at a previously saved destination, falling
+/// back to a host-supplied destination when the prior target is no longer
+/// valid. Activation semantics remain host-controlled in both targets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReopenPanelWithFallbackRequest {
+    pub panel: PanelId,
+    pub preferred: PanelMoveTarget,
+    pub fallback: PanelMoveTarget,
+}
+
+/// Destination actually used by a fallback-aware reopen.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ReopenDestinationUsed {
+    Preferred,
+    Fallback,
+}
+
+/// Successful fallback-aware reopen result.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct ReopenPanelWithFallbackReport {
+    pub used: ReopenDestinationUsed,
+}
+
 /// Sanitization decision returned by a provider policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum PanelSanitizeAction {
@@ -5412,6 +5500,9 @@ pub enum WorkspaceCommand {
         panel: PanelId,
         target: PanelMoveTarget,
     },
+    ReopenPanelWithFallback {
+        request: ReopenPanelWithFallbackRequest,
+    },
     ReopenGroup {
         group: GroupId,
         target: GroupMoveTarget,
@@ -5527,6 +5618,9 @@ impl WorkspaceCommandPlan {
                 WorkspaceCommand::ReopenPanel { panel, target } => {
                     transaction.reopen_panel(panels, *panel, *target)
                 }
+                WorkspaceCommand::ReopenPanelWithFallback { request } => transaction
+                    .reopen_panel_with_fallback(panels, *request)
+                    .map(|_| ()),
                 WorkspaceCommand::ReopenGroup { group, target } => {
                     transaction.reopen_group(panels, *group, *target)
                 }
