@@ -15,6 +15,7 @@ use rune::{Cx, El, ScrollSpec, col, el, text};
 use std::sync::{Arc, Weak};
 
 const KEY: &str = "rhythm";
+const EMPTY: &str = "No hits · Click the ring or Reset to enable Preview and Commit.";
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -50,6 +51,96 @@ fn current(s: &Studio) -> bool {
     state.target == selected(s)
         && state.revision == s.song.ctl.document_revision()
         && std::ptr::eq(state.document.as_ptr(), Arc::as_ptr(s.song.doc()))
+}
+
+/// Unlike UIW10's generator rotation, these operations move the actual edited
+/// steps. Swing and downbeat accent stay on the grid; pitch follows each step.
+#[derive(Clone, Copy)]
+enum Transform {
+    Earlier,
+    Later,
+    Reverse,
+    Clear,
+    Reset,
+}
+
+impl Transform {
+    fn enabled(self, model: &PatternModel) -> bool {
+        match self {
+            Self::Reset => true,
+            Self::Clear => model.hits.contains(&true),
+            _ => model.hits.len() > 1 && model.hits.contains(&true),
+        }
+    }
+
+    fn reorder<T>(self, lane: &mut [T]) {
+        match self {
+            Self::Earlier => lane.rotate_left(1),
+            Self::Later => lane.rotate_right(1),
+            Self::Reverse => lane.reverse(),
+            Self::Clear | Self::Reset => {}
+        }
+    }
+
+    fn apply(self, s: &mut Studio, revision: u64) {
+        if sync(s) {
+            return;
+        }
+        let state = &mut s.pattern_panel;
+        let Some(model) = &mut state.model else {
+            return;
+        };
+        if revision != model.revision || !self.enabled(model) {
+            return;
+        }
+        let mut hits = model.hits.clone();
+        let mut arp = model.arp.clone();
+        match self {
+            Self::Clear => {
+                hits.fill(false);
+                arp.clear();
+            }
+            Self::Reset => {
+                hits = match rhythm(model).hit_mask() {
+                    Ok(generated) => generated,
+                    Err(e) => {
+                        state.status = e.to_string();
+                        return;
+                    }
+                };
+                arp.clear();
+            }
+            _ => {
+                self.reorder(&mut hits);
+                if !arp.is_empty() {
+                    // UIW10 permits a short lane: omitted steps use the base note.
+                    arp.resize(hits.len(), None);
+                    self.reorder(&mut arp);
+                }
+            }
+        }
+        if hits == model.hits && arp == model.arp {
+            return;
+        }
+        model.hits = hits;
+        model.arp = arp;
+        state.changed();
+    }
+}
+
+impl State {
+    fn changed(&mut self) {
+        self.preview = None;
+        if let Some(model) = &mut self.model {
+            model.revision += 1;
+            self.status = if model.hits.contains(&true) {
+                "Draft changed · Preview to check MIDI timing before committing."
+            } else {
+                EMPTY
+            }
+            .into();
+        }
+    }
 }
 
 /// Call on open and on visible polls. Changing the destination invalidates
@@ -123,6 +214,12 @@ impl PatternHost for Studio {
         let Some(model) = &mut state.model else {
             return;
         };
+        if !model.hits.contains(&true)
+            && matches!(&intent, PreviewPattern { .. } | CommitPattern { .. })
+        {
+            state.status = EMPTY.into();
+            return;
+        }
         let rebuild = matches!(
             &intent,
             SetSteps { .. } | SetPulses { .. } | SetRotation { .. }
@@ -186,19 +283,18 @@ impl PatternHost for Studio {
             }
             _ => return,
         }
-        state.preview = None;
-        model.revision += 1;
         if rebuild {
             match rhythm(model).hit_mask() {
                 Ok(mask) => model.hits = mask,
                 Err(e) => {
                     model.hits.clear();
+                    state.changed();
                     state.status = e.to_string();
                     return;
                 }
             }
         }
-        state.status = "Draft changed · Preview to check MIDI timing before committing.".into();
+        state.changed();
     }
 }
 
@@ -243,7 +339,7 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
             .color(t.accent)
             .absolute(188., 12.),
         )
-        .child(patterns::view(s, cx, t, model).absolute(16., 38.));
+        .child(patterns::view(s, cx, t, model).absolute(16., 32.));
 
     for (index, (param, label, value)) in [
         (PatternParam::Steps, "Steps", model.steps),
@@ -301,9 +397,54 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
 
     let x = 420.;
     let width = w - x - 14.;
+    let mut edits = el()
+        .key("pattern-transforms")
+        .role("group")
+        .label("Edit current rhythm")
+        .size(width, 60.)
+        .fill(t.panel)
+        .radius(t.panel_radius)
+        .child(
+            text("Edit hits  ·  Earlier / Later wrap by one step")
+                .font(LABEL)
+                .color(t.text)
+                .absolute(10., 6.),
+        );
+    for (key, title, left, size, action) in [
+        ("pattern-earlier", "Earlier", 8., 56., Transform::Earlier),
+        ("pattern-later", "Later", 68., 48., Transform::Later),
+        ("pattern-reverse", "Reverse", 120., 66., Transform::Reverse),
+        ("pattern-clear", "Clear", 204., 52., Transform::Clear),
+        ("pattern-reset", "Reset", 260., 56., Transform::Reset),
+    ] {
+        let enabled = action.enabled(model);
+        edits = edits.child(
+            el().key(key)
+                .role("button")
+                .label(title)
+                .focusable(true)
+                .size(size, 26.)
+                .radius(t.control_radius)
+                .fill(t.raised)
+                .hover_fill(t.stroke)
+                .center()
+                .child(
+                    text(title)
+                        .font(LABEL)
+                        .color(if enabled { t.accent } else { t.secondary }),
+                )
+                .on_press(move |s: &mut Studio, _| action.apply(s, revision))
+                .disabled(!enabled)
+                .absolute(left, 27.),
+        );
+    }
+    panel = panel.child(edits.absolute(x, 10.));
     let mut events = el()
         .key("pattern-events")
-        .size(width, h - 52.)
+        .role("group")
+        .label("MIDI event preview")
+        .disabled(count == 0)
+        .size(width, h - 120.)
         .radius(t.panel_radius)
         .fill(t.panel)
         .child(
@@ -317,17 +458,17 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 .key("pattern-target")
                 .font(LABEL)
                 .color(t.secondary)
-                .absolute(12., 36.),
+                .absolute(12., 34.),
         );
     if let Some(take) = &state.preview {
         events = events.child(
             text("Start tick   Length    Key    Velocity")
                 .font(NUMBER)
                 .color(t.secondary)
-                .absolute(12., 64.),
+                .absolute(12., 56.),
         );
         let mut rows = col()
-            .size(width - 24., h - 146.)
+            .size(width - 24., h - 206.)
             .scroll(ScrollSpec::default());
         for (i, note) in take.notes().iter().enumerate() {
             let start = take.start() + note.start;
@@ -342,7 +483,22 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                 .min_h(20.),
             );
         }
-        events = events.child(rows.absolute(12., 86.));
+        events = events.child(rows.absolute(12., 78.));
+    } else if count == 0 {
+        events = events
+            .child(
+                text("Empty ring · Preview and Commit unavailable")
+                    .key("pattern-empty")
+                    .font(LABEL)
+                    .color(t.secondary)
+                    .absolute(12., 74.),
+            )
+            .child(
+                text("Click a step or Reset to the generated rhythm.")
+                    .font(CAPTION)
+                    .color(t.text)
+                    .absolute(12., 98.),
+            );
     } else {
         events = events
             .child(
@@ -364,7 +520,7 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                     .absolute(12., 122.),
             );
     }
-    panel.child(events.absolute(x, 10.)).child(
+    panel.child(events.absolute(x, 78.)).child(
         text(state.status.clone())
             .key("pattern-status")
             .font(LABEL)
@@ -412,10 +568,7 @@ mod tests {
     use crate::{Controller, Score};
     use rune::{Env, Runtime};
 
-    #[test]
-    fn mounted_ring_edits_survive_feel_changes_and_commit_only_the_listed_notes()
-    -> anyhow::Result<()> {
-        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    fn mounted(folder: &rizzdaw_cli::Staging) -> anyhow::Result<(Runtime<Studio>, TrackId)> {
         let path = Controller::create(&folder.path().join("Rhythm.rizz"))?;
         let mut score = Score::load(&path, true)?;
         let track = score.ctl.add_forge_track("Gold Finch")?;
@@ -439,6 +592,155 @@ mod tests {
             Env::new(true, 1.),
         );
         rt.frame(0.);
+        Ok((rt, track))
+    }
+
+    #[test]
+    fn edited_phase_wraps_with_pitch_but_accent_and_swing_follow_destination() -> anyhow::Result<()>
+    {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let (mut rt, track) = mounted(&folder)?;
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        // Add a pitched pickup outside the generator's three hits.
+        rt.update(|s, _| {
+            let revision = s.pattern_model(KEY).unwrap().revision;
+            patterns::dispatch_pattern(
+                s,
+                PatternAction::ToggleHit {
+                    pattern: KEY.into(),
+                    step: 7,
+                    revision,
+                },
+            );
+            let revision = s.pattern_model(KEY).unwrap().revision;
+            patterns::dispatch_pattern(
+                s,
+                PatternAction::SetArp {
+                    pattern: KEY.into(),
+                    step: 7,
+                    offset: Some(7),
+                    revision,
+                },
+            );
+        });
+        rt.frame(0.016);
+        rt.click("wui-pattern-rhythm-preview");
+        let old = rt.state.pattern_model(KEY).unwrap().revision;
+        assert_eq!(
+            rt.state.pattern_panel.preview.as_ref().unwrap().notes()[3].start,
+            3456
+        );
+        rt.click("pattern-earlier");
+        assert!(rt.state.pattern_panel.preview.is_none());
+        let shifted = rt.state.pattern_model(KEY).unwrap();
+        assert_eq!(
+            shifted.hits,
+            [false, false, true, false, false, true, true, true]
+        );
+        assert_eq!(shifted.arp[6], Some(7));
+        rt.click("pattern-later");
+        rt.click("pattern-later");
+        rt.click("wui-pattern-rhythm-preview");
+        let take = rt.state.pattern_panel.preview.as_ref().unwrap();
+        assert_eq!(
+            take.notes()
+                .iter()
+                .map(|n| (n.start, n.duration, n.key, n.velocity))
+                .collect::<Vec<_>>(),
+            [
+                (0, 288, 55, 116),
+                (576, 192, 48, 96),
+                (1920, 288, 48, 96),
+                (3456, 192, 48, 96)
+            ]
+        );
+        let expected = take.notes().to_vec();
+        // Neither a stale transform nor an earlier Commit may consume this take.
+        Transform::Clear.apply(&mut rt.state, old);
+        patterns::dispatch_pattern(
+            &mut rt.state,
+            PatternAction::Commit {
+                pattern: KEY.into(),
+                revision: old,
+            },
+        );
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(
+            rt.state.pattern_panel.preview.as_ref().unwrap().notes(),
+            expected
+        );
+        rt.click("wui-pattern-rhythm-commit");
+        let clip = &rt.state.song.doc().track(track).unwrap().clips()[rt.state.clip];
+        assert_eq!(Controller::midi_grid(clip)?.notes, expected);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn reverse_clear_and_reset_keep_the_empty_ring_recoverable() -> anyhow::Result<()> {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let (mut rt, _) = mounted(&folder)?;
+        let before = rt.state.song.doc().clone();
+        rt.click("pattern-increase-4");
+        rt.click("pattern-reverse");
+        assert_eq!(
+            rt.state.pattern_model(KEY).unwrap().hits,
+            [false, true, false, false, true, false, false, true]
+        );
+        rt.click("wui-pattern-rhythm-preview");
+        assert!(rt.state.pattern_panel.preview.is_some());
+        rt.click("pattern-clear");
+        rt.settle_all();
+        rt.frame(0.016);
+        let scene = rt.elements();
+        for key in [
+            "pattern-earlier",
+            "pattern-later",
+            "pattern-reverse",
+            "pattern-clear",
+            "pattern-reset",
+        ] {
+            let button = scene
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap();
+            assert_eq!(button.disabled, key != "pattern-reset");
+            let [x, y, w, h] = button.rect;
+            assert!(x >= 420. && x + w <= 746. && y >= 10. && y + h <= 70.);
+        }
+        assert!(
+            scene
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("pattern-empty"))
+        );
+        assert!(
+            scene
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("pattern-events") && e.disabled)
+        );
+        rt.click("wui-pattern-rhythm-preview");
+        rt.click("wui-pattern-rhythm-commit");
+        assert!(rt.state.pattern_panel.preview.is_none());
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.click("pattern-reset");
+        let model = rt.state.pattern_model(KEY).unwrap();
+        assert_eq!(
+            model.hits,
+            [true, false, false, true, false, false, true, false]
+        );
+        assert_eq!((model.rotation, model.gate_percent), (1, 51));
+        assert!(rt.state.pattern_panel.preview.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn mounted_ring_edits_survive_feel_changes_and_commit_only_the_listed_notes()
+    -> anyhow::Result<()> {
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let (mut rt, track) = mounted(&folder)?;
         let initial = rt.state.song.doc().clone();
         let depth = rt.state.song.ctl.undo_stack().undo_len();
         rt.click("wui-pattern-rhythm-preview");
