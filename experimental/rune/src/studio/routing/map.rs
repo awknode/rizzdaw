@@ -1,5 +1,7 @@
 //! Channel map. The view owns no routing data or saved layout coordinates.
 
+use std::sync::{Arc, Weak};
+
 use rizz_core::{Document, TrackId};
 use rizz_engine::mix::v2::Role;
 use rune::{Color, El, Key, LineCap, ScrollSpec, Shape, Tx, canvas, col, el, row};
@@ -116,15 +118,43 @@ fn tint(p: &Palette, kind: Kind) -> Color {
     }
 }
 
-fn wire(mut shape: Shape, path: Vec<[f32; 2]>, kind: Kind, color: Color, k: f32) -> Shape {
-    let [x, y] = path[path.len() - 1];
-    if kind == Kind::Main {
-        shape = shape.stroke_with(path, false, 2.3 * k, LineCap::Round, color);
-    } else {
+enum Stroke {
+    Solid(Vec<[f32; 2]>),
+    Broken(Vec<[[f32; 2]; 2]>),
+}
+
+struct Wire {
+    stroke: Stroke,
+    arrow: [[f32; 2]; 3],
+}
+
+impl Wire {
+    fn new(path: Vec<[f32; 2]>, kind: Kind, k: f32) -> Self {
+        let [x, y] = path[path.len() - 1];
+        let arrow = [[x - 5. * k, y - 4. * k], [x, y], [x - 5. * k, y + 4. * k]];
+        if kind == Kind::Main {
+            return Self {
+                stroke: Stroke::Solid(path),
+                arrow,
+            };
+        }
+        let mut segments = Vec::new();
         let (period, dash) = if kind == Kind::Send {
             (13. * k, 7. * k)
         } else {
             (7. * k, 0.6 * k)
+        };
+        // Long runs on tall banks must not generate thousands of tiny
+        // strokes each. Keep the pattern, widening its spacing as needed.
+        let length: f32 = path
+            .windows(2)
+            .map(|pair| (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]))
+            .sum();
+        let period = period.max(length / 160.);
+        let dash = if kind == Kind::Send {
+            dash.max(0.5 * period)
+        } else {
+            dash
         };
         let mut offset = 0.;
         for segment in path.windows(2) {
@@ -137,13 +167,7 @@ fn wire(mut shape: Shape, path: Vec<[f32; 2]>, kind: Kind, color: Color, k: f32)
             let point = |d: f32| [x + (x2 - x) * d / length, y + (y2 - y) * d / length];
             while offset < length {
                 if offset + dash > 0. {
-                    shape = shape.stroke_with(
-                        vec![point(offset.max(0.)), point((offset + dash).min(length))],
-                        false,
-                        2. * k,
-                        LineCap::Round,
-                        color,
-                    );
+                    segments.push([point(offset.max(0.)), point((offset + dash).min(length))]);
                 }
                 offset += period;
             }
@@ -152,18 +176,29 @@ fn wire(mut shape: Shape, path: Vec<[f32; 2]>, kind: Kind, color: Color, k: f32)
                 offset -= period;
             }
         }
+        Self {
+            stroke: Stroke::Broken(segments),
+            arrow,
+        }
     }
-    shape.stroke_with(
-        vec![[x - 5. * k, y - 4. * k], [x, y], [x - 5. * k, y + 4. * k]],
-        false,
-        2.2 * k,
-        LineCap::Round,
-        color,
-    )
+
+    fn paint(&self, mut shape: Shape, color: Color, k: f32) -> Shape {
+        match &self.stroke {
+            Stroke::Solid(points) => {
+                shape = shape.stroke_with(points.clone(), false, 2.3 * k, LineCap::Round, color)
+            }
+            Stroke::Broken(segments) => {
+                for points in segments {
+                    shape =
+                        shape.stroke_with(points.to_vec(), false, 2. * k, LineCap::Round, color);
+                }
+            }
+        }
+        shape.stroke_with(self.arrow.to_vec(), false, 2.2 * k, LineCap::Round, color)
+    }
 }
 
-fn cables(graph: &Graph, p: &Palette, layout: &Layout, focus: usize) -> El {
-    let active = graph.trace(focus);
+fn wires(graph: &Graph, layout: &Layout) -> Vec<Wire> {
     let mut totals = vec![[0; 2]; layout.seats.len()];
     let mut ports = Vec::with_capacity(graph.links.len());
     for link in &graph.links {
@@ -171,20 +206,130 @@ fn cables(graph: &Graph, p: &Palette, layout: &Layout, focus: usize) -> El {
         totals[link.to][1] += 1;
         ports.push([totals[link.from][0], totals[link.to][1]]);
     }
-    let mut shape = Shape::new();
-    for highlighted in [false, true] {
-        for (i, link) in graph.links.iter().enumerate() {
-            if active[i] != highlighted {
-                continue;
-            }
+    graph
+        .links
+        .iter()
+        .enumerate()
+        .map(|(i, link)| {
             let [a, b] = ports[i];
             let ports = [
                 a as f32 / (totals[link.from][0] + 1) as f32,
                 b as f32 / (totals[link.to][1] + 1) as f32,
             ];
             let path = layout.path(link.from, link.to, ports, i);
+            Wire::new(path, link.kind, layout.scale)
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Bounds {
+    area: [f32; 2],
+    scale: f32,
+    detail: bool,
+}
+
+struct Geometry {
+    bounds: Bounds,
+    layout: Layout,
+    wires: Vec<Wire>,
+}
+
+/// One snapshot, one geometry and one trace per Studio. The graph is a
+/// pure read of Document. Weak pins identity against address reuse without
+/// retaining project history. Palette, selection and edit revisions belong
+/// to the live view: undo can restore this exact Arc at a different revision.
+#[derive(Default)]
+pub(super) struct Cache {
+    document: Weak<Document>,
+    graph: Option<Result<Graph, String>>,
+    geometry: Option<Geometry>,
+    trace: Option<(usize, Vec<bool>)>,
+    #[cfg(test)]
+    pub builds: [usize; 3],
+}
+
+pub(super) struct Projection<'a> {
+    pub graph: &'a Graph,
+    pub layout: &'a Layout,
+    wires: &'a [Wire],
+    pub active: &'a [bool],
+}
+
+impl Cache {
+    pub fn project(
+        &mut self,
+        doc: &Arc<Document>,
+        area: [f32; 2],
+        scale: f32,
+        detail: bool,
+        focus: usize,
+    ) -> Result<Projection<'_>, &str> {
+        if self.document.as_ptr() != Arc::as_ptr(doc) {
+            self.document = Arc::downgrade(doc);
+            self.graph = None;
+            self.geometry = None;
+            self.trace = None;
+            #[cfg(test)]
+            {
+                self.builds[0] += 1;
+            }
+        }
+        let graph = self
+            .graph
+            .get_or_insert_with(|| Graph::read(doc))
+            .as_ref()
+            .map_err(String::as_str)?;
+        let bounds = Bounds {
+            area,
+            scale,
+            detail,
+        };
+        if self.geometry.as_ref().is_some_and(|g| g.bounds != bounds) {
+            self.geometry = None;
+        }
+        let geometry = self.geometry.get_or_insert_with(|| {
+            #[cfg(test)]
+            {
+                self.builds[1] += 1;
+            }
+            let layout = Layout::new(graph, area, scale, detail);
+            let wires = wires(graph, &layout);
+            Geometry {
+                bounds,
+                layout,
+                wires,
+            }
+        });
+        if self.trace.as_ref().is_some_and(|(old, _)| *old != focus) {
+            self.trace = None;
+        }
+        let (_, active) = self.trace.get_or_insert_with(|| {
+            #[cfg(test)]
+            {
+                self.builds[2] += 1;
+            }
+            (focus, graph.trace(focus))
+        });
+        Ok(Projection {
+            graph,
+            layout: &geometry.layout,
+            wires: &geometry.wires,
+            active,
+        })
+    }
+}
+
+fn cables(projection: &Projection<'_>, p: &Palette) -> El {
+    let layout = projection.layout;
+    let mut shape = Shape::new();
+    for highlighted in [false, true] {
+        for (i, link) in projection.graph.links.iter().enumerate() {
+            if projection.active[i] != highlighted {
+                continue;
+            }
             let ink = tint(p, link.kind).alpha(if highlighted { 1. } else { 0.28 });
-            shape = wire(shape, path, link.kind, ink, layout.scale);
+            shape = projection.wires[i].paint(shape, ink, layout.scale);
         }
     }
     let [w, h] = layout.size;
@@ -368,13 +513,12 @@ fn connections(s: &Studio, p: &Palette, graph: &Graph, focus: usize, width: f32)
         .size(width, 38. * u)
         .gap(8. * u)
         .scroll_x();
-    for (i, link) in graph.links.iter().enumerate() {
+    for &i in &graph.incident[focus] {
+        let link = &graph.links[i];
         let (arrow, other) = if link.from == focus {
             ("→", link.to)
-        } else if link.to == focus {
-            ("←", link.from)
         } else {
-            continue;
+            ("←", link.from)
         };
         let msg = format!("{} {arrow} {}", link.label, title(doc, other));
         let w = (msg.chars().count() as f32 * 7. + 28.).clamp(128., 350.) * u;
@@ -449,7 +593,17 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(18. * u, 70. * u),
         );
     }
-    let graph = match Graph::read(doc) {
+    let tracks = doc.tracks();
+    let selected = s.track.min(tracks.len() - 1);
+    let id = tracks[selected].id();
+    let focus = s
+        .routing
+        .hovered
+        .and_then(|id| tracks.iter().position(|t| t.id() == id))
+        .unwrap_or(selected);
+    let area = [w - 24. * u, h - 168. * u];
+    let mut cache = s.routing.projection.borrow_mut();
+    let projection = match cache.project(doc, area, u, s.routing.detail, focus) {
         Ok(g) => g,
         Err(message) => {
             return root.child(
@@ -464,14 +618,8 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
         }
     };
-    let tracks = doc.tracks();
-    let selected = s.track.min(tracks.len() - 1);
-    let id = tracks[selected].id();
-    let focus = s
-        .routing
-        .hovered
-        .and_then(|id| tracks.iter().position(|t| t.id() == id))
-        .unwrap_or(selected);
+    let graph = projection.graph;
+    let layout = projection.layout;
     root = root
         .child(
             p.control("route-fit", "Fit", 54., !s.routing.detail, |s| {
@@ -499,7 +647,7 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         (Kind::Cue, "Key / duck"),
     ] {
         let ink = tint(p, kind);
-        let line = wire(Shape::new(), vec![[1., 7.], [32., 7.]], kind, ink, 1.);
+        let line = Wire::new(vec![[1., 7.], [32., 7.]], kind, 1.).paint(Shape::new(), ink, 1.);
         root = root
             .child(
                 canvas(line.view_box(34., 14.))
@@ -539,16 +687,14 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .absolute(372. * u, 54. * u),
     );
 
-    let area = [w - 24. * u, h - 168. * u];
-    let layout = Layout::new(&graph, area, u, s.routing.detail);
     let mut scene = el()
         .key("route-scene")
         .size(layout.size[0], layout.size[1])
         .fill(p.bg)
         .radius(8. * u)
-        .child(cables(&graph, p, &layout, focus));
+        .child(cables(&projection, p));
     for i in 0..=tracks.len() {
-        scene = scene.child(card(s, p, &graph, &layout, i, focus));
+        scene = scene.child(card(s, p, graph, layout, i, focus));
     }
     let info = format!(
         "{}   /   {}",
@@ -566,5 +712,5 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .truncate()
                 .absolute(18. * u, h - 77. * u),
         )
-        .child(connections(s, p, &graph, focus, w - 36. * u).absolute(18. * u, h - 48. * u))
+        .child(connections(s, p, graph, focus, w - 36. * u).absolute(18. * u, h - 48. * u))
 }

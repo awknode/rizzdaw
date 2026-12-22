@@ -8,7 +8,7 @@ use rizz_engine::mix::v2::{DeviceKey, Patch, Role, Send, Tap};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 
 use super::graph::{Graph, Kind};
-use super::map::Layout;
+use super::map::{Cache, Layout};
 use super::{Palette, Studio, view};
 use crate::{Page, score::Score};
 
@@ -156,6 +156,73 @@ fn fit_keeps_dependency_order_and_separates_siblings_across_sizes() {
     }
 }
 
+#[test]
+fn large_bank_reuses_geometry_on_repaint_and_hover_and_reflows_on_resize() {
+    let mut doc = session();
+    let mut tracks = doc.tracks().to_vec();
+    let bus = tracks[4].id();
+    for i in tracks.len()..128 {
+        let track = Track::new(TrackId::new(), format!("Layer {i}"), Rgb::new(94, 206, 202));
+        let patch = Patch {
+            sends: vec![Send {
+                target: bus,
+                db: -14.,
+                tap: Tap::PostFader,
+            }],
+            ..Default::default()
+        };
+        tracks.push(Arc::new(patch.apply(&track).unwrap()));
+    }
+    doc = doc.with_tracks(tracks);
+    let doc = Arc::new(doc);
+    let mut cache = Cache::default();
+    let area = [1200., 600.];
+    for _ in 0..5 {
+        let frame = cache.project(&doc, area, 1., false, 0).unwrap();
+        assert_eq!(frame.layout.seats.len(), 129);
+        assert!(frame.active[0]);
+    }
+    assert_eq!(cache.builds, [1, 1, 1]);
+    let hover = cache.project(&doc, area, 1., false, 127).unwrap();
+    assert!(!hover.active[0]);
+    assert!(hover.graph.incident[127].iter().all(|&i| hover.active[i]));
+    let before = hover.layout.seats[128].x;
+    assert_eq!(cache.builds, [1, 1, 2]);
+    let wide = cache.project(&doc, [1520., 600.], 1., false, 127).unwrap();
+    assert!(wide.layout.seats[128].x > before);
+    cache.project(&doc, [1520., 680.], 1., false, 127).unwrap();
+    cache.project(&doc, [1520., 680.], 1.2, false, 127).unwrap();
+    cache.project(&doc, [1520., 680.], 1.2, true, 127).unwrap();
+    assert_eq!(cache.builds, [1, 5, 2]);
+    assert_eq!(Arc::strong_count(&doc), 1, "the cache must not pin history");
+}
+
+#[test]
+fn route_edits_channel_reorder_and_snapshot_restore_replace_the_single_projection() {
+    let doc = Arc::new(session());
+    let mut cache = Cache::default();
+    let area = [1000., 500.];
+    let initial = cache.project(&doc, area, 1., false, 0).unwrap();
+    assert_eq!(initial.graph.links[0].to, 3);
+    let mut tracks = doc.tracks().to_vec();
+    let mut patch = Patch::read(&tracks[0]).unwrap();
+    patch.output = None;
+    patch.sends[1].db = -4.;
+    tracks[0] = Arc::new(patch.apply(&tracks[0]).unwrap());
+    let edited = Arc::new(doc.as_ref().clone().with_tracks(tracks.clone()));
+    let changed = cache.project(&edited, area, 1., false, 0).unwrap();
+    assert_eq!(changed.graph.links[0].to, 6);
+    assert!(changed.graph.links[2].label.contains("-4.0 dB"));
+    tracks.swap(4, 5);
+    let reordered = Arc::new(doc.as_ref().clone().with_tracks(tracks));
+    let moved = cache.project(&reordered, area, 1., false, 0).unwrap();
+    assert_eq!(moved.graph.links[2].to, 4);
+    let restored = cache.project(&doc, area, 1., false, 0).unwrap();
+    assert_eq!(restored.graph.links[0].to, 3);
+    assert_eq!(restored.graph.links[2].to, 5);
+    assert_eq!(cache.builds, [4, 4, 4]);
+}
+
 fn map_runtime() -> anyhow::Result<Runtime<Studio>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/afterglow/Afterglow.rizz.json");
@@ -179,9 +246,16 @@ fn map_preview_selection_and_editor_roundtrip_do_not_write_the_song() -> anyhow:
     let id = doc.tracks()[1].id();
     let key = format!("route-node-{id}");
     let (x, y) = rt.find(&key).unwrap();
+    let builds = rt.state.routing.projection.borrow().builds;
     rt.pointer_move(x, y);
     rt.frame(0.016);
     assert_eq!(rt.state.routing.hovered, Some(id));
+    let after = rt.state.routing.projection.borrow().builds;
+    assert_eq!(
+        after[..2],
+        builds[..2],
+        "hover reuses the rendered projection"
+    );
     assert_eq!(rt.state.track, 0);
     rt.click(&key);
     assert_eq!(rt.state.track, 1);

@@ -32,6 +32,8 @@ pub struct State {
     hovered: Option<TrackId>,
     #[cfg(feature = "workspace-experimental")]
     send: Option<send::Selection>,
+    #[cfg(feature = "workspace-experimental")]
+    projection: std::cell::RefCell<map::Cache>,
 }
 
 #[derive(Clone, Copy)]

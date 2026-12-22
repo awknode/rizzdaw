@@ -23,6 +23,8 @@ pub(super) struct Link {
 pub(super) struct Graph {
     pub roles: Vec<Role>,
     pub links: Vec<Link>,
+    /// Incident link indices in display order, including control edges.
+    pub incident: Vec<Vec<usize>>,
     pub warnings: Vec<String>,
     pub columns: Vec<Vec<usize>>,
 }
@@ -129,9 +131,15 @@ impl Graph {
             }
         }
         let columns = columns(master + 1, &links)?;
+        let mut incident = vec![Vec::new(); master + 1];
+        for (index, link) in links.iter().enumerate() {
+            incident[link.from].push(index);
+            incident[link.to].push(index);
+        }
         Ok(Self {
             roles,
             links,
+            incident,
             warnings,
             columns,
         })
@@ -143,21 +151,24 @@ impl Graph {
     pub fn trace(&self, focus: usize) -> Vec<bool> {
         let mut active = vec![false; self.links.len()];
         for reverse in [false, true] {
-            let mut next = vec![Vec::new(); self.roles.len() + 1];
-            for (i, link) in self.links.iter().enumerate() {
-                if link.kind == Kind::Cue {
-                    active[i] = link.from == focus || link.to == focus;
-                } else if reverse {
-                    next[link.to].push((i, link.from));
-                } else {
-                    next[link.from].push((i, link.to));
-                }
-            }
+            let mut visited = vec![false; self.incident.len()];
             let mut stack = vec![focus];
             while let Some(node) = stack.pop() {
-                for (i, target) in std::mem::take(&mut next[node]) {
-                    active[i] = true;
-                    stack.push(target);
+                if visited[node] {
+                    continue;
+                }
+                visited[node] = true;
+                for &i in &self.incident[node] {
+                    let link = &self.links[i];
+                    if link.kind == Kind::Cue {
+                        active[i] |= node == focus;
+                    } else if reverse && link.to == node {
+                        active[i] = true;
+                        stack.push(link.from);
+                    } else if !reverse && link.from == node {
+                        active[i] = true;
+                        stack.push(link.to);
+                    }
                 }
             }
         }
