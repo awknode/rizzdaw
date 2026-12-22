@@ -412,7 +412,28 @@ fn nested(mut f: Fixture<'_>, c: &mut Capture) -> Result<(), String> {
     }
     let compressor = effect(401, BuiltinKind::Compressor, COMPRESSOR);
     let limiter = effect(402, BuiltinKind::Limiter, LIMITER);
-    let dry = f.source(1, "dry")?;
+    let mut dry = f.source(1, "dry")?;
+    if let Some(notes) = f.case.get("forge_notes") {
+        let preset = rizz_dsp::forge::presets::find(f.case["preset"].as_str().ok_or("preset")?)
+            .ok_or("unknown factory patch")?;
+        let fields = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+            "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic","notes":notes
+        }}});
+        let clip = dry.clips()[0]
+            .as_ref()
+            .clone()
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        dry = dry
+            .with_clips(vec![Arc::new(clip)])
+            .with_native_instrument(Some(NativeInstrumentSlot {
+                id: DeviceId::from_u128(400),
+                enabled: true,
+                patch_json: preset.patch_json(),
+            }))
+            .with_passthrough(Passthrough::from_json(
+                r#"{"org.rizzdaw.live-midi":1}"#.to_owned(),
+            ));
+    }
     let key = f.source(2, "key")?.with_mute(true);
     let key = f.delayed(key)?;
     let inner = f.delayed(track(3, "inner"))?;
@@ -468,6 +489,12 @@ fn nested(mut f: Fixture<'_>, c: &mut Capture) -> Result<(), String> {
             MasterBus::new().with_devices(vec![limiter.clone()]),
         ));
     let (plan, mut renderer) = f.renderer(c)?;
+    let swap_at = f.case["recompile_at"].as_u64().map(|v| v as usize);
+    let replacement = if swap_at.is_some() {
+        Some(f.plan(Some(&plan))?)
+    } else {
+        None
+    };
     c.state.push(json!({
         "outer": describe(&plan, &compressor)?, "master": describe(&plan, &limiter)?,
         "stems": stems, "tap": "simultaneous post-fader before parent sum, delivered at raw frame + post_fader_delay",
@@ -477,6 +504,12 @@ fn nested(mut f: Fixture<'_>, c: &mut Capture) -> Result<(), String> {
     let mut buffers = stems.map(|_| vec![[0.; 2]; max]);
     let mut key_peak = 0.0_f32;
     for (at, n) in c.spans.clone() {
+        if swap_at == Some(at) {
+            renderer
+                .handle_mut()
+                .submit_plan(replacement.as_ref().ok_or("replacement")?.clone())
+                .map_err(|e| format!("graph swap: {e:?}"))?;
+        }
         let [a, b, d] = &mut buffers;
         let mut taps = [
             (stems[0].1, a.as_mut_slice()),
@@ -485,15 +518,38 @@ fn nested(mut f: Fixture<'_>, c: &mut Capture) -> Result<(), String> {
         ];
         let (left, right) = (&mut l[..n], &mut r[..n]);
         c.measure(|| renderer.render_taps_block(left, right, &mut taps))?;
+        let current = if swap_at.is_some_and(|s| at >= s) {
+            replacement.as_ref().ok_or("replacement")?
+        } else {
+            &plan
+        };
+        if !renderer
+            .engine_mut()
+            .active_plan()
+            .is_some_and(|p| Arc::ptr_eq(p, current))
+        {
+            return Err(format!("wrong nested graph at {at}"));
+        }
+        if swap_at == Some(at) {
+            let retired = renderer
+                .retired()
+                .pop()
+                .is_some_and(|p| Arc::ptr_eq(&p, &plan));
+            if !retired {
+                return Err("original graph not retired".into());
+            }
+            c.state
+                .push(json!({"installed_recompile":at,"retired_original":retired}));
+        }
         store(c, "master", at, left, right)?;
         for ((name, id), buf) in stems.into_iter().zip(&buffers) {
-            let start = at + plan.post_fader_delay(id).ok_or("missing stem delay")?;
+            let start = at + current.post_fader_delay(id).ok_or("missing stem delay")?;
             let [left, right] = c.audio.get_mut(name).ok_or("missing stem")?;
             for ((l, r), pair) in left.iter_mut().zip(right).skip(start).zip(&buf[..n]) {
                 (*l, *r) = (pair[0], pair[1]);
             }
         }
-        let (source, peak) = plan
+        let (source, peak) = current
             .device_key_peak(compressor.id())
             .ok_or("missing compressor key")?;
         if source != key_id {
@@ -531,7 +587,9 @@ pub(super) fn run(case: &Value) -> Result<Capture, String> {
     match case["id"].as_str() {
         Some("pdc-continuity") => continuity(fixture, &mut capture)?,
         Some("monitor-exclusion") => monitor(fixture, &mut capture)?,
-        Some("nested-key") => nested(fixture, &mut capture)?,
+        Some("nested-key" | "music-graph-base" | "music-graph-transfer" | "music-graph-no-key") => {
+            nested(fixture, &mut capture)?
+        }
         _ => return Err("unknown routing fixture".into()),
     }
     Ok(capture)

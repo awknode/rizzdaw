@@ -126,6 +126,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("guard inactive".into());
     }
     let cap = match case["id"].as_str() {
+        Some(id) if id.starts_with("music-graph-") => routing::run(&case)?,
+        Some(id) if id.starts_with("music-") => forge::run(&case)?,
         Some("forge-expression" | "swap-active" | "tempo-history") => forge::run(&case)?,
         Some("pdc-continuity" | "nested-key" | "monitor-exclusion") => routing::run(&case)?,
         _ => return Err("unknown live fixture".into()),

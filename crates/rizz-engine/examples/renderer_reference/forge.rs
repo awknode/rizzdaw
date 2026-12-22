@@ -3,6 +3,7 @@ use super::{
     rt::{LinearSmoother, PositionHistory, StereoDelay},
 };
 use rizz_core::TempoBpm;
+use rizz_dsp::forge::presets;
 use rizz_engine::{
     MASTER_MIX_PARAMS,
     forge_live::{self as live, AdapterEvent, ControlState, ParameterBank},
@@ -14,6 +15,7 @@ use std::sync::Arc;
 enum Input {
     Gate(AdapterEvent),
     Point(usize, i32, f64),
+    Ramp(usize, i32, f64),
 }
 
 // Host decoding is control-side. Carry the exact f32 velocity and signed ID.
@@ -37,37 +39,69 @@ fn decode(event: &Value, base: usize) -> Result<Option<Input>, String> {
         }),
         "pressure" => point(live::PRESSURE, field(3)? as f64 / 127.),
         "pitch14" => point(live::BEND, field(3)? as f64 / 16384.),
+        "ramp14" => Input::Ramp(live::BEND, sample as i32, field(3)? as f64 / 16384.),
+        "ramp_pressure" => Input::Ramp(live::PRESSURE, sample as i32, field(3)? as f64 / 127.),
         "cc64" => point(live::SUSTAIN, field(3)? as f64 / 127.),
+        "wheel" => point(live::WHEEL, field(3)? as f64 / 127.),
+        "control" => {
+            let index = field(2)?;
+            let value = event[3].as_f64().ok_or("value")?;
+            if !(0..7).contains(&index) || !(0.0..=1.0).contains(&value) {
+                return Err("control range".into());
+            }
+            point(index as usize, value)
+        }
         "all_notes_off" => point(live::ALL_NOTES_OFF, 0.),
         "panic" => point(live::PANIC, 0.),
-        "tempo" | "fader_db" | "swap" | "reject-stale-generation" => return Ok(None),
+        "tempo" | "fader_db" | "swap" | "program" | "reject-stale-generation" => return Ok(None),
         _ => return Err("unmapped event".into()),
     }))
 }
 
 pub(super) fn run(case: &Value) -> Result<Capture, String> {
-    if case["preset"] != "Wobble 1/8T" {
-        return Err("unmapped preset".into());
+    let preset = presets::find(case["preset"].as_str().ok_or("preset")?).ok_or("unknown preset")?;
+    if let Some(index) = case["factory_index"].as_u64()
+        && presets::ALL.get(index as usize).map(|p| p.name) != Some(preset.name)
+    {
+        return Err("catalog drift".into());
     }
     let mut cap = Capture::new(case);
-    let patch = live::factory_patch();
+    let mut patch = preset.patch_json();
+    if let Some(copies) = case.get("probe_unison") {
+        if !case["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("music-cost-"))
+            || !matches!(copies.as_u64(), Some(1 | 3 | 7 | 16))
+        {
+            return Err("invalid cost probe".into());
+        }
+        let mut raw: Value = serde_json::from_str(&patch).map_err(|e| e.to_string())?;
+        raw["set"]["osc1.unison"] = copies.clone();
+        raw["set"]["osc1.detune"] = json!(0.18);
+        patch = raw.to_string();
+    }
     let params = live::patch_parameters(&patch);
     let mut control = ControlState::new(Arc::new(ParameterBank::new(params)));
     control.sample_rate = 48000;
     control.maxblock = 512;
-    let mut prepare = || {
+    let mut prepare = |raw: &str| {
         control
-            .prepare_generation(&patch, params)
+            .prepare_generation(raw, live::patch_parameters(raw))
             .map_err(|err| format!("prepare {err:?}"))
     };
-    let mut active = prepare()?;
-    let values = &active.params.values;
-    let render = &mut active.render;
+    let mut active = prepare(&patch)?;
     cap.state.push(
         json!({"patch_blake3":blake3::hash(patch.as_bytes()).to_hex().to_string(), "params":params,
-        "node_latency":render.node.as_ref().ok_or("node")?.latency_frames()}),
+        "node_latency":active.render.node.as_ref().ok_or("node")?.latency_frames()}),
     );
     let events = case["events"].as_array().ok_or("events")?;
+    for event in events {
+        if matches!(event[1].as_str(), Some("swap" | "program"))
+            && !cap.spans.iter().any(|(s, _)| event[0] == *s)
+        {
+            return Err("generation change not at boundary".into());
+        }
+    }
     let mut tempos = Vec::new();
     let mut faders = Vec::new();
     for event in events {
@@ -102,14 +136,21 @@ pub(super) fn run(case: &Value) -> Result<Capture, String> {
         Some("forge-expression") => cap.gaps.push("Adapter performance controls are global, not per MIDI channel".into()),
         Some("tempo-history") => cap.gaps.push("Component chain: live transport + production delay/history/smoother; no document tempo plan swap".into()),
         Some("swap-active") => cap.gaps.push("Forge node transfers only; unity bus topology and stale graph admission unsupported".into()),
+        Some(id) if id.starts_with("music-") => (),
         _ => return Err("unknown Forge scenario".into()),
     }
     let (mut l, mut r) = ([0_f32; 512], [0_f32; 512]);
     for (start, len) in cap.spans.clone() {
         let end = start + len;
         let swap = events.iter().find(|e| e[0] == start && e[1] == "swap");
-        let mut replacement = if swap.is_some() {
-            Some(prepare()?)
+        let program = events.iter().find(|e| e[0] == start && e[1] == "program");
+        let mut replacement = if let Some(change) = program {
+            let new_patch = presets::find(change[2].as_str().ok_or("program")?)
+                .ok_or("unknown program")?
+                .patch_json();
+            Some(prepare(&new_patch)?)
+        } else if swap.is_some() {
+            Some(prepare(&patch)?)
         } else {
             None
         };
@@ -135,10 +176,21 @@ pub(super) fn run(case: &Value) -> Result<Capture, String> {
             }
             parts.push((base, stop, input));
         }
-        let mut gates = [None; 32];
+        let mut gates = [None; 128];
         let mut used = 0;
         let ok = cap.measure(|| {
-            if let Some(next) = &mut replacement {
+            // The incoming generation is fully prepared. Retain the outgoing
+            // box until after measurement, including all its voice resources.
+            if program.is_some()
+                && let Some(next) = &mut replacement
+            {
+                std::mem::swap(&mut active, next);
+            }
+            let values = &active.params.values;
+            let render = &mut active.render;
+            if swap.is_some()
+                && let Some(next) = &mut replacement
+            {
                 let (Some(new), Some(old)) = (&mut next.render.node, &mut render.node) else {
                     return false;
                 };
@@ -164,9 +216,12 @@ pub(super) fn run(case: &Value) -> Result<Capture, String> {
                 for input in inputs {
                     match *input {
                         Input::Gate(e) => live::push_adapter(render, e),
+                        Input::Ramp(index, offset, value) => {
+                            render.automation.push(index, offset, value, n)
+                        }
                         Input::Point(index, offset, value) => {
                             // Prevent the adapter's interpolation from anticipating a MIDI step.
-                            if offset > 0 && matches!(index, live::BEND | live::PRESSURE) {
+                            if offset > 0 && index <= live::BEND {
                                 let held = render.automation.value_at(index, offset - 1);
                                 render.automation.push(index, offset - 1, held, n);
                             }
@@ -209,6 +264,7 @@ pub(super) fn run(case: &Value) -> Result<Capture, String> {
             }
             true
         });
+        let render = &active.render;
         if !ok || render.dropped_events != 0 {
             return Err(format!("render/transfer failed at {start}"));
         }
@@ -237,6 +293,30 @@ pub(super) fn run(case: &Value) -> Result<Capture, String> {
             "sustained":render.lanes.sustained,"tail":node.has_pending_tail(),"cutoff0":node.cutoff_hz(0),
             "bend":render.automation.final_value(live::BEND,len as i32),
             "pressure":render.automation.final_value(live::PRESSURE,len as i32)}));
+        if case.get("factory_index").is_some() {
+            let row = cap.state.last_mut().ok_or("missing trace")?;
+            row["program"] = json!(program.map(|e| &e[2]));
+            row["controls"] = json!(
+                (0..live::PARAM_COUNT)
+                    .map(|i| render.automation.final_value(i, len as i32))
+                    .collect::<Vec<_>>()
+            );
+            let mut edges = Vec::new();
+            for event in events.iter().filter(|e| e[1] == "control") {
+                let at = event[0].as_u64().ok_or("frame")? as usize;
+                let index = event[2].as_u64().ok_or("index")? as usize;
+                for frame in [at.saturating_sub(1), at] {
+                    if (start..end).contains(&frame) && index < 7 {
+                        edges.push(json!([
+                            frame,
+                            index,
+                            render.automation.value_at(index, (frame - start) as i32)
+                        ]));
+                    }
+                }
+            }
+            row["automation_edges"] = json!(edges);
+        }
     }
     if latency != 0 {
         let mut changes = Vec::new();

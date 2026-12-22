@@ -44,7 +44,8 @@ def witnesses(case, state, latency):
         require(latency == 257 and state[-1]['monitor_frames'] == state[-1]['offline_frames'] == case['frames'],
                 'incomplete monitor control')
     elif name == 'nested-key':
-        require(state[-1]['max_compensated_key_meter'] > 0, 'no compensated key')
+        meter = state[-1]['max_compensated_key_meter']
+        require(meter == 0 if case.get('silent_key') else meter > 0, 'compensated key meter')
         require(latency == 257 + state[0]['master_insert_frames'], 'nested latency')
         require([s[0] for s in state[1]['stems']] == case['outputs'][1:], 'wrong tap')
         params = {p['key']: p['value'] for p in state[1]['outer']['parameters']}
@@ -72,7 +73,7 @@ def witnesses(case, state, latency):
             require(edges[1][3] == 1 > edges[2][3] > edges[3][3], 'delayed fader')
 
 
-def record(case, binary, output):
+def record(case, binary, output, validate=witnesses):
     with tempfile.TemporaryFile(dir=output) as stream:
         started = time.monotonic_ns()
         with subprocess.Popen([binary, canonical(case).decode()], stdout=stream) as child:
@@ -101,7 +102,7 @@ def record(case, binary, output):
     meta['heap_events'] = [[at, a, d] for (at, _), (_, a, d) in zip(meta['spans'], calls) if a or d]
     stats(timing, case)
     (output/f"{case['id']}.evidence.json").write_bytes(canonical(meta))
-    witnesses(case, meta['state'], meta['latency'])
+    validate(case, meta['state'], meta['latency'])
     return dict(outputs=outputs, timing=timing, latency=meta['latency'], gaps=meta['gaps'],
                 evidence_sha256=sha(canonical(meta)))
 
