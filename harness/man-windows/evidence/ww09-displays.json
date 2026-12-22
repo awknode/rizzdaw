@@ -1,123 +1,129 @@
 {
-  "header": {
-    "studio_path": "C:\\Users\\kyle\\scratch\\man-ws2\\experimental\\rune\\target\\release\\studio.exe",
-    "studio_sha256": "54eb125082673dc27e1601214419a0b1222b987936753a1c549cc54dd59c3cdb",
-    "studio_bytes": 73586688,
-    "pipe": "manww09-28788",
-    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww09",
-    "declared_backend": "os window management, mixed-DPI two-display",
-    "timestamp": "2026-12-22T15:19:14-0500",
-    "monitors": [
-      [
-        -3840,
-        -287,
-        0,
-        1873
-      ],
-      [
-        0,
-        0,
-        2560,
-        1600
-      ]
-    ]
-  },
-  "card": "WW09",
-  "steps": [
-    {
-      "step": "project-create",
-      "ok": true,
-      "detail": "created=True"
-    },
-    {
-      "step": "mixer-floated",
-      "ok": true,
-      "detail": "window=float-mixer:1"
-    },
-    {
-      "step": "devices-joined",
-      "ok": true,
-      "detail": "joined=True"
-    },
-    {
-      "step": "os-windows-found",
-      "ok": true,
-      "detail": "float=14493154 main=13247910"
-    },
-    {
-      "step": "float-to-secondary",
-      "ok": true,
-      "detail": "rect=(-2420, 393, -1484, 1072) alive=True capture=True ink=0.972"
-    },
-    {
-      "step": "float-maximized",
-      "ok": true,
-      "detail": "zoomed=True capture=True"
-    },
-    {
-      "step": "float-restored-back",
-      "ok": true,
-      "detail": "zoomed=False"
-    },
-    {
-      "step": "float-back-primary",
-      "ok": true,
-      "detail": "rect=(300, 200, 1468, 1047)"
-    },
-    {
-      "step": "main-to-secondary",
-      "ok": true,
-      "detail": "rect=(-2420, 393, -964, 1332)"
-    },
-    {
-      "step": "main-maximized",
-      "ok": true,
-      "detail": "zoomed=True"
-    },
-    {
-      "step": "redock",
-      "ok": true,
-      "detail": "redocked=True"
-    },
-    {
-      "step": "panels-docked-visible",
-      "ok": true,
-      "detail": "bottom-tab keys present=True"
-    },
-    {
-      "step": "clean-quit",
-      "ok": true,
-      "detail": "exit=0"
-    },
-    {
-      "step": "layout-persisted",
-      "ok": true,
-      "detail": "placement_main present=True"
-    },
-    {
-      "step": "redock-persisted",
-      "ok": true,
-      "detail": "float_mixer=False"
-    },
-    {
-      "step": "restart-opens-project",
-      "ok": true,
-      "detail": "titles=['WW09 ? RizzDAW']"
-    },
-    {
-      "step": "restart-no-floats",
-      "ok": true,
-      "detail": "float titles present=False"
-    },
-    {
-      "step": "restart-renders",
-      "ok": true,
-      "detail": "capture=True"
-    }
-  ],
-  "verdict": "PASS",
-  "notes": [
-    "layout keys: ['accent', 'audio_buffer_size', 'audio_device_id', 'audio_device_name', 'audio_sample_rate', 'bottom_height', 'bottom_height_devices', 'bottom_height_editor', 'bottom_height_mixer', 'bottom_open', 'bottom_tab', 'browser_open', 'browser_width', 'default_template', 'float_browser', 'float_devices', 'float_editor', 'float_mixer', 'float_mixer_devices', 'placement_browser', 'placement_devices', 'placement_editor', 'placement_main', 'placement_mixer', 'recents', 'startup', 'theme', 'tour_done', 'ui_zoom']",
-    "placement_main={\"position\": [100, 100], \"content_size\": [1800, 1125], \"scale\": 1.25, \"maximized\": false, \"full_screen\": false, \"restore\": null} placement_mixer={\"position\": [-3848, -295], \"content_size\": [3840, 2089], \"scale\": 1.0, \"maximized\": true, \"full_screen\": false, \"restore\": [[-2420, 393], [920, 640]]} float_mixer=False group=\"separate\""
+ "header": {
+  "studio_path": "C:\\Users\\kyle\\scratch\\man-ws2\\experimental\\rune\\target\\release\\studio.exe",
+  "studio_sha256": "54eb125082673dc27e1601214419a0b1222b987936753a1c549cc54dd59c3cdb",
+  "studio_bytes": 73586688,
+  "pipe": "manww09-28788",
+  "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww09",
+  "declared_backend": "os window management, mixed-DPI two-display",
+  "timestamp": "2026-12-22T15:19:14-0500",
+  "monitors": [
+   [
+    -3840,
+    -287,
+    0,
+    1873
+   ],
+   [
+    0,
+    0,
+    2560,
+    1600
+   ]
   ]
+ },
+ "card": "WW09",
+ "steps": [
+  {
+   "step": "project-create",
+   "ok": true,
+   "detail": "created=True"
+  },
+  {
+   "step": "mixer-floated",
+   "ok": true,
+   "detail": "window=float-mixer:1"
+  },
+  {
+   "step": "devices-joined",
+   "ok": true,
+   "detail": "joined=True"
+  },
+  {
+   "step": "os-windows-found",
+   "ok": true,
+   "detail": "float=14493154 main=13247910"
+  },
+  {
+   "step": "float-to-secondary",
+   "ok": true,
+   "detail": "rect=(-2420, 393, -1484, 1072) alive=True capture=True ink=0.972"
+  },
+  {
+   "step": "float-maximized",
+   "ok": true,
+   "detail": "zoomed=True capture=True"
+  },
+  {
+   "step": "float-restored-back",
+   "ok": true,
+   "detail": "zoomed=False"
+  },
+  {
+   "step": "float-back-primary",
+   "ok": true,
+   "detail": "rect=(300, 200, 1468, 1047)"
+  },
+  {
+   "step": "main-to-secondary",
+   "ok": true,
+   "detail": "rect=(-2420, 393, -964, 1332)"
+  },
+  {
+   "step": "main-maximized",
+   "ok": true,
+   "detail": "zoomed=True"
+  },
+  {
+   "step": "redock",
+   "ok": true,
+   "detail": "redocked=True"
+  },
+  {
+   "step": "panels-docked-visible",
+   "ok": true,
+   "detail": "bottom-tab keys present=True"
+  },
+  {
+   "step": "clean-quit",
+   "ok": true,
+   "detail": "exit=0"
+  },
+  {
+   "step": "layout-persisted",
+   "ok": true,
+   "detail": "placement_main present=True"
+  },
+  {
+   "step": "redock-persisted",
+   "ok": true,
+   "detail": "float_mixer=False"
+  },
+  {
+   "step": "restart-opens-project",
+   "ok": true,
+   "detail": "titles=['WW09 ? RizzDAW']"
+  },
+  {
+   "step": "restart-no-floats",
+   "ok": true,
+   "detail": "float titles present=False"
+  },
+  {
+   "step": "restart-renders",
+   "ok": true,
+   "detail": "capture=True"
+  }
+ ],
+ "verdict": "PASS",
+ "notes": [
+  "layout keys: ['accent', 'audio_buffer_size', 'audio_device_id', 'audio_device_name', 'audio_sample_rate', 'bottom_height', 'bottom_height_devices', 'bottom_height_editor', 'bottom_height_mixer', 'bottom_open', 'bottom_tab', 'browser_open', 'browser_width', 'default_template', 'float_browser', 'float_devices', 'float_editor', 'float_mixer', 'float_mixer_devices', 'placement_browser', 'placement_devices', 'placement_editor', 'placement_main', 'placement_mixer', 'recents', 'startup', 'theme', 'tour_done', 'ui_zoom']",
+  "placement_main={\"position\": [100, 100], \"content_size\": [1800, 1125], \"scale\": 1.25, \"maximized\": false, \"full_screen\": false, \"restore\": null} placement_mixer={\"position\": [-3848, -295], \"content_size\": [3840, 2089], \"scale\": 1.0, \"maximized\": true, \"full_screen\": false, \"restore\": [[-2420, 393], [920, 640]]} float_mixer=False group=\"separate\""
+ ],
+ "provenance": {
+  "pin": "0c8c38715fc7984f355f88d05300876d849eb2f5",
+  "binary": "C:\\Users\\kyle\\scratch\\man-ws2\\experimental\\rune\\target\\release\\studio.exe",
+  "binary_sha256": "54eb125082673dc27e1601214419a0b1222b987936753a1c549cc54dd59c3cdb",
+  "note": "driver ww09_displays.py invoked with the WSP2 pin binary as argv[1]; all 18 steps passed against that binary"
+ }
 }
