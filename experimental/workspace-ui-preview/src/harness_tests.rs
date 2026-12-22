@@ -5437,3 +5437,61 @@ fn fb_device_loss_accessibility_exact() {
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     assert!(!labels.iter().any(|l| l == "reset"), "no reset under device loss");
 }
+
+// ---------------------------------------------------------------------
+// UIW45: opening the chooser hands focus to the list, cursor on the
+// first available kind — no manual focus step.
+
+#[test]
+fn uiw45_enter_focuses_list_no_manual_step() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.create_track_ui.open, "open");
+    // NO manual focus transfer — Down/Enter work straight away.
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("CreateRequested")), "Enter confirms without any manual focus move: {:?}", rt.state.log);
+}
+
+#[test]
+fn uiw45_cursor_lands_on_first_available_kind() {
+    let mut rt = tall_runtime(1.0);
+    // Make the first kind unavailable — cursor must skip it.
+    rt.update(|s, _tx| {
+        s.create_tracks[0].kinds[0].unavailable_reason = Some("engine missing".into());
+        s.create_tracks[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    let first_available = rt.state.create_tracks[0].kinds.iter().position(|k| k.unavailable_reason.is_none()).unwrap();
+    assert_eq!(rt.state.create_track_ui.cursor, first_available, "cursor skips unavailable head");
+    // Confirming immediately creates THAT kind, never the unavailable one.
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    let creates: Vec<_> = rt.state.log.iter().filter(|l| l.contains("CreateRequested")).collect();
+    assert_eq!(creates.len(), 1);
+    assert!(creates[0].contains("strings"), "first available confirmed exactly: {}", creates[0]);
+}
+
+#[test]
+fn uiw45_click_open_also_hands_focus() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-ct-ct-trigger");
+    rt.frame(0.016);
+    assert!(rt.state.create_track_ui.open, "click opens");
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("CreateRequested")), "click-open keyboard path intact");
+}

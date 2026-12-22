@@ -74,12 +74,19 @@ pub trait CreateTrackHost {
 pub fn reduce<S: CreateTrackHost>(s: &mut S, action: CreateTrackAction) -> Vec<CreateTrackIntent> {
     match action {
         CreateTrackAction::Open { strip } => {
-            if s.create_track_model(&strip).is_none() {
+            let Some(model) = s.create_track_model(&strip) else {
                 return vec![];
-            }
+            };
+            // UIW45: the cursor lands on the first AVAILABLE kind — an
+            // unavailable first entry is never pre-selected as if it were
+            // a valid choice. All-unavailable lists land at 0 honestly
+            // (the rows still show their exact reasons).
+            let first_available = model.kinds.iter()
+                .position(|k| k.unavailable_reason.is_none())
+                .unwrap_or(0);
             let ui = s.create_track_ui_mut();
             ui.open = true;
-            ui.cursor = 0;
+            ui.cursor = first_available;
             vec![]
         }
         CreateTrackAction::Close { strip } => {
@@ -165,15 +172,20 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
             .role("button")
             .label("create track")
             .child(text(if ui.open { "create track ▴" } else { "create track ▾" }).font(CAPTION).color(t.accent).key(format!("{key}-trigger-label")))
-            .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| {
                 let open = s.create_track_ui().open;
                 dispatch_create_track(s, if open {
                     CreateTrackAction::Close { strip: ckey.clone() }
                 } else {
                     CreateTrackAction::Open { strip: ckey.clone() }
                 });
+                if !open {
+                    // UIW45: opening hands focus straight into the list —
+                    // arrows/Enter work with no manual focus step.
+                    tx.focus(format!("wui-ct-{}-popover", ckey), true);
+                }
             })
-            .on_key_preview(move |s: &mut S, ev, _tx| {
+            .on_key_preview(move |s: &mut S, ev, tx| {
                 if ev.key != Key::Enter {
                     return false;
                 }
@@ -183,6 +195,9 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
                 } else {
                     CreateTrackAction::Open { strip: ckey2.clone() }
                 });
+                if !open {
+                    tx.focus(format!("wui-ct-{}-popover", ckey2), true);
+                }
                 true
             }),
     );
