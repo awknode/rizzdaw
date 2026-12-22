@@ -4815,3 +4815,84 @@ fn uiw37_alias_cursor_matches_exact_not_positional() {
     assert_eq!(intents.len(), 1, "one intent");
     assert!(format!("{:?}", intents[0]).contains("compose"), "exact destination through alias filtering: {:?}", intents[0]);
 }
+
+// ---------------------------------------------------------------------
+// UIW38: bounded compact layout picker.
+
+use crate::workspace_ui::preset_switcher::{MAX_VISIBLE_ROWS, rows_window};
+
+fn grow_presets(rt: &mut Runtime<Preview>, count: usize) {
+    rt.update(|s, _tx| {
+        for i in 10..count + 10 {
+            s.preset_switchers[0].presets.push(crate::workspace_ui::preset_switcher::PresetEntry {
+                preset_id: format!("c-x{i}"),
+                name: format!("Extra preset number {i}"),
+                kind: crate::workspace_ui::preset_switcher::PresetKind::Custom,
+            });
+        }
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+}
+
+#[test]
+fn uiw38_window_math_pure() {
+    assert_eq!(rows_window(5, None), (0, 5));
+    assert_eq!(rows_window(30, None), (0, MAX_VISIBLE_ROWS));
+    for c in 0..30 {
+        let (s, e) = rows_window(30, Some(c));
+        assert!(e - s <= MAX_VISIBLE_ROWS, "bounded");
+        assert!(c >= s && c < e, "cursor always inside: {c} in {s}..{e}");
+    }
+}
+
+#[test]
+fn uiw38_bounded_mounting_honest_overflow() {
+    let mut rt = tall_runtime(1.0);
+    grow_presets(&mut rt, 30);
+    let rows = rt.elements().iter().filter(|e| {
+        e.key.as_deref().is_some_and(|k| k.starts_with("wui-ps-ps-load-"))
+    }).count();
+    assert_eq!(rows, MAX_VISIBLE_ROWS, "exactly bounded rows mount: {rows}");
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.contains("more — narrow the search")), "honest overflow count: {:?}", labels.iter().filter(|l| l.contains("more")).collect::<Vec<_>>());
+}
+
+#[test]
+fn uiw38_keyboard_cursor_always_revealed() {
+    let mut rt = tall_runtime(1.0);
+    grow_presets(&mut rt, 30);
+    // Move cursor deep into the list; the window must follow so the
+    // cursor row is always mounted.
+    let rev = rt.state.preset_switchers[0].revision;
+    for _ in 0..20 {
+        ps_reduce(&mut rt.state, crate::workspace_ui::preset_switcher::PresetAction::CursorKey { switcher: "ps".into(), dir: 1, revision: rev });
+    }
+    rt.settle_all();
+    rt.frame(0.016);
+    let cursor = rt.state.preset_switcher_ui.cursor.expect("cursor set");
+    let cursor_id = rt.state.preset_switchers[0].presets.iter().filter(|p| {
+        // rows are ALL presets (empty query) in order
+        true
+    }).nth(cursor).map(|p| p.preset_id.clone()).expect("cursor entry");
+    // Cursor row visible: its label carries the › marker and its load button mounts.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.starts_with('›')), "cursor marker visible");
+    assert!(rt.find(&format!("wui-ps-ps-load-{cursor_id}")).is_some(), "cursor row mounted: {cursor_id}");
+}
+
+#[test]
+fn uiw38_confirm_visible_before_rows() {
+    let mut rt = tall_runtime(1.0);
+    grow_presets(&mut rt, 30);
+    // Arm delete on a custom preset.
+    rt.click("wui-ps-ps-del-c-mine");
+    rt.frame(0.016);
+    assert!(rt.find("wui-ps-ps-confirm").is_some(), "dialog mounts");
+    // Layout order: the dialog renders BEFORE the first row — low
+    // viewports clip bottom-up, so destructive confirmation stays visible.
+    let els = rt.elements();
+    let dialog_y = els.iter().find(|e| e.key.as_deref() == Some("wui-ps-ps-confirm")).expect("dialog").rect[1];
+    let row_y = els.iter().find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-ps-ps-load-"))).expect("row").rect[1];
+    assert!(dialog_y < row_y, "dialog above rows: dialog {dialog_y} row {row_y}");
+}
