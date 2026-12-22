@@ -2999,3 +2999,112 @@ fn fw20_fixture_preserves_preset_bank_search_selection_identity() {
     assert_eq!(browser["statusText"], "16 / 16");
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 6);
 }
+
+#[test]
+fn fw21_fixture_preserves_dynamic_cache_invalidation_measurements() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw21-dynamic-cache-invalidation.json"
+    ))
+    .expect("valid FW21 fixture");
+    fn workload<'a>(fixture: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+        fixture["reductionWorkloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap()
+    }
+    fn table_workload<'a>(fixture: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+        fixture["tableFrameWorkloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap()
+    }
+    fn timing_ordered(row: &serde_json::Value) {
+        let timing = &row["timing"];
+        assert_eq!(timing["count"], 2048);
+        let min = timing["minNs"].as_u64().unwrap();
+        let median = timing["medianNs"].as_u64().unwrap();
+        let p95 = timing["p95Ns"].as_u64().unwrap();
+        let p99 = timing["p99Ns"].as_u64().unwrap();
+        let max = timing["maxNs"].as_u64().unwrap();
+        assert!(min <= median, "{row:?}");
+        assert!(median <= p95, "{row:?}");
+        assert!(p95 <= p99, "{row:?}");
+        assert!(p99 <= max, "{row:?}");
+    }
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["measurementMethod"]["requestsPerWorkload"], 2048);
+    assert_eq!(fixture["measurementMethod"]["warmupRequests"], 32);
+    assert!(
+        fixture["measurementMethod"]["volatility"]
+            .as_str()
+            .unwrap()
+            .contains("not bit-reproducible")
+    );
+    assert!(
+        fixture["cacheLaw"]
+            .as_str()
+            .unwrap()
+            .contains("single-current-entry")
+    );
+
+    let continuous = workload(&fixture, "continuous-morph");
+    assert_eq!(continuous["requests"], 2048);
+    assert_eq!(continuous["distinctPositionBitCount"], 2048);
+    assert_eq!(continuous["counters"]["builds"], 2048);
+    assert_eq!(continuous["counters"]["hits"], 0);
+    timing_ordered(continuous);
+
+    let static_morph = workload(&fixture, "static-morph");
+    assert_eq!(static_morph["distinctPositionBitCount"], 1);
+    assert_eq!(static_morph["counters"]["builds"], 1);
+    assert_eq!(static_morph["counters"]["hits"], 2047);
+    timing_ordered(static_morph);
+    assert!(
+        continuous["timing"]["medianNs"].as_u64().unwrap()
+            > static_morph["timing"]["medianNs"].as_u64().unwrap()
+    );
+
+    let alternating_width = workload(&fixture, "alternating-width-tabs");
+    assert_eq!(alternating_width["distinctPositionBitCount"], 1);
+    assert_eq!(alternating_width["counters"]["builds"], 2048);
+    assert_eq!(alternating_width["counters"]["hits"], 0);
+    timing_ordered(alternating_width);
+    assert!(
+        alternating_width["truth"]
+            .as_str()
+            .unwrap()
+            .contains("every switch rebuilds")
+    );
+
+    let static_width = workload(&fixture, "static-width-tab");
+    assert_eq!(static_width["counters"]["builds"], 1);
+    assert_eq!(static_width["counters"]["hits"], 2047);
+    timing_ordered(static_width);
+    assert!(
+        alternating_width["timing"]["medianNs"].as_u64().unwrap()
+            > static_width["timing"]["medianNs"].as_u64().unwrap()
+    );
+
+    let alternating_table = table_workload(&fixture, "alternating-table-tabs");
+    assert_eq!(alternating_table["counters"]["builds"], 2048);
+    assert_eq!(alternating_table["counters"]["hits"], 0);
+    timing_ordered(alternating_table);
+    let static_table = table_workload(&fixture, "static-table-tab");
+    assert_eq!(static_table["counters"]["builds"], 1);
+    assert_eq!(static_table["counters"]["hits"], 2047);
+    timing_ordered(static_table);
+    assert!(
+        alternating_table["timing"]["medianNs"].as_u64().unwrap()
+            > static_table["timing"]["medianNs"].as_u64().unwrap()
+    );
+
+    assert!(continuous["timing"]["medianNs"].as_u64().unwrap() >= 1000);
+    assert!(static_morph["timing"]["medianNs"].as_u64().unwrap() <= 1000);
+    assert!(alternating_table["timing"]["medianNs"].as_u64().unwrap() >= 10000);
+    assert!(static_table["timing"]["medianNs"].as_u64().unwrap() <= 1000);
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 5);
+}

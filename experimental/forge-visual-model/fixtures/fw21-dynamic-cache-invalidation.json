@@ -1,0 +1,137 @@
+{
+  "boundaries": [
+    "this is control/UI-thread presentation geometry only; no GPU timing, audio-thread use or DSP truth is claimed",
+    "continuous morphing is cache-hostile when every position bit changes: exact-key correctness intentionally rebuilds rather than reusing stale geometry",
+    "single-current retention means alternating widths or tables cannot hit even when both entries were recently built",
+    "wall-clock medians/percentiles include builder work and cache bookkeeping together because that is the host-visible request path",
+    "timings are observational evidence for this VM/session only and must be re-measured on target hardware before product performance claims"
+  ],
+  "cacheLaw": "single-current-entry exact-key presentation cache; equal key hit, any different key or explicit invalidation rebuilds once; float keys use input bits",
+  "fixture": "fw21-dynamic-cache-invalidation",
+  "measurementMethod": {
+    "clock": "std::time::Instant per individual get_or_build request",
+    "percentileRule": "nearest-rank ceil(n*p) after sorting",
+    "reductionWorkload": "Basic canonical frame, 2048 source samples, extrema reduction",
+    "requestsPerWorkload": 2048,
+    "volatility": "timing numbers are host/session-load dependent and intentionally not bit-reproducible; exact cache hit/build counters and invalidation truths are the stable oracle",
+    "warmupRequests": 32
+  },
+  "reductionWorkloads": [
+    {
+      "counters": {
+        "builds": 2048,
+        "hits": 0
+      },
+      "distinctPositionBitCount": 2048,
+      "name": "continuous-morph",
+      "requests": 2048,
+      "timing": {
+        "count": 2048,
+        "maxNs": 12486,
+        "meanNs": 2751.11962890625,
+        "medianNs": 2769,
+        "minNs": 2465,
+        "p95Ns": 2986,
+        "p99Ns": 3041
+      },
+      "truth": "every morph step has a distinct f32 bit key, so every request rebuilds"
+    },
+    {
+      "counters": {
+        "builds": 1,
+        "hits": 2047
+      },
+      "distinctPositionBitCount": 1,
+      "name": "static-morph",
+      "requests": 2048,
+      "timing": {
+        "count": 2048,
+        "maxNs": 3070,
+        "meanNs": 32.69921875,
+        "medianNs": 31,
+        "minNs": 29,
+        "p95Ns": 32,
+        "p99Ns": 32
+      },
+      "truth": "identical position bits and geometry key hit after the first build"
+    },
+    {
+      "counters": {
+        "builds": 2048,
+        "hits": 0
+      },
+      "distinctPositionBitCount": 1,
+      "name": "alternating-width-tabs",
+      "requests": 2048,
+      "timing": {
+        "count": 2048,
+        "maxNs": 21375,
+        "meanNs": 2408.85888671875,
+        "medianNs": 2412,
+        "minNs": 2089,
+        "p95Ns": 2947,
+        "p99Ns": 2981
+      },
+      "truth": "alternating narrow-tab widths evict the single current cache entry, so every switch rebuilds"
+    },
+    {
+      "counters": {
+        "builds": 1,
+        "hits": 2047
+      },
+      "distinctPositionBitCount": 1,
+      "name": "static-width-tab",
+      "requests": 2048,
+      "timing": {
+        "count": 2048,
+        "maxNs": 2723,
+        "meanNs": 32.61572265625,
+        "medianNs": 31,
+        "minNs": 29,
+        "p95Ns": 32,
+        "p99Ns": 33
+      },
+      "truth": "same narrow width and exact input key hit after the first build"
+    }
+  ],
+  "schema": 1,
+  "source": "dev-only single-current-entry visual geometry cache harness using canonical Frames/extrema reduction; measurements are wall-clock observations on this session VM, not product performance guarantees",
+  "tableFrameWorkloads": [
+    {
+      "counters": {
+        "builds": 2048,
+        "hits": 0
+      },
+      "name": "alternating-table-tabs",
+      "requests": 2048,
+      "timing": {
+        "count": 2048,
+        "maxNs": 382821,
+        "meanNs": 121765.77294921875,
+        "medianNs": 128478,
+        "minNs": 110198,
+        "p95Ns": 134441,
+        "p99Ns": 144867
+      },
+      "truth": "alternating Basic/Quiet Nave table identity evicts the single current Frames entry, so every switch rebuilds"
+    },
+    {
+      "counters": {
+        "builds": 1,
+        "hits": 2047
+      },
+      "name": "static-table-tab",
+      "requests": 2048,
+      "timing": {
+        "count": 2048,
+        "maxNs": 163907,
+        "meanNs": 107.2939453125,
+        "medianNs": 27,
+        "minNs": 25,
+        "p95Ns": 28,
+        "p99Ns": 29
+      },
+      "truth": "same table identity hits after first build"
+    }
+  ]
+}
