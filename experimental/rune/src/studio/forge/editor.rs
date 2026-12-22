@@ -16,6 +16,8 @@ use std::sync::{Arc, Weak};
 
 #[path = "changes.rs"]
 mod changes;
+#[path = "expressive.rs"]
+mod expressive;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Page {
@@ -67,6 +69,7 @@ pub(super) struct Editor {
     /// shared machine. Session-local like the draft itself.
     pub(super) compare: rizz_vm::forge::compare::DraftCompare,
     changes: changes::Navigation,
+    examples: expressive::State,
 }
 
 fn preset(name: &str) -> Result<Preset, String> {
@@ -174,6 +177,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         audition: super::audition::Audition::new(s.song.doc(), target.track, slot_id, patch_json),
         compare: Default::default(),
         changes: Default::default(),
+        examples: Default::default(),
     });
     if let Some(value) = cutoff {
         edit(s, target, |d| {
@@ -330,6 +334,7 @@ fn select_into_session(s: &mut Studio, target: Target, name: &str) -> bool {
     }
     if let Some(e) = &mut s.forge.editor {
         e.from_browser = true;
+        e.examples = Default::default();
         e.page = Page::Sound;
         s.forge.controls = Default::default();
         s.forge.dock_cursor = None;
@@ -617,6 +622,7 @@ pub(super) fn apply(s: &mut Studio, target: Target) {
     let Some(mut request) = e.draft.request() else {
         return;
     };
+    e.examples.prepare_apply(&mut request);
     // Publish against the checked snapshot, never the latest revision by
     // default. Keep the VM's replacement, Grit and deletion intents intact.
     request.target.revision = e.source_revision;
@@ -809,7 +815,10 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         })
     };
     let can_apply = ready && e.draft.dirty();
-    let apply_button = fx::button(t, "forge-apply", "Apply", 62., true, can_apply, |_| {});
+    let mut apply_button = fx::button(t, "forge-apply", "Apply", 62., true, can_apply, |_| {});
+    if e.examples.is_selected(&e.draft) {
+        apply_button = apply_button.help("Apply settings and Matrix as a custom patch. The draft name is not saved. Existing instrument and track labels may remain.");
+    }
     let apply_button = if can_apply {
         dock.button(apply_button, "forge-apply", move |s, tx| {
             apply(s, target);
@@ -843,6 +852,8 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         "Rendering verified print…"
     } else if !current {
         "Source changed · cancel and reopen"
+    } else if e.examples.is_selected(&e.draft) {
+        "Draft sound · Apply settings only"
     } else if compare_view.as_ref().is_some_and(|view| {
         view.modified
             && view.scalar_change_count == 0
@@ -949,6 +960,8 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         // the full canonical height rather than clipping routes.
         let needed = matrix::required_height(&e.draft, width - 16.);
         height = height.max(78. + needed);
+    } else if e.page == Page::Perform && !enlarge && !comparing {
+        height = height.max(78. + 200.);
     }
     let (bw, bh) = (width - 16., height - 78.);
     let content = if enlarge {
@@ -978,7 +991,11 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
             Page::Matrix => {
                 matrix::view(s, &e.draft, t, bw, bh, ready, &dock).key("forge-matrix-page")
             }
-            Page::Perform => performance(e, t, ready, &dock),
+            Page::Perform => col()
+                .items_center()
+                .gap(12.)
+                .child(expressive::view(s, e, t, &dock))
+                .child(performance(e, t, ready, &dock)),
         }
     };
     let panel = col()
@@ -1035,6 +1052,22 @@ fn performance(e: &Editor, t: Tokens, ready: bool, dock: &Dock) -> El {
     let maps = e.draft.mappings(&e.mappings);
     let mut rates = row().center_y().gap(4.);
     if maps.is_empty() {
+        if e.examples.is_selected(&e.draft) {
+            return col()
+                .items_center()
+                .gap(4.)
+                .key("forge-example-no-bank")
+                .child(
+                    text("Bank performance controls unavailable · edit Sound and Matrix.")
+                        .font(CAPTION)
+                        .color(t.secondary),
+                )
+                .child(
+                    text("Apply saves settings only · existing labels may remain.")
+                        .font(CAPTION)
+                        .color(t.secondary),
+                );
+        }
         let can_try = ready && !e.dirty();
         let face = fx::button(
             t,
@@ -2288,6 +2321,63 @@ mod tests {
             .into_iter()
             .find(|e| e.focused)
             .and_then(|e| e.key)
+    }
+
+    #[test]
+    fn perform_stages_a_named_draft_and_guards_it_until_cancel() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        let doc = s.song.doc().clone();
+        let target = Target {
+            track,
+            slot: doc.track(track).unwrap().native_instrument().unwrap().id,
+            revision: s.song.ctl.document_revision(),
+        };
+        open(&mut s, target, None);
+        let original = s.forge.editor.as_ref().unwrap().draft.patch().clone();
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.016);
+        settle(&mut rt);
+        rt.click("forge-tab-Perform");
+        settle(&mut rt);
+        rt.click("forge-example-voicing");
+        settle(&mut rt);
+        assert!(!rt.state.forge.editor.as_ref().unwrap().dirty());
+        reach(&mut rt, "forge-example-keys");
+        key(&mut rt, rune::Key::Enter);
+        settle(&mut rt);
+        let e = rt.state.forge.editor.as_ref().unwrap();
+        assert_eq!(e.draft.name(), "Glass Velocity Keys");
+        assert_eq!(e.draft.original(), &original);
+        assert_eq!(e.draft.target(), target);
+        assert!((e.draft.plain("filter1.cutoff").unwrap() - 2200.).abs() < 0.01);
+        assert_eq!(e.draft.routes().len(), 4);
+        assert!(e.dirty() && !e.submitted);
+        assert!(rt.find("forge-example-no-bank").is_some());
+        assert!(rt.find("forge-perform-filter1.drive-+").is_none());
+        for button in [
+            "forge-example-voicing",
+            "forge-example-bass",
+            "forge-example-pad",
+        ] {
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some(button) && el.disabled)
+            );
+        }
+        assert!(!rt.state.song.ctl.forge_edit_active());
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        rt.click("forge-cancel");
+        settle(&mut rt);
+        assert!(rt.state.forge.editor.is_none());
+        assert_eq!(rt.state.song.ctl.document_revision(), target.revision);
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        Ok(())
     }
 
     #[test]
