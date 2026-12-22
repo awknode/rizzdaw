@@ -451,3 +451,108 @@ fn empty_or_reversed_crop_is_exactly_silent() {
     let mut snapshots = [GrainSnapshot::default(); 64];
     assert_eq!(instrument.snapshot_active_grains(&mut snapshots), 0);
 }
+
+#[test]
+fn factory_ids_zero_through_ten_match_adapter_metadata_exactly() {
+    use manifold_node::CustomNodeFactory;
+    let factory = manifold_pack_spectral::pack::granulator_factory();
+    let spec = factory.spec();
+    assert_eq!(spec.type_id, "manifold/granulator");
+    assert_eq!(spec.parameters.len(), 11);
+    for adapter in &CONTROL_SPECS[..11] {
+        let factory_param = spec
+            .parameters
+            .iter()
+            .find(|param| param.id == adapter.id)
+            .expect("factory parameter");
+        assert_eq!(factory_param.name, adapter.key);
+        assert_eq!(factory_param.label, adapter.key);
+        assert_eq!(factory_param.unit, "");
+        assert_eq!(factory_param.min, adapter.minimum);
+        assert_eq!(factory_param.max, adapter.maximum);
+        assert_eq!(factory_param.default, adapter.default);
+        assert_eq!(factory_param.discrete, adapter.discrete);
+        assert!(factory_param.to_json().get("choices").is_none());
+    }
+    assert!(
+        spec.parameters
+            .iter()
+            .all(|param| param.id != ROOT_KEY_CONTROL)
+    );
+}
+
+#[test]
+fn source_only_freeze_is_bit_identical() {
+    let render_with_freeze = |freeze| {
+        let mut instrument = make_instrument();
+        assert!(instrument.set_control(6, freeze));
+        render(&mut instrument, &[timed(0, note_on(23, 60.0, 0.8))], 8192)
+    };
+    assert_eq!(render_with_freeze(0.0), render_with_freeze(1.0));
+}
+
+#[test]
+fn source_only_enable_and_wet_zero_fail_silent_before_attack() {
+    let mut disabled = make_instrument();
+    assert!(disabled.set_control(8, 0.0));
+    let disabled_audio = render(&mut disabled, &[timed(0, note_on(29, 60.0, 0.8))], 1024);
+    assert!(disabled_audio.0.iter().all(|sample| *sample == 0.0));
+    assert!(disabled_audio.1.iter().all(|sample| *sample == 0.0));
+    let mut snapshots = [GrainSnapshot::default(); 64];
+    assert_eq!(disabled.snapshot_active_grains(&mut snapshots), 0);
+
+    let mut dry = make_instrument();
+    assert!(dry.set_control(5, 0.0));
+    let dry_audio = render(&mut dry, &[timed(0, note_on(29, 60.0, 0.8))], 1024);
+    assert!(dry_audio.0.iter().all(|sample| *sample == 0.0));
+    assert!(dry_audio.1.iter().all(|sample| *sample == 0.0));
+}
+
+#[test]
+fn wet_half_before_attack_is_exactly_half_and_mid_note_wet_moves_are_smoothed() {
+    let wet_render = |wet| {
+        let mut instrument = make_instrument();
+        assert!(instrument.set_control(5, wet));
+        render(&mut instrument, &[timed(0, note_on(31, 60.0, 0.8))], 1024)
+    };
+    let full = wet_render(1.0);
+    let half = wet_render(0.5);
+    for channel in 0..2 {
+        let full_channel = if channel == 0 { &full.0 } else { &full.1 };
+        let half_channel = if channel == 0 { &half.0 } else { &half.1 };
+        for (full_sample, half_sample) in full_channel.iter().zip(half_channel) {
+            assert_eq!(*full_sample * 0.5, *half_sample);
+        }
+    }
+
+    let mut instrument = make_instrument();
+    render(&mut instrument, &[timed(0, note_on(31, 60.0, 0.8))], 1024);
+    let transition = render(
+        &mut instrument,
+        &[timed(
+            0,
+            GranularEvent::ControlChange {
+                control_id: 5,
+                value: 0.0,
+            },
+        )],
+        1024,
+    );
+    assert!(peak(&transition.0) > 0.0);
+    assert!(transition.0.iter().any(|sample| *sample != 0.0));
+}
+
+#[test]
+fn upstream_kernel_quantizes_only_envelope_and_clamps_ranges() {
+    let mut kernel = Granulator::new_source_only_unloaded(48_000.0, DEFAULTS);
+    assert!(kernel.set_parameter(7, 2.6));
+    assert_eq!(kernel.target_parameter(7), Some(3.0));
+    assert!(kernel.set_parameter(6, 0.4));
+    assert_eq!(kernel.target_parameter(6), Some(0.4));
+    assert!(kernel.set_parameter(8, 0.4));
+    assert_eq!(kernel.target_parameter(8), Some(0.4));
+    assert!(kernel.set_parameter(0, 0.999));
+    assert_eq!(kernel.target_parameter(0), Some(1.0));
+    assert!(kernel.set_parameter(0, 500.001));
+    assert_eq!(kernel.target_parameter(0), Some(500.0));
+}

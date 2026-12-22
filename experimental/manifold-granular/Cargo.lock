@@ -127,6 +127,7 @@ name = "rizz-manifold-granular"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "manifold-node",
  "manifold-pack-spectral",
 ]
 

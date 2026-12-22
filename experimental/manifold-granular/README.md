@@ -69,8 +69,9 @@ application.
   The grain gate is separate from the upstream grain window; attack is fixed at
   a nominal 5 ms, also rounded to exact frames. `voice_snapshot` exposes the
   occurrence, pitch, velocity, linear gain, phase and integer phase progress.
-- `ControlChange { control_id, value }` validates finite in-range values.
-  Discrete controls are rounded like upstream.
+- `ControlChange { control_id, value }` validates finite in-range values and
+  rejects out-of-range input before upstream clamping can occur. Discrete
+  controls are rounded by the adapter before reaching upstream.
 - `Panic` disables the upstream grain engine immediately and produces exact
   silence from that sample onward.
 - `Reset` clears the voice and upstream grain state while preserving control
@@ -135,6 +136,41 @@ Regenerate and compare the fixture with:
 ```bash
 cargo run --locked --release --example uiw07_fixture > /tmp/uiw07-granular-cloud.json
 cmp /tmp/uiw07-granular-cloud.json fixtures/uiw07-granular-cloud.json
+cargo run --locked --release --example control_crosswalk > /tmp/control-crosswalk.json
+cmp /tmp/control-crosswalk.json fixtures/control-crosswalk.json
+```
+
+
+## Factory control crosswalk
+
+`examples/control_crosswalk.rs` generates `fixtures/control-crosswalk.json`
+directly from the exact upstream `granulator_factory()` descriptor and the
+adapter `CONTROL_SPECS`. At the exact pin, factory IDs 0–10 match adapter keys,
+ranges, defaults and discrete flags exactly. Factory labels are the machine
+keys, factory units are empty strings, and `CustomParamSpec` has no choices
+field. Adapter display names are human-readable only; they do not alter the
+factory key contract. ID 11 `rootKey` is adapter-owned and absent upstream.
+
+Important verified behavior at this pin:
+
+- upstream `Granulator::set_parameter` clamps out-of-range continuous values;
+  this adapter rejects them before rendering/upstream application;
+- upstream rounds only envelope ID 7, while freeze/enabled fractional values
+  are retained and interpreted by threshold; this adapter rounds all discrete
+  controls, including rootKey;
+- in source-only mode freeze is bit-identically inert because there is no live
+  capture ring to freeze;
+- enabled is additionally gated by adapter voice lifetime and produces exact
+  silence/no snapshots when disabled before attack;
+- because process input is silent, wetMix attenuates the wet cloud. Set before
+  attack, zero is exactly silent and 0.5 is exactly half output because note-on
+  reset snaps smoothing to target; mid-note moves are smoothed, not immediate.
+
+Regenerate and compare with:
+
+```bash
+cargo run --locked --release --example control_crosswalk > /tmp/control-crosswalk.json
+cmp /tmp/control-crosswalk.json fixtures/control-crosswalk.json
 ```
 
 ## Validation commands
@@ -150,6 +186,8 @@ cargo run --locked --release --example lifecycle_probe
 cargo run --locked --release --example region_replay_probe
 cargo run --locked --release --example uiw07_fixture > /tmp/uiw07-granular-cloud.json
 cmp /tmp/uiw07-granular-cloud.json fixtures/uiw07-granular-cloud.json
+cargo run --locked --release --example control_crosswalk > /tmp/control-crosswalk.json
+cmp /tmp/control-crosswalk.json fixtures/control-crosswalk.json
 ```
 
 `chromatic_probe` renders MIDI 36–84 as separate fresh one-voice instances and

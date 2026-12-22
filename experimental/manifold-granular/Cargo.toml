@@ -10,6 +10,7 @@ publish = false
 description = "Prepared monophonic native source-mode adapter around the public Manifold granulator kernel"
 
 [dependencies]
+manifold-node = { git = "https://github.com/ShamanicArts/manifold.git", rev = "8c14b6a11244e1106467c0eccd4d72ed6c41aa02" }
 manifold-pack-spectral = { git = "https://github.com/ShamanicArts/manifold.git", rev = "8c14b6a11244e1106467c0eccd4d72ed6c41aa02", default-features = false }
 
 [dev-dependencies]
