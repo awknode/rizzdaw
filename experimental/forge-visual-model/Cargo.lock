@@ -207,8 +207,10 @@ dependencies = [
  "manifold-node",
  "manifold-pack-fx",
  "manifold-pack-spectral",
+ "rizz-core",
  "rizz-dsp",
  "rizz-vm",
+ "serde_json",
 ]
 
 [[package]]

@@ -1002,5 +1002,102 @@ pub fn summarize_oscillator_waveform(
     })
 }
 
+pub const FORGE_ROTARY_START_ANGLE: f32 = std::f32::consts::PI * 0.75;
+pub const FORGE_ROTARY_SWEEP_ANGLE: f32 = std::f32::consts::PI * 1.5;
+pub const MODULATION_ARC_SEGMENT_RADIANS: f32 = 0.08;
+
+fn rotary_angle(normalized: f64) -> Option<f32> {
+    if !normalized.is_finite() || !(0.0..=1.0).contains(&normalized) {
+        return None;
+    }
+    Some(FORGE_ROTARY_START_ANGLE + FORGE_ROTARY_SWEEP_ANGLE * normalized as f32)
+}
+
+/// Deterministic y-down logical point for presentation geometry. Hosts own
+/// scaling, rasterization and input routing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LogicalPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Rotary modulation-travel overlay. Angles use the canonical Forge rotary
+/// contract: normalized zero starts at `3π/4` and normalized one ends after a
+/// positive `3π/2` sweep in y-down logical coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RotaryModulationOverlay {
+    pub center: LogicalPoint,
+    pub radius: f32,
+    pub low: f64,
+    pub base: f64,
+    pub high: f64,
+    pub low_angle: f32,
+    pub base_angle: f32,
+    pub high_angle: f32,
+    pub range_start_angle: f32,
+    pub range_end_angle: f32,
+    pub range_points: Vec<LogicalPoint>,
+    pub base_point: LogicalPoint,
+}
+
+fn rotary_point(center: LogicalPoint, radius: f32, angle: f32) -> LogicalPoint {
+    LogicalPoint {
+        x: center.x + angle.cos() * radius,
+        y: center.y + angle.sin() * radius,
+    }
+}
+
+/// Construct the normalized modulation range overlay for one rotary scalar.
+/// Inputs are canonical normalized travel bounds, not live modulation playback.
+/// They must be finite, ordered `low <= high` and already inside `0..1`.
+/// `base` is the independent unmodulated position and may lie outside the
+/// static travel interval when a fixed-offset source such as Constant shifts
+/// both endpoints. Unsupported input is unavailable rather than approximated.
+pub fn rotary_modulation_overlay(
+    center: LogicalPoint,
+    radius: f32,
+    low: f64,
+    base: f64,
+    high: f64,
+) -> Option<RotaryModulationOverlay> {
+    if !center.x.is_finite()
+        || !center.y.is_finite()
+        || !radius.is_finite()
+        || radius <= 0.0
+        || low > high
+    {
+        return None;
+    }
+    let low_angle = rotary_angle(low)?;
+    let base_angle = rotary_angle(base)?;
+    let high_angle = rotary_angle(high)?;
+    let range_start_angle = low_angle;
+    let range_end_angle = high_angle;
+    let sweep = range_end_angle - range_start_angle;
+    let segments = (sweep.abs() / MODULATION_ARC_SEGMENT_RADIANS)
+        .ceil()
+        .max(2.0) as usize;
+    let range_points = (0..=segments)
+        .map(|index| {
+            let angle = range_start_angle + sweep * index as f32 / segments as f32;
+            rotary_point(center, radius, angle)
+        })
+        .collect();
+    Some(RotaryModulationOverlay {
+        center,
+        radius,
+        low,
+        base,
+        high,
+        low_angle,
+        base_angle,
+        high_angle,
+        range_start_angle,
+        range_end_angle,
+        range_points,
+        base_point: rotary_point(center, radius, base_angle),
+    })
+}
+
 #[cfg(test)]
 mod tests;

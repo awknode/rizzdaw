@@ -412,3 +412,106 @@ fn oscillator_waveform_geometry_matches_canonical_frames_bit_exactly() {
         }
     }
 }
+
+fn fw3_draft(patch: serde_json::Value) -> rizz_vm::forge::Draft {
+    rizz_vm::forge::Draft::new(
+        rizz_vm::forge::Target {
+            track: rizz_core::TrackId::new(),
+            slot: rizz_core::DeviceId::new(),
+            revision: 1,
+        },
+        patch,
+    )
+    .expect("draft")
+}
+
+#[test]
+fn modulation_travel_matches_canonical_source_via_sum_and_override_vectors() {
+    use serde_json::json;
+
+    let d = fw3_draft(json!({
+        "version":1,
+        "set":{"filter1.cutoff":0.5,"lfo1.bipolar":false},
+        "route":[
+            {"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":-0.4},
+            {"slot":2,"source":"constant","dest":"filter1.cutoff","depth":0.1}
+        ]
+    }));
+    let travel = d.modulation_travel("filter1.cutoff").expect("travel");
+    assert_eq!(travel.base, 0.5);
+    assert!((travel.low - 0.2).abs() < 1e-12);
+    assert!((travel.high - 0.6).abs() < 1e-12);
+    let routes = d.routes_to("filter1.cutoff");
+    assert_eq!(routes.len(), 2);
+    assert_eq!(routes[0].slot, 1);
+    assert_eq!(routes[0].source, "lfo1");
+    assert_eq!(routes[0].depth, -0.4);
+    assert_eq!(routes[1].slot, 2);
+    assert_eq!(routes[1].source, "constant");
+
+    let d = fw3_draft(json!({
+        "version":1,
+        "set":{"filter1.cutoff":0.5},
+        "route":[{"slot":1,"source":"env1","via":"bend","dest":"filter1.cutoff","depth":0.3}]
+    }));
+    let travel = d.modulation_travel("filter1.cutoff").expect("via travel");
+    assert!((travel.low - 0.2).abs() < 1e-12);
+    assert!((travel.high - 0.8).abs() < 1e-12);
+
+    let d = fw3_draft(json!({
+        "version":1,
+        "set":{"filter1.cutoff":0.5,"matrix.1.depth":0.9},
+        "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.2}]
+    }));
+    let travel = d
+        .modulation_travel("filter1.cutoff")
+        .expect("override travel");
+    assert_eq!((travel.low, travel.base, travel.high), (0.0, 0.5, 1.0));
+    let routes = d.routes_to("filter1.cutoff");
+    assert_eq!(routes[0].base_depth, 0.2);
+    assert_eq!(routes[0].depth, 0.8);
+    assert!(routes[0].depth_overridden);
+    assert!(d.modulation_travel("filter1.mode").is_none());
+    assert!(d.modulation_travel("osc1.pos").is_none());
+}
+
+#[test]
+fn rotary_modulation_overlay_uses_canonical_angles_and_strict_ranges() {
+    let center = LogicalPoint { x: 64.0, y: 72.0 };
+    let overlay = rotary_modulation_overlay(center, 24.0, 0.2, 0.5, 0.8).expect("overlay");
+    let expected = |x: f32| FORGE_ROTARY_START_ANGLE + FORGE_ROTARY_SWEEP_ANGLE * x;
+    assert_eq!(overlay.low_angle, expected(0.2));
+    assert_eq!(overlay.base_angle, expected(0.5));
+    assert_eq!(overlay.high_angle, expected(0.8));
+    assert_eq!(overlay.range_start_angle, overlay.low_angle);
+    assert_eq!(overlay.range_end_angle, overlay.high_angle);
+    let sweep = overlay.range_end_angle - overlay.range_start_angle;
+    let segments = (sweep.abs() / MODULATION_ARC_SEGMENT_RADIANS)
+        .ceil()
+        .max(2.0) as usize;
+    assert_eq!(overlay.range_points.len(), segments + 1);
+    let first = overlay.range_points[0];
+    assert!((first.x - overlay.low_angle.cos().mul_add(24.0, 64.0)).abs() < 1e-5);
+    assert!((first.y - overlay.low_angle.sin().mul_add(24.0, 72.0)).abs() < 1e-5);
+    assert!(rotary_modulation_overlay(center, 24.0, 1.0, 0.35, 1.0).is_some());
+    assert_eq!(rotary_modulation_overlay(center, 24.0, 0.8, 0.5, 0.2), None);
+    assert_eq!(
+        rotary_modulation_overlay(center, 24.0, -0.1, 0.5, 0.8),
+        None
+    );
+    assert_eq!(rotary_modulation_overlay(center, 24.0, 0.2, 0.5, 1.1), None);
+    assert_eq!(rotary_modulation_overlay(center, 0.0, 0.2, 0.5, 0.8), None);
+    assert_eq!(
+        rotary_modulation_overlay(
+            LogicalPoint {
+                x: f32::NAN,
+                y: 72.0
+            },
+            24.0,
+            0.2,
+            0.5,
+            0.8
+        ),
+        None
+    );
+}
