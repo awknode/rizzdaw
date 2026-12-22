@@ -300,6 +300,9 @@ fn publish_set(
 }
 
 #[cfg(test)]
+mod sidechain;
+
+#[cfg(test)]
 mod tests {
     use super::super::tests::Folder;
     use super::*;
