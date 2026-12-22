@@ -245,7 +245,9 @@ fn map_preview_selection_and_editor_roundtrip_do_not_write_the_song() -> anyhow:
     let doc = rt.state.song.doc().clone();
     let id = doc.tracks()[1].id();
     let key = format!("route-node-{id}");
-    let (x, y) = rt.find(&key).unwrap();
+    // find() queries the last frame, unlike click() which mounts first.
+    rt.frame(0.016);
+    let (x, y) = rt.find(&key).expect("second Afterglow channel mounted");
     let builds = rt.state.routing.projection.borrow().builds;
     rt.pointer_move(x, y);
     rt.frame(0.016);
