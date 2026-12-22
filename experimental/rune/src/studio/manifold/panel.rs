@@ -69,7 +69,7 @@ pub fn view<S: Host + 'static>(s: &S, cx: &mut Cx<S>, t: Tokens, compact: bool) 
                         root = root.child(waveform_section::<S>(state, t));
                         root = root.child(feedback_strip(state, t));
                     } else {
-                        root = root.child(inert_panel(state, t, instance.health.clone()));
+                        root = root.child(inert_panel::<S>(state, t, instance.health.clone()));
                     }
                 }
                 None => {
@@ -128,15 +128,15 @@ fn empty_state(t: Tokens) -> El {
 /// Missing/incompatible instruments stay visible but inert: the musician
 /// keeps their saved state (original bytes preserved) and can see exactly
 /// why nothing is editable.
-fn inert_panel(state: &State, t: Tokens, health: Health) -> El {
+fn inert_panel<S: Host + 'static>(state: &State, t: Tokens, health: Health) -> El {
     let (title, detail) = match &health {
         Health::Missing => (
-            "Instrument unavailable",
-            "The Manifold dependency is missing. The saved state is preserved byte-exact and any MIDI on the track stays editable. Reinstall or rescan the instrument to recover.",
+            "Instrument unavailable".to_owned(),
+            "The instrument dependency is missing. The saved state is preserved byte-exact, and the MIDI on the track stays editable. Reinstall or rescan the instrument to recover — or save a copy of the state first.".to_owned(),
         ),
         Health::Incompatible { reason } => (
-            "Incompatible instrument state",
-            reason.as_str(),
+            "Incompatible instrument state".to_owned(),
+            format!("{reason} The original bytes are preserved untouched. You can keep editing MIDI, or save a copy of the state before upgrading."),
         ),
         Health::Ready => unreachable!("inert panel never renders for a ready instance"),
     };
@@ -151,7 +151,19 @@ fn inert_panel(state: &State, t: Tokens, health: Health) -> El {
         .border(1.0, t.stroke)
         .radius(8.0)
         .child(text(title).font(SECTION).color(t.warning))
-        .child(text(detail).font(CAPTION).color(t.secondary).wrap());
+        .child(text(detail).font(CAPTION).color(t.secondary).wrap())
+        .child(
+            row()
+                .gap(S2)
+                .child(
+                    button::<S>(t, "Edit MIDI notes", true)
+                        .on_press(|s: &mut S| dispatch(s, Action::RequestMidiNavigation)),
+                )
+                .child(
+                    button::<S>(t, "Save a copy", true)
+                        .on_press(|s: &mut S| dispatch(s, Action::RequestStateCopy)),
+                ),
+        );
     if let Some(editor) = editor {
         // The controls stay visible but disabled, so the state is inspectable
         // without any mutation path.

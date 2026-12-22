@@ -763,6 +763,43 @@ fn focus_loss_during_entry_is_nonmutating() {
     );
 }
 
+
+#[test]
+fn inert_panel_offers_actionable_navigation_and_copy() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    rt.update(|s, _| {
+        manifold::reduce(
+            &mut s.manifold,
+            Action::SetHealth {
+                instance: InstanceId(1),
+                health: Health::Missing,
+            },
+        )
+        .unwrap();
+    });
+    rt.frame(0.016);
+    assert!(rt.find("manifold-inert").is_some(), "neutral inert panel renders");
+    let before = rt.state.manifold.instances[0].applied;
+    rt.click("manifold-btn-Edit MIDI notes");
+    rt.frame(0.016);
+    assert!(
+        rt.state.log.iter().any(|l| l.contains("OpenMidiEditor")),
+        "navigation intent emitted: {:?}",
+        rt.state.log
+    );
+    rt.click("manifold-btn-Save a copy");
+    rt.frame(0.016);
+    assert!(
+        rt.state.log.iter().any(|l| l.contains("SaveStateCopy")),
+        "save-copy intent emitted"
+    );
+    assert_eq!(
+        rt.state.manifold.instances[0].applied, before,
+        "original state bytes byte-exact through every affordance"
+    );
+}
+
 #[test]
 fn waveform_renders_supplied_data_and_keyboard_navigates() {
     let mut rt = runtime();
