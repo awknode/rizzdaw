@@ -30,6 +30,9 @@ mod manifold;
 #[cfg(feature = "manifold-experimental")]
 #[path = "../studio/native_part.rs"]
 mod native_part;
+#[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
+#[path = "../studio/pattern_panel.rs"]
+mod pattern_panel;
 #[path = "../studio/projmeta.rs"]
 mod projmeta;
 #[path = "../studio/recents.rs"]
@@ -209,6 +212,8 @@ pub struct Studio {
     eq_panel: eq_panel::State,
     #[cfg(feature = "workspace-experimental")]
     grain_panel: grain_panel::State,
+    #[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
+    pattern_panel: pattern_panel::State,
     /// Live handles of open floating windows, keyed by panel; runtime-only.
     float_handles: std::collections::HashMap<&'static str, rune::WindowHandle>,
     /// Startup work-area fit; runtime-only, evaluated once.
@@ -515,6 +520,8 @@ impl Studio {
             eq_panel: Default::default(),
             #[cfg(feature = "workspace-experimental")]
             grain_panel: Default::default(),
+            #[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
+            pattern_panel: Default::default(),
             float_handles: std::collections::HashMap::new(),
             fit: fit::State::default(),
             cursor: Live::new([0., 0.]),
@@ -1620,6 +1627,12 @@ fn main() -> anyhow::Result<()> {
             ("compose-grains", workspace::capture_grains),
             #[cfg(feature = "workspace-experimental")]
             ("compose-precision", workspace::capture_precision),
+            #[cfg(feature = "workspace-experimental")]
+            ("compose-split", workspace::capture_split),
+            #[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
+            ("compose-pattern", workspace::capture_pattern),
+            #[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]
+            ("compose-strings", workspace::capture_strings),
             #[cfg(feature = "workspace-experimental")]
             ("sound-design", workspace::capture_automation),
             #[cfg(feature = "workspace-experimental")]

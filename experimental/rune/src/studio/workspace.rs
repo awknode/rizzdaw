@@ -4,13 +4,15 @@
 mod compose;
 #[path = "workspace/recall.rs"]
 mod recall;
+#[path = "workspace/region.rs"]
+mod region;
 use crate::{
     Palette, Studio, automation, forge, layout::BottomTab, notes, typing, workspace_ui as ui,
 };
 pub use compose::Panel;
 pub use recall::restore_startup;
 use rizzdaw_rune::controller::Controller;
-use rune::{El, Phase, ScrollSpec, Tx, col, el, row};
+use rune::{El, ScrollSpec, Tx, col, el, row};
 
 impl Panel {
     fn minimum(self, u: f32) -> (f32, f32) {
@@ -20,6 +22,10 @@ impl Panel {
             Self::Equalizer => (760., 330.),
             Self::Precision => (760., 300.),
             Self::Grains => (760., 320.),
+            #[cfg(feature = "manifold-experimental")]
+            Self::Pattern => (760., 300.),
+            #[cfg(feature = "manifold-experimental")]
+            Self::Strings => (760., 340.),
             Self::Forge => (516., 244.),
         }
     }
@@ -33,6 +39,10 @@ impl Panel {
             Self::Equalizer => crate::eq_panel::view(s, cx, width, height),
             Self::Precision => forge::precision::view(s, cx, width, height),
             Self::Grains => crate::grain_panel::view(s, cx, width, height),
+            #[cfg(feature = "manifold-experimental")]
+            Self::Pattern => crate::pattern_panel::view(s, cx, width, height),
+            #[cfg(feature = "manifold-experimental")]
+            Self::Strings => crate::native_part::workspace_view(s, cx, width, height),
             Self::Forge => forge::view(s, width, height),
         };
         // Protect the grid and fixed tool rows at high UI zoom.
@@ -55,6 +65,7 @@ pub struct State {
     lower: compose::Compose,
     chrome: ui::State,
     solo: Option<Panel>,
+    docking: bool,
     pub(crate) grains_loaded: bool,
 }
 
@@ -67,6 +78,10 @@ impl Default for State {
                 ui::Tab::new(Panel::Equalizer.key(), "EQ"),
                 ui::Tab::new(Panel::Precision.key(), "ENV 1"),
                 ui::Tab::new(Panel::Grains.key(), "Grain preview"),
+                #[cfg(feature = "manifold-experimental")]
+                ui::Tab::new(Panel::Pattern.key(), "Pattern"),
+                #[cfg(feature = "manifold-experimental")]
+                ui::Tab::new(Panel::Strings.key(), "Strings"),
             ],
             active: Some(Panel::Notes.key().into()),
             menus: vec![ui::Menu {
@@ -77,6 +92,7 @@ impl Default for State {
                     ui::MenuItem::new("restore", "Restore saved layout"),
                     ui::MenuItem::new("reset", "Reset Compose"),
                     ui::MenuItem::new("balance", "Balance editors"),
+                    ui::MenuItem::new("move", "Move selected editor"),
                     ui::MenuItem::new("exit", "Return to single editor"),
                 ],
             }],
@@ -87,6 +103,7 @@ impl Default for State {
             lower: Default::default(),
             chrome,
             solo: None,
+            docking: false,
             grains_loaded: false,
         }
     }
@@ -117,6 +134,7 @@ impl ui::Host for Studio {
                 "restore" => recall::restore(self),
                 "reset" => recall::reset(self),
                 "balance" => self.workspace.lower.resize(0.5, true),
+                "move" => region::toggle_move(self),
                 "exit" if can_leave(self) => {
                     self.workspace.enabled = false;
                     self.workspace.solo = None;
@@ -171,15 +189,27 @@ pub fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
     if !active(s) || s.workspace.solo == Some(Panel::Forge) {
         return false;
     }
-    match s.workspace.lower.left() {
-        Panel::Equalizer => crate::eq_panel::sync(s, tx),
-        Panel::Precision => forge::precision::sync(s),
-        Panel::Grains if !s.workspace.grains_loaded => {
-            load_grains(s);
-            true
-        }
-        _ => false,
+    let mut changed = false;
+    if mounted(s, Panel::Equalizer) {
+        changed |= crate::eq_panel::sync(s, tx);
     }
+    if mounted(s, Panel::Precision) {
+        changed |= forge::precision::sync(s);
+    }
+    if mounted(s, Panel::Grains) && !s.workspace.grains_loaded {
+        load_grains(s);
+        changed = true;
+    }
+    #[cfg(feature = "manifold-experimental")]
+    {
+        if mounted(s, Panel::Pattern) {
+            changed |= crate::pattern_panel::sync(s);
+        }
+        if mounted(s, Panel::Strings) {
+            changed |= crate::native_part::workspace_sync(s);
+        }
+    }
+    changed
 }
 
 fn load_grains(s: &mut Studio) {
@@ -204,6 +234,32 @@ pub fn capture_grains(s: &mut Studio) {
 pub fn capture_precision(s: &mut Studio) {
     capture(s);
     show(s, Panel::Precision, false);
+}
+
+#[cfg(feature = "manifold-experimental")]
+pub fn capture_pattern(s: &mut Studio) {
+    capture(s);
+    show(s, Panel::Pattern, false);
+}
+
+#[cfg(feature = "manifold-experimental")]
+pub fn capture_strings(s: &mut Studio) {
+    capture(s);
+    crate::native_part::capture_strings(s);
+    show(s, Panel::Strings, false);
+}
+
+pub fn capture_split(s: &mut Studio) {
+    use rizz_workspace_model::{DropEdge, DropTarget, DropZoneKind, WindowId};
+    capture_eq(s);
+    s.layout.bottom_height_editor = 740.;
+    if let Some(group) = s.workspace.lower.group_of(Panel::Notes) {
+        s.workspace.lower.dock(DropTarget {
+            group,
+            window: WindowId::MAIN,
+            kind: DropZoneKind::Edge(DropEdge::Bottom),
+        });
+    }
 }
 
 pub fn capture_automation(s: &mut Studio) {
@@ -257,6 +313,7 @@ pub fn interrupt(s: &mut Studio) {
     crate::eq_panel::interrupt(s);
     ui::cloud::CloudHost::cloud_ui_mut(s).drag = None;
     s.workspace.chrome.open_menu = None;
+    s.workspace.docking = false;
     s.workspace.lower.cancel();
 }
 
@@ -264,7 +321,10 @@ pub fn escape(s: &mut Studio, tx: &mut Tx) -> bool {
     if !active(s) {
         return false;
     }
-    if menu_open(s) {
+    if s.workspace.docking {
+        interrupt(s);
+        tx.focus("compose-move", true);
+    } else if menu_open(s) {
         interrupt(s);
         tx.focus("wui-menu-compose", true);
     } else if s.workspace.lower.previewing() {
@@ -289,10 +349,9 @@ pub fn escape(s: &mut Studio, tx: &mut Tx) -> bool {
 
 pub fn mounted(s: &Studio, panel: Panel) -> bool {
     active(s)
-        && s.workspace.solo.map_or_else(
-            || panel == Panel::Forge || panel == s.workspace.lower.left(),
-            |solo| solo == panel,
-        )
+        && s.workspace
+            .solo
+            .map_or_else(|| s.workspace.lower.mounted(panel), |solo| solo == panel)
 }
 
 pub fn open(s: &mut Studio) {
@@ -334,6 +393,16 @@ fn show(s: &mut Studio, panel: Panel, maximize: bool) {
     if panel == Panel::Precision {
         forge::precision::reveal(s);
     }
+    #[cfg(feature = "manifold-experimental")]
+    match panel {
+        Panel::Pattern => {
+            crate::pattern_panel::sync(s);
+        }
+        Panel::Strings => {
+            crate::native_part::workspace_sync(s);
+        }
+        _ => {}
+    }
     if panel != Panel::Forge {
         s.workspace.chrome.focus = panel.index();
     }
@@ -347,12 +416,17 @@ fn show(s: &mut Studio, panel: Panel, maximize: bool) {
 
 pub fn view(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) -> El {
     let t = s.direction().tokens();
+    let tools = region::toolbar_width(w, p.scale, s.workspace.solo.is_some());
+    let strip = row()
+        .size((w - tools - 112.).max(1.), 54.0_f32.max(36. * p.scale))
+        .scroll_x()
+        .child(ui::strip::view(s, t));
     let header = el()
         .key("bottom-slot")
         .size(w, h)
         .fill(p.panel)
         .child(ui::menu::bar(s, t).absolute(4., 4.))
-        .child(ui::strip::view(s, t).absolute(108., 2.));
+        .child(strip.absolute(108., 0.));
     content(s, cx, p, w, h, header).child(ui::menu::overlay(s, t))
 }
 
@@ -364,7 +438,7 @@ fn content(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32, m
     let solo = s.workspace.solo;
     let mut x = w - if solo.is_some() { 128. * u } else { 264. * u };
     for (key, title, panel) in [
-        ("compose-left", "Maximize left", left),
+        ("compose-left", "Maximize tab", left),
         ("compose-forge", "Maximize Forge", Panel::Forge),
     ] {
         if solo.is_some_and(|v| v != panel) {
@@ -392,7 +466,7 @@ fn content(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32, m
         return tree.child(panel.render(s, cx, p, w, height).absolute(0., y));
     }
 
-    if w >= 590. + 596. * u {
+    if w >= 760. + 504. * u {
         let mixer = crate::float::Panel::Mixer;
         let label = if mixer.floated(s) {
             "Focus Mixer"
@@ -411,83 +485,26 @@ fn content(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32, m
                     }
                 },
             )
-            .absolute(w - 592. * u, (y - 28. * u) * 0.5),
+            .absolute(w - 498. * u, (y - 28. * u) * 0.5),
         );
     }
 
-    let Some((width, gap)) = s.workspace.lower.split(w, height) else {
-        // Keep both owners mounted on a narrow monitor. Each pane provides
-        // its own scroll viewport and the last user split survives reflow.
-        let gap = 4.0_f32.min(w * 0.01);
-        let half = ((w - gap) * 0.5).max(1.);
-        return tree
-            .child(left.render(s, cx, p, half, height).absolute(0., y))
-            .child(
-                Panel::Forge
-                    .render(s, cx, p, half, height)
-                    .absolute(half + gap, y),
-            );
-    };
-    let ratio = (width + gap * 0.5) / w;
-    tree = tree
-        .child(left.render(s, cx, p, width, height).absolute(0., y))
-        .child(
-            Panel::Forge
-                .render(s, cx, p, w - gap - width, height)
-                .absolute(width + gap, y),
-        );
-    if w >= 590. + 480. * u {
-        for (key, title, x, step) in [
-            ("compose-less", "Narrow left", 476., -0.05),
-            ("compose-more", "Widen left", 372., 0.05),
-        ] {
-            tree = tree.child(
-                p.control(key, title, 98., false, move |s| {
-                    s.workspace.lower.resize(ratio + step, true);
-                })
-                .absolute(w - x * u, (y - 28. * u) * 0.5),
-            );
-        }
-    }
-    tree.child(
-        el().key("compose-divider")
-            .role("slider")
-            .label(format!("Left editor width {:.0} percent", ratio * 100.))
-            .range_value(f64::from(ratio) * 100., 0., 100.)
-            .range_step(2.)
-            .cursor(rune::Cursor::ResizeEw)
-            .focusable(true)
-            .focus_ring(2., -2., p.accent)
-            .size(gap, height)
-            .absolute(width, y)
-            .center()
-            .hover_fill(p.accent.alpha(0.22))
-            .on_step(move |s: &mut Studio, delta, _| {
-                s.workspace.lower.resize(ratio + delta as f32 * 0.02, true);
-            })
-            .on_double_press(|s: &mut Studio, _: &mut Tx| s.workspace.lower.resize(0.5, true))
-            .on_drag(move |s: &mut Studio, d, tx| {
-                if d.phase == Phase::Down {
-                    d.data = ratio;
-                } else if !s.workspace.lower.previewing() {
-                    // Escape, focus loss or an intervening tab change already
-                    // cancelled this gesture. Ignore its late release.
-                    return;
-                }
-                if d.cancelled() {
-                    s.workspace.lower.cancel();
+    if w >= 320. + 384. * u {
+        tree = tree.child(
+            p.control(
+                "compose-move",
+                if s.workspace.docking {
+                    "Cancel move"
                 } else {
-                    s.workspace
-                        .lower
-                        .resize(d.data + d.dx / w, d.phase == Phase::Up);
-                }
-                tx.instant();
-            })
-            .child(
-                el().size(3. * u, 52. * u)
-                    .radius(1.5)
-                    .fill(p.dim)
-                    .a11y_hidden(),
-            ),
-    )
+                    "Move tab"
+                },
+                110.,
+                s.workspace.docking,
+                region::toggle_move,
+            )
+            .disabled(s.automation.active())
+            .absolute(w - 380. * u, (y - 28. * u) * 0.5),
+        );
+    }
+    tree.child(region::view(s, cx, p, w, height).absolute(0., y))
 }

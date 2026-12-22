@@ -10,7 +10,7 @@ use std::{
 };
 
 const FILE: &str = "workspace-compose-v1.json";
-const LIMIT: u64 = 4096;
+const LIMIT: u64 = 32 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,23 +23,32 @@ struct Saved {
     browser_width: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mixer_devices_ratio: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mixer_devices_arrangement: Option<(bool, bool)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<String>,
 }
 
 impl Saved {
     fn current(s: &Studio) -> Self {
         Self {
-            version: 1,
+            version: 2,
             left: s.workspace.lower.left().key().to_owned(),
             ratio_bp: s.workspace.lower.ratio_bp(),
             height: s.layout.bottom_height_editor.clamp(150., 4096.),
             browser: s.layout.browser_open,
             browser_width: s.layout.browser_width.clamp(200., 4096.),
             mixer_devices_ratio: s.float_group.saved_ratio(),
+            mixer_devices_arrangement: s.float_group.saved_arrangement(),
+            layout: s.workspace.lower.encode(),
         }
     }
 
     fn checked(&self) -> io::Result<Panel> {
-        if self.version != 1
+        if !matches!(
+            (self.version, self.layout.is_some()),
+            (1, false) | (2, true)
+        ) || (self.mixer_devices_arrangement.is_some() && self.mixer_devices_ratio.is_none())
             || self
                 .mixer_devices_ratio
                 .is_some_and(|v| !(1..10_000).contains(&v))
@@ -71,6 +80,9 @@ impl Saved {
         self.checked()?;
         fs::create_dir_all(dir)?;
         let bytes = serde_json::to_vec_pretty(self)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         let temp = dir.join(format!("{FILE}.{}.tmp", uuid::Uuid::new_v4()));
         let mut file = fs::File::create_new(&temp)?;
         let result = file.write_all(&bytes).and_then(|_| file.sync_all());
@@ -90,11 +102,17 @@ impl Saved {
             return false;
         }
         let mut lower = Compose::default();
-        if !lower.activate(panel) {
-            return false;
+        if let Some(encoded) = self.layout.as_deref() {
+            if !lower.restore(encoded, panel) {
+                return false;
+            }
+        } else {
+            if !lower.activate(panel) {
+                return false;
+            }
+            lower.resize(f32::from(self.ratio_bp) / 10_000., true);
         }
-        lower.resize(f32::from(self.ratio_bp) / 10_000., true);
-        if lower.ratio_bp() != self.ratio_bp {
+        if lower.ratio_bp() != self.ratio_bp || !super::can_leave(s) {
             return false;
         }
         let state = &mut s.workspace;
@@ -118,12 +136,16 @@ pub fn restore_startup(s: &mut Studio) {
     match Saved::load(&s.paths.local) {
         Ok(saved) => {
             let group = saved.mixer_devices_ratio;
-            if saved.apply(s)
-                && !s.layout.floats_restored
+            let arrangement = saved.mixer_devices_arrangement.unwrap_or_default();
+            if !saved.apply(s) {
+                s.notice = "Saved Compose layout unavailable · keeping local layout".into();
+            } else if !s.layout.floats_restored
                 && !s.layout.float_devices
                 && let Some(ratio) = group
             {
                 s.layout.float_mixer = true;
+                s.float_group
+                    .request_arrangement(arrangement.0, arrangement.1);
                 s.float_group.request_restore(ratio);
             }
         }
@@ -148,7 +170,7 @@ pub(super) fn restore(s: &mut Studio) {
         Ok(saved) => if saved.apply(s) {
             "Compose layout restored"
         } else {
-            "Finish the pass or redock Editor first"
+            "Layout unavailable · check saved panels, active pass or floating Editor"
         }
         .into(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => "Save a Compose layout first".into(),
@@ -165,6 +187,8 @@ pub(super) fn reset(s: &mut Studio) {
         browser: false,
         browser_width: 320.,
         mixer_devices_ratio: None,
+        mixer_devices_arrangement: None,
+        layout: None,
     };
     s.notice = if default.apply(s) {
         "Compose reset · saved layout still available"
@@ -200,12 +224,27 @@ mod tests {
         assert_eq!(s.workspace.lower.left(), Panel::Automation);
         assert_eq!(s.workspace.lower.ratio_bp(), 6250);
         assert!(s.workspace.solo.is_none());
-        for malformed in [b"{bad".to_vec(), vec![b' '; 4097], br#"{"version":99,"ratio_bp":1250,"left":"notes","height":400,"browser":false,"browser_width":240}"#.to_vec()] {
+        for malformed in [b"{bad".to_vec(), vec![b' '; LIMIT as usize+1], br#"{"version":99,"ratio_bp":1250,"left":"notes","height":400,"browser":false,"browser_width":240}"#.to_vec()] {
             fs::write(dir.join(FILE), &malformed)?;
             restore(&mut s);
             assert_eq!(s.workspace.lower.ratio_bp(), 6250);
             assert_eq!(fs::read(dir.join(FILE))?, malformed);
         }
+        fs::write(dir.join(FILE),br#"{"version":1,"ratio_bp":4625,"left":"notes","height":400,"browser":false,"browser_width":240}"#)?;
+        restore(&mut s);
+        assert_eq!(s.workspace.lower.ratio_bp(), 4625);
+        assert_eq!(s.workspace.lower.left(), Panel::Notes);
+        assert!(s.workspace.lower.dock(rizz_workspace_model::DropTarget {
+            window: rizz_workspace_model::WindowId::MAIN,
+            group: s.workspace.lower.group_of(Panel::Notes).unwrap(),
+            kind: rizz_workspace_model::DropZoneKind::Edge(rizz_workspace_model::DropEdge::Top),
+        }));
+        save(&mut s);
+        reset(&mut s);
+        restore(&mut s);
+        assert!(
+            s.workspace.lower.mounted(Panel::Notes) && s.workspace.lower.mounted(Panel::Automation)
+        );
         assert!(std::sync::Arc::ptr_eq(&doc, s.song.doc()));
         assert!(!s.song.ctl.undo_stack().is_dirty());
         drop(s);
