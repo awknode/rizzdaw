@@ -88,6 +88,7 @@ impl Studio {
     }
 
     fn with_master(track: &Track, playing: bool, master: rizz_core::MasterBus) -> Result<Self> {
+        assert!(rizz_engine::alloc_guard::is_installed());
         let (control, monitor) = monitor::channel();
         let (prepared, rx) = mpsc::channel();
         let mut renderer = Renderer {
@@ -166,11 +167,117 @@ impl Studio {
     fn block(&mut self) -> [Vec<f32>; 2] {
         let mut left = vec![f32::NAN; FRAMES];
         let mut right = left.clone();
-        self.renderer.process(&mut [&mut left, &mut right], FRAMES);
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            self.renderer.process(&mut [&mut left, &mut right], FRAMES);
+        });
         assert!(!self.renderer.engine.as_ref().unwrap().is_faulted());
         assert!(left.iter().chain(&right).all(|s| s.is_finite()));
         [left, right]
     }
+}
+
+#[test]
+fn rate_replacement_without_a_plan_silences_held_and_queued_dry_preview() -> Result<()> {
+    let track = direct(TrackId::new(), DeviceId::new());
+    let mut studio = Studio::new(&track, false)?;
+    studio.control.silence();
+    studio.block();
+    let patch = &track.native_instrument().unwrap().patch_json;
+    studio
+        .control
+        .install(Voice::prepare(patch, 48_000, monitor::BLOCK)?)?;
+    studio.control.inputs(&[ON])?;
+    assert!(studio.block()[0].iter().any(|x| x.abs() > 1e-3));
+
+    // Same-rate negotiation and seek must preserve a live keyboard. A new
+    // engine, however, has no plan until its owner submits one.
+    studio.renderer.prepare(48_000, FRAMES * 2);
+    studio
+        .handle
+        .transport(TransportCmd::Seek(rizz_core::Ticks(960)))?;
+    assert!(studio.block()[0].iter().any(|x| x.abs() > 1e-3));
+    studio.control.inputs(&[Input::NoteOn {
+        sample: 0,
+        channel: 0,
+        pitch: 72,
+        note_id: 2,
+        velocity: 1.,
+    }])?;
+    let (tx, rx) = mpsc::channel();
+    studio.renderer.prepared = tx;
+    studio.renderer.prepare(44_100, FRAMES);
+    let (config, mut handle, _retired) = rx.try_recv()??;
+    assert!(
+        studio
+            .renderer
+            .engine
+            .as_ref()
+            .unwrap()
+            .active_plan()
+            .is_none()
+    );
+    assert!(studio.block().iter().flatten().all(|&x| x == 0.));
+
+    let plan = compile(
+        &studio.doc,
+        &MediaCacheProvider::new(Arc::new(MediaCache::new())),
+        &DspProcessorFactory::new(),
+        &NoPlugins,
+        config,
+    )
+    .map_err(|r| anyhow!("replacement plan: {:?}", r.errors))?;
+    handle.submit_plan(Arc::new(plan))?;
+    assert!(studio.block().iter().flatten().all(|&x| x == 0.));
+    studio
+        .control
+        .install(Voice::prepare(patch, 44_100, monitor::BLOCK)?)?;
+    studio.control.inputs(&[ON])?;
+    assert!(studio.block()[0].iter().any(|x| x.abs() > 1e-3));
+    Ok(())
+}
+
+#[test]
+fn idle_monitor_interruptions_revoke_active_and_in_flight_selection_cues() -> Result<()> {
+    use crate::controller::export::selection::player;
+    let track = direct(TrackId::new(), DeviceId::new());
+    let mut studio = Studio::new(&track, false)?;
+    studio.control.silence();
+    studio.block();
+    let (mut sender, bridge) = player::bridge();
+    studio.renderer.cue = Some(bridge);
+    let pcm = || [vec![0.25; FRAMES * 2], vec![-0.5; FRAMES * 2]];
+    for interruption in 0..3 {
+        for in_flight in [false, true] {
+            let ticket = sender.probe(studio.plan.generation(), 48_000);
+            let late = if in_flight {
+                Some(ticket)
+            } else {
+                assert!(sender.finish_probe(ticket, pcm()));
+                assert_eq!(studio.block()[0][0], 0.25);
+                assert!(!sender.returned());
+                None
+            };
+            match interruption {
+                0 => studio.control.silence(),
+                1 => studio.control.install(Voice::prepare(
+                    &track.native_instrument().unwrap().patch_json,
+                    48_000,
+                    monitor::BLOCK,
+                )?)?,
+                _ => studio
+                    .handle
+                    .transport(TransportCmd::Seek(rizz_core::Ticks(0)))?,
+            }
+            assert!(studio.block().iter().flatten().all(|&x| x == 0.));
+            if let Some(late) = late {
+                assert!(!sender.finish_probe(late, pcm()));
+            } else {
+                assert!(sender.returned());
+            }
+            assert!(studio.block().iter().flatten().all(|&x| x == 0.));
+        }
+    }
+    Ok(())
 }
 
 // Three fully wet two-beat delays at 120 BPM. No dry sound reaches the

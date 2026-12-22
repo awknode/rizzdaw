@@ -64,7 +64,11 @@ impl Player {
         match self {
             Self::Forge(v) => v.panic(),
             Self::Dry(v) => v.panic(),
-            Self::Grain(v, _) => v.panic(),
+            Self::Grain(v, meter) => {
+                v.panic();
+                // A replaced crop may still have a reader and an unread peak.
+                meter.store(u64::MAX, Ordering::Relaxed);
+            }
         }
     }
     fn is_idle(&self) -> bool {
@@ -289,6 +293,8 @@ impl Output {
             engine.process_block(out, frames);
             return;
         }
+        #[cfg(test)]
+        let prior_epoch = self.epoch;
         self.begin();
         // For the cue trial, observe the entire block. An empty output can
         // still contain a playing transport or an as-yet inaudible echo.
@@ -297,7 +303,11 @@ impl Output {
             *idle = false;
             if !self.sounding && self.tail == 0 {
                 engine.process_block_with_positions(out, frames, positions);
-                *idle = positions.iter().all(|&p| p < 0) && self.rx.slots() == 0;
+                // A panic or an installation without a key can leave both
+                // the bus and queue empty, but still preempts an older cue.
+                *idle = positions.iter().all(|&p| p < 0)
+                    && self.rx.slots() == 0
+                    && self.cancel.load(Ordering::Acquire) == prior_epoch;
                 return;
             }
         }
@@ -315,21 +325,28 @@ impl Output {
             if !engine.process_block_with_monitor(out, frames, &mut source) {
                 // A deleted/replaced slot cannot inherit the old key state,
                 // and a later undo must not replay the queued attack.
-                self.inputs.clear();
-                self.sounding = false;
-                self.tail = 0;
-                if let Some(voice) = &mut self.voice {
-                    voice.panic();
-                }
+                self.cancel_voice();
             }
         } else {
             // Unbound patch previews have no owning track.
             engine.process_block_with_positions(out, frames, positions);
-            if !engine.is_faulted() {
+            // A rate change can replace the engine before the document
+            // thread detects it. Never add an old preview over the new
+            // engine's no-plan silence, or hold its key through a fault.
+            if !engine.is_faulted() && engine.active_plan().is_some() {
                 self.add(out, positions, engine.position_samples(), 0.25);
             } else {
-                self.inputs.clear();
+                self.cancel_voice();
             }
+        }
+    }
+
+    fn cancel_voice(&mut self) {
+        self.inputs.clear();
+        self.sounding = false;
+        self.tail = 0;
+        if let Some(voice) = &mut self.voice {
+            voice.panic();
         }
     }
 
@@ -651,7 +668,9 @@ mod tests {
     fn peak(audio: &mut Output) -> f32 {
         let mut left = [0.; 1024];
         let mut right = [0.; 1024];
-        audio.mix(&mut [&mut left, &mut right], 1024);
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            audio.mix_following(&mut [&mut left, &mut right], &[-1; 1024], 0);
+        });
         left.iter()
             .chain(&right)
             .map(|v| v.abs())
@@ -662,10 +681,11 @@ mod tests {
     #[test]
     fn grain_monitor_releases_and_cancels_on_the_shared_bus() -> Result<()> {
         use crate::controller::manifold::grain_voice::GrainVoice;
+        assert!(rizz_engine::alloc_guard::is_installed());
         let (mut ctl, mut audio) = channel();
-        let voice = GrainVoice::prepare(vec![0.2; 9600], 48000, 48000)?;
+        let grain = GrainVoice::prepare(vec![0.2; 9600], 48000, 48000)?;
         let meter = GrainCue::new();
-        ctl.publish(Player::Grain(Box::new(voice), meter.0.clone()), None)?;
+        ctl.publish(Player::Grain(Box::new(grain), meter.0.clone()), None)?;
         assert_eq!(peak(&mut audio), 0.);
         assert_eq!(meter.take(), None);
         ctl.inputs(&[TYPING_ON])?;
@@ -692,6 +712,20 @@ mod tests {
         assert!((0..6).any(|_| peak(&mut audio) > 0.));
         ctl.silence();
         assert_eq!(peak(&mut audio), 0.);
+        ctl.inputs(&[TYPING_ON])?;
+        assert!((0..6).any(|_| peak(&mut audio) > 0.));
+        // Leave the audible peak unread across a replacement without a key.
+        ctl.install(voice()?)?;
+        assert_eq!(peak(&mut audio), 0.);
+        assert_eq!(meter.take(), None);
+        ctl.inputs(&[TYPING_ON])?;
+        assert!(peak(&mut audio) > 0.);
+        // The grain buffer and its last callback-side meter reference were
+        // handed back together, not freed by either guarded callback.
+        let retired = ctl.returned.pop().unwrap();
+        assert!(matches!(&retired, Player::Grain(_, m) if Arc::ptr_eq(m, &meter.0)));
+        drop(retired);
+        assert_eq!(Arc::strong_count(&meter.0), 1);
         Ok(())
     }
 
@@ -702,6 +736,7 @@ mod tests {
             DocumentController,
             manifold::{Source, inspect},
         };
+        assert!(rizz_engine::alloc_guard::is_installed());
         let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
         let path = DocumentController::create(&folder.path().join("Live.rizz"))?;
         let mut session = DocumentController::open(path, true)?;
@@ -742,6 +777,10 @@ mod tests {
         );
         ctl.inputs(&[TYPING_ON])?;
         assert!(peak(&mut audio) > 0.);
+        ctl.install(voice()?)?;
+        ctl.inputs(&[TYPING_ON])?;
+        assert!(peak(&mut audio) > 0.);
+        assert!(matches!(ctl.returned.pop(), Ok(Player::Dry(_))));
         Ok(())
     }
 
@@ -875,6 +914,7 @@ mod tests {
 
     #[test]
     fn stale_key_waiting_for_voice_retirement_never_resumes_after_focus_loss() -> Result<()> {
+        assert!(rizz_engine::alloc_guard::is_installed());
         let (mut ctl, mut audio) = channel();
         ctl.install(voice()?)?;
         audio.begin();
