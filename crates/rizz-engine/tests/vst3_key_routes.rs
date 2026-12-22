@@ -149,6 +149,119 @@ fn unknown_class_still_participates_in_self_and_transitive_cycle_checks() {
 }
 
 #[test]
+fn replacing_one_key_keeps_parallel_sibling_dependencies() {
+    let mut p = Proj::new();
+    let first = plugin_slot(UNKNOWN);
+    let sibling = plugin_slot(UNKNOWN);
+    let reverse = plugin_slot(UNKNOWN);
+    let a = track(vec![]).with_devices(vec![reverse.clone().into()]);
+    let b = track(vec![]).with_devices(vec![first.clone().into(), sibling.clone().into()]);
+    let c = p.add_track(track(vec![]));
+    p.add_track(a.clone());
+    let mut patch = Patch {
+        device_keys: vec![
+            key(&first, a.id(), Tap::PostFader),
+            key(&sibling, a.id(), Tap::PreFader),
+        ],
+        ..Patch::default()
+    };
+    p.add_track(patch.apply(&b).unwrap());
+    validate_graph(&p.doc).unwrap();
+    patch.disconnect_key(first.id());
+    patch.device_keys.push(key(&first, c, Tap::PostFader));
+    p.replace_track(patch.apply(&b).unwrap());
+    validate_graph(&p.doc).unwrap();
+    // The sibling still reads A. Allowing B to feed A would create feedback.
+    p.replace_track(
+        Patch {
+            device_keys: vec![key(&reverse, b.id(), Tap::PreFader)],
+            ..Patch::default()
+        }
+        .apply(&a)
+        .unwrap(),
+    );
+    assert!(validate_graph(&p.doc).unwrap_err().contains("cycle"));
+    patch.disconnect_key(sibling.id());
+    p.replace_track(patch.apply(&b).unwrap());
+    validate_graph(&p.doc).unwrap();
+}
+
+#[test]
+fn feedback_crosses_output_second_send_duck_builtin_and_hosted_keys() {
+    let mut p = Proj::new();
+    let head = plugin_slot(UNKNOWN);
+    let tail = plugin_slot(UNKNOWN);
+    let gate = builtin(BuiltinKind::Gate);
+    let bus = track(vec![]);
+    let fx = track(vec![]);
+    let duck = track(vec![]);
+    let gated = track(vec![]).with_devices(vec![gate.clone().into()]);
+    let a = track(vec![]).with_devices(vec![head.clone().into()]);
+    let end = track(vec![]).with_devices(vec![tail.clone().into()]);
+    let mut route = Patch {
+        output: Some(bus.id()),
+        ..Patch::default()
+    };
+    p.add_track(route.apply(&a).unwrap());
+    let group = Patch {
+        role: Role::Group,
+        sends: vec![
+            // A missing imported first destination cannot hide a live second edge.
+            Send {
+                target: TrackId::new(),
+                db: -3.,
+                tap: Tap::PostFader,
+            },
+            Send {
+                target: fx.id(),
+                db: -6.,
+                tap: Tap::PreFader,
+            },
+        ],
+        ..Patch::default()
+    };
+    p.add_track(group.apply(&bus).unwrap());
+    let ret = Patch {
+        role: Role::Return,
+        ..Patch::default()
+    };
+    p.add_track(ret.apply(&fx).unwrap());
+    let side = Patch {
+        duck_from: Some(fx.id()),
+        ..Patch::default()
+    };
+    p.add_track(side.apply(&duck).unwrap());
+    let builtin_key = Patch {
+        device_keys: vec![key(&gate, duck.id(), Tap::PreFader)],
+        ..Patch::default()
+    };
+    p.add_track(builtin_key.apply(&gated).unwrap());
+    p.add_track(end.clone());
+    route.device_keys.push(key(&head, end.id(), Tap::PostFader));
+    p.replace_track(route.apply(&a).unwrap());
+    validate_graph(&p.doc).unwrap();
+    let last = Patch {
+        device_keys: vec![key(&tail, gated.id(), Tap::PreFader)],
+        ..Patch::default()
+    };
+    p.replace_track(last.apply(&end).unwrap());
+    assert!(validate_graph(&p.doc).unwrap_err().contains("cycle"));
+    let Err(report) = build(&p.doc) else {
+        panic!("compiled mixed-edge feedback")
+    };
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.kind == CompileIssueKind::Validation
+                && issue.message.contains("cycle"))
+    );
+    route.disconnect_key(head.id());
+    p.replace_track(route.apply(&a).unwrap());
+    validate_graph(&p.doc).unwrap();
+}
+
+#[test]
 fn key_permission_does_not_extend_to_arbitrary_hosted_inserts() {
     for id in ["test.latency64", "test.vst3:effect"] {
         let slot = plugin_slot(id);
