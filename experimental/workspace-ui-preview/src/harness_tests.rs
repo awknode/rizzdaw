@@ -11002,3 +11002,183 @@ fn uiw264_fallback_focus_visible_fractional_scales() {
         assert!(r[2] > 4.0 && r[3] > 4.0, "focus target measurable at {scale}x: {r:?}");
     }
 }
+// ---- UIW265–276 multi-channel Mixer precision group actions ----
+
+fn gp_key(p: &str) -> String { format!("wui-gp-{}", p) }
+fn gp_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+fn gp_label(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.label.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw265_relative_vs_absolute_distinct_intents() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // relative nudge: per-member delta
+    let before = rt.state.group_precision[0].members[0].gain_db;
+    rt.click(&gp_key("gp-rel-up"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i.starts_with("rel-gain:gp:+1.0")), "relative intent explicit: {:?}", rt.state.group_precision_intents);
+    assert!((rt.state.group_precision[0].members[0].gain_db - before - 1.0).abs() < 0.01, "relative delta per member");
+    // absolute set: distinct intent shape, uniform result
+    rt.click(&gp_key("gp-abs-set"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i.starts_with("abs-gain:gp:")), "absolute intent distinct");
+    assert!((rt.state.group_precision[0].members[0].gain_db - 0.0).abs() < 0.01, "absolute set lands exact");
+    // labels say which is which — never ambiguous
+    assert!(gp_label(&rt, &gp_key("gp-rel-up")).contains("relative"), "relative labeled");
+    assert!(gp_label(&rt, &gp_key("gp-abs-set")).contains("absolute"), "absolute labeled");
+}
+
+#[test]
+fn uiw266_signed_pan_delta_units() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click(&gp_key("gp-pan-right"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i == "pan-delta:gp:+5"), "signed +5% intent: {:?}", rt.state.group_precision_intents);
+    assert!(gp_label(&rt, &gp_key("gp-pan-right")).contains("+5 percent") || gp_label(&rt, &gp_key("gp-pan-right")).contains("+5"), "signed units in label");
+    let before = rt.state.group_precision[0].members[0].pan;
+    assert!((before - 15.0).abs() < 0.01, "pan 10+5=15 applied");
+    rt.click(&gp_key("gp-pan-left"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i == "pan-delta:gp:-5"), "signed -5% intent");
+}
+
+#[test]
+fn uiw267_master_excluded_from_selection() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let summary = gp_text(&rt, &gp_key("gp-members"));
+    assert!(!summary.to_lowercase().contains("master"), "master never in membership: {summary}");
+    assert!(rt.state.group_precision[0].members.iter().all(|m| !m.label.to_lowercase().contains("master")), "host contract: master excluded");
+}
+
+#[test]
+fn uiw268_range_extension_preserves_anchor() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.click(&gp_key("gp-extend-down"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i == "extend:gp:anchor=m-pad:dir=1"), "anchor named in intent: {:?}", rt.state.group_precision_intents);
+    assert!(gp_label(&rt, &gp_key("gp-extend-down")).contains("anchor at m-pad"), "anchor visible: {}", gp_label(&rt, &gp_key("gp-extend-down")));
+}
+
+#[test]
+fn uiw269_noncontiguous_membership_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let summary = gp_text(&rt, &gp_key("gp-members"));
+    // exact member list — never a fabricated "Pad–Flute" range
+    assert!(summary.contains("Pad") && summary.contains("Bass") && summary.contains("Lead"), "members named: {summary}");
+    assert!(!summary.contains('–') && !summary.contains("through"), "no fabricated range: {summary}");
+}
+
+#[test]
+fn uiw270_offscreen_count_and_reveal() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(gp_text(&rt, &gp_key("gp-members")).contains("+2 more off-screen"), "exact off-screen count");
+    assert!(rect_of(&rt, &gp_key("gp-reveal")).is_some(), "reveal control");
+    rt.click(&gp_key("gp-reveal"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i == "reveal:gp"), "reveal intent");
+    assert!(rt.state.group_precision[0].members.iter().all(|m| !m.off_screen), "host revealed");
+}
+
+#[test]
+fn uiw271_limiting_member_permissible_delta() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let lim = gp_text(&rt, &gp_key("gp-limiting"));
+    // Lead is frozen (skipped); Pad at -3: headroom up 9.0, down 57 -> min 9; Bass 0: up 6, down 60 -> 6; Keys -1: up 7 -> 7; Flute -5: up 11
+    // smallest permissible = Bass 6.0
+    assert!(lim.contains("Bass limits"), "limiting member named: {lim}");
+    assert!(lim.contains("±6.0 dB"), "exact permissible delta: {lim}");
+    // pure function check: nothing clipped — members unchanged by display
+    assert_eq!(rt.state.group_precision[0].members[1].gain_db, 0.0, "display never writes");
+    // frozen member never the limiter
+    let lm = crate::workspace_ui::strip_meter::limiting_member(&rt.state.group_precision[0].members, -60.0, 6.0);
+    assert_ne!(lm.as_ref().map(|(l, _)| l.as_str()), Some("Lead"), "frozen excluded from limiting");
+}
+
+#[test]
+fn uiw272_exact_group_preview() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let prev = gp_text(&rt, &gp_key("gp-preview"));
+    assert!(prev.contains("Pad -3.0→+1.0"), "exact before→after: {prev}");
+    assert!(prev.contains("Bass +0.0→+4.0"), "exact per channel: {prev}");
+    // frozen member exact about not moving
+    assert!(prev.contains("Lead frozen — unchanged"), "frozen honest in preview: {prev}");
+    // clipping warning fallback: Bass 0+4=4 within 6 bound — no warning yet
+    assert!(rect_of(&rt, &gp_key("gp-clipwarn")).is_none(), "no false warning");
+    rt.update(|s, _| { s.group_precision[0].draft_delta_db = Some(7.0); });
+    rt.frame(0.016);
+    assert!(gp_text(&rt, &gp_key("gp-clipwarn")).contains("Bass"), "text-only clipping warning names member");
+}
+
+#[test]
+fn uiw273_muted_frozen_distinctions() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let summary = gp_text(&rt, &gp_key("gp-members"));
+    assert!(summary.contains("Bass (muted)"), "muted distinct: {summary}");
+    assert!(summary.contains("Lead (frozen source)"), "frozen distinct: {summary}");
+    // mixed-mute affordance fallback
+    assert!(gp_text(&rt, &gp_key("gp-mutemix")).contains("1 of 5 muted"), "exact mixed-state counts");
+}
+
+#[test]
+fn uiw274_stale_or_group_change_cancels() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    {
+        use crate::workspace_ui::strip_meter::{GroupPrecisionAction, GroupPrecisionHost};
+        rt.update(|s, _tx| s.group_precision_intent(GroupPrecisionAction::RelativeGainDelta { key: "gp".into(), delta_db: 1.0, revision: 99 }));
+    }
+    assert!(rt.state.group_precision_intents.iter().any(|i| i == "retired-stale:gp"), "stale retired");
+    assert_eq!(rt.state.group_precision[0].members[0].gain_db, -3.0, "stale never wrote");
+}
+
+#[test]
+fn uiw275_escape_commit_focus_return() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // keyboard activation works and group root is the persistent focus target
+    rt.update(|_s, tx| tx.focus(gp_key("gp-rel-up"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.group_precision_intents.iter().any(|i| i.starts_with("rel-gain:gp:")), "keyboard commit");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(&gp_key("gp")) && e.focusable), "group root focus target");
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &gp_key("gp")).is_some(), "root persists through escape");
+}
+
+#[test]
+fn uiw276_compact_fractional_accessible() {
+    for scale in [1.0f32, 1.25, 1.5] {
+        let mut rt = xtall_runtime(scale);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let root = rect_of(&rt, &gp_key("gp")).expect("group mounted");
+        assert!(root[2] <= 421.0, "compact width at {scale}x: {:?}", root);
+        let label = gp_label(&rt, &gp_key("gp"));
+        assert!(label.contains("5 selected"), "accessible description count: {label}");
+        assert!(label.contains("Pad"), "members in description: {label}");
+        // controls inside bounds
+        let relup = rect_of(&rt, &gp_key("gp-rel-up")).expect("rel up");
+        assert!(relup[0] >= root[0] - 0.5 && relup[0] + relup[2] <= root[0] + root[2] + 0.5, "controls inside at {scale}x");
+    }
+}

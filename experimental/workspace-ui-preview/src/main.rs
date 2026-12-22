@@ -58,6 +58,8 @@ pub struct Preview {
     pub narrow_intents: Vec<String>,
     pub native_parts: Vec<workspace_ui::native_part::NativePartModel>,
     pub native_part_intents: Vec<String>,
+    pub group_precision: Vec<workspace_ui::strip_meter::GroupPrecisionModel>,
+    pub group_precision_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -421,6 +423,21 @@ impl Default for Preview {
             recovery_intents: Vec::new(),
             narrow_intents: Vec::new(),
             native_part_intents: Vec::new(),
+            group_precision_intents: Vec::new(),
+            group_precision: vec![workspace_ui::strip_meter::GroupPrecisionModel {
+                key: "gp".into(),
+                members: vec![
+                    workspace_ui::strip_meter::GroupMember { key: "m-pad".into(), label: "Pad".into(), gain_db: -3.0, pan: 10.0, muted: false, frozen_source: false, off_screen: false },
+                    workspace_ui::strip_meter::GroupMember { key: "m-bass".into(), label: "Bass".into(), gain_db: 0.0, pan: 0.0, muted: true, frozen_source: false, off_screen: false },
+                    workspace_ui::strip_meter::GroupMember { key: "m-lead".into(), label: "Lead".into(), gain_db: 2.0, pan: -20.0, muted: false, frozen_source: true, off_screen: false },
+                    workspace_ui::strip_meter::GroupMember { key: "m-keys".into(), label: "Keys".into(), gain_db: -1.0, pan: 5.0, muted: false, frozen_source: false, off_screen: true },
+                    workspace_ui::strip_meter::GroupMember { key: "m-flu".into(), label: "Flute".into(), gain_db: -5.0, pan: 0.0, muted: false, frozen_source: false, off_screen: true },
+                ],
+                anchor: Some("m-pad".into()),
+                min_db: -60.0, max_db: 6.0,
+                draft_delta_db: Some(4.0),
+                revision: 1,
+            }],
             native_parts: vec![
                 workspace_ui::native_part::NativePartModel {
                     key: "np-str".into(), label: "Strings A".into(),
@@ -1002,6 +1019,9 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[4]));
     for m in s.native_parts.iter() {
         root = root.child(workspace_ui::native_part::view::<Preview>(s, _cx, t, m, 420.0));
+    }
+    for m in s.group_precision.iter() {
+        root = root.child(workspace_ui::strip_meter::precision_view::<Preview>(s, _cx, t, m, 420.0));
     }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
@@ -1921,6 +1941,68 @@ impl workspace_ui::native_part::NativePartHost for Preview {
                 "print" => { m.print = workspace_ui::native_part::PrintState::Busy; }
                 "restore" => { m.identity = workspace_ui::native_part::PartIdentity::Editable; }
                 "apply-draft" | "discard-draft" => { m.draft = None; }
+                _ => {}
+            }
+            m.revision += 1;
+        }
+    }
+}
+
+impl workspace_ui::strip_meter::GroupPrecisionHost for Preview {
+    fn group_precision_intent(&mut self, action: workspace_ui::strip_meter::GroupPrecisionAction) {
+        use workspace_ui::strip_meter::GroupPrecisionAction as A;
+        let (_kind, key, revision) = match &action {
+            A::RelativeGainDelta { key, revision, .. } => ("rel-gain", key.clone(), *revision),
+            A::AbsoluteGainSet { key, revision, .. } => ("abs-gain", key.clone(), *revision),
+            A::PanDelta { key, revision, .. } => ("pan-delta", key.clone(), *revision),
+            A::ExtendRange { key, revision, anchor, dir } => {
+                let (key, revision, anchor, dir) = (key.clone(), *revision, anchor.clone(), *dir);
+                if let Some(m) = self.group_precision.iter_mut().find(|m| m.key == key) {
+                    if m.revision != revision {
+                        self.group_precision_intents.push(format!("retired-stale:{key}"));
+                        return;
+                    }
+                    // 268: anchor preservation is host truth — record it exactly.
+                    self.group_precision_intents.push(format!("extend:{key}:anchor={anchor}:dir={dir}"));
+                    m.revision += 1;
+                }
+                return;
+            }
+            A::RevealOffScreen { key, revision } => ("reveal", key.clone(), *revision),
+        };
+        if let Some(m) = self.group_precision.iter_mut().find(|m| m.key == key) {
+            if m.revision != revision {
+                self.group_precision_intents.push(format!("retired-stale:{key}"));
+                return;
+            }
+            match &action {
+                A::RelativeGainDelta { delta_db, .. } => {
+                    let delta_db = *delta_db;
+                    self.group_precision_intents.push(format!("rel-gain:{key}:{delta_db:+.1}"));
+                    let (minb, maxb) = (m.min_db, m.max_db);
+                    for mem in m.members.iter_mut() {
+                        if !mem.frozen_source {
+                            mem.gain_db = (mem.gain_db + delta_db).clamp(minb, maxb);
+                        }
+                    }
+                }
+                A::AbsoluteGainSet { value_db, .. } => {
+                    self.group_precision_intents.push(format!("abs-gain:{key}:{value_db:+.1}"));
+                    for mem in m.members.iter_mut() {
+                        if !mem.frozen_source { mem.gain_db = *value_db; }
+                    }
+                }
+                A::PanDelta { delta_percent, .. } => {
+                    let dp = *delta_percent;
+                    self.group_precision_intents.push(format!("pan-delta:{key}:{dp:+.0}"));
+                    for mem in m.members.iter_mut() {
+                        if !mem.frozen_source { mem.pan = (mem.pan + dp).clamp(-100.0, 100.0); }
+                    }
+                }
+                A::RevealOffScreen { .. } => {
+                    self.group_precision_intents.push(format!("reveal:{key}"));
+                    for mem in m.members.iter_mut() { mem.off_screen = false; }
+                }
                 _ => {}
             }
             m.revision += 1;

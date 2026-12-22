@@ -689,3 +689,296 @@ where
 //   }, 64.0)  // 48/64/96 budgets; 100/125/150% scale-safe — all geometry in
 //   // points, proportional heights, no bitmap assets. 1080p: the narrow
 //   // strip is 64pt wide × ~84pt tall — a 24-wide bank fits in 1920×1080.
+
+// ---- UIW265–276 multi-channel Mixer precision group actions ----
+
+/// One selected member — host truth per strip. `muted` and `frozen_source`
+/// are DISTINCT states (273): a muted member still takes gain/pan writes,
+/// a frozen-source member's truth cannot change and delta previews must
+/// say so rather than implying the write will land.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupMember {
+    pub key: String,
+    pub label: String,
+    pub gain_db: f32,
+    pub pan: f32,
+    pub muted: bool,
+    pub frozen_source: bool,
+    /// Selected but currently scrolled out of the bank viewport (270).
+    pub off_screen: bool,
+}
+
+/// 265/266: two explicitly distinct write shapes — a relative delta applied
+/// per-member vs an absolute set applied to all. Never one ambiguous
+/// "adjust" intent.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GroupPrecisionAction {
+    RelativeGainDelta { key: String, delta_db: f32, revision: u64 },
+    AbsoluteGainSet { key: String, value_db: f32, revision: u64 },
+    PanDelta { key: String, delta_percent: f32, revision: u64 },
+    /// 268: keyboard range extension — the anchor key is part of the
+    /// intent so the host can prove it never moved.
+    ExtendRange { key: String, anchor: String, dir: i32, revision: u64 },
+    /// 270: scroll the bank so off-screen selected members are visible.
+    RevealOffScreen { key: String, revision: u64 },
+}
+
+pub trait GroupPrecisionHost {
+    fn group_precision_intent(&mut self, _action: GroupPrecisionAction) {}
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupPrecisionModel {
+    pub key: String,
+    /// Selected members only. The master channel is never a member —
+    /// the host contract is exclusion at selection time (267).
+    pub members: Vec<GroupMember>,
+    /// Keyboard range anchor — preserved across extension (268).
+    pub anchor: Option<String>,
+    pub min_db: f32,
+    pub max_db: f32,
+    /// Pending draft delta — 272 exact preview, 274 revision retirement.
+    pub draft_delta_db: Option<f32>,
+    pub revision: u64,
+}
+
+/// 271: which member limits a proposed delta, and the exact permissible
+/// delta before that member hits the bound. Pure communication — nothing
+/// is clipped here; the host decides.
+pub fn limiting_member(members: &[GroupMember], min_db: f32, max_db: f32) -> Option<(String, f32)> {
+    let mut worst: Option<(String, f32)> = None;
+    for m in members {
+        if m.frozen_source {
+            continue; // frozen members can't move at all — not the limiter, see 273
+        }
+        let headroom_up = max_db - m.gain_db;
+        let headroom_down = m.gain_db - min_db;
+        let permissible = headroom_up.min(headroom_down);
+        if worst.as_ref().map(|(_, p)| permissible < *p).unwrap_or(true) {
+            worst = Some((m.label.clone(), permissible));
+        }
+    }
+    worst
+}
+
+pub fn precision_view<S: GroupPrecisionHost + 'static>(
+    s: &S,
+    _cx: &mut Cx<S>,
+    t: Tokens,
+    model: &GroupPrecisionModel,
+    width: f32,
+) -> El {
+    let _ = s;
+    let key = format!("wui-gp-{}", model.key);
+    let revision = model.revision;
+    let pkey = model.key.clone();
+
+    let visible: Vec<&GroupMember> = model.members.iter().filter(|m| !m.off_screen).collect();
+    let off_count = model.members.len() - visible.len();
+
+    // 269: noncontiguous membership is the exact member list, never a
+    // fabricated range; 273: muted/frozen distinguished in the summary.
+    let names: Vec<String> = visible.iter().map(|m| {
+        format!("{}{}{}", m.label,
+            if m.muted { " (muted)" } else { "" },
+            if m.frozen_source { " (frozen source)" } else { "" })
+    }).collect();
+    let summary = format!(
+        "{} selected: {}{}",
+        model.members.len(),
+        names.join(", "),
+        if off_count > 0 { format!(", +{off_count} more off-screen") } else { String::new() },
+    );
+    let mut root = col()
+        .key(key.clone())
+        .w(width)
+        .role("group")
+        .focusable(true)
+        .label(format!("group precision — {summary}"))
+        .gap(2.0);
+
+    root = root.child(
+        text(summary.clone()).font(CAPTION).color(t.text).key(format!("{key}-members")),
+    );
+
+    // 270: off-screen count + reveal intent.
+    if off_count > 0 {
+        let k = pkey.clone();
+        let k2 = pkey.clone();
+        root = root.child(
+            row()
+                .key(format!("{key}-reveal"))
+                .role("button")
+                .focusable(true)
+                .label(format!("reveal {off_count} off-screen selected strips"))
+                .child(text(format!("+{off_count} off-screen — reveal")).font(CAPTION).color(t.accent))
+                .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                    s.group_precision_intent(GroupPrecisionAction::RevealOffScreen { key: k.clone(), revision });
+                })
+                .on_key(move |s: &mut S, ev, _tx| {
+                    if ev.key == Key::Enter {
+                        s.group_precision_intent(GroupPrecisionAction::RevealOffScreen { key: k2.clone(), revision });
+                        true
+                    } else { false }
+                }),
+        );
+    }
+
+    // 271: limiting member + exact permissible delta, communicated
+    // without clipping anything.
+    if let Some((limiter, permissible)) = limiting_member(&model.members, model.min_db, model.max_db) {
+        root = root.child(
+            text(format!("{limiter} limits — permissible ±{permissible:.1} dB before bounds"))
+                .font(CAPTION)
+                .color(t.secondary)
+                .label(format!("{limiter} is the limiting member: permissible delta plus or minus {permissible:.1} dB within {:+.1} to {:+.1} dB bounds", model.min_db, model.max_db))
+                .key(format!("{key}-limiting")),
+        );
+    }
+
+    // 272: exact per-member preview of a pending draft delta — every
+    // changed channel named with before → after, frozen members exact
+    // about not moving (273).
+    if let Some(delta) = model.draft_delta_db {
+        let preview: Vec<String> = model.members.iter().filter(|m| !m.off_screen).map(|m| {
+            if m.frozen_source {
+                format!("{} frozen — unchanged", m.label)
+            } else {
+                let after = (m.gain_db + delta).clamp(model.min_db, model.max_db);
+                format!("{} {:+.1}→{:+.1}", m.label, m.gain_db, after)
+            }
+        }).collect();
+        root = root.child(
+            text(format!("preview {:+.1} dB: {}", delta, preview.join(", ")))
+                .font(CAPTION)
+                .color(t.accent)
+                .key(format!("{key}-preview")),
+        );
+        // Fallback: text-only clipping warning — exact, no color reliance.
+        let would_clip: Vec<&str> = model.members.iter()
+            .filter(|m| !m.frozen_source && (m.gain_db + delta) > model.max_db - 0.001)
+            .map(|m| m.label.as_str()).collect();
+        if !would_clip.is_empty() {
+            root = root.child(
+                text(format!("warning: {} would reach the bound", would_clip.join(", ")))
+                    .font(CAPTION)
+                    .color(t.danger)
+                    .key(format!("{key}-clipwarn")),
+            );
+        }
+    }
+
+    // 265: explicitly distinct relative vs absolute intents.
+    let mut row1 = row().key(format!("{key}-gain-actions")).gap(4.0);
+    for (suffix, label, delta) in [
+        ("rel-up", "nudge +1 dB (relative)", 1.0f32),
+        ("rel-down", "nudge −1 dB (relative)", -1.0f32),
+    ] {
+        let k = pkey.clone();
+        let k2 = pkey.clone();
+        row1 = row1.child(
+            row()
+                .key(format!("{key}-{suffix}"))
+                .role("button")
+                .focusable(true)
+                .label(format!("relative gain delta {delta:+.1} dB for {} selected strips", model.members.len()))
+                .child(text(label.to_owned()).font(CAPTION).color(t.accent))
+                .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                    s.group_precision_intent(GroupPrecisionAction::RelativeGainDelta { key: k.clone(), delta_db: delta, revision });
+                })
+                .on_key(move |s: &mut S, ev, _tx| {
+                    if ev.key == Key::Enter {
+                        s.group_precision_intent(GroupPrecisionAction::RelativeGainDelta { key: k2.clone(), delta_db: delta, revision });
+                        true
+                    } else { false }
+                }),
+        );
+    }
+    {
+        let k = pkey.clone();
+        let k2 = pkey.clone();
+        row1 = row1.child(
+            row()
+                .key(format!("{key}-abs-set"))
+                .role("button")
+                .focusable(true)
+                .label(format!("absolute gain set to 0.0 dB for {} selected strips", model.members.len()))
+                .child(text("set all to 0.0 dB (absolute)").font(CAPTION).color(t.text))
+                .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                    s.group_precision_intent(GroupPrecisionAction::AbsoluteGainSet { key: k.clone(), value_db: 0.0, revision });
+                })
+                .on_key(move |s: &mut S, ev, _tx| {
+                    if ev.key == Key::Enter {
+                        s.group_precision_intent(GroupPrecisionAction::AbsoluteGainSet { key: k2.clone(), value_db: 0.0, revision });
+                        true
+                    } else { false }
+                }),
+        );
+    }
+    root = root.child(row1);
+
+    // 266: signed pan-delta with explicit units.
+    let mut row2 = row().key(format!("{key}-pan-actions")).gap(4.0);
+    for (suffix, delta) in [("pan-left", -5.0f32), ("pan-right", 5.0f32)] {
+        let k = pkey.clone();
+        let k2 = pkey.clone();
+        row2 = row2.child(
+            row()
+                .key(format!("{key}-{suffix}"))
+                .role("button")
+                .focusable(true)
+                .label(format!("signed pan delta {delta:+.0} percent for {} selected strips", model.members.len()))
+                .child(text(format!("pan {delta:+.0}%")).font(CAPTION).color(t.accent))
+                .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                    s.group_precision_intent(GroupPrecisionAction::PanDelta { key: k.clone(), delta_percent: delta, revision });
+                })
+                .on_key(move |s: &mut S, ev, _tx| {
+                    if ev.key == Key::Enter {
+                        s.group_precision_intent(GroupPrecisionAction::PanDelta { key: k2.clone(), delta_percent: delta, revision });
+                        true
+                    } else { false }
+                }),
+        );
+    }
+    root = root.child(row2);
+
+    // 268: keyboard range extension — anchor named in the intent.
+    if let Some(anchor) = &model.anchor {
+        for (suffix, dir, lbl) in [("extend-up", -1i32, "extend selection up"), ("extend-down", 1i32, "extend selection down")] {
+            let k = pkey.clone();
+            let k2 = pkey.clone();
+            let a = anchor.clone();
+            let a2 = anchor.clone();
+            root = root.child(
+                row()
+                    .key(format!("{key}-{suffix}"))
+                    .role("button")
+                    .focusable(true)
+                    .label(format!("{lbl} preserving anchor at {anchor}"))
+                    .child(text(lbl.to_owned()).font(CAPTION).color(t.secondary))
+                    .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                        s.group_precision_intent(GroupPrecisionAction::ExtendRange { key: k.clone(), anchor: a.clone(), dir, revision });
+                    })
+                    .on_key(move |s: &mut S, ev, _tx| {
+                        if ev.key == Key::Enter {
+                            s.group_precision_intent(GroupPrecisionAction::ExtendRange { key: k2.clone(), anchor: a2.clone(), dir, revision });
+                            true
+                        } else { false }
+                    }),
+            );
+        }
+    }
+
+    // Fallback: group mute mixed-state affordance — exact counts, never a
+    // single ambiguous toggle state.
+    let muted_count = model.members.iter().filter(|m| m.muted).count();
+    if muted_count > 0 && muted_count < model.members.len() {
+        root = root.child(
+            text(format!("mute mixed — {muted_count} of {} muted", model.members.len()))
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-mutemix")),
+        );
+    }
+    root
+}
