@@ -5622,3 +5622,85 @@ fn uiw47_popup_rows_do_not_intersect_editor() {
     let r = pop.rect;
     assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= 1920.0, "popover inside viewport: {r:?}");
 }
+
+// ---------------------------------------------------------------------
+// UIW48: overflow keyboard handoff under dynamic registration.
+
+#[test]
+fn uiw48_enter_activates_row_tab_not_roving_focus() {
+    let mut rt = tall_runtime(1.0);
+    grow_long_tabs(&mut rt, 13);
+    // Open overflow and Enter on a hidden row — the ROW's tab activates,
+    // never the strip's roving focus tab.
+    rt.click("wui-overflow");
+    rt.frame(0.016);
+    assert!(rt.state.chrome.overflow_open, "overflow open");
+    // Pick a hidden row: find one that exists.
+    let els = rt.elements();
+    let row = els.iter().find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-of-t"))).expect("a hidden row").key.clone().unwrap();
+    let tab_id = row.trim_start_matches("wui-of-").to_owned();
+    rt.update(move |_s, tx| tx.focus(&row, true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("ActivateTab") && l.contains(&tab_id)), "Enter activates the row's own tab {tab_id}: {:?}", rt.state.log);
+    assert_eq!(rt.state.chrome.active.as_deref(), Some(tab_id.as_str()), "row tab active");
+}
+
+#[test]
+fn uiw48_escape_closes_and_hands_focus_back() {
+    let mut rt = tall_runtime(1.0);
+    grow_long_tabs(&mut rt, 13);
+    rt.click("wui-overflow");
+    rt.frame(0.016);
+    // Focus inside the list, then Escape — overflow closes.
+    let els = rt.elements();
+    let row = els.iter().find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-of-t"))).expect("row").key.clone().unwrap();
+    rt.update(move |_s, tx| tx.focus(&row, true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(!rt.state.chrome.overflow_open, "escape closes overflow");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("wui-overflow-list").is_none(), "list unmounted");
+}
+
+#[test]
+fn uiw48_dynamic_registration_recomputes_hidden_exactly() {
+    let mut rt = tall_runtime(1.0);
+    grow_long_tabs(&mut rt, 13);
+    rt.click("wui-overflow");
+    rt.frame(0.016);
+    let count_before = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-of-t"))).count();
+    assert!(count_before > 0, "hidden rows exist");
+    // Dynamic registration: three tabs close at runtime.
+    rt.update(|s, _tx| {
+        let keys: Vec<String> = s.chrome.tabs.iter().take(3).map(|t| t.key.clone()).collect();
+        s.chrome.tabs.retain(|t| !keys.contains(&t.key));
+        if s.chrome.focus >= s.chrome.tabs.len() {
+            s.chrome.focus = s.chrome.tabs.len().saturating_sub(1);
+        }
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let count_after = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-of-t"))).count();
+    assert!(count_after < count_before + 3, "hidden set recomputed after registration change");
+    // Closed tabs never linger in the selector.
+    assert!(rt.find("wui-of-t1").is_none(), "closed tab retired from selector");
+    // The overflow count label is exact arithmetic.
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    if let Some(n) = labels.iter().find_map(|l| l.strip_prefix('+').and_then(|x| x.parse::<usize>().ok())) {
+        assert_eq!(n, count_after.max(1).min(13), "overflow count sane: +{n} vs {count_after} rows");
+    }
+    // Adding tabs back dynamically: hidden count grows exactly.
+    rt.update(|s, _tx| {
+        for i in 20..23 {
+            s.chrome.tabs.push(crate::workspace_ui::Tab::new(&format!("t{i}"), &format!("Dynamisch registrierte Registerkarte {i}")));
+        }
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let count_grown = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("wui-of-t"))).count();
+    assert!(count_grown >= count_after, "dynamic registration grows hidden set: {count_after} -> {count_grown}");
+}

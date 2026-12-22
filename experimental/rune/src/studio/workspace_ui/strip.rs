@@ -312,12 +312,25 @@ pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
             .key("wui-overflow-list")
             .role("listbox")
             .label("hidden tabs")
-            .gap(S1);
+            .gap(S1)
+            .on_key_preview(move |s: &mut S, ev, tx| {
+                if ev.key == Key::Escape {
+                    // Keyboard handoff back: close and return focus to
+                    // the overflow trigger — never leave focus stranded
+                    // inside an unmounted list.
+                    dispatch(s, Action::ToggleOverflow);
+                    tx.focus("wui-overflow", true);
+                    true
+                } else {
+                    false
+                }
+            });
         for (index, tab) in state.tabs.iter().enumerate() {
             if index >= win_start && index < win_end {
                 continue; // visible inline — not duplicated in the selector
             }
             let tab_key = tab.key.clone();
+            let tab_key2 = tab.key.clone();
             let disabled = tab.disabled.is_some();
             list = list.child(
                 row()
@@ -333,8 +346,12 @@ pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
                     )
                     .on_press(move |s: &mut S| dispatch(s, Action::ClickTab(tab_key.clone())))
                     .on_key_preview(move |s: &mut S, ev, _tx| {
+                        // UIW48: Enter activates THIS row's tab — pointer
+                        // parity. (Previously ActivateFocused fired the
+                        // strip's roving focus instead: a hidden row's
+                        // Enter could activate a different, visible tab.)
                         if ev.key == Key::Enter {
-                            dispatch(s, Action::ActivateFocused);
+                            dispatch(s, Action::ClickTab(tab_key2.clone()));
                             true
                         } else {
                             false
