@@ -238,6 +238,12 @@ pub fn send(s: &mut Studio, events: &[Input]) {
 }
 
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    #[cfg(feature = "manifold-experimental")]
+    if s.song.ctl.take_manifold_rejection() {
+        reset_gates(s);
+        s.notice="Plucked String · notes released · check pitch range or reduce simultaneous MIDI events".into();
+        return true;
+    }
     let cancelled = s.typing.target.is_some() && (tx.text_focused() || !matches(s));
     if cancelled {
         cancel(s);

@@ -90,6 +90,7 @@ struct Key(u8, u8, i32);
 /// or sustained. Never reuse the key itself as an adapter occurrence ID.
 pub struct Audition {
     voice: PreparedInstrument,
+    wheel_safe: (f32, f32),
     held: [Option<(Key, u64)>; 128],
     next: u64,
     idle: bool,
@@ -99,8 +100,11 @@ pub struct Audition {
 
 impl Audition {
     pub fn prepare(state: &Instrument, rate: u32) -> Result<Box<Self>> {
+        let voice = prepare(rate, state.base())?;
+        let (lo, hi) = voice.supported_pitch_range_midi();
         Ok(Box::new(Self {
-            voice: prepare(rate, state.base())?,
+            voice,
+            wheel_safe: (lo + 2., hi - 2.),
             held: [None; 128],
             next: 1,
             idle: true,
@@ -139,8 +143,9 @@ impl Audition {
                     let key = Key(channel, pitch, note_id);
                     // A full +/-2 semitone wheel sweep must stay in range.
                     let pitch_midi = f32::from(pitch);
-                    self.voice.validate_pitch(pitch_midi - 2.).ok()?;
-                    self.voice.validate_pitch(pitch_midi + 2.).ok()?;
+                    if pitch_midi < self.wheel_safe.0 || pitch_midi > self.wheel_safe.1 {
+                        return None;
+                    }
                     let i = self
                         .held
                         .iter()

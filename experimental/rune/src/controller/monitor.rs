@@ -66,6 +66,8 @@ enum Message {
 }
 
 pub(super) struct Control {
+    #[cfg(feature = "manifold-experimental")]
+    rejected: Arc<AtomicU64>,
     tx: Producer<(u64, Message)>,
     returned: Consumer<Player>,
     cancel: Arc<AtomicU64>,
@@ -73,6 +75,8 @@ pub(super) struct Control {
 }
 
 pub(super) struct Output {
+    #[cfg(feature = "manifold-experimental")]
+    rejected: Arc<AtomicU64>,
     rx: Consumer<(u64, Message)>,
     retired: Producer<Player>,
     cancel: Arc<AtomicU64>,
@@ -95,14 +99,20 @@ pub(super) fn channel() -> (Control, Output) {
     let (tx, rx) = RingBuffer::new(EVENTS);
     let (retired, returned) = RingBuffer::new(2);
     let cancel = Arc::new(AtomicU64::new(0));
+    #[cfg(feature = "manifold-experimental")]
+    let rejected = Arc::new(AtomicU64::new(0));
     (
         Control {
+            #[cfg(feature = "manifold-experimental")]
+            rejected: rejected.clone(),
             tx,
             returned,
             cancel: cancel.clone(),
             installed: false,
         },
         Output {
+            #[cfg(feature = "manifold-experimental")]
+            rejected,
             rx,
             retired,
             cancel,
@@ -124,6 +134,12 @@ pub(super) fn channel() -> (Control, Output) {
 }
 
 impl Control {
+    #[cfg(feature = "manifold-experimental")]
+    fn take_rejection(&self) -> bool {
+        let tag = self.rejected.swap(0, Ordering::AcqRel);
+        tag != 0 && tag == self.cancel.load(Ordering::Acquire)
+    }
+
     pub(super) fn silence(&self) {
         self.cancel.fetch_add(1, Ordering::Release);
     }
@@ -319,6 +335,10 @@ impl Output {
                 .is_err()
             {
                 voice.panic();
+                #[cfg(feature = "manifold-experimental")]
+                if matches!(voice, Player::Dry(_)) {
+                    self.rejected.store(self.epoch, Ordering::Release);
+                }
             }
             self.inputs.clear();
             for (channel, values) in out.iter_mut().zip([left, right]) {
@@ -465,6 +485,11 @@ impl super::DocumentController {
     pub fn panic_monitor(&self) {
         self.audio.monitor.silence();
     }
+
+    #[cfg(feature = "manifold-experimental")]
+    pub fn take_manifold_rejection(&self) -> bool {
+        self.audio.monitor.take_rejection()
+    }
 }
 
 #[cfg(test)]
@@ -545,6 +570,56 @@ mod tests {
             .chain(&right)
             .map(|v| v.abs())
             .fold(0., f32::max)
+    }
+
+    #[cfg(feature = "manifold-experimental")]
+    #[test]
+    fn native_overflow_and_pitch_refusal_are_atomic_and_epoch_bound() -> Result<()> {
+        use crate::controller::{
+            DocumentController,
+            manifold::{Source, inspect},
+        };
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let path = DocumentController::create(&folder.path().join("Live.rizz"))?;
+        let mut session = DocumentController::open(path, true)?;
+        let before = session.project().clone();
+        let id = session.add_manifold_track(&before)?;
+        let Source::Native(state) = inspect(session.project(), id, true)? else {
+            anyhow::bail!("missing live part")
+        };
+        let (mut ctl, mut audio) = channel();
+        ctl.publish(Player::Dry(Audition::prepare(&state, 48000)?), None)?;
+        let low = Input::NoteOn {
+            sample: 0,
+            channel: 0,
+            pitch: 16,
+            note_id: 1,
+            velocity: 0.7,
+        };
+        ctl.inputs(&[TYPING_ON, low])?;
+        assert_eq!(peak(&mut audio), 0.);
+        assert!(ctl.take_rejection());
+        assert!(!ctl.take_rejection());
+        ctl.inputs(&[TYPING_ON])?;
+        assert!(peak(&mut audio) > 0.);
+        ctl.inputs(
+            &[Input::Bend {
+                sample: 0,
+                value: 0.5,
+            }; 65],
+        )?;
+        assert_eq!(peak(&mut audio), 0.);
+        assert!(ctl.take_rejection());
+        ctl.inputs(&[low])?;
+        assert_eq!(peak(&mut audio), 0.);
+        ctl.silence();
+        assert!(
+            !ctl.take_rejection(),
+            "a retired epoch cannot stop the next keyboard"
+        );
+        ctl.inputs(&[TYPING_ON])?;
+        assert!(peak(&mut audio) > 0.);
+        Ok(())
     }
 
     #[test]
