@@ -1,0 +1,190 @@
+{
+  "pin": "58928671b545c8c96e45cdf6520fa29d80f4881e",
+  "sourceFiles": [
+    "plugins/forge-vst3/src/lib.rs",
+    "plugins/forge-vst3/src/controller.rs"
+  ],
+  "inventory": [
+    {
+      "semanticIndex": 0,
+      "constant": "ID_FILTER1_CUTOFF",
+      "title": "filter1.cutoff",
+      "units": "Hz",
+      "paramId": 1179058177,
+      "paramIdHex": "0x46470001",
+      "stepCount": 0,
+      "flags": "kCanAutomate",
+      "automatable": true
+    },
+    {
+      "semanticIndex": 1,
+      "constant": "ID_FILTER2_CUTOFF",
+      "title": "filter2.cutoff",
+      "units": "Hz",
+      "paramId": 1179058178,
+      "paramIdHex": "0x46470002",
+      "stepCount": 0,
+      "flags": "kCanAutomate",
+      "automatable": true
+    },
+    {
+      "semanticIndex": 2,
+      "constant": "ID_OSC1_POS",
+      "title": "osc1.pos",
+      "units": "r",
+      "paramId": 1179058179,
+      "paramIdHex": "0x46470003",
+      "stepCount": 0,
+      "flags": "kCanAutomate",
+      "automatable": true
+    },
+    {
+      "semanticIndex": 3,
+      "constant": "ID_OSC2_POS",
+      "title": "osc2.pos",
+      "units": "r",
+      "paramId": 1179058180,
+      "paramIdHex": "0x46470004",
+      "stepCount": 0,
+      "flags": "kCanAutomate",
+      "automatable": true
+    },
+    {
+      "semanticIndex": 4,
+      "constant": "ID_OSC1_LEVEL",
+      "title": "osc1.level",
+      "units": "r",
+      "paramId": 1179058181,
+      "paramIdHex": "0x46470005",
+      "stepCount": 0,
+      "flags": "kCanAutomate",
+      "automatable": true
+    },
+    {
+      "semanticIndex": 5,
+      "constant": "ID_OSC2_LEVEL",
+      "title": "osc2.level",
+      "units": "r",
+      "paramId": 1179058182,
+      "paramIdHex": "0x46470006",
+      "stepCount": 0,
+      "flags": "kCanAutomate",
+      "automatable": true
+    },
+    {
+      "semanticIndex": 6,
+      "constant": "ID_GLIDE_TIME",
+      "title": "glide.time",
+      "units": "s",
+      "paramId": 1179058183,
+      "paramIdHex": "0x46470007",
+      "stepCount": 0,
+      "flags": "kCanAutomate",
+      "automatable": true
+    },
+    {
+      "semanticIndex": 7,
+      "constant": "ID_WHEEL",
+      "title": "Mod Wheel",
+      "units": "",
+      "paramId": 1179058433,
+      "paramIdHex": "0x46470101",
+      "stepCount": 0,
+      "flags": "kCanAutomate",
+      "automatable": true
+    },
+    {
+      "semanticIndex": 8,
+      "constant": "ID_PRESSURE",
+      "title": "Channel Pressure",
+      "units": "",
+      "paramId": 1179058434,
+      "paramIdHex": "0x46470102",
+      "stepCount": 0,
+      "flags": "kCanAutomate",
+      "automatable": true
+    },
+    {
+      "semanticIndex": 9,
+      "constant": "ID_BEND",
+      "title": "Pitch Bend",
+      "units": "",
+      "paramId": 1179058435,
+      "paramIdHex": "0x46470103",
+      "stepCount": 0,
+      "flags": "kCanAutomate",
+      "automatable": true
+    },
+    {
+      "semanticIndex": 10,
+      "constant": "ID_SUSTAIN",
+      "title": "Sustain Pedal",
+      "units": "",
+      "paramId": 1179058436,
+      "paramIdHex": "0x46470104",
+      "stepCount": 1,
+      "flags": 0,
+      "automatable": false
+    },
+    {
+      "semanticIndex": 11,
+      "constant": "ID_ALL_NOTES_OFF",
+      "title": "All Notes Off",
+      "units": "",
+      "paramId": 1179058437,
+      "paramIdHex": "0x46470105",
+      "stepCount": 1,
+      "flags": 0,
+      "automatable": false
+    },
+    {
+      "semanticIndex": 12,
+      "constant": "ID_PANIC",
+      "title": "All Sound Off",
+      "units": "",
+      "paramId": 1179058438,
+      "paramIdHex": "0x46470106",
+      "stepCount": 1,
+      "flags": 0,
+      "automatable": false
+    },
+    {
+      "semanticIndex": 13,
+      "constant": "ID_PROGRAM_CHANGE",
+      "title": "Factory Program",
+      "units": "",
+      "paramId": 1179058439,
+      "paramIdHex": "0x46470107",
+      "stepCount": "program_steps()",
+      "flags": "kIsList|kIsProgramChange",
+      "automatable": false
+    }
+  ],
+  "midiMappingAssignments": [
+    {
+      "controller": "kCtrlModWheel",
+      "param": "ID_WHEEL"
+    },
+    {
+      "controller": "kAfterTouch",
+      "param": "ID_PRESSURE"
+    },
+    {
+      "controller": "kPitchBend",
+      "param": "ID_BEND"
+    },
+    {
+      "controller": "kCtrlSustainOnOff",
+      "param": "ID_SUSTAIN"
+    },
+    {
+      "controller": "kCtrlAllNotesOff",
+      "param": "ID_ALL_NOTES_OFF"
+    },
+    {
+      "controller": "kCtrlAllSoundsOff",
+      "param": "ID_PANIC"
+    }
+  ],
+  "remapPolicy": "same CLASS_ID plus known exact ParamID maps to itself; foreign UID or unknown ID returns false; nulls invalid"
+}

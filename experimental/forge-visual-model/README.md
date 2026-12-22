@@ -1684,3 +1684,15 @@ exact patch bytes, exact parameter arrays, exact recipe-state class and
 non-default changed indices are verified. This is control-state/recall evidence
 only: no hidden patch-key edit, host framework, audio/listening or commercial
 host claim.
+
+## FW87–88 frozen VST3 automation identity
+
+`fixtures/fw87-forge-vst3-inventory.json` is a read-only extracted inventory of
+actual plugin PR #6 pin `58928671b545c8c96e45cdf6520fa29d80f4881e`.
+`cargo run --locked --release --example fw87_88_vst3_automation_identity`
+checks the exact 14 ParamIDs, same-label/changed-ID drift, frozen automation
+flags, MIDI-mapping assignments, remap policy and unavailable canonical mappings.
+The actual contract remains: continuous indices0–9 automatable; stepped
+sustain/all-notes-off/panic and list/program-change rows not automatable. This
+is source-inventory evidence only, with no adapter mutation, VST3 binary or
+commercial-host execution in this lane.

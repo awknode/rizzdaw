@@ -6701,3 +6701,43 @@ fn exposed_performance_moves_round_trip_as_non_default_session_state() {
     assert_eq!(decoded.params[11], 0.0);
     assert_eq!(decoded.params[12], 0.0);
 }
+
+#[test]
+fn forge_vst3_inventory_fixture_preserves_frozen_automation_identity() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw87-forge-vst3-inventory.json")).unwrap();
+    let rows = fixture["inventory"].as_array().unwrap();
+    assert_eq!(fixture["pin"], "58928671b545c8c96e45cdf6520fa29d80f4881e");
+    assert_eq!(rows.len(), 14);
+    let expected = [
+        (0x46470001u32, "filter1.cutoff"),
+        (0x46470002, "filter2.cutoff"),
+        (0x46470003, "osc1.pos"),
+        (0x46470004, "osc2.pos"),
+        (0x46470005, "osc1.level"),
+        (0x46470006, "osc2.level"),
+        (0x46470007, "glide.time"),
+        (0x46470101, "Mod Wheel"),
+        (0x46470102, "Channel Pressure"),
+        (0x46470103, "Pitch Bend"),
+        (0x46470104, "Sustain Pedal"),
+        (0x46470105, "All Notes Off"),
+        (0x46470106, "All Sound Off"),
+        (0x46470107, "Factory Program"),
+    ];
+    for (row, (id, title)) in rows.iter().zip(expected) {
+        assert_eq!(row["paramId"].as_u64().unwrap() as u32, id);
+        assert_eq!(row["title"], title);
+    }
+    let automatable: Vec<u64> = rows
+        .iter()
+        .filter(|row| row["automatable"].as_bool().unwrap())
+        .map(|row| row["semanticIndex"].as_u64().unwrap())
+        .collect();
+    assert_eq!(automatable, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(rows[13]["flags"], "kIsList|kIsProgramChange");
+    assert_eq!(
+        fixture["midiMappingAssignments"].as_array().unwrap().len(),
+        6
+    );
+}
