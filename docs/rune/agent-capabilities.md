@@ -34,6 +34,8 @@ Per batch limits: 128 expanded actions, 1 MiB recipe, 32 MiB project, 16 MiB per
 
 ## Example: leave the original melody intact
 
+Forge FW287 supplied three rejected recipes (`dec530578`, `experimental/forge-visual-model/song-sketch/fw277-288-evidence.json`). Each returned `invalid_action` at index 0, exit 64. Select a complete simultaneous chord for inversion, place a duplicate at a free tick rather than over the original clip, and remove unknown fields such as `unexpected_key` from `master`. Keep these rejection checks: silently accepting any of the three changes the requested musical edit.
+
 `note_edit` selects original attacks in `[from_tick,to_tick)`. Pitch order is `chord_inversion` (whole, closed, same-onset chord), `invert_key` (MIDI pivot), `diatonic` scale steps, then semitone transpose. Timing order is whole-note `retrograde`, `rhythm_ratio`, `quantize` (boolean or grid with swing 0–60% and strength 1–100%), shift, duration or `length_ratio`, then seeded `humanize`. A release beyond the mirror interval, invalid pitches, collapsed notes or new unisons reject the edit. Velocity ramps follow original attack order. See `apps/rizzdaw-cli/src/studio/phrase.rs` for the exact action schema.
 
 ```json
