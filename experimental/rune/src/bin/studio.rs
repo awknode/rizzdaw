@@ -524,6 +524,8 @@ impl Studio {
         // The settings panel's pending selection starts from the remembered
         // output, so the panel reflects reality before the first Refresh.
         s.settings.seed_request(&s.layout);
+        #[cfg(all(feature = "workspace-experimental", not(test)))]
+        workspace::restore_startup(&mut s);
         // First-launch guidance: the silent driver otherwise surfaces only as
         // a cryptic footer token. Device loss mid-session has its own notice.
         if s.null && s.notice.is_empty() {
@@ -1018,6 +1020,8 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         // focus. The app-level hook separately releases live keyboard input.
         .on_window_focus(|s: &mut Studio, focused, tx| {
             if !focused {
+                #[cfg(feature = "workspace-experimental")]
+                workspace::interrupt(s);
                 let editing = s.edit.rename_entry.take().is_some();
                 let fading = s.edit.cancel_fade(false);
                 if s.edit.context.is_open() {
@@ -1094,6 +1098,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                 if notes::dismiss_entry(s, tx) {
                     return true;
                 }
+                #[cfg(feature = "workspace-experimental")]
+                if !tx.text_focused() && workspace::escape(s, tx) {
+                    return true;
+                }
                 if tx.focus_within("inspector-fade-editor") && s.edit.cancel_fade(false) {
                     tx.focus("arrangement", true);
                     tx.instant();
@@ -1106,7 +1114,13 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             false
         });
     tree = tree.child(palette.header(s, w));
-    if matches!(s.page, Page::Arrange | Page::Edit) {
+    #[cfg(feature = "workspace-experimental")]
+    let maximized = workspace::maximized(s);
+    #[cfg(not(feature = "workspace-experimental"))]
+    let maximized = false;
+    if maximized {
+        tree = tree.child(bottom::view(s, &palette, w, avail).absolute(0., top));
+    } else if matches!(s.page, Page::Arrange | Page::Edit) {
         let arrange_h = (avail - bottom).max(1.0);
         if browser_w > 0.0 {
             tree = tree.child(
@@ -1256,6 +1270,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 }
 
 pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    #[cfg(feature = "workspace-experimental")]
+    if workspace::menu_open(s) {
+        return false;
+    }
     // Rune can offer a key to the window before the editor. Decline here
     // as well as in capture so the field can handle text and clipboard keys.
     if tx.text_focused() || s.commands.is_open() || s.prompt.is_some() || s.forge.replace.is_some()
@@ -1321,6 +1339,10 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
 }
 
 pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    #[cfg(feature = "workspace-experimental")]
+    if workspace::menu_open(s) {
+        return false;
+    }
     if tx.text_focused()
         || s.prompt.is_some()
         || s.forge.replace.is_some()

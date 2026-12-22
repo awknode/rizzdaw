@@ -2,10 +2,13 @@
 //! audio readers or services live here. Model and chrome share stable IDs.
 #[path = "workspace/compose.rs"]
 mod compose;
+#[path = "workspace/recall.rs"]
+mod recall;
 use crate::{
     Palette, Studio, automation, forge, layout::BottomTab, notes, typing, workspace_ui as ui,
 };
 pub use compose::Panel;
+pub use recall::restore_startup;
 use rizzdaw_rune::controller::Controller;
 use rune::{El, Phase, ScrollSpec, Tx, col, el, row};
 
@@ -61,6 +64,9 @@ impl Default for State {
                 key: "compose".into(),
                 label: "Compose".into(),
                 items: vec![
+                    ui::MenuItem::new("save", "Save workspace"),
+                    ui::MenuItem::new("restore", "Restore saved layout"),
+                    ui::MenuItem::new("reset", "Reset Compose"),
                     ui::MenuItem::new("balance", "Balance editors"),
                     ui::MenuItem::new("exit", "Return to single editor"),
                 ],
@@ -100,6 +106,9 @@ impl ui::Host for Studio {
                 }
             }
             ui::Intent::MenuAction { menu, item } if menu == "compose" => match item.as_str() {
+                "save" => recall::save(self),
+                "restore" => recall::restore(self),
+                "reset" => recall::reset(self),
                 "balance" => self.workspace.lower.resize(0.5, true),
                 "exit" if can_leave(self) => {
                     self.workspace.enabled = false;
@@ -147,6 +156,48 @@ pub fn capture(s: &mut Studio) {
 
 pub fn active(s: &Studio) -> bool {
     s.workspace.enabled && !s.layout.float_editor && s.bottom_tab_visible(BottomTab::Editor)
+}
+
+pub fn maximized(s: &Studio) -> bool {
+    active(s) && s.workspace.solo.is_some()
+}
+
+pub fn menu_open(s: &Studio) -> bool {
+    active(s) && s.workspace.chrome.open_menu.is_some()
+}
+
+/// Only the Studio host owns transient interactions. Move no handlers,
+/// staged split transactions or keyboard focus to a new song.
+pub fn interrupt(s: &mut Studio) {
+    s.workspace.chrome.open_menu = None;
+    s.workspace.lower.cancel();
+}
+
+pub fn escape(s: &mut Studio, tx: &mut Tx) -> bool {
+    if !active(s) {
+        return false;
+    }
+    if menu_open(s) {
+        interrupt(s);
+        tx.focus("wui-menu-compose", true);
+    } else if s.workspace.lower.previewing() {
+        s.workspace.lower.cancel();
+        tx.focus("compose-divider", true);
+    } else if let Some(panel) = s.workspace.solo {
+        show(s, panel, false);
+        tx.focus(
+            if panel == Panel::Forge {
+                "compose-forge"
+            } else {
+                "compose-left"
+            },
+            true,
+        );
+    } else {
+        return false;
+    }
+    tx.instant();
+    true
 }
 
 pub fn mounted(s: &Studio, panel: Panel) -> bool {
@@ -216,10 +267,10 @@ fn content(s: &Studio, p: &Palette, w: f32, h: f32, mut tree: El) -> El {
     let height = (h - y).max(1.);
     let left = s.workspace.lower.left();
     let solo = s.workspace.solo;
-    let mut x = w - if solo.is_some() { 128. * u } else { 252. * u };
+    let mut x = w - if solo.is_some() { 128. * u } else { 264. * u };
     for (key, title, panel) in [
-        ("compose-left", "Expand left", left),
-        ("compose-forge", "Expand Forge", Panel::Forge),
+        ("compose-left", "Maximize left", left),
+        ("compose-forge", "Maximize Forge", Panel::Forge),
     ] {
         if solo.is_some_and(|v| v != panel) {
             continue;
@@ -230,13 +281,17 @@ fn content(s: &Studio, p: &Palette, w: f32, h: f32, mut tree: El) -> El {
             title
         };
         tree = tree.child(
-            p.control(key, label, 118., false, move |s| {
-                show(s, panel, solo.is_none())
-            })
+            p.control(
+                key,
+                label,
+                if solo.is_some() { 118. } else { 126. },
+                false,
+                move |s| show(s, panel, solo.is_none()),
+            )
             .disabled(s.automation.active() && panel != Panel::Automation)
             .absolute(x, (y - 28. * u) * 0.5),
         );
-        x += 124. * u;
+        x += 132. * u;
     }
     if let Some(panel) = solo {
         return tree.child(panel.render(s, p, w, height).absolute(0., y));
@@ -244,13 +299,8 @@ fn content(s: &Studio, p: &Palette, w: f32, h: f32, mut tree: El) -> El {
 
     let Some((width, gap)) = s.workspace.lower.split(w, height) else {
         return tree.child(
-            p.label(
-                "Choose Expand left or Expand Forge to edit at this size",
-                13.,
-                550.,
-                p.dim,
-            )
-            .absolute(12., y + 8.),
+            p.label("Maximize an editor to work at this size", 13., 550., p.dim)
+                .absolute(12., y + 8.),
         );
     };
     let ratio = (width + gap * 0.5) / w;
@@ -263,8 +313,8 @@ fn content(s: &Studio, p: &Palette, w: f32, h: f32, mut tree: El) -> El {
         );
     if w >= 980. * u {
         for (key, title, x, step) in [
-            ("compose-less", "Narrow left", 460., -0.05),
-            ("compose-more", "Widen left", 356., 0.05),
+            ("compose-less", "Narrow left", 476., -0.05),
+            ("compose-more", "Widen left", 372., 0.05),
         ] {
             tree = tree.child(
                 p.control(key, title, 98., false, move |s| {
@@ -291,6 +341,10 @@ fn content(s: &Studio, p: &Palette, w: f32, h: f32, mut tree: El) -> El {
             .on_drag(move |s: &mut Studio, d, tx| {
                 if d.phase == Phase::Down {
                     d.data = ratio;
+                } else if !s.workspace.lower.previewing() {
+                    // Escape, focus loss or an intervening tab change already
+                    // cancelled this gesture. Ignore its late release.
+                    return;
                 }
                 if d.cancelled() {
                     s.workspace.lower.cancel();

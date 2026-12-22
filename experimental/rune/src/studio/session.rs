@@ -131,6 +131,8 @@ impl Studio {
             return;
         }
         if self.page != page {
+            #[cfg(feature = "workspace-experimental")]
+            crate::workspace::interrupt(self);
             if self.page == Page::Browser {
                 super::browser::import::dismiss(self);
             }
@@ -255,7 +257,20 @@ impl Studio {
                 );
                 let null_explicit = self.null_explicit;
                 let ui_zoom = self.ui_zoom;
+                #[cfg(feature = "workspace-experimental")]
+                let live_layout = {
+                    crate::workspace::interrupt(self);
+                    (
+                        std::mem::take(&mut self.layout),
+                        std::mem::take(&mut self.workspace),
+                        std::mem::take(&mut self.float_handles),
+                    )
+                };
                 *self = Studio::new(song);
+                #[cfg(feature = "workspace-experimental")]
+                {
+                    (self.layout, self.workspace, self.float_handles) = live_layout;
+                }
                 self.ui_zoom = ui_zoom;
                 self.layout.ui_zoom = Some(ui_zoom);
                 self.layout.recents = recents;

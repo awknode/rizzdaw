@@ -145,26 +145,52 @@ pub enum Action {
         item: String,
     },
     // ---- value control actions (UIW02) ----
-    BeginEntry { control: String, seed: String },
+    BeginEntry {
+        control: String,
+        seed: String,
+    },
     CommitEntry,
     CancelEntry,
     /// Arrow step in units of the control's coarse step (fine: 1/10).
-    StepValue { control: String, delta: f32, fine: bool },
-    ResetValue { control: String },
+    StepValue {
+        control: String,
+        delta: f32,
+        fine: bool,
+    },
+    ResetValue {
+        control: String,
+    },
     /// Drag positioning / absolute target.
-    SetValueAbsolute { control: String, value: f32 },
+    SetValueAbsolute {
+        control: String,
+        value: f32,
+    },
 }
 
 /// Typed output intents. Hosts own every consequence.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Intent {
-    ActivateTab { tab: String },
-    TogglePin { tab: String },
-    ToggleFollow { tab: String },
-    ToggleMaximize { tab: String },
-    MenuAction { menu: String, item: String },
+    ActivateTab {
+        tab: String,
+    },
+    TogglePin {
+        tab: String,
+    },
+    ToggleFollow {
+        tab: String,
+    },
+    ToggleMaximize {
+        tab: String,
+    },
+    MenuAction {
+        menu: String,
+        item: String,
+    },
     /// Absolute value target for a control — the host applies or refuses.
-    SetValue { control: String, value: f32 },
+    SetValue {
+        control: String,
+        value: f32,
+    },
 }
 
 fn activate(state: &State, key: &str) -> Option<Intent> {
@@ -321,7 +347,11 @@ pub fn reduce(state: &mut State, action: Action) -> Vec<Intent> {
             state.entry_error = None;
             vec![]
         }
-        Action::StepValue { control, delta, fine } => {
+        Action::StepValue {
+            control,
+            delta,
+            fine,
+        } => {
             let Some(vc) = state.values.iter().find(|v| v.key == control) else {
                 return vec![];
             };

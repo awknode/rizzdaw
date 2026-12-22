@@ -16,7 +16,10 @@ use rune::{Cx, El, Key, Phase, Tx, col, row, text, text_input};
 pub fn parse_entry(control: &ValueControl, text: &str) -> Result<f32, String> {
     let trimmed = text.trim();
     let body = match &control.unit {
-        Some(unit) => trimmed.strip_suffix(unit.as_str()).unwrap_or(trimmed).trim(),
+        Some(unit) => trimmed
+            .strip_suffix(unit.as_str())
+            .unwrap_or(trimmed)
+            .trim(),
         None => trimmed,
     };
     let value: f32 = body

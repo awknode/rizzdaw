@@ -82,6 +82,17 @@ impl Default for Compose {
 }
 
 impl Compose {
+    pub fn ratio_bp(&self) -> u16 {
+        match self.model.main() {
+            LayoutNode::Split(root) => root.ratio_bp,
+            LayoutNode::Tabs(_) => 5000,
+        }
+    }
+
+    pub fn previewing(&self) -> bool {
+        self.preview.is_some()
+    }
+
     pub fn left(&self) -> Panel {
         if let LayoutNode::Split(root) = self.model.main()
             && let LayoutNode::Tabs(tabs) = root.first.as_ref()
