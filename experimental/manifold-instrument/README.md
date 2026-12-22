@@ -14,11 +14,12 @@ Owned here:
 - off-thread preparation and fixed voice/scratch allocation;
 - ordered sample-offset events with stable nonzero occurrence IDs;
 - deterministic polyphonic voice allocation/stealing;
-- note-on/note-off, sustain pedal, panic, reset, velocity and pitch bend;
+- plucked note-on plus bow-only note-on using the real upstream continuous
+  bow-pressure input; note-off, sustain pedal, panic, reset, velocity and pitch bend;
 - explicit refusal of pressure and modulation wheel;
 - the seven plain portable controls (`decay`, `brightness`, `pickPosition`,
   `stiffness`, `bowPressure`, `stereoWidth`, `level`);
-- schema-1 portable control state and four original presets;
+- schema-1 portable control state and five original presets;
 - a small allocation/timing/render-hash harness.
 
 Owned by hosts such as Astra/Rune Studio: host instance identity, saved track
@@ -49,6 +50,13 @@ held; oldest start order inside each class. A fixed 80 ms linear wrapper gain
 implements note-off/pedal-up release because the kernel is a resonator rather
 than a MIDI envelope voice.
 
+`NoteOn` is the plucked attack. `BowNoteOn` is a bow-only attack: it performs
+no pluck burst and uses the kernel's continuous stick-slip bow excitation. Its
+validated velocity linearly scales that occurrence's `bowPressure` for the
+life of the voice; later portable/automation control changes keep that
+per-occurrence scale. `NoteOn` keeps scale 1 even when `bowPressure` is
+nonzero, so a plucked note can intentionally be hybrid pluck-plus-bow.
+
 ## Portable state
 
 The exact schema-1 core fixture is:
@@ -70,14 +78,19 @@ cargo test --locked --lib -- --test-threads=1
 cargo test --locked --test rt_alloc -- --test-threads=1 --nocapture
 cargo run --locked --release --example render_probe -- 16 2.0
 cargo run --locked --release --example render_probe -- 16 2.0 tail 48000
+cargo run --locked --release --example render_probe -- 4 2.0 bow 48000
 ```
 
-`render_probe` arguments are `[voices] [seconds] [stress|tail] [sample_rate]`;
-the default remains the original 48 kHz continuous stress mode.
+`render_probe` arguments are `[voices] [seconds] [stress|tail|bow] [sample_rate]`;
+the default remains the original 48 kHz continuous stress mode. `tail` releases
+all notes halfway through, and `bow` uses `BowNoteOn` with `bowPressure` 0.75
+without generating a pluck.
 
 ## Limitations
 
 - Pressure and modulation wheel are explicit API refusals, not hidden no-ops.
+- A zero effective `bowPressure` makes `BowNoteOn` silent by design; use
+  `NoteOn` for plucked articulation or set/validate the bow control first.
 - Pitch bend updates at event boundaries without smoothing.
 - Release is a fixed 80 ms linear adapter gain, not a physically modeled damper
   or upstream kernel feature.

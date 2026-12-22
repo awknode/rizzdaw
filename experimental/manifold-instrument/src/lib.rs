@@ -357,6 +357,14 @@ pub enum InstrumentEvent {
         pitch_midi: f32,
         velocity: f32,
     },
+    /// Start a bowed note using the upstream continuous bow-pressure input
+    /// only; no pluck burst is generated. Velocity linearly scales this
+    /// voice's bow pressure for the life of the occurrence.
+    BowNoteOn {
+        occurrence_id: u64,
+        pitch_midi: f32,
+        velocity: f32,
+    },
     NoteOff {
         occurrence_id: u64,
     },
@@ -573,6 +581,7 @@ struct Voice {
     releasing: bool,
     gain: f32,
     release_step: f32,
+    bow_pressure_scale: f32,
 }
 
 impl Voice {
@@ -591,6 +600,7 @@ impl Voice {
             releasing: false,
             gain: 0.0,
             release_step: 0.0,
+            bow_pressure_scale: 1.0,
         }
     }
 }
@@ -845,6 +855,11 @@ impl PreparedInstrument {
                     occurrence_id,
                     pitch_midi,
                     velocity,
+                }
+                | InstrumentEvent::BowNoteOn {
+                    occurrence_id,
+                    pitch_midi,
+                    velocity,
                 } => {
                     if occurrence_id == 0 {
                         return Err(ProcessError::InvalidOccurrenceId { index });
@@ -853,6 +868,9 @@ impl PreparedInstrument {
                         matches!(
                             prior.event,
                             InstrumentEvent::NoteOn {
+                                occurrence_id: prior_id,
+                                ..
+                            } | InstrumentEvent::BowNoteOn {
                                 occurrence_id: prior_id,
                                 ..
                             } if prior_id == occurrence_id
@@ -936,6 +954,11 @@ impl PreparedInstrument {
         for voice in &mut self.voices {
             if voice.active {
                 for (id, value) in controls.as_kernel_array() {
+                    let value = if id == 5 {
+                        value * voice.bow_pressure_scale
+                    } else {
+                        value
+                    };
                     voice.kernel.set_parameter(id, value);
                 }
             }
@@ -949,7 +972,16 @@ impl PreparedInstrument {
                 pitch_midi,
                 velocity,
             } => {
-                let stolen = self.start_voice(occurrence_id, pitch_midi, velocity);
+                let stolen = self.start_voice(occurrence_id, pitch_midi, velocity, false);
+                report.notes_started += 1;
+                report.voices_stolen += usize::from(stolen);
+            }
+            InstrumentEvent::BowNoteOn {
+                occurrence_id,
+                pitch_midi,
+                velocity,
+            } => {
+                let stolen = self.start_voice(occurrence_id, pitch_midi, velocity, true);
                 report.notes_started += 1;
                 report.voices_stolen += usize::from(stolen);
             }
@@ -1020,7 +1052,13 @@ impl PreparedInstrument {
         }
     }
 
-    fn start_voice(&mut self, occurrence_id: u64, pitch_midi: f32, velocity: f32) -> bool {
+    fn start_voice(
+        &mut self,
+        occurrence_id: u64,
+        pitch_midi: f32,
+        velocity: f32,
+        bowed: bool,
+    ) -> bool {
         let index = self.select_voice_index();
         let stolen = self.voices[index].active;
         let base_frequency_hz = midi_frequency_hz(pitch_midi);
@@ -1028,15 +1066,23 @@ impl PreparedInstrument {
         let order = self.next_start_order;
         self.next_start_order = self.next_start_order.wrapping_add(1);
         let bend = self.pitch_bend_semitones;
+        let bow_pressure_scale = if bowed { velocity } else { 1.0 };
         let voice = &mut self.voices[index];
         voice.kernel.reset();
         for (id, value) in controls.as_kernel_array() {
+            let value = if id == 5 {
+                value * bow_pressure_scale
+            } else {
+                value
+            };
             voice.kernel.set_parameter(id, value);
         }
         voice
             .kernel
             .set_parameter(0, bent_frequency(base_frequency_hz, bend));
-        voice.kernel.pluck(velocity);
+        if !bowed {
+            voice.kernel.pluck(velocity);
+        }
         voice.active = true;
         voice.occurrence_id = occurrence_id;
         voice.pitch_midi = pitch_midi;
@@ -1047,6 +1093,7 @@ impl PreparedInstrument {
         voice.releasing = false;
         voice.gain = 1.0;
         voice.release_step = 0.0;
+        voice.bow_pressure_scale = bow_pressure_scale;
         stolen
     }
 
@@ -1138,9 +1185,9 @@ pub struct FactoryPreset {
     pub state_json: &'static str,
 }
 
-/// Four original interface-v1 presets. They deliberately exercise distinct
+/// Five original interface-v1 presets. They deliberately exercise distinct
 /// decay/brightness/pick/stiffness/bow/stereo/level combinations.
-pub const FACTORY_PRESETS: [FactoryPreset; 4] = [
+pub const FACTORY_PRESETS: [FactoryPreset; 5] = [
     FactoryPreset {
         name: "Nylon Bloom",
         state_json: include_str!("../presets/nylon-bloom.json"),
@@ -1156,6 +1203,10 @@ pub const FACTORY_PRESETS: [FactoryPreset; 4] = [
     FactoryPreset {
         name: "Glass Bow",
         state_json: include_str!("../presets/glass-bow.json"),
+    },
+    FactoryPreset {
+        name: "Velvet Bow",
+        state_json: include_str!("../presets/velvet-bow.json"),
     },
 ];
 

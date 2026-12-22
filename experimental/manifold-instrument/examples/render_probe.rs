@@ -20,6 +20,7 @@ fn main() {
         .clamp(0.1, 30.0);
     let mode = std::env::args().nth(3).unwrap_or_else(|| "stress".into());
     let tail_mode = mode == "tail";
+    let bow_mode = mode == "bow";
     let sample_rate = std::env::args()
         .nth(4)
         .and_then(|value| value.parse::<f32>().ok())
@@ -39,21 +40,29 @@ fn main() {
             0,
             InstrumentEvent::SetControl {
                 key: "bowPressure",
-                value: 0.45,
+                value: if bow_mode { 0.75 } else { 0.45 },
             },
         ));
     }
     let mut note_offs = Vec::new();
     for voice in 0..voices {
         let occurrence_id = voice as u64 + 1;
-        first_events.push(TimedEvent::new(
-            0,
+        let pitch_midi = 45.0 + (voice as f32 * 2.0);
+        let velocity = 0.65 + (voice % 5) as f32 * 0.06;
+        let event = if bow_mode {
+            InstrumentEvent::BowNoteOn {
+                occurrence_id,
+                pitch_midi,
+                velocity,
+            }
+        } else {
             InstrumentEvent::NoteOn {
                 occurrence_id,
-                pitch_midi: 45.0 + (voice as f32 * 2.0),
-                velocity: 0.65 + (voice % 5) as f32 * 0.06,
-            },
-        ));
+                pitch_midi,
+                velocity,
+            }
+        };
+        first_events.push(TimedEvent::new(0, event));
     }
     let release_frame = total_frames / 2;
     let release_offset = (release_frame % block_frames) as u32;
