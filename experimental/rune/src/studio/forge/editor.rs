@@ -2443,7 +2443,15 @@ mod tests {
             rt.state.forge.editor.as_ref().unwrap().draft.name(),
             "Hush Felt Keys"
         );
-        edit(&mut rt.state, target, |d| d.set_plain("osc1.pos", 0.75));
+        // This edit originates outside a Rune handler. Invalidate the view
+        // through the runtime before inspecting the mounted example controls.
+        let revision = rt.state.forge.editor.as_ref().unwrap().draft.edit_revision();
+        rt.update(|s, _| edit(s, target, |d| d.set_plain("osc1.pos", 0.75)));
+        assert!(rt.state.notice.is_empty(), "{}", rt.state.notice);
+        assert_ne!(
+            rt.state.forge.editor.as_ref().unwrap().draft.edit_revision(),
+            revision
+        );
         settle(&mut rt);
         assert!(rt.find("forge-ensemble-unload").is_none());
         for button in ["forge-ensemble-next", "forge-ensemble-load"] {
