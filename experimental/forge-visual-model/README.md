@@ -2202,3 +2202,24 @@ evidence JSON. Matrix depth phrasing uses only occupied routes. The
 low-polyphony variant is 4/3/2/3/2/4 across Keys/Pad/Bass/Mallet/Lead/Percussion.
 No factory preset, DSP/product/CLI/Studio/Rune or hosted implementation changed;
 no audio/project/media/binary artifacts are committed.
+## FW229–240 cohesive ensemble miniature
+
+`cargo run --locked --release --example fw229_240_miniature` validates the
+original 12-bar D natural-minor miniature, new-transform inverse evidence and
+both fallback variants. The walkthrough is
+`song-sketch/FW229-240-MINIATURE.md`; row-level hashes, section RMS, command
+counts, render evidence and limitations are in `song-sketch/fw229-240-evidence.json`.
+
+The miniature uses the six FW217–228 voices with intro, A, turnaround, B,
+reprise and coda, deliberate voice rests and measured dynamic contrast. The
+control render is preserved before transforming only the Lead reprise with
+diatonic steps, rhythm/length ratios and seeded humanize. The inverse diatonic
+edit restores the ordered reprise keys exactly while leaving expressive timing,
+length and velocity transformation intact. Return-bus volume moves and occupied
+Matrix depth lanes provide transition automation.
+
+Both fallbacks are executable: alternate B-section reharmonization and a sparse
+Lead/Bass duet clearing four voices. Final renders repeat bit-identically under
+independent CLI process reopen. No F♯ minor Tidemarks material was copied; no
+DSP/product/CLI/Studio/Rune mutation and no audio/project/media/binary artifacts
+are committed.

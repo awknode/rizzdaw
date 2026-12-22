@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Lead",
+      "notes": [
+        {
+          "start": 8640,
+          "duration": 620,
+          "key": 69,
+          "velocity": 64
+        },
+        {
+          "start": 10560,
+          "duration": 700,
+          "key": 65,
+          "velocity": 70
+        },
+        {
+          "start": 16800,
+          "duration": 520,
+          "key": 72,
+          "velocity": 74
+        },
+        {
+          "start": 23040,
+          "duration": 760,
+          "key": 77,
+          "velocity": 92
+        },
+        {
+          "start": 24960,
+          "duration": 900,
+          "key": 72,
+          "velocity": 86
+        },
+        {
+          "start": 32400,
+          "duration": 720,
+          "key": 70,
+          "velocity": 88
+        },
+        {
+          "start": 38400,
+          "duration": 620,
+          "key": 67,
+          "velocity": 66
+        },
+        {
+          "start": 40320,
+          "duration": 620,
+          "key": 67,
+          "velocity": 70
+        },
+        {
+          "start": 42240,
+          "duration": 1500,
+          "key": 74,
+          "velocity": 58
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Bass",
+      "notes": [
+        {
+          "start": 1920,
+          "duration": 720,
+          "key": 38,
+          "velocity": 52
+        },
+        {
+          "start": 3840,
+          "duration": 700,
+          "key": 38,
+          "velocity": 62
+        },
+        {
+          "start": 5760,
+          "duration": 500,
+          "key": 50,
+          "velocity": 50
+        },
+        {
+          "start": 7680,
+          "duration": 700,
+          "key": 34,
+          "velocity": 62
+        },
+        {
+          "start": 9600,
+          "duration": 500,
+          "key": 46,
+          "velocity": 50
+        },
+        {
+          "start": 11520,
+          "duration": 700,
+          "key": 41,
+          "velocity": 62
+        },
+        {
+          "start": 13440,
+          "duration": 500,
+          "key": 53,
+          "velocity": 50
+        },
+        {
+          "start": 15360,
+          "duration": 700,
+          "key": 36,
+          "velocity": 62
+        },
+        {
+          "start": 17280,
+          "duration": 500,
+          "key": 48,
+          "velocity": 50
+        },
+        {
+          "start": 19200,
+          "duration": 720,
+          "key": 31,
+          "velocity": 70
+        },
+        {
+          "start": 23040,
+          "duration": 700,
+          "key": 34,
+          "velocity": 62
+        },
+        {
+          "start": 24960,
+          "duration": 500,
+          "key": 46,
+          "velocity": 50
+        },
+        {
+          "start": 26880,
+          "duration": 700,
+          "key": 41,
+          "velocity": 62
+        },
+        {
+          "start": 28800,
+          "duration": 500,
+          "key": 53,
+          "velocity": 50
+        },
+        {
+          "start": 30720,
+          "duration": 700,
+          "key": 36,
+          "velocity": 62
+        },
+        {
+          "start": 32640,
+          "duration": 500,
+          "key": 48,
+          "velocity": 50
+        },
+        {
+          "start": 34560,
+          "duration": 700,
+          "key": 38,
+          "velocity": 62
+        },
+        {
+          "start": 36480,
+          "duration": 500,
+          "key": 50,
+          "velocity": 50
+        },
+        {
+          "start": 38400,
+          "duration": 700,
+          "key": 34,
+          "velocity": 62
+        },
+        {
+          "start": 40320,
+          "duration": 500,
+          "key": 46,
+          "velocity": 50
+        },
+        {
+          "start": 42240,
+          "duration": 720,
+          "key": 38,
+          "velocity": 52
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Pad",
+      "notes": []
+    },
+    {
+      "op": "notes",
+      "track": "Keys",
+      "notes": []
+    },
+    {
+      "op": "notes",
+      "track": "Mallet",
+      "notes": []
+    },
+    {
+      "op": "notes",
+      "track": "Percussion",
+      "notes": []
+    }
+  ]
+}

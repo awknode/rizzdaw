@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "edit": {
+        "from_tick": 34560,
+        "to_tick": 42240,
+        "low_key": 60,
+        "high_key": 90,
+        "diatonic": {
+          "steps": 2,
+          "root": 2,
+          "scale": "natural-minor"
+        },
+        "rhythm_ratio": [
+          1,
+          2
+        ],
+        "length_ratio": [
+          3,
+          4
+        ],
+        "humanize": {
+          "seed": 229,
+          "timing_ticks": 8,
+          "velocity": 5
+        }
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "edit": {
+        "from_tick": 34440,
+        "to_tick": 38500,
+        "low_key": 60,
+        "high_key": 95,
+        "diatonic": {
+          "steps": -2,
+          "root": 2,
+          "scale": "natural-minor"
+        }
+      }
+    }
+  ]
+}
