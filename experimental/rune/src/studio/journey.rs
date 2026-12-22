@@ -454,10 +454,14 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
     }
     assert_eq!(rt.state.song.clips, 1, "{}", rt.state.notice);
     assert_eq!(rt.state.song.peaks.len(), 1);
+    let imported = rt.state.selected().expect("import selects the new clip");
+    let (clip_id, media_id) = (imported.id(), imported.media());
+    assert!(rt.state.song.peaks.contains_key(&media_id));
     rt.click("Undo");
     assert_eq!(rt.state.song.clips, 0);
     rt.click("Redo");
     assert_eq!(rt.state.song.clips, 1);
+    assert_eq!(rt.state.song.doc().tracks()[0].clips()[0].id(), clip_id);
     file_menu(&mut rt, "open-project");
     rt.resolve_file_dialog(Some(path.clone())).unwrap();
     rt.frame(0.016);
@@ -471,10 +475,20 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
         "{}",
         rt.state.notice
     );
+    // A failed Open leaves the saved session on screen with identical clips.
+    // Prove replacement as well as the persisted clip/media association.
+    let session = rt.state.session_id;
     file_menu(&mut rt, "open-project");
-    rt.resolve_file_dialog(Some(saved)).unwrap();
+    rt.resolve_file_dialog(Some(saved.clone())).unwrap();
     rt.frame(0.016);
+    assert_ne!(rt.state.session_id, session, "{}", rt.state.notice);
+    assert_eq!(
+        rt.state.song.ctl.source().canonicalize()?,
+        saved.canonicalize()?
+    );
     assert_eq!(rt.state.song.clips, 1);
+    let reopened = &rt.state.song.doc().tracks()[0].clips()[0];
+    assert_eq!((reopened.id(), reopened.media()), (clip_id, media_id));
     assert_eq!(rt.state.song.doc().tracks()[0].clips()[0].name(), "beat");
     rt.poll = Some(poll);
     view_menu(&mut rt, "edit");

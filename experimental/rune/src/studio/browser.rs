@@ -688,6 +688,18 @@ fn select_row(s: &mut Studio, row: &Row) {
     }
 }
 
+fn select_context_row(s: &mut Studio, row: &Row, index: usize) {
+    // Secondary selection changes the highlighted row without auditioning.
+    // Confirm must still follow that row after the context menu closes.
+    if s.browser.mode == Mode::Files {
+        import::select(s, row.audio().then_some(row.path.as_path()));
+    }
+    s.browser.active_row = index;
+    s.browser.selected_path = Some(row.path.clone());
+    s.browser.selected_media = row.media;
+    s.browser.selected_forge = None;
+}
+
 fn import_row(s: &mut Studio, path: &Path) {
     if s.browser.import.is_some() && s.browser.mode == Mode::Files {
         import::select(s, Some(path));
@@ -955,6 +967,7 @@ fn location_button(p: &Palette, key: String, path: PathBuf, width: f32) -> El {
     p.control(&key, &short(&name, 23), width, false, move |_| {})
         .label(format!("Open {}", path.display()))
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            import::select(s, audio.then_some(path.as_path()));
             if audio {
                 let (size, modified_ms) = s.browser.core.file_stamp(&path).unwrap_or((0, 0));
                 s.browser.selected_forge = None;
@@ -1321,10 +1334,7 @@ fn row_view(
             if context.forge.is_some() {
                 return;
             }
-            s.browser.active_row = index;
-            s.browser.selected_path = Some(context.path.clone());
-            s.browser.selected_media = context.media;
-            s.browser.selected_forge = None;
+            select_context_row(s, &context, index);
             let scroll = s.browser.row_scroll.get();
             ctxmenu::open(
                 s,
@@ -3014,10 +3024,7 @@ fn compact_row_view(
             if context.forge.is_some() {
                 return;
             }
-            s.browser.active_row = index;
-            s.browser.selected_path = Some(context.path.clone());
-            s.browser.selected_media = context.media;
-            s.browser.selected_forge = None;
+            select_context_row(s, &context, index);
             let scroll = s.browser.row_scroll.get();
             ctxmenu::open(
                 s,
@@ -3226,18 +3233,24 @@ mod tests {
             .canonicalize()
             .expect("fixture folder");
         rt.state.browser.mode = Mode::Files;
-        rt.state.browser.core.navigate_to(folder);
+        rt.state.browser.core.navigate_to(folder.clone());
         rt.state.page = crate::Page::Browser;
-        for _ in 0..120 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
             if rt.state.browser.core.poll() {
                 rt.invalidate();
             }
             rt.frame(0.016);
-            if !matches!(rt.state.browser.core.list_status(), ListStatus::Loading)
-                && rt.find("browser-row-0").is_some()
-            {
+            assert_eq!(rt.state.browser.core.current_folder(), folder);
+            let status = rt.state.browser.core.list_status().clone();
+            if status == ListStatus::Ready && rt.find("browser-row-0").is_some() {
                 break;
             }
+            assert!(
+                !matches!(status, ListStatus::Failed(_)) && std::time::Instant::now() < deadline,
+                "fixture rows did not mount: {status:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert!(rt.find("browser-row-0").is_some(), "filesystem rows render");
     }
@@ -3360,8 +3373,16 @@ mod tests {
         rt.click(&row);
         rt.frame(0.016);
         assert!(!rt.state.song.ctl.browser_import_active());
+        let expected = rt.state.song.ctl.source().with_file_name("break.wav");
+        let expected = expected.canonicalize()?;
+        assert_eq!(rt.state.browser.selected_path.as_ref(), Some(&expected));
         rt.click("confirm-import");
         drain_import(&mut rt);
+        let media = rt.state.selected().unwrap().media();
+        assert_eq!(
+            Path::new(rt.state.song.doc().media()[&media].path_absolute()),
+            expected
+        );
         assert_eq!(rt.state.song.doc().tracks().len(), doc.tracks().len());
         assert_eq!(
             rt.state.song.doc().tracks()[0].clips().len(),
@@ -3369,6 +3390,41 @@ mod tests {
             "{}",
             rt.state.notice
         );
+        Ok(())
+    }
+
+    #[test]
+    fn portal_free_import_favourite_replaces_cancelled_chooser_path() -> anyhow::Result<()> {
+        let (mut rt, _config) = isolated_at((1920., 1200.))?;
+        let source = rt.state.song.ctl.source();
+        let first = source.with_file_name("break.wav").canonicalize()?;
+        let favourite = source.with_file_name("sub.wav").canonicalize()?;
+        let before = rt.state.song.doc().clone();
+        rt.state.browser.core.toggle_favourite(favourite.clone());
+        rt.frame(0.);
+        rt.update(import::open);
+        rt.frame(0.016);
+        rt.click("import-path");
+        rt.paste(first.to_str().unwrap());
+        rt.frame(0.016);
+        rt.click("import-native");
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.016);
+        assert!(rt.state.notice.contains("cancelled"));
+        assert!(!rt.state.song.ctl.browser_import_active());
+        rt.click("browser-favourite-0");
+        rt.frame(0.016);
+        assert_eq!(rt.state.browser.selected_path.as_ref(), Some(&favourite));
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.click("confirm-import");
+        drain_import(&mut rt);
+        let media = rt.state.selected().unwrap().media();
+        assert_eq!(
+            Path::new(rt.state.song.doc().media()[&media].path_absolute()),
+            favourite
+        );
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
         Ok(())
     }
 
@@ -3386,6 +3442,15 @@ mod tests {
         assert!(rt.state.notice.contains("cancelled"));
         rt.update(import::open);
         rt.frame(0.016);
+        rt.click("import-native");
+        // Another window can change the Files selection without changing
+        // the session, target track, entry identity or document revision.
+        let newer = audio.with_file_name("sub.wav");
+        rt.update(|s, _| import::select(s, Some(&newer)));
+        rt.resolve_file_dialog(Some(audio.clone())).unwrap();
+        rt.frame(0.016);
+        assert!(!rt.state.song.ctl.browser_import_active());
+        assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
         rt.click("import-native");
         rt.state.switch(crate::Page::Arrange);
         rt.resolve_file_dialog(Some(audio.clone())).unwrap();

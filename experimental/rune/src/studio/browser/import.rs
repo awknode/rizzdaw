@@ -81,7 +81,15 @@ pub(crate) fn native(s: &mut Studio, tx: &mut Tx) {
     }
     crate::link::before_chooser(s);
     let session = s.session_id;
-    let entry = s.browser.import.as_ref().map(|e| e.id);
+    // The same bar can receive a new selection or pasted path while a
+    // system chooser is outstanding. Its old reply cannot confirm that edit.
+    let selection = |s: &Studio| {
+        s.browser
+            .import
+            .as_ref()
+            .map(|e| (e.id, e.path.text.clone()))
+    };
+    let entry = selection(s);
     let track = target(s);
     let revision = s.song.ctl.document_revision();
     let opts = FileDialogOptions {
@@ -90,10 +98,7 @@ pub(crate) fn native(s: &mut Studio, tx: &mut Tx) {
     }
     .filter("WAV, FLAC or MP3", &["wav", "flac", "mp3"]);
     tx.open_file(opts, move |s: &mut Studio, answer, tx| {
-        if session != s.session_id
-            || s.prompt.is_some()
-            || entry != s.browser.import.as_ref().map(|e| e.id)
-        {
+        if session != s.session_id || s.prompt.is_some() || entry != selection(s) {
             return;
         }
         if track != target(s) || revision != s.song.ctl.document_revision() {
