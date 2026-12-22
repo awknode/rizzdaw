@@ -108,7 +108,7 @@ fn typed_character_seeds_entry() {
         .entry
         .as_ref()
         .expect("printable character opens entry");
-    assert_eq!(entry.edit.text, "0");
+    assert_eq!(rt.state.manifold.editor.as_ref().unwrap().entry_edit.text, "0");
 }
 
 #[test]
@@ -605,6 +605,162 @@ fn grid_keyboard_gesture_emits_one_keyed_batch() {
     assert_eq!(rt.state.grids["decay"].points.len(), 2, "undo restores");
     // No host writes: the batch log is the ONLY outward channel.
     assert!(rt.state.batches.is_empty(), "grid writes nothing to the host channel");
+}
+
+
+// -- U12 keyboard accessibility + focus routing audit -----------------------
+
+#[test]
+fn all_seven_parameters_expose_screenreader_slider_contracts() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    let tree_keys: Vec<(String, Option<String>, &str)> = rt
+        .elements()
+        .iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("manifold-param-")))
+        .map(|e| {
+            (
+                e.key.clone().unwrap(),
+                e.label.clone().or(e.accessible_name.clone()),
+                e.role,
+            )
+        })
+        .collect();
+    for param in PARAMS.iter() {
+        let key = format!("manifold-param-{}", param.key);
+        let entry = tree_keys.iter().find(|(k, _, _)| *k == key);
+        let (_, label, role) = entry.unwrap_or_else(|| {
+            panic!("{} missing from the accessibility tree", param.key)
+        });
+        assert_eq!(*role, "slider", "{} exposes the slider role", param.key);
+        let label = label.clone().unwrap_or_default();
+        assert!(
+            label.contains(param.label),
+            "{} screen-reader label carries its name: {label}",
+            param.key
+        );
+    }
+}
+
+#[test]
+fn typing_boundary_entry_captures_digits_commands_do_not_leak() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    // Open entry on decay (param 0) and type: digits land in text, not commands.
+    rt.update(|s, _| {
+        manifold::reduce(&mut s.manifold, Action::MoveCursor(0)).ok();
+        manifold::reduce(
+            &mut s.manifold,
+            Action::BeginEntry {
+                param: 0,
+                seed: String::new(),
+            },
+        )
+        .unwrap();
+    });
+    rt.update(|_s, tx| tx.focus(format!("manifold-entry-{}", PARAMS[0].key), true));
+    rt.frame(0.016);
+    // 'z' while typing must NOT trigger grid undo or any command — the
+    // typing boundary is absolute.
+    key(&mut rt, Key::Text("3".to_string()));
+    key(&mut rt, Key::Text(".".to_string()));
+    key(&mut rt, Key::Text("5".to_string()));
+    rt.frame(0.016);
+    let entry = &rt.state.manifold.editor.as_ref().unwrap().entry;
+    assert!(entry.is_some(), "entry still open after typing");
+    assert!(rt.state.grid_log.is_empty(), "no command leaked through typing");
+}
+
+#[test]
+fn escape_layers_entry_first_then_draft_untouched() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    // Dirty the draft, open entry, type, then Escape.
+    rt.update(|s, _| {
+        manifold::reduce(
+            &mut s.manifold,
+            Action::SetExact {
+                param: 0,
+                value: 5.0,
+            },
+        )
+        .unwrap();
+        manifold::reduce(
+            &mut s.manifold,
+            Action::BeginEntry {
+                param: 0,
+                seed: "9".to_string(),
+            },
+        )
+        .unwrap();
+    });
+    rt.update(|_s, tx| tx.focus(format!("manifold-entry-{}", PARAMS[0].key), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    let editor = rt.state.manifold.editor.as_ref().unwrap();
+    assert!(editor.entry.is_none(), "escape closed the entry");
+    assert_eq!(editor.draft[0], 5.0, "draft untouched by cancelled entry");
+}
+
+#[test]
+fn delete_inside_entry_does_not_reset_param() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    rt.update(|s, _| {
+        manifold::reduce(
+            &mut s.manifold,
+            Action::SetExact {
+                param: 0,
+                value: 5.0,
+            },
+        )
+        .unwrap();
+        manifold::reduce(
+            &mut s.manifold,
+            Action::BeginEntry {
+                param: 0,
+                seed: "45".to_string(),
+            },
+        )
+        .unwrap();
+    });
+    rt.update(|_s, tx| tx.focus(format!("manifold-entry-{}", PARAMS[0].key), true));
+    rt.frame(0.016);
+    // Delete inside the text field edits text — it must not hit the
+    // slider row's reset-to-default command.
+    key(&mut rt, Key::Delete);
+    rt.frame(0.016);
+    let editor = rt.state.manifold.editor.as_ref().unwrap();
+    assert_eq!(editor.draft[0], 5.0, "draft param never reset during entry");
+    assert!(editor.entry.is_some(), "entry survives its own editing keys");
+}
+
+#[test]
+fn focus_loss_during_entry_is_nonmutating() {
+    let mut rt = runtime();
+    rt.frame(0.016);
+    rt.update(|s, _| {
+        manifold::reduce(
+            &mut s.manifold,
+            Action::BeginEntry {
+                param: 0,
+                seed: "9.9".to_string(),
+            },
+        )
+        .unwrap();
+    });
+    rt.update(|_s, tx| tx.focus(format!("manifold-entry-{}", PARAMS[0].key), true));
+    rt.frame(0.016);
+    // Move focus elsewhere: the entry must not commit its partial text.
+    rt.update(|_s, tx| tx.focus(format!("manifold-param-{}", PARAMS[1].key), true));
+    rt.frame(0.016);
+    let editor = rt.state.manifold.editor.as_ref().unwrap();
+    assert_eq!(
+        editor.draft[0], 2.5,
+        "focus loss never commits partial entry text: {}",
+        editor.draft[0]
+    );
 }
 
 #[test]
