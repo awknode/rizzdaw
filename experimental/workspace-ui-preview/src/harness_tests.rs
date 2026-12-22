@@ -5511,16 +5511,19 @@ fn uiw46_late_choices_refused_after_close() {
     ct_reduce(&mut rt.state, CreateTrackAction::Close { strip: "ct".into() });
     assert!(!rt.state.create_track_ui.open);
     // Late confirm: refused.
-    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: rev });
+    let inv = rt.state.create_track_ui.invocation;
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: rev, invocation: inv });
     assert!(intents.is_empty(), "late confirm after close refuses");
     // Late row choice: refused.
-    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Choose { strip: "ct".into(), kind: "forge".into(), revision: rev });
+    let inv = rt.state.create_track_ui.invocation;
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Choose { strip: "ct".into(), kind: "forge".into(), revision: rev, invocation: inv });
     assert!(intents.is_empty(), "late choose after close refuses");
     // Session replacement: revision bump, reopen, then stale-revision confirm refuses.
     rt.update(|s, _tx| { s.create_tracks[0].revision += 1; });
     let live = rt.state.create_tracks[0].revision;
     ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
-    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: rev });
+    let inv = rt.state.create_track_ui.invocation;
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: rev, invocation: inv });
     assert!(intents.is_empty(), "stale-session confirm refuses");
     // New invocation: close+reopen resets cursor to first available — no
     // carried-over position from the previous invocation.
@@ -5530,7 +5533,8 @@ fn uiw46_late_choices_refused_after_close() {
     ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
     assert_ne!(rt.state.create_track_ui.cursor, moved, "new invocation resets cursor");
     // Live confirm at the correct revision still works — guards don't over-refuse.
-    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: live });
+    let inv = rt.state.create_track_ui.invocation;
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: live, invocation: inv });
     assert_eq!(intents.len(), 1, "live confirm still emits");
 }
 
@@ -6069,4 +6073,45 @@ fn fb45_focus_loss_during_drag_no_corruption() {
     rt.pointer_up(rect[0] + rect[2] * 0.2, y);
     rt.frame(0.016);
     let _ = before2; // no wedge assertion: surface accepts new gestures without panic
+}
+
+// ---------------------------------------------------------------------
+// UIW55: replay dismiss → reopen → old queued choice rejected even when
+// the same model key is reused.
+
+#[test]
+fn uiw55_queued_choice_from_dismissed_invocation_refused() {
+    use crate::workspace_ui::create_track::{CreateTrackAction, reduce as ct_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.create_tracks[0].revision;
+    // Invocation 1: open, then dismiss.
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    let inv1 = rt.state.create_track_ui.invocation;
+    ct_reduce(&mut rt.state, CreateTrackAction::Close { strip: "ct".into() });
+    // Reopen — same model key, new invocation.
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    let inv2 = rt.state.create_track_ui.invocation;
+    assert!(inv2 > inv1, "reopen bumps the invocation generation");
+    // A choice queued in invocation 1 (captured revision still valid —
+    // the model never changed) must not land in the reopened session.
+    let stale = ct_reduce(&mut rt.state, CreateTrackAction::Choose { strip: "ct".into(), kind: "forge".into(), revision: rev, invocation: inv1 });
+    assert!(stale.is_empty(), "stale-invocation choice refused even with valid revision");
+    // The fresh invocation still works — no over-refusal.
+    let fresh = ct_reduce(&mut rt.state, CreateTrackAction::Choose { strip: "ct".into(), kind: "forge".into(), revision: rev, invocation: inv2 });
+    assert_eq!(fresh.len(), 1, "current invocation emits");
+}
+
+#[test]
+fn uiw55_confirm_same_guard() {
+    use crate::workspace_ui::create_track::{CreateTrackAction, reduce as ct_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.create_tracks[0].revision;
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    let inv1 = rt.state.create_track_ui.invocation;
+    ct_reduce(&mut rt.state, CreateTrackAction::Close { strip: "ct".into() });
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    let stale = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: rev, invocation: inv1 });
+    assert!(stale.is_empty(), "stale-invocation confirm refused");
 }

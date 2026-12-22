@@ -118,6 +118,7 @@ fn retired_list_cannot_reopen_close_or_choose_for_a_new_invocation() -> anyhow::
     rt.settle_all();
     let strip = rt.state.workspace.add_model.key.clone();
     let revision = rt.state.workspace.add_model.revision;
+    let retired = rt.state.workspace.add_ui.invocation;
     rt.click(&format!("wui-ct-{strip}-trigger"));
     rt.settle_all();
     assert!(!menu_open(&rt.state));
@@ -136,6 +137,8 @@ fn retired_list_cannot_reopen_close_or_choose_for_a_new_invocation() -> anyhow::
     assert!(menu_open(&rt.state));
     rt.update(|s, tx| {
         let live = s.workspace.add_model.revision;
+        let invocation = s.workspace.add_ui.invocation;
+        assert_ne!(invocation, retired);
         dismiss_chooser(s, tx, revision);
         dispatch_create_track(
             s,
@@ -148,6 +151,15 @@ fn retired_list_cannot_reopen_close_or_choose_for_a_new_invocation() -> anyhow::
             Action::Confirm {
                 strip: current.clone(),
                 revision,
+                invocation,
+            },
+        );
+        dispatch_create_track(
+            s,
+            Action::Confirm {
+                strip: current.clone(),
+                revision: live,
+                invocation: retired,
             },
         );
         // A delayed row reads the live revision. The old key must still fail.
@@ -157,6 +169,7 @@ fn retired_list_cannot_reopen_close_or_choose_for_a_new_invocation() -> anyhow::
                 strip,
                 kind: "audio".into(),
                 revision: live,
+                invocation,
             },
         );
     });
