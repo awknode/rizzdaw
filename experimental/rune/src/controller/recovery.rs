@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{Builder, JoinHandle};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow};
 use rizz_core::{Document, ProjectId};
@@ -45,6 +45,16 @@ fn timestamp() -> u128 {
         .as_nanos()
 }
 
+// An earlier revision can finish publishing *after* an in-place Save. Its
+// filesystem mtime alone would resurrect that take on the next launch. Check
+// the time the immutable revision was captured, in both discovery paths.
+fn captured_since_save(time: u128, modified: SystemTime) -> bool {
+    time >= modified
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
+
 fn destination(source: &Path, id: ProjectId, time: u128) -> PathBuf {
     let mut base = generation(source, id).map_or_else(|| source.to_owned(), |(base, _)| base);
     base.as_mut_os_string()
@@ -64,6 +74,7 @@ fn discover(source: &Path, original: &Document, before: u128) -> Result<Option<P
             && owner == base
             && time > opened
             && time <= before
+            && captured_since_save(time, modified)
             && entry.file_type().is_ok_and(|kind| kind.is_file())
             && entry
                 .metadata()
@@ -141,6 +152,7 @@ pub fn recent_offers(sources: &[PathBuf]) -> Vec<RecentOffer> {
                 && time > 0
                 && time <= before
                 && let Some((modified, found)) = projects.get_mut(&owner)
+                && captured_since_save(time, *modified)
                 && entry.file_type().is_ok_and(|kind| kind.is_file())
                 && entry
                     .metadata()
@@ -190,6 +202,13 @@ type Scan = JoinHandle<Result<Option<PathBuf>>>;
 type Checkpoint = (u64, Arc<Document>);
 type Write = JoinHandle<Result<Checkpoint>>;
 
+// Studio's experimental checkpoint policy, independent of production autosave.
+// One immutable write per source at a time; coalesce to the latest committed
+// revision at the deadline. These bound *scheduling*, not disk/worker latency.
+const COALESCE: Duration = Duration::from_secs(10);
+const RETRY: Duration = Duration::from_secs(5);
+const HARVEST: Duration = Duration::from_millis(150);
+
 #[derive(Default)]
 pub struct Recovery {
     source: PathBuf,
@@ -197,21 +216,14 @@ pub struct Recovery {
     candidate: Option<PathBuf>,
     write: Option<Write>,
     saved: Option<Checkpoint>,
-    since: Option<Instant>,
+    due: Option<Instant>,
+    last_start: Option<Instant>,
+    was_dirty: bool,
+    waiting_for_commit: bool,
     last_time: u128,
 }
 
 impl Recovery {
-    // Start protection shortly after the first edit, including on a stopped
-    // transport. Subsequent snapshots stay coalesced; never write per gesture.
-    fn interval(&self) -> std::time::Duration {
-        if cfg!(feature = "workspace-experimental") {
-            std::time::Duration::from_secs(if self.saved.is_none() { 5 } else { 30 })
-        } else {
-            AutosavePolicy::DEFAULT_INTERVAL
-        }
-    }
-
     // Undo can restore the same Arc after an in-place save has made the
     // earlier checkpoint too old for discovery. Only coalesce within a revision.
     fn checkpointed(&self, ctl: &Controller) -> bool {
@@ -220,12 +232,22 @@ impl Recovery {
         })
     }
 
-    pub fn next_wake(&self) -> Option<std::time::Duration> {
-        if self.write.is_some() || self.scan.is_some() {
-            return Some(std::time::Duration::from_millis(150));
+    pub fn next_wake(&self) -> Option<Duration> {
+        self.next_wake_at(Instant::now())
+    }
+
+    fn next_wake_at(&self, now: Instant) -> Option<Duration> {
+        if self.write.is_some() {
+            return Some(HARVEST);
         }
-        self.since
-            .map(|t| self.interval().saturating_sub(t.elapsed()))
+        let due = self
+            .due
+            .filter(|_| !self.waiting_for_commit)
+            .map(|t| t.saturating_duration_since(now));
+        if self.scan.is_some() {
+            return Some(due.map_or(HARVEST, |delay| delay.min(HARVEST)));
+        }
+        due
     }
     fn bind(&mut self, ctl: &Controller) -> Result<()> {
         if self.source != ctl.source() {
@@ -233,6 +255,7 @@ impl Recovery {
             // must never mark a new Save As destination as checkpointed.
             let source = ctl.source().to_owned();
             let doc = ctl.project().clone();
+            let dirty = ctl.undo_stack().is_dirty();
             let cutoff = timestamp();
             *self = Self {
                 source: source.clone(),
@@ -240,11 +263,16 @@ impl Recovery {
                     .map_or(cutoff, |(_, t)| t.max(cutoff)),
                 ..Self::default()
             };
-            self.scan = Some(
-                Builder::new()
-                    .name("rune-discover".into())
-                    .spawn(move || discover(&source, &doc, cutoff))?,
-            );
+            self.scan = Some(Builder::new().name("rune-discover".into()).spawn(move || {
+                // A first poll can already contain edits. Compare old
+                // offers against the disk baseline, not those edits.
+                let original = if dirty {
+                    project::read_preserving(&source)?.document
+                } else {
+                    doc
+                };
+                discover(&source, &original, cutoff)
+            })?);
         }
         Ok(())
     }
@@ -260,26 +288,49 @@ impl Recovery {
     }
 
     fn poll(&mut self, ctl: &Controller, now: Instant) -> Result<bool> {
-        self.bind(ctl)?;
+        // Failure to start a discovery worker must not prevent protection.
+        let binding = self.bind(ctl);
+        let dirty = ctl.undo_stack().is_dirty();
+        if self.was_dirty && !dirty {
+            self.dismiss();
+            self.last_start = None;
+            self.saved = None;
+        }
+        self.was_dirty = dirty;
+        // Gesture completion and plugin commit already wake the UI poll.
+        self.waiting_for_commit = ctl.plugin_changes_pending() || ctl.undo_stack().in_gesture();
         if let Some(worker) = self.write.take_if(|w| w.is_finished()) {
-            self.saved = Some(
-                worker
-                    .join()
-                    .map_err(|_| anyhow!("snapshot worker failed"))??,
-            );
+            match worker
+                .join()
+                .unwrap_or_else(|_| Err(anyhow!("snapshot worker failed")))
+            {
+                Ok(checkpoint) => self.saved = Some(checkpoint),
+                Err(error) => {
+                    self.due = dirty.then_some(now + RETRY);
+                    return Err(error.context("checkpoint failed; use Save As to protect edits"));
+                }
+            }
         }
-        if ctl.plugin_changes_pending()
-            || !ctl.undo_stack().is_dirty()
-            || ctl.undo_stack().in_gesture()
-            || self.checkpointed(ctl)
-        {
-            self.since = None;
-        } else if now.duration_since(*self.since.get_or_insert(now)) >= self.interval()
-            && self.write.is_none()
-        {
-            self.since = Some(now);
-            self.snapshot(ctl)?;
+        if !dirty || self.checkpointed(ctl) {
+            self.due = None;
+        } else if self.write.is_none() {
+            // Never debounce from the latest move. A gesture spanning the
+            // deadline defers until commit, without arming a zero-delay loop.
+            let first = if cfg!(feature = "workspace-experimental") {
+                self.last_start.map_or(now, |start| start + COALESCE)
+            } else {
+                now + AutosavePolicy::DEFAULT_INTERVAL
+            };
+            let deadline = *self.due.get_or_insert(first);
+            if now >= deadline
+                && !self.waiting_for_commit
+                && let Err(error) = self.start(ctl, now)
+            {
+                self.due = Some(now + RETRY);
+                return Err(error.context("cannot start checkpoint; use Save As to protect edits"));
+            }
         }
+        binding?;
         if let Some(worker) = self.scan.take_if(|w| w.is_finished()) {
             self.candidate = worker
                 .join()
@@ -303,9 +354,19 @@ impl Recovery {
     /// Completion/error is polled by `tick`; even a successful write is not Save As.
     pub fn snapshot(&mut self, ctl: &Controller) -> Result<bool> {
         self.bind(ctl)?;
-        if !ctl.undo_stack().is_dirty() || self.write.is_some() || self.checkpointed(ctl) {
+        if !ctl.undo_stack().is_dirty()
+            || ctl.undo_stack().in_gesture()
+            || ctl.plugin_changes_pending()
+            || self.write.is_some()
+            || self.checkpointed(ctl)
+        {
             return Ok(false);
         }
+        self.start(ctl, Instant::now())?;
+        Ok(true)
+    }
+
+    fn start(&mut self, ctl: &Controller, now: Instant) -> Result<()> {
         let source = self.source.clone();
         let revision = ctl.document_revision();
         let doc = ctl.project().clone();
@@ -327,8 +388,10 @@ impl Recovery {
                     Ok((revision, doc))
                 })?,
         );
-        self.since = Some(Instant::now());
-        Ok(true)
+        self.was_dirty = true;
+        self.last_start = Some(now);
+        self.due = None;
+        Ok(())
     }
 }
 
@@ -390,6 +453,139 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "workspace-experimental")]
+    fn stopped_first_commit_survives_loss_of_all_process_state() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("Session.rizz"))?;
+        let original = fs::read(&source)?;
+        let mut ctl = Controller::open_preserving(&source, true)?;
+        let mut state = Recovery::default();
+        settle(&mut state, &ctl)?;
+        assert!(state.next_wake().is_none());
+        let start = Instant::now();
+        ctl.begin_gesture("Tempo");
+        ctl.set_tempo(142.)?;
+        state.poll(&ctl, start)?;
+        assert!(state.write.is_none() && state.next_wake().is_none());
+        ctl.set_tempo(157.)?;
+        ctl.end_gesture();
+        state.poll(&ctl, start)?;
+        assert!(state.write.is_some());
+        assert_eq!(state.next_wake_at(start), Some(Duration::from_millis(150)));
+        // Wait only for durable publication, never a UI harvest or close hook.
+        state.write.take().unwrap().join().unwrap()?;
+        assert!(ctl.undo_stack().is_dirty());
+        drop(state);
+        drop(ctl);
+
+        let offers = recent_offers(std::slice::from_ref(&source));
+        assert_eq!(offers.len(), 1);
+        let reopened = Controller::open_preserving(&source, true)?;
+        let mut scan = Recovery::default();
+        settle(&mut scan, &reopened)?;
+        assert_eq!(scan.candidate(), Some(offers[0].checkpoint.as_path()));
+        let recovered = Controller::open_preserving(&offers[0].checkpoint, true)?;
+        assert_eq!(recovered.project().tempo().get(), 157.);
+        assert_eq!(fs::read(&source)?, original);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(feature = "workspace-experimental")]
+    fn later_edits_do_not_restart_the_deadline_or_publish_a_drag() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("Burst.rizz"))?;
+        let mut ctl = Controller::open(&source, true)?;
+        let mut state = Recovery::default();
+        settle(&mut state, &ctl)?;
+        let start = Instant::now();
+        ctl.set_tempo(123.)?;
+        state.poll(&ctl, start)?;
+        ctl.set_tempo(124.)?;
+        // The worker holds the earlier immutable document until harvested.
+        settle(&mut state, &ctl)?;
+        assert_eq!(state.next_wake_at(start), Some(Duration::from_secs(10)));
+        let first = recent_candidate(std::slice::from_ref(&source)).unwrap();
+        let bytes = fs::read(&first)?;
+        assert_eq!(project::load(&first)?.document.tempo().get(), 123.);
+        for second in 1..10 {
+            ctl.set_tempo(124. + second as f64)?;
+            state.poll(&ctl, start + Duration::from_secs(second))?;
+            assert!(state.write.is_none());
+        }
+        ctl.begin_gesture("Tempo");
+        ctl.set_tempo(160.)?;
+        let due = start + Duration::from_secs(10);
+        state.poll(&ctl, due)?;
+        assert!(state.write.is_none() && state.next_wake_at(due).is_none());
+        ctl.set_tempo(166.)?;
+        ctl.end_gesture();
+        state.poll(&ctl, due)?;
+        assert!(state.write.is_some());
+        settle(&mut state, &ctl)?;
+        let last = recent_candidate(&[source]).unwrap();
+        assert_ne!(first, last);
+        assert_eq!(fs::read(first)?, bytes);
+        assert_eq!(project::load(&last)?.document.tempo().get(), 166.);
+        assert!(state.next_wake().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_writer_is_visible_and_retries_the_latest_revision() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("Retry.rizz"))?;
+        let mut ctl = Controller::open(&source, true)?;
+        let mut state = Recovery::default();
+        settle(&mut state, &ctl)?;
+        ctl.set_tempo(141.)?;
+        state.write = Some(std::thread::spawn(|| Err(anyhow!("disk full"))));
+        let limit = Instant::now() + Duration::from_secs(10);
+        while !state.write.as_ref().unwrap().is_finished() {
+            assert!(Instant::now() < limit);
+            std::thread::yield_now();
+        }
+        let notice = state.tick(&ctl).expect("failure must surface");
+        assert!(notice.contains("disk full") && notice.contains("Save As"));
+        let retry = state.due.unwrap();
+        assert!(
+            state
+                .next_wake()
+                .is_some_and(|d| d <= Duration::from_secs(5))
+        );
+        ctl.set_tempo(152.)?;
+        state.poll(&ctl, retry - Duration::from_millis(1))?;
+        assert!(state.write.is_none());
+        state.poll(&ctl, retry)?;
+        assert!(state.write.is_some());
+        settle(&mut state, &ctl)?;
+        let offer = recent_candidate(&[source]).unwrap();
+        assert_eq!(project::load(&offer)?.document.tempo().get(), 152.);
+        Ok(())
+    }
+
+    #[test]
+    fn delayed_publication_cannot_revive_an_edit_from_before_save() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("Late.rizz"))?;
+        let mut ctl = Controller::open(&source, true)?;
+        let baseline = ctl.project().clone();
+        ctl.set_tempo(181.)?;
+        // Simulate a capture before Save whose worker publishes afterwards.
+        let captured = fs::metadata(&source)?
+            .modified()?
+            .duration_since(UNIX_EPOCH)?
+            .as_nanos()
+            - 1;
+        let path = destination(&source, baseline.meta().id, captured);
+        project::publish(&source, &path, ctl.project(), ctl.extensions())?;
+        assert!(discover(&source, &baseline, u128::MAX)?.is_none());
+        assert!(recent_offers(&[source]).is_empty());
+        assert_eq!(project::load(&path)?.document.tempo().get(), 181.);
+        Ok(())
+    }
+
+    #[test]
     fn dirty_interval_coalesces_and_save_as_scopes_offers() -> Result<()> {
         let folder = Folder::new()?;
         let source = Controller::create(&folder.0.join("take.a.rizz"))?;
@@ -401,10 +597,12 @@ mod tests {
         ctl.set_pan(track, 0.25)?;
         let start = Instant::now();
         state.poll(&ctl, start)?;
-        let interval = state.interval();
-        state.poll(&ctl, start + interval - Duration::from_millis(1))?;
-        assert!(state.write.is_none());
-        state.poll(&ctl, start + interval)?;
+        if !cfg!(feature = "workspace-experimental") {
+            assert_eq!(state.next_wake_at(start), Some(Duration::from_secs(120)));
+            state.poll(&ctl, start + Duration::from_secs(119))?;
+            assert!(state.write.is_none());
+            state.poll(&ctl, start + Duration::from_secs(120))?;
+        }
         assert!(state.write.is_some());
         assert!(!state.snapshot(&ctl)?);
         settle(&mut state, &ctl)?;
