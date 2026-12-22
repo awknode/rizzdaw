@@ -92,6 +92,32 @@ pub struct Feedback {
     pub stamp: u64,
 }
 
+/// Host-supplied automation lane state for one parameter, mirroring the
+/// contract that base values persist separately from lane data. The panel
+/// displays lane state only when the host supplies it; nothing is ever
+/// fabricated.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lane {
+    /// A lane exists for this parameter at all.
+    pub exists: bool,
+    /// Lane currently contributes (has points / is enabled).
+    pub active: bool,
+    /// Host-measured current lane contribution, when supplied. Display only;
+    /// never editable through the panel.
+    pub supplied_value: Option<f32>,
+    /// Opaque host timestamp of the reading.
+    pub stamp: u64,
+}
+
+/// The initial automation surface per the issue #15 contract: decay and
+/// brightness. Discovery exposes exactly these as automatable-first; other
+/// controls are not falsely advertised.
+pub const AUTOMATABLE_FIRST: [&str; 2] = ["decay", "brightness"];
+
+pub fn automatable_first(key: &str) -> bool {
+    AUTOMATABLE_FIRST.contains(&key)
+}
+
 /// Preset entry for the development fixture list. Real preset storage is
 /// host-owned; this list is visibly development content.
 #[derive(Clone, Debug)]
@@ -124,6 +150,10 @@ pub struct Editor {
     pub cursor: usize,
     pub entry: Option<Entry>,
     pub feedback: Option<Feedback>,
+    /// Host-supplied automation lanes, keyed by parameter key. Absent key
+    /// means the host has not reported — displayed as no lane, never
+    /// fabricated.
+    pub lanes: std::collections::HashMap<&'static str, Lane>,
     /// Host replacement landed after baseline: further edits are refused
     /// until the musician explicitly reloads or discards the draft.
     pub stale: bool,
@@ -143,6 +173,7 @@ impl Editor {
             cursor: 0,
             entry: None,
             feedback: None,
+            lanes: std::collections::HashMap::new(),
             stale: false,
             pending_switch: None,
         }
@@ -221,6 +252,11 @@ pub enum Action {
     SupplyFeedback {
         instance: InstanceId,
         feedback: Feedback,
+    },
+    SupplyLane {
+        instance: InstanceId,
+        key: &'static str,
+        lane: Lane,
     },
 }
 
@@ -821,6 +857,22 @@ fn reduce_inner(state: &mut State, action: Action) -> Result<Vec<Intent>, Refusa
             }
             Ok(vec![])
         }
+        SupplyLane {
+            instance,
+            key,
+            lane,
+        } => {
+            // Unknown keys are dropped: only contract keys may carry lane
+            // state, so nothing is ever displayed for a control that does
+            // not exist.
+            if let Some(editor) = state.editor.as_mut()
+                && editor.instance == instance
+                && PARAMS.iter().any(|p| p.key == key)
+            {
+                editor.lanes.insert(key, lane);
+            }
+            Ok(vec![])
+        }
     }
 }
 
@@ -1129,6 +1181,35 @@ mod tests {
         reduce(&mut s, Action::MoveListCursor(1)).unwrap();
         reduce(&mut s, Action::ChooseHighlighted).unwrap();
         assert_eq!(s.editor.as_ref().unwrap().pending_switch, Some(1));
+    }
+
+
+    #[test]
+    fn automation_discovery_covers_exactly_decay_and_brightness() {
+        assert!(automatable_first("decay"));
+        assert!(automatable_first("brightness"));
+        for p in PARAMS.iter() {
+            if !["decay", "brightness"].contains(&p.key) {
+                assert!(!automatable_first(p.key), "{} not in initial surface", p.key);
+            }
+        }
+    }
+
+    #[test]
+    fn lane_state_only_when_supplied() {
+        let mut s = open();
+        assert!(s.editor.as_ref().unwrap().lanes.is_empty(), "nothing fabricated");
+        reduce(&mut s, Action::SupplyLane {
+            instance: InstanceId(1),
+            key: "decay",
+            lane: Lane { exists: true, active: true, supplied_value: Some(3.1), stamp: 1 },
+        }).unwrap();
+        let lane = s.editor.as_ref().unwrap().lanes.get("decay").unwrap();
+        assert!(lane.active);
+        // Base edits stay base: the draft is untouched by lane supply.
+        assert_eq!(s.editor.as_ref().unwrap().draft[0], 2.5);
+        reduce(&mut s, Action::SetExact { param: 0, value: 5.0 }).unwrap();
+        assert_eq!(s.editor.as_ref().unwrap().draft[0], 5.0, "base editable while lane active");
     }
 
     #[test]
