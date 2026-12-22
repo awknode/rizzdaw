@@ -1954,3 +1954,178 @@ fn fw13_fixture_preserves_envelope_fit_tiers_and_breakpoint_geometry() {
     assert_eq!(fixture["proposedFitTiers"].as_array().unwrap().len(), 6);
     assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw14_fixture_preserves_dense_route_label_geometry_and_overflow_boundary() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw14-route-label-overflow.json"))
+            .expect("valid FW14 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["denseFixture"]["routeCount"], 16);
+    assert_eq!(fixture["denseFixture"]["slotOrder"], "1..16 ascending");
+
+    let inventory = &fixture["canonicalLabelInventory"];
+    assert_eq!(inventory["sourceLongest"]["chars"], 8);
+    assert_eq!(
+        inventory["sourceLongestTieLabels"],
+        serde_json::json!(["velocity", "pressure", "constant"])
+    );
+    assert_eq!(
+        inventory["viaLongestTieLabels"],
+        serde_json::json!(["velocity", "pressure", "constant"])
+    );
+    assert_eq!(
+        inventory["destinationLongestTieLabels"],
+        serde_json::json!(["filter1.cutoff", "filter2.cutoff"])
+    );
+    assert_eq!(inventory["destinationLongest"]["chars"], 14);
+    assert_eq!(inventory["viaNoneValue"], "none");
+    assert_eq!(inventory["viaNoneLabel"], "None");
+    assert_eq!(inventory["addRouteLabel"], "Add route");
+    assert_eq!(inventory["removeRouteLabel"], "Remove route");
+
+    let widths = fixture["widthRows"].as_array().unwrap();
+    assert_eq!(widths.len(), 6);
+    let width_row = |width: f64| {
+        widths
+            .iter()
+            .find(|row| row["width"].as_f64().unwrap() == width)
+            .unwrap()
+    };
+    fn probe_at(probe: &serde_json::Value, points: f64) -> &serde_json::Value {
+        probe["referenceWidths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["logicalPointsPerChar"].as_f64().unwrap() == points)
+            .unwrap()
+    }
+
+    let compact = width_row(280.0);
+    assert_eq!(compact["compact"], true);
+    assert_eq!(compact["requiredHeight"], 2794.0);
+    assert_eq!(compact["rowHeight"], 166.0);
+    assert_eq!(compact["rowCount"], 16);
+    assert_eq!(compact["full"], true);
+    assert_eq!(
+        compact["statusText"],
+        "16 of 16 modulation routes · matrix full"
+    );
+    assert_eq!(compact["addRoutePresent"], false);
+    assert_eq!(compact["firstRowLaneWidths"]["source"], 244.0);
+    assert_eq!(compact["firstRowLaneWidths"]["via"], 118.0);
+    assert_eq!(compact["firstRowLaneWidths"]["destination"], 118.0);
+    assert_eq!(compact["firstRowLaneWidths"]["depth"], 60.0);
+    assert_eq!(compact["firstRowLaneWidths"]["remove"], 96.0);
+    assert_eq!(compact["firstRowLaneXs"]["source"], 36.0);
+    assert_eq!(compact["firstRowLaneXs"]["destination"], 162.0);
+    assert_eq!(compact["firstRowLaneXs"]["depth"], 0.0);
+    assert_eq!(compact["firstRowLaneXs"]["remove"], 68.0);
+    let longest_dest = &compact["longestChoiceLabels"]["destination"];
+    assert_eq!(longest_dest["chars"], 14);
+    assert_eq!(
+        probe_at(&longest_dest["probe"], 8.0)["estimatedWidth"],
+        112.0
+    );
+    assert_eq!(
+        probe_at(&longest_dest["probe"], 8.0)["fitsLaneBounds"],
+        true
+    );
+    assert_eq!(
+        probe_at(&longest_dest["probe"], 9.0)["estimatedWidth"],
+        126.0
+    );
+    assert_eq!(
+        probe_at(&longest_dest["probe"], 9.0)["fitsLaneBounds"],
+        false
+    );
+    assert_eq!(
+        probe_at(&longest_dest["probe"], 9.0)["overflowPastLaneBounds"],
+        8.0
+    );
+    let remove_probe = &compact["longestChoiceLabels"]["removeButton"]["probe"];
+    assert_eq!(probe_at(remove_probe, 8.0)["estimatedWidth"], 96.0);
+    assert_eq!(probe_at(remove_probe, 8.0)["fitsLaneBounds"], true);
+    assert_eq!(probe_at(remove_probe, 9.0)["overflowPastLaneBounds"], 12.0);
+
+    let first = &compact["rows"][0];
+    assert_eq!(first["slot"], 1);
+    assert_eq!(first["sourceValue"], "lfo1");
+    assert_eq!(first["viaValue"], serde_json::Value::Null);
+    assert_eq!(first["destinationValue"], "filter1.cutoff");
+    assert_eq!(first["focusOrders"]["source"], 1);
+    assert_eq!(first["focusOrders"]["via"], 2);
+    assert_eq!(first["focusOrders"]["destination"], 3);
+    assert_eq!(first["focusOrders"]["depth"], 4);
+    assert_eq!(first["focusOrders"]["remove"], 5);
+    let second = &compact["rows"][1];
+    assert_eq!(second["slot"], 2);
+    assert_eq!(second["sourceValue"], "lfo2");
+    assert_eq!(second["viaValue"], "wheel");
+    assert_eq!(second["destinationValue"], "filter2.cutoff");
+    assert_eq!(second["focusOrders"]["source"], 6);
+    let last = &compact["rows"][15];
+    assert_eq!(last["slot"], 16);
+    assert_eq!(last["sourceValue"], "macro2");
+    assert_eq!(last["viaValue"], "lfo2");
+    assert_eq!(last["destinationValue"], "filter2.cutoff");
+    assert_eq!(last["focusOrders"]["remove"], 80);
+
+    let value_probe = &first["selectedLabels"]["destination"]["valueProbe"];
+    assert_eq!(value_probe["text"], "filter1.cutoff");
+    assert_eq!(value_probe["chars"], 14);
+    assert_eq!(probe_at(value_probe, 8.0)["fitsLaneBounds"], true);
+    assert_eq!(probe_at(value_probe, 9.0)["overflowPastLaneBounds"], 8.0);
+    let caption_probe = &first["selectedLabels"]["destination"]["captionSpaceValueProbe"];
+    assert_eq!(caption_probe["text"], "Destination filter1.cutoff");
+    assert_eq!(caption_probe["chars"], 26);
+    assert_eq!(probe_at(caption_probe, 6.0)["overflowPastLaneBounds"], 38.0);
+    assert_eq!(probe_at(caption_probe, 7.0)["overflowPastLaneBounds"], 64.0);
+    assert_eq!(probe_at(caption_probe, 8.0)["overflowPastLaneBounds"], 90.0);
+    assert_eq!(
+        probe_at(caption_probe, 9.0)["overflowPastLaneBounds"],
+        116.0
+    );
+
+    let breakpoint = width_row(620.0);
+    assert_eq!(breakpoint["compact"], false);
+    assert_eq!(breakpoint["requiredHeight"], 1898.0);
+    assert_eq!(breakpoint["rowHeight"], 110.0);
+    assert_eq!(breakpoint["firstRowLaneWidths"]["source"], 114.0);
+    assert_eq!(breakpoint["firstRowLaneWidths"]["via"], 98.0);
+    assert_eq!(breakpoint["firstRowLaneWidths"]["destination"], 168.0);
+    assert_eq!(breakpoint["firstRowLaneWidths"]["depth"], 76.0);
+    assert_eq!(breakpoint["firstRowLaneWidths"]["remove"], 96.0);
+    assert_eq!(breakpoint["firstRowLaneXs"]["depth"], 440.0);
+    assert_eq!(breakpoint["firstRowLaneXs"]["remove"], 524.0);
+    let expanded_caption =
+        &breakpoint["rows"][0]["selectedLabels"]["destination"]["captionSpaceValueProbe"];
+    assert_eq!(probe_at(expanded_caption, 6.0)["fitsLaneBounds"], true);
+    assert_eq!(
+        probe_at(expanded_caption, 7.0)["overflowPastLaneBounds"],
+        14.0
+    );
+    assert_eq!(
+        probe_at(expanded_caption, 8.0)["overflowPastLaneBounds"],
+        40.0
+    );
+    assert_eq!(
+        probe_at(expanded_caption, 9.0)["overflowPastLaneBounds"],
+        66.0
+    );
+
+    let before_breakpoint = width_row(619.0);
+    assert_eq!(before_breakpoint["compact"], true);
+    assert_eq!(before_breakpoint["firstRowLaneWidths"]["via"], 287.5);
+    assert_eq!(
+        before_breakpoint["firstRowLaneWidths"]["destination"],
+        287.5
+    );
+    assert_eq!(width_row(960.0)["firstRowLaneWidths"]["destination"], 317.0);
+    assert!(
+        widths
+            .iter()
+            .all(|row| row["rows"].as_array().unwrap().len() == 16)
+    );
+    assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
+}
