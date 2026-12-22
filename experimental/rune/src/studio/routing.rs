@@ -6,6 +6,11 @@ mod graph;
 #[path = "routing/map.rs"]
 mod map;
 #[cfg(feature = "workspace-experimental")]
+#[path = "routing/overview.rs"]
+mod overview;
+#[cfg(feature = "workspace-experimental")]
+pub use overview::workspace_view;
+#[cfg(feature = "workspace-experimental")]
 #[path = "routing/send.rs"]
 mod send;
 #[cfg(all(test, feature = "workspace-experimental"))]

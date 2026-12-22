@@ -80,7 +80,7 @@ impl Panel {
             #[cfg(feature = "manifold-experimental")]
             Self::Strings => crate::native_part::workspace_view(s, cx, width, height),
             Self::Forge => forge::view(s, width, height),
-            Self::Routing => crate::routing::view(s, p, width, height),
+            Self::Routing => crate::routing::workspace_view(s, cx, p, width, height),
             Self::Oscillator => forge::oscillator::view(s, cx, width, height),
             Self::Audio => crate::audio_panel::view(s, cx, width, height),
             Self::Sounds => crate::discovery::view(s, cx, width, height),

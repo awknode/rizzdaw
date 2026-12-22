@@ -36,6 +36,13 @@ fn tap(t: Tap) -> &'static str {
     }
 }
 
+pub(super) fn device_name(kind: &DeviceKind) -> &str {
+    match kind {
+        DeviceKind::Builtin(kind) => kind.label(),
+        DeviceKind::Clap { plugin_name, .. } => plugin_name.as_str(),
+    }
+}
+
 impl Graph {
     pub fn read(doc: &Document) -> Result<Self, String> {
         let tracks = doc.tracks();
@@ -117,10 +124,7 @@ impl Graph {
                 else {
                     return Err(format!("{name}: missing key destination"));
                 };
-                let kind = match device.kind() {
-                    DeviceKind::Builtin(kind) => kind.label(),
-                    DeviceKind::Clap { plugin_name, .. } => plugin_name.as_str(),
-                };
+                let kind = device_name(device.kind());
                 let state = if device.enabled() { "" } else { " · bypassed" };
                 links.push(Link {
                     from,
