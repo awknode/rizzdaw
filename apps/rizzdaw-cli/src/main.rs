@@ -59,6 +59,7 @@ USAGE:
     rizzdaw-cli overview <project.rizz>
     rizzdaw-cli actions
     rizzdaw-cli plan <project.rizz> <recipe.json|->
+    rizzdaw-cli blank <new-project.rizz>
     rizzdaw-cli apply <project.rizz> <recipe.json|-> <new-project.rizz>
     rizzdaw-cli scan-plugins [--one <plugin.clap> --out <report.json>]
     rizzdaw-cli --help
@@ -125,6 +126,7 @@ RECIPES (v1 JSON on stdout, errors on stderr; no media or plugin access):
     inspect   Show revision, IDs, routing, automation, clips and MIDI.
     overview  Show arrangement, note ranges and drum hits without event lists.
     plan      Preview a batch without writing. Use - to read stdin.
+    blank     Create an empty .rizz or .rizz.json and print its revision.
     apply     Write a new .rizz or .rizz.json beside the source (requires
               hard links). Never replaces an existing file.
     Recipe: {"version":1,"actions":[{"op":"master","volume_db":-3}]}

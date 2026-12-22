@@ -336,7 +336,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
             Some(bundle) => bundle,
             None => &BuiltinParamCodec,
         };
-        let new_revision = publish(source, path, &doc, &extensions, &revision, codec)?;
+        let new_revision = publish(Some((source, &revision)), path, &doc, &extensions, codec)?;
         if let Some(bundle) = prints.as_mut() {
             bundle.published = true;
         }
@@ -377,15 +377,64 @@ fn destination(source: &Path, output: &Path) -> Result<PathBuf> {
     Ok(dir.join(name))
 }
 
+/// An agent starts with an empty document rather than a rendered starter or
+/// seed project. The returned revision can immediately guard the first apply.
+pub(super) fn blank(output: &Path) -> Result<Value> {
+    let target = destination(output, output)?;
+    let file = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| Failure::new("invalid_output", "use a UTF-8 project name", EXIT_USAGE))?;
+    let suffix = if file.to_ascii_lowercase().ends_with(".rizz.json") {
+        10
+    } else {
+        5
+    };
+    let title = file[..file.len() - suffix].trim();
+    if title.is_empty() || title.chars().any(char::is_control) {
+        return Err(Failure::new(
+            "invalid_output",
+            "give the project a name before .rizz",
+            EXIT_USAGE,
+        ));
+    }
+    let stamp = rizz_persist::autosave::format_utc_compact(std::time::SystemTime::now());
+    let date = format!(
+        "{}-{}-{}T{}:{}:{}.{}Z",
+        &stamp[..4],
+        &stamp[4..6],
+        &stamp[6..8],
+        &stamp[9..11],
+        &stamp[11..13],
+        &stamp[13..15],
+        &stamp[15..18]
+    );
+    let doc = Document::new(rizz_core::ProjectMeta::new(
+        ProjectId::new(),
+        title,
+        date,
+        env!("CARGO_PKG_VERSION"),
+    ));
+    let extensions = Extensions::default();
+    let mut response = state(&doc, &extensions)?;
+    response["revision"] = json!(publish(
+        None,
+        &target,
+        &doc,
+        &extensions,
+        &BuiltinParamCodec
+    )?);
+    Ok(response)
+}
+
 fn publish(
-    source: &Path,
+    source: Option<(&Path, &str)>,
     output: &Path,
     doc: &Document,
     extensions: &Extensions,
-    revision: &str,
     codec: &dyn rizz_persist::ParamCodec,
 ) -> Result<String> {
-    let target = destination(source, output)?;
+    let target = destination(source.map_or(output, |(path, _)| path), output)?;
     let dir = target
         .parent()
         .ok_or_else(|| invalid("missing output directory"))?;
@@ -402,8 +451,9 @@ fn publish(
         )
         .map_err(Failure::io)?;
         let (new_revision, _) = load(&file)?;
-        let current = read_file(source, super::PROJECT_LIMIT)?;
-        if blake3::hash(&current).to_string() != revision {
+        if let Some((path, revision)) = source
+            && blake3::hash(&read_file(path, super::PROJECT_LIMIT)?).to_string() != revision
+        {
             return Err(Failure::new(
                 "stale_revision",
                 "source changed during apply",

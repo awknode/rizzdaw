@@ -205,6 +205,12 @@ fn inspect(path: &Path) -> Result<Value> {
 pub(super) fn run(args: &[OsString]) -> Option<u8> {
     let (command, rest) = args.split_first()?;
     let response = match (command.to_str()?, rest) {
+        ("blank", [target]) => batch::blank(Path::new(target)),
+        ("blank", _) => Err(Failure::new(
+            "usage",
+            "expected blank <new-project.rizz>",
+            EXIT_USAGE,
+        )),
         ("inspect", [source]) => inspect(Path::new(source)),
         ("overview", [source]) => inspect(Path::new(source)).map(overview::compact),
         ("actions", []) => Ok(catalog::describe()),
