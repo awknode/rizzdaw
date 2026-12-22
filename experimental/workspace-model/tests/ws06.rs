@@ -271,7 +271,8 @@ fn ws06_directional_keyboard_move_matches_equivalent_edge_drop_plan() {
     let directional =
         directional_drop_target(&solution, WindowId::MAIN, GroupId(10), DropEdge::Bottom)
             .expect("downward neighbor");
-    assert_eq!(directional.group, GroupId(12));
+    assert_eq!(directional.window, WindowId(1));
+    assert_eq!(directional.group, GroupId(22));
     assert_eq!(directional.kind, DropZoneKind::Edge(DropEdge::Bottom));
 
     let keyboard =
@@ -281,8 +282,8 @@ fn ws06_directional_keyboard_move_matches_equivalent_edge_drop_plan() {
         &workspace,
         ARRANGE,
         DropTarget {
-            window: WindowId::MAIN,
-            group: GroupId(12),
+            window: WindowId(1),
+            group: GroupId(22),
             kind: DropZoneKind::Edge(DropEdge::Bottom),
         },
         ids,

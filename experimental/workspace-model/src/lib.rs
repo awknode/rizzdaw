@@ -4476,16 +4476,15 @@ fn choose_directional_target(
     facts: &[TabRectFacts],
     source_rect: Rect,
     excluded_groups: &BTreeSet<GroupId>,
-    window: WindowId,
     direction: DropEdge,
 ) -> Option<DropTarget> {
     let (source_x, source_y) = rect_center(source_rect);
-    let mut best: Option<(f64, GroupId)> = None;
-    let mut fallback: Option<(f64, GroupId)> = None;
+    let mut best: Option<(f64, GroupId, WindowId)> = None;
+    let mut fallback: Option<(f64, GroupId, WindowId)> = None;
     for candidate in facts
         .iter()
         .copied()
-        .filter(|entry| entry.window == window && !excluded_groups.contains(&entry.group))
+        .filter(|entry| !excluded_groups.contains(&entry.group))
     {
         let (candidate_x, candidate_y) = rect_center(candidate.rect);
         let distance = match direction {
@@ -4516,22 +4515,22 @@ fn choose_directional_target(
             DropEdge::Top | DropEdge::Bottom => (candidate_x - source_x).abs(),
         };
         let score = distance + perpendicular_distance;
-        let replace_fallback = fallback.is_none_or(|(best_score, best_group)| {
+        let replace_fallback = fallback.is_none_or(|(best_score, best_group, _)| {
             score < best_score || (score == best_score && candidate.group < best_group)
         });
         if replace_fallback {
-            fallback = Some((score, candidate.group));
+            fallback = Some((score, candidate.group, candidate.window));
         }
         if perpendicular_overlap > 0.0 {
-            let replace = best.is_none_or(|(best_score, best_group)| {
+            let replace = best.is_none_or(|(best_score, best_group, _)| {
                 score < best_score || (score == best_score && candidate.group < best_group)
             });
             if replace {
-                best = Some((score, candidate.group));
+                best = Some((score, candidate.group, candidate.window));
             }
         }
     }
-    let (_, group) = best.or(fallback)?;
+    let (_, group, window) = best.or(fallback)?;
     Some(DropTarget {
         window,
         group,
@@ -4541,8 +4540,9 @@ fn choose_directional_target(
 
 /// Choose the nearest solved neighbor in a keyboard move direction and return
 /// the edge target that produces the same tree as a pointer drop on that edge.
-/// Candidates overlapping on the perpendicular axis are preferred; ties use
-/// stable group IDs, so the result is deterministic.
+/// Main and floating windows share logical coordinates, so candidates may cross
+/// window edges. Candidates overlapping on the perpendicular axis are preferred;
+/// ties use stable group IDs, so the result is deterministic.
 pub fn directional_drop_target(
     solution: &LayoutSolution,
     window: WindowId,
@@ -4555,7 +4555,7 @@ pub fn directional_drop_target(
         .copied()
         .find(|entry| entry.window == window && entry.group == source_group)?;
     let excluded = BTreeSet::from([source_group]);
-    choose_directional_target(&facts, source.rect, &excluded, window, direction)
+    choose_directional_target(&facts, source.rect, &excluded, direction)
 }
 
 fn terminal_tab_group_ids(node: &LayoutNode, groups: &mut BTreeSet<GroupId>) {
@@ -4653,10 +4653,11 @@ pub fn plan_keyboard_group_move(
         });
     };
     let facts = tab_rect_facts(solution);
-    let target = choose_directional_target(&facts, source_rect, &excluded, window, direction)
-        .ok_or(CommandPlanError::InvalidDropTarget {
+    let target = choose_directional_target(&facts, source_rect, &excluded, direction).ok_or(
+        CommandPlanError::InvalidDropTarget {
             reason: "no directional neighbor",
-        })?;
+        },
+    )?;
     plan_group_move_to_drop(workspace, group, target, new_split_group)
 }
 
