@@ -1002,6 +1002,66 @@ pub fn summarize_oscillator_waveform(
     })
 }
 
+/// Exact bit key for an f32 presentation input. Using bits rather than numeric
+/// equality is deliberately conservative: `0.0`/`-0.0` and distinct NaN
+/// payloads do not share cache entries.
+pub fn f32_input_bits(value: f32) -> u32 {
+    value.to_bits()
+}
+
+/// Exact bit key for an f64 presentation input.
+pub fn f64_input_bits(value: f64) -> u64 {
+    value.to_bits()
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InvalidationCounters {
+    pub hits: usize,
+    pub builds: usize,
+}
+
+/// Single-current-entry presentation geometry cache. It owns no audio state
+/// and performs no invalidation guessing: an exactly equal key is a hit, any
+/// different key or explicit invalidation rebuilds exactly once on next use.
+#[derive(Clone, Debug)]
+pub struct InvalidatingGeometryCache<K, V> {
+    key: Option<K>,
+    value: Option<V>,
+    counters: InvalidationCounters,
+}
+
+impl<K, V> Default for InvalidatingGeometryCache<K, V> {
+    fn default() -> Self {
+        Self {
+            key: None,
+            value: None,
+            counters: InvalidationCounters::default(),
+        }
+    }
+}
+
+impl<K: PartialEq, V> InvalidatingGeometryCache<K, V> {
+    pub fn counters(&self) -> InvalidationCounters {
+        self.counters
+    }
+
+    pub fn invalidate(&mut self) {
+        self.key = None;
+        self.value = None;
+    }
+
+    pub fn get_or_build(&mut self, key: K, build: impl FnOnce() -> V) -> &V {
+        if self.key.as_ref() == Some(&key) {
+            self.counters.hits += 1;
+        } else {
+            self.value = Some(build());
+            self.key = Some(key);
+            self.counters.builds += 1;
+        }
+        self.value.as_ref().expect("cache value after build")
+    }
+}
+
 pub const FORGE_MIDI_CHANNELS: u8 = 16;
 pub const FORGE_MIDI_PITCHES: u8 = 128;
 pub const FORGE_INPUT_LANES: usize = 32;

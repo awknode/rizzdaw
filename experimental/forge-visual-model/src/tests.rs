@@ -775,3 +775,41 @@ fn midi_lane_allocation_matches_canonical_forge_live_lane_oracle() {
     }
     assert_eq!(visual.snapshot(false).occupied_lane_count, 32);
 }
+
+#[test]
+fn invalidating_geometry_cache_hits_only_exact_input_keys() {
+    let mut cache = InvalidatingGeometryCache::<u32, usize>::default();
+    let mut calls = 0;
+    for _ in 0..5 {
+        let value = cache.get_or_build(7, || {
+            calls += 1;
+            42
+        });
+        assert_eq!(*value, 42);
+    }
+    assert_eq!(calls, 1);
+    assert_eq!(
+        cache.counters(),
+        InvalidationCounters { hits: 4, builds: 1 }
+    );
+    cache.get_or_build(8, || {
+        calls += 1;
+        43
+    });
+    assert_eq!(calls, 2);
+    assert_eq!(
+        cache.counters(),
+        InvalidationCounters { hits: 4, builds: 2 }
+    );
+    cache.invalidate();
+    cache.get_or_build(8, || {
+        calls += 1;
+        44
+    });
+    assert_eq!(calls, 3);
+    assert_eq!(cache.counters().builds, 3);
+
+    assert_ne!(f32_input_bits(0.0), f32_input_bits(-0.0));
+    assert_eq!(f32_input_bits(f32::NAN), f32::NAN.to_bits());
+    assert_eq!(f64_input_bits(0.5), 0.5f64.to_bits());
+}
