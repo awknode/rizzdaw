@@ -86,3 +86,11 @@ cargo run --locked --release --example render_probe -- 16 2.0
   upstream issue rather than a local DSP fork.
 - No GUI, host session identity, MIDI device ownership, automation-lane
   storage, sample-accurate smoothing or plugin-format ABI is implemented here.
+
+## Licenses
+
+This adapter is `MIT OR Apache-2.0`; see `licenses/LICENSE-MIT` and
+`licenses/LICENSE-APACHE`. The upstream Manifold kernel is MIT-licensed; its
+exact license text is preserved in `licenses/MANIFOLD-MIT.txt`. The dependency
+is consumed through Cargo at the pinned upstream revision and is not vendored
+or modified here.
