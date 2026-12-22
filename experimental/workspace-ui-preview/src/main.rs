@@ -43,6 +43,8 @@ use workspace_ui::progress_list::{JobState, ProgressJob, ProgressListHost, Progr
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
+    pub param_lists: Vec<workspace_ui::param_list::ParamListModel>,
+    pub param_list_ui: workspace_ui::param_list::ParamListUi,
     chrome: State,
     cloud_ui: CloudUi,
     clouds: Vec<CloudModel>,
@@ -338,6 +340,17 @@ impl Default for Preview {
                 ],
                 revision: 1,
             }],
+            param_lists: vec![workspace_ui::param_list::ParamListModel {
+                key: "pl".to_owned(),
+                rows: (0..14).map(|i| workspace_ui::param_list::ParamRow {
+                    param_id: format!("p{i}"),
+                    label: format!("Parameter {i}"),
+                    value_text: format!("{:.1} Hz", 100.0 + i as f32),
+                    unavailable_reason: if i == 3 { Some("host disabled".into()) } else { None },
+                }).collect(),
+                revision: 1,
+            }],
+            param_list_ui: workspace_ui::param_list::ParamListUi::default(),
             arp_lane_ui: ArpLaneUi::default(),
             arp_lanes: vec![ArpLaneModel {
                 key: "arp".to_owned(),
@@ -672,6 +685,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::surface_picker::view::<Preview>(s, _cx, t, &s.surface_pickers[0]));
     root = root.child(workspace_ui::preset_switcher::view::<Preview>(s, _cx, t, &s.preset_switchers[0]));
     root = root.child(workspace_ui::automation_list::view::<Preview>(s, _cx, t, &s.automation_lists[0], s.automation_layout));
+    root = root.child(workspace_ui::param_list::view::<Preview>(s, _cx, t, &s.param_lists[0]));
     root = root.child(workspace_ui::arp_lane::view::<Preview>(s, _cx, t, &s.arp_lanes[0]));
     root = root.child(workspace_ui::progress_list::view::<Preview>(s, _cx, t, &s.progress_lists[0], workspace_ui::progress_list::ProgressLayout::Sidecar));
     if s.progress_lists.len() > 1 {
@@ -1260,5 +1274,21 @@ impl CreateTrackHost for Preview {
     fn emit_create_track(&mut self, intent: CreateTrackIntent) {
         self.log.push(format!("{intent:?}"));
         // Host truth: creation itself is Astra's; the harness records only.
+    }
+}
+
+
+impl workspace_ui::param_list::ParamListHost for Preview {
+    fn param_list_ui(&self) -> &workspace_ui::param_list::ParamListUi {
+        &self.param_list_ui
+    }
+    fn param_list_ui_mut(&mut self) -> &mut workspace_ui::param_list::ParamListUi {
+        &mut self.param_list_ui
+    }
+    fn param_list_model(&self, key: &str) -> Option<&workspace_ui::param_list::ParamListModel> {
+        self.param_lists.iter().find(|m| m.key == key)
+    }
+    fn emit_param_list(&mut self, intent: workspace_ui::param_list::ParamListIntent) {
+        self.log.push(format!("{intent:?}"));
     }
 }

@@ -41,6 +41,8 @@ pub enum ParamListAction {
     Activate { list: String, revision: u64 },
     /// Pointer activation by stable id.
     Choose { list: String, param: String, revision: u64 },
+    /// Pointer/cursor selection without activation — keys the cursor.
+    SelectOnly { list: String, param: String, revision: u64 },
     /// Host-truth changed — re-anchor the cursor by identity.
     Reanchor { list: String },
 }
@@ -73,18 +75,48 @@ pub fn reduce<S: ParamListHost>(s: &mut S, action: ParamListAction) -> Vec<Param
                 return vec![];
             }
             let ids = ids(model);
-            // Paging clamps within bounds through focus_move's clamping;
-            // pages move by magnitude but never wrap.
+            if ids.is_empty() {
+                // UIW85: empty list — focus retires honestly, no clamp math
+                // against a negative bound, movement is a no-op.
+                let ui = s.param_list_ui_mut();
+                ui.focus.cursor = None;
+                ui.focus.row_id = None;
+                return vec![];
+            }
             let ui = s.param_list_ui_mut();
+            // UIW85: retire invalid focus before moving — a cursor/index
+            // pair that no longer resolves to its identity re-anchors or
+            // drops rather than drifting.
+            if let (Some(c), Some(id)) = (ui.focus.cursor, ui.focus.row_id.clone()) {
+                if ids.get(c) != Some(&id) {
+                    ui.focus.cursor = ids.iter().position(|r| r == &id);
+                    if ui.focus.cursor.is_none() {
+                        ui.focus.row_id = None;
+                    }
+                }
+            }
             if ui.focus.cursor.is_none() && dir.abs() > 1 {
                 // First engagement with a page: land a page in, not row 0.
-                let target = (dir - dir.signum()).clamp(0, ids.len() as i32 - 1);
+                let target = (dir - dir.signum()).clamp(0, ids.len() as i32 - 1).max(0);
                 ui.focus.cursor = Some(target as usize);
                 ui.focus.row_id = ids.get(target as usize).cloned();
                 ui.focus.last_dir = Some(dir.signum());
             } else {
                 focus_move(&ids, &mut ui.focus, dir);
             }
+            vec![]
+        }
+        ParamListAction::SelectOnly { list, param, revision } => {
+            let Some(model) = s.param_list_model(&list) else { return vec![] };
+            if model.revision != revision {
+                return vec![];
+            }
+            let ids = ids(model);
+            let idx = ids.iter().position(|r| r == &param);
+            let ui = s.param_list_ui_mut();
+            ui.focus.cursor = idx;
+            ui.focus.row_id = idx.map(|i| ids[i].clone());
+            ui.focus.last_dir = None;
             vec![]
         }
         ParamListAction::Reanchor { list } => {
@@ -139,79 +171,134 @@ pub fn dispatch_param_list<S: ParamListHost>(s: &mut S, action: ParamListAction)
     }
 }
 
-/// Compact rows — one line each, value text right-aligned, disabled rows
-/// dimmed with their exact reason in the accessible name (no hover needed).
+/// Compact rows — one line each, label + REAL value text, disabled rows
+/// dimmed with their exact reason inline. Windowed to MAX_VISIBLE_ROWS so
+/// mounted elements stay bounded in the viewport (UIW88); keyboard moves
+/// the actual Rune focus with the cursor (UIW86).
+pub const MAX_VISIBLE_ROWS: usize = 10;
+
 pub fn view<S: ParamListHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, model: &ParamListModel) -> El {
     let key = format!("wui-pl-{}", model.key);
     let ui = _s.param_list_ui();
     let revision = model.revision;
+    // Window around the cursor — bounded mounting regardless of list size.
+    let total = model.rows.len();
+    let cursor_idx = ui.focus.cursor.unwrap_or(0).min(total.saturating_sub(1));
+    let (wstart, wlen) = if total <= MAX_VISIBLE_ROWS {
+        (0, total)
+    } else {
+        let half = MAX_VISIBLE_ROWS / 2;
+        let start = cursor_idx.saturating_sub(half).min(total - MAX_VISIBLE_ROWS);
+        (start, MAX_VISIBLE_ROWS)
+    };
     let mut panel = col()
         .key(key.clone())
         .role("listbox")
         .label("parameters")
         .gap(S1)
         .padding(S2);
-    for rowdef in &model.rows {
+    if wstart > 0 {
+        panel = panel.child(
+            text(format!("{wstart} more above"))
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-above")),
+        );
+    }
+    for rowdef in model.rows.iter().skip(wstart).take(wlen) {
         let hot = ui.focus.row_id.as_deref() == Some(rowdef.param_id.as_str());
         let disabled = rowdef.unavailable_reason.is_some();
         let lkey = model.key.clone();
-        let lkey_press = model.key.clone();
+        let lkey2 = model.key.clone();
         let pid = rowdef.param_id.clone();
-        let pid2 = rowdef.param_id.clone();
+        // UIW87: value text renders for real — unit-preserving fit for
+        // narrow rows, full exact value in the accessible name always.
+        let fitted_value = super::label_fit::fit(&rowdef.value_text, 24);
+        let full_accessible = match &rowdef.unavailable_reason {
+            Some(reason) => format!("{} {} — unavailable: {reason}", rowdef.label, rowdef.value_text),
+            None => format!("{} {}", rowdef.label, rowdef.value_text),
+        };
+        let row_key = format!("{key}-row-{}", rowdef.param_id);
         let mut r = row()
-            .key(format!("{key}-row-{}", rowdef.param_id))
+            .key(row_key.clone())
             .focusable(true)
             .role("option")
-            .label(match &rowdef.unavailable_reason {
-                Some(reason) => format!("{} {} — unavailable: {reason}", rowdef.label, rowdef.value_text),
-                None => format!("{} {}", rowdef.label, rowdef.value_text),
-            })
+            .label(full_accessible)
             .center_y()
             .gap(S1)
             .padding(S1)
             .radius(4.0)
             .border(1.0, if hot { t.accent } else { t.stroke })
             .fill(if hot { t.raised } else { t.panel });
-        if !disabled {
-            r = r
-                .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
-                    dispatch_param_list(s, ParamListAction::Choose { list: lkey_press.clone(), param: pid.clone(), revision });
-                })
-                .on_key_preview(move |s: &mut S, ev, _tx| {
-                    let live = match s.param_list_model(&lkey) {
-                        Some(m) => m.revision,
-                        None => return false,
-                    };
-                    match ev.key {
-                        Key::Enter => {
-                            dispatch_param_list(s, ParamListAction::Choose { list: lkey.clone(), param: pid2.clone(), revision: live });
-                            true
-                        }
-                        Key::Down => {
-                            dispatch_param_list(s, ParamListAction::Move { list: lkey.clone(), dir: 1, revision: live });
-                            true
-                        }
-                        Key::Up => {
-                            dispatch_param_list(s, ParamListAction::Move { list: lkey.clone(), dir: -1, revision: live });
-                            true
-                        }
-                        Key::PageDown => {
-                            dispatch_param_list(s, ParamListAction::Page { list: lkey.clone(), dir: PAGE_ROWS, revision: live });
-                            true
-                        }
-                        Key::PageUp => {
-                            dispatch_param_list(s, ParamListAction::Page { list: lkey.clone(), dir: -PAGE_ROWS, revision: live });
-                            true
-                        }
-                        _ => false,
+        // Keyboard handling at row level but cursor-centric: movement keys
+        // move the cursor AND transfer real Rune focus to the row that
+        // becomes hot — Enter activates exactly the focused identity.
+        r = r
+            .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                let live = match s.param_list_model(&lkey) {
+                    Some(m) => m.revision,
+                    None => return,
+                };
+                // Pointer selection keys the cursor to this identity first,
+                // then activates it — focus/cursor never diverge.
+                dispatch_param_list(s, ParamListAction::SelectOnly { list: lkey.clone(), param: pid.clone(), revision: live });
+                dispatch_param_list(s, ParamListAction::Choose { list: lkey.clone(), param: pid.clone(), revision: live });
+            })
+            .on_key_preview(move |s: &mut S, ev, tx| {
+                let live = match s.param_list_model(&lkey2) {
+                    Some(m) => m.revision,
+                    None => return false,
+                };
+                let list = lkey2.clone();
+                let focus_hot = |s: &mut S, tx: &mut rune::Tx| {
+                    // Transfer real focus to the cursor's row element.
+                    if let Some(id) = s.param_list_ui().focus.row_id.clone() {
+                        tx.focus(format!("wui-pl-{}-row-{}", list_key(s, &list), id), true);
                     }
-                });
-        }
+                };
+                match ev.key {
+                    Key::Enter => {
+                        // Activate exactly the cursor identity — which IS
+                        // this row, since focus follows the cursor.
+                        dispatch_param_list(s, ParamListAction::Activate { list: list.clone(), revision: live });
+                        true
+                    }
+                    Key::Down => {
+                        dispatch_param_list(s, ParamListAction::Move { list: list.clone(), dir: 1, revision: live });
+                        focus_hot(s, tx);
+                        true
+                    }
+                    Key::Up => {
+                        dispatch_param_list(s, ParamListAction::Move { list: list.clone(), dir: -1, revision: live });
+                        focus_hot(s, tx);
+                        true
+                    }
+                    Key::PageDown => {
+                        dispatch_param_list(s, ParamListAction::Page { list: list.clone(), dir: PAGE_ROWS, revision: live });
+                        focus_hot(s, tx);
+                        true
+                    }
+                    Key::PageUp => {
+                        dispatch_param_list(s, ParamListAction::Page { list: list.clone(), dir: -PAGE_ROWS, revision: live });
+                        focus_hot(s, tx);
+                        true
+                    }
+                    _ => false,
+                }
+            });
+        let _ = revision;
         r = r.child(
             text(rowdef.label.clone())
                 .font(CAPTION)
                 .color(if disabled { t.secondary } else { t.text })
                 .key(format!("{key}-label-{}", rowdef.param_id)),
+        );
+        // Real value text — never omitted (UIW87).
+        r = r.child(
+            text(fitted_value)
+                .font(CAPTION)
+                .color(if disabled { t.secondary } else { t.accent })
+                .key(format!("{key}-value-{}", rowdef.param_id)),
         );
         if let Some(reason) = &rowdef.unavailable_reason {
             r = r.child(
@@ -223,5 +310,21 @@ pub fn view<S: ParamListHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mode
         }
         panel = panel.child(r);
     }
+    let below = total.saturating_sub(wstart + wlen);
+    if below > 0 {
+        panel = panel.child(
+            text(format!("{below} more below"))
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-below")),
+        );
+    }
     panel
+}
+
+fn list_key<S: ParamListHost>(s: &S, _list: &str) -> String {
+    // The element prefix derives from the model key, which equals the list
+    // key in this contract.
+    let _ = s;
+    _list.to_owned()
 }

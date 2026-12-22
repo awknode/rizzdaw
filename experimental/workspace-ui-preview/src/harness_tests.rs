@@ -7312,3 +7312,91 @@ fn fb75_narrow_wide_paging_retained_at_125() {
     rt.frame(0.016);
     assert_eq!(rt.state.automation_list_ui.cursor, cur, "wide retains paging");
 }
+
+// ---------------------------------------------------------------------
+// UIW85-88: corrected param_list against real Rune mounted input.
+
+#[test]
+fn uiw85_empty_page_safe_extreme_directions() {
+    use crate::workspace_ui::param_list::{ParamListAction, reduce as pl_reduce};
+    let mut h = pl_fixture(0);
+    // Empty list: page in both directions — no panic, focus retired.
+    pl_reduce(&mut h, ParamListAction::Page { list: "pl".into(), dir: 8, revision: 1 });
+    pl_reduce(&mut h, ParamListAction::Page { list: "pl".into(), dir: -8, revision: 1 });
+    assert_eq!(h.ui.focus.cursor, None, "empty retires focus");
+    // Extreme directions clamp, never panic or wrap.
+    let mut h2 = pl_fixture(5);
+    pl_reduce(&mut h2, ParamListAction::Page { list: "pl".into(), dir: i32::MAX / 2, revision: 1 });
+    assert!(h2.ui.focus.cursor.unwrap() < 5, "extreme positive clamps");
+    pl_reduce(&mut h2, ParamListAction::Page { list: "pl".into(), dir: i32::MIN / 2, revision: 1 });
+    assert!(h2.ui.focus.cursor.unwrap() < 5, "extreme negative clamps in range");
+}
+
+#[test]
+fn uiw86_rune_focus_follows_cursor_mounted() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Focus a param row, press Down — real focus must move to the next row.
+    rt.update(|_s, tx| tx.focus("wui-pl-pl-row-p0", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down); // first engages row 0
+    key(&mut rt, Key::Down); // second moves to row 1
+    rt.frame(0.016);
+    assert_eq!(rt.state.param_list_ui.focus.row_id.as_deref(), Some("p1"), "cursor moved");
+    // Enter activates exactly the cursor identity.
+    let before = rt.state.log.len();
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("Adjust") && l.contains("p1")), "enter activates cursor identity p1: {:?}", &rt.state.log[before..]);
+    // From an UNAVAILABLE row: movement still works (rows stay focusable).
+    rt.update(|_s, tx| tx.focus("wui-pl-pl-row-p3", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down); // p1→p2
+    key(&mut rt, Key::Down); // p2→p3 — through the unavailable row, focus follows
+    rt.frame(0.016);
+    assert_eq!(rt.state.param_list_ui.focus.row_id.as_deref(), Some("p3"), "keyboard movement onto/through unavailable row works");
+    // Activation on the unavailable row itself rejects.
+    rt.update(|_s, tx| tx.focus("wui-pl-pl-row-p3", true));
+    rt.frame(0.016);
+    let before2 = rt.state.log.len();
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(!rt.state.log[before2..].iter().any(|l| l.contains("Adjust") && l.contains("p3")), "unavailable rejects activation");
+}
+
+#[test]
+fn uiw87_value_text_rendered_mounted() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Real value text is mounted — the defect Kyle found.
+    assert!(rt.find("wui-pl-pl-value-p0").is_some(), "value text element mounted");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("Hz")), "value text with units visible: {:?}", texts.iter().filter(|t| t.contains("Hz")).take(2).collect::<Vec<_>>());
+    // Accessible full value even where fitted.
+    let label = {
+        let els = rt.elements();
+        els.iter().find(|e| e.key.as_deref() == Some("wui-pl-pl-row-p0")).and_then(|e| e.label.clone()).unwrap_or_default()
+    };
+    assert!(label.contains("100.0 Hz"), "accessible full value: {label}");
+}
+
+#[test]
+fn uiw88_rows_bounded_reveal_after_resize() {
+    use crate::workspace_ui::param_list::MAX_VISIBLE_ROWS;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // 14 rows in fixture, max 10 mounted.
+    let mounted = rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-pl-pl-row-")).unwrap_or(false)).count();
+    assert!(mounted <= MAX_VISIBLE_ROWS, "bounded: {mounted}");
+    assert!(rt.find("wui-pl-pl-below").is_some(), "overflow count visible");
+    // Page down — far rows reveal, cursor-aligned.
+    rt.update(|_s, tx| tx.focus("wui-pl-pl-row-p0", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::PageDown);
+    rt.frame(0.016);
+    rt.settle_all();
+    let cur = rt.state.param_list_ui.focus.cursor.unwrap();
+    assert!(cur >= 7, "paged: {cur}");
+    let hot_key = format!("wui-pl-pl-row-{}", rt.state.param_list_ui.focus.row_id.clone().unwrap());
+    assert!(rt.find(&hot_key).is_some(), "cursor row revealed in window after paging");
+}
