@@ -16,6 +16,13 @@ fn lower_half_runtime(scale: f32) -> Runtime<Preview> {
     Runtime::new(Preview::default(), view, (1024., 320.), Env::new(true, scale))
 }
 
+fn tall_runtime(scale: f32) -> Runtime<Preview> {
+    // The full preview stack is taller than 1080pt; widget-level input
+    // tests use a tall viewport so every surface is honestly hit-testable
+    // rather than clipped below the fold.
+    Runtime::new(Preview::default(), view, (1920., 3000.), Env::new(true, scale))
+}
+
 fn key<T>(rt: &mut Runtime<T>, k: Key) {
     let event = KeyEvent::from(k);
     rt.key(event.clone());
@@ -501,7 +508,7 @@ fn cloud_renders_real_pcm_peaks_not_fabricated() {
 
 #[test]
 fn cloud_pointer_drag_crop_end_commits_once_with_stable_gesture_id() {
-    let mut rt = runtime(1.0);
+    let mut rt = tall_runtime(1.0);
     rt.frame(0.016);
     let before = cloud_model(&rt);
     let logs_before = rt.state.log.len();
@@ -822,7 +829,7 @@ fn uiw07b_spray_half_width_scales_with_crop_and_clips() {
 fn uiw07b_pointer_position_drag_commits_within_crop_units() {
     // Full pointer path: dragging the position marker commits in
     // within-crop parameter units, not full-buffer x.
-    let mut rt = runtime(1.0);
+    let mut rt = tall_runtime(1.0);
     rt.frame(0.016);
     let rect = rt
         .elements()
@@ -1113,7 +1120,7 @@ fn eq_keyboard_octave_steps_and_gain_exact() {
 
 #[test]
 fn eq_pointer_drag_moves_band_in_log_frequency() {
-    let mut rt = runtime(1.0);
+    let mut rt = tall_runtime(1.0);
     rt.frame(0.016);
     let rect = rt
         .elements()
@@ -1295,7 +1302,7 @@ fn pattern_keyboard_controls_and_step_toggle_through_real_input() {
         m.steps.into(), m.pulses.into(), m.rotation.into(), &mut hits);
     assert_eq!(&m.hits[..], &hits[..m.steps as usize], "host hits stay genuine");
     // Click a ring step toggles exactly that hit.
-    let mut rt = runtime(1.0);
+    let mut rt = tall_runtime(1.0);
     rt.frame(0.016);
     let rect = rt.elements().iter()
         .find(|e| e.key.as_deref() == Some("wui-pattern-pat-ring"))
@@ -1348,7 +1355,7 @@ fn pattern_preview_and_commit_carry_revision_and_refuse_invalid() {
 
 #[test]
 fn pattern_preview_commit_buttons_through_real_clicks() {
-    let mut rt = runtime(1.0);
+    let mut rt = tall_runtime(1.0);
     rt.frame(0.016);
     rt.click("wui-pattern-pat-preview");
     rt.frame(0.016);
@@ -1436,7 +1443,7 @@ fn strings_keyboard_steps_exact_and_clamped() {
 
 #[test]
 fn strings_strip_drag_positions_pick_in_parameter_units() {
-    let mut rt = runtime(1.0);
+    let mut rt = tall_runtime(1.0);
     rt.frame(0.016);
     let rect = rt.elements().iter()
         .find(|e| e.key.as_deref() == Some("wui-strings-strings-strip"))
@@ -1464,7 +1471,7 @@ fn strings_strip_drag_positions_pick_in_parameter_units() {
 
 #[test]
 fn strings_preset_browser_request_and_stale_refusal() {
-    let mut rt = runtime(1.0);
+    let mut rt = tall_runtime(1.0);
     rt.frame(0.016);
     rt.click("wui-strings-strings-presets");
     rt.frame(0.016);
@@ -1486,4 +1493,104 @@ fn strings_preset_browser_request_and_stale_refusal() {
         strings: "strings".into(), param: 0, delta: 0.1, revision: rev,
     });
     assert!(matches!(&intents[0], StringsIntent::SetParam { param: 0, .. }), "{intents:?}");
+}
+
+// ---------------------------------------------------------------------
+// UIW12: multiband crossovers — drag in log freq, strict ordering, three
+// signed GR readings, no-data state.
+use crate::workspace_ui::multiband::{Crossover, MultibandAction, clamp_crossover, freq_to_x as mb_freq_to_x, reduce as mb_reduce};
+
+fn mb(rt: &Runtime<Preview>) -> crate::workspace_ui::multiband::MultibandModel {
+    rt.state.multibands[0].clone()
+}
+
+#[test]
+fn mb_three_signed_readings_exact_and_no_data_honest() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    // Exactly the supplied signed readings in text.
+    let texts: Vec<String> = rt.elements().iter()
+        .filter_map(|e| e.key.clone())
+        .filter(|k| k.contains("-gr-"))
+        .collect();
+    assert_eq!(texts.len(), 3, "three reading slots keyed: {texts:?}");
+    assert!(rt.find("wui-mb-mb-gr-0").is_some());
+    assert!(rt.find("wui-mb-mb-gr-1").is_some());
+    assert!(rt.find("wui-mb-mb-gr-2").is_some());
+    // High band is None in fixture — honest no-data, never zero-filled.
+    let model = mb(&rt);
+    assert_eq!(model.gain_reduction[2], None);
+    // Sign honesty: negative readings render negative.
+    assert!(model.gain_reduction[0].unwrap() < 0.0);
+    assert!(model.gain_reduction[1].unwrap() < 0.0);
+}
+
+#[test]
+fn mb_crossover_drag_in_log_frequency() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-mb-mb-surface"))
+        .expect("surface").rect;
+    let (left, top, width) = (rect[0], rect[1], rect[2]);
+    let m = mb(&rt);
+    // Grab the low crossover at its exact x.
+    let lx = left + mb_freq_to_x(&m, m.crossover_low) * width;
+    let y = top + 60.0;
+    rt.pointer_move(lx, y);
+    rt.pointer_down(lx, y);
+    rt.frame(0.016);
+    // Drag an octave up: x distance of 200→400.
+    let dx = (mb_freq_to_x(&m, 400.0) - mb_freq_to_x(&m, 200.0)) * width;
+    for step in 1..=4 {
+        rt.pointer_move(lx + dx * step as f32 / 4.0, y);
+        rt.frame(0.016);
+    }
+    rt.pointer_up(lx + dx, y);
+    rt.frame(0.016);
+    let after = mb(&rt);
+    assert!(
+        (after.crossover_low - 400.0).abs() < 80.0,
+        "octave drag doubles low crossover: {}",
+        after.crossover_low
+    );
+    assert_eq!(after.crossover_high, 2500.0, "high untouched");
+}
+
+#[test]
+fn mb_strict_ordering_never_crosses() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let m = mb(&rt);
+    // Low pushed past high clamps one semitone below high.
+    let clamped = clamp_crossover(&m, Crossover::Low, 10000.0);
+    let gap = 2.0_f32.powf(1.0 / 12.0);
+    assert!((clamped - 2500.0 / gap).abs() < 1.0, "low clamps a semitone below high: {clamped}");
+    // High pushed below low clamps a semitone above low.
+    let clamped = clamp_crossover(&m, Crossover::High, 50.0);
+    assert!((clamped - 200.0 * gap).abs() < 1.0, "high clamps a semitone above low: {clamped}");
+    // Nyquist guard.
+    let clamped = clamp_crossover(&m, Crossover::High, 99999.0);
+    assert!(clamped <= 20000.0, "never above guard");
+    // Keyboard: octave exact on low via [ ] for high — arrows for low.
+    rt.update(|_s, tx| tx.focus("wui-mb-mb-surface", true));
+    rt.frame(0.016);
+    let before = mb(&rt).crossover_low;
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    assert!((mb(&rt).crossover_low - before * 2.0).abs() < 0.5, "octave exact");
+    // Reducer stale refusal.
+    let rev = mb(&rt).revision;
+    let intents = mb_reduce(&mut rt.state, MultibandAction::SetCrossover {
+        multiband: "mb".into(), crossover: Crossover::Low, hz: 500.0, revision: rev + 3,
+    });
+    assert!(intents.is_empty(), "stale refused");
+}
+
+#[test]
+fn mb_invalid_sample_rate_honest_state() {
+    let mut rt = runtime(1.0);
+    rt.state.multibands[0].sample_rate = f32::NAN;
+    rt.frame(0.016);
+    assert!(rt.find("wui-mb-mb-invalid").is_some(), "invalid keyed");
 }

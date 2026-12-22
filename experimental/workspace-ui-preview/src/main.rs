@@ -24,6 +24,7 @@ use workspace_ui::precision::{PrecisionControl, PrecisionHost, PrecisionIntent, 
 use workspace_ui::eq::{EqBand, EqHost, EqIntent, EqModel, EqUi};
 use workspace_ui::patterns::{PatternHost, PatternIntent, PatternModel, PatternUi};
 use workspace_ui::strings::{StringsHost, StringsIntent, StringsModel, StringsUi};
+use workspace_ui::multiband::{MultibandHost, MultibandIntent, MultibandModel, MultibandUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -38,6 +39,8 @@ pub struct Preview {
     patterns: Vec<PatternModel>,
     strings_ui: StringsUi,
     strings: Vec<StringsModel>,
+    multiband_ui: MultibandUi,
+    multibands: Vec<MultibandModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -244,6 +247,17 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            multiband_ui: MultibandUi::default(),
+            multibands: vec![MultibandModel {
+                key: "mb".to_owned(),
+                crossover_low: 200.0,
+                crossover_high: 2500.0,
+                // Exactly three supplied signed readings; high band
+                // unsupplied for the no-data path.
+                gain_reduction: [Some(-3.2), Some(-6.5), None],
+                sample_rate: 48000.0,
+                revision: 1,
+            }],
             strings_ui: StringsUi::default(),
             strings: vec![StringsModel {
                 key: "strings".to_owned(),
@@ -327,6 +341,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::eq::view::<Preview>(s, _cx, t, &s.eqs[0]));
     root = root.child(workspace_ui::patterns::view::<Preview>(s, _cx, t, &s.patterns[0]));
     root = root.child(workspace_ui::strings::view::<Preview>(s, _cx, t, &s.strings[0]));
+    root = root.child(workspace_ui::multiband::view::<Preview>(s, _cx, t, &s.multibands[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -564,5 +579,26 @@ impl StringsHost for Preview {
             self.strings[0].values[param] = value;
             self.strings[0].revision += 1;
         }
+    }
+}
+
+impl MultibandHost for Preview {
+    fn multiband_ui(&self) -> &MultibandUi {
+        &self.multiband_ui
+    }
+    fn multiband_ui_mut(&mut self) -> &mut MultibandUi {
+        &mut self.multiband_ui
+    }
+    fn multiband_model(&self, key: &str) -> Option<&MultibandModel> {
+        self.multibands.iter().find(|m| m.key == key)
+    }
+    fn emit_multiband(&mut self, intent: MultibandIntent) {
+        self.log.push(format!("{intent:?}"));
+        let MultibandIntent::SetCrossover { crossover, hz, .. } = intent;
+        match crossover {
+            workspace_ui::multiband::Crossover::Low => self.multibands[0].crossover_low = hz,
+            workspace_ui::multiband::Crossover::High => self.multibands[0].crossover_high = hz,
+        }
+        self.multibands[0].revision += 1;
     }
 }
