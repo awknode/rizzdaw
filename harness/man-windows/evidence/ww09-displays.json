@@ -1,0 +1,123 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-ws\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "ab6e301430ad6522e99ffa5630107d000c49426476494fc055bf4021dfdc9c66",
+    "studio_bytes": 70766080,
+    "pipe": "manww09-26600",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\ww09",
+    "declared_backend": "os window management, mixed-DPI two-display",
+    "timestamp": "2026-12-22T08:16:31-0500",
+    "monitors": [
+      [
+        -3840,
+        -287,
+        0,
+        1873
+      ],
+      [
+        0,
+        0,
+        2560,
+        1600
+      ]
+    ]
+  },
+  "card": "WW09",
+  "steps": [
+    {
+      "step": "project-create",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "mixer-floated",
+      "ok": true,
+      "detail": "window=float-mixer:1"
+    },
+    {
+      "step": "devices-joined",
+      "ok": true,
+      "detail": "joined=True"
+    },
+    {
+      "step": "os-windows-found",
+      "ok": true,
+      "detail": "float=12255696 main=38279406"
+    },
+    {
+      "step": "float-to-secondary",
+      "ok": true,
+      "detail": "rect=(-2420, 393, -1484, 1072) alive=True capture=True ink=0.972"
+    },
+    {
+      "step": "float-maximized",
+      "ok": true,
+      "detail": "zoomed=True capture=True"
+    },
+    {
+      "step": "float-restored-back",
+      "ok": true,
+      "detail": "zoomed=False"
+    },
+    {
+      "step": "float-back-primary",
+      "ok": true,
+      "detail": "rect=(300, 200, 1468, 1047)"
+    },
+    {
+      "step": "main-to-secondary",
+      "ok": true,
+      "detail": "rect=(-2420, 393, -964, 1332)"
+    },
+    {
+      "step": "main-maximized",
+      "ok": true,
+      "detail": "zoomed=True"
+    },
+    {
+      "step": "redock",
+      "ok": true,
+      "detail": "redocked=True"
+    },
+    {
+      "step": "panels-docked-visible",
+      "ok": true,
+      "detail": "bottom-tab keys present=True"
+    },
+    {
+      "step": "clean-quit",
+      "ok": true,
+      "detail": "exit=0"
+    },
+    {
+      "step": "layout-persisted",
+      "ok": true,
+      "detail": "placement_main present=True"
+    },
+    {
+      "step": "redock-persisted",
+      "ok": true,
+      "detail": "float_mixer=False"
+    },
+    {
+      "step": "restart-opens-project",
+      "ok": true,
+      "detail": "titles=['WW09 ? RizzDAW']"
+    },
+    {
+      "step": "restart-no-floats",
+      "ok": true,
+      "detail": "float titles present=False"
+    },
+    {
+      "step": "restart-renders",
+      "ok": true,
+      "detail": "capture=True"
+    }
+  ],
+  "verdict": "PASS",
+  "notes": [
+    "layout keys: ['accent', 'audio_buffer_size', 'audio_device_id', 'audio_device_name', 'audio_sample_rate', 'bottom_height', 'bottom_height_devices', 'bottom_height_editor', 'bottom_height_mixer', 'bottom_open', 'bottom_tab', 'browser_open', 'browser_width', 'default_template', 'float_browser', 'float_devices', 'float_editor', 'float_mixer', 'float_mixer_devices', 'placement_browser', 'placement_devices', 'placement_editor', 'placement_main', 'placement_mixer', 'recents', 'startup', 'theme', 'tour_done', 'ui_zoom']",
+    "placement_main={\"position\": [100, 100], \"content_size\": [1800, 1125], \"scale\": 1.25, \"maximized\": false, \"full_screen\": false, \"restore\": null} placement_mixer={\"position\": [-3848, -295], \"content_size\": [3840, 2089], \"scale\": 1.0, \"maximized\": true, \"full_screen\": false, \"restore\": [[-2420, 393], [920, 640]]} float_mixer=False group=\"separate\""
+  ]
+}
