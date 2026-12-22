@@ -1511,7 +1511,7 @@ fn mb_three_signed_readings_exact_and_no_data_honest() {
     // Exactly the supplied signed readings in text.
     let texts: Vec<String> = rt.elements().iter()
         .filter_map(|e| e.key.clone())
-        .filter(|k| k.contains("-gr-"))
+        .filter(|k| k.starts_with("wui-mb-mb-gr-"))
         .collect();
     assert_eq!(texts.len(), 3, "three reading slots keyed: {texts:?}");
     assert!(rt.find("wui-mb-mb-gr-0").is_some());
