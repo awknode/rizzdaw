@@ -389,13 +389,14 @@ impl Default for Preview {
             route_choosers: vec![workspace_ui::route_chooser::RouteChooserModel {
                 key: "rc".into(),
                 sources: vec![
-                    workspace_ui::route_chooser::RouteEndpoint { endpoint_id: "src-a".into(), label: "Pad".into(), unsupported_reason: None },
+                    workspace_ui::route_chooser::RouteEndpoint { endpoint_id: "src-a".into(), label: "Pad".into(), unsupported_reason: None, connection: workspace_ui::route_chooser::RouteConnection::Connected },
                 ],
                 destinations: (0..30).map(|i| workspace_ui::route_chooser::RouteEndpoint {
                     endpoint_id: format!("dst-{i}"), label: format!("Bus {i}"), unsupported_reason: None,
+                    connection: match i { 5 => workspace_ui::route_chooser::RouteConnection::Disconnected, 7 => workspace_ui::route_chooser::RouteConnection::Offline, _ => workspace_ui::route_chooser::RouteConnection::Connected },
                 }).collect(),
                 active: None,
-                pair_blocks: vec![],
+                pair_blocks: vec![("src-a".into(), "dst-3".into(), "would create a feedback cycle".into())],
                 revision: 1,
             }],
             route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi::default(),

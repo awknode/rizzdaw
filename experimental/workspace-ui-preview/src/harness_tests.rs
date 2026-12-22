@@ -7151,6 +7151,7 @@ fn rc_fixture() -> RcHost {
     use crate::workspace_ui::route_chooser::{RouteChooserModel, RouteChooserUi, RouteEndpoint};
     let ep = |id: &str, unsup: Option<&str>| RouteEndpoint {
         endpoint_id: id.into(), label: id.into(), unsupported_reason: unsup.map(|u| u.into()),
+        connection: crate::workspace_ui::route_chooser::RouteConnection::Connected,
     };
     RcHost {
         model: RouteChooserModel {
@@ -7996,4 +7997,96 @@ fn uiw110_keyboard_escape_layers() {
     key(&mut rt, Key::Escape);
     rt.frame(0.016);
     assert_eq!(rt.state.route_choosers[0].active, Some(("src-a".into(), "dst-1".into())), "active pair untouched");
+}
+
+#[test]
+fn uiw111_feedback_paths_visible_connection_states() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // Visibly named feedback path with exact cycle refusal reason.
+    assert!(texts.iter().any(|t| t.contains("Pad → Bus 3") && t.contains("feedback cycle")), "named blocked pair: {:?}", texts.iter().filter(|t| t.contains("feedback")).collect::<Vec<_>>());
+    // Connection states distinct and visible.
+    assert!(texts.iter().any(|t| t.contains("disconnected")), "disconnected visible");
+    assert!(texts.iter().any(|t| t.contains("offline source")), "offline visible");
+}
+
+#[test]
+fn uiw112_key_overview_absent_levels_distinguished() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // Key overview + route chooser both mounted in one preview; absent host
+    // levels distinct from silence and unsupported.
+    assert!(texts.iter().any(|t| t.contains("no signal") && t.contains("Snare")), "no-signal distinct");
+    assert!(texts.iter().any(|t| t.contains("no reading") && t.contains("Ghost")), "absent reading distinct");
+    assert!(rt.find("wui-keyroute-kr-row-r1").is_some() && rt.find("wui-rc-rc").is_some(), "both routing flows composed");
+}
+
+#[test]
+fn uiw113_mixer_preview_1080_full_value_text() {
+    // Standard 1080p viewport — full-value text intact, nothing clipped away.
+    let mut rt = Runtime::new(Preview::default(), view, (1920.0, 4500.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("100.0 Hz")), "full value text at 1080p");
+    assert!(texts.iter().any(|t| t.contains("-12.0 dB")), "exact dB at 1080p");
+    assert!(rt.find("wui-send-snd-tap-s1").is_some() && rt.find("wui-keyroute-kr-row-r1").is_some(), "routing flows integrated in populated preview");
+}
+
+#[test]
+fn uiw114_pointer_targets_real_and_hit_testable() {
+    // Actual clipping/pointer problems: every interactive routing control
+    // must be findable and hit-testable at real coordinates.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    for key in ["wui-send-snd-tap-s1", "wui-send-snd-remove-s1", "wui-rc-rc-destination-dst-0", "wui-ee-ee-gain-s1-begin"] {
+        assert!(rt.find(key).is_some(), "{key} hit-testable");
+    }
+    // Press a destination row — it must respond (pick/choose dispatch, no dead zones).
+    rt.update(|s, _tx| {
+        crate::workspace_ui::route_chooser::dispatch_route_chooser(s, crate::workspace_ui::route_chooser::RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
+    });
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    let (x, y) = rt.find("wui-rc-rc-destination-dst-0").unwrap();
+    rt.pointer_move(x, y); rt.pointer_down(x, y); rt.frame(0.016); rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("PairRequested")), "destination row live at real coordinates: {:?}", &rt.state.log[before..]);
+}
+
+#[test]
+fn fb_reduced_motion_layout_change() {
+    // Layout change under reduced motion: structure identical, no missing
+    // or duplicated surfaces — motion preference never changes truth.
+    let mut rt = Runtime::new(Preview::default(), view, (840.0, 4500.0), Env::new(false, 1.0));
+    rt.frame(0.016);
+    assert!(rt.find("wui-send-snd-tap-s1").is_some(), "send strip present under reduced motion narrow");
+    assert!(rt.find("wui-keyroute-kr-row-r1").is_some(), "key routes present");
+    assert!(rt.find("wui-rc-rc").is_some(), "route chooser present");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("-12.0 dB")), "truth unchanged under reduced motion");
+}
+
+#[test]
+fn fb_stale_update_vs_active_keyboard_navigation() {
+    // Active keyboard navigation must not be clobbered by a stale refresh:
+    // cursor moving while a delayed same-ids update arrives retains position.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-pl-pl-row-p0", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert_eq!(rt.state.param_list_ui.focus.row_id.as_deref(), Some("p2"), "navigated to p2");
+    // Delayed update with same ids arrives mid-navigation.
+    rt.update(|s, _tx| { s.param_lists[0].revision = 5; });
+    rt.frame(0.016);
+    assert_eq!(rt.state.param_list_ui.focus.row_id.as_deref(), Some("p2"), "stale update never resets active navigation");
+    // Further navigation continues from retained position, not reset.
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert_eq!(rt.state.param_list_ui.focus.row_id.as_deref(), Some("p3"), "continues from retained position");
 }
