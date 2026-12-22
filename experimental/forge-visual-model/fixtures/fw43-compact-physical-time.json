@@ -1,0 +1,320 @@
+{
+  "boundaries": [
+    "control/UI-thread formatting reference only; allocates strings and is not audio-thread code",
+    "no Studio/Rune runtime rendering measurement",
+    "no Studio, Rune, DSP or production consumer file was modified"
+  ],
+  "deliverableKind": "small host-consumable helper plus descriptor-driven examples",
+  "descriptorRows": [
+    {
+      "descriptorKey": "env1.attack",
+      "format": {
+        "accessibleText": "0 ms",
+        "accessibleUnit": "ms",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "0.0 ms",
+        "compactUnit": "ms",
+        "fallbackUsed": false
+      },
+      "label": "minimum",
+      "normalizedWire": 0.0,
+      "physicalSeconds": 0.0
+    },
+    {
+      "descriptorKey": "env1.attack",
+      "format": {
+        "accessibleText": "4.999999888241291 ms",
+        "accessibleUnit": "ms",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "5.0 ms",
+        "compactUnit": "ms",
+        "fallbackUsed": false
+      },
+      "label": "default",
+      "normalizedWire": 0.0004999999888241291,
+      "physicalSeconds": 0.004999999888241291
+    },
+    {
+      "descriptorKey": "env1.attack",
+      "format": {
+        "accessibleText": "10 s",
+        "accessibleUnit": "s",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "10.0 s",
+        "compactUnit": "s",
+        "fallbackUsed": false
+      },
+      "label": "maximum",
+      "normalizedWire": 1.0,
+      "physicalSeconds": 10.0
+    },
+    {
+      "descriptorKey": "env1.decay",
+      "format": {
+        "accessibleText": "1.0000000474974513 ms",
+        "accessibleUnit": "ms",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "1.0 ms",
+        "compactUnit": "ms",
+        "fallbackUsed": false
+      },
+      "label": "minimum",
+      "normalizedWire": 0.0,
+      "physicalSeconds": 0.0010000000474974513
+    },
+    {
+      "descriptorKey": "env1.decay",
+      "format": {
+        "accessibleText": "200.00000298023238 ms",
+        "accessibleUnit": "ms",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "200.0 ms",
+        "compactUnit": "ms",
+        "fallbackUsed": false
+      },
+      "label": "default",
+      "normalizedWire": 0.5349951046291602,
+      "physicalSeconds": 0.20000000298023238
+    },
+    {
+      "descriptorKey": "env1.decay",
+      "format": {
+        "accessibleText": "20 s",
+        "accessibleUnit": "s",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "20.0 s",
+        "compactUnit": "s",
+        "fallbackUsed": false
+      },
+      "label": "maximum",
+      "normalizedWire": 1.0,
+      "physicalSeconds": 20.0
+    },
+    {
+      "descriptorKey": "env1.release",
+      "format": {
+        "accessibleText": "1.0000000474974513 ms",
+        "accessibleUnit": "ms",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "1.0 ms",
+        "compactUnit": "ms",
+        "fallbackUsed": false
+      },
+      "label": "minimum",
+      "normalizedWire": 0.0,
+      "physicalSeconds": 0.0010000000474974513
+    },
+    {
+      "descriptorKey": "env1.release",
+      "format": {
+        "accessibleText": "200.00000298023238 ms",
+        "accessibleUnit": "ms",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "200.0 ms",
+        "compactUnit": "ms",
+        "fallbackUsed": false
+      },
+      "label": "default",
+      "normalizedWire": 0.5349951046291602,
+      "physicalSeconds": 0.20000000298023238
+    },
+    {
+      "descriptorKey": "env1.release",
+      "format": {
+        "accessibleText": "20 s",
+        "accessibleUnit": "s",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "20.0 s",
+        "compactUnit": "s",
+        "fallbackUsed": false
+      },
+      "label": "maximum",
+      "normalizedWire": 1.0,
+      "physicalSeconds": 20.0
+    }
+  ],
+  "directRows": [
+    {
+      "format": {
+        "accessibleText": "0 ms",
+        "accessibleUnit": "ms",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "0.0 ms",
+        "compactUnit": "ms",
+        "fallbackUsed": false
+      },
+      "physicalSeconds": 0.0
+    },
+    {
+      "format": {
+        "accessibleText": "10.25 ms",
+        "accessibleUnit": "ms",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "10.2 ms",
+        "compactUnit": "ms",
+        "fallbackUsed": false
+      },
+      "physicalSeconds": 0.01025
+    },
+    {
+      "format": {
+        "accessibleText": "999.94 ms",
+        "accessibleUnit": "ms",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "999.9 ms",
+        "compactUnit": "ms",
+        "fallbackUsed": false
+      },
+      "physicalSeconds": 0.99994
+    },
+    {
+      "format": {
+        "accessibleText": "1.2345 s",
+        "accessibleUnit": "s",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "1.23 s",
+        "compactUnit": "s",
+        "fallbackUsed": false
+      },
+      "physicalSeconds": 1.2345
+    },
+    {
+      "format": {
+        "accessibleText": "9.999 s",
+        "accessibleUnit": "s",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "10.00 s",
+        "compactUnit": "s",
+        "fallbackUsed": false
+      },
+      "physicalSeconds": 9.999
+    },
+    {
+      "format": {
+        "accessibleText": "10 s",
+        "accessibleUnit": "s",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "10.0 s",
+        "compactUnit": "s",
+        "fallbackUsed": false
+      },
+      "physicalSeconds": 10.0
+    },
+    {
+      "format": {
+        "accessibleText": "120 s",
+        "accessibleUnit": "s",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "120.0 s",
+        "compactUnit": "s",
+        "fallbackUsed": false
+      },
+      "physicalSeconds": 120.0
+    },
+    {
+      "format": {
+        "accessibleText": "150 s",
+        "accessibleUnit": "s",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "150 s",
+        "compactUnit": "s",
+        "fallbackUsed": true
+      },
+      "physicalSeconds": 150.0
+    },
+    {
+      "format": {
+        "accessibleText": "0.0001 s",
+        "accessibleUnit": "s",
+        "budget": {
+          "maxUnicodeScalars": 8,
+          "precisionPolicy": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s"
+        },
+        "compactText": "0.0001 s",
+        "compactUnit": "s",
+        "fallbackUsed": true
+      },
+      "physicalSeconds": 0.0001
+    }
+  ],
+  "exactAccessibleValues": "accessible_text is the shortest-round-trip f64 rendering in the same compact unit when conversion applies",
+  "existingImplementationAssessment": "canonical readout already emits compact physical time text, but it does not expose a precision-budget contract, separate exact accessible text or unit-preserving out-of-domain fallback; this helper adds those semantics without changing canonical parsing or DSP",
+  "fixture": "fw43-compact-physical-time",
+  "helperApi": "rizz_forge_visual_model::compact_time_format(seconds) -> CompactPhysicalText",
+  "invalidRows": [
+    {
+      "error": "Unsupported compact time value",
+      "input": "NaN"
+    },
+    {
+      "error": "Unsupported compact time value",
+      "input": "inf"
+    },
+    {
+      "error": "Unsupported compact time value",
+      "input": "-0.001"
+    }
+  ],
+  "precisionBudget": "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s; compact text at most8 Unicode scalars",
+  "runeCallSite": {
+    "function": "tile",
+    "integrationPoint": "replace/augment the label construction for descriptors whose unit is s, then put CompactPhysicalText.accessible_text in the lane accessibility value; no Rune edit made here",
+    "line": 430,
+    "path": "experimental/rune/src/studio/forge/controls.rs",
+    "readoutKeyPattern": "forge-readout-{key}"
+  },
+  "schema": 1,
+  "studioConsumerPin": "875754ee96447c7c7c05dc4c56e8f983c33d70ea",
+  "unitPreservingFallback": "finite positive values outside0.0005..=120 s stay exact in seconds with unit s; negative/nonfinite input is an error"
+}

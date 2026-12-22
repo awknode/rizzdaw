@@ -1,0 +1,366 @@
+{
+  "boundaries": [
+    "control/UI-thread formatting reference only; allocates strings and is not audio-thread code",
+    "no Studio/Rune runtime rendering measurement",
+    "no Studio, Rune, DSP or production consumer file was modified"
+  ],
+  "deliverableKind": "small host-consumable helpers plus descriptor-driven examples",
+  "exactAccessibleValues": "frequency accessible_text is the shortest-round-trip f64 rendering in the compact unit; ratio accessible_text carries shortest-round-trip ratio and percent forms",
+  "existingImplementationAssessment": "canonical readout already compactly formats frequency, and Rune matrix depth already displays signed percent, but neither exposes a shared explicit precision budget plus exact accessible value and unit-preserving fallback; these helpers add those semantics without changing canonical parsing or DSP",
+  "fixture": "fw44-compact-frequency-bipolar-ratio",
+  "frequencyBudget": "0.01 Hz resolution below1 kHz;0.001 kHz below10 kHz;0.01 kHz at/above10 kHz; compact text at most9 Unicode scalars",
+  "frequencyDescriptorRows": [
+    {
+      "descriptorKey": "filter1.cutoff",
+      "format": {
+        "accessibleText": "20 Hz",
+        "accessibleUnit": "Hz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "20.00 Hz",
+        "compactUnit": "Hz",
+        "fallbackUsed": false
+      },
+      "label": "minimum",
+      "normalizedWire": 0.0,
+      "physicalHz": 20.0
+    },
+    {
+      "descriptorKey": "filter1.cutoff",
+      "format": {
+        "accessibleText": "0.9999999999999999 kHz",
+        "accessibleUnit": "kHz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "1.000 kHz",
+        "compactUnit": "kHz",
+        "fallbackUsed": false
+      },
+      "label": "default",
+      "normalizedWire": 0.5663233347786729,
+      "physicalHz": 999.9999999999999
+    },
+    {
+      "descriptorKey": "filter1.cutoff",
+      "format": {
+        "accessibleText": "20 kHz",
+        "accessibleUnit": "kHz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "20.00 kHz",
+        "compactUnit": "kHz",
+        "fallbackUsed": false
+      },
+      "label": "maximum",
+      "normalizedWire": 1.0,
+      "physicalHz": 20000.0
+    },
+    {
+      "descriptorKey": "lfo1.rate",
+      "format": {
+        "accessibleText": "0.009999999776482582 Hz",
+        "accessibleUnit": "Hz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "0.009999999776482582 Hz",
+        "compactUnit": "Hz",
+        "fallbackUsed": true
+      },
+      "label": "minimum",
+      "normalizedWire": 0.0,
+      "physicalHz": 0.009999999776482582
+    },
+    {
+      "descriptorKey": "lfo1.rate",
+      "format": {
+        "accessibleText": "1.0000000000000004 Hz",
+        "accessibleUnit": "Hz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "1.00 Hz",
+        "compactUnit": "Hz",
+        "fallbackUsed": false
+      },
+      "label": "default",
+      "normalizedWire": 0.5552378386624476,
+      "physicalHz": 1.0000000000000004
+    },
+    {
+      "descriptorKey": "lfo1.rate",
+      "format": {
+        "accessibleText": "40 Hz",
+        "accessibleUnit": "Hz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "40.00 Hz",
+        "compactUnit": "Hz",
+        "fallbackUsed": false
+      },
+      "label": "maximum",
+      "normalizedWire": 1.0,
+      "physicalHz": 40.0
+    }
+  ],
+  "frequencyDirectRows": [
+    {
+      "format": {
+        "accessibleText": "0 Hz",
+        "accessibleUnit": "Hz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "0.00 Hz",
+        "compactUnit": "Hz",
+        "fallbackUsed": false
+      },
+      "physicalHz": 0.0
+    },
+    {
+      "format": {
+        "accessibleText": "0.01 Hz",
+        "accessibleUnit": "Hz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "0.01 Hz",
+        "compactUnit": "Hz",
+        "fallbackUsed": false
+      },
+      "physicalHz": 0.01
+    },
+    {
+      "format": {
+        "accessibleText": "20 Hz",
+        "accessibleUnit": "Hz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "20.00 Hz",
+        "compactUnit": "Hz",
+        "fallbackUsed": false
+      },
+      "physicalHz": 20.0
+    },
+    {
+      "format": {
+        "accessibleText": "112.47 Hz",
+        "accessibleUnit": "Hz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "112.47 Hz",
+        "compactUnit": "Hz",
+        "fallbackUsed": false
+      },
+      "physicalHz": 112.47
+    },
+    {
+      "format": {
+        "accessibleText": "999.99 Hz",
+        "accessibleUnit": "Hz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "999.99 Hz",
+        "compactUnit": "Hz",
+        "fallbackUsed": false
+      },
+      "physicalHz": 999.99
+    },
+    {
+      "format": {
+        "accessibleText": "1 kHz",
+        "accessibleUnit": "kHz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "1.000 kHz",
+        "compactUnit": "kHz",
+        "fallbackUsed": false
+      },
+      "physicalHz": 1000.0
+    },
+    {
+      "format": {
+        "accessibleText": "8.8 kHz",
+        "accessibleUnit": "kHz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "8.800 kHz",
+        "compactUnit": "kHz",
+        "fallbackUsed": false
+      },
+      "physicalHz": 8800.0
+    },
+    {
+      "format": {
+        "accessibleText": "20 kHz",
+        "accessibleUnit": "kHz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "20.00 kHz",
+        "compactUnit": "kHz",
+        "fallbackUsed": false
+      },
+      "physicalHz": 20000.0
+    },
+    {
+      "format": {
+        "accessibleText": "21000 Hz",
+        "accessibleUnit": "Hz",
+        "budget": {
+          "maxUnicodeScalars": 9,
+          "precisionPolicy": "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz"
+        },
+        "compactText": "21000 Hz",
+        "compactUnit": "Hz",
+        "fallbackUsed": true
+      },
+      "physicalHz": 21000.0
+    }
+  ],
+  "helperApis": [
+    "rizz_forge_visual_model::compact_frequency_format(hz) -> CompactPhysicalText",
+    "rizz_forge_visual_model::bipolar_ratio_format(value) -> BipolarRatioText"
+  ],
+  "ratioBudget": "signed percent to0.1% and signed ratio to0.001 within ±1; compact text at most7 Unicode scalars",
+  "ratioDescriptor": {
+    "key": "matrix.1.depth",
+    "max": 1.0,
+    "min": -1.0,
+    "unit": "r"
+  },
+  "ratioRows": [
+    {
+      "format": {
+        "accessibleText": "-1 ratio (-100%)",
+        "budget": {
+          "maxUnicodeScalars": 7,
+          "precisionPolicy": "signed percent uses 0.1% and signed ratio uses 0.001 within ±1"
+        },
+        "compactText": "-100.0%",
+        "fallbackUsed": false,
+        "percentText": "-100%",
+        "polarity": "Negative",
+        "ratioText": "-1.000 ratio"
+      },
+      "ratio": -1.0
+    },
+    {
+      "format": {
+        "accessibleText": "-0.325 ratio (-32.5%)",
+        "budget": {
+          "maxUnicodeScalars": 7,
+          "precisionPolicy": "signed percent uses 0.1% and signed ratio uses 0.001 within ±1"
+        },
+        "compactText": "-32.5%",
+        "fallbackUsed": false,
+        "percentText": "-32.5%",
+        "polarity": "Negative",
+        "ratioText": "-0.325 ratio"
+      },
+      "ratio": -0.325
+    },
+    {
+      "format": {
+        "accessibleText": "0 ratio (0%)",
+        "budget": {
+          "maxUnicodeScalars": 7,
+          "precisionPolicy": "signed percent uses 0.1% and signed ratio uses 0.001 within ±1"
+        },
+        "compactText": "0.0%",
+        "fallbackUsed": false,
+        "percentText": "0%",
+        "polarity": "Zero",
+        "ratioText": "0.000 ratio"
+      },
+      "ratio": 0.0
+    },
+    {
+      "format": {
+        "accessibleText": "+0.32 ratio (+32%)",
+        "budget": {
+          "maxUnicodeScalars": 7,
+          "precisionPolicy": "signed percent uses 0.1% and signed ratio uses 0.001 within ±1"
+        },
+        "compactText": "+32.0%",
+        "fallbackUsed": false,
+        "percentText": "+32%",
+        "polarity": "Positive",
+        "ratioText": "+0.320 ratio"
+      },
+      "ratio": 0.32
+    },
+    {
+      "format": {
+        "accessibleText": "+1 ratio (+100%)",
+        "budget": {
+          "maxUnicodeScalars": 7,
+          "precisionPolicy": "signed percent uses 0.1% and signed ratio uses 0.001 within ±1"
+        },
+        "compactText": "+100.0%",
+        "fallbackUsed": false,
+        "percentText": "+100%",
+        "polarity": "Positive",
+        "ratioText": "+1.000 ratio"
+      },
+      "ratio": 1.0
+    },
+    {
+      "format": {
+        "accessibleText": "+1.25 ratio (+125%)",
+        "budget": {
+          "maxUnicodeScalars": 7,
+          "precisionPolicy": "signed percent uses 0.1% and signed ratio uses 0.001 within ±1"
+        },
+        "compactText": "+125.0%",
+        "fallbackUsed": true,
+        "percentText": "+125%",
+        "polarity": "Positive",
+        "ratioText": "+1.25 ratio"
+      },
+      "ratio": 1.25
+    }
+  ],
+  "runeCallSites": {
+    "bipolarRatio": {
+      "function": "DepthLane::view",
+      "integrationPoint": "replace the inline percent construction with bipolar_ratio_format and use accessible_text for a11y_value; no Rune edit made here",
+      "line": 148,
+      "path": "experimental/rune/src/studio/forge/matrix.rs",
+      "readoutKeyPattern": "forge-matrix-{slot}-depth"
+    },
+    "frequency": {
+      "function": "tile",
+      "integrationPoint": "use compact_frequency_format for descriptors whose unit is Hz and publish accessible_text as the lane accessibility value; no Rune edit made here",
+      "line": 430,
+      "path": "experimental/rune/src/studio/forge/controls.rs",
+      "readoutKeyPattern": "forge-readout-{key}"
+    }
+  },
+  "schema": 1,
+  "studioConsumerPin": "875754ee96447c7c7c05dc4c56e8f983c33d70ea",
+  "unitPreservingFallback": "out-of-domain finite frequency remains exact in Hz; out-of-range finite ratio remains signed ratio/percent and is marked fallback rather than clamped"
+}

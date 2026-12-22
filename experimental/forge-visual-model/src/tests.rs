@@ -4652,3 +4652,137 @@ fn fw42_fixture_preserves_keyboard_reset_compare_cancel_evidence() {
         "PARTIALLY UNMEASURED"
     );
 }
+
+#[test]
+fn compact_time_format_preserves_budget_exact_accessibility_and_fallback() {
+    use crate::compact_time_format;
+    let attack = compact_time_format(0.01025).unwrap();
+    assert_eq!(attack.compact_text, "10.2 ms");
+    assert_eq!(attack.accessible_text, "10.25 ms");
+    assert_eq!(attack.compact_unit, "ms");
+    assert!(!attack.fallback_used);
+    assert!(attack.compact_text.chars().count() <= 8);
+
+    let boundary = compact_time_format(0.99994).unwrap();
+    assert_eq!(boundary.compact_text, "999.9 ms");
+    assert_eq!(boundary.accessible_text, "999.94 ms");
+    let seconds = compact_time_format(1.2345).unwrap();
+    assert_eq!(seconds.compact_text, "1.23 s");
+    assert_eq!(seconds.accessible_text, "1.2345 s");
+    let fallback = compact_time_format(150.).unwrap();
+    assert_eq!(fallback.compact_text, "150 s");
+    assert_eq!(fallback.accessible_text, "150 s");
+    assert!(fallback.fallback_used);
+    assert!(compact_time_format(-0.001).is_err());
+    assert!(compact_time_format(f64::NAN).is_err());
+}
+
+#[test]
+fn compact_frequency_format_preserves_budget_exact_accessibility_and_fallback() {
+    use crate::compact_frequency_format;
+    let low = compact_frequency_format(112.47).unwrap();
+    assert_eq!(low.compact_text, "112.47 Hz");
+    assert_eq!(low.accessible_text, "112.47 Hz");
+    let crossover = compact_frequency_format(1000.).unwrap();
+    assert_eq!(crossover.compact_text, "1.000 kHz");
+    assert_eq!(crossover.accessible_text, "1 kHz");
+    let high = compact_frequency_format(20_000.).unwrap();
+    assert_eq!(high.compact_text, "20.00 kHz");
+    assert_eq!(high.accessible_text, "20 kHz");
+    assert!(!high.fallback_used);
+    let fallback = compact_frequency_format(21_000.).unwrap();
+    assert_eq!(fallback.compact_text, "21000 Hz");
+    assert_eq!(fallback.accessible_text, "21000 Hz");
+    assert!(fallback.fallback_used);
+    assert!(compact_frequency_format(-1.).is_err());
+}
+
+#[test]
+fn bipolar_ratio_format_is_signed_exact_and_never_clamps_fallback() {
+    use crate::{BipolarPolarity, bipolar_ratio_format};
+    let positive = bipolar_ratio_format(0.32).unwrap();
+    assert_eq!(positive.compact_text, "+32.0%");
+    assert_eq!(positive.ratio_text, "+0.320 ratio");
+    assert_eq!(positive.accessible_text, "+0.32 ratio (+32%)");
+    assert_eq!(positive.polarity, BipolarPolarity::Positive);
+    let negative = bipolar_ratio_format(-0.325).unwrap();
+    assert_eq!(negative.compact_text, "-32.5%");
+    assert_eq!(negative.polarity, BipolarPolarity::Negative);
+    let zero = bipolar_ratio_format(0.).unwrap();
+    assert_eq!(zero.compact_text, "0.0%");
+    assert_eq!(zero.polarity, BipolarPolarity::Zero);
+    let fallback = bipolar_ratio_format(1.25).unwrap();
+    assert_eq!(fallback.accessible_text, "+1.25 ratio (+125%)");
+    assert!(fallback.fallback_used);
+    assert!(bipolar_ratio_format(f64::NAN).is_err());
+}
+
+#[test]
+fn fw43_fixture_preserves_compact_time_helper_contract() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw43-compact-physical-time.json"))
+            .expect("valid FW43 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["helperApi"],
+        "rizz_forge_visual_model::compact_time_format(seconds) -> CompactPhysicalText"
+    );
+    assert_eq!(
+        fixture["runeCallSite"]["path"],
+        "experimental/rune/src/studio/forge/controls.rs"
+    );
+    assert!(fixture["runeCallSite"]["line"].as_u64().unwrap() > 0);
+    let rows = fixture["descriptorRows"].as_array().unwrap();
+    assert_eq!(rows.len(), 9);
+    assert!(
+        rows.iter()
+            .all(|row| row["format"]["budget"]["maxUnicodeScalars"] == 8)
+    );
+    let direct = fixture["directRows"].as_array().unwrap();
+    assert!(
+        direct
+            .iter()
+            .any(|row| row["format"]["fallbackUsed"] == true)
+    );
+    assert_eq!(fixture["invalidRows"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn fw44_fixture_preserves_frequency_and_ratio_helper_contracts() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw44-compact-frequency-bipolar-ratio.json"
+    ))
+    .expect("valid FW44 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["runeCallSites"]["frequency"]["path"],
+        "experimental/rune/src/studio/forge/controls.rs"
+    );
+    assert_eq!(
+        fixture["runeCallSites"]["bipolarRatio"]["path"],
+        "experimental/rune/src/studio/forge/matrix.rs"
+    );
+    let frequency = fixture["frequencyDirectRows"].as_array().unwrap();
+    assert!(
+        frequency
+            .iter()
+            .any(|row| row["format"]["compactText"] == "20.00 kHz")
+    );
+    assert!(
+        frequency
+            .iter()
+            .any(|row| row["format"]["fallbackUsed"] == true)
+    );
+    let ratios = fixture["ratioRows"].as_array().unwrap();
+    assert!(
+        ratios
+            .iter()
+            .any(|row| row["format"]["compactText"] == "+32.0%")
+    );
+    assert!(
+        ratios
+            .iter()
+            .any(|row| row["format"]["fallbackUsed"] == true)
+    );
+    assert_eq!(fixture["ratioDescriptor"]["unit"], "r");
+}

@@ -1965,3 +1965,228 @@ pub fn time_varying_oscillator_preview_key(
         cycles_per_sample_bits: nonzero_key_bits64(input.cycles_per_sample),
     })
 }
+
+/// Explicit compact-text budget returned by the physical formatting helpers.
+/// These helpers allocate strings and are control/UI-thread reference code;
+/// they are not audio-thread formatting utilities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhysicalFormatBudget {
+    /// Maximum Unicode scalar values permitted in `compact_text`.
+    pub max_unicode_scalars: usize,
+    /// Exact rounding/precision rule used before unit attachment.
+    pub precision_policy: &'static str,
+}
+
+/// Compact visual text plus an exact accessible value for one physical-unit
+/// number. `compact_text` may round within the returned budget;
+/// `accessible_text` is the shortest-round-trip rendering of the input
+/// in the same physical unit whenever the compact conversion applies. Fallback never drops the unit: values
+/// outside the compact presentation domain remain in the input unit instead
+/// of being silently clamped or exposed as a bare normalized number.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompactPhysicalText {
+    pub compact_text: String,
+    pub accessible_text: String,
+    pub compact_unit: &'static str,
+    pub accessible_unit: &'static str,
+    pub fallback_used: bool,
+    pub budget: PhysicalFormatBudget,
+}
+
+pub const COMPACT_TIME_BUDGET: PhysicalFormatBudget = PhysicalFormatBudget {
+    max_unicode_scalars: 8,
+    precision_policy: "0..1 s rounds to 0.1 ms; 1..10 s to 0.01 s; 10..=120 s to 0.1 s",
+};
+pub const COMPACT_FREQUENCY_BUDGET: PhysicalFormatBudget = PhysicalFormatBudget {
+    max_unicode_scalars: 9,
+    precision_policy: "Hz values use 0.01 Hz below 1 kHz; kHz values use 0.001 kHz below 10 kHz and 0.01 kHz at and above 10 kHz",
+};
+pub const BIPOLAR_RATIO_BUDGET: PhysicalFormatBudget = PhysicalFormatBudget {
+    max_unicode_scalars: 7,
+    precision_policy: "signed percent uses 0.1% and signed ratio uses 0.001 within ±1",
+};
+
+fn exact_number_text(value: f64) -> String {
+    if value == 0.0 {
+        "0".into()
+    } else {
+        format!("{value}")
+    }
+}
+
+fn finite_nonnegative(value: f64, name: &str) -> Result<(), String> {
+    if value.is_finite() && value >= 0.0 {
+        Ok(())
+    } else {
+        Err(format!("Unsupported compact {name} value"))
+    }
+}
+
+/// Format a physical time in seconds for compact Forge readouts. Compact
+/// conversion covers zero through120 seconds. Positive values outside that
+/// domain use the unit-preserving fallback in seconds rather than invented
+/// minutes or a bare normalized control position.
+pub fn compact_time_format(seconds: f64) -> Result<CompactPhysicalText, String> {
+    finite_nonnegative(seconds, "time")?;
+    let in_domain = seconds == 0.0 || (0.0005..=120.0).contains(&seconds);
+    if !in_domain {
+        let exact = exact_number_text(seconds);
+        return Ok(CompactPhysicalText {
+            compact_text: format!("{exact} s"),
+            accessible_text: format!("{exact} s"),
+            compact_unit: "s",
+            accessible_unit: "s",
+            fallback_used: true,
+            budget: COMPACT_TIME_BUDGET,
+        });
+    }
+    let (scaled, unit, decimals) = if seconds < 1.0 {
+        (seconds * 1000.0, "ms", 1)
+    } else if seconds < 10.0 {
+        (seconds, "s", 2)
+    } else {
+        (seconds, "s", 1)
+    };
+    let compact_number = format!("{scaled:.decimals$}");
+    let compact_text = format!("{compact_number} {unit}");
+    if compact_text.chars().count() > COMPACT_TIME_BUDGET.max_unicode_scalars {
+        let exact = exact_number_text(seconds);
+        return Ok(CompactPhysicalText {
+            compact_text: format!("{exact} s"),
+            accessible_text: format!("{exact} s"),
+            compact_unit: "s",
+            accessible_unit: "s",
+            fallback_used: true,
+            budget: COMPACT_TIME_BUDGET,
+        });
+    }
+    let exact = exact_number_text(scaled);
+    Ok(CompactPhysicalText {
+        compact_text,
+        accessible_text: format!("{exact} {unit}"),
+        compact_unit: unit,
+        accessible_unit: unit,
+        fallback_used: false,
+        budget: COMPACT_TIME_BUDGET,
+    })
+}
+
+/// Format a physical frequency in hertz for compact Forge readouts. Compact
+/// conversion covers zero and0.01 Hz through20 kHz, the union of the current
+/// Forge free-rate/filter presentation domains. Out-of-domain finite values
+/// stay in hertz instead of being clamped or hidden.
+pub fn compact_frequency_format(hz: f64) -> Result<CompactPhysicalText, String> {
+    finite_nonnegative(hz, "frequency")?;
+    let in_domain = hz == 0.0 || (0.01..=20_000.0).contains(&hz);
+    if !in_domain {
+        let exact = exact_number_text(hz);
+        return Ok(CompactPhysicalText {
+            compact_text: format!("{exact} Hz"),
+            accessible_text: format!("{exact} Hz"),
+            compact_unit: "Hz",
+            accessible_unit: "Hz",
+            fallback_used: true,
+            budget: COMPACT_FREQUENCY_BUDGET,
+        });
+    }
+    let (scaled, unit, decimals) = if hz >= 1000.0 * (1.0 - 1e-12) {
+        (hz / 1000.0, "kHz", if hz >= 10_000.0 { 2 } else { 3 })
+    } else {
+        (hz, "Hz", 2)
+    };
+    let compact_text = format!("{scaled:.decimals$} {unit}");
+    if compact_text.chars().count() > COMPACT_FREQUENCY_BUDGET.max_unicode_scalars {
+        let exact = exact_number_text(hz);
+        return Ok(CompactPhysicalText {
+            compact_text: format!("{exact} Hz"),
+            accessible_text: format!("{exact} Hz"),
+            compact_unit: "Hz",
+            accessible_unit: "Hz",
+            fallback_used: true,
+            budget: COMPACT_FREQUENCY_BUDGET,
+        });
+    }
+    let exact = exact_number_text(scaled);
+    Ok(CompactPhysicalText {
+        compact_text,
+        accessible_text: format!("{exact} {unit}"),
+        compact_unit: unit,
+        accessible_unit: unit,
+        fallback_used: false,
+        budget: COMPACT_FREQUENCY_BUDGET,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BipolarPolarity {
+    Negative,
+    Zero,
+    Positive,
+}
+
+/// Signed ratio/percent text for bipolar Forge controls. Compact percent keeps
+/// an explicit sign for nonzero values; exact accessible text carries both the
+/// unrounded ratio and percent forms. Finite values outside ±1 are preserved
+/// and marked fallback rather than clamped.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BipolarRatioText {
+    pub compact_text: String,
+    pub accessible_text: String,
+    pub ratio_text: String,
+    pub percent_text: String,
+    pub polarity: BipolarPolarity,
+    pub fallback_used: bool,
+    pub budget: PhysicalFormatBudget,
+}
+
+fn signed_exact_number(value: f64) -> String {
+    if value > 0.0 {
+        format!("+{}", exact_number_text(value))
+    } else {
+        exact_number_text(value)
+    }
+}
+
+/// Format a bipolar ratio in the Forge `-1..=1` convention. The compact
+/// presentation is signed percent; ratio text is signed with three decimals
+/// inside the normal domain.
+pub fn bipolar_ratio_format(value: f64) -> Result<BipolarRatioText, String> {
+    if !value.is_finite() {
+        return Err("Unsupported bipolar ratio value".into());
+    }
+    let polarity = if value < 0.0 {
+        BipolarPolarity::Negative
+    } else if value > 0.0 {
+        BipolarPolarity::Positive
+    } else {
+        BipolarPolarity::Zero
+    };
+    let percent = value * 100.0;
+    let fallback_used = !(-1.0..=1.0).contains(&value);
+    let sign = if value > 0.0 { "+" } else { "" };
+    let compact_text = format!("{sign}{percent:.1}%");
+    let ratio_text = if fallback_used {
+        format!("{} ratio", signed_exact_number(value))
+    } else {
+        format!("{sign}{value:.3} ratio")
+    };
+    let percent_text = format!("{}%", signed_exact_number(percent));
+    let accessible_text = format!(
+        "{} ratio ({}%)",
+        signed_exact_number(value),
+        signed_exact_number(percent)
+    );
+    Ok(BipolarRatioText {
+        compact_text: if compact_text.chars().count() <= BIPOLAR_RATIO_BUDGET.max_unicode_scalars {
+            compact_text
+        } else {
+            percent_text.clone()
+        },
+        accessible_text,
+        ratio_text,
+        percent_text,
+        polarity,
+        fallback_used,
+        budget: BIPOLAR_RATIO_BUDGET,
+    })
+}
