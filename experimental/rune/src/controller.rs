@@ -226,7 +226,7 @@ impl DocumentController {
         if target.is_none() {
             let (loaded, observed) = project::read_session(&path, true)?;
             ensure!(
-                observed.as_ref() == Some(&digest) && loaded.document == *saved,
+                observed.as_ref() == Some(&digest) && loaded.document == saved,
                 "Save As file changed during publication · choose another name"
             );
         }
