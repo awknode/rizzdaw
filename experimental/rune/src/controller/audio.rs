@@ -517,9 +517,24 @@ impl Audio {
         // disabled slot. Neither permits an unsavable wrapper in history.
         // Check the score in memory before touching the host or live plan.
         for track in doc.tracks() {
-            if let Some(slot) = track.native_instrument()
-                && !super::forge::live_midi(track)
-            {
+            let Some(slot) = track.native_instrument() else {
+                continue;
+            };
+            if super::forge::live_midi(track) {
+                // Plan compilation skips disabled MIDI. Use the same in-memory
+                // validation as Save; never resolve a print file during rebuild.
+                if !slot.enabled {
+                    let dsp = DspProcessorFactory::new();
+                    let forge = rizzdaw_cli::forge::ProjectForge::new(
+                        &self.project,
+                        &super::project::Builtins,
+                        &dsp,
+                    );
+                    forge.verify(doc, track, slot).with_context(|| {
+                        format!("Keep valid MIDI on disabled Forge track {}", track.name())
+                    })?;
+                }
+            } else {
                 let map = ConstantTempoMap::new(doc.tempo(), self.config.sample_rate)?;
                 rizz_engine::forge_score::read(doc, track, slot.id, &map, &mut Default::default())
                     .map_err(|why| {

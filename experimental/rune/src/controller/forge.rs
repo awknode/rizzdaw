@@ -162,6 +162,17 @@ pub fn read_forge_slot(track: &Track) -> Result<Option<ForgeSlotView>, String> {
     }))
 }
 
+// Only check clips entering Forge. Preserve existing projects and undo snapshots.
+pub(super) fn check_source_levels(clip: &rizz_core::Clip) -> Result<()> {
+    ensure!(
+        clip.gain_db() == Db::UNITY
+            && clip.fade_in() == Ticks::ZERO
+            && clip.fade_out() == Ticks::ZERO,
+        "Reset clip gain to 0 dB and remove fades before assigning MIDI to Forge"
+    );
+    Ok(())
+}
+
 pub fn has_forge(track: &Track) -> bool {
     if track.native_instrument().is_some() {
         return true;

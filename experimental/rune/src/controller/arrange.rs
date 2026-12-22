@@ -158,6 +158,9 @@ impl DocumentController {
         );
         ensure!(!contents.is_empty() && at >= 0, "copy clips first");
         for clip in contents.clips() {
+            if super::forge::live_midi(target) {
+                super::forge::check_source_levels(clip)?;
+            }
             let fields = unlocked(clip.passthrough())?;
             ensure!(
                 !fields.contains_key("org.rizzdaw.link") && !has_pair_marker(clip, None),
@@ -280,6 +283,9 @@ impl DocumentController {
                 .track(id)
                 .context("Missing destination track")?;
             editable(destination)?;
+            if super::forge::live_midi(destination) && destination.clip(clip).is_none() {
+                super::forge::check_source_levels(current)?;
+            }
             ensure!(
                 !self.track_has_pairs(destination),
                 "Resolve destination comp or crossfade first"

@@ -49,6 +49,7 @@ pub(super) fn check_assignment(track: &Track) -> Result<()> {
             .context("Forge score exceeds 1 MiB")?;
         let grid = DocumentController::midi_grid(clip)
             .context("Forge needs a dedicated editable MIDI track")?;
+        check_source_levels(clip)?;
         remaining = remaining
             .checked_sub(grid.notes.len())
             .context("Forge score exceeds 4096 notes")?;

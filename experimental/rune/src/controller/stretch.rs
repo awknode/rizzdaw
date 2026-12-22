@@ -95,6 +95,12 @@ impl DocumentController {
             .iter()
             .find(|t| t.clip(id).is_some())
             .context("Select a clip")?;
+        // A retained score owns its backing, even with the instrument disabled.
+        // A same-length reverse could otherwise replace the verified PCM too.
+        ensure!(
+            !super::forge::has_forge(lane),
+            "Keep the Forge print intact · stretch a separate audio copy"
+        );
         guard(
             lane.passthrough(),
             self.extensions.tracks.get(&lane.id()),
