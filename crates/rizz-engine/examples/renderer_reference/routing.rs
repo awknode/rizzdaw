@@ -416,6 +416,10 @@ fn nested(mut f: Fixture<'_>, c: &mut Capture) -> Result<(), String> {
     if let Some(notes) = f.case.get("forge_notes") {
         let preset = rizz_dsp::forge::presets::find(f.case["preset"].as_str().ok_or("preset")?)
             .ok_or("unknown factory patch")?;
+        // BoundSource checks the saved slot against the parsed JSON bytes.
+        // Factory expansion is human-readable, not the document encoding.
+        let patch: Value = serde_json::from_str(&preset.patch_json())
+            .map_err(|err| format!("factory patch {}: {err}", preset.name))?;
         let fields = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
             "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic","notes":notes
         }}});
@@ -428,7 +432,7 @@ fn nested(mut f: Fixture<'_>, c: &mut Capture) -> Result<(), String> {
             .with_native_instrument(Some(NativeInstrumentSlot {
                 id: DeviceId::from_u128(400),
                 enabled: true,
-                patch_json: preset.patch_json(),
+                patch_json: patch.to_string(),
             }))
             .with_passthrough(Passthrough::from_json(
                 r#"{"org.rizzdaw.live-midi":1}"#.to_owned(),
