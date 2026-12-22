@@ -1,6 +1,10 @@
 //! Compact create-track action strip (UIW35): a popover listing the
 //! track kinds the HOST supplies — with honest unavailable reasons —
-//! operable by single click or arrows/Enter, Escape closing with focus
+//! operable by single click or arrows/Enter, Escape closing with focus.
+//! Outside-press dismissal is host-routed: the host dispatches `Close`
+//! from its global press routing (same contract as the menu scrim);
+//! late choices after close, session replacement or re-invocation are
+//! refused at the reducer through every path.
 //! returned to the invoker. The module NEVER writes the track model and
 //! never switches pages: selection is a typed intent carrying the exact
 //! supplied kind key; Astra owns actual track creation. Self-contained
@@ -111,6 +115,9 @@ pub fn reduce<S: CreateTrackHost>(s: &mut S, action: CreateTrackAction) -> Vec<C
             if model.revision != revision {
                 return vec![];
             }
+            if !s.create_track_ui().open {
+                return vec![]; // late choice after close — ignored
+            }
             let cursor = s.create_track_ui().cursor;
             let Some(kind) = model.kinds.get(cursor) else { return vec![] };
             if kind.unavailable_reason.is_some() {
@@ -127,6 +134,9 @@ pub fn reduce<S: CreateTrackHost>(s: &mut S, action: CreateTrackAction) -> Vec<C
             let Some(model) = s.create_track_model(&strip) else { return vec![] };
             if model.revision != revision {
                 return vec![];
+            }
+            if !s.create_track_ui().open {
+                return vec![]; // late choice after close — ignored
             }
             let Some(k) = model.kinds.iter().find(|k| k.kind == kind) else { return vec![] };
             if k.unavailable_reason.is_some() {

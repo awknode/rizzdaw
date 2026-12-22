@@ -5495,3 +5495,60 @@ fn uiw45_click_open_also_hands_focus() {
     rt.frame(0.016);
     assert!(rt.state.log.iter().any(|l| l.contains("CreateRequested")), "click-open keyboard path intact");
 }
+
+// ---------------------------------------------------------------------
+// UIW46: dismissal semantics — late choices refused.
+
+#[test]
+fn uiw46_late_choices_refused_after_close() {
+    use crate::workspace_ui::create_track::{CreateTrackAction, reduce as ct_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Open then close (host-routed outside-press dismissal).
+    let rev = rt.state.create_tracks[0].revision;
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    assert!(rt.state.create_track_ui.open);
+    ct_reduce(&mut rt.state, CreateTrackAction::Close { strip: "ct".into() });
+    assert!(!rt.state.create_track_ui.open);
+    // Late confirm: refused.
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: rev });
+    assert!(intents.is_empty(), "late confirm after close refuses");
+    // Late row choice: refused.
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Choose { strip: "ct".into(), kind: "forge".into(), revision: rev });
+    assert!(intents.is_empty(), "late choose after close refuses");
+    // Session replacement: revision bump, reopen, then stale-revision confirm refuses.
+    rt.update(|s, _tx| { s.create_tracks[0].revision += 1; });
+    let live = rt.state.create_tracks[0].revision;
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: rev });
+    assert!(intents.is_empty(), "stale-session confirm refuses");
+    // New invocation: close+reopen resets cursor to first available — no
+    // carried-over position from the previous invocation.
+    ct_reduce(&mut rt.state, CreateTrackAction::CursorKey { strip: "ct".into(), dir: 1, revision: live });
+    let moved = rt.state.create_track_ui.cursor;
+    ct_reduce(&mut rt.state, CreateTrackAction::Close { strip: "ct".into() });
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    assert_ne!(rt.state.create_track_ui.cursor, moved, "new invocation resets cursor");
+    // Live confirm at the correct revision still works — guards don't over-refuse.
+    let intents = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: live });
+    assert_eq!(intents.len(), 1, "live confirm still emits");
+}
+
+#[test]
+fn uiw46_escape_restores_focus_to_invoker() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    // Focus auto-entered the list (UIW45); Escape returns it to the trigger.
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    assert!(!rt.state.create_track_ui.open, "escape closes");
+    // Focus truth: the trigger is the focus restoration target — verify by
+    // pressing Enter again: if focus is on the trigger, the chooser reopens.
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.create_track_ui.open, "focus restored to trigger — Enter reopens without manual focus");
+}
