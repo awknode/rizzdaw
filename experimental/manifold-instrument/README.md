@@ -79,12 +79,21 @@ cargo test --locked --test rt_alloc -- --test-threads=1 --nocapture
 cargo run --locked --release --example render_probe -- 16 2.0
 cargo run --locked --release --example render_probe -- 16 2.0 tail 48000
 cargo run --locked --release --example render_probe -- 4 2.0 bow 48000
+cargo run --locked --release --example bow_headroom_probe -- 'Glass Bow' 8 2.0 48000
 ```
 
 `render_probe` arguments are `[voices] [seconds] [stress|tail|bow] [sample_rate]`;
 the default remains the original 48 kHz continuous stress mode. `tail` releases
 all notes halfway through, and `bow` uses `BowNoteOn` with `bowPressure` 0.75
 without generating a pluck.
+
+`bow_headroom_probe` arguments are `[preset] [1|4|8] [hold_seconds] [sample_rate]`.
+It simulates the Rune typing keybed velocity exactly (`96/127`) with bow-only
+attacks. The one-note probe uses C4; four notes use C4/E4/G4/B4; eight notes
+use C4/D4/E4/F4/G4/A4/B4/C5, all reachable typing-key pitches. It reports
+sustained peak/RMS, counts of samples whose absolute value exceeds ±1 before
+release, exact repeat equality and post-release silence. The probe applies the
+preset directly and makes no hidden gain change.
 
 ## Limitations
 
