@@ -31,6 +31,7 @@ use workspace_ui::drop_overlay::{DropOverlayHost, DropOverlayIntent, DropOverlay
 use workspace_ui::rack_gaps::{RackGapsHost, RackIntent, RackModel, RackSlot, RackUi};
 use workspace_ui::panel_drop::{DropScope, DropZone, PanelDropHost, PanelDropIntent, PanelDropModel, PanelDropTarget, PanelDropUi};
 use workspace_ui::console_nav::{ConsoleNavHost, ConsoleNavIntent, ConsoleNavModel, ConsoleNavUi, NavChannel, NavKind};
+use workspace_ui::meter_detail::{MeterDetailHost, MeterDetailIntent, MeterDetailModel, MeterDetailUi, MeterStatus};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -59,6 +60,8 @@ pub struct Preview {
     panel_drops: Vec<PanelDropModel>,
     console_nav_ui: ConsoleNavUi,
     console_navs: Vec<ConsoleNavModel>,
+    meter_detail_ui: MeterDetailUi,
+    meters: Vec<MeterDetailModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -275,6 +278,17 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            meter_detail_ui: MeterDetailUi::default(),
+            meters: vec![MeterDetailModel {
+                key: "meter".to_owned(),
+                channel: "ch20".to_owned(),
+                status: MeterStatus::Live,
+                peak_db: Some(-3.2),
+                hold_db: Some(-1.5),
+                rms_db: Some(-18.7),
+                gain_reduction_db: Some(-4.6),
+                revision: 1,
+            }],
             console_nav_ui: ConsoleNavUi::default(),
             console_navs: vec![{
                 // 32 synthetic bank channels: 8 in group "drums", 8 in
@@ -505,6 +519,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::rack_gaps::view::<Preview>(s, _cx, t, &s.racks[0]));
     root = root.child(workspace_ui::panel_drop::view::<Preview>(s, _cx, t, &s.panel_drops[0]));
     root = root.child(workspace_ui::console_nav::view::<Preview>(s, _cx, t, &s.console_navs[0]));
+    root = root.child(workspace_ui::meter_detail::view::<Preview>(s, _cx, t, &s.meters[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -912,5 +927,25 @@ impl ConsoleNavHost for Preview {
                 // Scrolling is host-external; the fixture records only.
             }
         }
+    }
+}
+
+impl MeterDetailHost for Preview {
+    fn meter_detail_ui(&self) -> &MeterDetailUi {
+        &self.meter_detail_ui
+    }
+    fn meter_detail_ui_mut(&mut self) -> &mut MeterDetailUi {
+        &mut self.meter_detail_ui
+    }
+    fn meter_detail_model(&self, key: &str) -> Option<&MeterDetailModel> {
+        self.meters.iter().find(|m| m.key == key)
+    }
+    fn emit_meter_detail(&mut self, intent: MeterDetailIntent) {
+        self.log.push(format!("{intent:?}"));
+        // Host truth: reset clears peak+hold, RMS (a continuous window)
+        // is untouched.
+        self.meters[0].peak_db = None;
+        self.meters[0].hold_db = None;
+        self.meters[0].revision += 1;
     }
 }
