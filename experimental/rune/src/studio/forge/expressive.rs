@@ -1,9 +1,12 @@
-//! Original FW73–80 sounds (59dadf86). The names belong to these editor
-//! examples, not to the factory catalog or the musician's saved bank.
+//! Original FW73–80 sounds (59dadf86) and the FW217–222 Ensemble. Names
+//! belong to these examples, not the factory catalog or the user's bank.
 use super::{Dock, Draft, Editor, Page, Preset, Studio, Target, Tokens, dock, fx};
 use rizz_vm::forge::{Request, browser::custom_preset_from_draft};
 use rune::{El, col, row, text};
 use std::sync::OnceLock;
+
+#[path = "ensemble.rs"]
+mod ensemble;
 
 struct Example {
     key: &'static str,
@@ -146,6 +149,8 @@ const VOICINGS: [&str; 3] = ["Original", "Darker Close", "Brighter Open"];
 pub(super) struct State {
     voicing: usize,
     selected: Option<&'static str>,
+    ensemble: Option<usize>,
+    staged_revision: Option<u64>,
 }
 
 impl State {
@@ -169,7 +174,7 @@ impl State {
 
 const DIRTY: &str = "Apply or cancel your draft before choosing another sound";
 
-fn blocked(s: &Studio, e: &Editor, target: Target) -> Option<&'static str> {
+fn busy(s: &Studio, e: &Editor, target: Target) -> Option<&'static str> {
     if !e.writable(s, target)
         || e.page != Page::Perform
         || e.compare.comparing()
@@ -178,10 +183,33 @@ fn blocked(s: &Studio, e: &Editor, target: Target) -> Option<&'static str> {
         Some("Draft sounds need an editable Perform page")
     } else if s.forge.picker.is_some() || super::super::control_edit_active(s) {
         Some("Finish the current edit before choosing a sound")
-    } else if e.dirty() {
-        Some(DIRTY)
     } else {
         None
+    }
+}
+
+fn blocked(s: &Studio, e: &Editor, target: Target) -> Option<&'static str> {
+    busy(s, e, target).or_else(|| e.dirty().then_some(DIRTY))
+}
+
+// Reuse Compare's session key: even reopening the same slot at the same
+// revision creates a new editor. Browsing alone does not bump the draft.
+fn guard(s: &Studio, e: &Editor) -> impl Fn(&Studio) -> bool + Clone + use<> {
+    let session = s.session_id;
+    let scope = super::comparison::key(e);
+    let target = e.draft.target();
+    let ensemble = e.examples.ensemble;
+    let voicing = e.examples.voicing;
+    let dirty = e.dirty();
+    move |s| {
+        s.session_id == session
+            && s.forge.editor.as_ref().is_some_and(|e| {
+                busy(s, e, target).is_none()
+                    && super::comparison::key(e) == scope
+                    && e.examples.ensemble == ensemble
+                    && e.examples.voicing == voicing
+                    && e.dirty() == dirty
+            })
     }
 }
 
@@ -211,6 +239,9 @@ fn stage(draft: &mut Draft, index: usize, voicing: usize) -> Result<&'static str
 
 pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, dock: &Dock) -> El {
     let target = e.draft.target();
+    if let Some(index) = e.examples.ensemble {
+        return ensemble::view(s, e, t, dock, index);
+    }
     let bank = match sounds(target) {
         Ok(bank) => bank,
         Err(reason) => {
@@ -223,26 +254,47 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, dock: &Dock) -> El {
     let reason = blocked(s, e, target);
     let enabled = reason.is_none();
     let voicing = e.examples.voicing;
-    let session = s.session_id;
-    let revision = e.draft.edit_revision();
-    let current = move |s: &Studio| {
-        s.session_id == session
-            && s.forge.editor.as_ref().is_some_and(|e| {
-                blocked(s, e, target).is_none()
-                    && e.draft.edit_revision() == revision
-                    && e.examples.voicing == voicing
-            })
-    };
+    let current = guard(s, e);
     let key = "forge-example-voicing";
     let face = fx::button(t, key, VOICINGS[voicing], 126., false, enabled, |_| {})
         .label(format!("Draft sound variation: {} · next variation", VOICINGS[voicing]))
         .help("Choose a variation before loading a draft sound. This control alone changes no patch values.");
     let cycle = if enabled {
+        let current = current.clone();
         dock.button(face, key, move |s, _| {
             if current(s)
                 && let Some(e) = &mut s.forge.editor
             {
                 e.examples.voicing = (voicing + 1) % VOICINGS.len();
+            }
+        })
+    } else {
+        face
+    };
+    let key = "forge-ensemble";
+    let unavailable = reason.or_else(|| ensemble::sounds(target).err());
+    let face = fx::button(
+        t,
+        key,
+        "Ensemble ›",
+        106.,
+        false,
+        unavailable.is_none(),
+        |_| {},
+    )
+    .label("Browse six Ensemble draft sounds and playing suggestions")
+    .help(unavailable.unwrap_or(
+        "Explore keys, pad, bass, mallet, lead and percussion. Browsing keeps your current patch.",
+    ));
+    let ensemble = if unavailable.is_none() {
+        let current = current.clone();
+        dock.button(face, key, move |s, tx| {
+            if !tx.key_repeat()
+                && current(s)
+                && let Some(e) = &mut s.forge.editor
+            {
+                e.examples.ensemble = Some(0);
+                dock::focus(s, tx, "forge-ensemble-next");
             }
         })
     } else {
@@ -266,6 +318,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, dock: &Dock) -> El {
         ))
         .help(spec.description);
         let button = if enabled {
+            let current = current.clone();
             dock.button(face, spec.key, move |s, tx| {
                 if !current(s) {
                     s.notice =
@@ -310,7 +363,8 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, dock: &Dock) -> El {
                         .font(super::LABEL)
                         .color(t.text),
                 )
-                .child(cycle),
+                .child(cycle)
+                .child(ensemble),
         )
         .child(choices)
         .child(text(hint).font(super::CAPTION).color(t.secondary))
@@ -334,6 +388,7 @@ fn expressive_replacements_keep_edited_controls_and_routes_without_factory_looku
             let state = State {
                 voicing,
                 selected: Some(selected),
+                ..Default::default()
             };
             assert_eq!(draft.original(), &factory.patch);
             assert_eq!(draft.edit_revision(), 1);

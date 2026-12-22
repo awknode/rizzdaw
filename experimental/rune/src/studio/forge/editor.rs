@@ -2333,9 +2333,8 @@ mod tests {
             .and_then(|e| e.key)
     }
 
-    #[test]
-    fn perform_stages_a_named_draft_and_guards_it_until_cancel() -> anyhow::Result<()> {
-        let (_folder, mut s, track) = instrument()?;
+    fn perform_editor() -> anyhow::Result<(Folder, Runtime<Studio>, Target)> {
+        let (folder, mut s, track) = instrument()?;
         let doc = s.song.doc().clone();
         let target = Target {
             track,
@@ -2343,7 +2342,6 @@ mod tests {
             revision: s.song.ctl.document_revision(),
         };
         open(&mut s, target, None);
-        let original = s.forge.editor.as_ref().unwrap().draft.patch().clone();
         s.switch(crate::Page::Arrange);
         s.layout = Default::default();
         s.layout.bottom_tab = crate::layout::BottomTab::Devices;
@@ -2354,6 +2352,119 @@ mod tests {
         settle(&mut rt);
         rt.click("forge-tab-Perform");
         settle(&mut rt);
+        Ok((folder, rt, target))
+    }
+
+    #[test]
+    fn ensemble_browses_compares_and_unloads_only_untouched_drafts() -> anyhow::Result<()> {
+        let (_folder, mut rt, target) = perform_editor()?;
+        let doc = rt.state.song.doc().clone();
+        let original = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .patch()
+            .clone();
+        rt.click("forge-ensemble");
+        settle(&mut rt);
+        assert_eq!(active_control(&rt), "forge-ensemble-next");
+        key(&mut rt, rune::Key::Enter);
+        settle(&mut rt);
+        let e = rt.state.forge.editor.as_ref().unwrap();
+        assert_eq!(e.draft.patch(), &original);
+        assert!(!e.dirty());
+        assert!(rt.find("forge-ensemble-study").is_some());
+        reach(&mut rt, "forge-ensemble-load");
+        key(&mut rt, rune::Key::Enter);
+        settle(&mut rt);
+        assert_eq!(active_control(&rt), "forge-ensemble-unload");
+        let e = rt.state.forge.editor.as_ref().unwrap();
+        assert_eq!(e.draft.name(), "Lantern Field Pad");
+        let pad = e.draft.request().unwrap();
+        assert_eq!(pad.target, target);
+        rt.click("forge-compare");
+        settle(&mut rt);
+        let e = rt.state.forge.editor.as_mut().unwrap();
+        assert!(e.compare.comparing());
+        assert_eq!(e.compare.preview(&e.draft).unwrap().patch(), &original);
+        rt.click("forge-compare-restore");
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.forge.editor.as_ref().unwrap().draft.request(),
+            Some(pad)
+        );
+        rt.click("forge-ensemble-unload");
+        settle(&mut rt);
+        let e = rt.state.forge.editor.as_ref().unwrap();
+        assert_eq!(e.draft.patch(), &original);
+        assert!(!e.dirty());
+        for button in ["forge-ensemble-prev", "forge-ensemble-load"] {
+            rt.click(button);
+            settle(&mut rt);
+        }
+        assert_eq!(
+            rt.state.forge.editor.as_ref().unwrap().draft.name(),
+            "Hush Felt Keys"
+        );
+        edit(&mut rt.state, target, |d| d.set_plain("osc1.pos", 0.75));
+        settle(&mut rt);
+        assert!(rt.find("forge-ensemble-unload").is_none());
+        for button in ["forge-ensemble-next", "forge-ensemble-load"] {
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some(button) && el.disabled)
+            );
+        }
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        assert!(!rt.state.song.ctl.forge_edit_active());
+
+        apply(&mut rt.state, target);
+        assert_eq!(wait(&mut rt.state)?, target.track);
+        rt.state.song.reindex();
+        let slot = rt
+            .state
+            .song
+            .doc()
+            .track(target.track)
+            .unwrap()
+            .native_instrument()
+            .unwrap();
+        assert_eq!(slot.id, target.slot);
+        let saved: serde_json::Value = serde_json::from_str(&slot.patch_json)?;
+        assert!(saved.get("preset").is_none());
+        assert_eq!(saved["set"]["osc1.pos"], 0.75);
+        assert_eq!(saved["set"]["matrix.1.depth"], 0.67);
+        assert!(rt.state.song.ctl.undo()?);
+        rt.state.song.reindex();
+        assert_eq!(
+            rt.state
+                .song
+                .doc()
+                .track(target.track)
+                .unwrap()
+                .native_instrument(),
+            doc.track(target.track).unwrap().native_instrument()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn perform_stages_a_named_draft_and_guards_it_until_cancel() -> anyhow::Result<()> {
+        let (_folder, mut rt, target) = perform_editor()?;
+        let doc = rt.state.song.doc().clone();
+        let original = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .patch()
+            .clone();
         rt.click("forge-example-voicing");
         settle(&mut rt);
         assert!(!rt.state.forge.editor.as_ref().unwrap().dirty());
