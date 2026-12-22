@@ -5018,6 +5018,97 @@ fn decode_workspace_wire(
     })
 }
 
+/// Precise workspace-restore rejection stage. Stages are stable semantic
+/// pipeline positions rather than serde implementation details, so hosts can
+/// present deterministic diagnostics and tests can pin exact validation
+/// boundaries for corrupt or out-of-range payloads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum WorkspaceRestoreStage {
+    EmptyInput,
+    InputLengthBoundary,
+    JsonSyntaxOrSchema,
+    FormatTag,
+    Version,
+    CollectionDuplicate,
+    SerializedGeometry,
+    HostCatalogConsistency,
+    CatalogPanelConsistency,
+    OwnershipUniqueness,
+    GroupTopology,
+    WindowSet,
+    SplitRatioBounds,
+    DepthBounds,
+    CountBounds,
+    MinimumGeometry,
+    CollapsedProjection,
+    MaximizedProjection,
+    PanelBinding,
+    ProviderPolicy,
+    Sanitization,
+    PresetCodec,
+}
+
+/// Deterministic restore rejection. `input_len` is exact input byte length;
+/// `stage` classifies the first pipeline failure; `error` retains the existing
+/// typed codec error without flattening away its precise IDs and counts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkspaceRestoreReport {
+    pub input_len: usize,
+    pub stage: WorkspaceRestoreStage,
+    pub error: CodecError,
+}
+
+fn validation_restore_stage(error: &ValidationError) -> WorkspaceRestoreStage {
+    match error {
+        ValidationError::EmptyPanelKind { .. } | ValidationError::DuplicatePanelSpec { .. } => {
+            WorkspaceRestoreStage::HostCatalogConsistency
+        }
+        ValidationError::UnknownPanel { .. } => WorkspaceRestoreStage::CatalogPanelConsistency,
+        ValidationError::RepeatedPanelOwnership { .. } => {
+            WorkspaceRestoreStage::OwnershipUniqueness
+        }
+        ValidationError::EmptyTabGroup { .. }
+        | ValidationError::ActiveTabNotMember { .. }
+        | ValidationError::DuplicateGroup { .. } => WorkspaceRestoreStage::GroupTopology,
+        ValidationError::DuplicateWindow { .. } | ValidationError::FloatingWindowUsesMainId => {
+            WorkspaceRestoreStage::WindowSet
+        }
+        ValidationError::InvalidSplitRatio { .. } => WorkspaceRestoreStage::SplitRatioBounds,
+        ValidationError::MaxDepthExceeded { .. } => WorkspaceRestoreStage::DepthBounds,
+        ValidationError::TooManyPanels { .. } | ValidationError::TooManyFloatingRoots { .. } => {
+            WorkspaceRestoreStage::CountBounds
+        }
+        ValidationError::MinimumSizeOverflow { .. } => WorkspaceRestoreStage::MinimumGeometry,
+        ValidationError::UnknownCollapsedGroup { .. } => WorkspaceRestoreStage::CollapsedProjection,
+        ValidationError::UnknownMaximizedGroup { .. } => WorkspaceRestoreStage::MaximizedProjection,
+    }
+}
+
+/// Map a codec failure to the precise restore-validation stage at which it
+/// occurred. This mapping is total and deterministic for every `CodecError`.
+pub fn workspace_restore_stage(error: &CodecError) -> WorkspaceRestoreStage {
+    match error {
+        CodecError::EmptyInput => WorkspaceRestoreStage::EmptyInput,
+        CodecError::InputTooLarge { .. } | CodecError::OutputTooLarge { .. } => {
+            WorkspaceRestoreStage::InputLengthBoundary
+        }
+        CodecError::Malformed { .. } => WorkspaceRestoreStage::JsonSyntaxOrSchema,
+        CodecError::UnsupportedFormat => WorkspaceRestoreStage::FormatTag,
+        CodecError::UnsupportedVersion { .. } => WorkspaceRestoreStage::Version,
+        CodecError::DuplicateCodecEntry { .. } => WorkspaceRestoreStage::CollectionDuplicate,
+        CodecError::Geometry(_) => WorkspaceRestoreStage::SerializedGeometry,
+        CodecError::Validation(error) => validation_restore_stage(error),
+        CodecError::KindTooLong { .. }
+        | CodecError::DuplicatePanelBinding { .. }
+        | CodecError::MissingPanelBinding { .. } => WorkspaceRestoreStage::PanelBinding,
+        CodecError::ProviderRejected { .. } | CodecError::UnavailablePanelKept { .. } => {
+            WorkspaceRestoreStage::ProviderPolicy
+        }
+        CodecError::EmptyAfterSanitization => WorkspaceRestoreStage::Sanitization,
+        CodecError::Preset(_) => WorkspaceRestoreStage::PresetCodec,
+    }
+}
+
 /// Decode bounded versioned workspace bytes without file I/O. `provider_policy`
 /// is consulted once for every used panel binding; exact catalog matches can be
 /// kept, while missing/mismatched panels may be dropped or rejected by policy.
@@ -5029,6 +5120,22 @@ pub fn decode_workspace(
 ) -> Result<DecodedWorkspace, CodecError> {
     let wire = decode_bytes::<WorkspaceWire>(bytes, MAX_WORKSPACE_CODEC_BYTES)?;
     decode_workspace_wire(wire, panels, provider_policy)
+}
+
+/// Decode workspace bytes and convert rejection into a deterministic restore
+/// report mapped to the precise validation stage. The workspace input and
+/// catalog are immutable; failure reports can be compared directly across
+/// repeated attempts.
+pub fn restore_workspace_with_report(
+    bytes: &[u8],
+    panels: &PanelCatalog,
+    provider_policy: &dyn Fn(&PanelDecodeFact) -> PanelSanitizeAction,
+) -> Result<DecodedWorkspace, WorkspaceRestoreReport> {
+    decode_workspace(bytes, panels, provider_policy).map_err(|error| WorkspaceRestoreReport {
+        input_len: bytes.len(),
+        stage: workspace_restore_stage(&error),
+        error,
+    })
 }
 
 fn remove_panel_for_sanitization(
