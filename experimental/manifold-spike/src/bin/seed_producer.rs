@@ -1501,6 +1501,57 @@ fn compute_track_latencies(doc: &Document, patches: &[MixPatch]) -> Result<Graph
     })
 }
 
+fn compiled_track_order(doc: &Document, patches: &[MixPatch]) -> Result<Vec<usize>, RunErr> {
+    // Matches `rizz_engine::mix::Graph::build` Kahn topological order with
+    // `BTreeSet<usize>` document-index tie-breaking over outputs, sends,
+    // duck sidechains, and device keys so fan-in and master accumulation match
+    // `render.rs` compiled track/input order bit-for-bit.
+    let tracks = doc.tracks();
+    let n = tracks.len();
+    let ids: HashMap<TrackId, usize> = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id(), i))
+        .collect();
+    let mut outgoing = vec![Vec::new(); n];
+    let mut degree = vec![0usize; n];
+    for (i, p) in patches.iter().enumerate() {
+        for j in p
+            .output
+            .into_iter()
+            .chain(p.sends.iter().map(|s| s.target))
+            .filter_map(|id| ids.get(&id).copied())
+        {
+            outgoing[i].push(j);
+            degree[j] += 1;
+        }
+        for j in p
+            .duck_from
+            .into_iter()
+            .chain(p.device_keys.iter().map(|k| k.source))
+            .filter_map(|id| ids.get(&id).copied())
+        {
+            outgoing[j].push(i);
+            degree[i] += 1;
+        }
+    }
+    let mut ready: BTreeSet<usize> = (0..n).filter(|&i| degree[i] == 0).collect();
+    let mut order = Vec::with_capacity(n);
+    while let Some(i) = ready.pop_first() {
+        order.push(i);
+        for &j in &outgoing[i] {
+            degree[j] -= 1;
+            if degree[j] == 0 {
+                ready.insert(j);
+            }
+        }
+    }
+    if order.len() != n {
+        return Err(RunErr::Invalid("cycle in mix graph".into()));
+    }
+    Ok(order)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compile_seeded_graph(
     doc: &Document,
@@ -1751,10 +1802,13 @@ fn compile_seeded_graph(
     let mut next_silence_id: NodeId = 0x3000_0000_0000_0001;
 
     let any_solo = doc.tracks().iter().any(|t| t.solo());
+    let compiled_order = compiled_track_order(doc, &patches)?;
 
-    // Collect incoming bus/send feeds in document track order.
+    // Collect incoming bus/send feeds in compiled topological track order
+    // matching `rizz_engine::plan` (`routes` iteration order) and `render.rs:401`.
     let mut incoming_feeds: HashMap<TrackId, Vec<(TrackId, MixTap, f32)>> = HashMap::new();
-    for (ti, track) in doc.tracks().iter().enumerate() {
+    for &ti in &compiled_order {
+        let track = &doc.tracks()[ti];
         let patch = &patches[ti];
         if let Some(dest) = patch.output {
             incoming_feeds
@@ -1766,7 +1820,7 @@ fn compile_seeded_graph(
             incoming_feeds.entry(send.target).or_default().push((
                 track.id(),
                 send.tap,
-                db_to_lin(send.db),
+                volume_to_linear(send.db),
             ));
         }
     }
@@ -1980,13 +2034,13 @@ fn compile_seeded_graph(
         }
     }
 
-    // Master sum over direct-to-master tracks in document order.
-    let direct: Vec<NodeId> = doc
-        .tracks()
+    // Master sum over direct-to-master tracks in compiled topological order
+    // matching `rizz_engine::render.rs:449-462` (`plan.tracks` iteration order).
+    let direct: Vec<NodeId> = compiled_order
         .iter()
-        .enumerate()
-        .filter(|(ti, _)| patches[*ti].output.is_none())
-        .map(|(_, t)| track_post_fader[&t.id()])
+        .copied()
+        .filter(|&ti| patches[ti].output.is_none())
+        .map(|ti| track_post_fader[&doc.tracks()[ti].id()])
         .collect();
 
     let master_head = if direct.is_empty() {
