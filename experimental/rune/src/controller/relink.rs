@@ -40,7 +40,10 @@ impl Repair {
             source.is_file() && (name.ends_with(".rizz") || name.ends_with(".rizz.json")),
             "Expected a project file"
         );
-        let (loaded, _, generation) = project::read_generation(&source, true, reviewed)?;
+        let (loaded, digest, generation) = project::read_generation(&source, true, reviewed)?;
+        // A failed Open can lead here before a session exists. Apply the same
+        // owner/content check before offering any replacements or sibling save.
+        super::recovery::verify_checkpoint(&source, loaded.document.meta().id, digest.as_deref())?;
         let digest = generation.to_string();
         let mut issues = Vec::new();
         for media in loaded.document.media().values() {
@@ -217,6 +220,27 @@ mod tests {
         fs::rename(&moved, &second)?;
         fs::write(&moved, b"different")?;
         let mut repair = Repair::inspect(&copy)?.unwrap();
+        // A valid, repairable binary under a different checkpoint owner must
+        // not bypass Open's identity guard via the missing-media fallback.
+        let checkpoint = |owner: ProjectId, token: ProjectId| {
+            dir.0
+                .join(format!("song.rizz.rune_{owner}_123_{token}.rizz"))
+        };
+        let owner = repair.loaded.document.meta().id;
+        let legacy = checkpoint(owner, ProjectId::new());
+        fs::write(&legacy, &saved)?;
+        assert!(Repair::inspect(&legacy)?.is_some());
+        for path in [
+            checkpoint(ProjectId::new(), ProjectId::new()),
+            checkpoint(owner, "00000000-0000-8000-8000-000000000000".parse()?),
+        ] {
+            fs::write(&path, &saved)?;
+            let error = Repair::inspect_generation(&path, Some(published))
+                .err()
+                .unwrap();
+            assert!(error.to_string().contains("Checkpoint identity changed"));
+            assert_eq!(fs::read(path)?, saved);
+        }
         repair.locate(0, &second)?;
         let next = repair.publish(48000)?;
         assert_ne!(next, copy);
