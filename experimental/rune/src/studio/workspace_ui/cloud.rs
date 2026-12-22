@@ -522,11 +522,16 @@ pub fn view<S: CloudHost + 'static>(
             );
     }
 
+    // Generation invalidation (UIW42): an in-flight gesture only paints
+    // while the supply it began against is still current. A re-supplied
+    // snapshot (generation/data_revision bump) retires the stale overlay
+    // immediately — the true supply renders instead of a misleading
+    // in-flight state derived from the old buffer.
     let gesture = s
         .cloud_ui()
         .drag
         .as_ref()
-        .filter(|d| d.cloud == model.key);
+        .filter(|d| d.cloud == model.key && d.revision == model.data_revision);
     let shape = waveform_shape(model, gesture, t, width, height);
     let key2 = key.clone();
     let key3 = key.clone();

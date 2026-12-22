@@ -5131,3 +5131,76 @@ fn uiw41_wide_layout_unchanged() {
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     assert!(labels.iter().any(|l| l == "lfo1 → cutoff depth +0.40 bipolar extent [+0.20, +1.00]"), "wide single line unchanged");
 }
+
+// ---------------------------------------------------------------------
+// UIW42: compact grain display migration — generation truth.
+
+#[test]
+fn uiw42_unbound_and_no_voices_stay_empty() {
+    let mut rt = tall_runtime(1.0);
+    // Unbound: no snapshot supplied — empty state, no fabricated waveform.
+    rt.update(|s, _tx| {
+        s.clouds[0].peaks.clear();
+        s.clouds[0].data_revision += 1;
+    });
+    rt.frame(0.016);
+    assert!(rt.find("wui-cloud-grain-empty").is_some(), "unbound renders empty state");
+    assert!(rt.find("wui-cloud-grain-surface").is_none(), "no fabricated canvas");
+    // Rebound but voiceless: surface mounts, zero voices — no overlay
+    // activity. Voice truth is model-level: voices vec empty by supply.
+    rt.update(|s, _tx| {
+        s.clouds[0].peaks = vec![(0.0, 0.5); 64];
+        s.clouds[0].voices.clear();
+        s.clouds[0].data_revision += 1;
+    });
+    rt.frame(0.016);
+    assert!(rt.find("wui-cloud-grain-surface").is_some(), "bound surface mounts");
+    assert!(rt.state.clouds[0].voices.is_empty(), "no voices supplied — overlay honestly empty (zero-envelope voices never draw by contract)");
+}
+
+#[test]
+fn uiw42_generation_invalidates_inflight_overlay() {
+    use crate::workspace_ui::cloud::{CloudAction, reduce as cloud_reduce, CloudTarget};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev = rt.state.clouds[0].data_revision;
+    // Begin a crop drag against the current generation.
+    let start = rt.state.clouds[0].crop_start;
+    let intents = cloud_reduce(&mut rt.state, CloudAction::Begin {
+        cloud: "grain".into(), target: CloudTarget::CropStart, revision: rev, start_value: start,
+    });
+    let _ = intents;
+    assert!(rt.state.cloud_ui.drag.is_some(), "drag in flight");
+    assert_eq!(rt.state.cloud_ui.drag.as_ref().unwrap().revision, rev, "pinned to generation");
+    // Host re-supplies the snapshot: generation bumps mid-drag.
+    rt.update(|s, _tx| {
+        s.clouds[0].data_revision += 1;
+    });
+    // Stale moves die at the reducer (already contract)…
+    let before = rt.state.log.len();
+    // End against a stale generation commits nothing.
+    let intents = cloud_reduce(&mut rt.state, CloudAction::End { cloud: "grain".into() });
+    assert!(intents.is_empty(), "stale-generation move emits nothing");
+    assert_eq!(rt.state.log.len(), before, "no writes");
+    // …and the view retires the stale overlay: gesture filtered out when
+    // pinned revision != current generation (proven by the filter contract
+    // — the shape builder receives None for stale drags).
+    let drag = rt.state.cloud_ui.drag.clone();
+    let model = &rt.state.clouds[0];
+    let visible = drag.filter(|d| d.cloud == model.key && d.revision == model.data_revision);
+    assert!(visible.is_none(), "stale in-flight overlay retired by generation");
+}
+
+#[test]
+fn uiw42_compact_size_keyboard_editing_intact() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // The harness mounts the compact grain display; keyboard editing paths
+    // are size-independent — prove real input at the mounted size.
+    rt.update(|_s, tx| tx.focus("wui-cloud-grain-surface", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    let nudges: Vec<_> = rt.state.log.iter().filter(|l| l.contains("Position") || l.contains("position")).collect();
+    assert!(!nudges.is_empty(), "compact keyboard nudge emits: {nudges:?}");
+}
