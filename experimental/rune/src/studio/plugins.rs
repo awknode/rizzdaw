@@ -5,6 +5,9 @@ use rizz_plugin::{ChildScanner, ScanService, ScanServiceEvent};
 use rune::{El, FileDialogOptions, Tx, el};
 use std::{path::PathBuf, time::Duration};
 
+#[path = "plugins/inspector.rs"]
+mod inspector;
+
 #[derive(Default)]
 pub struct State {
     scanner: Option<ScanService>,
@@ -14,6 +17,14 @@ pub struct State {
     master: bool,
     index: usize,
     param: usize,
+    inspector: inspector::Inspector,
+}
+
+impl State {
+    pub(super) fn interrupt(&mut self) {
+        self.inspector.retire();
+        self.param = 0;
+    }
 }
 
 fn start(s: &mut Studio, root: PathBuf) -> anyhow::Result<()> {
@@ -90,7 +101,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
-    changed
+    changed | inspector::poll(s)
 }
 
 fn short(text: &str, n: usize) -> String {
@@ -222,7 +233,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         });
                         if s.notice.is_empty() {
                             s.plugins.index = if instrument { 0 } else { usize::MAX };
-                            s.plugins.param = 0;
+                            s.plugins.interrupt();
                         }
                     },
                 )
@@ -274,7 +285,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 |s| {
                     s.plugins.master = !s.plugins.master;
                     s.plugins.index = 0;
-                    s.plugins.param = 0;
+                    s.plugins.interrupt();
                 },
             )
             .absolute((x + 270.) * u, 97. * u),
@@ -282,14 +293,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .child(
             p.control("plugin-earlier", "‹", 36., false, move |s| {
                 s.plugins.index = index.saturating_sub(1);
-                s.plugins.param = 0;
+                s.plugins.interrupt();
             })
             .absolute((x + 356.) * u, 97. * u),
         )
         .child(
             p.control("plugin-later", "›", 36., false, move |s| {
                 s.plugins.index = index + 1;
-                s.plugins.param = 0;
+                s.plugins.interrupt();
             })
             .absolute((x + 398.) * u, 97. * u),
         );
@@ -400,63 +411,83 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute((x + 316.) * u, 202. * u),
         );
     }
-    if let Ok(params) = ctl.effect_params(*instance) {
-        let count = ((h / u - 310.) / 35.).floor().max(1.) as usize;
-        let first = rack.param.min(params.len().saturating_sub(1));
-        let len = params.len();
-        panel = panel
-            .child(
-                p.label(format!("PARAMETERS   /   {len}"), 12., 650., p.dim)
+    match inspector::snapshot(s) {
+        Err(message) => {
+            return panel.child(
+                p.label(short(message, 54), 13., 500., p.dim)
+                    .key("plugin-param-status")
+                    .help(message.to_owned())
                     .absolute(x * u, 258. * u),
-            )
-            .child(
-                p.control("param-prev", "Previous", 82., false, move |s| {
-                    s.plugins.param = first.saturating_sub(count)
-                })
-                .absolute((x + 268.) * u, 250. * u),
-            )
-            .child(
-                p.control("param-next", "Next", 72., false, move |s| {
-                    if first + count < len {
-                        s.plugins.param = first + count
-                    }
-                })
-                .absolute((x + 360.) * u, 250. * u),
             );
-        for (i, param) in params.iter().skip(first).take(count).enumerate() {
-            let y = (298. + 35. * i as f32) * u;
-            let value = param
-                .value_text
-                .clone()
-                .or_else(|| param.value.map(|v| format!("{v:.3}")))
-                .unwrap_or_else(|| "—".into());
+        }
+        Ok(snapshot) => {
+            let params = snapshot.rows;
+            let count = ((h / u - 310.) / 35.).floor().max(1.) as usize;
+            let first = rack.param.min(params.len().saturating_sub(1));
+            let len = params.len();
             panel = panel
                 .child(
-                    p.label(short(&param.info.name, 22), 13., 550., p.dim)
-                        .absolute(x * u, y),
+                    p.label(format!("PARAMETERS   /   {len}"), 12., 650., p.dim)
+                        .absolute(x * u, 258. * u),
                 )
                 .child(
-                    p.label(short(&value, 14), 13., 600., p.accent)
-                        .absolute((x + 178.) * u, y),
+                    p.control("param-prev", "Previous", 82., false, move |s| {
+                        s.plugins.param = first.saturating_sub(count)
+                    })
+                    .absolute((x + 268.) * u, 250. * u),
+                )
+                .child(
+                    p.control("param-next", "Next", 72., false, move |s| {
+                        if first + count < len {
+                            s.plugins.param = first + count
+                        }
+                    })
+                    .absolute((x + 360.) * u, 250. * u),
                 );
-            if enabled
-                && param.is_editable()
-                && let Some(v) = param.normalized
-            {
-                let step = if param.info.is_stepped {
-                    1. / (param.info.max - param.info.min)
-                } else {
-                    0.01
-                };
-                let pid = param.info.id;
-                for (k, label, val) in [(0, "−", v - step), (1, "+", v + step)] {
-                    panel = panel.child(
-                        p.control(&format!("param-{i}-{k}"), label, 38., false, move |s| {
-                            s.run(|ctl| ctl.set_effect_param(target, id, pid, val.clamp(0., 1.)))
-                        })
-                        .label(format!("{} {label}", param.info.name))
-                        .absolute((x + 334. + 44. * k as f32) * u, y - 6. * u),
+            for (i, param) in params.iter().skip(first).take(count).enumerate() {
+                let y = (298. + 35. * i as f32) * u;
+                let value = param
+                    .value_text
+                    .clone()
+                    .or_else(|| param.value.map(|v| format!("{v:.3}")))
+                    .unwrap_or_else(|| "—".into());
+                panel = panel
+                    .child(
+                        p.label(short(&param.info.name, 22), 13., 550., p.dim)
+                            .absolute(x * u, y),
+                    )
+                    .child(
+                        p.label(short(&value, 14), 13., 600., p.accent)
+                            .absolute((x + 178.) * u, y),
                     );
+                if enabled
+                    && param.is_editable()
+                    && let Some(v) = param.normalized.filter(|v| (0.0..=1.0).contains(v))
+                {
+                    let step = if param.info.is_stepped {
+                        1. / (param.info.max - param.info.min)
+                    } else {
+                        0.01
+                    };
+                    for (k, label, val) in [(0, "−", v - step), (1, "+", v + step)] {
+                        let gesture = snapshot.begin(param);
+                        panel = panel.child(
+                            p.control(
+                                &format!("param-{}-{k}", gesture.key()),
+                                label,
+                                38.,
+                                false,
+                                move |s| gesture.commit(s, val.clamp(0., 1.)),
+                            )
+                            .label(format!(
+                                "{plugin_name} · {} {label} · {value}",
+                                param.info.name
+                            ))
+                            .press_on_return()
+                            .disabled(!(0.0..=1.0).contains(&val) && v == val.clamp(0., 1.))
+                            .absolute((x + 334. + 44. * k as f32) * u, y - 6. * u),
+                        );
+                    }
                 }
             }
         }

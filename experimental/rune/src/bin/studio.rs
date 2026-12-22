@@ -736,6 +736,7 @@ impl Studio {
         }
         if track != self.track {
             typing::cancel(self);
+            self.plugins.interrupt();
             #[cfg(feature = "workspace-experimental")]
             discovery::interrupt(self);
         }

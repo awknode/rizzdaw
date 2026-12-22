@@ -159,6 +159,9 @@ impl Studio {
             return;
         }
         if self.page != page {
+            if self.page == Page::Plugins {
+                self.plugins.interrupt();
+            }
             #[cfg(feature = "workspace-experimental")]
             crate::workspace::interrupt(self);
             if self.page == Page::Browser {

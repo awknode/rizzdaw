@@ -5,7 +5,66 @@ use rizz_core::{
 };
 use rizz_plugin::{FileKey, PluginDescriptor, ScanCache};
 use rizz_plugin_clap::host_service::{PluginHostEvent, PluginHostService, RestoreOutcome};
+use rizz_plugin_clap::param_ui::GenericParam;
 use std::collections::{HashMap, HashSet};
+
+fn validate_param(params: &[GenericParam], id: u32, expected: Option<&GenericParam>) -> Result<()> {
+    let mut matches = params.iter().filter(|p| p.info.id == id);
+    let live = matches.next().context("Parameter is unavailable")?;
+    ensure!(matches.next().is_none(), "Ambiguous plugin parameter ID");
+    ensure!(
+        live.is_editable()
+            && !live.info.is_hidden
+            && live.normalized.is_some_and(|v| (0.0..=1.0).contains(&v)),
+        "Parameter is unavailable"
+    );
+    if let Some(before) = expected {
+        // Presentation text may change without a parameter change (e.g. tempo).
+        ensure!(
+            live.info == before.info
+                && live.value == before.value
+                && live.normalized == before.normalized,
+            "Parameter changed elsewhere · review the current value and try again"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn inspector_rejects_stale_value_descriptor_and_duplicate_ids() {
+    let original = GenericParam {
+        info: rizz_core::plugin_api::PluginParamInfo {
+            id: 3,
+            name: "Mix".into(),
+            module: String::new(),
+            min: 0.,
+            max: 100.,
+            default: 50.,
+            is_stepped: false,
+            is_hidden: false,
+            is_read_only: false,
+        },
+        value: Some(50.),
+        value_text: Some("50%".into()),
+        normalized: Some(0.5),
+    };
+    let valid = |live: &GenericParam| {
+        validate_param(std::slice::from_ref(live), 3, Some(&original)).is_ok()
+    };
+    let mut live = original.clone();
+    live.value_text = None;
+    assert!(valid(&live));
+    live.value = Some(49.);
+    assert!(!valid(&live));
+    live.value = original.value;
+    live.info.max = 200.;
+    assert!(!valid(&live));
+    live.info = original.info.clone();
+    live.info.is_hidden = true;
+    assert!(!valid(&live));
+    assert!(validate_param(&[original.clone(), original.clone()], 3, Some(&original)).is_err());
+}
 
 pub(super) fn slots(doc: &Document) -> impl Iterator<Item = &DeviceSlot> {
     doc.tracks()
@@ -618,6 +677,37 @@ impl DocumentController {
         param: u32,
         normalized: f64,
     ) -> Result<()> {
+        self.write_param(target, id, param, normalized, None)
+    }
+
+    /// Commit a generic inspector gesture against its original snapshot.
+    /// Revalidate in the same UI-thread operation as the write: a native
+    /// editor can change a parameter without changing the document revision.
+    pub fn commit_effect_param(
+        &mut self,
+        target: DeviceTarget,
+        id: DeviceId,
+        instance: Id,
+        before: &GenericParam,
+        normalized: f64,
+    ) -> Result<()> {
+        self.write_param(
+            target,
+            id,
+            before.info.id,
+            normalized,
+            Some((instance, before)),
+        )
+    }
+
+    fn write_param(
+        &mut self,
+        target: DeviceTarget,
+        id: DeviceId,
+        param: u32,
+        normalized: f64,
+        expected: Option<(Id, &GenericParam)>,
+    ) -> Result<()> {
         self.audio.ensure_ready()?;
         let device = self
             .editable_chain(target)?
@@ -630,6 +720,10 @@ impl DocumentController {
         };
         let instance = *instance;
         ensure!(
+            expected.is_none_or(|(owner, _)| owner == instance),
+            "Plugin instance changed"
+        );
+        ensure!(
             self.plugin_live(instance) && !self.audio.plugins.restart.contains(&instance),
             "Wait for the plugin to become active"
         );
@@ -638,13 +732,7 @@ impl DocumentController {
             "Invalid parameter position"
         );
         let params = self.effect_params(instance)?;
-        ensure!(
-            params.iter().any(|p| p.info.id == param
-                && p.is_editable()
-                && !p.info.is_hidden
-                && p.normalized.is_some()),
-            "Parameter is unavailable"
-        );
+        validate_param(&params, param, expected.map(|(_, before)| before))?;
         self.audio
             .plugins
             .host
