@@ -843,6 +843,14 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         "Rendering verified print…"
     } else if !current {
         "Source changed · cancel and reopen"
+    } else if compare_view.as_ref().is_some_and(|view| {
+        view.modified
+            && view.scalar_change_count == 0
+            && view.route_change_count == 0
+            && view.rate_pattern_change_count == 0
+            && !view.preset_identity_changed
+    }) {
+        "Draft · local changes"
     } else if e.draft.dirty() {
         "Draft · Apply to hear"
     } else {
@@ -872,8 +880,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
                 .help_when_truncated(identity),
         );
     let enlarge = (w < 436. || h < 182.) && s.page != crate::Page::Devices;
-    if ready
-        && !enlarge
+    if !enlarge
         && e.draft.dirty()
         && let Some(view) = &compare_view
     {
@@ -2281,6 +2288,101 @@ mod tests {
             .into_iter()
             .find(|e| e.focused)
             .and_then(|e| e.key)
+    }
+
+    #[test]
+    fn changed_control_restore_keeps_other_edits_and_discloses_explicit_depth() -> anyhow::Result<()>
+    {
+        let (_folder, mut s, track) = instrument()?;
+        let doc = s.song.doc().clone();
+        let target = Target {
+            track,
+            slot: doc.track(track).unwrap().native_instrument().unwrap().id,
+            revision: s.song.ctl.document_revision(),
+        };
+        open(&mut s, target, None);
+        let depth = "matrix.1.depth";
+        let applied = s.forge.editor.as_ref().unwrap().draft.patch().clone();
+        assert!(applied["set"].get(depth).is_none());
+        let original_depth = s.forge.editor.as_ref().unwrap().draft.value(depth).unwrap();
+        edit(&mut s, target, |d| {
+            d.set_plain("filter1.cutoff", 8000.)?;
+            d.set_plain("osc1.pos", 0.72)?;
+            d.set_plain(depth, -0.125)
+        });
+        assert!(s.notice.is_empty(), "{}", s.notice);
+        let mut expected = s.forge.editor.as_ref().unwrap().draft.patch().clone();
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.016);
+        settle(&mut rt);
+        for (button, key, focus) in [
+            ("forge-change-next", "osc1.pos", "forge-deep-osc1.pos"),
+            ("forge-change-prev", depth, "forge-matrix-1-depth"),
+            (
+                "forge-change-next",
+                "filter1.cutoff",
+                "forge-deep-filter1.cutoff",
+            ),
+        ] {
+            rt.click(button);
+            settle(&mut rt);
+            assert_eq!(active_control(&rt), focus);
+            let revision = rt
+                .state
+                .forge
+                .editor
+                .as_ref()
+                .unwrap()
+                .draft
+                .edit_revision();
+            rt.click("forge-change-restore");
+            settle(&mut rt);
+            assert_eq!(active_control(&rt), focus);
+            let draft = &rt.state.forge.editor.as_ref().unwrap().draft;
+            expected["set"][key] = if key == depth {
+                assert!(rt.state.notice.contains("explicit setting"));
+                original_depth.clone()
+            } else {
+                applied["set"][key].clone()
+            };
+            assert_eq!(draft.edit_revision(), revision + 1);
+            assert_eq!(draft.patch(), &expected);
+            assert_eq!(draft.original(), &applied);
+            assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        }
+        assert!(rt.state.forge.editor.as_ref().unwrap().draft.dirty());
+        assert!(rt.find("forge-restore-residue").is_some());
+        assert!(rt.find("forge-change-restore").is_none());
+
+        // Inactive Voice lanes remain inspectable but never acquire a write
+        // path through the changed-control toolbar.
+        rt.update(|s, _| {
+            edit(s, target, |d| {
+                d.cancel();
+                d.set_plain("glide.time", 0.)?;
+                let trigger = if d.value("glide.trigger") == Some("legato".into()) {
+                    "always"
+                } else {
+                    "legato"
+                };
+                d.set("glide.trigger", trigger.into())
+            });
+            assert!(s.notice.is_empty(), "{}", s.notice);
+        });
+        settle(&mut rt);
+        rt.click("forge-change-prev");
+        settle(&mut rt);
+        assert_eq!(active_control(&rt), "forge-deep-glide.trigger");
+        assert!(rt.elements().iter().any(|el| !el.exiting
+            && el.disabled
+            && el.key.as_deref() == Some("forge-change-restore")));
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        Ok(())
     }
 
     #[test]

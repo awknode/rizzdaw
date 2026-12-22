@@ -5,6 +5,9 @@ use rizz_vm::forge::compare::DraftCompareView;
 use rizz_vm::forge::control::{ControlSection, ScalarControl};
 use rune::{El, Tx, row, text};
 
+#[path = "restore.rs"]
+mod restore;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stop {
     Sound {
@@ -115,6 +118,13 @@ fn reveal(s: &mut Studio, tx: &mut Tx, next: bool) -> Result<(), String> {
 }
 
 pub(super) fn view(s: &Studio, e: &Editor, view: &DraftCompareView, t: Tokens, dock: &Dock) -> El {
+    if !e.writable(s, e.draft.target()) {
+        return text("Restore locked")
+            .key("forge-restore-locked")
+            .font(super::CAPTION)
+            .color(t.warning)
+            .help("The draft is busy or the applied patch is no longer current. Reopen a changed source before restoring controls.");
+    }
     let removed = e.draft.original()["route"]
         .as_array()
         .into_iter()
@@ -123,6 +133,17 @@ pub(super) fn view(s: &Studio, e: &Editor, view: &DraftCompareView, t: Tokens, d
         .count();
     let count = view.scalar_change_count + view.route_change_count.saturating_sub(removed);
     if count == 0 {
+        if removed == 0
+            && !view.preset_identity_changed
+            && view.rate_pattern_change_count == 0
+            && e.draft.patch()["set"] != e.draft.original()["set"]
+        {
+            return text("Values match · explicit settings remain")
+                .key("forge-restore-residue")
+                .font(super::CAPTION)
+                .color(t.warning)
+                .help("The applied values match, but the draft still stores explicit settings. Cancel discards the entire draft, including any other pending changes.");
+        }
         return text("No changed controls to show")
             .key("forge-changes-unavailable")
             .font(super::CAPTION).color(t.secondary)
@@ -144,12 +165,24 @@ pub(super) fn view(s: &Studio, e: &Editor, view: &DraftCompareView, t: Tokens, d
             .color(t.accent)
             .help("Changed controls in the draft compared with the applied patch"),
     );
-    for (next, key, face, name) in [
-        (false, "forge-change-prev", "‹ Prev change", "Previous"),
-        (true, "forge-change-next", "Next change ›", "Next"),
+    let selected = e.changes.selected;
+    for (next, key, face, short, name) in [
+        (
+            false,
+            "forge-change-prev",
+            "‹ Prev change",
+            "‹ Prev",
+            "Previous",
+        ),
+        (true, "forge-change-next", "Next change ›", "Next ›", "Next"),
     ] {
         let label = format!("{name} changed control in draft · {count} available");
-        let button = fx::button(t, key, face, 104., false, enabled, |_| {})
+        let (face, width) = if selected.is_some() {
+            (short, 56.)
+        } else {
+            (face, 104.)
+        };
+        let button = fx::button(t, key, face, width, false, enabled, |_| {})
             .h(20.).label(label.clone())
             .help(format!("{label}. Return to the draft and focus a difference from the applied patch. Stored controls can be inactive."));
         let button = if enabled {
@@ -174,6 +207,9 @@ pub(super) fn view(s: &Studio, e: &Editor, view: &DraftCompareView, t: Tokens, d
             button
         };
         nav = nav.child(button);
+    }
+    if let Some(stop) = selected {
+        nav = nav.child(restore::button(s, e, stop, t, dock));
     }
     nav
 }
