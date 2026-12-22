@@ -35,6 +35,185 @@ fn finish(rt: &mut Runtime<Studio>) {
     }
 }
 
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn stale_action_and_intent_cannot_cancel_an_identical_retry() -> anyhow::Result<()> {
+    use crate::workspace_ui::progress_list::{self as ui, JobState, ProgressListHost};
+    let mut rt = runtime()?;
+    let release = hold_worker(&mut rt);
+    let first = super::tasks::cancel_action(&rt.state).unwrap();
+    let delayed = ui::reduce(&mut rt.state, first.clone()).pop().unwrap();
+    let last = rt.state.song.ctl.source().with_file_name("previous.wav");
+    rt.state.output.last = Some(last.clone());
+    rt.state.notice = "Newer save error".into();
+    // The worker returns an error, but no cancellation was accepted.
+    drop(release);
+    finish(&mut rt);
+    let failed = &rt.state.progress_list_model("export").unwrap().jobs[0];
+    assert!(matches!(&failed.state, JobState::Failed(_)));
+    assert!(failed.output_path.is_none());
+    assert_eq!(rt.state.output.last.as_ref(), Some(&last));
+    assert_eq!(rt.state.notice, "Newer save error");
+    let release = hold_worker(&mut rt);
+    let id = rt.state.progress_list_model("export").unwrap().jobs[0]
+        .job_id
+        .clone();
+    ui::dispatch_progress_list(&mut rt.state, first);
+    rt.state.emit_progress_list(delayed);
+    let revision = rt.state.progress_list_model("export").unwrap().revision;
+    ui::dispatch_progress_list(
+        &mut rt.state,
+        ui::ProgressListAction::EditPath {
+            list: "export".into(),
+            job: id.clone(),
+            path: "wrong.wav".into(),
+            revision,
+        },
+    );
+    assert!(!rt.state.output.progress.cancelled());
+    assert!(rt.state.output.manual.is_none());
+    assert_eq!(rt.state.output.last.as_ref(), Some(&last));
+    rt.click("cancel-render");
+    let row = &rt.state.progress_list_model("export").unwrap().jobs[0];
+    assert_eq!(row.job_id, id);
+    assert_eq!(row.state, JobState::Running);
+    assert!(row.fraction.is_none() && rt.state.output.busy());
+    drop(release);
+    finish(&mut rt);
+    assert_eq!(
+        rt.state.progress_list_model("export").unwrap().jobs[0].state,
+        JobState::Cancelled
+    );
+    Ok(())
+}
+
+fn narrow_runtime() -> anyhow::Result<Runtime<Studio>> {
+    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow.rizz.json");
+    let mut s = Studio::new(crate::Score::load(&source, true)?);
+    s.switch(Page::Output);
+    let mut rt = Runtime::new(
+        s,
+        |s, _cx| {
+            let p = crate::Palette::new(s.style, 380., 540., 1.);
+            #[cfg(feature = "workspace-experimental")]
+            {
+                super::view_with_cx(s, _cx, &p, 380., 540.)
+            }
+            #[cfg(not(feature = "workspace-experimental"))]
+            {
+                super::view(s, &p, 380., 540.)
+            }
+        },
+        (380., 540.),
+        rune::Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    Ok(rt)
+}
+
+#[test]
+fn held_cancel_release_cannot_follow_a_replacement_worker() -> anyhow::Result<()> {
+    let mut rt = narrow_runtime()?;
+    let release = hold_worker(&mut rt);
+    let cancel_path = |rt: &Runtime<Studio>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("cancel-render"))
+            .expect("mounted cancel button")
+            .path
+    };
+    let original_path = cancel_path(&rt);
+    let first = rt.state.output.progress.clone();
+    let (x, y) = rt.find("cancel-render").unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    assert!(rt.pressing());
+    assert!(!first.cancelled());
+
+    // Retire A and install B before Rune commits another tree. An intervening
+    // idle frame would drop the press even if both buttons had the same path.
+    drop(release);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !rt.state.output.job.as_ref().unwrap().is_finished() {
+        assert!(Instant::now() < deadline, "first worker did not finish");
+        thread::yield_now();
+    }
+    rt.update(|s, tx| assert!(super::poll(s, tx)));
+    let release = hold_worker(&mut rt);
+    let second = rt.state.output.progress.clone();
+    assert_eq!(rt.find("cancel-render"), Some((x, y)));
+    let replacement_path = cancel_path(&rt);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(!first.cancelled() && !second.cancelled());
+    assert_ne!(original_path, replacement_path);
+    assert!(rt.state.output.cancellable());
+
+    // A fresh press on B must still survive ordinary same-worker redraws.
+    rt.pointer_down(x, y);
+    rt.invalidate();
+    rt.frame(0.016);
+    assert_eq!(cancel_path(&rt), replacement_path);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(second.cancelled() && !first.cancelled());
+    assert_eq!(rt.presented_focus_key(), Some("export-status"));
+    drop(release);
+    finish(&mut rt);
+    Ok(())
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn narrow_output_has_one_keyboard_cancel_and_recovers_focus() -> anyhow::Result<()> {
+    use rune::{Key, KeyEvent};
+    let mut rt = narrow_runtime()?;
+    assert!(rt.find("wui-prog-export").is_none());
+    let release = hold_worker(&mut rt);
+    let elements = rt.elements();
+    let label = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("wui-prog-export-label-0"))
+        .unwrap();
+    assert!(label.text.as_deref().unwrap().contains("in progress"));
+    assert!(!label.text.as_deref().unwrap().contains('%'));
+    assert!(!elements.iter().any(|e| {
+        e.key
+            .as_deref()
+            .is_some_and(|k| k.starts_with("wui-prog-export-cancel-"))
+    }));
+    for key in [
+        "cancel-render",
+        "deliver-path",
+        "export-status",
+        "wui-prog-export",
+    ] {
+        let [x, y, w, h] = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect;
+        assert!(
+            x >= 0. && x + w <= 381. && y >= 0. && y + h <= 541.,
+            "{key}"
+        );
+    }
+    rt.update(|_, tx| tx.focus("cancel-render", true));
+    rt.frame(0.016);
+    assert_eq!(rt.presented_focus_key(), Some("cancel-render"));
+    let enter = KeyEvent::from(Key::Enter);
+    rt.key(enter.clone());
+    rt.key_up(enter);
+    rt.frame(0.016);
+    assert!(rt.state.output.progress.cancelled());
+    assert!(rt.find("cancel-render").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("export-status"));
+    drop(release);
+    finish(&mut rt);
+    Ok(())
+}
+
 #[test]
 fn timer_repaints_worker_status_without_input() -> anyhow::Result<()> {
     let mut rt = runtime()?;
@@ -148,6 +327,14 @@ fn cancel_keeps_session_guarded_until_join_and_retry_has_fresh_progress() -> any
     finish(&mut rt);
     assert!(token.cancelled() && !rt.state.output.progress.cancelled());
     assert_eq!(rt.state.output.last.as_ref(), Some(&path));
+    #[cfg(feature = "workspace-experimental")]
+    {
+        use crate::workspace_ui::progress_list::{JobState, ProgressListHost};
+        let row = &rt.state.progress_list_model("export").unwrap().jobs[0];
+        assert_eq!(row.state, JobState::Finished);
+        assert_eq!(row.output_path.as_deref(), path.to_str());
+        assert!(!row.path_editable);
+    }
     assert!(token.completed_phases().is_none());
     let progress = &rt.state.output.progress;
     let total: Duration = progress.completed_phases().unwrap().into_iter().sum();

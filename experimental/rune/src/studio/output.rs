@@ -9,6 +9,10 @@ use std::{
     time::Duration,
 };
 
+#[cfg(feature = "workspace-experimental")]
+#[path = "output/tasks.rs"]
+mod tasks;
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Product {
     #[default]
@@ -60,6 +64,8 @@ impl RenderStamp {
 #[derive(Default)]
 pub struct State {
     job: Option<JoinHandle<anyhow::Result<PathBuf>>>,
+    #[cfg(feature = "workspace-experimental")]
+    tasks: tasks::Tasks,
     progress: ExportProgress,
     stamp: Option<RenderStamp>,
     choosing: bool,
@@ -74,6 +80,16 @@ pub struct State {
 impl State {
     pub fn busy(&self) -> bool {
         self.job.is_some()
+    }
+
+    // ExportProgress::cancel arbitrates the final race with publication.
+    // Only offer it for the three phases before that boundary.
+    fn cancellable(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| !job.is_finished())
+            && matches!(
+                self.progress.stage(),
+                "Preparing" | "Rendering" | "Saving audio"
+            )
     }
 }
 
@@ -120,6 +136,8 @@ fn begin_job(s: &mut Studio, progress: ExportProgress, job: JoinHandle<anyhow::R
     s.output.progress = progress;
     s.output.job = Some(job);
     s.output.manual = None;
+    #[cfg(feature = "workspace-experimental")]
+    tasks::begin(&mut s.output);
 }
 
 fn clock(time: Duration) -> String {
@@ -244,6 +262,8 @@ fn choose(s: &mut Studio, tx: &mut Tx, product: Product, manual: bool) {
     };
     s.output.product = product;
     s.output.message.clear();
+    #[cfg(feature = "workspace-experimental")]
+    s.output.tasks.model = None;
     if manual {
         s.output.manual = Some(entry);
         tx.instant();
@@ -361,6 +381,8 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
             let message = progress_text(&s.output.progress);
             if s.output.message != message {
                 s.output.message = message;
+                #[cfg(feature = "workspace-experimental")]
+                tasks::refresh(&mut s.output);
                 return true;
             }
         }
@@ -369,7 +391,10 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     let Some(job) = s.output.job.take() else {
         return false;
     };
-    let message = match job.join() {
+    let result = job.join();
+    #[cfg(feature = "workspace-experimental")]
+    tasks::finish(&mut s.output, &result);
+    let message = match result {
         Ok(_) if s.output.progress.cancelled() => "Export cancelled".into(),
         Ok(Ok(path)) => {
             let name = path
@@ -437,8 +462,47 @@ fn master_preview(s: &Studio) -> (String, String, bool) {
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    panel(s, p, w, h, None)
+}
+
+/// Called by the Studio page router when a real Rune context is available.
+#[cfg(feature = "workspace-experimental")]
+pub fn view_with_cx(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32) -> El {
+    let list = tasks::view(s, cx, (w - 64. * p.scale).max(300. * p.scale));
+    panel(s, p, w, h, list)
+}
+
+fn panel(s: &Studio, p: &Palette, w: f32, h: f32, list: Option<El>) -> El {
+    let u = p.scale;
+    let width = w.max(364. * u);
+    let narrow = width < 660. * u;
+    let extra = if narrow { 40. } else { 0. } + if list.is_some() { 28. } else { 0. };
+    let height = h.max((448. + extra) * u);
+    let mut body = contents(s, p, width, height, list, extra)
+        .min_w(width)
+        .min_h(height);
+    if width > w {
+        body = rune::row()
+            .size(w, height)
+            .min_h(height)
+            .scroll_x()
+            .child(body);
+    }
+    if height > h {
+        body = rune::col()
+            .size(w, h)
+            .scroll(rune::ScrollSpec::default())
+            .child(body);
+    }
+    body
+}
+
+fn contents(s: &Studio, p: &Palette, w: f32, h: f32, list: Option<El>, extra: f32) -> El {
     let u = p.scale;
     let available = (w - 64. * u).max(0.);
+    let narrow = w < 660. * u;
+    let button_w = ((available / u - 16.) / 3.).min(142.);
+    let column = |i: usize| (32. + (button_w + 8.) * i as f32) * u;
     let (preview, detail, warning) = master_preview(s);
     let mut panel = el()
         .size(w, h)
@@ -468,11 +532,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.control(
                 &format!("range-{key}"),
                 title,
-                142.,
+                button_w,
                 s.output.region == i,
                 move |s| s.output.region = i,
             )
-            .absolute((32. + 150. * i as f32) * u, 116. * u),
+            .press_on_return()
+            .absolute(column(i), 116. * u),
         );
     }
     for (i, (depth, title)) in [
@@ -487,11 +552,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.control(
                 &format!("depth-{i}"),
                 title,
-                142.,
+                button_w,
                 s.output.depth == depth,
                 move |s| s.output.depth = depth,
             )
-            .absolute((32. + 150. * i as f32) * u, 164. * u),
+            .press_on_return()
+            .absolute(column(i), 164. * u),
         );
     }
     let doc = s.song.doc();
@@ -516,28 +582,38 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             ))
         })
         .unwrap_or_else(|| "No range — choose a valid selection".to_string());
-    panel = panel
-        .child(
-            p.label("OUTPUT", 11., 700., p.dim)
-                .absolute(552. * u, 92. * u),
-        )
-        .child(
-            p.label(format!("{rate} Hz     /     Stereo"), 16., 650., p.accent)
-                .absolute(552. * u, 119. * u),
-        )
-        .child(p.label(info, 14., 600., p.dim).absolute(552. * u, 166. * u));
-    panel = panel
-        .child(
-            p.label(
-                s.output.last.as_ref().map_or_else(
-                    || "Existing files are never overwritten.".into(),
-                    |path| format!("Last export    /    {}", path.display()),
-                ),
-                13.,
-                500.,
-                p.dim,
+    if w < 870. * u {
+        let summary = format!("{rate} Hz · Stereo · {info}");
+        panel = panel.child(
+            p.label(&summary, 12., 600., p.dim)
+                .w(available)
+                .truncate()
+                .help(summary)
+                .absolute(32. * u, 197. * u),
+        );
+    } else {
+        panel = panel
+            .child(
+                p.label("OUTPUT", 11., 700., p.dim)
+                    .absolute(552. * u, 92. * u),
             )
-            .absolute(32. * u, 218. * u),
+            .child(
+                p.label(format!("{rate} Hz     /     Stereo"), 16., 650., p.accent)
+                    .absolute(552. * u, 119. * u),
+            )
+            .child(p.label(info, 14., 600., p.dim).absolute(552. * u, 166. * u));
+    }
+    let last = s.output.last.as_ref().map_or_else(
+        || "Existing files are never overwritten.".into(),
+        |path| format!("Last export    /    {}", path.display()),
+    );
+    panel = panel
+        .child(
+            p.label(&last, 13., 500., p.dim)
+                .w(available)
+                .truncate()
+                .help(last)
+                .absolute(32. * u, 218. * u),
         )
         .child(
             p.label(
@@ -546,7 +622,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 500.,
                 p.dim,
             )
-            .absolute(32. * u, 396. * u),
+            .w(available)
+            .truncate()
+            .help_when_truncated(
+                "Stems · Native devices only. Post-fader with pan, ducking and mute/solo routing.",
+            )
+            .absolute(32. * u, (396. + extra) * u),
         )
         .child(
             p.label(
@@ -555,8 +636,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 500.,
                 p.dim,
             )
-            .absolute(32. * u, 418. * u),
+            .w(available)
+            .truncate()
+            .help_when_truncated(
+                "Aligned to the master clock, before groups, returns and master effects.",
+            )
+            .absolute(32. * u, (418. + extra) * u),
         );
+    if let Some(list) = list {
+        panel = panel.child(list.absolute(32. * u, (346. + extra - 28.) * u));
+    }
     if !s.output.message.is_empty() {
         let rendered = s.output.message.starts_with("Rendered in ");
         let message = if rendered && let Some(stamp) = &s.output.stamp {
@@ -570,11 +659,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             s.output.message.clone()
         };
         let mut status = p
-            .label(message, 14., 650., p.accent)
+            .label(&message, 14., 650., p.accent)
             .key("export-status")
+            .focusable(true)
+            .focus_ring(2., 1., p.accent)
+            .help(message)
             .w(available)
             .max_lines(2)
-            .absolute(32. * u, 346. * u);
+            .absolute(32. * u, (346. + extra) * u);
         if rendered && let Some(phases) = s.output.progress.completed_phases() {
             let [setup, render, save, publish] = phases.map(|d| d.as_secs_f64());
             let detail = s.output.progress.completed_master().filter(|m| m.peak > 0.).map_or_else(String::new, |m| {
@@ -593,10 +685,22 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 "Mix + stems",
             ),
         };
-        let width = (available - 260. * u).clamp(80. * u, 680. * u);
+        let width = if narrow {
+            available
+        } else {
+            (available - 260. * u).min(680. * u)
+        };
+        let (action_x, action_y) = if narrow {
+            (32. * u, 330. * u)
+        } else {
+            (42. * u + width, 290. * u)
+        };
         return panel
             .child(
                 p.label(hint, 14., 600., p.accent)
+                    .w(available)
+                    .truncate()
+                    .help(hint)
                     .absolute(32. * u, 258. * u),
             )
             .child(
@@ -616,13 +720,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .child(
                 p.control("confirm-export", action, 142., true, confirm_path)
-                    .absolute(42. * u + width, 290. * u),
+                    .press_on_return()
+                    .absolute(action_x, action_y),
             )
             .child(
                 p.control("cancel-export", "Cancel", 92., false, |s| {
                     cancel_path(s);
                 })
-                .absolute(194. * u + width, 290. * u),
+                .press_on_return()
+                .absolute(action_x + 152. * u, action_y),
             );
     }
     for (i, (product, key, title)) in [
@@ -633,7 +739,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     .into_iter()
     .enumerate()
     {
-        let x = (32. + 150. * i as f32) * u;
+        let x = column(i);
         let blocked = s.output.busy() || s.output.choosing;
         let label = if blocked && product == s.output.product {
             if s.output.busy() {
@@ -646,56 +752,91 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         };
         panel = panel
             .child(
-                p.control(key, label, 142., true, |_| {})
+                p.control(key, label, button_w, true, |_| {})
+                    .press_on_return()
                     .on_press(move |s: &mut Studio, tx: &mut Tx| choose(s, tx, product, false))
                     .disabled(blocked)
                     .absolute(x, 264. * u),
             )
             .child(
-                p.control(&format!("{key}-path"), "Enter path…", 142., false, |_| {})
-                    .label(format!("{title} · enter path without a file chooser"))
-                    .on_press(move |s: &mut Studio, tx: &mut Tx| choose(s, tx, product, true))
-                    .disabled(blocked)
-                    .absolute(x, 304. * u),
+                p.control(
+                    &format!("{key}-path"),
+                    "Enter path…",
+                    button_w,
+                    false,
+                    |_| {},
+                )
+                .press_on_return()
+                .label(format!("{title} · enter path without a file chooser"))
+                .on_press(move |s: &mut Studio, tx: &mut Tx| choose(s, tx, product, true))
+                .disabled(blocked)
+                .absolute(x, 304. * u),
             );
     }
     if let Some(job) = &s.output.job {
-        let progress = s.output.progress.clone();
         let width = available.min(592. * u);
         panel = panel.child(
             el().size(width, 4. * u)
                 .fill(p.grid)
                 .child(
-                    el().size(width * f32::from(progress.percent()) / 100., 4. * u)
-                        .fill(p.accent),
+                    el().size(
+                        width * f32::from(s.output.progress.percent()) / 100.,
+                        4. * u,
+                    )
+                    .fill(p.accent),
                 )
                 .absolute(32. * u, 246. * u),
         );
-        if !progress.cancelled() && !job.is_finished() {
-            // Capture this job's token so a late press cannot cancel its successor.
-            panel = panel.child(
-                p.control("cancel-render", "Cancel render", 142., false, move |s| {
-                    if s.page == Page::Output
-                        && s.output.job.as_ref().is_some_and(|job| !job.is_finished())
-                        && progress.cancel()
+        if s.output.cancellable() {
+            let id = job.thread().id();
+            #[cfg(feature = "workspace-experimental")]
+            let action = tasks::cancel_action(s);
+            let button = p
+                .control("cancel-render", "Cancel render", 142., false, |_| {})
+                .press_on_return()
+                .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                    if s.page != Page::Output
+                        || s.prompt.is_some()
+                        || !s.output.cancellable()
+                        || s.output.job.as_ref().is_none_or(|j| j.thread().id() != id)
                     {
+                        return;
+                    }
+                    #[cfg(feature = "workspace-experimental")]
+                    if let Some(action) = &action {
+                        tasks::dispatch(s, action.clone());
+                    }
+                    #[cfg(not(feature = "workspace-experimental"))]
+                    if s.output.progress.cancel() {
                         s.output.message = progress_text(&s.output.progress);
                     }
-                })
-                .absolute(482. * u, 304. * u),
+                    tx.focus("export-status", true);
+                    tx.instant();
+                    tx.request_poll();
+                });
+            // Keep the public test key, but scope pointer capture to the
+            // actual worker even across two consecutive identical exports.
+            let (x, y) = if narrow { (32., 344.) } else { (482., 304.) };
+            panel = panel.child(
+                el().key(format!("export-worker-{id:?}"))
+                    .size(142. * u, 28. * u)
+                    .child(button)
+                    .absolute(x * u, y * u),
             );
         }
     }
     if let Some(last) = &s.output.last {
         let path = last.clone();
+        let (x, y) = if narrow { (184., 344.) } else { (482., 264.) };
         panel = panel.child(
             p.control("reveal-export", "Show last export", 142., false, |_| {})
+                .press_on_return()
                 .on_press(move |s: &mut Studio, tx: &mut Tx| {
                     if let Err(e) = tx.reveal_path(path.clone()) {
                         s.notice = format!("Show export: {e}");
                     }
                 })
-                .absolute(482. * u, 264. * u),
+                .absolute(x * u, y * u),
         );
     }
     panel

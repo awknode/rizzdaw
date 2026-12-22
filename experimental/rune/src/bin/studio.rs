@@ -1239,6 +1239,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         let native = native_part::view(s, cx, &palette, w, height);
         #[cfg(not(feature = "manifold-experimental"))]
         let native: Option<El> = None;
+        #[cfg(feature = "workspace-experimental")]
+        let native = native.or_else(|| {
+            (s.page == Page::Output).then(|| output::view_with_cx(s, cx, &palette, w, height))
+        });
         tree = tree.child(
             native
                 .unwrap_or_else(|| session::page(s, &palette, w, height))
