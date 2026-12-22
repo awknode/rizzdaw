@@ -25,6 +25,7 @@ use workspace_ui::eq::{EqBand, EqHost, EqIntent, EqModel, EqUi};
 use workspace_ui::patterns::{PatternHost, PatternIntent, PatternModel, PatternUi};
 use workspace_ui::strings::{StringsHost, StringsIntent, StringsModel, StringsUi};
 use workspace_ui::multiband::{MultibandHost, MultibandIntent, MultibandModel, MultibandUi};
+use workspace_ui::envelope::{EnvelopeHost, EnvelopeIntent, EnvelopeModel, EnvelopeStage, EnvelopeUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -41,6 +42,8 @@ pub struct Preview {
     strings: Vec<StringsModel>,
     multiband_ui: MultibandUi,
     multibands: Vec<MultibandModel>,
+    envelope_ui: EnvelopeUi,
+    envelopes: Vec<EnvelopeModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -257,6 +260,44 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            envelope_ui: EnvelopeUi::default(),
+            envelopes: vec![EnvelopeModel {
+                key: "env".to_owned(),
+                // ADSR-style host truth: attack/decay time-capable, sustain
+                // level-only, release time-capable.
+                stages: vec![
+                    EnvelopeStage {
+                        key: "attack", label: "Attack",
+                        time_ms: 80.0, level: 1.0, min_ms: 0.5, max_ms: 2000.0,
+                        time_capable: true,
+                    },
+                    EnvelopeStage {
+                        key: "decay", label: "Decay",
+                        time_ms: 240.0, level: 0.6, min_ms: 1.0, max_ms: 4000.0,
+                        time_capable: true,
+                    },
+                    EnvelopeStage {
+                        key: "sustain", label: "Sustain",
+                        time_ms: 0.0, level: 0.6, min_ms: 0.0, max_ms: 0.0,
+                        time_capable: false,
+                    },
+                    EnvelopeStage {
+                        key: "release", label: "Release",
+                        time_ms: 300.0, level: 0.0, min_ms: 1.0, max_ms: 8000.0,
+                        time_capable: true,
+                    },
+                ],
+                // Externally supplied curve samples.
+                curve: (0..=64).map(|i| {
+                    let f = i as f32 / 64.0;
+                    let l = if f < 0.13 { f / 0.13 }
+                        else if f < 0.5 { 1.0 - (f - 0.13) / 0.37 * 0.4 }
+                        else if f < 0.8 { 0.6 }
+                        else { 0.6 * (1.0 - (f - 0.8) / 0.2) };
+                    (f, l)
+                }).collect(),
+                revision: 1,
+            }],
             multiband_ui: MultibandUi::default(),
             multibands: vec![MultibandModel {
                 key: "mb".to_owned(),
@@ -369,6 +410,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::patterns::view::<Preview>(s, _cx, t, &s.patterns[0]));
     root = root.child(workspace_ui::strings::view::<Preview>(s, _cx, t, &s.strings[0]));
     root = root.child(workspace_ui::multiband::view::<Preview>(s, _cx, t, &s.multibands[0]));
+    root = root.child(workspace_ui::envelope::view::<Preview>(s, _cx, t, &s.envelopes[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -627,5 +669,40 @@ impl MultibandHost for Preview {
             workspace_ui::multiband::Crossover::High => self.multibands[0].crossover_high = hz,
         }
         self.multibands[0].revision += 1;
+    }
+}
+
+impl EnvelopeHost for Preview {
+    fn envelope_ui(&self) -> &EnvelopeUi {
+        &self.envelope_ui
+    }
+    fn envelope_ui_mut(&mut self) -> &mut EnvelopeUi {
+        &mut self.envelope_ui
+    }
+    fn envelope_model(&self, key: &str) -> Option<&EnvelopeModel> {
+        self.envelopes.iter().find(|m| m.key == key)
+    }
+    fn emit_envelope(&mut self, intent: EnvelopeIntent) {
+        self.log.push(format!("{intent:?}"));
+        match intent {
+            EnvelopeIntent::SetTime { stage, ms, .. } => {
+                self.envelopes[0].stages[stage].time_ms = ms;
+                self.envelopes[0].revision += 1;
+            }
+            EnvelopeIntent::SetLevel { stage, level, .. } => {
+                self.envelopes[0].stages[stage].level = level;
+                self.envelopes[0].revision += 1;
+            }
+            EnvelopeIntent::ResetRequested { .. } => {
+                // Host owns defaults: fixture reset restores the initial ADSR.
+                let defaults = [(80.0, 1.0), (240.0, 0.6), (0.0, 0.6), (300.0, 0.0)];
+                for (i, (ms, lv)) in defaults.iter().enumerate() {
+                    self.envelopes[0].stages[i].time_ms = *ms;
+                    self.envelopes[0].stages[i].level = *lv;
+                }
+                self.envelopes[0].revision += 1;
+            }
+            _ => {}
+        }
     }
 }
