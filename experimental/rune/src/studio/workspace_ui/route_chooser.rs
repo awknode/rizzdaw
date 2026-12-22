@@ -16,6 +16,20 @@ pub struct RouteEndpoint {
     /// Host truth: why this endpoint can't be chosen, if it can't
     /// (e.g. "bus does not accept sidechain input"). None = available.
     pub unsupported_reason: Option<String>,
+    /// Connection truth (UIW111): a disconnected source is not the same as
+    /// an offline engine — each state renders distinctly and neither is
+    /// presented as a working endpoint.
+    pub connection: RouteConnection,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum RouteConnection {
+    #[default]
+    Connected,
+    /// Endpoint exists but is currently disconnected (e.g. bus removed).
+    Disconnected,
+    /// The engine/host feeding this endpoint is offline entirely.
+    Offline,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -174,6 +188,18 @@ pub fn view<S: RouteChooserHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, m
         );
         return panel;
     }
+    // UIW111: visibly named feedback paths — host-declared pair blocks render
+    // with their exact cycle/topology reasons, never silently absent.
+    for (bs, bd, reason) in &model.pair_blocks {
+        let src_label = model.sources.iter().find(|e| &e.endpoint_id == bs).map(|e| e.label.clone()).unwrap_or_else(|| bs.clone());
+        let dst_label = model.destinations.iter().find(|e| &e.endpoint_id == bd).map(|e| e.label.clone()).unwrap_or_else(|| bd.clone());
+        panel = panel.child(
+            text(format!("{src_label} → {dst_label} — unavailable: {reason}"))
+                .font(CAPTION)
+                .color(t.secondary)
+                .key(format!("{key}-block-{bs}-{bd}")),
+        );
+    }
     // UIW109: search narrows genuinely long destination lists — interaction
     // state, never host truth.
     let query = _s.route_chooser_ui().search.text.clone();
@@ -222,6 +248,27 @@ pub fn view<S: RouteChooserHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, m
                         .color(if disabled { t.secondary } else { t.text })
                         .key(format!("{key}-{role_name}-label-{}", ep.endpoint_id)),
                 );
+            // UIW111: connection truth rendered distinctly — disconnected
+            // and offline are different states, neither hidden.
+            match ep.connection {
+                RouteConnection::Disconnected => {
+                    r = r.child(
+                        text("disconnected".to_owned())
+                            .font(CAPTION)
+                            .color(t.accent)
+                            .key(format!("{key}-{role_name}-conn-{}", ep.endpoint_id)),
+                    );
+                }
+                RouteConnection::Offline => {
+                    r = r.child(
+                        text("offline source".to_owned())
+                            .font(CAPTION)
+                            .color(t.secondary)
+                            .key(format!("{key}-{role_name}-conn-{}", ep.endpoint_id)),
+                    );
+                }
+                RouteConnection::Connected => {}
+            }
             if let Some(reason) = &ep.unsupported_reason {
                 r = r.child(
                     text(format!("unsupported: {reason}"))
