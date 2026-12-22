@@ -13,6 +13,10 @@
 use super::*;
 use std::env;
 
+mod detector {
+    include!("interop/detector.rs");
+}
+
 const EPS: f64 = 1e-5;
 
 fn positions(text: &str) -> Result<[f64; 2]> {
