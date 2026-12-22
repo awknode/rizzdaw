@@ -56,10 +56,10 @@ pub enum ConsoleNavAction {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConsoleNavIntent {
-    SelectRequested { nav: String, channel: String, gesture_id: u64 },
+    Select { nav: String, channel: String, gesture_id: u64 },
     /// Host scrolls the bank so this channel is visible.
-    RevealRequested { nav: String, channel: String, gesture_id: u64 },
-    GroupFoldRequested { nav: String, group: String, folded: bool, gesture_id: u64 },
+    Reveal { nav: String, channel: String, gesture_id: u64 },
+    GroupFold { nav: String, group: String, folded: bool, gesture_id: u64 },
 }
 
 pub trait ConsoleNavHost {
@@ -106,8 +106,8 @@ pub fn reduce<S: ConsoleNavHost>(s: &mut S, action: ConsoleNavAction) -> Vec<Con
             ui.gesture_seq += 1;
             let id = ui.gesture_seq;
             vec![
-                ConsoleNavIntent::SelectRequested { nav: nav.clone(), channel: channel.clone(), gesture_id: id },
-                ConsoleNavIntent::RevealRequested { nav, channel, gesture_id: id },
+                ConsoleNavIntent::Select { nav: nav.clone(), channel: channel.clone(), gesture_id: id },
+                ConsoleNavIntent::Reveal { nav, channel, gesture_id: id },
             ]
         }
         ConsoleNavAction::ToggleGroup { nav, group, revision } => {
@@ -122,7 +122,7 @@ pub fn reduce<S: ConsoleNavHost>(s: &mut S, action: ConsoleNavAction) -> Vec<Con
             let ui = s.console_nav_ui_mut();
             ui.gesture_seq += 1;
             let id = ui.gesture_seq;
-            vec![ConsoleNavIntent::GroupFoldRequested { nav, group, folded, gesture_id: id }]
+            vec![ConsoleNavIntent::GroupFold { nav, group, folded, gesture_id: id }]
         }
         ConsoleNavAction::CursorKey { nav, dir, revision } => {
             let Some(model) = s.console_nav_model(&nav) else { return vec![] };
@@ -155,8 +155,8 @@ pub fn reduce<S: ConsoleNavHost>(s: &mut S, action: ConsoleNavAction) -> Vec<Con
             ui.gesture_seq += 1;
             let id = ui.gesture_seq;
             vec![
-                ConsoleNavIntent::SelectRequested { nav: nav.clone(), channel: channel.clone(), gesture_id: id },
-                ConsoleNavIntent::RevealRequested { nav, channel, gesture_id: id },
+                ConsoleNavIntent::Select { nav: nav.clone(), channel: channel.clone(), gesture_id: id },
+                ConsoleNavIntent::Reveal { nav, channel, gesture_id: id },
             ]
         }
     }

@@ -894,11 +894,11 @@ impl ConsoleNavHost for Preview {
     fn emit_console_nav(&mut self, intent: ConsoleNavIntent) {
         self.log.push(format!("{intent:?}"));
         match intent {
-            ConsoleNavIntent::SelectRequested { channel, .. } => {
+            ConsoleNavIntent::Select { channel, .. } => {
                 self.console_navs[0].selected = Some(channel);
                 self.console_navs[0].revision += 1;
             }
-            ConsoleNavIntent::GroupFoldRequested { group, folded, .. } => {
+            ConsoleNavIntent::GroupFold { group, folded, .. } => {
                 if folded {
                     if !self.console_navs[0].folded.contains(&group) {
                         self.console_navs[0].folded.push(group);
@@ -908,7 +908,7 @@ impl ConsoleNavHost for Preview {
                 }
                 self.console_navs[0].revision += 1;
             }
-            ConsoleNavIntent::RevealRequested { .. } => {
+            ConsoleNavIntent::Reveal { .. } => {
                 // Scrolling is host-external; the fixture records only.
             }
         }

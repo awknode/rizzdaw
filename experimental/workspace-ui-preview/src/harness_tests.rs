@@ -2942,7 +2942,7 @@ fn uiw23_folded_hidden_count_rendered_and_hidden_unselectable() {
     });
     assert_eq!(intents.len(), 2, "select + reveal pair");
     let dbg = format!("{:?}", intents);
-    assert!(dbg.contains("SelectRequested") && dbg.contains("RevealRequested"));
+    assert!(dbg.contains("Select") && dbg.contains("Reveal"));
     // Master is pinned-selectable.
     let intents = nav_reduce(&mut rt.state, ConsoleNavAction::Select {
         nav: "nav".into(), channel: "master".into(), revision: rev,
@@ -2979,7 +2979,7 @@ fn uiw23_toggle_group_typed_and_reveal_roundtrip() {
     });
     assert_eq!(intents.len(), 1);
     let dbg = format!("{:?}", intents[0]);
-    assert!(dbg.contains("GroupFoldRequested") && dbg.contains("folded: false"), "reveal intent: {dbg}");
+    assert!(dbg.contains("GroupFold") && dbg.contains("folded: false"), "reveal intent: {dbg}");
     // Unknown/empty group refuses.
     let intents = nav_reduce(&mut rt.state, ConsoleNavAction::ToggleGroup {
         nav: "nav".into(), group: "no-such".into(), revision: rev,
