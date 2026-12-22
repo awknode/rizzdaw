@@ -23,7 +23,34 @@ use super::manifold::voice::Audition;
 enum Player {
     Forge(Voice),
     Dry(Box<Audition>),
-    Grain(Box<super::manifold::grain_voice::GrainVoice>),
+    Grain(
+        Box<super::manifold::grain_voice::GrainVoice>,
+        Arc<AtomicU64>,
+    ),
+}
+
+/// One reader per installed crop. Both channels come from the same rendered
+/// block. A skipped block is expendable; the callback never waits for the UI.
+#[cfg(feature = "manifold-experimental")]
+pub struct GrainCue(Arc<AtomicU64>);
+
+#[cfg(feature = "manifold-experimental")]
+impl GrainCue {
+    fn new() -> Self {
+        Self(Arc::new(AtomicU64::new(u64::MAX)))
+    }
+
+    /// Latest block's absolute stereo peaks after cue gain. `None` means no
+    /// new measurement, deliberately distinct from measured digital silence.
+    pub fn take(&self) -> Option<[f32; 2]> {
+        let pair = self.0.swap(u64::MAX, Ordering::Relaxed);
+        (pair != u64::MAX).then(|| {
+            [
+                f32::from_bits(pair as u32),
+                f32::from_bits((pair >> 32) as u32),
+            ]
+        })
+    }
 }
 #[cfg(feature = "manifold-experimental")]
 impl From<Voice> for Player {
@@ -37,14 +64,14 @@ impl Player {
         match self {
             Self::Forge(v) => v.panic(),
             Self::Dry(v) => v.panic(),
-            Self::Grain(v) => v.panic(),
+            Self::Grain(v, _) => v.panic(),
         }
     }
     fn is_idle(&self) -> bool {
         match self {
             Self::Forge(v) => v.is_idle(),
             Self::Dry(v) => v.is_idle(),
-            Self::Grain(v) => v.idle(),
+            Self::Grain(v, _) => v.idle(),
         }
     }
     fn process_following(
@@ -60,7 +87,7 @@ impl Player {
                 .process_following(events, positions, stopped_at, left, right)
                 .map_err(|_| ()),
             Self::Dry(v) => v.process(events, left, right),
-            Self::Grain(v) => {
+            Self::Grain(v, _) => {
                 // The monitor admits only sample-zero inputs on the control
                 // side. No second stream, event drain or callback allocation.
                 for &event in events {
@@ -362,6 +389,17 @@ impl Output {
                 }
             }
             self.inputs.clear();
+            #[cfg(feature = "manifold-experimental")]
+            if let Player::Grain(_, meter) = voice {
+                let peak = |samples: &[f32]| {
+                    let v = samples
+                        .iter()
+                        .filter(|v| v.is_finite())
+                        .fold(0_f32, |m, v| m.max(v.abs()));
+                    u64::from((v * gain.abs()).to_bits())
+                };
+                meter.store(peak(left) | (peak(right) << 32), Ordering::Relaxed);
+            }
             for (channel, values) in out.iter_mut().zip([left, right]) {
                 if let Some(dst) = channel.get_mut(start..start + n) {
                     for (sample, value) in dst.iter_mut().zip(values) {
@@ -426,12 +464,25 @@ impl super::DocumentController {
         voice: Box<super::manifold::grain_voice::GrainVoice>,
         rate: u32,
     ) -> Result<()> {
+        self.install_metered_grain_preview(voice, rate).map(drop)
+    }
+
+    #[cfg(feature = "manifold-experimental")]
+    pub fn install_metered_grain_preview(
+        &mut self,
+        voice: Box<super::manifold::grain_voice::GrainVoice>,
+        rate: u32,
+    ) -> Result<GrainCue> {
         self.audio.ensure_ready()?;
         ensure!(
             rate == self.render_rate(),
             "Audio device rate changed · prepare grains again"
         );
-        self.audio.monitor.publish(Player::Grain(voice), None)
+        let meter = GrainCue::new();
+        self.audio
+            .monitor
+            .publish(Player::Grain(voice, meter.0.clone()), None)?;
+        Ok(meter)
     }
 
     /// Match the immutable snapshot used by the preparation worker. The
@@ -613,10 +664,20 @@ mod tests {
         use crate::controller::manifold::grain_voice::GrainVoice;
         let (mut ctl, mut audio) = channel();
         let voice = GrainVoice::prepare(vec![0.2; 9600], 48000, 48000)?;
-        ctl.publish(Player::Grain(Box::new(voice)), None)?;
+        let meter = GrainCue::new();
+        ctl.publish(Player::Grain(Box::new(voice), meter.0.clone()), None)?;
         assert_eq!(peak(&mut audio), 0.);
+        assert_eq!(meter.take(), None);
         ctl.inputs(&[TYPING_ON])?;
-        assert!((0..6).any(|_| peak(&mut audio) > 0.));
+        assert_eq!(peak(&mut audio), 0.);
+        assert_eq!(meter.take(), Some([0., 0.]));
+        assert!((0..6).any(|_| {
+            let actual = peak(&mut audio);
+            let [l, r] = meter.take().unwrap();
+            assert_eq!(actual, l.max(r));
+            assert_eq!(meter.take(), None);
+            actual > 0.
+        }));
         ctl.inputs(&[Input::NoteOff {
             sample: 0,
             channel: 0,
