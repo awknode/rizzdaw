@@ -7,11 +7,13 @@
 | Forge | [FW300](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7959201887) `dec530578e510494263da55697e224bf7f96a679` | Clean, pushed; FW301–312 parked. Keep standalone VST3 separate. |
 | Shared | [UIW396](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7959367295) `dc5a5ddd362b29639294d1c61e893c10c2e96d9e` | Clean, pushed; UIW397–408 parked. 679 preview passes on contributor source. |
 | Lucas | [P255](https://github.com/mojomast/rizzdaw/issues/14#issuecomment-7959355849) `1d4f140867c7d57f27fad2d9a3b8cdb65683f620` | Clean, pushed; P256–267 parked. Retain `cc42fb66`. Lucas owns upstream review. |
-| RE1 | [RW26 closed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959361971), [corrective preflight ACK](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959488259) | Compile and reproduce failures on `f2c6dad66`; qualify consolidated source once selected. |
-| RE2 | [Callback run sheet](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959026144) | Independent interactive, audio and portability checks; separate scheduler diagnostics and hardware observations. |
-| Windows | [Existing laptop availability requested](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7959143521) | Await operator and explicit candidate GO. Reject WW11 attribution until binary identity is resolved. |
+| RE1 | [Preflight closed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960223130); [Notes confirmation](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960570721) on `814678263` | [Common pin](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960817060): exact release executables, affected suites including ignored CLI roundtrip, cold journey and Tidemarks repeat with tracked reports. |
+| RE2 | [Callback run sheet](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959026144) | Preserve admitted checks first. Common pin on existing VM: independent journey, Grains and meter timing, Northbound first divergence, callback distributions and scheduler diagnostics. Availability/receipts outstanding. |
+| Windows | [Existing laptop availability requested](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7960817079) | WW17–28 await operator and explicit GO. WW29–52 status unknown. Reject WW11 attribution until binary identity is resolved. |
+| WS-MODEL | `7c71e54b3af218396d5188f0a69dc21257670781` | 47/47 paths reconciled. Later work unconfirmed. WS-MODEL owns model changes. |
+| AWK | AWK01 and Channel Rack reserved to @awknode | No handoff confirmed. KickNull interoperability requires authorization. |
 
-Reconciliation owners: A Git forensics, B Manifold, C Forge, D Shared consumers, E workspace/integrity, F audio, G music, H platforms, I independent challenge. Astra owns final integration. Remaining source checks: export stage substitution and printed grain import ownership. WS-MODEL and AWK claims remain reserved. Kyle owns private delivery approval. Baba remains on HOLD.
+**One engineering pin:** `a43060880c24c75d9f69aca8321c229da6f7372d`, tree `9648426af0cc4cb7a8790c068de42628545a7309`. Use the SHA, even after ledger updates. The nine reconciliation lanes and seven second-pass studies have returned. Astra integrated the export, grain handoff, key, tab and presentation fixes and owns receipt review. Historical queue rows below cannot authorize work. No automatic replenishment. Kyle owns private delivery approval. WSP2 and Baba remain on HOLD.
 
 ## Historical dispatch before the freeze
 

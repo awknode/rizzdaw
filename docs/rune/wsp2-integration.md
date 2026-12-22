@@ -2,6 +2,49 @@
 
 ## Completion freeze — HOLD
 
+**Consolidated engineering source**: `a43060880c24c75d9f69aca8321c229da6f7372d`, tree `9648426af0cc4cb7a8790c068de42628545a7309`, parent `e877c2b24ed1a3d636716f2057362e3c2fa8772d` on `task/astra093-rw26-integration`. Qualify this exact revision even if receipt-only commits advance the branch. [RE1/RE2 request](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960817060), [RE1 admission](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960877964), [Windows readiness](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7960817079). No musician or distribution approval.
+
+Root `Cargo.lock` Git blob `bc7a96fb21e969c8891bba3010840453467cffcd`, nested `experimental/rune/Cargo.lock` blob `8c4a4d0f1a9d40b72b5c8bfbf3d4febbd304febc`. Rust 1.100.1, Rune `be411453add75cc6c9fae62d627a54d7a4e9a8a3`, Manifold `cc42fb663b94811eea403b369a63cc8c53659d03`, reference renderer. Guard `git rev-parse HEAD HEAD^{tree} HEAD^` and `git status --porcelain --untracked-files=no` in the build cwd before **and** after each stage. Use the [capability inventory](agent-capabilities.md), [parity matrix](studio-parity.md), [installed CLAP procedure](installed-clap.md) and [native entry sheet](rw26-native-entry.md). Keep `profile.test=false` and SHA-256 for each genuine executable separate from test binaries.
+
+```sh
+cargo build --release --locked -p rizzdaw-cli --bin rizzdaw-cli --message-format=json
+cargo build --manifest-path experimental/rune/Cargo.toml -p rizzdaw-rune --release --locked \
+  --features workspace-experimental,manifold-experimental --bin studio --bin rune_delivery --message-format=json
+```
+
+### Candidate measurements
+
+Astra Linux, clean guards, `--offline --locked -j1 -q`, dev/test debug information disabled and incremental off. Tests serial with `--test-threads=1`. Use the nested manifest and both features for Rune commands. All listed local stages exited 0.
+
+| Target at `a43060880` | Result |
+|---|---|
+| `cargo test -p rizz-engine --test vst3_key_routes` | 8/8, including two adapted feedback regressions from `99cf9a9c2`. No installed-plugin credit. |
+| `cargo build -p rizzdaw-cli --bin rizzdaw-cli` | Debug CLI SHA-256 `2d72f4e4504ee0b2024b5af272325e06b0e6b10776186355a78921a572c8f38e`. |
+| `--bin studio -- --exact notes::midi_parity::actual_cli_apply_396_notes_round_trip --ignored` | 1/1 with `RIZZDAW_CLI` set to that binary. Created a project, applied the 396 notes, inspected the saved revision and opened it in the Studio harness. |
+| `--test instrument_signal --test collected_instruments` | 3/3 and 1/1 respectively. Forge, Strings and granular signal; collect, move, missing source rejection, delivery comparison, MIDI and Strings edits, reprint, Save As and reopen. |
+| `--bin studio` focused union | 34/34, 920 filtered. Filters `pinned_expression_until_explicit_submit workspace::tabs:: grain_panel::instrument::tests::mounted_ native_part::tests:: record:: template_flow_creates_configured_project automation::compose forge::editor::tests::compose`. Includes both Notes paths, held Grains gate, keyboard, Strings, undo/redo, grouping and reopen coverage. Count the Welcome subprocess once. |
+| `--lib` targeted substitution/repair controls | 6/6, 473 filtered. `substituted_wav_is_neither substituted_folder_with_same replaced_stem_blocks unregistered_subtree_survives grain_handoff_verifies offline_clap_key_repair_and_removal`. |
+| `--lib -- --ignored --exact controller::plugins::tests::interop::detector::synthetic_detector_journey --nocapture` | 1/1 synthetic detector including child; no third-party binary tested. |
+| `python3 -B examples/agent-tidemarks/compare_delivery.py --self-test` | In-memory WAV controls and `--reports` path, generation and invalid report checks passed. [Automated R5 invocation](../../examples/agent-tidemarks/delivery.md) resolves the actual CLI WAV and two published directories. Earlier R5 exit 2 was a malformed input; the [separate corrected comparison](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7959488259) below used retained RW26 WAVs. |
+
+### Corrective evidence on predecessors
+
+| Revision | Receipt |
+|---|---|
+| `4d62d4e31` | Local Studio filters `welcome:: record:: workspace::tabs:: pinned_expression_until_explicit_submit` 42 passed, 0 ignored. Includes template contents, Record and measured tab return. |
+| `8a478c862` | `python3 -B docs/rune/check_wsp2_factory.py examples/factory`: 13 projects, 79 backing references; eight controls including malformed media, redirects and traversal. Grid comparator against the pinned fixture passed; [written timing and overlaps](../../examples/forge-performance/README.md). |
+| `aba739f28` | `rustc --edition 2024 -D warnings --test experimental/forge-deadline-review/main.rs` and resulting test binary 7/7. Historical equality convention. No callback measurement inferred. |
+| `b0908dec0` | `examples/forge-performance/replay.py` with retained `ee76bbf79` CLI SHA-256 `a9ec568613557f499c8d14345c6e37182a21593da688280941f5be24382e5264`: all 56 input hashes, 39 editable generations validated and reopened, three FW287 rejects. |
+| `814678263` | Local both-feature Studio pinned expression 2/2. [RE1](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960570721): Notes 134 passed, one ignored CLI case; both exact returns passed separately, workspace 32/32. [Compose and integrity](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960573912): Forge Compose 3/3, automation Compose 5/5, mounted grain 24/24, lib browser 7/7, export 47 passed/one ignored release throughput probe, key transitions 7/7, relink 1/1. [Delivery](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960577079) 1/1. |
+| `f9ca439d7` | Local locked both-feature typecheck; Studio Notes group 57/57, Record header 6/6, portal-free import 4/4, context menu 1/1, grain instrument 24/24. Lib browser 7/7, export 47 passed/one ignored, relink 1/1, retirement 4/4, key transitions 7/7, delivery 1/1. |
+| `f2c6dad66` | [RE1 full preflight](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7960223130) import 12/12, Record 7/7, MIDI input 10/10, toolbar exact pass. Astra independently reproduced the missing tab at line 307 (exit 101). |
+
+The Notes failure involved both the old gesture and a strip bug: the measured window filled all eight slots to the right of focus before trying the left. `workspace_ui/strip.rs` now balances neighbors; `workspace/tabs.rs` owns the overflow overlay. `notes/group_journey.rs` exercises inline return at 1920×1080 and overflow after narrowing to 720×840. Both use mounted actions and preserve the pinned expression, document identity, selection and history until explicit Enter, then verify one undo. The preview navigation model would not change which tabs mount.
+
+**Open on the common pin**: genuine release builds and independent interactive runs including manual edit of generated music; paired deliveries and Northbound first difference; RE2 repetitions at 64/128/256/512 and scheduler separation; measured Grains device-clock behavior; Windows physical output/MIDI, accessibility, DPI and monitor loss, lifecycle, installed authorized VST3/CLAP keys, PowerShell gate and private extraction readiness. Monitored listening and musician acceptance outstanding. See [finite owners](wsp2-queues.md).
+
+### Earlier preflight
+
 `task/astra093-rw26-integration` corrective preflight `f2c6dad6647fdaced47970be45059e020ad37bc6`, tree `91d3c5c52a3a0973159ace0635239ec1ac9875b9`, parent `7fdf4e9f51a46b12c4ecf536c55b29c3a1356137`. Rust 1.100.1; locked nested `experimental/rune/Cargo.toml`, features `workspace-experimental,manifold-experimental`; Rune `be411453add75cc6c9fae62d627a54d7a4e9a8a3`, Manifold `cc42fb663b94811eea403b369a63cc8c53659d03`. Use `--release --bin studio` for a genuine executable. See [source index](wsp2-deliveries.md) and [finite queue](wsp2-queues.md).
 
 | Revision and owner | Evidence | Remaining gate |
