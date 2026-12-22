@@ -1,12 +1,13 @@
 //! Completed tracked exports only. Keep delivered stereo levels distinct from
 //! the engine's pre-clamp master warning and the currently edited mix.
-use super::{Page, Palette, Product, Studio};
+use super::{Page, Palette, Product, Studio, WavDepth};
 use crate::workspace_ui::{
     export_issues::{
         self as ui, ExportReportAction, ExportReportHost, ExportReportModel, MAX_MOUNTED,
         ReportCompletion, StemContext, StemMeasurement, StemResult,
     },
     progress_list::JobState,
+    stereo_report::StereoMeasure,
 };
 use rizzdaw_rune::controller::export::StereoLevels;
 use rune::{Cx, El};
@@ -17,13 +18,40 @@ fn dbfs(level: f64) -> f32 {
     (20. * level.log10()) as f32
 }
 
-fn measurement(levels: StereoLevels) -> StemMeasurement {
-    if levels.silent() {
+fn stereo(levels: StereoLevels) -> StereoMeasure {
+    StereoMeasure {
+        peak: levels.peak.map(|v| dbfs(v.into())),
+        rms: levels.rms.map(dbfs),
+        clipped: levels.clipped,
+        // The engine supplies one aggregate pre-clamp warning, never L/R.
+        pre_clamp_overload: None,
+        pre_dither_zero: levels.peak.map(|v| v == 0.),
+    }
+}
+
+// Keep one focusable row per stem. Its label is also the accessible name.
+// Encoder-input overs survive in float WAVs, so only flag clipping for PCM.
+fn channel_detail(m: StereoMeasure) -> String {
+    let [left, right] = m.clipped;
+    let zero = match m.pre_dither_zero {
+        [true, false] => " · left zero pre-dither",
+        [false, true] => " · right zero pre-dither",
+        _ => "", // The existing measurement already names stereo silence.
+    };
+    format!("samples over 0 dBFS L{left} R{right}{zero}")
+}
+
+fn pcm_clipped(m: StereoMeasure, depth: WavDepth) -> bool {
+    depth != WavDepth::Float32 && m.clipped != [0; 2]
+}
+
+fn measurement(m: StereoMeasure) -> StemMeasurement {
+    if m.pre_dither_zero == [true; 2] {
         StemMeasurement::SilentPreDither
     } else {
         StemMeasurement::Measured {
-            peak_dbfs: levels.peak.map(|v| dbfs(v.into())),
-            rms_dbfs: levels.rms.map(dbfs),
+            peak_dbfs: m.peak,
+            rms_dbfs: m.rms,
         }
     }
 }
@@ -50,13 +78,14 @@ fn model(s: &Studio) -> Option<ExportReportModel> {
         .enumerate()
         .skip(page * MAX_MOUNTED)
         .take(MAX_MOUNTED)
-        .map(|(i, stem)| StemResult {
+        .map(|(i, stem)| (i, stem, stereo(stem.levels)))
+        .map(|(i, stem, m)| StemResult {
             key: i.to_string(),
-            label: stem.name.clone(),
-            measurement: measurement(stem.levels),
+            label: format!("{} · {}", stem.name, channel_detail(m)),
+            measurement: measurement(m),
             // No inference about causes of silence from current mixer state.
             context: StemContext::Normal,
-            clipped: stem.levels.clipped != [0; 2],
+            clipped: pcm_clipped(m, stamp.depth),
             invalid_samples: None,
             track_index: if current {
                 s.song
@@ -70,20 +99,15 @@ fn model(s: &Studio) -> Option<ExportReportModel> {
             is_return: false,
         })
         .collect();
+    let master = out.progress.completed_master_stereo().map(stereo);
     Some(ExportReportModel {
         key: format!("{}-{page}", job.job_id),
         job: tasks.revision,
         revision: stamp.revision,
         completion: ReportCompletion::Complete,
         output_path: job.output_path.clone(),
-        master_peak_dbfs: out
-            .progress
-            .completed_master_stereo()
-            .map(|m| m.peak.map(|v| dbfs(v.into()))),
-        master_clipped: out
-            .progress
-            .completed_master_stereo()
-            .is_some_and(|m| m.clipped != [0; 2]),
+        master_peak_dbfs: master.map(|m| m.peak),
+        master_clipped: master.is_some_and(|m| pcm_clipped(m, stamp.depth)),
         stems,
         // The shared stale flag says a *newer export* exists. Those reports
         // retire at choose(). A changed mix instead gets a host warning below
@@ -137,14 +161,15 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, width: f32) -> 
     let report = model(s)?;
     let out = &s.output;
     let current = out.stamp.as_ref()?.matches(s);
-    let master = match (out.product, out.progress.completed_master_stereo()) {
+    let delivered = out.progress.completed_master_stereo().map(stereo);
+    let master = match (out.product, delivered) {
         (Product::Stems, _) => "Stems only · no master".to_owned(),
         (_, None) => "Master L/R peak and RMS unavailable".to_owned(),
         (_, Some(m)) => {
-            let rms = if m.silent() {
-                "silent".to_owned()
+            let rms = if m.pre_dither_zero == [true; 2] {
+                "silent pre-dither".to_owned()
             } else {
-                let [l, r] = m.rms.map(dbfs);
+                let [l, r] = m.rms;
                 format!("RMS L{l:+.1} R{r:+.1} dBFS")
             };
             let overs = out.progress.completed_master().map_or_else(
@@ -156,7 +181,8 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, width: f32) -> 
                     )
                 },
             );
-            format!("Master {rms} · {overs}")
+            let channels = channel_detail(m);
+            format!("Master {rms} · {overs} · after clamp: {channels}")
         }
     };
     let files = out.progress.completed_stems();
@@ -251,7 +277,7 @@ fn a_zero_channel_and_a_quiet_tail_do_not_make_a_silent_stem() {
     let StemMeasurement::Measured {
         peak_dbfs,
         rms_dbfs,
-    } = measurement(levels)
+    } = measurement(stereo(levels))
     else {
         panic!("missing stereo levels")
     };
@@ -259,4 +285,23 @@ fn a_zero_channel_and_a_quiet_tail_do_not_make_a_silent_stem() {
     assert_eq!(rms_dbfs[0], f32::NEG_INFINITY);
     assert!((peak_dbfs[1] + 140.).abs() < 0.001);
     assert!((rms_dbfs[1] + 146.0206).abs() < 0.001);
+    let detail = channel_detail(stereo(levels));
+    assert!(detail.contains("left zero pre-dither"));
+    assert!(!detail.contains("right zero"));
+}
+
+#[test]
+fn encoder_overs_are_channel_counts_not_a_pre_clamp_peak_or_float_clipping() {
+    let m = stereo(StereoLevels {
+        frames: 4,
+        peak: [2., 0.],
+        rms: [1.5, 0.],
+        clipped: [3, 0],
+    });
+    assert_eq!(m.pre_clamp_overload, None);
+    assert!((m.peak[0] - 6.0206).abs() < 0.001);
+    assert!(channel_detail(m).contains("samples over 0 dBFS L3 R0 · right zero pre-dither"));
+    assert!(!pcm_clipped(m, WavDepth::Float32));
+    assert!(pcm_clipped(m, WavDepth::Pcm24));
+    assert!(pcm_clipped(m, WavDepth::Pcm16));
 }

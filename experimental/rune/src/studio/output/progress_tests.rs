@@ -337,12 +337,20 @@ fn published_delivery_navigates_only_while_the_render_snapshot_matches() -> anyh
             .unwrap()
     };
     assert!(text(&rt, "export-report-master").contains("Master RMS L"));
+    assert!(text(&rt, "export-report-master").contains("after clamp: samples over 0 dBFS L0 R0"));
     assert!(text(&rt, "export-report-missing").contains("invalid sample counts"));
     assert!(text(&rt, &format!("wui-exr-{report}-master")).contains("peak L"));
     let audible = text(&rt, &format!("wui-exr-{report}-stem-0-text"));
     assert!(audible.contains("peak L") && audible.contains("RMS L"));
     let row = format!("wui-exr-{report}-stem-2");
     assert!(text(&rt, &format!("{row}-text")).contains("silent pre-dither"));
+    let rows = rt.elements();
+    let mut matching = rows
+        .iter()
+        .filter(|e| !e.exiting && e.key.as_deref() == Some(row.as_str()));
+    let label = matching.next().unwrap().label.as_deref().unwrap();
+    assert!(label.contains("samples over 0 dBFS L0 R0") && label.contains("silent pre-dither"));
+    assert!(matching.next().is_none(), "only one track action per stem");
     let position = rt.state.position;
     rt.click(&row);
     assert!(rt.state.page == Page::Arrange);
