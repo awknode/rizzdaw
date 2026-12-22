@@ -34,8 +34,8 @@ const MAX_BYTES: usize = 1024 * 1024;
 const MAX_BARS: i64 = 16;
 // Project recipes may span the full arrangement. Keep the recording and
 // new-pattern budgets independent of the existing-clip editing window.
-const EXISTING_BARS: i64 = 64;
-const MAX_NOTES: usize = 4096;
+const EXISTING_BARS: i64 = rizz_engine::music::MAX_PATTERN_BARS as i64;
+const MAX_NOTES: usize = rizz_engine::music::pattern::MAX_NOTES;
 const STEPS: [i64; 6] = [960, 480, 320, 240, 160, 120];
 
 /// Relative changes per selected note. Both start and length use pattern ticks.
@@ -516,50 +516,35 @@ fn editable(track: &Track) -> Result<()> {
     )?)
 }
 
-// Match the engine's v1 synth contract. Future recipes (including extra
-// per-note fields) must remain opaque rather than becoming lossy drafts.
+// The engine's draft owns the v1 inner schema. Keep the original envelope
+// for writes: neither a named preset nor a sparse patch should be re-encoded
+// from the resolved tone. CR-014 scores belong to the Forge compiler.
 fn decode(fields: Value) -> Option<Grid> {
     let recipe = &fields[PATTERN];
-    let midi = &recipe["midi"];
-    let bars = midi["bars"].as_i64()?;
-    let step = midi["step"].as_i64()?;
-    let tone: Tone = serde_json::from_value(midi["tone"].clone()).ok()?;
-    let root = midi["root"].as_u64()?;
-    let scale = serde_json::from_value(midi["scale"].clone()).ok()?;
-    let rows = midi["notes"].as_array()?;
-    if recipe.as_object()?.len() != 3
+    if fields.get(rizz_engine::forge_score::KEY).is_some()
+        || recipe.as_object()?.len() != 3
         || recipe["version"].as_u64()? != 1
         || recipe["instrument"] != "synth"
-        || midi.as_object()?.len() != 7
-        || midi["version"].as_u64()? != 1
-        || !(1..=EXISTING_BARS).contains(&bars)
-        || root >= 12
-        || !STEPS.contains(&step)
-        || !midi["scale"].is_string()
-        || rows.len() > MAX_NOTES
     {
         return None;
     }
-    let mut notes = Vec::with_capacity(rows.len());
-    for row in rows {
-        let note = Note {
-            start: row["start"].as_i64()?,
-            duration: row["duration"].as_i64()?,
-            key: row["key"].as_u64()?.try_into().ok()?,
-            velocity: row["velocity"].as_u64()?.try_into().ok()?,
-        };
-        if row.as_object()?.len() != 4 || !note.fits(bars * BAR) {
-            return None;
-        }
-        notes.push(note);
-    }
+    let midi = rizz_engine::music::pattern::Pattern::decode(&recipe["midi"]).ok()?;
     Some(Grid {
-        bars,
-        step,
-        tone: tone.name(),
-        root: root as u8,
-        scale,
-        notes,
+        bars: i64::from(midi.bars),
+        step: i64::from(midi.step),
+        tone: midi.tone.name(),
+        root: midi.root,
+        scale: midi.scale,
+        notes: midi
+            .notes
+            .into_iter()
+            .map(|n| Note {
+                start: i64::from(n.start),
+                duration: i64::from(n.duration),
+                key: n.key,
+                velocity: n.velocity,
+            })
+            .collect(),
         fields,
     })
 }
@@ -647,6 +632,35 @@ impl DocumentController {
             "Select a synth MIDI clip or start a new pattern"
         );
         decode(fields).context("Unsupported MIDI recipe · read only")
+    }
+
+    /// Display only: no Grid, defaults, guessed pitch, or partially decoded
+    /// list. Additional recipe/row fields may affect playback, so this must
+    /// never be an admission path for editing, exporting or scheduling.
+    pub fn midi_overview(clip: &Clip) -> Option<(i64, Vec<Note>)> {
+        let raw = clip
+            .passthrough()
+            .as_json()
+            .filter(|s| s.len() <= MAX_BYTES)?;
+        let data: Value = serde_json::from_str(raw).ok()?;
+        let midi = &data[PATTERN]["midi"];
+        let bars = midi["bars"].as_i64().filter(|b| *b > 0)?;
+        let length = bars.checked_mul(BAR)?;
+        let rows = midi["notes"].as_array().filter(|a| a.len() <= MAX_NOTES)?;
+        let mut notes = Vec::with_capacity(rows.len());
+        for row in rows {
+            let note = Note {
+                start: row["start"].as_i64()?,
+                duration: row["duration"].as_i64()?,
+                key: row["key"].as_u64()?.try_into().ok()?,
+                velocity: row["velocity"].as_u64()?.try_into().ok()?,
+            };
+            if !note.fits(length) {
+                return None;
+            }
+            notes.push(note);
+        }
+        Some((bars, notes))
     }
 
     /// Navigation and edits must agree on which recipes are writable.
@@ -2190,6 +2204,63 @@ mod tests {
             (3520, 320, 59, 91)
         );
         assert_eq!((b.start, b.duration, b.key, b.velocity), (0, 320, 115, 39));
+        Ok(())
+    }
+
+    #[test]
+    fn midi_parity_generated_v1_preserves_patch_order_and_sibling_fields() -> Result<()> {
+        // Same generator and envelope as CLI new-song; a subsequent notes
+        // action can supply any order, including attacks sharing a tick.
+        let mut midi = rizz_engine::compose::generate(&json!({
+            "style":"arp", "tone":"Prism", "bars":64, "swing":31, "scale":"minor"
+        }))
+        .map_err(anyhow::Error::msg)?;
+        let preset = Tone::presets().nth(3).unwrap();
+        midi["tone"] = json!({"preset":preset.name(), "patch":{"attack":137}});
+        let rows = midi["notes"].as_array_mut().unwrap();
+        rows.drain(1..117);
+        rows.swap(0, 395);
+        let mut fields = json!({"future":{"id":9007199254740993_u64},
+            "org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":midi}});
+        let clip = Clip::new(ClipId::new(), MediaId::new(), Ticks::ZERO, Ticks(64 * BAR))?
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        let mut grid = DocumentController::midi_grid(&clip)?;
+        assert_eq!((grid.bars, grid.notes.len()), (64, 396));
+        assert!(grid.notes[0].start > 63 * BAR);
+        grid.notes[0].velocity = 101;
+        let edited = grid.write(&clip)?;
+        fields[PATTERN]["midi"]["notes"][0]["velocity"] = json!(101);
+        assert_eq!(DocumentController::midi_grid(&edited)?.fields, fields);
+        assert_eq!((edited.id(), edited.media()), (clip.id(), clip.media()));
+        Ok(())
+    }
+
+    #[test]
+    fn midi_parity_display_does_not_authorize_rewriting_unknown_data() -> Result<()> {
+        let midi = rizz_engine::compose::generate(&json!({"style":"hook", "bars":64}))
+            .map_err(anyhow::Error::msg)?;
+        let data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":midi}});
+        let clip = Clip::new(ClipId::new(), MediaId::new(), Ticks::ZERO, Ticks(64 * BAR))?;
+        for field in 0..6 {
+            let mut fields = data.clone();
+            match field {
+                0 => fields[PATTERN]["midi"]["notes"][0]["expression"] = json!(true),
+                1 => fields[PATTERN]["midi"]["scale"] = json!("unreleased"),
+                2 => fields[PATTERN]["version"] = json!(2),
+                3 => fields[rizz_engine::forge_score::KEY] = json!({}),
+                4 => fields[PATTERN]["midi"]["step"] = json!(123),
+                _ => fields[PATTERN]["midi"]["notes"][383]["duration"] = json!(i64::MAX),
+            }
+            let c = clip
+                .clone()
+                .with_passthrough(Passthrough::from_json(fields.to_string()));
+            assert!(DocumentController::midi_grid(&c).is_err());
+            let shown = DocumentController::midi_overview(&c);
+            assert_eq!(
+                shown.map(|(b, n)| (b, n.len())),
+                (field != 5).then_some((64, 384))
+            );
+        }
         Ok(())
     }
 

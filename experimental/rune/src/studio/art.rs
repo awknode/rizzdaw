@@ -2198,6 +2198,13 @@ impl Palette {
                     .absolute(20., 20.),
             );
         };
+        // The contextual Editor falls through to detail when the strict
+        // MIDI decoder refuses a recipe. Keep its stored notes visible.
+        if let Some(stored) = crate::Controller::midi_overview(c)
+            && let Err(reason) = crate::Controller::editable_midi_grid(t, c)
+        {
+            return crate::notes::overview::view(self, w, h, stored, &reason.to_string());
+        }
         let color = tint(t);
         let info = if s.song.events(c).is_empty() {
             "SOURCE".to_owned()
@@ -2441,13 +2448,22 @@ impl Palette {
         let height = h - 30. * u;
         let mut grid = Shape::new().rect([0., 0., area, height], self.bg);
         let beats = c.length().get() as f32 / (BAR / 4.);
-        for beat in 0..(beats.ceil() as usize).min(128) {
+        let ruler =
+            crate::notes::ruler::Ruler::new((beats / 4.).ceil() as u64, area / beats, u, false);
+        // Cover the entire clip. Thin very long audio clips instead of
+        // drawing only their first 128 beats.
+        let count = beats.ceil() as usize;
+        let step = count.div_ceil(512).max(1).next_power_of_two();
+        for beat in (0..count).step_by(step) {
             let left = beat as f32 * area / beats;
             grid = grid.rect([left, 0., 1., height], self.grid);
-            if beat % 4 == 0 {
+            if ruler.fits(beat as u64, area - left) {
                 panel = panel.child(
                     self.label(format!("{}.1", beat / 4 + 1), 10., 650., self.dim)
-                        .absolute(x + left, 5. * u),
+                        .key(format!("detail-ruler-{beat}"))
+                        .size(ruler.width, 16. * u)
+                        .truncate()
+                        .absolute(x + left + ruler.inset, 5. * u),
                 );
             }
         }

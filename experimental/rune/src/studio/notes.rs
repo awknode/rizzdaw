@@ -1,5 +1,5 @@
 //! A scrolling, zooming viewport over the whole clip: four bars and three
-//! octaves by default, navigating through bar 16. The view never owns a
+//! octaves by default, navigating through the engine's pattern limit. The view never owns a
 //! mutable copy of the roll.
 use super::{Controller, Page, Palette, Studio};
 #[cfg(test)]
@@ -25,11 +25,18 @@ mod group_journey;
 mod harmony;
 #[path = "notes/length.rs"]
 mod length;
+#[cfg(test)]
+#[path = "notes/midi_parity.rs"]
+mod midi_parity;
 #[path = "notes/navigation.rs"]
 mod navigation;
+#[path = "notes/overview.rs"]
+pub(super) mod overview;
 #[cfg(feature = "workspace-experimental")]
 #[path = "notes/performance.rs"]
 mod performance;
+#[path = "notes/ruler.rs"]
+pub(super) mod ruler;
 #[cfg(feature = "workspace-experimental")]
 pub(super) use performance::sync_playhead;
 #[cfg(test)]
@@ -2276,6 +2283,19 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         );
     };
     let tid = track.id();
+    let roll = current(s).map(|clip| {
+        let recipe = if s.song.ctl.extensions().newer_schema.is_some() {
+            Err(anyhow::anyhow!("Newer project schema"))
+        } else {
+            Controller::editable_midi_grid(track, clip)
+        };
+        (clip, recipe)
+    });
+    if let Some((clip, Err(reason))) = &roll
+        && let Some(stored) = Controller::midi_overview(clip)
+    {
+        return overview::view(p, w, h, stored, &reason.to_string());
+    }
     let title = format!(
         "{:02}    {}    /    {}",
         s.track + 1,
@@ -2336,9 +2356,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         768.
     } * u;
     let summary_w = (w - 314. * u - selection_x).max(0.);
-    let roll = current(s)
-        .filter(|_| !rizz_engine::freeze::is_frozen(track))
-        .map(|clip| (clip, Controller::midi_grid(clip)));
     let clip_nav = matches!(&roll, Some((_, Ok(_))));
     let (group, harmony) = match &roll {
         Some((clip, Ok(grid)))
@@ -2366,6 +2383,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .key("notes-harmony")
             .label(detail.clone())
             .help(detail)
+    } else if !show_summary && let Some((_, Ok(grid))) = &roll {
+        p.label(
+            format!("{} notes · {title}", grid.notes.len()),
+            12.,
+            650.,
+            p.accent,
+        )
+        .key("notes-compact-count")
     } else {
         p.label(title, 14., 650., p.accent)
     };
@@ -3078,7 +3103,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .role("grid")
         .label(format!(
             concat!(
-                "Piano roll for {}. {}Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+Left or Right moves the loop one pass earlier or later. Ctrl+Shift+W previews a copy one stored loop earlier in this clip, Ctrl+Shift+D one loop later. Enter applies, Escape cancels. Ctrl+Shift+P compares with the stored loop. Ctrl+Shift+Home reveals its first missed edge without seeking. Ctrl+Shift+End extends the loop to cover the selection without toggling playback. Ctrl+Shift+Page Up selects attacks in the loop, Page Down with the same modifiers includes held notes. ",
+                "Piano roll for {}. {} notes, {} bars. {}Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+Left or Right moves the loop one pass earlier or later. Ctrl+Shift+W previews a copy one stored loop earlier in this clip, Ctrl+Shift+D one loop later. Enter applies, Escape cancels. Ctrl+Shift+P compares with the stored loop. Ctrl+Shift+Home reveals its first missed edge without seeking. Ctrl+Shift+End extends the loop to cover the selection without toggling playback. Ctrl+Shift+Page Up selects attacks in the loop, Page Down with the same modifiers includes held notes. ",
                 "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. Q picks up its written duration as an exact advance and gate. N rests one step. B or C finds the previous or next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
@@ -3088,6 +3113,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 "Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection."
             ),
             clip.name(),
+            grid.notes.len(), grid.bars,
             harmony.as_ref().map_or_else(String::new, |r| format!("{} ", r.detail)),
             if cfg!(feature = "workspace-experimental") { "V scales selected velocities by percent. M draws a velocity ramp by source tick. " } else { "" }
         ))
@@ -3193,10 +3219,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // out past the width a beat label needs, only bar starts are labelled —
     // the bar lines below keep the subdivision readable without overlap.
     let beat_w = cell_w * (cols / 4) as f32;
-    // A 64-bar clip may leave much less than a label width per bar. Keep
-    // the ruler anchored to bar one when panning, and retain all grid lines.
-    let label_w = (24. + 8. * grid.bars.max(1).to_string().len() as f32) * u;
-    let label_every = (label_w / (4. * beat_w).max(0.01)).ceil().max(1.) as i64;
+    let ruler = ruler::Ruler::new(grid.bars as u64, beat_w, u, true);
     #[cfg(feature = "workspace-experimental")]
     {
         panel = performance::keybed(panel, p, low, rows, top, row_h);
@@ -3253,8 +3276,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         });
         if !cramped
             && beat
-            && (beat_w >= label_w || (bar_start && (tick / BAR) % label_every == 0))
-            && (vis_cols - col) as f32 * cell_w >= label_w
+            && ruler.fits((tick / (BAR / 4)) as u64, (vis_cols - col) as f32 * cell_w)
         {
             let strong = bar_start || !cfg!(feature = "workspace-experimental");
             panel = panel.child(
@@ -3264,7 +3286,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     if strong { 650. } else { 550. },
                     if strong { p.accent } else { p.dim },
                 )
-                .absolute(x + 3., top - 22. * u),
+                .key(format!("notes-ruler-{tick}"))
+                .size(ruler.width, 18. * u)
+                .truncate()
+                .absolute(x + ruler.inset, top - 22. * u),
             );
         }
         for row in 0..rows {
