@@ -9,7 +9,7 @@
 
 use crate::design::{CAPTION, Tokens};
 use rune::tok::space::S1;
-use rune::{Cx, El, col, row, text};
+use rune::{Cx, El, Key, col, row, text};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum JobState {
@@ -125,16 +125,54 @@ pub fn view<S: ProgressListHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, m
             JobState::Cancelled => "cancelled".to_owned(),
         };
         let active = job.state == JobState::Running;
-        panel = panel.child(
-            row()
-                .key(format!("{key}-job-{}", job.job_id))
-                .child(
-                    text(format!("{} — {state}", job.label))
-                        .font(CAPTION)
-                        .color(if active { t.text } else { t.secondary })
-                        .key(format!("{key}-label-{i}")),
-                ),
-        );
+        let cancellable = active && job.cancellable;
+        let lkey = model.key.clone();
+        let lkey2 = model.key.clone();
+        let jid = job.job_id.clone();
+        let jid2 = job.job_id.clone();
+        let mut rowel = row()
+            .key(format!("{key}-job-{}", job.job_id))
+            .child(
+                text(format!("{} — {state}", job.label))
+                    .font(CAPTION)
+                    .color(if active { t.text } else { t.secondary })
+                    .key(format!("{key}-label-{i}")),
+            );
+        // Cancel button: present ONLY for cancellable running jobs — a
+        // terminal or uncancellable job renders no dead control.
+        if cancellable {
+            rowel = rowel.child(
+                row()
+                    .key(format!("{key}-cancel-{}", job.job_id))
+                    .focusable(true)
+                    .role("button")
+                    .label(format!("cancel {}", job.label))
+                    .child(text("cancel").font(CAPTION).color(t.danger).key(format!("{key}-cancel-label-{i}")))
+                    .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                        let live = match s.progress_list_model(&lkey) {
+                            Some(m) => m.revision,
+                            None => return,
+                        };
+                        dispatch_progress_list(s, ProgressListAction::Cancel {
+                            list: lkey.clone(), job: jid.clone(), revision: live,
+                        });
+                    })
+                    .on_key_preview(move |s: &mut S, ev, _tx| {
+                        if ev.key != Key::Enter {
+                            return false;
+                        }
+                        let live = match s.progress_list_model(&lkey2) {
+                            Some(m) => m.revision,
+                            None => return false,
+                        };
+                        dispatch_progress_list(s, ProgressListAction::Cancel {
+                            list: lkey2.clone(), job: jid2.clone(), revision: live,
+                        });
+                        true
+                    }),
+            );
+        }
+        panel = panel.child(rowel);
     }
     panel
 }
