@@ -365,8 +365,13 @@ pub(super) fn view(s: &Studio, strip: &RoutingStrip, index: usize, width: f32, t
             if state.model.is_none() || state.generation != generation {
                 return &mut state.retired;
             }
-            state.cursor = 0;
             &mut state.ui.search
+        })
+        .on_input_change(move |s: &mut Studio, _| {
+            let state = &mut s.mix.chooser;
+            if state.model.is_some() && state.generation == generation {
+                state.cursor = 0;
+            }
         })
         .on_key_preview(move |s: &mut Studio, ev, tx| key(s, ev, address, generation, tx));
     let mut rows = el()
