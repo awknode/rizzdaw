@@ -29,6 +29,25 @@ report exposes ring, stamp, source and silent-input bytes separately; ring and
 stamp fields are now zero. At 48 kHz/8192 frames the current estimate is
 449,536 bytes; at 48 kHz/512 it is 388,096 bytes.
 
+
+## Independent shared-voice memory scaling
+
+`prepare_independent_shared_voice` is a worker/off-audio constructor for
+measuring and building future multi-voice infrastructure. It clones only the
+immutable upstream source handle: the PCM allocation is shared, while each
+voice has independent grain/gate state and its own two preallocated silent
+input channels. The constructor copies current control values but not active
+voice state. It is not yet a polyphonic note allocator, voice-stealing policy,
+or host-facing multi-voice contract.
+
+Per-voice `MemoryReport` remains a conservative logical report and counts the
+source bytes on each voice. For a shared set, actual unique PCM/input residency
+is source bytes once plus input bytes per voice, plus fixed Rust/upstream voice
+struct storage. The allocator harness measures the real live-byte totals at
+1/4/8 independent voices for maximum block sizes 512 and 8192 while asserting
+zero allocation, deallocation and live-byte drift across 16 process blocks with
+distinct concurrent occurrence IDs/pitches.
+
 ## Event contract v0
 
 `process_planar` accepts at most 64 ordered `TimedEvent`s per block. Offsets
@@ -96,6 +115,7 @@ the audio thread.
 cargo fmt -- --check
 cargo test --locked --lib -- --test-threads=1
 cargo test --locked --test rt_alloc -- --test-threads=1 --nocapture
+cargo test --locked --test voice_memory -- --test-threads=1 --nocapture
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --locked --release --example chromatic_probe -- 48000 8192
 cargo run --locked --release --example lifecycle_probe

@@ -352,6 +352,43 @@ impl PreparedGranular {
         })
     }
 
+    /// Prepare another idle independent voice that shares this voice's
+    /// immutable source PCM through an `Arc` clone. This is a worker/off-audio
+    /// operation. The new voice copies the current adapter control values but
+    /// has independent upstream grain state, independent gate state and its own
+    /// preallocated silent input block. It is a memory/voice-scaling primitive,
+    /// not a voice allocator or polyphonic note-routing contract.
+    pub fn prepare_independent_shared_voice(&self) -> Result<Self, PrepareError> {
+        let source = self
+            .kernel
+            .shared_source()
+            .cloned()
+            .ok_or(PrepareError::SourceRejected)?;
+        let mut kernel = Granulator::new_source_only_unloaded(self.sample_rate, DEFAULTS)
+            .with_behavior(GranulatorBehavior {
+                reset_seed: Some(RESET_SEED),
+                immediate_first_grain: true,
+            });
+        if kernel.try_install_shared_source(source).is_err() {
+            return Err(PrepareError::SourceRejected);
+        }
+        kernel.set_parameter(8, 0.0);
+        let mut voice = Self {
+            kernel,
+            sample_rate: self.sample_rate,
+            max_frames: self.max_frames,
+            controls: self.controls,
+            voice: None,
+            input_left: vec![0.0; self.max_frames],
+            input_right: vec![0.0; self.max_frames],
+            memory: self.memory,
+        };
+        for control_id in 0..ROOT_KEY_CONTROL {
+            voice.apply_control(control_id, voice.controls[control_id as usize]);
+        }
+        Ok(voice)
+    }
+
     pub fn sample_rate(&self) -> f32 {
         self.sample_rate
     }

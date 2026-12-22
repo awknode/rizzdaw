@@ -310,6 +310,26 @@ fn combined_pitch_boundaries_are_inclusive_and_outside_is_rejected() {
 }
 
 #[test]
+fn independent_shared_voice_copies_controls_but_not_voice_state() {
+    let mut first = make_instrument();
+    assert!(first.set_control(1, 42.0));
+    let mut second = first
+        .prepare_independent_shared_voice()
+        .expect("shared voice prepare");
+    assert_eq!(second.control_value(1), Some(42.0));
+    assert_eq!(second.active_occurrence(), None);
+    assert!(second.kernel.is_source_only());
+    assert_eq!(second.kernel.capture_ring_bytes(), 0);
+
+    render(&mut first, &[timed(0, note_on(1, 60.0, 1.0))], 128);
+    assert_eq!(first.active_occurrence(), Some(1));
+    assert_eq!(second.active_occurrence(), None);
+    render(&mut second, &[timed(0, note_on(2, 64.0, 1.0))], 128);
+    assert_eq!(second.active_occurrence(), Some(2));
+    assert_eq!(first.active_occurrence(), Some(1));
+}
+
+#[test]
 fn occurrence_seeded_replay_is_exact_and_identities_are_distinct() {
     let first = render_pitch_id(60.0, 0.8, 7);
     let repeat_fresh = render_pitch_id(60.0, 0.8, 7);
