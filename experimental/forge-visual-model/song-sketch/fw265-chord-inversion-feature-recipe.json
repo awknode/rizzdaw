@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Copper Chorus Poly Keys",
+      "edit": {
+        "from_tick": 19200,
+        "to_tick": 19680,
+        "chord_inversion": 1,
+        "copy": false
+      }
+    }
+  ]
+}

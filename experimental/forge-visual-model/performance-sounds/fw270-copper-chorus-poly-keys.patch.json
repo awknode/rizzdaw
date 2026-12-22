@@ -1,0 +1,51 @@
+{
+  "preset": "Copper Chorus Poly Keys",
+  "route": [
+    {
+      "depth": 0.0,
+      "dest": "filter1.cutoff",
+      "slot": 1,
+      "source": "velocity"
+    },
+    {
+      "depth": 0.0,
+      "dest": "osc2.level",
+      "slot": 2,
+      "source": "velocity"
+    },
+    {
+      "depth": 0.0,
+      "dest": "filter1.cutoff",
+      "slot": 3,
+      "source": "key"
+    }
+  ],
+  "set": {
+    "env1.attack": 0.0018,
+    "env1.decay": 0.6492379,
+    "env1.release": 0.6314774,
+    "env1.sustain": 0.38,
+    "env2.attack": 0.0004,
+    "env2.decay": 0.599806,
+    "env2.release": 0.5243564,
+    "env2.sustain": 0.0,
+    "filter1.cutoff": 0.62,
+    "filter1.mode": "low",
+    "filter1.resonance": 0.1,
+    "matrix.1.depth": 0.7,
+    "matrix.2.depth": 0.65,
+    "matrix.3.depth": 0.56,
+    "mode": "poly",
+    "osc1.level": 0.43,
+    "osc1.pos": 0.38,
+    "osc1.random": 0.08,
+    "osc1.spread": 0.3,
+    "osc1.table": "Gold Keys",
+    "osc1.unison": 1,
+    "osc2.level": 0.16,
+    "osc2.pos": 0.3,
+    "osc2.table": "Wire Chime",
+    "polyphony": 10
+  },
+  "version": 1
+}

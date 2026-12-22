@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Prism Reed Pluck",
+      "edit": {
+        "from_tick": 7680,
+        "to_tick": 11520,
+        "quantize": {
+          "grid_ticks": 240,
+          "strength": 100,
+          "swing": 18
+        },
+        "copy": false
+      }
+    }
+  ]
+}

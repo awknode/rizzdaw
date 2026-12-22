@@ -2247,3 +2247,17 @@ phrasing within 4/4, octave-down study and low-polyphony voicing. Stereo
 left/right and derived mid metrics are reported separately with exact
 definitions. Validator: `cargo run --locked --release --example
 fw253_264_production`. Generated projects/media remain private and uncommitted.
+
+### FW265–276 twelve purpose-built sounds
+
+`FW265-276-TWELVE-SOUNDS.md` and `fw265-276-studio-role-index.json` package
+twelve original Forge sounds as six register/response pairs: sub/electric
+bass, pluck/poly keys, articulated synth/atmospheric pad, bright/dark leads,
+gated texture/transition, and percussion/velocity-responsive performance.
+Each sound has a reproducible parameter definition, intended role, practical
+range, compact one-bar playable demo, rendered headroom margin, expressive
+matrix mapping and identity-preserving variation. Named macros are not claimed;
+the role index documents the CLI macro gap. Optional exact CLI `db0b9ff0`
+bounded chord-inversion and swung-grid quantize checks pass. Validator:
+`cargo run --locked --release --example fw265_276_twelve_sounds`. Generated
+projects/media remain private and uncommitted.

@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Anchor Wire Sub",
+      "set": {
+        "filter1.cutoff": 0.25,
+        "matrix.1.depth": 0.64
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Copperline Electric Bass",
+      "set": {
+        "filter1.cutoff": 0.45,
+        "matrix.1.depth": 0.64
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Prism Reed Pluck",
+      "set": {
+        "filter1.cutoff": 0.75,
+        "matrix.1.depth": 0.76
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Vector Reed Articulator",
+      "set": {
+        "filter1.cutoff": 0.61,
+        "matrix.1.depth": 0.68
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Aerial Field Atmosphere",
+      "set": {
+        "filter1.cutoff": 0.41,
+        "matrix.1.depth": 0.64
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Copper Chorus Poly Keys",
+      "set": {
+        "filter1.cutoff": 0.65,
+        "matrix.1.depth": 0.72
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Meridian Bright Lead",
+      "set": {
+        "filter1.cutoff": 0.75,
+        "matrix.1.depth": 0.68
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Smoked Glass Lead",
+      "set": {
+        "filter1.cutoff": 0.51,
+        "matrix.1.depth": 0.62
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Shuttered Choir Gate",
+      "set": {
+        "filter1.cutoff": 0.55,
+        "matrix.1.depth": 0.64
+      }
+    },
+    {
+      "op": "forge",
+      "track": "A7 Horizon Transition",
+      "set": {
+        "filter1.cutoff": 0.58,
+        "matrix.1.depth": 0.64
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Bloom Grid Percussion",
+      "set": {
+        "filter1.cutoff": 0.66,
+        "matrix.1.depth": 0.7
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Velvet Response Performance",
+      "set": {
+        "filter1.cutoff": 0.63,
+        "matrix.1.depth": 0.82
+      }
+    }
+  ]
+}
