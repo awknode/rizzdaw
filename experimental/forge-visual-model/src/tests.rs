@@ -2432,3 +2432,171 @@ fn fw16_fixture_preserves_precision_roundtrip_automation_and_locale_bounds() {
     assert_eq!(stress[5]["physicalError"], 0.0045600000000001195);
     assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn fw17_fixture_preserves_dual_oscillator_phase_sync_fidelity_limits() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw17-dual-oscillator-phase-sync.json"
+    ))
+    .expect("valid FW17 fixture");
+    assert_eq!(fixture["schema"], 1);
+    fn close(value: &serde_json::Value, expected: f64, tolerance: f64) {
+        assert!(
+            (value.as_f64().unwrap() - expected).abs() <= tolerance,
+            "{value} != {expected}"
+        );
+    }
+    assert_eq!(fixture["measurementSetup"]["table"], "Basic");
+    assert_eq!(fixture["measurementSetup"]["cycleSamples"], 2048);
+    assert_eq!(
+        fixture["measurementSetup"]["canonicalStepCyclesPerSample"],
+        1.0 / 2048.0
+    );
+    assert!(
+        (fixture["measurementSetup"]["musicalStepCyclesPerSample"]
+            .as_f64()
+            .unwrap()
+            - 440.0 / 48000.0)
+            .abs()
+            < 1e-17
+    );
+
+    let single = &fixture["singleOscillatorPreviewFidelity"];
+    let canonical = &single["canonicalTimebaseMetrics"];
+    assert_eq!(canonical["sampleCount"], 2048);
+    assert_eq!(canonical["bitEqualCount"], 2026);
+    assert_eq!(canonical["firstDifferentIndex"], 0);
+    close(&canonical["maxAbsError"], 5.960464477539063e-8, 1e-13);
+    close(&canonical["rmsError"], 4.562762243870463e-9, 1e-14);
+    assert_eq!(single["musicalRateResampledMetrics"]["bitEqualCount"], 0);
+    close(
+        &single["musicalRateResampledMetrics"]["maxAbsError"],
+        0.0004145503044128418,
+        1e-12,
+    );
+    close(
+        &single["musicalRateResampledMetrics"]["correlation"],
+        0.9999999927820198,
+        1e-12,
+    );
+    assert_eq!(
+        single["musicalRateDirectIndexComparisonMetrics"]["sampleCount"],
+        112
+    );
+    close(
+        &single["musicalRateDirectIndexComparisonMetrics"]["correlation"],
+        -0.3720599256612446,
+        1e-12,
+    );
+    assert_eq!(single["canonicalFirst16"].as_array().unwrap().len(), 16);
+    assert_eq!(single["previewFirst16"].as_array().unwrap().len(), 16);
+
+    let dual = &fixture["dualOscillatorPhase"];
+    assert_eq!(dual["sameParamsSameSeedMetrics"]["bitEqualCount"], 2048);
+    assert_eq!(dual["sameParamsSameSeedMetrics"]["maxAbsError"], 0.0);
+    assert_eq!(
+        dual["randomZeroDifferentSeedMetrics"]["bitEqualCount"],
+        2048
+    );
+    assert_eq!(dual["randomHalfSameSeedVsZeroMetrics"]["bitEqualCount"], 0);
+    close(
+        &dual["randomHalfSameSeedVsZeroMetrics"]["correlation"],
+        0.6369801038241811,
+        1e-12,
+    );
+    close(
+        &dual["randomHalfSameSeedVsZeroMetrics"]["maxAbsError"],
+        0.8520787954330444,
+        1e-9,
+    );
+    assert_eq!(dual["randomHalfDifferentSeedMetrics"]["bitEqualCount"], 0);
+    close(
+        &dual["randomHalfDifferentSeedMetrics"]["correlation"],
+        0.9441541949585367,
+        1e-12,
+    );
+    assert_eq!(dual["randomLatchAfterStartMetrics"]["bitEqualCount"], 2048);
+    assert_eq!(dual["randomLatchAfterStartMetrics"]["maxAbsError"], 0.0);
+    assert_eq!(dual["coherentWeightedMixMetrics"]["bitEqualCount"], 2028);
+    close(
+        &dual["coherentWeightedMixMetrics"]["maxAbsError"],
+        5.960464477539063e-8,
+        1e-13,
+    );
+    assert_eq!(dual["mixLevels"]["osc1"], 0.5);
+    assert_eq!(dual["mixLevels"]["osc2"], 0.25);
+    assert!(
+        dual["boundary"]
+            .as_str()
+            .unwrap()
+            .contains("no deterministic oscN phase-offset")
+    );
+
+    let sync = &fixture["syncWarp"];
+    assert_eq!(sync["mode"], "sync");
+    assert_eq!(sync["amount"], 0.5);
+    assert!(sync["preAaReadLaw"].as_str().unwrap().contains("4.5"));
+    assert_eq!(sync["syncVsUnwarpedMetrics"]["bitEqualCount"], 0);
+    close(
+        &sync["syncVsUnwarpedMetrics"]["correlation"],
+        -4.6128434655510134e-11,
+        1e-12,
+    );
+    close(
+        &sync["syncVsUnwarpedMetrics"]["maxAbsError"],
+        1.9855128526687622,
+        1e-9,
+    );
+    assert_eq!(sync["syncAaVsPreAaMetrics"]["bitEqualCount"], 2043);
+    close(
+        &sync["syncAaVsPreAaMetrics"]["maxAbsError"],
+        0.003579174168407917,
+        1e-10,
+    );
+    assert_eq!(sync["amountZeroIdentityMetrics"]["bitEqualCount"], 2048);
+    assert_eq!(sync["amountZeroIdentityMetrics"]["maxAbsError"], 0.0);
+    assert!(
+        sync["crossOscillatorSlaveSync"]
+            .as_str()
+            .unwrap()
+            .contains("unavailable")
+    );
+
+    let unison = &fixture["unisonDetuneLimits"];
+    assert_eq!(
+        unison["unison1Detune100VsDetune0Metrics"]["bitEqualCount"],
+        2048
+    );
+    assert_eq!(
+        unison["unison1Detune100VsDetune0Metrics"]["maxAbsError"],
+        0.0
+    );
+    assert_eq!(
+        unison["unison4Detune50VsSinglePreviewMetrics"]["bitEqualCount"],
+        0
+    );
+    close(
+        &unison["unison4Detune50VsSinglePreviewMetrics"]["correlation"],
+        0.9999973963855464,
+        1e-12,
+    );
+    close(
+        &unison["unison4Detune50VsSinglePreviewMetrics"]["maxAbsError"],
+        0.004853427410125732,
+        1e-10,
+    );
+    assert!(
+        unison["boundary"]
+            .as_str()
+            .unwrap()
+            .contains("not relative pitch")
+    );
+    assert_eq!(
+        fixture["firstSamples"]["randomHalf"]
+            .as_array()
+            .unwrap()
+            .len(),
+        16
+    );
+    assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
+}
