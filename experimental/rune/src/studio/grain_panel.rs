@@ -1,0 +1,560 @@
+//! UIW07b: inspect one F19 capture. This editor owns a disposable preview;
+//! neither a transport tick nor a project edit supplies new grain positions.
+use crate::Studio;
+use crate::design::{CAPTION, LABEL, NUMBER, SECTION, Tokens};
+use crate::workspace_ui::cloud::{
+    self, CloudAction, CloudHost, CloudIntent, CloudModel, CloudSize, CloudTarget, CloudUi,
+    GrainVoice,
+};
+use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
+use serde::Deserialize;
+
+const FIXTURE: &str = include_str!("../../fixtures/uiw07-granular-cloud.json");
+const KEY: &str = "f19";
+
+#[derive(Default)]
+pub(crate) struct State {
+    ui: CloudUi,
+    capture: Option<Capture>,
+}
+
+struct Capture {
+    original: CloudModel,
+    preview: CloudModel,
+    sample_rate: u32,
+    occurrence: u64,
+    frame_index: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Fixture {
+    fixture: String,
+    schema: u32,
+    sample_rate: u32,
+    source: Source,
+    scenarios: Vec<Scenario>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Source {
+    frames: u64,
+    channels: u32,
+    peak_bins: Peaks,
+}
+
+#[derive(Deserialize)]
+struct Peaks {
+    count: usize,
+    bins: Vec<Bin>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Bin {
+    frame_start: u64,
+    frame_end: u64,
+    left_min: f32,
+    left_max: f32,
+    right_min: f32,
+    right_max: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Scenario {
+    name: String,
+    voice_occurrence: u64,
+    frame_index: u64,
+    region_start: f32,
+    region_end: f32,
+    snapshot_count: usize,
+    grains: Vec<Triple>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Triple {
+    normalized_position: f32,
+    normalized_age: f32,
+    envelope: f32,
+}
+
+fn capture(json: &str) -> Option<Capture> {
+    let data: Fixture = serde_json::from_str(json).ok()?;
+    let frames = data.source.frames;
+    let bins = data.source.peak_bins;
+    // The embedded schema-1 generated stereo source is one second long.
+    if data.fixture != "uiw07-granular-cloud"
+        || data.schema != 1
+        || data.sample_rate != 48_000
+        || frames != 48_000
+        || data.source.channels != 2
+        || bins.count != 96
+        || bins.bins.len() != bins.count
+    {
+        return None;
+    }
+    let mut peaks = Vec::with_capacity(bins.count);
+    for (i, bin) in bins.bins.into_iter().enumerate() {
+        if bin.frame_start != i as u64 * frames / bins.count as u64
+            || bin.frame_end != (i as u64 + 1) * frames / bins.count as u64
+            || bin.left_min > bin.left_max
+            || bin.right_min > bin.right_max
+        {
+            return None;
+        }
+        // Stereo union, not a downmix: retain the extrema of either channel.
+        peaks.push((
+            bin.left_min.min(bin.right_min),
+            bin.left_max.max(bin.right_max),
+        ));
+    }
+    let scenario = data
+        .scenarios
+        .into_iter()
+        .find(|s| s.name == "nonzero_cloud_strict_crop")?;
+    if !(0.0..scenario.region_end).contains(&scenario.region_start)
+        || scenario.region_end > 1.
+        || scenario.snapshot_count != scenario.grains.len()
+        || scenario.snapshot_count > 64
+    {
+        return None;
+    }
+    let mut voices = Vec::with_capacity(scenario.snapshot_count);
+    for grain in scenario.grains {
+        if !(scenario.region_start..scenario.region_end).contains(&grain.normalized_position)
+            || !(0.0..=1.0).contains(&grain.normalized_age)
+            || !(0.0..=1.0).contains(&grain.envelope)
+        {
+            return None;
+        }
+        voices.push(GrainVoice {
+            normalized_position: grain.normalized_position,
+            normalized_age: grain.normalized_age,
+            envelope: grain.envelope,
+        });
+    }
+    let original = CloudModel {
+        key: KEY.into(),
+        peaks,
+        crop_start: scenario.region_start,
+        crop_end: scenario.region_end,
+        // uiw07_fixture sets controls 0, 1, 9 and 10. Controls 2 and 4
+        // stay at the F19 CONTROL_SPECS defaults; never infer from dots.
+        position: 0.5,
+        spray: 0.2,
+        voices,
+        frame_count: frames,
+        data_revision: 1,
+    };
+    Some(Capture {
+        preview: original.clone(),
+        original,
+        sample_rate: data.sample_rate,
+        occurrence: scenario.voice_occurrence,
+        frame_index: scenario.frame_index,
+    })
+}
+
+/// Called by the Studio activation path, never by the view or audio thread.
+pub(crate) fn load(s: &mut Studio) {
+    if s.grain_panel.capture.is_none() {
+        s.grain_panel.capture = capture(FIXTURE);
+    } else {
+        reset(s);
+    }
+}
+
+fn reset(s: &mut Studio) {
+    s.grain_panel.ui.drag = None;
+    if let Some(c) = &mut s.grain_panel.capture {
+        let revision = c.preview.data_revision + 1;
+        c.preview.clone_from(&c.original);
+        c.preview.data_revision = revision;
+    }
+}
+
+impl CloudHost for Studio {
+    fn cloud_ui(&self) -> &CloudUi {
+        &self.grain_panel.ui
+    }
+
+    fn cloud_ui_mut(&mut self) -> &mut CloudUi {
+        &mut self.grain_panel.ui
+    }
+
+    fn cloud_model(&self, key: &str) -> Option<&CloudModel> {
+        let m = &self.grain_panel.capture.as_ref()?.preview;
+        (m.key == key).then_some(m)
+    }
+
+    fn emit_cloud(&mut self, intent: CloudIntent) {
+        let Some(c) = &mut self.grain_panel.capture else {
+            return;
+        };
+        let m = &mut c.preview;
+        match intent {
+            CloudIntent::SetPosition { cloud, value, .. }
+                if cloud == m.key && value.is_finite() =>
+            {
+                m.position = value.clamp(0., 1.);
+            }
+            CloudIntent::SetSpray { cloud, value, .. } if cloud == m.key && value.is_finite() => {
+                m.spray = value.clamp(0., 1.);
+            }
+            CloudIntent::SetCrop {
+                cloud, start, end, ..
+            } if cloud == m.key => {
+                // Keep the editor usable when the handles meet. Quantize to
+                // actual frame edges and reject an empty or one-frame region.
+                let n = m.frame_count as f32;
+                let a = (start * n).round();
+                let b = (end * n).round();
+                if !(0.0..=n).contains(&a) || !(a + 2.0..=n).contains(&b) {
+                    return;
+                }
+                m.crop_start = a / n;
+                m.crop_end = b / n;
+            }
+            _ => return,
+        }
+        self.grain_panel.ui.drag = None;
+        m.voices.clear();
+        m.data_revision += 1;
+    }
+}
+
+fn button(
+    t: Tokens,
+    key: &str,
+    face: &str,
+    label: &str,
+    width: f32,
+    action: impl Fn(&mut Studio) + 'static,
+) -> El {
+    el().key(key.to_owned())
+        .role("button")
+        .label(label.to_owned())
+        .size(width, 28.)
+        .radius(t.control_radius)
+        .fill(t.raised)
+        .hover_fill(t.stroke)
+        .focusable(true)
+        .focus_ring(2., -2., t.accent)
+        .center()
+        .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            action(s);
+            tx.instant();
+        })
+        .child(text(face.to_owned()).font(LABEL).color(t.text))
+}
+
+fn controls(m: &CloudModel, t: Tokens, width: f32) -> El {
+    let revision = m.data_revision;
+    let frames = m.frame_count as f32;
+    let mut rows = col().gap(6.).w(width);
+    for (target, key, label, value) in [
+        (
+            CloudTarget::Position,
+            "position",
+            "Position",
+            format!("{:.2}%", m.position * 100.),
+        ),
+        (
+            CloudTarget::Spray,
+            "spray",
+            "Spray",
+            format!("{:.2}%", m.spray * 100.),
+        ),
+        (
+            CloudTarget::CropStart,
+            "start",
+            "Start",
+            format!("{:.0} fr", m.crop_start * frames),
+        ),
+        (
+            CloudTarget::CropEnd,
+            "end",
+            "End excl.",
+            format!("{:.0} fr", m.crop_end * frames),
+        ),
+    ] {
+        let mut line = row()
+            .size(width, 28.)
+            .gap(4.)
+            .center_y()
+            .child(text(label).font(LABEL).color(t.secondary).w(width - 160.))
+            .child(
+                text(value)
+                    .key(format!("grain-value-{key}"))
+                    .font(NUMBER)
+                    .color(t.accent)
+                    .w(84.),
+            );
+        for (sign, face, delta) in [("less", "−", -0.01), ("more", "+", 0.01)] {
+            line = line.child(button(
+                t,
+                &format!("grain-{key}-{sign}"),
+                face,
+                &format!("{label} {sign} by one percent"),
+                32.,
+                move |s| {
+                    cloud::dispatch_cloud(
+                        s,
+                        CloudAction::Nudge {
+                            cloud: KEY.into(),
+                            target,
+                            delta,
+                            revision,
+                        },
+                    );
+                },
+            ));
+        }
+        rows = rows.child(line);
+    }
+    rows
+}
+
+pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
+    let t = s.direction().tokens();
+    let Some(c) = &s.grain_panel.capture else {
+        return text("F19 captured voice unavailable")
+            .font(LABEL)
+            .color(t.secondary);
+    };
+    // The snapshot describes only the original parameters. Hide it even
+    // during an uncommitted drag; Escape restores it without recomputing it.
+    let mut transient;
+    let m = if let Some(d) = s
+        .cloud_ui()
+        .drag
+        .as_ref()
+        .filter(|d| d.cloud == KEY && d.revision == c.preview.data_revision)
+    {
+        transient = c.preview.clone();
+        transient.voices.clear();
+        match d.target {
+            CloudTarget::Position => transient.position = d.current,
+            CloudTarget::Spray => transient.spray = d.current,
+            CloudTarget::CropStart if d.current < transient.crop_end => {
+                transient.crop_start = d.current
+            }
+            CloudTarget::CropEnd if d.current > transient.crop_start => {
+                transient.crop_end = d.current
+            }
+            _ => {}
+        }
+        &transient
+    } else {
+        &c.preview
+    };
+    let width = w.max(304.);
+    let inner = width - 24.;
+    let size = if inner >= 480. && ((inner >= 736. && h >= 312.) || h >= 482.) {
+        CloudSize::Standard
+    } else {
+        CloudSize::Compact
+    };
+    let (wave_w, wave_h) = size.dimensions();
+    let side = inner >= wave_w + 256.;
+    let control_w = if side {
+        (inner - wave_w - 16.).min(320.)
+    } else {
+        inner.min(480.)
+    };
+    let wave_row = wave_h + if size == CloudSize::Standard { 28. } else { 0. };
+    let body_w = if side {
+        wave_w + 16. + control_w
+    } else {
+        control_w.max(wave_w)
+    };
+    let left = (width - body_w) * 0.5;
+    let controls_x = if side { left + wave_w + 16. } else { left };
+    let controls_y = if side { 74. } else { 74. + wave_row + 10. };
+    let height = (controls_y + 170.).max(74. + wave_row + 10.);
+    let subtitle = format!(
+        "Generated source · {} Hz · {} frames",
+        c.sample_rate, m.frame_count
+    );
+    let status = if m.voices.is_empty() {
+        "Dots hidden"
+    } else {
+        "Snapshot"
+    };
+    let count = format!("{} grains captured · {status}", c.original.voices.len());
+    let mut panel = el()
+        .key("grain-panel")
+        .size(width, height)
+        .min_h(height)
+        .min_w(width)
+        .fill(t.panel)
+        .child(
+            text("F19 captured voice")
+                .font(SECTION)
+                .color(t.text)
+                .absolute(left, 8.),
+        )
+        .child(
+            text("Preview only")
+                .font(LABEL)
+                .color(t.accent)
+                .absolute(left + body_w - 88., 10.),
+        )
+        .child(
+            text(subtitle)
+                .font(CAPTION)
+                .color(t.secondary)
+                .w(body_w)
+                .truncate()
+                .absolute(left, 30.),
+        )
+        .child(
+            text(count)
+                .key("grain-capture-status")
+                .font(LABEL)
+                .color(t.text)
+                .absolute(left, 50.),
+        )
+        .child(
+            el().size(wave_w, wave_h)
+                .fill(t.background)
+                .absolute(left, 74.),
+        )
+        .child(cloud::view(s, cx, t, m, size).absolute(left, 74.))
+        .child(controls(m, t, control_w).absolute(controls_x, controls_y))
+        .child(
+            button(
+                t,
+                "grain-reset",
+                "Reset",
+                "Reset preview to the F19 capture",
+                70.,
+                reset,
+            )
+            .absolute(controls_x + control_w - 70., controls_y + 136.),
+        )
+        .child(
+            text("Position within crop")
+                .font(CAPTION)
+                .color(t.secondary)
+                .absolute(controls_x, controls_y + 142.),
+        );
+    if body_w >= 480. {
+        panel = panel.child(
+            text(format!(
+                "Voice {} · render frame {}",
+                c.occurrence, c.frame_index
+            ))
+            .font(CAPTION)
+            .color(t.secondary)
+            .absolute(left + body_w - 188., 50.),
+        );
+    }
+    if width > w {
+        panel = row().size(w, height).min_h(height).scroll_x().child(panel);
+    }
+    if height > h {
+        panel = col().size(w, h).scroll(ScrollSpec::default()).child(panel);
+    }
+    el().size(w, h).fill(t.panel).child(panel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+    use std::{path::Path, sync::Arc};
+
+    fn studio() -> anyhow::Result<Studio> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/night-market/Night Market.rizz.json");
+        let mut s = Studio::new(crate::Score::load(&path, true)?);
+        load(&mut s);
+        Ok(s)
+    }
+
+    #[test]
+    fn generated_stereo_peaks_and_grains_keep_full_buffer_coordinates() {
+        let c = capture(FIXTURE).unwrap();
+        assert_eq!((c.occurrence, c.frame_index), (7, 4095));
+        let m = c.original;
+        assert_eq!(m.peaks.len(), 96);
+        assert_eq!(m.peaks[0], (-0.34502053, 0.27355477));
+        assert_eq!(cloud::crop_frames(&m), Some((12000., 12000.)));
+        assert_eq!(m.voices.len(), 9);
+        assert_eq!(
+            m.voices[0],
+            GrainVoice {
+                normalized_position: 0.45514426,
+                normalized_age: 0.17066666,
+                envelope: 0.26097608,
+            }
+        );
+        let mut malformed: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        malformed["scenarios"][0]["snapshotCount"] = 8.into();
+        assert!(capture(&malformed.to_string()).is_none());
+    }
+
+    #[test]
+    fn waveform_and_controls_edit_preview_only_reset_restores_exact_grains() -> anyhow::Result<()> {
+        let mut rt = Runtime::new(
+            studio()?,
+            |s, cx: &mut Cx<Studio>| view(s, cx, 800., 340.),
+            (800., 340.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        let doc = rt.state.song.doc().clone();
+        let original = rt.state.cloud_model(KEY).unwrap().clone();
+        let [x, y, w, h] = rt
+            .elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("wui-cloud-f19-surface"))
+            .unwrap()
+            .rect;
+        rt.pointer_down(x + w * 0.35, y + h * 0.5);
+        rt.frame(0.016);
+        assert_eq!(rt.state.cloud_model(KEY), Some(&original));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|t| t.contains("Dots hidden")))
+        );
+        rt.pointer_move(x + w * 0.4, y + h * 0.5);
+        rt.frame(0.016);
+        rt.pointer_up(x + w * 0.4, y + h * 0.5);
+        rt.frame(0.016);
+        let m = rt.state.cloud_model(KEY).unwrap();
+        assert!(m.voices.is_empty());
+        assert!((m.position - 7200. / 11999.).abs() < 0.001);
+        for key in ["grain-spray-more", "grain-start-less", "grain-end-more"] {
+            rt.click(key);
+            rt.frame(0.016);
+        }
+        let m = rt.state.cloud_model(KEY).unwrap();
+        assert_eq!(cloud::crop_frames(m), Some((11520., 12960.)));
+        assert!((m.spray - 0.21).abs() < 0.0001);
+        let revision = m.data_revision;
+        rt.click("grain-reset");
+        rt.frame(0.016);
+        cloud::dispatch_cloud(
+            &mut rt.state,
+            CloudAction::Nudge {
+                cloud: KEY.into(),
+                target: CloudTarget::Spray,
+                delta: 0.1,
+                revision,
+            },
+        );
+        let restored = rt.state.cloud_model(KEY).unwrap();
+        assert_eq!(restored.voices, original.voices);
+        assert_eq!(restored.position, original.position);
+        assert_eq!(restored.spray, original.spray);
+        assert_eq!(cloud::crop_frames(restored), cloud::crop_frames(&original));
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        Ok(())
+    }
+}
