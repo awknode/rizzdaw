@@ -1333,3 +1333,24 @@ choice change. Direct Rune join site:
 `experimental/rune/src/studio/forge/editor.rs` `compare_surface`, key pattern
 `forge-compare-row-{key}`. No stored-value rounding, fixture bundle or Rune
 mutation.
+
+## FW57–58 selection persistence and modulation-route comparison
+
+`comparison_selection_state` resolves a stored parameter/descriptor ID against
+the current comparison grouping without moving it. When undo reduces the diff
+to zero, the selected ID remains latent and explicitly retained; if the same
+difference reappears, the same ID becomes active again. It never jumps to
+another parameter as a side effect of the diff disappearing.
+
+`compare_modulation_route` compares optional before/after route topology in one
+matrix slot while keeping connection, effective mute, depth, polarity and depth
+override dimensions independent. Zero depth is called effective mute honestly:
+canonical Forge route topology has no separate mute wire in this input. Added
+or removed connections remain connection changes rather than being mislabeled
+as polarity changes. The stdout example
+`fw57_58_selection_route_comparison` uses real factory routes and canonical
+`Draft` route mutation APIs for depth, polarity, zero-depth, destination and
+removal cases. Direct Rune join site:
+`experimental/rune/src/studio/forge/editor.rs` `compare_surface`, key pattern
+`forge-compare-row-{key}`. No host undo execution, live modulation/audio claim,
+fixture bundle or Rune mutation.

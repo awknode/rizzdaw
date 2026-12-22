@@ -3555,3 +3555,247 @@ pub fn enumerated_comparison_readout(
         budget: COMPARISON_PAIR_BUDGET,
     })
 }
+
+/// Snapshot of comparison selection by stable parameter/descriptor ID. The
+/// selected identity is retained even when the current diff is empty; hosts can
+/// reactivate the same row if a later redo/undo transition makes it differ again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonSelectionState {
+    pub selected_key: String,
+    pub present_in_current_diff: bool,
+    pub current_diff_empty: bool,
+    pub flattened_change_index: Option<usize>,
+    pub section_id: Option<String>,
+    pub retained_latent_selection: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+/// Resolve a stored comparison selection against the current grouping without
+/// mutating it. Empty diffs retain the selected parameter ID as latent state;
+/// nonempty diffs that lack the key report it honestly instead of silently
+/// moving selection to another row.
+pub fn comparison_selection_state(
+    selected_key: &str,
+    grouping: &ComparisonChangeGrouping,
+) -> Result<ComparisonSelectionState, String> {
+    if selected_key.is_empty() {
+        return Err("Comparison selection requires a nonempty parameter ID".into());
+    }
+    let change = grouping
+        .sections
+        .iter()
+        .flat_map(|section| section.changes.iter())
+        .find(|change| change.key == selected_key);
+    let current_diff_empty = grouping.change_count == 0;
+    let present = change.is_some();
+    let retained_latent = !present;
+    let compact_text = if present {
+        format!("selected {selected_key}")
+    } else if current_diff_empty {
+        "selection retained · no differences".to_owned()
+    } else {
+        "selection retained · not in current diff".to_owned()
+    };
+    let accessible_text = if let Some(change) = change {
+        format!(
+            "Comparison selection is {selected_key}, change {} of {} in {}.",
+            change.flattened_change_index + 1,
+            grouping.change_count,
+            change.section_accessibility_caption
+        )
+    } else if current_diff_empty {
+        format!(
+            "Comparison selection {selected_key} is retained even though undo reduced the difference count to zero. It is latent and will not move to another parameter."
+        )
+    } else {
+        format!(
+            "Comparison selection {selected_key} is retained but is not present in the current nonzero diff. It is latent and will not move to another parameter."
+        )
+    };
+    Ok(ComparisonSelectionState {
+        selected_key: selected_key.to_owned(),
+        present_in_current_diff: present,
+        current_diff_empty,
+        flattened_change_index: change.map(|change| change.flattened_change_index),
+        section_id: change.map(|change| change.section_id.clone()),
+        retained_latent_selection: retained_latent,
+        compact_text,
+        accessible_text,
+    })
+}
+
+/// Host-supplied static route state for comparison. This mirrors canonical
+/// route topology fields without parsing patch JSON in the presentation helper.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonModulationRoute {
+    pub slot: u64,
+    pub source: String,
+    pub via: Option<String>,
+    pub destination: String,
+    pub depth: f64,
+    pub depth_overridden: bool,
+}
+
+/// Independent route-difference dimensions. There is no dedicated canonical
+/// Forge mute wire: `mute_state_changed` means the route crossed into or out of
+/// effective mute at exactly zero depth.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModulationRouteComparison {
+    pub slot: u64,
+    pub before_present: bool,
+    pub after_present: bool,
+    pub connection_changed: bool,
+    pub mute_state_changed: bool,
+    pub depth_changed: bool,
+    pub polarity_changed: bool,
+    pub depth_override_changed: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+fn validate_comparison_route(route: &ComparisonModulationRoute) -> Result<(), String> {
+    if !(1..=16).contains(&route.slot) {
+        return Err("Comparison modulation route slot must be within 1..=16".into());
+    }
+    if route.source.is_empty() || route.destination.is_empty() {
+        return Err("Comparison modulation route requires nonempty source and destination".into());
+    }
+    if route.via.as_deref() == Some("") {
+        return Err("Comparison modulation route via must be nonempty when supplied".into());
+    }
+    if !route.depth.is_finite() || !(-1.0..=1.0).contains(&route.depth) {
+        return Err("Comparison modulation route depth must be finite within ±1".into());
+    }
+    Ok(())
+}
+
+fn polarity(depth: f64) -> Option<bool> {
+    if depth > 0.0 {
+        Some(true)
+    } else if depth < 0.0 {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Compare one optional before/after route in the same matrix slot. Connection,
+/// effective mute, depth magnitude/sign, polarity and depth-override dimensions
+/// remain independent so one is not hidden by another.
+pub fn compare_modulation_route(
+    before: Option<&ComparisonModulationRoute>,
+    after: Option<&ComparisonModulationRoute>,
+) -> Result<ModulationRouteComparison, String> {
+    let slot = match (before, after) {
+        (Some(before), Some(after)) => {
+            validate_comparison_route(before)?;
+            validate_comparison_route(after)?;
+            if before.slot != after.slot {
+                return Err("Before/after comparison route slots differ".into());
+            }
+            before.slot
+        }
+        (Some(before), None) => {
+            validate_comparison_route(before)?;
+            before.slot
+        }
+        (None, Some(after)) => {
+            validate_comparison_route(after)?;
+            after.slot
+        }
+        (None, None) => return Err("Route comparison requires a before or after route".into()),
+    };
+    let before_present = before.is_some();
+    let after_present = after.is_some();
+    let connection_changed = match (before, after) {
+        (Some(before), Some(after)) => {
+            before.source != after.source
+                || before.via != after.via
+                || before.destination != after.destination
+        }
+        _ => true,
+    };
+    let before_muted = before.is_some_and(|route| route.depth == 0.0);
+    let after_muted = after.is_some_and(|route| route.depth == 0.0);
+    let mute_state_changed = before_present && after_present && before_muted != after_muted;
+    let depth_changed = match (before, after) {
+        (Some(before), Some(after)) => before.depth != after.depth,
+        _ => true,
+    };
+    let polarity_changed = match (before, after) {
+        (Some(before), Some(after)) => {
+            polarity(before.depth).is_some()
+                && polarity(after.depth).is_some()
+                && polarity(before.depth) != polarity(after.depth)
+        }
+        _ => false,
+    };
+    let depth_override_changed = match (before, after) {
+        (Some(before), Some(after)) => before.depth_overridden != after.depth_overridden,
+        _ => false,
+    };
+    let mut labels = Vec::new();
+    if before_present != after_present {
+        labels.push(if after_present {
+            "connection added"
+        } else {
+            "connection removed"
+        });
+    } else if connection_changed {
+        labels.push("connection changed");
+    }
+    if polarity_changed {
+        labels.push("polarity changed");
+    }
+    if before_present && after_present && before_muted != after_muted {
+        labels.push(if after_muted {
+            "effective mute entered"
+        } else {
+            "effective mute exited"
+        });
+    }
+    if depth_changed && !polarity_changed && before_present == after_present {
+        labels.push("depth changed");
+    }
+    if depth_override_changed {
+        labels.push("depth override changed");
+    }
+    if labels.is_empty() {
+        labels.push("unchanged");
+    }
+    let compact_text = format!("route {slot}: {}", labels.join(" · "));
+    let endpoint = |route: Option<&ComparisonModulationRoute>| {
+        route.map_or("absent".to_owned(), |route| {
+            format!(
+                "{}→{} depth {} ({}effective mute{})",
+                route.source,
+                route.destination,
+                signed_exact_number(route.depth),
+                if route.depth == 0.0 { "" } else { "not " },
+                route
+                    .via
+                    .as_deref()
+                    .map_or(String::new(), |via| format!(", via {via}"))
+            )
+        })
+    };
+    let accessible_text = format!(
+        "Modulation route {slot}: {}. Before {}; after {}. Zero depth is effective mute; Forge has no separate canonical mute wire in this comparison input.",
+        labels.join(", "),
+        endpoint(before),
+        endpoint(after)
+    );
+    Ok(ModulationRouteComparison {
+        slot,
+        before_present,
+        after_present,
+        connection_changed,
+        mute_state_changed,
+        depth_changed,
+        polarity_changed,
+        depth_override_changed,
+        compact_text,
+        accessible_text,
+    })
+}

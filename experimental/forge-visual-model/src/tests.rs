@@ -5452,3 +5452,89 @@ fn comparison_pair_readouts_share_units_and_preserve_tiny_or_enumerated_precisio
     );
     assert!(enumerated_comparison_readout("x", "", "Basic").is_err());
 }
+
+#[test]
+fn comparison_selection_retains_parameter_id_across_zero_diff() {
+    use crate::{
+        ComparisonSectionOrder, PatchComparisonChangedParameter, comparison_selection_state,
+        group_changed_parameters_by_section,
+    };
+    let sections = [ComparisonSectionOrder {
+        section_id: "filter1",
+        visual_title: "Filter 1",
+        accessibility_caption: "Filter 1",
+        ordered_keys: &["filter1.cutoff"],
+    }];
+    let changes = vec![PatchComparisonChangedParameter {
+        key: "filter1.cutoff".into(),
+        before: "3.098 kHz".into(),
+        after: "799.89 Hz".into(),
+    }];
+    let nonempty = group_changed_parameters_by_section(&sections, &changes).unwrap();
+    let active = comparison_selection_state("filter1.cutoff", &nonempty).unwrap();
+    assert!(active.present_in_current_diff);
+    assert_eq!(active.flattened_change_index, Some(0));
+
+    let empty = group_changed_parameters_by_section(&sections, &[]).unwrap();
+    let latent = comparison_selection_state("filter1.cutoff", &empty).unwrap();
+    assert!(!latent.present_in_current_diff);
+    assert!(latent.current_diff_empty);
+    assert!(latent.retained_latent_selection);
+    assert_eq!(latent.selected_key, "filter1.cutoff");
+    assert!(
+        latent
+            .accessible_text
+            .contains("reduced the difference count to zero")
+    );
+
+    let reappeared = comparison_selection_state("filter1.cutoff", &nonempty).unwrap();
+    assert_eq!(reappeared.selected_key, latent.selected_key);
+    assert!(comparison_selection_state("", &nonempty).is_err());
+}
+
+#[test]
+fn modulation_route_comparison_distinguishes_connection_mute_depth_and_polarity() {
+    use crate::{ComparisonModulationRoute, compare_modulation_route};
+    let before = ComparisonModulationRoute {
+        slot: 1,
+        source: "lfo1".into(),
+        via: None,
+        destination: "filter1.cutoff".into(),
+        depth: 0.25,
+        depth_overridden: false,
+    };
+    let polarity = ComparisonModulationRoute {
+        depth: -0.25,
+        ..before.clone()
+    };
+    let polarity_row = compare_modulation_route(Some(&before), Some(&polarity)).unwrap();
+    assert!(polarity_row.polarity_changed);
+    assert!(polarity_row.depth_changed);
+    assert!(!polarity_row.connection_changed);
+    assert!(polarity_row.compact_text.contains("polarity changed"));
+
+    let zero = ComparisonModulationRoute {
+        depth: 0.0,
+        ..before.clone()
+    };
+    let muted = compare_modulation_route(Some(&before), Some(&zero)).unwrap();
+    assert!(muted.mute_state_changed);
+    assert!(!muted.polarity_changed);
+    assert!(muted.compact_text.contains("effective mute entered"));
+
+    let connection = ComparisonModulationRoute {
+        destination: "osc1.pos".into(),
+        ..before.clone()
+    };
+    let connection_row = compare_modulation_route(Some(&before), Some(&connection)).unwrap();
+    assert!(connection_row.connection_changed);
+    assert!(!connection_row.depth_changed);
+
+    let removed = compare_modulation_route(Some(&before), None).unwrap();
+    assert!(removed.before_present);
+    assert!(!removed.after_present);
+    assert!(removed.connection_changed);
+    assert!(removed.compact_text.contains("connection removed"));
+    assert!(!removed.mute_state_changed);
+    assert!(compare_modulation_route(None, None).is_err());
+}
