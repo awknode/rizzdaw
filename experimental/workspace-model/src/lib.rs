@@ -5055,10 +5055,9 @@ fn rect_contains(rect: Rect, x: f64, y: f64) -> bool {
     x >= rect.x() && x <= rect.x() + rect.width() && y >= rect.y() && y <= rect.y() + rect.height()
 }
 
-/// Hit-test a finite logical point. Edge zones are tested before center zones;
-/// later solved roots win ties, matching normal back-to-front host ordering.
-pub fn hit_test_drop_zone(
+fn hit_test_drop_zone_impl(
     solution: &LayoutSolution,
+    window: Option<WindowId>,
     x: f64,
     y: f64,
     policy: DropZonePolicy,
@@ -5069,6 +5068,9 @@ pub fn hit_test_drop_zone(
     let zones = drop_zones(solution, policy);
     let facts = tab_rect_facts(solution);
     for facts in facts.iter().rev() {
+        if window.is_some_and(|window| facts.window != window) {
+            continue;
+        }
         for kind in [
             DropZoneKind::Edge(DropEdge::Left),
             DropZoneKind::Edge(DropEdge::Right),
@@ -5089,6 +5091,179 @@ pub fn hit_test_drop_zone(
         }
     }
     None
+}
+
+/// Hit-test a finite logical point. Edge zones are tested before center zones;
+/// later solved roots win ties, matching normal back-to-front host ordering.
+pub fn hit_test_drop_zone(
+    solution: &LayoutSolution,
+    x: f64,
+    y: f64,
+    policy: DropZonePolicy,
+) -> Option<DropZone> {
+    hit_test_drop_zone_impl(solution, None, x, y, policy)
+}
+
+/// Hit-test a logical point only against zones owned by one window. This is
+/// useful when a host supplies per-client solver solutions in a multi-window
+/// compositor or a combined solution whose logical spaces overlap.
+pub fn hit_test_drop_zone_in_window(
+    solution: &LayoutSolution,
+    window: WindowId,
+    x: f64,
+    y: f64,
+    policy: DropZonePolicy,
+) -> Option<DropZone> {
+    hit_test_drop_zone_impl(solution, Some(window), x, y, policy)
+}
+
+/// Visibility/currency state of a caller-supplied client surface. Hidden
+/// surfaces are transparent and excluded before clipping. Stale surfaces are
+/// excluded from drop hit-testing but still occlude lower surfaces because the
+/// caller presented them in the back-to-front compositor order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DropSurfaceState {
+    Active,
+    Hidden,
+    Stale,
+}
+
+/// One project-independent client surface used for multi-window drop routing.
+/// Surfaces are supplied back-to-front. `client_rect` is physical display
+/// geometry; `logical_origin_x/y` is the logical solver coordinate represented
+/// by the rectangle's top-left corner; `scale_percent` converts physical
+/// offsets into logical units. `solution` is the solver output for this client.
+#[derive(Clone, Debug)]
+pub struct DropClientSurface<'a> {
+    pub window: WindowId,
+    pub client_rect: Rect,
+    pub logical_origin_x: f64,
+    pub logical_origin_y: f64,
+    pub scale_percent: f64,
+    pub state: DropSurfaceState,
+    pub solution: &'a LayoutSolution,
+}
+
+/// Routed logical pointer and optional drop zone. `zone` is `None` when the
+/// frontmost active clipped surface contains the pointer but no drop zone does;
+/// routing does not fall through to an occluded rear surface in that case.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoutedDrop {
+    pub window: WindowId,
+    pub surface_index: usize,
+    pub logical_x: f64,
+    pub logical_y: f64,
+    pub zone: Option<DropZone>,
+}
+
+/// Result of routing through client surfaces. `StaleSurface` means a stale
+/// front surface clipped the pointer: no drop target is returned and lower
+/// surfaces remain occluded.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DropRouteOutcome {
+    NoSurface,
+    Routed(RoutedDrop),
+    StaleSurface {
+        window: WindowId,
+        surface_index: usize,
+    },
+}
+
+/// Drop-routing input failure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DropRoutingError {
+    InvalidSurface {
+        window: WindowId,
+        reason: &'static str,
+    },
+}
+
+impl fmt::Display for DropRoutingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidSurface { window, reason } => {
+                write!(
+                    f,
+                    "drop surface for window {} is invalid: {reason}",
+                    window.0
+                )
+            }
+        }
+    }
+}
+
+impl Error for DropRoutingError {}
+
+fn client_rect_contains(rect: Rect, x: f64, y: f64) -> bool {
+    x >= rect.x() && x < rect.right() && y >= rect.y() && y < rect.bottom()
+}
+
+/// Route a physical display point through caller-supplied back-to-front client
+/// surfaces and hit-test the frontmost active surface's solver solution. The
+/// shared seam between adjacent rectangles belongs to the rectangle whose
+/// origin is at that seam: surface intervals are half-open (`[left,right)`,
+/// `[top,bottom)`), making cross-DPI adjacent edges deterministic. Hidden
+/// surfaces are transparent; stale surfaces are excluded from hit-testing but
+/// still occlude lower surfaces.
+pub fn route_drop_position(
+    x: f64,
+    y: f64,
+    surfaces: &[DropClientSurface<'_>],
+    policy: DropZonePolicy,
+) -> Result<DropRouteOutcome, DropRoutingError> {
+    if !x.is_finite() || !y.is_finite() {
+        return Ok(DropRouteOutcome::NoSurface);
+    }
+    for (index, surface) in surfaces.iter().enumerate().rev() {
+        if surface.state == DropSurfaceState::Hidden {
+            continue;
+        }
+        if !client_rect_contains(surface.client_rect, x, y) {
+            continue;
+        }
+        if surface.state == DropSurfaceState::Stale {
+            return Ok(DropRouteOutcome::StaleSurface {
+                window: surface.window,
+                surface_index: index,
+            });
+        }
+        if !surface.scale_percent.is_finite() || surface.scale_percent <= 0.0 {
+            return Err(DropRoutingError::InvalidSurface {
+                window: surface.window,
+                reason: "scale must be finite and positive",
+            });
+        }
+        if !surface.logical_origin_x.is_finite() || !surface.logical_origin_y.is_finite() {
+            return Err(DropRoutingError::InvalidSurface {
+                window: surface.window,
+                reason: "logical origin must be finite",
+            });
+        }
+        let scale = 100.0 / surface.scale_percent;
+        let logical_x = surface.logical_origin_x + (x - surface.client_rect.x()) * scale;
+        let logical_y = surface.logical_origin_y + (y - surface.client_rect.y()) * scale;
+        if !logical_x.is_finite() || !logical_y.is_finite() {
+            return Err(DropRoutingError::InvalidSurface {
+                window: surface.window,
+                reason: "logical coordinate transform overflowed",
+            });
+        }
+        let zone = hit_test_drop_zone_in_window(
+            surface.solution,
+            surface.window,
+            logical_x,
+            logical_y,
+            policy,
+        );
+        return Ok(DropRouteOutcome::Routed(RoutedDrop {
+            window: surface.window,
+            surface_index: index,
+            logical_x,
+            logical_y,
+            zone,
+        }));
+    }
+    Ok(DropRouteOutcome::NoSurface)
 }
 
 fn edge_axis_and_side(edge: DropEdge) -> (Axis, SplitSide) {
