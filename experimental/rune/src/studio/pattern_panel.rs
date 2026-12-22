@@ -379,7 +379,7 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                     .hover_fill(t.stroke)
                     .center()
                     .child(text(symbol).font(SECTION).color(t.accent))
-                    .on_press(move |s: &mut Studio, _| {
+                    .on_press(move |s: &mut Studio| {
                         patterns::dispatch_pattern(
                             s,
                             PatternAction::Adjust {
@@ -433,7 +433,7 @@ pub(crate) fn view(s: &Studio, cx: &mut Cx<Studio>, w: f32, h: f32) -> El {
                         .font(LABEL)
                         .color(if enabled { t.accent } else { t.secondary }),
                 )
-                .on_press(move |s: &mut Studio, _| action.apply(s, revision))
+                .on_press(move |s: &mut Studio| action.apply(s, revision))
                 .disabled(!enabled)
                 .absolute(left, 27.),
         );
