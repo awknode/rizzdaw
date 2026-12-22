@@ -2064,6 +2064,9 @@ pub enum TransactionError {
     InvalidGeometryPreview {
         reason: &'static str,
     },
+    InvalidProviderRestoration {
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for TransactionError {
@@ -2126,6 +2129,9 @@ impl fmt::Display for TransactionError {
             Self::InvalidGroupMove { reason } => write!(f, "invalid group move: {reason}"),
             Self::InvalidGeometryPreview { reason } => {
                 write!(f, "invalid geometry preview: {reason}")
+            }
+            Self::InvalidProviderRestoration { reason } => {
+                write!(f, "invalid provider restoration: {reason}")
             }
         }
     }
@@ -2775,6 +2781,105 @@ impl WorkspaceTransaction {
         }
         prune_projection_state_to_visible(&mut detached);
         self.replace_staged(detached, panels)
+    }
+
+    /// Restore panels whose providers have been added since an original decode.
+    /// Processing is sorted by panel ID, all insertion targets use
+    /// `activate = false`, and every change is built in one candidate before
+    /// validation. Still-missing or kind-mismatched panels are deferred rather
+    /// than failing restoration of panels that are now available.
+    pub fn restore_provider_additions(
+        &mut self,
+        panels: &PanelCatalog,
+        request: &ProviderRestorationRequest,
+    ) -> Result<ProviderRestorationReport, TransactionError> {
+        if request.diagnostics.is_empty() {
+            return Err(TransactionError::InvalidProviderRestoration {
+                reason: "at least one diagnostic is required",
+            });
+        }
+        if request.diagnostics.len() > MAX_PANELS || request.destinations.len() > MAX_PANELS {
+            return Err(TransactionError::InvalidProviderRestoration {
+                reason: "restoration input exceeds panel bound",
+            });
+        }
+        let mut diagnostic_ids = BTreeSet::new();
+        for fact in &request.diagnostics {
+            if !diagnostic_ids.insert(fact.panel) {
+                return Err(TransactionError::InvalidProviderRestoration {
+                    reason: "duplicate restoration diagnostic",
+                });
+            }
+        }
+        let mut destinations = BTreeMap::new();
+        for destination in &request.destinations {
+            if !diagnostic_ids.contains(&destination.panel) {
+                return Err(TransactionError::InvalidProviderRestoration {
+                    reason: "destination has no matching diagnostic",
+                });
+            }
+            if destinations
+                .insert(destination.panel, destination.target)
+                .is_some()
+            {
+                return Err(TransactionError::InvalidProviderRestoration {
+                    reason: "duplicate restoration destination",
+                });
+            }
+        }
+
+        let mut ordered = request.diagnostics.clone();
+        ordered.sort_by_key(|fact| fact.panel);
+        let mut actions = Vec::new();
+        let mut restored_panels = Vec::new();
+        let mut already_present_panels = Vec::new();
+        let mut deferred_panels = Vec::new();
+        for fact in &ordered {
+            let now_available = panels
+                .get(fact.panel)
+                .is_some_and(|spec| spec.kind == fact.serialized_kind);
+            if !now_available {
+                deferred_panels.push(fact.panel);
+                continue;
+            }
+            if group_containing_panel_in_workspace(&self.workspace, fact.panel).is_some() {
+                already_present_panels.push(fact.panel);
+                continue;
+            }
+            let Some(target) = destinations.get(&fact.panel).copied() else {
+                return Err(TransactionError::InvalidProviderRestoration {
+                    reason: "missing destination for available panel",
+                });
+            };
+            actions.push((
+                fact.panel,
+                target,
+                closed_contains_panel(&self.workspace.closed, fact.panel),
+            ));
+            restored_panels.push(fact.panel);
+        }
+
+        let mut detached = detach_workspace(&self.workspace);
+        for (panel, target, was_closed) in actions {
+            insert_panel_target_detached(
+                &mut detached,
+                panel,
+                restoration_panel_target_without_activation(target),
+            )?;
+            if was_closed {
+                let Some(closed_index) = closed_panel_index(&detached.closed, panel) else {
+                    return Err(TransactionError::PanelNotClosed { panel });
+                };
+                detached.closed.remove(closed_index);
+            }
+        }
+        self.replace_staged(detached, panels)?;
+        Ok(ProviderRestorationReport {
+            original_diagnostics: request.diagnostics.clone(),
+            restored_panels,
+            already_present_panels,
+            deferred_panels,
+        })
     }
 
     /// Arrange the existing terminal tab groups of one visible subtree into an
@@ -3563,6 +3668,21 @@ fn insert_beside_detached(
     false
 }
 
+fn restoration_panel_target_without_activation(target: PanelMoveTarget) -> PanelMoveTarget {
+    match target {
+        PanelMoveTarget::Tabs {
+            group,
+            index,
+            activate: _,
+        } => PanelMoveTarget::Tabs {
+            group,
+            index,
+            activate: false,
+        },
+        other => other,
+    }
+}
+
 fn insert_panel_target_detached(
     detached: &mut DetachedWorkspace,
     panel: PanelId,
@@ -4224,6 +4344,37 @@ pub struct PanelDecodeFact {
     pub serialized_kind: KindId,
     pub catalog_kind: Option<KindId>,
     pub availability: PanelAvailability,
+}
+
+/// Host-supplied default destination for one panel restored after its provider
+/// becomes available. For tab insertion targets the model always uses
+/// `activate = false`, so restoration never steals the active tab.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProviderRestorationDestination {
+    pub panel: PanelId,
+    pub target: PanelMoveTarget,
+}
+
+/// Request for restoring panels that were previously unavailable during decode.
+/// `diagnostics` should be the original provider facts captured by the decode
+/// policy. They are retained verbatim in the report even when restoration
+/// succeeds. Destinations are needed only for unavailable panels that are now
+/// available and not already visible.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderRestorationRequest {
+    pub diagnostics: Vec<PanelDecodeFact>,
+    pub destinations: Vec<ProviderRestorationDestination>,
+}
+
+/// Deterministic provider restoration outcome. Panel lists are sorted by panel
+/// ID independent of input ordering; `original_diagnostics` is the exact
+/// caller-supplied diagnostic sequence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderRestorationReport {
+    pub original_diagnostics: Vec<PanelDecodeFact>,
+    pub restored_panels: Vec<PanelId>,
+    pub already_present_panels: Vec<PanelId>,
+    pub deferred_panels: Vec<PanelId>,
 }
 
 /// Sanitization decision returned by a provider policy.
