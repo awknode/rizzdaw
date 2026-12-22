@@ -1691,3 +1691,125 @@ mod u17 {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// U18: explicit bow-vs-hybrid labeling and zero pressure feedback. Semantics
+// verified against the real adapter (4e2ba598): NoteOn plucks regardless of
+// pressure; BowNoteOn scales continuous bow input by control x velocity, so
+// zero pressure silences bowed notes while the pluck still sounds.
+mod u18 {
+    use super::u15::{adapter_host, adapter_view};
+    use super::*;
+    use rune::Runtime;
+
+    fn rt_for(slug: &str) -> Runtime<super::u15::Adapter> {
+        Runtime::new(adapter_host(slug), adapter_view, (1024.0, 388.0), Env::new(true, 1.0))
+    }
+
+    fn texts(rt: &Runtime<super::u15::Adapter>) -> Vec<String> {
+        rt.elements().iter().filter_map(|e| e.text.clone()).collect()
+    }
+
+    fn articulation(rt: &Runtime<super::u15::Adapter>) -> Option<String> {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("manifold-articulation"))
+            .and_then(|e| e.text.clone())
+    }
+
+    #[test]
+    fn zero_pressure_presets_label_pluck_only() {
+        // bright-wire, deep-hollow and nylon-bloom all carry bowPressure 0.0.
+        for slug in ["bright-wire", "deep-hollow", "nylon-bloom"] {
+            let mut rt = rt_for(slug);
+            rt.frame(0.016);
+            rt.update(|_s, tx| tx.scroll_into_view("manifold-articulation".to_owned()));
+            rt.settle_all();
+            let label = articulation(&rt).unwrap_or_else(|| panic!("{slug}: articulation label present"));
+            assert!(
+                label.starts_with("Pluck only"),
+                "{slug}: zero pressure labels pluck-only, got {label:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nonzero_pressure_presets_label_hybrid() {
+        for (slug, pressure) in [("glass-bow", 0.68_f32), ("velvet-bow", 0.52)] {
+            let mut rt = rt_for(slug);
+            rt.frame(0.016);
+            rt.update(|_s, tx| tx.scroll_into_view("manifold-articulation".to_owned()));
+            rt.settle_all();
+            let label = articulation(&rt).expect("hybrid label present");
+            assert!(label.starts_with("Hybrid"), "{slug}: pressure {pressure} labels hybrid, got {label:?}");
+        }
+    }
+
+    #[test]
+    fn label_tracks_edits_across_exact_zero_boundary() {
+        let mut rt = rt_for("glass-bow");
+        rt.frame(0.016);
+        // Edit pressure down to exactly zero: label must flip to pluck-only.
+        rt.update(|s, _| {
+            manifold::reduce(&mut s.0.manifold, Action::SetExact { param: 4, value: 0.0 }).unwrap();
+        });
+        rt.frame(0.016);
+        rt.update(|_s, tx| tx.scroll_into_view("manifold-articulation".to_owned()));
+        rt.settle_all();
+        assert!(
+            articulation(&rt).unwrap().starts_with("Pluck only"),
+            "zero crossing flips the label"
+        );
+        // Any positive pressure, however small, is honestly hybrid.
+        rt.update(|s, _| {
+            manifold::reduce(&mut s.0.manifold, Action::SetExact { param: 4, value: 0.01 }).unwrap();
+        });
+        rt.frame(0.016);
+        rt.update(|_s, tx| tx.scroll_into_view("manifold-articulation".to_owned()));
+        rt.settle_all();
+        assert!(
+            articulation(&rt).unwrap().starts_with("Hybrid"),
+            "smallest positive pressure is honestly hybrid"
+        );
+    }
+
+    #[test]
+    fn zero_pressure_never_fabricates_bow_feedback() {
+        let mut rt = rt_for("nylon-bloom");
+        rt.frame(0.016);
+        // No host-supplied modulation or lane data exists in this harness.
+        // At zero pressure there must be no element anywhere implying bow
+        // activity, pressure response or aftertouch capability — the adapter
+        // explicitly refuses pressure and modulation-wheel input.
+        let all = texts(&rt);
+        for text in &all {
+            let lower = text.to_lowercase();
+            assert!(
+                !lower.contains("aftertouch") && !lower.contains("mod wheel"),
+                "no fabricated input-capability claim: {text:?}"
+            );
+        }
+        // No modulation readout exists for bowPressure when nothing was
+        // supplied — regardless of pressure value.
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|e| e.key.as_deref() != Some("manifold-mod-bowPressure")),
+            "no fabricated bow modulation reading"
+        );
+        // The only pressure text present is the honest control help and the
+        // articulation disclosure itself.
+        let pressure_mentions: Vec<&String> = all
+            .iter()
+            .filter(|t| t.to_lowercase().contains("pressure"))
+            .collect();
+        for mention in &pressure_mentions {
+            assert!(
+                mention.contains("Bow pressure")
+                    || mention.contains("Continuous bow pressure")
+                    || mention.contains("zero pressure"),
+                "every pressure mention is the control or the disclosure: {mention:?}"
+            );
+        }
+    }
+}

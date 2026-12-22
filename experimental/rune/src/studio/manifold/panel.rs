@@ -371,6 +371,29 @@ fn control_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize, control
     } else {
         face
     };
+    // Articulation disclosure (U18), derived deterministically from the
+    // draft value — never a fabricated reading. Verified against the real
+    // adapter: a plucked note excites the resonator regardless of pressure,
+    // while a bowed note-on scales the continuous bow input by the control
+    // value (times velocity), so at exactly zero pressure bowed notes are
+    // silent and only the pluck sounds. Above zero both articulations are
+    // available — a hybrid state.
+    let face = if p.key == "bowPressure" {
+        let note = if value == 0.0 {
+            "Pluck only — bowed notes silent at zero pressure"
+        } else {
+            "Hybrid — plucked and bowed articulations"
+        };
+        face.child(
+            text(note)
+                .font(CAPTION)
+                .color(t.secondary)
+                .key("manifold-articulation")
+                .role("note"),
+        )
+    } else {
+        face
+    };
     t.interactive(face)
         .focus_selected(selected)
         .instant_changes()
