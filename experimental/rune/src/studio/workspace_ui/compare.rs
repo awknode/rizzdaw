@@ -93,7 +93,7 @@ pub fn view<S: CompareHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: 
     let revision = model.revision;
     let keyc = model.key.clone();
     let keyc2 = model.key.clone();
-    let gen = revision;
+    let rendered_rev = revision;
     let mut face = col().key(format!("wui-cmp-{}", model.key));
     let active = model.active;
     if let Some(reason) = &model.unavailable_reason {
@@ -112,18 +112,18 @@ pub fn view<S: CompareHost + 'static>(s: &S, _cx: &mut Cx<S>, t: Tokens, model: 
         btn = btn
             .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
                 let action = if s.compare_model(&keyc).map(|m| m.active).unwrap_or(false) {
-                    CompareAction::Restore { compare: keyc.clone(), revision: gen }
+                    CompareAction::Restore { compare: keyc.clone(), revision: rendered_rev }
                 } else {
-                    CompareAction::Begin { compare: keyc.clone(), revision: gen }
+                    CompareAction::Begin { compare: keyc.clone(), revision: rendered_rev }
                 };
                 dispatch_compare(s, action);
             })
             .on_key_preview(move |s: &mut S, ev, _tx| {
                 if ev.key == Key::Enter {
                     let action = if s.compare_model(&keyc2).map(|m| m.active).unwrap_or(false) {
-                        CompareAction::Restore { compare: keyc2.clone(), revision: gen }
+                        CompareAction::Restore { compare: keyc2.clone(), revision: rendered_rev }
                     } else {
-                        CompareAction::Begin { compare: keyc2.clone(), revision: gen }
+                        CompareAction::Begin { compare: keyc2.clone(), revision: rendered_rev }
                     };
                     dispatch_compare(s, action);
                     true

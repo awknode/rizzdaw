@@ -240,20 +240,22 @@ pub fn view<S: ParamListHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mode
         // becomes hot — Enter activates exactly the focused identity.
         r = r
             .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
-                let live = match s.param_list_model(&lkey) {
-                    Some(m) => m.revision,
-                    None => return,
-                };
-                // Pointer selection keys the cursor to this identity first,
-                // then activates it — focus/cursor never diverge.
-                dispatch_param_list(s, ParamListAction::SelectOnly { list: lkey.clone(), param: pid.clone(), revision: live });
-                dispatch_param_list(s, ParamListAction::Choose { list: lkey.clone(), param: pid.clone(), revision: live });
+                if s.param_list_model(&lkey).is_none() {
+                    return;
+                }
+                // UIW95/96: dispatch against the RENDERED revision, never the
+                // live one — a press landing after a same-ID replacement must
+                // not acquire the new generation; the reducer refuses it.
+                dispatch_param_list(s, ParamListAction::SelectOnly { list: lkey.clone(), param: pid.clone(), revision });
+                dispatch_param_list(s, ParamListAction::Choose { list: lkey.clone(), param: pid.clone(), revision });
             })
             .on_key_preview(move |s: &mut S, ev, tx| {
-                let live = match s.param_list_model(&lkey2) {
-                    Some(m) => m.revision,
-                    None => return false,
-                };
+                if s.param_list_model(&lkey2).is_none() {
+                    return false;
+                }
+                // Same captured-target rule as the pointer path: keys bind
+                // to the rendered generation.
+                let live = revision;
                 let list = lkey2.clone();
                 let focus_hot = |s: &mut S, tx: &mut rune::Tx| {
                     // Transfer real focus to the cursor's row element.

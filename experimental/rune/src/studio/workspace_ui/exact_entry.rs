@@ -70,11 +70,11 @@ pub fn reduce<S: ExactEntryHost>(s: &mut S, action: ExactEntryAction) -> Vec<Exa
                 return vec![];
             }
             let seed = model.current_text.clone();
-            let gen = model.revision;
+            let session_rev = model.revision;
             let Some(ui) = s.exact_entry_ui_mut(&entry) else { return vec![] };
             ui.draft.replace_text(&seed);
             ui.active = true;
-            ui.session_generation = gen;
+            ui.session_generation = session_rev;
             vec![]
         }
         ExactEntryAction::Submit { entry, generation } => {
