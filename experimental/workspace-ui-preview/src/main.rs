@@ -29,6 +29,7 @@ use workspace_ui::envelope::{EnvelopeHost, EnvelopeIntent, EnvelopeModel, Envelo
 use workspace_ui::oscillator::{OscillatorHost, OscillatorIntent, OscillatorModel, OscillatorUi};
 use workspace_ui::drop_overlay::{DropOverlayHost, DropOverlayIntent, DropOverlayModel, DropOverlayUi, DropTarget};
 use workspace_ui::rack_gaps::{RackGapsHost, RackIntent, RackModel, RackSlot, RackUi};
+use workspace_ui::panel_drop::{DropScope, DropZone, PanelDropHost, PanelDropIntent, PanelDropModel, PanelDropTarget, PanelDropUi};
 use workspace_ui::{Host, Intent, Menu, MenuItem, State, Tab};
 
 pub struct Preview {
@@ -53,6 +54,8 @@ pub struct Preview {
     drop_overlays: Vec<DropOverlayModel>,
     rack_ui: RackUi,
     racks: Vec<RackModel>,
+    panel_drop_ui: PanelDropUi,
+    panel_drops: Vec<PanelDropModel>,
     /// Every emitted intent, newest last — visible proof of the typed
     /// contract.
     log: Vec<String>,
@@ -269,6 +272,19 @@ impl Default for Preview {
             eqs,
             pattern_ui: PatternUi::default(),
             patterns: vec![fixture_pattern()],
+            panel_drop_ui: PanelDropUi::default(),
+            panel_drops: vec![PanelDropModel {
+                key: "pd".to_owned(),
+                active: true,
+                targets: vec![
+                    // Nested nonzero client-space offsets, host-computed.
+                    PanelDropTarget { target_id: "dock-center".into(), rect: [132.0, 214.0, 300.0, 160.0], zone: DropZone::Center, scope: DropScope::Panel, disabled_reason: None },
+                    PanelDropTarget { target_id: "dock-left".into(), rect: [132.0, 214.0, 300.0, 160.0], zone: DropZone::Left, scope: DropScope::Group, disabled_reason: None },
+                    PanelDropTarget { target_id: "dock-top".into(), rect: [500.0, 96.0, 220.0, 140.0], zone: DropZone::Top, scope: DropScope::Panel, disabled_reason: Some("group is locked".into()) },
+                ],
+                selected: Some("dock-center".to_owned()),
+                generation: 7,
+            }],
             rack_ui: RackUi::default(),
             racks: vec![RackModel {
                 key: "rack".to_owned(),
@@ -465,6 +481,7 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::oscillator::view::<Preview>(s, _cx, t, &s.oscillators[0]));
     root = root.child(workspace_ui::drop_overlay::view::<Preview>(s, _cx, t, &s.drop_overlays[0]));
     root = root.child(workspace_ui::rack_gaps::view::<Preview>(s, _cx, t, &s.racks[0]));
+    root = root.child(workspace_ui::panel_drop::view::<Preview>(s, _cx, t, &s.panel_drops[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))
 }
@@ -820,5 +837,23 @@ impl RackGapsHost for Preview {
             }
             self.racks[0].revision += 1;
         }
+    }
+}
+
+impl PanelDropHost for Preview {
+    fn panel_drop_ui(&self) -> &PanelDropUi {
+        &self.panel_drop_ui
+    }
+    fn panel_drop_ui_mut(&mut self) -> &mut PanelDropUi {
+        &mut self.panel_drop_ui
+    }
+    fn panel_drop_model(&self, key: &str) -> Option<&PanelDropModel> {
+        self.panel_drops.iter().find(|m| m.key == key)
+    }
+    fn emit_panel_drop(&mut self, intent: PanelDropIntent) {
+        self.log.push(format!("{intent:?}"));
+        // Host truth: commit or cancel ends the drag and bumps generation.
+        self.panel_drops[0].active = false;
+        self.panel_drops[0].generation += 1;
     }
 }

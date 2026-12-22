@@ -2797,3 +2797,100 @@ fn uiw22_cancelled_and_stale_emit_nothing() {
     });
     assert!(intents.is_empty(), "stale refused");
 }
+
+// ---------------------------------------------------------------------
+// UIW21b: panel docking overlay — passive preview, generation-guarded.
+use crate::workspace_ui::panel_drop::{DropZone, PanelDropAction, PanelDropTarget, DropScope, reduce as pd_reduce, snap_preview};
+
+fn reset_pd(rt: &mut Runtime<Preview>) {
+    rt.state.panel_drops[0].active = true;
+    rt.state.panel_drops[0].generation += 1;
+}
+
+#[test]
+fn uiw21b_snap_preview_exact_at_nested_offsets() {
+    let t = PanelDropTarget {
+        target_id: "x".into(),
+        rect: [132.0, 214.0, 300.0, 160.0],
+        zone: DropZone::Center,
+        scope: DropScope::Panel,
+        disabled_reason: None,
+    };
+    assert_eq!(snap_preview(&t), [132.0, 214.0, 300.0, 160.0], "center keeps exact rect");
+    let mut l = t.clone(); l.zone = DropZone::Left;
+    assert_eq!(snap_preview(&l), [132.0, 214.0, 150.0, 160.0], "left half exact");
+    let mut r = t.clone(); r.zone = DropZone::Right;
+    assert_eq!(snap_preview(&r), [282.0, 214.0, 150.0, 160.0], "right half offset exact");
+    let mut b = t.clone(); b.zone = DropZone::Bottom;
+    assert_eq!(snap_preview(&b), [132.0, 294.0, 300.0, 80.0], "bottom half offset exact");
+}
+
+#[test]
+fn uiw21b_passive_render_supplied_truths() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rt.find("wui-pdrop-pd-target-dock-center").is_some(), "targets render");
+    // Disabled target renders its exact reason.
+    let labels: Vec<String> = rt.elements().iter()
+        .filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|l| l.contains("unavailable: group is locked")), "exact disabled reason: {:?}", labels);
+    // Selected target marked, scope honest.
+    assert!(labels.iter().any(|l| l.contains("selected") && l.contains("stack as tab")), "host-computed selection rendered");
+    assert!(labels.iter().any(|l| l.contains("split left") && l.contains("group")), "group scope honest");
+}
+
+#[test]
+fn uiw21b_keyboard_cycle_and_commit_generation_guarded() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let gen = rt.state.panel_drops[0].generation;
+    // Cycle to first candidate.
+    pd_reduce(&mut rt.state, PanelDropAction::Cycle { overlay: "pd".into(), dir: 1, generation: gen });
+    assert_eq!(rt.state.panel_drop_ui.cursor, Some(0));
+    // Wrap around the list.
+    pd_reduce(&mut rt.state, PanelDropAction::Cycle { overlay: "pd".into(), dir: -1, generation: gen });
+    assert_eq!(rt.state.panel_drop_ui.cursor, Some(2), "wraps to last");
+    // Cursor on disabled target (index 2): commit refuses.
+    let intents = pd_reduce(&mut rt.state, PanelDropAction::Confirm { overlay: "pd".into(), generation: gen });
+    assert!(intents.is_empty(), "disabled target refuses commit");
+    // Cycle back to an enabled one and commit.
+    pd_reduce(&mut rt.state, PanelDropAction::Cycle { overlay: "pd".into(), dir: -1, generation: gen });
+    assert_eq!(rt.state.panel_drop_ui.cursor, Some(1));
+    let intents = pd_reduce(&mut rt.state, PanelDropAction::Confirm { overlay: "pd".into(), generation: gen });
+    assert_eq!(intents.len(), 1);
+    let dbg = format!("{:?}", intents[0]);
+    assert!(dbg.contains("CommitRequested") && dbg.contains("dock-left"), "exact target: {dbg}");
+    assert!(dbg.contains(&format!("generation: {gen}")), "generation carried");
+}
+
+#[test]
+fn uiw21b_stale_generation_and_inactive_refuse() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let gen = rt.state.panel_drops[0].generation;
+    // Geometry changes: generation bumps — old-token actions all refuse.
+    reset_drop(&mut rt); // unrelated; ensure independence
+    rt.state.panel_drops[0].generation += 1;
+    let before = rt.state.panel_drop_ui.cursor;
+    pd_reduce(&mut rt.state, PanelDropAction::Cycle { overlay: "pd".into(), dir: 1, generation: gen });
+    assert_eq!(rt.state.panel_drop_ui.cursor, before, "stale generation does not even move the cursor");
+    let intents = pd_reduce(&mut rt.state, PanelDropAction::Confirm { overlay: "pd".into(), generation: gen });
+    assert!(intents.is_empty(), "stale confirm refuses");
+    let intents = pd_reduce(&mut rt.state, PanelDropAction::Cancel { overlay: "pd".into(), generation: gen });
+    assert!(intents.is_empty(), "stale cancel refuses");
+    // Inactive refuses everything.
+    rt.state.panel_drops[0].active = false;
+    let gen2 = rt.state.panel_drops[0].generation;
+    let intents = pd_reduce(&mut rt.state, PanelDropAction::Confirm { overlay: "pd".into(), generation: gen2 });
+    assert!(intents.is_empty(), "inactive refuses");
+}
+
+#[test]
+fn uiw21b_escape_typed_cancel() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let gen = rt.state.panel_drops[0].generation;
+    let intents = pd_reduce(&mut rt.state, PanelDropAction::Cancel { overlay: "pd".into(), generation: gen });
+    assert_eq!(intents.len(), 1);
+    assert!(format!("{:?}", intents[0]).contains("CancelRequested"));
+}

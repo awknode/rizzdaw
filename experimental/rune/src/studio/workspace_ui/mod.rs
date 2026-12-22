@@ -18,6 +18,7 @@ pub mod menu;
 pub mod multiband;
 pub mod oscillator;
 pub mod drop_overlay;
+pub mod panel_drop;
 pub mod rack_gaps;
 pub mod patterns;
 pub mod precision;
