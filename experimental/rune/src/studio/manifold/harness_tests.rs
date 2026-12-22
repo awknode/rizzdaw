@@ -1545,3 +1545,149 @@ mod u16 {
         assert_eq!(chosen, glass, "narrowed choose installs glass-bow exactly");
     }
 }
+
+// ---------------------------------------------------------------------------
+// U17: draft preservation on preset changes and failed commits. A musician's
+// dirty draft is never destroyed by an entry that fails to commit, a preset
+// choice they decline, or a host-side preset change landing behind them.
+mod u17 {
+    use super::u15::{adapter_host, adapter_view};
+    use super::*;
+    use rune::Runtime;
+
+    fn rt() -> Runtime<super::u15::Adapter> {
+        Runtime::new(
+            adapter_host("bright-wire"),
+            adapter_view,
+            (1024.0, 388.0),
+            Env::new(true, 1.0),
+        )
+    }
+
+    fn draft_values(rt: &Runtime<super::u15::Adapter>) -> [f32; 7] {
+        rt.state.0.manifold.editor.as_ref().unwrap().draft
+    }
+
+    /// Dirty every parameter to a distinct in-range non-preset value.
+    fn dirty_all(rt: &mut Runtime<super::u15::Adapter>) -> [f32; 7] {
+        let targets = [3.3_f32, 0.61, 0.5, 0.33, 0.21, 0.66, 1.1];
+        rt.update(|s, _| {
+            for (slot, value) in targets.iter().enumerate() {
+                manifold::reduce(
+                    &mut s.0.manifold,
+                    Action::SetExact {
+                        param: slot,
+                        value: *value,
+                    },
+                )
+                .unwrap();
+            }
+        });
+        rt.frame(0.016);
+        targets
+    }
+
+    #[test]
+    fn failed_entry_commits_preserve_entire_draft_exactly() {
+        let mut rt = rt();
+        rt.frame(0.016);
+        let dirtied = dirty_all(&mut rt);
+        assert_eq!(draft_values(&rt), dirtied, "setup dirty on all seven");
+        // Failure one: non-numeric text on decay.
+        rt.update(|_s, tx| tx.focus("manifold-param-decay", true));
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        type_text(&mut rt, "abc");
+        key(&mut rt, Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(draft_values(&rt), dirtied, "non-numeric failure preserves draft exactly");
+        // Failure two: out-of-range number on brightness (max 1.0).
+        rt.update(|_s, tx| tx.focus("manifold-param-brightness", true));
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        type_text(&mut rt, "99");
+        key(&mut rt, Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(draft_values(&rt), dirtied, "out-of-range failure preserves draft exactly");
+        // Failure three: out-of-range decay beyond the 20 s contract ceiling.
+        rt.update(|_s, tx| tx.focus("manifold-param-decay", true));
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        type_text(&mut rt, "87");
+        key(&mut rt, Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(draft_values(&rt), dirtied, "range-ceiling failure preserves draft exactly");
+        // Nothing was applied host-side through any of this.
+        assert!(
+            !rt.state.0.log.iter().any(|line| line.contains("SetParam")),
+            "no intent emitted by failed commits: {:?}",
+            rt.state.0.log
+        );
+    }
+
+    #[test]
+    fn declined_preset_change_preserves_all_seven_exactly() {
+        let mut rt = rt();
+        rt.frame(0.016);
+        let dirtied = dirty_all(&mut rt);
+        // Every preset choice attempted while dirty arms the guard instead.
+        for row in 0..5 {
+            rt.click(&format!("manifold-preset-{row}"));
+            rt.frame(0.016);
+            assert!(
+                rt.state.0.manifold.editor.as_ref().unwrap().pending_switch.is_some(),
+                "row {row} arms guard while dirty"
+            );
+            reduce(&mut rt.state.0.manifold, Action::DeclineSwitch).unwrap();
+            rt.frame(0.016);
+            assert_eq!(
+                draft_values(&rt),
+                dirtied,
+                "declining row {row} preserves all seven exactly"
+            );
+        }
+    }
+
+    #[test]
+    fn host_side_preset_change_never_silently_overwrites_draft() {
+        let mut rt = rt();
+        rt.frame(0.016);
+        let dirtied = dirty_all(&mut rt);
+        // The host changes the preset behind the open editor: new applied
+        // values land at a bumped revision.
+        let velvet = super::u15::parsed()
+            .into_iter()
+            .find(|(k, _)| *k == "velvet-bow")
+            .unwrap()
+            .1;
+        rt.update(|s, _| {
+            reduce(
+                &mut s.0.manifold,
+                Action::HostReplaced {
+                    instance: InstanceId(1),
+                    revision: 7,
+                    applied: velvet,
+                },
+            )
+            .unwrap();
+        });
+        rt.frame(0.016);
+        // The musician's draft is still exactly theirs — visible, not
+        // overwritten — and the stale banner marks the divergence.
+        assert_eq!(draft_values(&rt), dirtied, "draft survives host replacement exactly");
+        assert!(rt.state.0.manifold.editor.as_ref().unwrap().stale);
+        assert!(rt.find("manifold-stale").is_some(), "stale disclosure renders");
+        // Apply while stale is refused: no intent may write stale values.
+        let log_before = rt.state.0.log.len();
+        rt.update(|_s, tx| tx.scroll_into_view("manifold-btn-Apply".to_owned()));
+        rt.settle_all();
+        rt.click("manifold-btn-Apply");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.0.log.len(),
+            log_before,
+            "stale apply emits nothing: {:?}",
+            rt.state.0.log
+        );
+    }
+}
