@@ -7330,6 +7330,169 @@ pub fn plan_directional_focus(
     }))
 }
 
+/// Solve-aware focus reconciliation result after a topology/projection change.
+/// `Preserved` means the prior focused panel is still the active solved tab and
+/// no command should be emitted. `Restored` carries the exact activation plan
+/// for the nearest visible owner. `NoVisibleOwner` means the current solution
+/// has no active panel rectangles (for example everything is collapsed).
+#[derive(Clone, Debug, PartialEq)]
+pub enum FocusRestoration {
+    Preserved {
+        panel: PanelId,
+    },
+    Restored {
+        panel: PanelId,
+        group: GroupId,
+        window: WindowId,
+        plan: WorkspaceCommandPlan,
+    },
+    NoVisibleOwner,
+}
+
+fn validate_focus_window_order(
+    solution: &LayoutSolution,
+    window_order: &[WindowId],
+) -> Result<(), CommandPlanError> {
+    if window_order.is_empty() {
+        return Err(CommandPlanError::InvalidCommand {
+            reason: "window order is empty",
+        });
+    }
+    let mut unique_windows = BTreeSet::new();
+    for window in window_order {
+        if !unique_windows.insert(*window) {
+            return Err(CommandPlanError::InvalidCommand {
+                reason: "duplicate window in focus order",
+            });
+        }
+    }
+    for entry in solution.panels.iter().filter(|entry| entry.active) {
+        if !window_order.contains(&entry.window) {
+            return Err(CommandPlanError::InvalidCommand {
+                reason: "solution window missing from focus order",
+            });
+        }
+    }
+    Ok(())
+}
+
+fn rect_outside_distance(first: Rect, second: Rect) -> f64 {
+    let dx = (second.x() - first.right())
+        .max(first.x() - second.right())
+        .max(0.0);
+    let dy = (second.y() - first.bottom())
+        .max(first.y() - second.bottom())
+        .max(0.0);
+    dx + dy
+}
+
+fn center_distance(first: Rect, second: Rect) -> f64 {
+    let (first_x, first_y) = rect_center(first);
+    let (second_x, second_y) = rect_center(second);
+    (first_x - second_x).abs() + (first_y - second_y).abs()
+}
+
+/// Reconcile keyboard/menu focus after close, move, collapse or maximize using
+/// the before/after solved active-panel rectangles. If the prior focus is
+/// still visible and active it is preserved exactly. Otherwise the nearest
+/// current active owner is selected by outside rectangle distance, then center
+/// distance, then host back-to-front window order (later/frontmost wins), then
+/// group and panel IDs. The returned plan is the same `ActivateTab` command
+/// used by pointer and keyboard focus.
+pub fn plan_focus_restoration_after_topology_change(
+    previous_solution: &LayoutSolution,
+    current_solution: &LayoutSolution,
+    focused_panel: PanelId,
+    window_order: &[WindowId],
+) -> Result<FocusRestoration, CommandPlanError> {
+    validate_focus_window_order(previous_solution, window_order)?;
+    validate_focus_window_order(current_solution, window_order)?;
+
+    let Some(previous) = previous_solution
+        .panels
+        .iter()
+        .copied()
+        .find(|entry| entry.panel == focused_panel)
+    else {
+        return Err(CommandPlanError::UnknownPanel {
+            panel: focused_panel,
+        });
+    };
+    if !previous.active {
+        return Err(CommandPlanError::InvalidCommand {
+            reason: "focus source is not the active tab",
+        });
+    }
+
+    if current_solution
+        .panels
+        .iter()
+        .any(|entry| entry.active && entry.panel == focused_panel)
+    {
+        return Ok(FocusRestoration::Preserved {
+            panel: focused_panel,
+        });
+    }
+
+    #[derive(Clone, Copy)]
+    struct Candidate {
+        outside: f64,
+        center: f64,
+        rank: usize,
+        group: GroupId,
+        panel: PanelId,
+        window: WindowId,
+    }
+    fn better(candidate: Candidate, best: Option<Candidate>) -> bool {
+        best.is_none_or(|best| {
+            candidate.outside < best.outside
+                || (candidate.outside == best.outside
+                    && (candidate.center < best.center
+                        || (candidate.center == best.center
+                            && (candidate.rank > best.rank
+                                || (candidate.rank == best.rank
+                                    && (candidate.group < best.group
+                                        || (candidate.group == best.group
+                                            && candidate.panel < best.panel)))))))
+        })
+    }
+
+    let mut best = None;
+    for entry in current_solution
+        .panels
+        .iter()
+        .copied()
+        .filter(|entry| entry.active && entry.panel != focused_panel)
+    {
+        let rank = window_order
+            .iter()
+            .position(|window| *window == entry.window)
+            .expect("validated focus window order");
+        let candidate = Candidate {
+            outside: rect_outside_distance(previous.rect, entry.rect),
+            center: center_distance(previous.rect, entry.rect),
+            rank,
+            group: entry.group,
+            panel: entry.panel,
+            window: entry.window,
+        };
+        if better(candidate, best) {
+            best = Some(candidate);
+        }
+    }
+
+    Ok(best.map_or(FocusRestoration::NoVisibleOwner, |candidate| {
+        FocusRestoration::Restored {
+            panel: candidate.panel,
+            group: candidate.group,
+            window: candidate.window,
+            plan: WorkspaceCommandPlan::single(WorkspaceCommand::ActivateTab {
+                panel: candidate.panel,
+            }),
+        }
+    }))
+}
+
 fn terminal_tab_group_ids(node: &LayoutNode, groups: &mut BTreeSet<GroupId>) {
     match node {
         LayoutNode::Tabs(group) => {
