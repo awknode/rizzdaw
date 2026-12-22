@@ -586,6 +586,8 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
                 Sep,
                 item("menu-split", "Split at playhead", "S", true),
                 item("menu-consolidate", "Consolidate clips", "Ctrl+J", true),
+                Sep,
+                item("menu-add-forge", "Add Forge instrument track", "", true),
             ]
         }
         Menu::View => {
@@ -819,6 +821,7 @@ fn execute(s: &mut Studio, tx: &mut Tx, key: &str) {
         "menu-select-all" => edit_action(s, "select-all"),
         "menu-split" => edit_action(s, "split"),
         "menu-consolidate" => super::bounce::consolidate(s),
+        "menu-add-forge" => super::tracks::create(s, super::tracks::Create::Forge),
         "menu-zoom-in" => {
             s.switch(Page::Arrange);
             s.zoom_at(true, None);
@@ -977,6 +980,7 @@ fn item_mnemonic(item: &Item) -> Option<char> {
         "menu-select-all" => 'a',
         "menu-split" => 's',
         "menu-consolidate" => 'j',
+        "menu-add-forge" => 'f',
         "arrange" => 'a',
         "mixer" => 'm',
         "devices" => 'd',
@@ -1737,8 +1741,12 @@ mod tests {
     fn runtime() -> anyhow::Result<Runtime<Studio>> {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        runtime_for(&path)
+    }
+
+    fn runtime_for(path: &std::path::Path) -> anyhow::Result<Runtime<Studio>> {
         let mut rt = Runtime::new(
-            Studio::new(crate::Score::load(&path, true)?),
+            Studio::new(crate::Score::load(path, true)?),
             crate::view,
             (1280., 720.),
             Env::new(true, 1.),
@@ -1830,6 +1838,30 @@ mod tests {
         key(&mut rt, Key::Escape);
         rt.frame(0.016);
         assert!(!rt.state.menus.is_open());
+        Ok(())
+    }
+
+    #[test]
+    fn edit_menu_starts_an_editable_instrument_from_blank_in_one_step() -> anyhow::Result<()> {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let path = crate::Controller::create(&dir.path().join("Blank.rizz"))?;
+        let mut rt = runtime_for(&path)?;
+        rt.frame(0.);
+        let blank = rt.state.song.doc().clone();
+        chord(&mut rt, "e", Mods::ALT);
+        assert!(rt.find("menu-add-forge").is_some());
+        key(&mut rt, Key::Text("f".into()));
+        assert!(!rt.state.menus.is_open());
+        assert!(rt.state.page == Page::Notes, "{}", rt.state.notice);
+        let track = &rt.state.song.doc().tracks()[rt.state.track];
+        assert!(blank.track(track.id()).is_none());
+        assert!(track.native_instrument().is_some_and(|slot| slot.enabled));
+        let grid = crate::Controller::midi_grid(&track.clips()[rt.state.clip])?;
+        assert_eq!(grid.bars, 4);
+        assert!(grid.notes.is_empty());
+        rt.click("menu-edit");
+        rt.click("edit-undo");
+        assert_eq!(rt.state.song.doc(), &blank);
         Ok(())
     }
 
