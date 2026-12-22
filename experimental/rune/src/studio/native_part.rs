@@ -24,6 +24,7 @@ pub struct State {
     tone: bool,
     bar: i64,
     octave: i32,
+    lane_tick: Option<i64>,
     job: Option<mpsc::Receiver<anyhow::Result<Prepared>>>,
 }
 
@@ -77,6 +78,29 @@ fn array(v: Values) -> [f32; 7] {
     ]
 }
 
+fn supply_lanes(panel: &mut ui::State, instance: ui::InstanceId, part: &Instrument, tick: i64) {
+    let values = part.at_tick(tick);
+    for (key, points, value) in [
+        ("decay", &part.lanes().decay, values.decay),
+        ("brightness", &part.lanes().brightness, values.brightness),
+    ] {
+        let active = !points.is_empty();
+        let _ = ui::reduce(
+            panel,
+            ui::Action::SupplyLane {
+                instance,
+                key,
+                lane: ui::state::Lane {
+                    exists: active,
+                    active,
+                    supplied_value: active.then_some(value),
+                    stamp: tick.max(0) as u64,
+                },
+            },
+        );
+    }
+}
+
 fn sync(s: &mut Studio) -> bool {
     if s.page != Page::Notes {
         return false;
@@ -89,12 +113,23 @@ fn sync(s: &mut Studio) -> bool {
         .bound
         .is_some_and(|(id, _, r)| id == track.id() && r == rev)
     {
+        if s.native.tone
+            && s.native.lane_tick != Some(s.anchor)
+            && let Some((_, part)) = selected(s)
+            && let Some(panel) = &mut s.native.panel
+            && let Some(handle) = panel.editor.as_ref().map(|editor| editor.instance)
+        {
+            supply_lanes(panel, handle, &part, s.anchor);
+            s.native.lane_tick = Some(s.anchor);
+            return true;
+        }
         return false;
     }
     let Some((id, part)) = selected(s) else {
         return false;
     };
     let owner = part.instance();
+    s.native.lane_tick = Some(s.anchor);
     let applied = array(part.base());
     if let Some(panel) = s.native.panel.as_mut()
         && let Some((tid, device, _)) = s.native.bound
@@ -105,6 +140,7 @@ fn sync(s: &mut Studio) -> bool {
             .is_some_and(|i| editor.dirty(i))
     {
         let instance = editor.instance;
+        supply_lanes(panel, instance, &part, s.anchor);
         let _ = ui::reduce(
             panel,
             ui::Action::HostReplaced {
@@ -151,6 +187,7 @@ fn sync(s: &mut Studio) -> bool {
         }
     }
     let _ = ui::reduce(&mut panel, ui::Action::OpenEditor(handle));
+    supply_lanes(&mut panel, handle, &part, s.anchor);
     s.native.panel = Some(panel);
     s.native.bound = Some((id, owner, rev));
     true
