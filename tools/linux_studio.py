@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
@@ -221,6 +220,54 @@ def extract(archive, dest):
     return stage
 
 
+def footer_status(tree):
+    # Rune emits the full text in the render tree and an accessible name in
+    # the semantic tree. Refuse a successful process that fell back silently.
+    statuses = set()
+
+    def visit(node):
+        if isinstance(node, dict):
+            for key, child in node.items():
+                if key in ('name', 'text') and isinstance(child, str):
+                    match = re.fullmatch(r'(DEVICE|NULL AUDIO|OFFLINE)\s+/\s+.*', child)
+                    if match:
+                        statuses.add(match[1])
+                visit(child)
+        elif isinstance(node, list):
+            for child in node:
+                visit(child)
+
+    visit(tree)
+    check(len(statuses) == 1, 'ambiguous or missing Studio device status')
+    return statuses.pop()
+
+
+def backend_probe(stage, base):
+    # No system ALSA configuration, user preferences, hardware or sound server.
+    # A DEVICE status requires the real CPAL backend to open its virtual sink.
+    results = {}
+    for case, config, expect in [
+        ('forced-null', '', 'NULL AUDIO'),
+        ('missing-output', '', 'NULL AUDIO'),
+        ('alsa-null-pcm', 'pcm.!default { type null hint { show on description "Studio test" } }\n', 'DEVICE'),
+    ]:
+        home = base / case
+        home.mkdir(mode=0o700)
+        conf = home / 'alsa.conf'
+        write(conf, config)
+        env = dict(PATH='/usr/bin:/bin', LANG='C.UTF-8', HOME=str(home), XDG_RUNTIME_DIR=str(home),
+                   ALSA_CONFIG_PATH=str(conf))
+        if case == 'forced-null':
+            env['RIZZ_AUDIO'] = '0'
+        tree = home / 'ui.json'
+        project = stage / 'examples/afterglow/Afterglow-Mix.rizz.json'
+        run(stage / 'studio', project, '--tree', tree, cwd=home, env=env, timeout=60)
+        status = footer_status(json.loads(tree.read_bytes()))
+        check(status == expect, f'{case}: expected {expect}, got {status}')
+        results[case] = status
+    return results
+
+
 def smoke(args):
     archive = args.output / ARCHIVE
     check(digest(archive) == args.sha256, 'archive digest mismatch')
@@ -245,13 +292,17 @@ def smoke(args):
                 check(audio.getnchannels() == 2 and audio.getframerate() == 48000 and audio.getsampwidth() == 3
                       and audio.getnframes() > 48000, 'unexpected WAV format')
                 samples = audio.readframes(audio.getnframes())
-                check(any(x not in (0, 255) for x in samples[2::3]), 'silent or negligible export')
+                check(len(samples) == 6 * audio.getnframes(), 'truncated export')
+                for offset in (2, 5):
+                    check(any(x not in (0, 255) for x in samples[offset::6]), 'silent or negligible channel')
                 result['demos'][rel] = dict(frames=audio.getnframes(), sha256=digest(wav))
             if args.gui:
                 png = home / (demo.stem + '.png')
                 display = {k: os.environ[k] for k in ('DISPLAY', 'XAUTHORITY') if k in os.environ}
                 run(stage / 'studio', demo, '--snap', png, cwd=home, env={**env, **display})
                 check(png.read_bytes()[:8] == b'\x89PNG\r\n\x1a\n' and png.stat().st_size > 1024, 'missing Studio frame')
+        if args.backends:
+            result['backend_probes'] = backend_probe(stage, base)
         print(json.dumps(result, indent=2))
 
 
@@ -268,6 +319,7 @@ def main():
     verify = commands.add_parser('smoke')
     verify.add_argument('--sha256', required=True)
     verify.add_argument('--gui', action='store_true')
+    verify.add_argument('--backends', action='store_true', help='exercise CPAL virtual ALSA and output loss at startup')
     for cmd in (gen, build, verify):
         cmd.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()

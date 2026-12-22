@@ -71,6 +71,15 @@ class Archive(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.extract(path, self.root)
 
+    def test_device_status_excludes_false_success(self):
+        tree = [{'text': 'DEVICE SETTINGS'}, {'text': 'NULL AUDIO    /    LINK OFFLINE'}]
+        self.assertEqual(p.footer_status(tree), 'NULL AUDIO')
+        tree.append({'name': 'DEVICE    /    LINK OFFLINE'})
+        with self.assertRaises(ValueError):
+            p.footer_status(tree)
+        with self.assertRaises(ValueError):
+            p.footer_status({'text': 'DEVICE SETTINGS'})
+
 
 if __name__ == '__main__':
     unittest.main()
