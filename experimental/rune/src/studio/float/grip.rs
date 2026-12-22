@@ -105,8 +105,13 @@ impl State {
             return Action::Wait;
         }
         if placement.maximized || placement.full_screen {
+            // Windows can report the still-oversized normal frame in `restore`.
+            // Keep the last confirmed placement until a normal sample settles.
             host.fit.interrupt();
-            return Action::Store;
+            return match host.fit {
+                Fit::Interrupted => Action::Wait,
+                _ => Action::Store,
+            };
         }
         let (Some(area), Some(work)) = (placement.work_area, placement.logical_work_area()) else {
             return host.fit.without_display();

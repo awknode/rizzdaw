@@ -781,6 +781,22 @@ mod tests {
                 // retires this generation before its final placement event.
                 next.position = (12, 18);
                 crate::float::record_placement(s, next, tx);
+                // Maximize interrupts the pending resize. Both the initial
+                // report and a later update carry the unconfirmed bounds.
+                for position in [(0, 0), (-8, -8)] {
+                    let maximized = rune::WindowPlacement {
+                        maximized: true,
+                        position,
+                        content_size: (1440, 900),
+                        restore: Some((next.position, next.content_size)),
+                        ..next
+                    };
+                    crate::float::record_placement(s, maximized, tx);
+                    let saved = s.layout.placement_mixer.unwrap();
+                    assert_eq!(saved.position, original.position);
+                    assert_eq!(saved.restore, None);
+                    assert!(!saved.maximized);
+                }
             });
         })
         .unwrap();
