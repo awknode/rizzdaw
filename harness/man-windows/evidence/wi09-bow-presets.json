@@ -1,0 +1,175 @@
+{
+  "header": {
+    "studio_path": "C:\\Users\\kyle\\scratch\\man-int\\experimental\\rune\\target\\release\\studio.exe",
+    "studio_sha256": "bc91a596fcae7d73097c179aaf1eae17208960eb7094c7ff266ed9864c4b72e2",
+    "studio_bytes": 67155456,
+    "pipe": "manwi09-43060",
+    "profile": "C:\\Users\\kyle\\scratch\\man-wt\\harness\\man-windows\\profiles\\wi09",
+    "declared_backend": "Realtek endpoint, Stereo Mix capture",
+    "timestamp": "2026-12-22T03:38:49-0500"
+  },
+  "card": "WI09",
+  "steps": [
+    {
+      "step": "project-open",
+      "ok": true,
+      "detail": "created=True"
+    },
+    {
+      "step": "route-realtek",
+      "ok": true,
+      "detail": "realtek endpoint applied"
+    },
+    {
+      "step": "plucked-string-track",
+      "ok": true,
+      "detail": "['02    Plucked String']"
+    },
+    {
+      "step": "pluck-reference-sounds",
+      "ok": true,
+      "detail": "attack 0.00208 ratio 0.14 (decaying reference)"
+    },
+    {
+      "step": "glass-bow-sustains",
+      "ok": true,
+      "detail": "sustain ratio 0.95 (pluck ref 0.14), late 0.00325"
+    },
+    {
+      "step": "glass-bow-release-settles",
+      "ok": true,
+      "detail": "settled 0.28s after key-up"
+    },
+    {
+      "step": "velvet-bow-sustains",
+      "ok": true,
+      "detail": "sustain ratio 1.00, late 0.00382"
+    },
+    {
+      "step": "velvet-bow-release-settles",
+      "ok": true,
+      "detail": "settled 0.33s after key-up"
+    },
+    {
+      "step": "presets-differ-audibly",
+      "ok": true,
+      "detail": "glass late 0.00325 vs velvet late 0.00382"
+    },
+    {
+      "step": "pressure-entry-low",
+      "ok": true,
+      "detail": "exact entry 0.3 open+commit"
+    },
+    {
+      "step": "pressure-low-applied",
+      "ok": true,
+      "detail": "readout 0.3"
+    },
+    {
+      "step": "pressure-entry-high",
+      "ok": true,
+      "detail": "exact entry 0.95 open+commit"
+    },
+    {
+      "step": "pressure-high-applied",
+      "ok": true,
+      "detail": "readout 0.95"
+    },
+    {
+      "step": "pressure-scales-sustain",
+      "ok": true,
+      "detail": "late 0.00326 @0.3 vs 0.00446 @0.95 (x1.37)"
+    },
+    {
+      "step": "pressure-high-sustains",
+      "ok": true,
+      "detail": "sustain ratio 1.01 at pressure 0.95"
+    }
+  ],
+  "verdict": "PASS",
+  "captures": {
+    "pluck_default": {
+      "times": {
+        "down": 5.01,
+        "up": 9.21
+      },
+      "metrics": {
+        "floor": 2.7e-05,
+        "early": 0.000145,
+        "late": 2e-05,
+        "ratio": 0.138,
+        "onset": 5.15,
+        "onset_latency": 0.14,
+        "settle_after_up": 0.04,
+        "attack": 0.002076
+      }
+    },
+    "glass_readout": 0.68,
+    "glass_bow": {
+      "times": {
+        "down": 5.01,
+        "up": 9.22
+      },
+      "metrics": {
+        "floor": 2.1e-05,
+        "early": 0.003419,
+        "late": 0.003252,
+        "ratio": 0.951,
+        "onset": 5.25,
+        "onset_latency": 0.24,
+        "settle_after_up": 0.28
+      }
+    },
+    "velvet_readout": 0.52,
+    "velvet_bow": {
+      "times": {
+        "down": 5.02,
+        "up": 9.22
+      },
+      "metrics": {
+        "floor": 2.6e-05,
+        "early": 0.003829,
+        "late": 0.003821,
+        "ratio": 0.998,
+        "onset": 5.3,
+        "onset_latency": 0.28,
+        "settle_after_up": 0.33
+      }
+    },
+    "pressure_low_readout": 0.3,
+    "pressure_03": {
+      "times": {
+        "down": 5.01,
+        "up": 9.22
+      },
+      "metrics": {
+        "floor": 2.6e-05,
+        "early": 0.003242,
+        "late": 0.003255,
+        "ratio": 1.004,
+        "onset": 5.45,
+        "onset_latency": 0.44,
+        "settle_after_up": 0.28
+      }
+    },
+    "pressure_high_readout": 0.95,
+    "pressure_095": {
+      "times": {
+        "down": 5.02,
+        "up": 9.22
+      },
+      "metrics": {
+        "floor": 2.8e-05,
+        "early": 0.004429,
+        "late": 0.004457,
+        "ratio": 1.006,
+        "onset": 5.2,
+        "onset_latency": 0.18,
+        "settle_after_up": 0.33
+      }
+    }
+  },
+  "notes": [
+    "loopback capture is the objective record; no owner listening performed"
+  ]
+}
