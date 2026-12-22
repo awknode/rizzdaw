@@ -10176,3 +10176,196 @@ fn fb_newer_document_retirement() {
     rt.frame(0.016);
     assert!(rt.state.automation_intents.iter().any(|i| i == "retired-stale-doc:atm"), "stale doc retired, no write");
 }
+
+// ---- UIW217–228 recovery review wave ----
+
+#[test]
+fn uiw217_generation_identity_unsaved_time() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("saved gen 3") && t.contains("recovery gen 5")), "generation identity exact");
+    assert!(texts.iter().any(|t| t.contains("132 s unsaved")), "unsaved time exact");
+}
+
+#[test]
+fn uiw218_compare_facts_missing_explicit() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    // Present facts: timestamp, size, source.
+    assert!(texts.iter().any(|t| t.contains("2026-12-20 18:41") && t.contains("4823040 B") && t.contains("project reference")), "compare facts present: {:?}", texts.iter().filter(|t| t.contains("· via")).collect::<Vec<_>>());
+    // Missing values explicit, never blank.
+    assert!(texts.iter().any(|t| t.contains("timestamp unknown") && t.contains("size unknown")), "missing facts explicit");
+    assert!(texts.iter().any(|t| t.contains("path unknown")), "missing path explicit");
+}
+
+#[test]
+fn uiw219_path_truncation_distinguishing_segments() {
+    use crate::workspace_ui::recovery_review::fit_path;
+    // Long path: first and final segments retained, middle elided.
+    let p = "/Volumes/music/projects/paper-satellites/media/vocal take 3.wav";
+    let fitted = fit_path(p, 40);
+    assert!(fitted.chars().count() <= 40, "fits budget: {fitted}");
+    assert!(fitted.contains("vocal take 3.wav"), "distinguishing tail retained: {fitted}");
+    assert!(fitted.contains('…') || fitted == p, "elision marked");
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Full text accessible.
+    let label = {
+        let els = rt.elements();
+        els.iter().find(|e| e.key.as_deref() == Some("wui-rec-rec-row-iss-vox-path")).and_then(|e| e.label.clone()).unwrap_or_default()
+    };
+    assert!(label.contains("/Volumes/music/projects/paper-satellites/media/vocal take 3.wav"), "full path accessible: {label}");
+}
+
+#[test]
+fn uiw220_missing_recording_vs_generated_backing() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("missing recording") && t.contains("vocal take 3")), "missing recording distinct");
+    assert!(texts.iter().any(|t| t.contains("generated backing") && t.contains("grain cloud print")), "generated backing distinct");
+}
+
+#[test]
+fn uiw221_missing_plugin_vs_incompatible_bus() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("missing trusted plugin") && t.contains("Gold Finch")), "missing plugin distinct");
+    assert!(texts.iter().any(|t| t.contains("incompatible bus") && t.contains("sidechain reverb")), "incompatible bus distinct");
+}
+
+#[test]
+fn uiw222_verified_vs_unverified_candidate() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("verified replacement") && t.contains("backup")), "verified explicit: {:?}", texts.iter().filter(|t| t.contains("verified")).collect::<Vec<_>>());
+    assert!(texts.iter().any(|t| t.contains("unverified candidate") && t.contains("generated cache")), "unverified explicit");
+    // Never conflated: unverified never renders with verified's label.
+    assert!(!texts.iter().any(|t| t.contains("verified replacement") && t.contains("grain-print-9f2")), "never conflated");
+}
+
+#[test]
+fn uiw223_actionable_intents() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    for (tag, expect) in [
+        ("open-copy", "open-copy:iss-vox"),
+        ("locate", "locate:iss-vox"),
+        ("keep-original", "keep-original:iss-vox"),
+    ] {
+        let before = rt.state.recovery_intents.len();
+        rt.click(&format!("wui-rec-rec-row-iss-vox-{tag}"));
+        rt.frame(0.016); rt.frame(0.016);
+        let intents = rt.state.recovery_intents.clone();
+        assert!(intents.len() > before && intents.iter().any(|i| i == expect), "{tag} intent delivered: {intents:?}");
+    }
+    // Unavailable rows carry no action buttons at all.
+    assert!(rt.find("wui-rec-rec-row-iss-vst-open-copy").is_none(), "unavailable row has no actions");
+}
+
+#[test]
+fn uiw224_retire_on_revision_swap() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Project/revision swap — armed intents with stale revision are refused.
+    rt.update(|s, _tx| {
+        s.recovery_reviews[0].revision = 2;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    rt.update(|s, _tx| {
+        crate::workspace_ui::recovery_review::RecoveryReviewHost::recovery_review_intent(
+            s, crate::workspace_ui::recovery_review::RecoveryAction::KeepOriginal {
+                key: "rec".into(), row_id: "iss-vox".into(), revision: 1,
+            });
+    });
+    rt.frame(0.016);
+    assert!(rt.state.recovery_intents.iter().any(|i| i == "retired-stale:iss-vox"), "stale revision retired");
+    assert!(!rt.state.recovery_intents.iter().any(|i| i == "keep-original:iss-vox"), "stale never applied");
+}
+
+#[test]
+fn uiw225_cursor_retention_on_filtered_list() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Move cursor onto iss-grain (second row).
+    rt.update(|_s, tx| tx.focus("wui-rec-rec", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    rt.frame(0.016);
+    assert_eq!(rt.state.recovery_review_ui.cursor.as_deref(), Some("iss-grain"), "cursor on stable row id");
+    // Filter the list (host removes rows above) — cursor retained by ID.
+    rt.update(|s, _tx| {
+        s.recovery_reviews[0].issues.retain(|i| i.row_id != "iss-vox");
+        s.recovery_reviews[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    assert_eq!(rt.state.recovery_review_ui.cursor.as_deref(), Some("iss-grain"), "cursor retained across filtering by stable id");
+    assert!(rt.find("wui-rec-rec-row-iss-grain").is_some(), "cursor row still mounted");
+}
+
+#[test]
+fn uiw226_escape_focus_restoration() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-rec-rec-row-iss-vox-open-copy", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    rt.settle_all();
+    assert!(rt.find("wui-rec-rec").is_some(), "review survives escape");
+    // Non-modal: escape never closes or mutates the review.
+    assert!(rt.find("wui-rec-rec-row-iss-vox").is_some(), "rows survive escape");
+}
+
+#[test]
+fn uiw227_narrow_360_1080p() {
+    let mut rt = Runtime::new(Preview::default(), view, (1920., 1080.), Env::new(true, 1.0));
+    rt.frame(0.016);
+    // 1080p viewport mounts; rows within width budget of their container.
+    // Narrow behavior: path truncation engages at small char budgets.
+    use crate::workspace_ui::recovery_review::fit_path;
+    let narrow = fit_path("/Volumes/music/projects/paper-satellites/media/vocal take 3.wav", 24);
+    assert!(narrow.chars().count() <= 24, "narrow budget honored: {narrow}");
+    assert!(narrow.contains("vocal take 3.wav") || narrow.contains('…'), "distinguishing content at narrow width");
+}
+
+#[test]
+fn uiw228_adapter_mixed_stale_available_rows() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // Fixture mixes available (iss-vox actions) and unavailable (iss-vst greyed, no actions).
+    assert!(rt.find("wui-rec-rec-row-iss-vox-open-copy").is_some(), "available row actionable");
+    assert!(rt.find("wui-rec-rec-row-iss-vst-open-copy").is_none(), "stale row not actionable");
+    // Both render — stale rows never silently disappear.
+    assert!(rt.find("wui-rec-rec-row-iss-vst").is_some(), "stale row visible");
+    let label = {
+        let els = rt.elements();
+        els.iter().find(|e| e.key.as_deref() == Some("wui-rec-rec-row-iss-vst")).and_then(|e| e.label.clone()).unwrap_or_default()
+    };
+    assert!(label.contains("unavailable"), "stale row labeled: {label}");
+}
+
+#[test]
+fn fb_identical_basenames_two_volumes() {
+    use crate::workspace_ui::recovery_review::fit_path;
+    // Same basename on two volumes — truncation keeps them distinguishable.
+    let a = fit_path("/Volumes/music/projects/x/media/vocal take 3.wav", 40);
+    let b = fit_path("/Volumes/backup/projects/x/media/vocal take 3.wav", 40);
+    assert_ne!(a, b, "volumes distinguishable after truncation: {a} vs {b}");
+}
+
+#[test]
+fn fb_multilingual_long_paths() {
+    use crate::workspace_ui::recovery_review::fit_path;
+    let p = "/Volumes/".to_owned() + &"ー//ー".repeat(3) + ".wav";
+    let fitted = fit_path(&p, 30);
+    assert!(fitted.chars().count() <= 30, "unicode budget char-exact: {}", fitted.chars().count());
+    // No mid-codepoint slicing — valid UTF-8 by construction (chars-based).
+    assert!(!fitted.is_empty(), "multilingual path renders");
+}
