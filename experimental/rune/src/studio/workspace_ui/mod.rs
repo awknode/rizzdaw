@@ -14,6 +14,7 @@
 pub mod cloud;
 pub mod eq;
 pub mod menu;
+pub mod multiband;
 pub mod patterns;
 pub mod precision;
 pub mod strings;
