@@ -1211,6 +1211,9 @@ pub enum TransactionError {
     TargetNotTabGroup {
         group: GroupId,
     },
+    TargetNotSplitGroup {
+        group: GroupId,
+    },
     InvalidTabIndex {
         group: GroupId,
         index: usize,
@@ -1275,6 +1278,9 @@ impl fmt::Display for TransactionError {
             }
             Self::TargetNotTabGroup { group } => {
                 write!(f, "target group {} is not a tab group", group.0)
+            }
+            Self::TargetNotSplitGroup { group } => {
+                write!(f, "target group {} is not a split group", group.0)
             }
             Self::InvalidTabIndex { group, index, len } => write!(
                 f,
@@ -1375,6 +1381,50 @@ impl WorkspaceTransaction {
 
         insert_group_target_detached(&mut detached, moved, target)?;
         self.replace_staged(detached, panels)
+    }
+
+    /// Activate one visible panel in its tab group without moving it. Closed
+    /// panels are not visible activation targets; hidden/collapsed groups are
+    /// rejected so focus cannot resolve to invisible content.
+    pub fn activate_tab(
+        &mut self,
+        panels: &PanelCatalog,
+        panel: PanelId,
+    ) -> Result<(), TransactionError> {
+        let Some(group) = group_containing_panel_in_workspace(&self.workspace, panel) else {
+            return Err(TransactionError::UnknownPanel { panel });
+        };
+        if group_is_projection_collapsed(&self.workspace, group) {
+            return Err(TransactionError::GroupCollapsed { group });
+        }
+        let mut detached = detach_workspace(&self.workspace);
+        if !activate_panel_detached(&mut detached, panel) {
+            return Err(TransactionError::UnknownPanel { panel });
+        }
+        self.replace_staged(detached, panels)
+    }
+
+    /// Set a visible split group's preferred ratio in basis points. Validation
+    /// rejects zero and 10_000 before staged mutation; host minima still take
+    /// precedence when the workspace is solved.
+    pub fn set_split_ratio(
+        &mut self,
+        panels: &PanelCatalog,
+        group: GroupId,
+        ratio_bp: u16,
+    ) -> Result<(), TransactionError> {
+        if !group_exists_in_workspace(&self.workspace, group) {
+            return Err(TransactionError::UnknownGroup { group });
+        }
+        if group_is_projection_collapsed(&self.workspace, group) {
+            return Err(TransactionError::GroupCollapsed { group });
+        }
+        let mut detached = detach_workspace(&self.workspace);
+        match set_split_ratio_detached(&mut detached, group, ratio_bp) {
+            Some(true) => self.replace_staged(detached, panels),
+            Some(false) => Err(TransactionError::TargetNotSplitGroup { group }),
+            None => Err(TransactionError::UnknownGroup { group }),
+        }
     }
 
     /// Close one visible panel while retaining it for reopen. Empty groups,
@@ -3751,4 +3801,93 @@ pub fn decode_preset_library(
         }));
     }
     Ok(DecodedPresetLibrary { library, reports })
+}
+
+fn activate_panel_in_node(node: &mut LayoutNode, panel: PanelId) -> bool {
+    match node {
+        LayoutNode::Tabs(group) => {
+            if group.members.contains(&panel) {
+                group.active = panel;
+                true
+            } else {
+                false
+            }
+        }
+        LayoutNode::Split(group) => {
+            activate_panel_in_node(&mut group.first, panel)
+                || activate_panel_in_node(&mut group.second, panel)
+        }
+    }
+}
+
+fn activate_panel_detached(detached: &mut DetachedWorkspace, panel: PanelId) -> bool {
+    if let Some(root) = detached.main.as_mut()
+        && activate_panel_in_node(root, panel)
+    {
+        return true;
+    }
+    detached.floats.iter_mut().any(|floating| {
+        floating
+            .root
+            .as_mut()
+            .is_some_and(|root| activate_panel_in_node(root, panel))
+    })
+}
+
+fn group_containing_panel_in_node(node: &LayoutNode, panel: PanelId) -> Option<GroupId> {
+    match node {
+        LayoutNode::Tabs(group) => group.members.contains(&panel).then_some(group.id),
+        LayoutNode::Split(group) => group_containing_panel_in_node(&group.first, panel)
+            .or_else(|| group_containing_panel_in_node(&group.second, panel)),
+    }
+}
+
+fn group_containing_panel_in_workspace(workspace: &Workspace, panel: PanelId) -> Option<GroupId> {
+    group_containing_panel_in_node(workspace.main(), panel).or_else(|| {
+        workspace
+            .floats()
+            .iter()
+            .find_map(|floating| group_containing_panel_in_node(&floating.root, panel))
+    })
+}
+
+fn set_split_ratio_in_node(
+    node: &mut LayoutNode,
+    group_id: GroupId,
+    ratio_bp: u16,
+) -> Option<bool> {
+    if node.group_id() == group_id {
+        return match node {
+            LayoutNode::Tabs(_) => Some(false),
+            LayoutNode::Split(group) => {
+                group.ratio_bp = ratio_bp;
+                Some(true)
+            }
+        };
+    }
+    match node {
+        LayoutNode::Tabs(_) => None,
+        LayoutNode::Split(group) => set_split_ratio_in_node(&mut group.first, group_id, ratio_bp)
+            .or_else(|| set_split_ratio_in_node(&mut group.second, group_id, ratio_bp)),
+    }
+}
+
+fn set_split_ratio_detached(
+    detached: &mut DetachedWorkspace,
+    group_id: GroupId,
+    ratio_bp: u16,
+) -> Option<bool> {
+    if let Some(root) = detached.main.as_mut()
+        && let result @ Some(_) = set_split_ratio_in_node(root, group_id, ratio_bp)
+    {
+        return result;
+    }
+    for floating in &mut detached.floats {
+        if let Some(root) = floating.root.as_mut()
+            && let result @ Some(_) = set_split_ratio_in_node(root, group_id, ratio_bp)
+        {
+            return result;
+        }
+    }
+    None
 }
