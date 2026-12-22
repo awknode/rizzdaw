@@ -21,15 +21,31 @@ fn mounted() -> anyhow::Result<Runtime<Studio>> {
         Env::new(true, 1.),
     );
     rt.frame(0.);
-    rt.settle_all();
+    settle(&mut rt);
     Ok(rt)
+}
+
+// Rune queues raw input. settle_all only requests that motion land on the
+// next frame; that frame actually dispatches the events and commits focus.
+fn settle(rt: &mut Runtime<Studio>) {
+    rt.settle_all();
+    rt.frame(1. / 60.);
 }
 
 fn key(rt: &mut Runtime<Studio>, key: Key) {
     let ev = KeyEvent::from(key);
     rt.key(ev.clone());
     rt.key_up(ev);
-    rt.settle_all();
+    settle(rt);
+}
+
+fn assert_list_focus(rt: &mut Runtime<Studio>) {
+    // A focus request on the list may resolve to its first focusable child.
+    let list = format!("wui-ct-{}-popover", rt.state.workspace.add_model.key);
+    rt.update_if(|_, tx| {
+        assert!(tx.focus_within(&list), "expected focus inside {list}");
+        false
+    });
 }
 
 fn center(rt: &Runtime<Studio>, key: &str) -> (f32, f32) {
@@ -48,19 +64,21 @@ fn outside_press_consumes_the_gesture_and_restores_keyboard_invocation() -> anyh
     let before = rt.state.song.doc().tracks().len();
     let (x, y) = center(&rt, "compose-left");
     rt.click(ADD_TRIGGER);
-    rt.settle_all();
+    settle(&mut rt);
     assert!(menu_open(&rt.state));
+    assert_list_focus(&mut rt);
     key(&mut rt, Key::Down);
     assert_eq!(rt.state.workspace.add_ui.cursor, 1);
     rt.pointer_down(x, y);
     rt.frame(0.016);
     rt.pointer_up(x, y);
-    rt.settle_all();
+    settle(&mut rt);
     assert!(!menu_open(&rt.state));
     assert!(!maximized(&rt.state));
     assert_eq!(rt.presented_focus_key(), Some(ADD_TRIGGER));
     key(&mut rt, Key::Enter);
     assert!(menu_open(&rt.state));
+    assert_list_focus(&mut rt);
     assert_eq!(rt.state.workspace.add_ui.cursor, 0);
     key(&mut rt, Key::Escape);
     assert!(!menu_open(&rt.state));
@@ -68,7 +86,7 @@ fn outside_press_consumes_the_gesture_and_restores_keyboard_invocation() -> anyh
     assert_eq!(rt.state.song.doc().tracks().len(), before);
     // The same actual control works again after the dismissing press.
     rt.click("compose-left");
-    rt.settle_all();
+    settle(&mut rt);
     assert!(maximized(&rt.state));
     Ok(())
 }
@@ -93,8 +111,10 @@ fn keyboard_opens_on_first_available_and_reveals_a_windowed_kind() -> anyhow::Re
         kinds.insert(7, audio);
         tx.focus(ADD_TRIGGER, true);
     });
-    rt.settle_all();
+    settle(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some(ADD_TRIGGER));
     key(&mut rt, Key::Enter);
+    assert_list_focus(&mut rt);
     assert_eq!(rt.state.workspace.add_ui.cursor, 7);
     let prefix = format!("wui-ct-{}", rt.state.workspace.add_model.key);
     assert!(rt.find(&format!("{prefix}-above")).is_some());
@@ -115,13 +135,14 @@ fn retired_list_cannot_reopen_close_or_choose_for_a_new_invocation() -> anyhow::
     let mut rt = mounted()?;
     let before = rt.state.song.doc().tracks().len();
     rt.click(ADD_TRIGGER);
-    rt.settle_all();
+    settle(&mut rt);
     let strip = rt.state.workspace.add_model.key.clone();
     let revision = rt.state.workspace.add_model.revision;
     let retired = rt.state.workspace.add_ui.invocation;
     rt.click(&format!("wui-ct-{strip}-trigger"));
-    rt.settle_all();
+    settle(&mut rt);
     assert!(!menu_open(&rt.state));
+    assert_eq!(rt.presented_focus_key(), Some(ADD_TRIGGER));
     rt.update(|s, _| {
         dispatch_create_track(
             s,
@@ -130,11 +151,14 @@ fn retired_list_cannot_reopen_close_or_choose_for_a_new_invocation() -> anyhow::
             },
         )
     });
+    settle(&mut rt);
     assert!(!menu_open(&rt.state));
+    assert_eq!(rt.presented_focus_key(), Some(ADD_TRIGGER));
     key(&mut rt, Key::Enter);
     let current = rt.state.workspace.add_model.key.clone();
     assert_ne!(strip, current);
     assert!(menu_open(&rt.state));
+    assert_list_focus(&mut rt);
     rt.update(|s, tx| {
         let live = s.workspace.add_model.revision;
         let invocation = s.workspace.add_ui.invocation;
@@ -173,11 +197,12 @@ fn retired_list_cannot_reopen_close_or_choose_for_a_new_invocation() -> anyhow::
             },
         );
     });
-    rt.settle_all();
+    settle(&mut rt);
     assert!(menu_open(&rt.state));
+    assert_list_focus(&mut rt);
     assert_eq!(rt.state.song.doc().tracks().len(), before);
     rt.click(&format!("wui-ct-{current}-kind-audio"));
-    rt.settle_all();
+    settle(&mut rt);
     assert!(!menu_open(&rt.state));
     assert_eq!(rt.state.song.doc().tracks().len(), before + 1);
     Ok(())
@@ -188,7 +213,7 @@ fn session_replacement_during_a_row_press_retires_the_release() -> anyhow::Resul
     let mut rt = mounted()?;
     let before = rt.state.song.doc().tracks().len();
     rt.click(ADD_TRIGGER);
-    rt.settle_all();
+    settle(&mut rt);
     let old = rt.state.workspace.add_model.key.clone();
     let (x, y) = center(&rt, &format!("wui-ct-{old}-kind-audio"));
     rt.pointer_down(x, y);
@@ -199,7 +224,7 @@ fn session_replacement_during_a_row_press_retires_the_release() -> anyhow::Resul
     });
     rt.frame(0.016);
     rt.pointer_up(x, y);
-    rt.settle_all();
+    settle(&mut rt);
     assert_eq!(rt.state.song.doc().tracks().len(), before);
     assert!(!menu_open(&rt.state));
     Ok(())

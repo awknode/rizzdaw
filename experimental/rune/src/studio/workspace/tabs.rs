@@ -211,11 +211,18 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
 
+    // settle_all only requests settling on the next frame. Drive that frame
+    // to deliver queued layout reports or input and commit the focus handoff.
+    fn settle_frame(rt: &mut Runtime<Studio>) {
+        rt.settle_all();
+        rt.frame(0.);
+    }
+
     fn press(rt: &mut Runtime<Studio>, key: Key) {
         let event = rune::KeyEvent::from(key);
         rt.key(event.clone());
         rt.key_up(event);
-        rt.settle_all();
+        settle_frame(rt);
     }
 
     #[test]
@@ -236,24 +243,28 @@ mod tests {
             Env::new(true, 1.),
         );
         rt.frame(0.);
-        rt.settle_all();
+        settle_frame(&mut rt);
         assert!(rt.state.workspace.chrome.strip_width > 0.);
         assert!(rt.find("wui-tab-drums").is_none());
         rt.click(TRIGGER);
-        rt.settle_all();
+        settle_frame(&mut rt);
         press(&mut rt, Key::End);
+        assert_eq!(rt.presented_focus_key(), Some("wui-of-drums"));
         press(&mut rt, Key::Enter);
         assert_eq!(rt.state.workspace.lower.left(), super::super::Panel::Drums);
         assert!(rt.find("wui-tab-drums").is_some());
+        assert_eq!(rt.presented_focus_key(), Some("wui-tab-drums"));
         assert!(rt.find(LIST).is_none());
         rt.click(TRIGGER);
-        rt.settle_all();
+        settle_frame(&mut rt);
         press(&mut rt, Key::Escape);
         assert!(rt.find(LIST).is_none());
         assert_eq!(rt.state.workspace.lower.left(), super::super::Panel::Drums);
+        assert_eq!(rt.presented_focus_key(), Some(TRIGGER));
         press(&mut rt, Key::Enter); // Escape returned focus to the trigger.
+        assert!(rt.find(LIST).is_some());
         rt.click("wui-of-automation");
-        rt.settle_all();
+        settle_frame(&mut rt);
         assert_eq!(
             rt.state.workspace.lower.left(),
             super::super::Panel::Automation
